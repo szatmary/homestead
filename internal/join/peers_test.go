@@ -46,6 +46,10 @@ func (p peers) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveRespon
 	return p.joins.Leave(ctx, req)
 }
 
+func (p peers) MoveSyncedOff(ctx context.Context, req *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
+	return p.joins.MoveSyncedOff(ctx, req)
+}
+
 func (p peers) IssueSetupCode(ctx context.Context, req *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {
 	return p.joins.IssueSetupCode(ctx, req)
 }

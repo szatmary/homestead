@@ -79,10 +79,15 @@ func TestLeaveOfARemovedNodeIsRefusedAsRemoved(t *testing.T) {
 	}
 }
 
-// refusingLeader is a leader that refuses each Leave without force as its
-// Synced containers didn't move first, and removes the caller with force.
+// refusingLeader is a leader that refuses each Leave without force, and
+// each MoveSyncedOff, as the caller's Synced containers didn't move, and
+// removes the caller with force.
 type refusingLeader struct {
 	pbconnect.UnimplementedPeerServiceHandler
+}
+
+func (refusingLeader) MoveSyncedOff(context.Context, *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
+	return nil, (&join.NotMovedError{Words: "web didn't move"}).ConnectError()
 }
 
 func (refusingLeader) Leave(_ context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
@@ -92,9 +97,9 @@ func (refusingLeader) Leave(_ context.Context, req *pb.LeaveRequest) (*pb.LeaveR
 	return nil, (&join.NotMovedError{Words: "web didn't move"}).ConnectError()
 }
 
-// The leader's refusal of a Leave whose planned moves didn't complete ends
-// Leave at once, saying which container didn't move: no other peer is
-// asked. With force, Leave asks the leader to remove the node anyway.
+// The leader's refusal of a Leave, or a MoveSyncedOff, whose planned moves
+// didn't complete ends the call at once, with its few words: no other peer
+// is asked. With force, Leave asks the leader to remove the node anyway.
 func TestLeaveEndsOnTheLeadersRefusalToMoveFirst(t *testing.T) {
 	rpc := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(rpc, refusingLeader{})
@@ -113,5 +118,31 @@ func TestLeaveEndsOnTheLeadersRefusalToMoveFirst(t *testing.T) {
 	}
 	if err := join.Leave(t.Context(), uuid.New(), true, peers, client); err != nil {
 		t.Errorf("Leave with force = %v, want the leader to remove the node", err)
+	}
+	asked = nil
+	err = join.MoveSyncedOff(t.Context(), peers, client)
+	if nm, ok := errors.AsType[*join.NotMovedError](err); !ok || nm.Words != "web didn't move" {
+		t.Fatalf("MoveSyncedOff = %v, want a join.NotMovedError saying %q", err, "web didn't move")
+	}
+	if want := []string{"hub1.local:7443"}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("MoveSyncedOff asked %v, want %v alone", asked, want)
+	}
+}
+
+// A member that does not lead refuses MoveSyncedOff, naming the leader,
+// and MoveSyncedOff asks the leader next, which moves what the calling node
+// owns, here nothing, and answers.
+func TestMoveSyncedOffAsksTheLeader(t *testing.T) {
+	r := newRenewing(t)
+	follower := r.follower(t, r.leader.ID, r.leaderAddr, true)
+	var called calls
+	if err := join.MoveSyncedOff(t.Context(), []membership.PeerAddr{follower}, called.client(t, r.asker)); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{follower.Addr, r.leaderAddr}; !reflect.DeepEqual(called.called(), want) {
+		t.Errorf("MoveSyncedOff called %v, want %v", called.called(), want)
+	}
+	if n, ok, err := records.Node(r.core.Store(), r.asker.ID); err != nil || !ok || n.GetState() != pb.NodeState_NODE_STATE_APPROVED {
+		t.Errorf("the leader records the node as %v (%v, %v) after MoveSyncedOff, want APPROVED still", n.GetState(), ok, err)
 	}
 }

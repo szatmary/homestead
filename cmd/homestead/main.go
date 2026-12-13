@@ -220,11 +220,12 @@ func runDaemon(args []string) (err error) {
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},
-		Discoverer: lan,
-		GPU:        nodeinfo.DetectGPU(),
-		Engine:     engine,
-		Registry:   &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
-		Log:        log,
+		Discoverer:    lan,
+		GPU:           nodeinfo.DetectGPU(),
+		Engine:        engine,
+		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
+		StorageClient: storage.NewLocalClient(dataDir),
+		Log:           log,
 	})
 	if err != nil {
 		return err

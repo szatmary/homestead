@@ -35,6 +35,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -98,9 +99,9 @@ func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
 // whose GPU is gpu, on a local network where no other node is.
 func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Config {
 	t.Helper()
-	c := clock.NewFake(time.Now())
+	c, dir := clock.NewFake(time.Now()), shortDir(t)
 	return daemon.Config{
-		DataDir:    shortDir(t),
+		DataDir:    dir,
 		ListenAddr: freeAddr(t),
 		Hostname:   hostname,
 		Facts:      &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
@@ -111,11 +112,12 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},
-		Discoverer: &discoverytest.LAN{},
-		GPU:        gpu,
-		Engine:     workloadtest.New(c),
-		Registry:   noRegistry{},
-		Log:        slog.New(slog.DiscardHandler),
+		Discoverer:    &discoverytest.LAN{},
+		GPU:           gpu,
+		Engine:        workloadtest.New(c),
+		Registry:      noRegistry{},
+		StorageClient: storage.NewLocalClient(dir),
+		Log:           slog.New(slog.DiscardHandler),
 	}
 }
 

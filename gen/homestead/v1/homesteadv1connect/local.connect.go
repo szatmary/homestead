@@ -127,7 +127,9 @@ type LocalServiceClient interface {
 	// Leave takes this node out of its cluster (spec §12, "Leaving and
 	// removal"): it asks the leader to mark the node REMOVED, deletes its
 	// certificates, store and identity, and returns the daemon to
-	// UNINITIALIZED. If this node leads, it hands off first (spec §12, "Role
+	// UNINITIALIZED. Without force, each Synced container this node owns
+	// first moves off it, and starts on its new node, while this node is a
+	// member still. If this node leads, it hands off first (spec §12, "Role
 	// changes").
 	//
 	//   Outcome                                                Code
@@ -238,7 +240,9 @@ type LocalServiceHandler interface {
 	// Leave takes this node out of its cluster (spec §12, "Leaving and
 	// removal"): it asks the leader to mark the node REMOVED, deletes its
 	// certificates, store and identity, and returns the daemon to
-	// UNINITIALIZED. If this node leads, it hands off first (spec §12, "Role
+	// UNINITIALIZED. Without force, each Synced container this node owns
+	// first moves off it, and starts on its new node, while this node is a
+	// member still. If this node leads, it hands off first (spec §12, "Role
 	// changes").
 	//
 	//   Outcome                                                Code

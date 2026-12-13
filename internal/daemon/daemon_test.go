@@ -39,6 +39,7 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -113,11 +114,12 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},
-		Discoverer: &discoverytest.LAN{},
-		GPU:        noGPU{},
-		Engine:     workloadtest.New(c),
-		Registry:   newFakeRegistry(),
-		Log:        slog.New(slog.DiscardHandler),
+		Discoverer:    &discoverytest.LAN{},
+		GPU:           noGPU{},
+		Engine:        workloadtest.New(c),
+		Registry:      newFakeRegistry(),
+		StorageClient: storage.NewLocalClient(dir),
+		Log:           slog.New(slog.DiscardHandler),
 	}
 }
 

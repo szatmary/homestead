@@ -85,10 +85,13 @@ type Node struct {
 	// engine is the machine's containers, in memory, which outlast the
 	// node's restarts, as a machine's files do.
 	engine *workloadtest.Engine
-	clock  *nodeClock
-	log    *nodeLog
-	stop   context.CancelFunc // nil while the node is stopped
-	done   chan error         // Run's result
+	// storage is the machine's storage-client, in memory, which outlasts
+	// the node's restarts too.
+	storage *storageClient
+	clock   *nodeClock
+	log     *nodeLog
+	stop    context.CancelFunc // nil while the node is stopped
+	done    chan error         // Run's result
 
 	// listenHost is the host of the node's listen address: none, as a
 	// daemon's by default, which listens on every address of the machine
@@ -285,6 +288,7 @@ func (c *Cluster) newNode(tier int) *Node {
 		log:      &nodeLog{t: c.t},
 	}
 	n.engine = workloadtest.New(n.clock)
+	n.storage = &storageClient{clock: n.clock, elsewhere: func(container string) bool { return c.runsElsewhere(n, container) }}
 	c.lan.assign(n)
 	c.place(n)
 	c.nodes = append(c.nodes, n)
@@ -299,6 +303,12 @@ func (c *Cluster) newNode(tier int) *Node {
 		}
 	})
 	return n
+}
+
+// runsElsewhere reports whether a node of c other than n runs the
+// container name, by its machine's containers.
+func (c *Cluster) runsElsewhere(n *Node, name string) bool {
+	return slices.ContainsFunc(c.nodes, func(o *Node) bool { return o != n && o.engine.Unit(name).Active == "active" })
 }
 
 // place makes n, which is not running, listen and dial at its machine's
@@ -321,20 +331,21 @@ func (c *Cluster) Readdress(n *Node) {
 // config is n's daemon configuration.
 func (c *Cluster) config(n *Node) daemon.Config {
 	return daemon.Config{
-		DataDir:      n.dir,
-		ListenAddr:   net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
-		Hostname:     n.hostname,
-		Facts:        n.facts,
-		Version:      testVersion,
-		Clock:        n.clock,
-		Dialer:       c.net.dialer(n.addr),
-		Listen:       c.listener(n),
-		ListenPacket: listenPacket,
-		Discoverer:   discoverer{lan: c.lan, node: n},
-		GPU:          n.gpu,
-		Engine:       n.engine,
-		Registry:     everyImage{},
-		Log:          n.logger(),
+		DataDir:       n.dir,
+		ListenAddr:    net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
+		Hostname:      n.hostname,
+		Facts:         n.facts,
+		Version:       testVersion,
+		Clock:         n.clock,
+		Dialer:        c.net.dialer(n.addr),
+		Listen:        c.listener(n),
+		ListenPacket:  listenPacket,
+		Discoverer:    discoverer{lan: c.lan, node: n},
+		GPU:           n.gpu,
+		Engine:        n.engine,
+		Registry:      everyImage{},
+		StorageClient: n.storage.client(),
+		Log:           n.logger(),
 	}
 }
 

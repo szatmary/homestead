@@ -78,6 +78,15 @@ service PeerService {
   // it, and the caller stays.
   rpc Leave(LeaveRequest) returns (LeaveResponse);
 
+  // MoveSyncedOff asks the leader to move each Synced container the caller
+  // owns off it, as Leave does first, and answers once each has started on
+  // its new node. A worker that leaves asks it before Leave, as a member
+  // still, which follows the store and serves its copies to the new owners
+  // (spec §12, "Leaving and removal"). One that doesn't move is Aborted,
+  // with a NotMoved detail, naming it; what moved stays where it went. Only
+  // the leader answers, as with Leave.
+  rpc MoveSyncedOff(MoveSyncedOffRequest) returns (MoveSyncedOffResponse);
+
   // IssueSetupCode issues a new setup code, replacing any earlier one, with
   // which the admin sets a new password at the web page's setup form (spec
   // §15, "Setup and login"): `homestead reset-password` on a leader-eligible
@@ -274,6 +283,10 @@ message LeaveRequest {
 }
 
 message LeaveResponse {}
+
+message MoveSyncedOffRequest {}
+
+message MoveSyncedOffResponse {}
 
 message IssueSetupCodeRequest {}
 

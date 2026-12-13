@@ -61,8 +61,8 @@ const (
 // folder in it has the name: an escaped path never starts with a dot.
 const creationMark = ".created"
 
-// folderStorage is the Core's workload.Storage: the storage-client on its
-// socket in the data directory, the containers whose Local folders are
+// folderStorage is the Core's workload.Storage: the storage-client
+// (Config.StorageClient), the containers whose Local folders are
 // marked for deletion, and the shares.
 type folderStorage struct {
 	c      *Core
@@ -89,7 +89,7 @@ var _ workload.Storage = (*folderStorage)(nil)
 func newFolderStorage(c *Core) *folderStorage {
 	return &folderStorage{
 		c:      c,
-		client: storage.NewLocalClient(c.cfg.DataDir),
+		client: c.cfg.StorageClient,
 		starts: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
 		erases: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
 		claims: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),

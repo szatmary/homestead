@@ -51,6 +51,28 @@ func (s *Server) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResp
 	}
 }
 
+// MoveSyncedOff moves each Synced container the calling node owns off it
+// (Deps.MoveSyncedOff): see peer.proto. Only the leader answers; any other
+// node refuses with notLeader. It must be served behind
+// transport.RequireNode. A container that doesn't move is NotMovedError's
+// answer.
+func (s *Server) MoveSyncedOff(ctx context.Context, _ *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
+	caller, ok := transport.NodeFromContext(ctx)
+	if !ok {
+		return nil, connect.NewError(connect.CodeInternal, "join: MoveSyncedOff names no calling node: it must be served behind transport.RequireNode")
+	}
+	if !s.d.IsLeader() {
+		return nil, s.notLeader("MoveSyncedOff")
+	}
+	if err := s.d.MoveSyncedOff(ctx, caller); err != nil {
+		if nm, ok := errors.AsType[*NotMovedError](err); ok {
+			return nil, nm.ConnectError()
+		}
+		return nil, s.updateError("MoveSyncedOff", err)
+	}
+	return &pb.MoveSyncedOffResponse{}, nil
+}
+
 // ErrRemovedAlready means Deps.RemoveNode named a node whose record is
 // REMOVED already.
 var ErrRemovedAlready = errors.New("join: the node is REMOVED already")
@@ -119,6 +141,26 @@ func Leave(ctx context.Context, self uuid.UUID, force bool, peers []membership.P
 	})
 	if err != nil {
 		return fmt.Errorf("join: leave: no member removed node %s: %w", self, err)
+	}
+	return nil
+}
+
+// MoveSyncedOff asks the leader to move each Synced container this node
+// owns off it, with MoveSyncedOff, asking peers in turn, as Leave does. It
+// returns nil once each has started on its new node. A container that
+// doesn't move ends the asking: the error then wraps a *NotMovedError. A
+// peer refusing this node as removed ends it too: the error then satisfies
+// errors.Is(err, transport.ErrRemoved).
+func MoveSyncedOff(ctx context.Context, peers []membership.PeerAddr, client func(addr string) pbconnect.PeerServiceClient) error {
+	err := askLeader(ctx, peers, func(ctx context.Context, p membership.PeerAddr) error {
+		_, err := client(p.Addr).MoveSyncedOff(ctx, &pb.MoveSyncedOffRequest{})
+		if nm, ok := AsNotMoved(err); ok {
+			return nm
+		}
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("join: move the Synced containers off this node: %w", err)
 	}
 	return nil
 }

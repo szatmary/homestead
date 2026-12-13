@@ -32,6 +32,7 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
@@ -77,9 +78,9 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 // newLeaderLogging is newLeader, with a node that logs to log.
 func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake) {
 	t.Helper()
-	fake := clock.NewFake(start)
+	fake, dir := clock.NewFake(start), t.TempDir()
 	core, err := daemon.NewCore(daemon.Config{
-		DataDir:    t.TempDir(),
+		DataDir:    dir,
 		ListenAddr: ":7443",
 		Hostname:   "leader",
 		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
@@ -90,11 +91,12 @@ func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake
 		ListenPacket: func(string) (net.PacketConn, error) {
 			return nil, errNoNetwork
 		},
-		Discoverer: &discoverytest.LAN{},
-		GPU:        noGPU{},
-		Engine:     workloadtest.New(fake),
-		Registry:   noRegistry{},
-		Log:        slog.New(log),
+		Discoverer:    &discoverytest.LAN{},
+		GPU:           noGPU{},
+		Engine:        workloadtest.New(fake),
+		Registry:      noRegistry{},
+		StorageClient: storage.NewLocalClient(dir),
+		Log:           slog.New(log),
 	})
 	if err != nil {
 		t.Fatal(err)

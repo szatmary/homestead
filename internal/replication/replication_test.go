@@ -137,6 +137,10 @@ func (peerService) Leave(context.Context, *pb.LeaveRequest) (*pb.LeaveResponse, 
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests serve no leaving")
 }
 
+func (peerService) MoveSyncedOff(context.Context, *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests move no containers")
+}
+
 func (peerService) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests issue no setup codes")
 }

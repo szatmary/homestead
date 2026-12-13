@@ -25,6 +25,7 @@ import (
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
@@ -1170,6 +1171,107 @@ func TestLeaveUnreachableNeedsForce(t *testing.T) {
 		}
 		if s := recordOf(t, leader, worker.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
 			t.Fatalf("the leader records the node forced out as %v, want it still APPROVED", s)
+		}
+	})
+}
+
+// syncedOwner is a cluster of a leader and two workers, whose container db,
+// with the Synced folder /data, runs on owner, one of the workers: other
+// is the second.
+func syncedOwner(t *testing.T) (c *Cluster, leader, owner, other *Node) {
+	t.Helper()
+	c = New(t)
+	leader = c.Init()
+	x := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+	y := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+	c.Advance(oneRound)
+	c.Eventually(leads(leader, leader, x, y), "the first node does not lead")
+	file := fmt.Sprintf("[Homestead]\nCopies=1\nFailover=stay\nNodes=%s %s\nSynced=/data\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", x.Core.ID(), y.Core.ID())
+	writeWorkload(t, leader, "db", []byte(file))
+	c.Eventually(func() bool { return len(assignedTo(t, leader, "db")) == 1 }, "the leader does not place db")
+	owner, other = x, y
+	if assignedTo(t, leader, "db")[0] == y.Core.ID() {
+		owner, other = y, x
+	}
+	c.Eventually(runs(owner, "db"), owner.Name+" does not run db")
+	return c, leader, owner, other
+}
+
+// leaveWaiting has n leave, without force, as the cluster's clock moves on,
+// and returns what came of it, failing the test if it takes longer than the
+// planned moves may.
+func (c *Cluster) leaveWaiting(t *testing.T, n *Node) (forced bool, err error) {
+	t.Helper()
+	type outcome struct {
+		forced bool
+		err    error
+	}
+	left := make(chan outcome, 1)
+	go func() {
+		forced, err := n.Core.Leave(t.Context(), false, false)
+		left <- outcome{forced, err}
+	}()
+	for waited := time.Duration(0); waited <= daemon.RemovalMoveTimeout+time.Minute; waited += time.Second {
+		select {
+		case o := <-left:
+			return o.forced, o.err
+		default:
+			c.Advance(time.Second)
+		}
+	}
+	t.Fatalf("%s's leave didn't return", n.Name)
+	return false, nil
+}
+
+// A worker that owns a Synced container leaves on the first try: it stays a
+// member, following the store, as the leader moves the container off it,
+// so it stops the container there; the new owner, whose mount waits for
+// that (storageClient), as the real one takes the last calls the leaving
+// node sends, starts it. Only then is the worker removed.
+func TestWorkerLeavesOnceItsSyncedContainerMoved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, leader, owner, other := syncedOwner(t)
+		if forced, err := c.leaveWaiting(t, owner); err != nil || forced {
+			t.Fatalf("leaving = forced %v, %v; want the cluster to record the removal, and no error", forced, err)
+		}
+		if err := c.stoppedOnItsOwn(owner); !errors.Is(err, daemon.ErrNodeRemoved) {
+			t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
+		}
+		c.Eventually(runs(other, "db"), other.Name+" does not run db, which moved to it")
+		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_REMOVED {
+			t.Errorf("the leader records the node that left as %v, want REMOVED", s)
+		}
+	})
+}
+
+// A worker whose Synced container no other node can take, as the other is
+// off, isn't removed, and stays a member that runs it; with force, it
+// leaves all the same, and the leader records its removal.
+func TestWorkerLeaveWaitsForItsSyncedContainerUnlessForced(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, leader, owner, other := syncedOwner(t)
+		c.Stop(other)
+		c.Advance(11 * time.Second)
+		_, err := c.leaveWaiting(t, owner)
+		if nm, ok := errors.AsType[*join.NotMovedError](err); !ok || nm.Words != "db didn't move" {
+			t.Fatalf("leaving = %v, want a join.NotMovedError saying %q", err, "db didn't move")
+		}
+		c.Advance(oneRound)
+		stillRunning(t, owner)
+		if !runs(owner, "db")() {
+			t.Errorf("%s stopped db, which didn't move", owner.Name)
+		}
+		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
+			t.Fatalf("the leader records the node that didn't leave as %v, want APPROVED", s)
+		}
+		if forced, err := owner.Core.Leave(t.Context(), true, false); err != nil || forced {
+			t.Fatalf("leaving with force = forced %v, %v; want the cluster to record the removal, and no error", forced, err)
+		}
+		if err := c.stoppedOnItsOwn(owner); !errors.Is(err, daemon.ErrNodeRemoved) {
+			t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
+		}
+		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_REMOVED {
+			t.Errorf("the leader records the node that left by force as %v, want REMOVED", s)
 		}
 	})
 }

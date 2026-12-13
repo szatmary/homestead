@@ -40,6 +40,8 @@ const (
 	PeerServiceMembersProcedure = "/homestead.v1.PeerService/Members"
 	// PeerServiceLeaveProcedure is the procedure name of the PeerService's Leave RPC.
 	PeerServiceLeaveProcedure = "/homestead.v1.PeerService/Leave"
+	// PeerServiceMoveSyncedOffProcedure is the procedure name of the PeerService's MoveSyncedOff RPC.
+	PeerServiceMoveSyncedOffProcedure = "/homestead.v1.PeerService/MoveSyncedOff"
 	// PeerServiceIssueSetupCodeProcedure is the procedure name of the PeerService's IssueSetupCode RPC.
 	PeerServiceIssueSetupCodeProcedure = "/homestead.v1.PeerService/IssueSetupCode"
 	// MirrorServiceApplyProcedure is the procedure name of the MirrorService's Apply RPC.
@@ -104,6 +106,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Leave"),
 			Procedure:  PeerServiceLeaveProcedure,
+		}
+	})
+	peerServiceMoveSyncedOffSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("MoveSyncedOff"),
+			Procedure:  PeerServiceMoveSyncedOffProcedure,
 		}
 	})
 	peerServiceIssueSetupCodeSpec = sync.OnceValue(func() connect.Spec {
@@ -171,6 +180,14 @@ type PeerServiceClient interface {
 	// does: one that doesn't move is Aborted, with a NotMoved detail, naming
 	// it, and the caller stays.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
+	// MoveSyncedOff asks the leader to move each Synced container the caller
+	// owns off it, as Leave does first, and answers once each has started on
+	// its new node. A worker that leaves asks it before Leave, as a member
+	// still, which follows the store and serves its copies to the new owners
+	// (spec §12, "Leaving and removal"). One that doesn't move is Aborted,
+	// with a NotMoved detail, naming it; what moved stays where it went. Only
+	// the leader answers, as with Leave.
+	MoveSyncedOff(context.Context, *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error)
 	// IssueSetupCode issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec
 	// §15, "Setup and login"): `homestead reset-password` on a leader-eligible
@@ -288,6 +305,14 @@ type PeerServiceHandler interface {
 	// does: one that doesn't move is Aborted, with a NotMoved detail, naming
 	// it, and the caller stays.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
+	// MoveSyncedOff asks the leader to move each Synced container the caller
+	// owns off it, as Leave does first, and answers once each has started on
+	// its new node. A worker that leaves asks it before Leave, as a member
+	// still, which follows the store and serves its copies to the new owners
+	// (spec §12, "Leaving and removal"). One that doesn't move is Aborted,
+	// with a NotMoved detail, naming it; what moved stays where it went. Only
+	// the leader answers, as with Leave.
+	MoveSyncedOff(context.Context, *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error)
 	// IssueSetupCode issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec
 	// §15, "Setup and login"): `homestead reset-password` on a leader-eligible
@@ -315,6 +340,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceRenewCertSpec(), Handler: adapter.renewCert},
 		connect.Method{Spec: peerServiceMembersSpec(), Handler: adapter.members},
 		connect.Method{Spec: peerServiceLeaveSpec(), Handler: adapter.leave},
+		connect.Method{Spec: peerServiceMoveSyncedOffSpec(), Handler: adapter.moveSyncedOff},
 		connect.Method{Spec: peerServiceIssueSetupCodeSpec(), Handler: adapter.issueSetupCode},
 	)
 }
@@ -380,6 +406,10 @@ func (UnimplementedPeerServiceHandler) Leave(context.Context, *v1.LeaveRequest) 
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Leave is not implemented")
 }
 
+func (UnimplementedPeerServiceHandler) MoveSyncedOff(context.Context, *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.MoveSyncedOff is not implemented")
+}
+
 func (UnimplementedPeerServiceHandler) IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.IssueSetupCode is not implemented")
 }
@@ -439,6 +469,14 @@ func (c *peerServiceClient) Members(ctx context.Context, req *v1.MembersRequest)
 func (c *peerServiceClient) Leave(ctx context.Context, req *v1.LeaveRequest) (*v1.LeaveResponse, error) {
 	var res v1.LeaveResponse
 	if err := c.client.CallUnary(ctx, peerServiceLeaveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peerServiceClient) MoveSyncedOff(ctx context.Context, req *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error) {
+	var res v1.MoveSyncedOffResponse
+	if err := c.client.CallUnary(ctx, peerServiceMoveSyncedOffSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -524,6 +562,18 @@ func (h peerServiceHandler) leave(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Leave(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peerServiceHandler) moveSyncedOff(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MoveSyncedOffRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.MoveSyncedOff(ctx, &req)
 	if err != nil {
 		return err
 	}

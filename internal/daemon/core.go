@@ -83,6 +83,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
@@ -148,7 +149,12 @@ type Config struct {
 	// names, which the form offers a new container. The daemon passes a
 	// *registry.Client over HTTPS; tests pass their own.
 	Registry imageReader
-	Log      *slog.Logger
+	// StorageClient is the node's storage-client, which mounts its
+	// containers' folders (folders.go). The daemon passes
+	// storage.NewLocalClient's, on its socket in DataDir; tests pass their
+	// own.
+	StorageClient pbconnect.StorageClientServiceClient
+	Log           *slog.Logger
 }
 
 // check returns the IP and the port that ListenAddr names (listenAddrOf);
@@ -173,6 +179,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"GPU", cfg.GPU == nil},
 		{"Engine", cfg.Engine == nil},
 		{"Registry", cfg.Registry == nil},
+		{"StorageClient", cfg.StorageClient == nil},
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {

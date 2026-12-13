@@ -87,7 +87,8 @@ const (
 // RemoveNode refuses a node whose record is REMOVED already with an error
 // that satisfies errors.Is(err, ErrRemovedAlready), and, unless force is
 // set, one whose Synced containers didn't move off it first with a
-// *NotMovedError.
+// *NotMovedError. MoveSyncedOff makes those moves alone, as RemoveNode
+// does first, and fails as it does.
 type Deps interface {
 	IsLeader() bool
 	LeaderAddr() (leader uuid.UUID, addr string, ok bool)
@@ -95,6 +96,7 @@ type Deps interface {
 	Store() *store.Store
 	UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error
 	RemoveNode(id uuid.UUID, force bool) error
+	MoveSyncedOff(ctx context.Context, id uuid.UUID) error
 	IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error)
 	IssueSetupCode(ctx context.Context) (string, error)
 	Clock() clock.Clock

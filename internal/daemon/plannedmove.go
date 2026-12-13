@@ -24,10 +24,13 @@ import (
 // started on its new node. The node still runs the container as it moves:
 // its storage-client drains its last calls to the nodes connected as the
 // container stops there, and the new owner takes what its copy still lacks
-// from the leaving node's copy before it starts.
+// from the leaving node's copy before it starts. For that the leaving node
+// must still follow the store, which moves the container, and serve its
+// copy: a node that leaves asks the leader for the moves (MoveSyncedOff)
+// before it departs (Leave).
 
-// RemovalMoveTimeout bounds the planned moves a removal makes first
-// (moveSyncedOff), all of them together.
+// RemovalMoveTimeout bounds the planned moves a removal, or a
+// MoveSyncedOff, makes (moveSyncedOff), all of them together.
 const RemovalMoveTimeout = 2 * time.Minute
 
 // moveSyncedOff makes a planned move of each Synced container node id owns,

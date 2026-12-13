@@ -196,6 +196,15 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID, force bool) error {
 	return c.endEligibility(ctx, id, removal)
 }
 
+// MoveSyncedOff moves each Synced container node id owns off it as planned
+// moves, and returns once each has started on its new node, or a
+// *join.NotMovedError (moveSyncedOff): as a removal does first, for a node
+// that leaves, and asks it before it departs (Leave). It is join.Server's.
+func (c *Core) MoveSyncedOff(ctx context.Context, id uuid.UUID) error {
+	c.requireMember("MoveSyncedOff")
+	return c.moveSyncedOff(ctx, id)
+}
+
 // trimOldRemoved trims each REMOVED record of s written before removal
 // trimmed records, which carries no removed_at (records.Check), as
 // RemoveNode now does (records.RemovedNode), with removed_at the wall time of
@@ -440,15 +449,21 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // whose removal is written, but not confirmed by the peer it handed off to,
 // returns ErrHandoffUnconfirmed: it keeps its files until a peer confirms
 // the removal, and then Run ends so; a hand-off that brought no peer up to
-// date changes nothing, and returns ErrHandoffTimeout. Asked to leave
+// date leaves the node a member, and returns ErrHandoffTimeout. Asked to leave
 // again, such a node, which no longer leads, its own record being REMOVED,
 // asks the leader as any other does; if none can be reached, it returns
 // ErrHandoffUnconfirmed again, as its removal is still written and not
-// confirmed (removalWritten). Without force, the removal first moves each
-// Synced container this node owns off it (removeNode, join.Server.Leave):
-// one that doesn't move changes nothing, and Leave returns an error that
-// satisfies errors.Is(err, join.ErrNotMoved); with force, it doesn't wait
-// for them.
+// confirmed (removalWritten).
+//
+// Without force, each Synced container this node owns first moves off it,
+// and starts on its new node, so that the new owner takes the calls this
+// node wrote. A leader moves them itself (removeNode). Any other node asks
+// the leader to (join.MoveSyncedOff) before it asks to leave, as a member
+// still: it departs only once the leader answers that they moved, so it
+// follows the store, which moves them, until then, and serves its copies
+// to the new owners. One that doesn't move leaves the node a member, and
+// Leave returns an error that wraps a *join.NotMovedError. With force, the
+// node doesn't wait for them.
 //
 // If no leader answers, Leave returns an error that satisfies errors.Is(err,
 // ErrNoLeaderAnswered), and the node keeps its files. Whether
@@ -485,18 +500,27 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 	case destroyCluster:
 		return false, ErrNotLastEligible
 	}
-	c.depart()
 	if c.IsLeader() {
+		c.depart()
 		// The role watch deletes the files once a peer confirms the removal.
 		err = c.removeNode(ctx, c.id.ID, force)
 		unreachable := errors.Is(err, ErrHandoffTimeout) || errors.Is(err, ErrHandoffUnconfirmed)
 		if !force || !unreachable {
 			if err != nil && !errors.Is(err, ErrHandoffUnconfirmed) {
-				c.stay() // nothing was written
+				c.stay() // its removal wasn't written
 			}
 			return false, err
 		}
 	} else {
+		if !force && !c.removalWritten() {
+			switch err := join.MoveSyncedOff(ctx, c.leaderFirst(), c.peerClient); {
+			case errors.Is(err, join.ErrNotMoved):
+				return false, err
+			case err != nil && !errors.Is(err, transport.ErrRemoved):
+				return false, fmt.Errorf("%w: no leader answered to move this node's Synced containers off it first, so it is still a member (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
+			}
+		}
+		c.depart()
 		err = join.Leave(ctx, c.id.ID, force, c.leaderFirst(), c.peerClient)
 		switch {
 		case err == nil, errors.Is(err, transport.ErrRemoved):
