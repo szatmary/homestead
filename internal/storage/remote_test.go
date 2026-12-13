@@ -229,6 +229,20 @@ func TestRemoteShareBreaksOnANodeAway(t *testing.T) {
 	}
 }
 
+// Closing a share whose session works has its node end the session.
+func TestRemoteShareCloseEndsTheSession(t *testing.T) {
+	s := newShareTest(t)
+	r, _ := s.openRemote(t)
+	if err := r.close(); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the node ends the session", func() bool {
+		s.server.mu.Lock()
+		defer s.server.mu.Unlock()
+		return s.server.sessions[mediaID][s.a.id] == nil
+	})
+}
+
 // Closing the share ends a call that waits for its node, with EIO.
 func TestRemoteShareCloseEndsCalls(t *testing.T) {
 	s := newShareTest(t)

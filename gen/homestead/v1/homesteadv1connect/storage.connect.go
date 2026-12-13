@@ -32,6 +32,8 @@ const (
 	ShareServiceCallProcedure = "/homestead.v1.ShareService/Call"
 	// ShareServiceCheckProcedure is the procedure name of the ShareService's Check RPC.
 	ShareServiceCheckProcedure = "/homestead.v1.ShareService/Check"
+	// ShareServiceCloseProcedure is the procedure name of the ShareService's Close RPC.
+	ShareServiceCloseProcedure = "/homestead.v1.ShareService/Close"
 	// StorageClientServiceSyncProcedure is the procedure name of the StorageClientService's Sync RPC.
 	StorageClientServiceSyncProcedure = "/homestead.v1.StorageClientService/Sync"
 )
@@ -56,6 +58,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("ShareService").Methods().ByName("Check"),
 			Procedure:  ShareServiceCheckProcedure,
+		}
+	})
+	shareServiceCloseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("ShareService").Methods().ByName("Close"),
+			Procedure:  ShareServiceCloseProcedure,
 		}
 	})
 )
@@ -99,6 +108,9 @@ type ShareServiceClient interface {
 	//   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
 	//   the folder can't be checked                            Internal
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
+	// Close ends the caller's session of a share, if it is the one named, as
+	// the caller unmounts the share. A session ended already is no error.
+	Close(context.Context, *v1.ShareServiceCloseRequest) (*v1.ShareServiceCloseResponse, error)
 }
 
 // NewShareServiceClient constructs a client for the homestead.v1.ShareService service. Multiple
@@ -146,6 +158,9 @@ type ShareServiceHandler interface {
 	//   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
 	//   the folder can't be checked                            Internal
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
+	// Close ends the caller's session of a share, if it is the one named, as
+	// the caller unmounts the share. A session ended already is no error.
+	Close(context.Context, *v1.ShareServiceCloseRequest) (*v1.ShareServiceCloseResponse, error)
 }
 
 // RegisterShareServiceHandler registers svc as the homestead.v1.ShareService implementation on
@@ -156,6 +171,7 @@ func RegisterShareServiceHandler(server *connect.Server, svc ShareServiceHandler
 		connect.Method{Spec: shareServiceOpenSpec(), Handler: adapter.open},
 		connect.Method{Spec: shareServiceCallSpec(), Handler: adapter.call},
 		connect.Method{Spec: shareServiceCheckSpec(), Handler: adapter.check},
+		connect.Method{Spec: shareServiceCloseSpec(), Handler: adapter.close},
 	)
 }
 
@@ -172,6 +188,10 @@ func (UnimplementedShareServiceHandler) Call(context.Context, *v1.ShareServiceCa
 
 func (UnimplementedShareServiceHandler) Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ShareService.Check is not implemented")
+}
+
+func (UnimplementedShareServiceHandler) Close(context.Context, *v1.ShareServiceCloseRequest) (*v1.ShareServiceCloseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ShareService.Close is not implemented")
 }
 
 type shareServiceClient struct {
@@ -197,6 +217,14 @@ func (c *shareServiceClient) Call(ctx context.Context, req *v1.ShareServiceCallR
 func (c *shareServiceClient) Check(ctx context.Context, req *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error) {
 	var res v1.ShareServiceCheckResponse
 	if err := c.client.CallUnary(ctx, shareServiceCheckSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *shareServiceClient) Close(ctx context.Context, req *v1.ShareServiceCloseRequest) (*v1.ShareServiceCloseResponse, error) {
+	var res v1.ShareServiceCloseResponse
+	if err := c.client.CallUnary(ctx, shareServiceCloseSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -234,6 +262,18 @@ func (h shareServiceHandler) check(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	res, err := h.svc.Check(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h shareServiceHandler) close(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ShareServiceCloseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Close(ctx, &req)
 	if err != nil {
 		return err
 	}

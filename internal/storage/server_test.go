@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -220,6 +221,57 @@ func TestShareServerRunsACallOnce(t *testing.T) {
 	wantCode(t, "a call numbered below those answered", err, connect.CodeFailedPrecondition)
 	_, err = s.callNumbered(t, s.a, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Call: read.GetCall()})
 	wantCode(t, "a call with no number", err, connect.CodeInvalidArgument)
+}
+
+// Close ends the caller's session, and its files with it; a session ended
+// already closes as well.
+func TestShareServerClosesASession(t *testing.T) {
+	s := newShareTest(t)
+	session := s.open(t, s.a)
+	s.create(t, s.a, session, "file")
+	client, ctx := s.client(t, s.a)
+	for range 2 {
+		if _, err := client.Close(ctx, &pb.ShareServiceCloseRequest{ShareId: mediaID, Session: session}); err != nil {
+			t.Fatalf("Close = %v", err)
+		}
+	}
+	_, err := s.call(t, s.a, session, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."})
+	wantCode(t, "Call in the session closed", err, connect.CodeNotFound)
+	s.server.mu.Lock()
+	defer s.server.mu.Unlock()
+	if s.server.sessions[mediaID][s.a.id] != nil {
+		t.Error("the session closed is still held")
+	}
+}
+
+// A session that goes unused, with no call running, is given up; one in
+// use, or with a call running, is kept.
+func TestShareServerGivesUpAnUnusedSession(t *testing.T) {
+	s := newShareTest(t)
+	const after = 300 * time.Millisecond
+	s.server.abandonedAfter = after
+	id := s.open(t, s.a)
+	for range 6 {
+		time.Sleep(after / 3)
+		if _, err := s.call(t, s.a, id, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}); err != nil {
+			t.Fatalf("a call in a session in use = %v", err)
+		}
+	}
+	held := func() *session {
+		s.server.mu.Lock()
+		defer s.server.mu.Unlock()
+		return s.server.sessions[mediaID][s.a.id]
+	}
+	sess := held()
+	sess.begin()
+	time.Sleep(2 * after)
+	if held() != sess {
+		t.Fatal("a session with a call running was given up")
+	}
+	sess.finish(after)
+	eventually(t, "the session unused is given up", func() bool { return held() == nil })
+	_, err := s.call(t, s.a, id, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."})
+	wantCode(t, "Call in the session given up", err, connect.CodeNotFound)
 }
 
 // Check finds a folder the homestead account can list, and make and remove

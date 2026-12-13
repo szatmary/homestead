@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -25,6 +26,9 @@ type ShareServer struct {
 	handles *handleSource
 	ownDirs []string // where this node keeps its own files, which no share reaches
 	log     *slog.Logger
+	// abandonedAfter is how long a session goes unused before it is given
+	// up: sessionAbandonedAfter, but in tests.
+	abandonedAfter time.Duration
 
 	mu       sync.Mutex
 	view     ShareView
@@ -46,7 +50,10 @@ type ServedShare struct {
 // NewShareServer returns the ShareService of this node, whose own files are
 // in ownDirs (nodefiles.OwnDirs), which serves no share until SetView.
 func NewShareServer(ownDirs []string, log *slog.Logger) *ShareServer {
-	return &ShareServer{handles: newHandleSource(), ownDirs: ownDirs, log: log, sessions: map[string]map[uuid.UUID]*session{}}
+	return &ShareServer{
+		handles: newHandleSource(), ownDirs: ownDirs, log: log, abandonedAfter: sessionAbandonedAfter,
+		sessions: map[string]map[uuid.UUID]*session{},
+	}
 }
 
 // SetView sets the shares this node keeps, which the server takes over: the
@@ -61,11 +68,8 @@ func (s *ShareServer) SetView(v ShareView) {
 		for node, sess := range byNode {
 			if !s.allows(id, node, sess.path) {
 				ended = append(ended, sess)
-				delete(byNode, node)
+				s.forget(id, node)
 			}
-		}
-		if len(byNode) == 0 {
-			delete(s.sessions, id)
 		}
 	}
 	s.mu.Unlock()
@@ -83,6 +87,7 @@ func (s *ShareServer) allows(id string, node uuid.UUID, path string) bool {
 // logging what doesn't close.
 func (s *ShareServer) end(sessions []*session) {
 	for _, sess := range sessions {
+		sess.unused.Stop()
 		if err := sess.folder.close(); err != nil {
 			s.log.Warn("storage: an ended share session's files didn't all close", "folder", sess.path, "err", err)
 		}
@@ -112,7 +117,7 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 	if err != nil {
 		return nil, folderRefusal(fmt.Errorf("storage: the folder of share %s: %w", id, err))
 	}
-	sess := newSession(f, sh.Folder)
+	sess := newSession(f, sh.Folder, s.abandonedAfter, func(sess *session) { s.giveUp(id, node, sess) })
 	s.mu.Lock()
 	if !s.allows(id, node, sess.path) {
 		s.mu.Unlock()
@@ -129,6 +134,46 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 		s.end([]*session{old})
 	}
 	return &pb.ShareServiceOpenResponse{Session: sess.id}, nil
+}
+
+// giveUp ends sess, node's session of share id, which has gone unused, if
+// it is still the node's session, and no call has begun in it since.
+func (s *ShareServer) giveUp(id string, node uuid.UUID, sess *session) {
+	s.mu.Lock()
+	if s.sessions[id][node] != sess || !sess.idle() {
+		s.mu.Unlock()
+		return
+	}
+	s.forget(id, node)
+	s.mu.Unlock()
+	s.log.Info("storage: a node's session of a share went unused, and was ended", "share", id, "node", node)
+	s.end([]*session{sess})
+}
+
+// forget forgets node's session of share id. s.mu is held.
+func (s *ShareServer) forget(id string, node uuid.UUID) {
+	delete(s.sessions[id], node)
+	if len(s.sessions[id]) == 0 {
+		delete(s.sessions, id)
+	}
+}
+
+// Close ends the caller's session of a share, as storage.proto states.
+func (s *ShareServer) Close(ctx context.Context, req *pb.ShareServiceCloseRequest) (*pb.ShareServiceCloseResponse, error) {
+	node, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	sess := s.sessions[req.GetShareId()][node]
+	if sess == nil || sess.id != req.GetSession() {
+		s.mu.Unlock()
+		return &pb.ShareServiceCloseResponse{}, nil
+	}
+	s.forget(req.GetShareId(), node)
+	s.mu.Unlock()
+	s.end([]*session{sess})
+	return &pb.ShareServiceCloseResponse{}, nil
 }
 
 // served returns share id, if this node keeps it and node may call it.
@@ -158,6 +203,8 @@ func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest)
 	if sess == nil || sess.id != req.GetSession() {
 		return nil, connect.Errorf(connect.CodeNotFound, "storage: node %s has no session %q of share %s", node, req.GetSession(), req.GetShareId())
 	}
+	sess.begin()
+	defer sess.finish(s.abandonedAfter)
 	result, err := sess.run(ctx, req.GetNumber(), req.GetAnsweredBelow(), req.GetCall())
 	if err != nil {
 		return nil, err

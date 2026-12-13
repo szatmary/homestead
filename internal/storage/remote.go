@@ -36,6 +36,9 @@ import (
 const (
 	retryFor       = 30 * time.Second
 	shareKeepalive = 20 * time.Second
+	// shareCloseTimeout bounds the call that ends a session as its share
+	// is unmounted, which nothing waits for.
+	shareCloseTimeout = 10 * time.Second
 )
 
 // credentials are the TLS credentials the storage-client calls other nodes
@@ -173,6 +176,7 @@ type remoteShare struct {
 
 	mu      sync.Mutex
 	broken  error               // why the session broke, in a few words: nil while it works
+	closed  bool                // close has run
 	last    uint64              // the number of the last call made
 	waiting map[uint64]struct{} // the numbers of the calls that await their answers
 }
@@ -328,12 +332,30 @@ func (r *remoteShare) problem() error {
 	return r.broken
 }
 
-// close ends every call, and the keepalive. The node ends the session as
-// the next one opens, or as this node no longer may call it: the files
-// opened in it are closed then.
+// close ends every call, and the keepalive, and, unless the session is
+// broken, has the node end it, closing the files opened in it, without
+// waiting for its answer: a node that doesn't answer gives the session up
+// once it goes unused.
 func (r *remoteShare) close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.closed {
+		return nil
+	}
+	r.closed = true
 	r.endCalls()
+	if r.broken == nil {
+		go r.endSession()
+	}
 	return nil
+}
+
+// endSession has the node end the session, within shareCloseTimeout, and
+// logs a failure: the node gives the session up in time all the same.
+func (r *remoteShare) endSession() {
+	ctx, cancel := context.WithTimeout(transport.WithPeer(context.Background(), r.node), shareCloseTimeout)
+	defer cancel()
+	if _, err := r.service.Close(ctx, &pb.ShareServiceCloseRequest{ShareId: r.share, Session: r.session}); err != nil {
+		r.log.Info("storage: a share's node didn't end the session as it was unmounted", "err", err)
+	}
 }
