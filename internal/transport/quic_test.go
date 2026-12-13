@@ -98,8 +98,8 @@ func TestNodeH3ClientChecksPeer(t *testing.T) {
 	}
 
 	_, _, err := fetch(WithPeer(t.Context(), other.id), client, srv.url+"/node")
-	if !errors.Is(err, ErrUnexpectedPeer) {
-		t.Fatalf("a call meant for another node = %v, want %v", err, ErrUnexpectedPeer)
+	if !errors.Is(err, ErrUnexpectedPeer) || RefusalOf(err) != RefusedPeer {
+		t.Fatalf("a call meant for another node = %v, refused as %v; want %v, RefusedPeer", err, RefusalOf(err), ErrUnexpectedPeer)
 	}
 	for what, part := range map[string]string{"expected node": other.id.String(), "node that answered": serverNode.id.String()} {
 		if !strings.Contains(err.Error(), part) {

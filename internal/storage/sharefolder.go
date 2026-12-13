@@ -249,7 +249,10 @@ func CheckRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node, 
 		return folderProblem(node, refused, "can't check the folder")
 	}
 	if !nodeRefused(err) {
-		return Offline(node, err)
+		return unreached(node, err)
+	}
+	if connect.CodeOf(err) == connect.CodePermissionDenied {
+		return &shareProblem{words: node + " refused the check", cause: err}
 	}
 	return &shareProblem{words: node + " can't check the folder", cause: err}
 }

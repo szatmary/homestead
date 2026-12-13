@@ -462,7 +462,8 @@ func NewCore(cfg Config) (*Core, error) {
 		deviceReads:       failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
 	c.folders = newFolderStorage(c)
-	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), cfg.Log)
+	// Only a node that may lead has a folder checked, as a share is saved.
+	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), func(node uuid.UUID) bool { return c.view.ranked(node) }, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, cfg.Clock, cfg.Log)
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {

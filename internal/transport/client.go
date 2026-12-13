@@ -218,7 +218,7 @@ func (t *nodeTransport) presentCurrent(ctx context.Context) error {
 func (t *nodeTransport) checkServer(resp *http.Response, addr string, want uuid.UUID) error {
 	got, err := t.verify.check(resp.TLS.PeerCertificates, false)
 	if err != nil {
-		return fmt.Errorf("transport: the server at %s: %w", addr, err)
+		return fmt.Errorf("%w: the server at %s: %w", errServerFailsChecks, addr, err)
 	}
 	if got != want {
 		return fmt.Errorf("%w: the call to %s was meant for node %s, but node %s answered", ErrUnexpectedPeer, addr, want, got)

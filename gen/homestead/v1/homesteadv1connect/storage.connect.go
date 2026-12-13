@@ -103,7 +103,10 @@ type ShareServiceClient interface {
 	// where Homestead keeps its own files, nor /dev, and the homestead account
 	// can make and remove a file in it.
 	//
+	// Only a node that may lead calls it, as a share is saved on the leader.
+	//
 	//   Refusal                                                Code
+	//   the caller may not lead                                PermissionDenied
 	//   a path that isn't absolute and clean                   InvalidArgument
 	//   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
 	//   the folder can't be checked                            Internal
@@ -153,7 +156,10 @@ type ShareServiceHandler interface {
 	// where Homestead keeps its own files, nor /dev, and the homestead account
 	// can make and remove a file in it.
 	//
+	// Only a node that may lead calls it, as a share is saved on the leader.
+	//
 	//   Refusal                                                Code
+	//   the caller may not lead                                PermissionDenied
 	//   a path that isn't absolute and clean                   InvalidArgument
 	//   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
 	//   the folder can't be checked                            Internal

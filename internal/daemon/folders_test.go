@@ -790,3 +790,47 @@ func TestCheckShareFolder(t *testing.T) {
 		}
 	}
 }
+
+// A share's folder on another node is checked there, over the node port,
+// and each failure is the few words that name what went wrong there.
+func TestCheckShareFolderOnAnotherNode(t *testing.T) {
+	c := clock.NewFake(time.Now())
+	leader := startDaemon(t, daemonConfig(t, shortDir(t), "leader", c))
+	leader.initialized(t)
+	joiner := joinedDaemon(t, leader, daemonConfig(t, shortDir(t), "joiner", c), pb.Priority_PRIORITY_NORMAL)
+	core := leader.member(t)
+	id := joiner.member(t).ID()
+	folder := t.TempDir()
+	leader.await(t, "the joiner checks a folder for the leader", func() bool {
+		return core.checkShareFolder(t.Context(), id, folder) == nil
+	})
+	file := filepath.Join(folder, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		filepath.Join(folder, "gone"): "no such folder on joiner",
+		file:                          "not a folder",
+		joiner.cfg.DataDir:            "Homestead's own folder",
+	}
+	if os.Geteuid() != 0 {
+		unreadable := filepath.Join(folder, "unreadable")
+		locked := filepath.Join(folder, "locked")
+		if err := errors.Join(os.Mkdir(unreadable, 0o300), os.Mkdir(locked, 0o500)); err != nil {
+			t.Fatal(err)
+		}
+		cases[unreadable] = "Homestead can't read there"
+		cases[locked] = "Homestead can't write there"
+	}
+	for path, want := range cases {
+		if err := core.checkShareFolder(t.Context(), id, path); err == nil || err.Error() != want {
+			t.Errorf("checkShareFolder(%s) on the joiner = %v, want %q", path, err, want)
+		}
+	}
+	if err := joiner.shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.checkShareFolder(t.Context(), id, folder); err == nil || err.Error() != "joiner is offline" {
+		t.Errorf("checkShareFolder with the joiner stopped = %v, want \"joiner is offline\"", err)
+	}
+}

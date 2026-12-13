@@ -15,7 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/ca"
 )
 
 // remoteMedia is Media as node a mounts it from hub1, at the shareTest's
@@ -80,6 +80,7 @@ func TestOpenRemoteShareSaysWhyNot(t *testing.T) {
 			s.server.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.b.id}}})
 		},
 		"no such folder on hub1": func(s *shareTest) { os.Remove(s.folder) },
+		"hub1 refused this node": func(s *shareTest) { s.cluster.setMember(s.a.id, ca.Removed()) },
 	} {
 		t.Run(want, func(t *testing.T) {
 			s := newShareTest(t)
@@ -199,7 +200,7 @@ func TestRemoteShareBreaksOnANodeRestarted(t *testing.T) {
 	s := newShareTest(t)
 	r, breaks := s.openRemote(t)
 	s.port.stop()
-	restarted := NewShareServer(nodefiles.OwnDirs(s.hub.dir), slog.New(slog.DiscardHandler))
+	restarted := s.newServer()
 	restarted.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}}})
 	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, restarted)
 	if resp := r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}); syscall.Errno(resp.GetErrno()) != syscall.EIO {

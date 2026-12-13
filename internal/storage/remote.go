@@ -146,6 +146,23 @@ func Offline(node string, cause error) error {
 	return &shareProblem{words: node + " is offline", cause: cause}
 }
 
+// unreached is the problem of a call to node, by name, that failed with err
+// with no verdict of the node's: whether one of them refused the other's
+// certificate, and otherwise that the node can't be reached.
+func unreached(node string, err error) error {
+	if errors.Is(err, transport.ErrNotMember) {
+		// The node's records lag this node's, as for a node just approved.
+		return &shareProblem{words: "waiting for " + node, cause: err}
+	}
+	switch transport.RefusalOf(err) {
+	case transport.RefusedByPeer:
+		return &shareProblem{words: node + " refused this node", cause: err}
+	case transport.RefusedPeer:
+		return &shareProblem{words: node + "'s certificate refused", cause: err}
+	}
+	return Offline(node, err)
+}
+
 // nodeRefused reports whether a call that failed with err reached its node,
 // which refused it, and isn't a node that wasn't ready: one that answers
 // Unavailable or DeadlineExceeded is as one that doesn't answer.
@@ -211,7 +228,7 @@ func openProblem(node string, err error) error {
 		return folderProblem(node, refused, "refused the share")
 	}
 	if !nodeRefused(err) {
-		return Offline(node, err)
+		return unreached(node, err)
 	}
 	switch connect.CodeOf(err) {
 	case connect.CodeNotFound, connect.CodePermissionDenied:
@@ -240,7 +257,8 @@ func (r *remoteShare) keepAlive() {
 
 // call runs req in the share, in the session. A call whose connection
 // failed is sent again, with its number, for retryFor from the first
-// failure; then, or after a refusal, the session breaks, and the call fails
+// failure; then, or after a refusal, by the node or of its certificate
+// (unreached), the session breaks, and the call fails
 // with EIO, as every call does once the session is broken or the share
 // closed. A kernel interrupt doesn't end it (fileServer).
 func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
@@ -263,6 +281,9 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 			// The session has ended: the node restarted, or no longer
 			// serves this node the share.
 			r.breakWith(&shareProblem{words: "lost the connection to " + r.nodeName, cause: err})
+			return errnoResponse(syscall.EIO)
+		case transport.RefusalOf(err) != transport.NotRefused:
+			r.breakWith(unreached(r.nodeName, err))
 			return errnoResponse(syscall.EIO)
 		}
 		if giveUp.IsZero() {

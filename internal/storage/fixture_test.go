@@ -125,6 +125,14 @@ func newTestCluster(t *testing.T) *testCluster {
 	return c
 }
 
+// setMember records node id's membership as m, as the nodes' records come
+// to hold it.
+func (c *testCluster) setMember(id uuid.UUID, m ca.Membership) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.members[id] = m
+}
+
 func (c *testCluster) lookup(id uuid.UUID) ca.Membership {
 	c.mu.Lock()
 	defer c.mu.Unlock()

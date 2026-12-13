@@ -25,7 +25,10 @@ import (
 type ShareServer struct {
 	handles *handleSource
 	ownDirs []string // where this node keeps its own files, which no share reaches
-	log     *slog.Logger
+	// mayCheck reports whether a node may have this node check a folder:
+	// one that may lead, as a share is saved on the leader.
+	mayCheck func(node uuid.UUID) bool
+	log      *slog.Logger
 	// abandonedAfter is how long a session goes unused before it is given
 	// up: sessionAbandonedAfter, but in tests.
 	abandonedAfter time.Duration
@@ -48,10 +51,11 @@ type ServedShare struct {
 }
 
 // NewShareServer returns the ShareService of this node, whose own files are
-// in ownDirs (nodefiles.OwnDirs), which serves no share until SetView.
-func NewShareServer(ownDirs []string, log *slog.Logger) *ShareServer {
+// in ownDirs (nodefiles.OwnDirs), which checks a folder for the nodes
+// mayCheck allows, and serves no share until SetView.
+func NewShareServer(ownDirs []string, mayCheck func(node uuid.UUID) bool, log *slog.Logger) *ShareServer {
 	return &ShareServer{
-		handles: newHandleSource(), ownDirs: ownDirs, log: log, abandonedAfter: sessionAbandonedAfter,
+		handles: newHandleSource(), ownDirs: ownDirs, mayCheck: mayCheck, log: log, abandonedAfter: sessionAbandonedAfter,
 		sessions: map[string]map[uuid.UUID]*session{},
 	}
 }
@@ -213,8 +217,15 @@ func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest)
 }
 
 // Check checks a folder for a share, as storage.proto states
-// (checkFolder).
-func (s *ShareServer) Check(_ context.Context, req *pb.ShareServiceCheckRequest) (*pb.ShareServiceCheckResponse, error) {
+// (checkFolder), for a node that may lead.
+func (s *ShareServer) Check(ctx context.Context, req *pb.ShareServiceCheckRequest) (*pb.ShareServiceCheckResponse, error) {
+	node, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !s.mayCheck(node) {
+		return nil, connect.Errorf(connect.CodePermissionDenied, "storage: node %s may not check a folder: only a node that may lead does", node)
+	}
 	dir := req.GetPath()
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: %q isn't an absolute, clean path", dir)

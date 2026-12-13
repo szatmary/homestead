@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/quic-go/quic-go"
+
 	"github.com/szatmary/homestead/internal/ca"
 )
 
@@ -97,5 +99,59 @@ func refusalError(resp *http.Response) error {
 			return r.err
 		}
 	}
-	return fmt.Errorf("transport: a peer refused this node's call, giving the reason %q", reason)
+	return fmt.Errorf("%w, giving the reason %q", errRefusedForAnotherReason, reason)
+}
+
+// errRefusedForAnotherReason is a refusal by RequireNode for a reason with
+// no error of its own.
+var errRefusedForAnotherReason = errors.New("transport: a peer refused this node's call")
+
+// errServerFailsChecks means a node call was answered by a server whose
+// certificate fails this node's peer checks now.
+var errServerFailsChecks = errors.New("transport: the server's certificate fails the peer checks")
+
+// Refusal is how a node call was refused, as RefusalOf tells.
+type Refusal int
+
+const (
+	// NotRefused means the call wasn't refused: it failed some other way,
+	// as a call to a node that can't be reached does.
+	NotRefused Refusal = iota
+	// RefusedByPeer means the node called refused this node: RequireNode
+	// refused the call (ErrRemoved, ErrNotMember, ErrKeyMismatch, ErrExpired
+	// or another reason), or the handshake refused its certificate.
+	RefusedByPeer
+	// RefusedPeer means this node refused the server that answered: its
+	// certificate failed the peer checks, at the handshake or on the
+	// response, or it named another node (ErrUnexpectedPeer).
+	RefusedPeer
+)
+
+// RefusalOf returns how a NodeClient or NodeH3Client call that failed with
+// err was refused, if it was.
+func RefusalOf(err error) Refusal {
+	for _, r := range refusals {
+		if errors.Is(err, r.err) {
+			return RefusedByPeer
+		}
+	}
+	for _, r := range refusals {
+		// A peer check's own error: this node's check of the server failed.
+		if errors.Is(err, r.cause) {
+			return RefusedPeer
+		}
+	}
+	switch {
+	case errors.Is(err, errRefusedForAnotherReason):
+		return RefusedByPeer
+	case errors.Is(err, errServerFailsChecks), errors.Is(err, ErrUnexpectedPeer):
+		return RefusedPeer
+	}
+	if e, ok := errors.AsType[*quic.TransportError](err); ok && e.ErrorCode.IsCryptoError() {
+		if e.Remote {
+			return RefusedByPeer
+		}
+		return RefusedPeer
+	}
+	return NotRefused
 }

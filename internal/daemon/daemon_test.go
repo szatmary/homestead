@@ -254,6 +254,34 @@ func joined(ctx context.Context, client pbconnect.LocalServiceClient, addr strin
 	}
 }
 
+// joinedDaemon runs a daemon of cfg until the test ends, joined to leader's
+// cluster through leader, which approves it at priority, and returns once
+// it is a member.
+func joinedDaemon(t *testing.T, leader *running, cfg Config, priority pb.Priority) *running {
+	t.Helper()
+	r := startDaemon(t, cfg)
+	stream, err := r.client.Join(t.Context(), &pb.LocalServiceJoinRequest{Address: leader.cfg.ListenAddr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	if msg, err := stream.Receive(); err != nil || len(msg.GetCode()) != 6 {
+		t.Fatalf("Join's first message is %v, %v; want the six-digit code", msg, err)
+	}
+	id, err := nodefiles.LoadIdentity(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.member(t).Joins().Approve(id.ID, priority); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := stream.Receive(); err != nil || msg.GetOutcome().GetState() != pb.JoinState_JOIN_STATE_APPROVED {
+		t.Fatalf("Join's next message is %v, %v; want the outcome, APPROVED", msg, err)
+	}
+	r.await(t, "the joined node is a member", func() bool { return r.d.State() == Member })
+	return r
+}
+
 // dirHash is a hash of the names and contents of the files in dir: the
 // regular files, which the socket is not.
 func dirHash(t *testing.T, dir string) string {

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/quic-go/quic-go"
 
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
@@ -343,7 +344,34 @@ func TestRefusalIsTypedError(t *testing.T) {
 					t.Fatalf("err = %v, want %v and no other refusal error", err, tc.want)
 				}
 			}
+			if got := RefusalOf(err); got != RefusedByPeer {
+				t.Errorf("RefusalOf(%v) = %v, want RefusedByPeer", err, got)
+			}
 		})
+	}
+}
+
+// RefusalOf tells a peer's refusal of this node from this node's refusal of
+// the server that answered, and either from any other failure.
+func TestRefusalOf(t *testing.T) {
+	for _, tc := range []struct {
+		what string
+		err  error
+		want Refusal
+	}{
+		{"a peer's refusal, wrapped", fmt.Errorf("call: %w", ErrNotMember), RefusedByPeer},
+		{"a peer's refusal of a reason unknown", fmt.Errorf("%w, giving the reason %q", errRefusedForAnotherReason, "new"), RefusedByPeer},
+		{"the server's certificate failing a check", fmt.Errorf("%w: %w", errServerFailsChecks, ca.ErrExpired), RefusedPeer},
+		{"a check's own error, from a handshake", fmt.Errorf("tls: %w", ca.ErrRemoved), RefusedPeer},
+		{"another node answering", ErrUnexpectedPeer, RefusedPeer},
+		{"a handshake the peer refused", &quic.TransportError{Remote: true, ErrorCode: 0x100 + 42}, RefusedByPeer},
+		{"a handshake this node refused", &quic.TransportError{ErrorCode: 0x100 + 42}, RefusedPeer},
+		{"a connection gone quiet", &quic.IdleTimeoutError{}, NotRefused},
+		{"no route", errors.New("no route to host"), NotRefused},
+	} {
+		if got := RefusalOf(tc.err); got != tc.want {
+			t.Errorf("RefusalOf(%s) = %v, want %v", tc.what, got, tc.want)
+		}
 	}
 }
 
@@ -366,6 +394,9 @@ func TestNodeClientChecksServer(t *testing.T) {
 			_, _, err := fetch(WithPeer(t.Context(), serverNode.id), c.nodeClient(t, c.join(t, c.now)), srv.url+"/public")
 			if !errors.Is(err, tc.want) || !strings.Contains(err.Error(), serverNode.id.String()) {
 				t.Fatalf("err = %v, want the server's certificate refused with %v", err, tc.want)
+			}
+			if got := RefusalOf(err); got != RefusedPeer {
+				t.Errorf("RefusalOf(%v) = %v, want RefusedPeer", err, got)
 			}
 		})
 	}

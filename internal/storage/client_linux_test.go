@@ -351,7 +351,7 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 	}
 
 	s.port.stop()
-	restarted := NewShareServer(nodefiles.OwnDirs(s.hub.dir), slog.New(slog.DiscardHandler))
+	restarted := s.newServer()
 	restarted.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}}})
 	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, restarted)
 	if _, err := held.Write([]byte(" lost")); err == nil {

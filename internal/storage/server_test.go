@@ -16,6 +16,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -24,7 +25,8 @@ import (
 const mediaID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
 
 // shareTest is node hub1 serving share Media, a folder of its own, over
-// HTTP/3, to node a: node b may not call it.
+// HTTP/3, to node a: node b may not call it. Node b may lead, and so have
+// hub1 check a folder; a may not.
 type shareTest struct {
 	cluster  *testCluster
 	hub      *testNode
@@ -43,10 +45,15 @@ func newShareTest(t *testing.T) *shareTest {
 	if err := os.Mkdir(s.folder, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	s.server = NewShareServer(nodefiles.OwnDirs(s.hub.dir), slog.New(slog.DiscardHandler))
+	s.server = s.newServer()
 	s.server.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}}})
 	s.port = c.serve(t, s.hub, s.server)
 	return s
+}
+
+// newServer returns hub1's ShareService, as hub1 makes it as it starts.
+func (s *shareTest) newServer() *ShareServer {
+	return NewShareServer(nodefiles.OwnDirs(s.hub.dir), func(node uuid.UUID) bool { return node == s.b.id }, slog.New(slog.DiscardHandler))
 }
 
 // client is node n's client of hub1's ShareService, and a context for its
@@ -341,7 +348,7 @@ func TestCheck(t *testing.T) {
 // node where they say where: checked on this node, or on another.
 func TestFolderCheckWords(t *testing.T) {
 	s := newShareTest(t)
-	h := s.a.h3Client()
+	h := s.b.h3Client()
 	for _, tc := range []struct{ path, want string }{
 		{filepath.Join(s.folder, "gone"), "no such folder on hub1"},
 		{s.hub.dir, "Homestead's own folder"},
@@ -356,6 +363,17 @@ func TestFolderCheckWords(t *testing.T) {
 	}
 	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err != nil {
 		t.Errorf("CheckRemoteFolder of a folder that can be a share's = %v", err)
+	}
+	if err := CheckRemoteFolder(t.Context(), s.a.h3Client(), s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 refused the check" {
+		t.Errorf("CheckRemoteFolder by a node that may not lead = %v, want \"hub1 refused the check\"", err)
+	}
+	s.cluster.setMember(s.a.id, ca.NotMember())
+	if err := CheckRemoteFolder(t.Context(), s.a.h3Client(), s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "waiting for hub1" {
+		t.Errorf("CheckRemoteFolder by a node hub1 has no record of = %v, want \"waiting for hub1\"", err)
+	}
+	s.cluster.setMember(s.b.id, ca.Removed())
+	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 refused this node" {
+		t.Errorf("CheckRemoteFolder by a node removed = %v, want \"hub1 refused this node\"", err)
 	}
 	s.port.stop()
 	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 is offline" {

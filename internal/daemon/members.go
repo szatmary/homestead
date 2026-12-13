@@ -104,6 +104,13 @@ func (v *memberView) member(id uuid.UUID) (pb.Priority, bool) {
 	return n.priority, true
 }
 
+// ranked reports whether node id may lead: it is an APPROVED member whose
+// priority is not NEVER.
+func (v *memberView) ranked(id uuid.UUID) bool {
+	priority, ok := v.member(id)
+	return ok && priority != pb.Priority_PRIORITY_NEVER
+}
+
 // lookup is the member lookup of the peer checks (ca.VerifyPeer), as
 // records.Membership answers it for the view's record of id, or for none.
 func (v *memberView) lookup(id uuid.UUID) ca.Membership {
