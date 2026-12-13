@@ -1116,6 +1116,7 @@ export const ShareService: GenService<{
    *   the call's number is below answered_below, as sent     FailedPrecondition
    *     on any call before
    *   the session has ended, or the share isn't this node's  NotFound
+   *   the call, sent again, ended before the first had run   Unavailable
    *
    * @generated from rpc homestead.v1.ShareService.Call
    */

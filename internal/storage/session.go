@@ -91,9 +91,11 @@ func readsOnly(op pb.FileOp) bool {
 
 // run runs req, the call numbered number, in the session, and returns its
 // answer: a call that changes the folder, sent before, isn't run again, and
-// gets the first one's answer once that has run, or ctx ends first. The
-// answers of the calls numbered below answeredBelow are forgotten, and
-// those calls, a copy that comes late, are refused.
+// gets the first one's answer once that has run. One whose ctx ends first,
+// as it does as this node's run ends, answers Unavailable: its node sends
+// it again, and gets the first one's answer then, or finds the session
+// ended. The answers of the calls numbered below answeredBelow are
+// forgotten, and those calls, a copy that comes late, are refused.
 func (s *session) run(ctx context.Context, number, answeredBelow uint64, req *pb.FileCallRequest) (*pb.FileCallResponse, error) {
 	if number == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "storage: the call has no number")
@@ -121,7 +123,7 @@ func (s *session) run(ctx context.Context, number, answeredBelow uint64, req *pb
 		case <-c.done:
 			return c.result, nil
 		case <-ctx.Done():
-			return nil, connect.NewError(connect.CodeCanceled, "storage: the call ended before the first that it repeats had run").WithCause(ctx.Err())
+			return nil, connect.NewError(connect.CodeUnavailable, "storage: the call ended before the first that it repeats had run").WithCause(ctx.Err())
 		}
 	}
 	c := &running{done: make(chan struct{})}

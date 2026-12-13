@@ -97,6 +97,7 @@ type ShareServiceClient interface {
 	//   the call's number is below answered_below, as sent     FailedPrecondition
 	//     on any call before
 	//   the session has ended, or the share isn't this node's  NotFound
+	//   the call, sent again, ended before the first had run   Unavailable
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's: it is a
 	// folder, with its symbolic links resolved, that reaches no directory
@@ -150,6 +151,7 @@ type ShareServiceHandler interface {
 	//   the call's number is below answered_below, as sent     FailedPrecondition
 	//     on any call before
 	//   the session has ended, or the share isn't this node's  NotFound
+	//   the call, sent again, ended before the first had run   Unavailable
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's: it is a
 	// folder, with its symbolic links resolved, that reaches no directory
