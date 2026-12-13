@@ -220,6 +220,56 @@ func TestRemoteShareWaitsForASlowCall(t *testing.T) {
 	}
 }
 
+// A long call that sees two blips, the node answering between them, waits
+// out each: its retries run for retryFor from the first failure after the
+// node last answered, not from its first failure.
+func TestRemoteShareRenewsItsRetriesOnceTheNodeAnswers(t *testing.T) {
+	s := newShareTest(t)
+	held, release := make(chan struct{}, 8), make(chan struct{})
+	hold := onCall(t, pb.FileOp_FILE_OP_FSYNC, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
+		held <- struct{}{}
+		select {
+		case <-release:
+			next.ServeHTTP(w, req)
+		case <-req.Context().Done():
+		}
+	})
+	blip := func() {
+		s.port.stop()
+		s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, hold)
+	}
+	blip()
+	r, breaks := s.openRemote(t)
+	r.retryFor = 2 * retryPause
+	created := mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o644})
+	done := make(chan *pb.FileCallResponse, 1)
+	go func() { done <- r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: created.GetHandle()}) }()
+	// sent waits for the node to hold the call, sent once more.
+	sent := func(what string) {
+		t.Helper()
+		select {
+		case <-held:
+		case resp := <-done:
+			t.Fatalf("FSYNC %s = %v, want it sent again", what, syscall.Errno(resp.GetErrno()))
+		}
+	}
+	sent("at first")
+	start := time.Now()
+	blip()
+	mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}) // the node answers
+	sent("after the first blip")
+	time.Sleep(r.retryFor - time.Since(start) + retryPause/2)
+	blip()
+	sent("after the second blip")
+	close(release)
+	if resp := <-done; resp.GetErrno() != 0 {
+		t.Fatalf("FSYNC across two blips = %v, want success", syscall.Errno(resp.GetErrno()))
+	}
+	if breaks.Load() != 0 {
+		t.Errorf("the session broke %d times, want none", breaks.Load())
+	}
+}
+
 // A node that comes back having lost the session, as one restarted, breaks
 // it: the call fails with EIO, and the share is to be mounted afresh.
 func TestRemoteShareBreaksOnANodeRestarted(t *testing.T) {

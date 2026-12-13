@@ -28,9 +28,10 @@ import (
 // lasts as long as the node takes, while the connection lives, and QUIC
 // finds a node gone (transport.QUICConfig). A call whose connection fails
 // is sent again, with its number, so the node runs it once, for retryFor
-// from the first failure: a brief blip does no harm. Then the call fails
-// with EIO, and the session is broken: the share is mounted afresh, once
-// its containers have let go of it. A session the node has ended, as it
+// from its first failure since the node last answered a call of the
+// session: a brief blip does no harm, nor do several, the node answering
+// between them. Then the call fails with EIO, and the session is broken:
+// the share is mounted afresh, once its containers have let go of it. A session the node has ended, as it
 // does when it restarts, is broken at once. A keepalive call every
 // shareKeepalive finds either while no container calls.
 const (
@@ -191,11 +192,12 @@ type remoteShare struct {
 	calls    context.Context
 	endCalls context.CancelFunc
 
-	mu      sync.Mutex
-	broken  error               // why the session broke, in a few words: nil while it works
-	closed  bool                // close has run
-	last    uint64              // the number of the last call made
-	waiting map[uint64]struct{} // the numbers of the calls that await their answers
+	mu         sync.Mutex
+	broken     error               // why the session broke, in a few words: nil while it works
+	closed     bool                // close has run
+	last       uint64              // the number of the last call made
+	waiting    map[uint64]struct{} // the numbers of the calls that await their answers
+	answeredAt time.Time           // when the node last answered a call
 }
 
 var _ fileServer = (*remoteShare)(nil)
@@ -256,15 +258,18 @@ func (r *remoteShare) keepAlive() {
 }
 
 // call runs req in the share, in the session. A call whose connection
-// failed is sent again, with its number, for retryFor from the first
-// failure; then, or after a refusal, by the node or of its certificate
-// (unreached), the session breaks, and the call fails
-// with EIO, as every call does once the session is broken or the share
-// closed. A kernel interrupt doesn't end it (fileServer).
+// failed is sent again, with its number, for retryFor from its first
+// failure since the node last answered a call; then, or after a refusal, by
+// the node or of its certificate (unreached), the session breaks, and the
+// call fails with EIO, as every call does once the session is broken or the
+// share closed. A kernel interrupt doesn't end it (fileServer). Only a
+// failure of the connection renews the retries, once the node has answered
+// since they began: a call that fails on this node, as one it can't encode,
+// fails after retryFor, whatever the other calls do.
 func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	number := r.number()
 	defer r.answered(number)
-	var giveUp time.Time // set at the first failure
+	var failedFrom, giveUp time.Time // the first failure since the node last answered, and retryFor after it
 	for {
 		resp, err := r.service.Call(transport.WithPeer(r.calls, r.node), &pb.ShareServiceCallRequest{
 			ShareId: r.share, Session: r.session, Call: req, Number: number, Awaiting: r.awaiting(number),
@@ -276,6 +281,7 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 			r.breakWith(&shareProblem{words: "lost the connection to " + r.nodeName, cause: errors.New("storage: the node answered a call with no result")})
 			return errnoResponse(syscall.EIO)
 		case err == nil:
+			r.heardFrom()
 			return resp.GetResult()
 		case nodeRefused(err):
 			// The session has ended: the node restarted, or no longer
@@ -286,8 +292,9 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 			r.breakWith(unreached(r.nodeName, err))
 			return errnoResponse(syscall.EIO)
 		}
-		if giveUp.IsZero() {
-			giveUp = time.Now().Add(r.retryFor)
+		if giveUp.IsZero() || (connectionLost(err) && r.answeredSince(failedFrom)) {
+			failedFrom = time.Now()
+			giveUp = failedFrom.Add(r.retryFor)
 		}
 		select {
 		case <-r.calls.Done():
@@ -299,6 +306,27 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 			return errnoResponse(syscall.EIO)
 		}
 	}
+}
+
+// connectionLost reports whether a call that failed with err, with no
+// verdict of the node's, lost its connection to the node, or its time.
+func connectionLost(err error) bool {
+	code := connect.CodeOf(err)
+	return code == connect.CodeUnavailable || code == connect.CodeDeadlineExceeded
+}
+
+// heardFrom records that the node has answered a call, now.
+func (r *remoteShare) heardFrom() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.answeredAt = time.Now()
+}
+
+// answeredSince reports whether the node has answered a call since t.
+func (r *remoteShare) answeredSince(t time.Time) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.answeredAt.After(t)
 }
 
 // number numbers a call, which awaits its answer until answered.
