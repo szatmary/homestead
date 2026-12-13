@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -619,8 +620,17 @@ func (m *leavingOwner) remove(id uuid.UUID, force bool) <-chan error {
 	return done
 }
 
-// wait returns the removal's answer from done, as the clock moves on a
-// heartbeat's interval at a time, as its waits need.
+// moveOff has core move the Synced containers node id owns off it, as a
+// worker that leaves asks first (MoveSyncedOff), in the background: the
+// answer comes on the channel returned.
+func (m *leavingOwner) moveOff(id uuid.UUID) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- m.core.MoveSyncedOff(context.Background(), id) }()
+	return done
+}
+
+// wait returns the removal's answer, or the moves', from done, as the
+// clock moves on a heartbeat's interval at a time, as their waits need.
 func (m *leavingOwner) wait(t *testing.T, done <-chan error) error {
 	t.Helper()
 	deadline := time.After(patience)
@@ -634,6 +644,14 @@ func (m *leavingOwner) wait(t *testing.T, done <-chan error) error {
 			m.fake.Advance(membership.Interval)
 		}
 	}
+}
+
+// runs has core hear a heartbeat from node, which reports db in state.
+func (m *leavingOwner) runs(node uuid.UUID, state workload.State) {
+	m.core.Table().Observe(membership.Heartbeat{From: node, Wall: m.fake.Now(), Report: membership.Report{
+		Tier:      3,
+		Workloads: []workload.Status{{Name: "db", State: state, RunningSince: m.fake.Now()}},
+	}})
 }
 
 // stateOf returns the state of node id's record in core's store.
@@ -672,16 +690,10 @@ func TestRemovingAConnectedOwnerMovesItsSyncedContainerFirst(t *testing.T) {
 	if mounted.GetPrevious().GetNodeId() != m.owner.String() || mounted.GetPreviousGone() {
 		t.Fatalf("db's new owner mounts it as %v, want it to take the leaving node's calls", mounted)
 	}
-	runs := func(state workload.State) {
-		m.core.Table().Observe(membership.Heartbeat{From: to, Wall: m.fake.Now(), Report: membership.Report{
-			Tier:      3,
-			Workloads: []workload.Status{{Name: "db", State: state, RunningSince: m.fake.Now()}},
-		}})
-	}
 	for range 3 {
 		m.fake.Advance(membership.Interval)
 		hearCopies(m.core, m.fake, m.owner)
-		runs(workload.StateStarting)
+		m.runs(to, workload.StateStarting)
 		time.Sleep(5 * time.Millisecond)
 	}
 	select {
@@ -692,7 +704,7 @@ func TestRemovingAConnectedOwnerMovesItsSyncedContainerFirst(t *testing.T) {
 	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_APPROVED {
 		t.Fatalf("the leaving node is %v before db started on its new node, want APPROVED", got)
 	}
-	runs(workload.StateRunning)
+	m.runs(to, workload.StateRunning)
 	if err := m.wait(t, done); err != nil {
 		t.Fatal(err)
 	}
@@ -733,6 +745,91 @@ func TestRemovalFailsWhileAMovedContainerDoesntStart(t *testing.T) {
 	}
 	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_APPROVED {
 		t.Errorf("the node is %v after its removal failed, want APPROVED", got)
+	}
+}
+
+// A planned move that didn't start in time is a move still: the synced
+// record names the new owner, whose takeover from the leaving node may
+// still run. So a retry, as the refusal invites, waits for the new owner
+// to start, as the first try did, and only then is the node removed: a
+// removal retried; a worker's leave retried, its moves and then its
+// removal; and the removal a worker asks for after its moves timed out.
+func TestARetryWaitsForAMoveThatDidntStartInTime(t *testing.T) {
+	remove := func(m *leavingOwner) <-chan error { return m.remove(m.owner, false) }
+	moveOff := func(m *leavingOwner) <-chan error { return m.moveOff(m.owner) }
+	for _, tc := range []struct {
+		name         string
+		first, retry func(*leavingOwner) <-chan error
+		thenRemove   bool // the retry is a worker's moves, after which it asks to be removed
+	}{
+		{name: "a removal", first: remove, retry: remove},
+		{name: "a worker's leave", first: moveOff, retry: moveOff, thenRemove: true},
+		{name: "a worker's removal after its moves", first: moveOff, retry: remove},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newLeavingOwner(t, "hub1", "nuc-office")
+			to := m.others[0]
+			err := m.wait(t, tc.first(m))
+			if want := "db didn't start on " + m.core.nodeLabel(to); !errors.Is(err, join.ErrNotMoved) || !strings.Contains(err.Error(), want) {
+				t.Fatalf("the first try = %v, want join.ErrNotMoved, saying %q", err, want)
+			}
+			if r, want := syncedOf(t, m.core, "db"), (records.Synced{Name: "db", Owner: to, Generation: 2, Previous: m.owner}); r != want {
+				t.Fatalf("the synced record is %+v after the first try, want %+v", r, want)
+			}
+			hear(m.core, m.fake, m.owner)
+			done := tc.retry(m)
+			for range 3 {
+				m.fake.Advance(membership.Interval)
+				hear(m.core, m.fake, m.owner)
+				m.runs(to, workload.StateStarting)
+				time.Sleep(5 * time.Millisecond)
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("the retry returned %v while db's new owner was still taking over", err)
+			default:
+			}
+			if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_APPROVED {
+				t.Fatalf("the leaving node is %v before db started on its new node, want APPROVED", got)
+			}
+			m.runs(to, workload.StateRunning)
+			if err := m.wait(t, done); err != nil {
+				t.Fatal(err)
+			}
+			if tc.thenRemove {
+				if err := m.wait(t, m.remove(m.owner, false)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_REMOVED {
+				t.Errorf("the node is %v once db started on its new node, want REMOVED", got)
+			}
+		})
+	}
+}
+
+// A move off a node whose new owner started as owner is done, whatever the
+// container does there since: removing the node doesn't wait for it again.
+func TestRemovalDoesntWaitForAMoveThatStarted(t *testing.T) {
+	m := newLeavingOwner(t, "hub1", "nuc-office")
+	to := m.others[0]
+	writeAssignment(t, m.core, "db", to)
+	writeSynced(t, m.core, records.Synced{Name: "db", Owner: to, Generation: 2, Previous: m.owner})
+	m.core.Table().Observe(membership.Heartbeat{From: to, Wall: m.fake.Now(), Report: membership.Report{
+		Tier:      3,
+		Workloads: []workload.Status{{Name: "db", State: workload.StateFailed}},
+		Mirrors:   []membership.MirrorPosition{{Container: "db", Folder: "/data", Owner: to, Generation: 2, LogNumber: 1, Applied: 1}},
+	}})
+	select {
+	case err := <-m.remove(m.owner, false):
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(patience):
+		t.Fatal("the removal waited for a move whose new owner had started")
+	}
+	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_REMOVED {
+		t.Errorf("the node is %v, want REMOVED", got)
 	}
 }
 
