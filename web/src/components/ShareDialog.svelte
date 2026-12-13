@@ -43,7 +43,9 @@
   const gone = $derived(share !== null && !approved.some((n) => n.id === share.nodeId) ? share : null);
   // The member node chosen, if one is.
   const member = $derived(approved.find((n) => n.id === fields.nodeId));
-  let browsing = $state(false);
+  // The node the folder picker is open for, which stays its node until it
+  // closes.
+  let browsing = $state<HeldNode | null>(null);
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -78,7 +80,7 @@
         spellcheck="false"
         disabled={call.running}
       />
-      <button type="button" disabled={call.running || !member?.connected} onclick={() => (browsing = true)}>
+      <button type="button" disabled={call.running || !member?.connected} onclick={() => (browsing = member ?? null)}>
         Browse
       </button>
     </div>
@@ -93,14 +95,14 @@
   {/snippet}
 </CallDialog>
 
-{#if browsing && member}
+{#if browsing}
   <FolderPicker
-    nodeId={member.id}
-    nodeName={member.name}
+    nodeId={browsing.id}
+    nodeName={browsing.name}
     start={fields.path}
     {shares}
     onchoose={(path) => (fields.path = path)}
-    onclose={() => (browsing = false)}
+    onclose={() => (browsing = null)}
   />
 {/if}
 

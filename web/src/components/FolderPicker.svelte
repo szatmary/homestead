@@ -3,10 +3,11 @@
      Choose hands the folder it shows to onchoose. It starts at start, the
      share's folder so far, if the node lists it, and at / otherwise. A
      folder that can't be a share's is greyed, saying why, and can still be
-     gone into if the node lets it. -->
+     gone into if the node lets it. A listing changes nothing, so the picker
+     can be left while one runs: leaving ends it. -->
 <script lang="ts">
   import { Code, ConnectError, type Client } from "@connectrpc/connect";
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import type { SharesService, SharesServiceBrowseResponse } from "../gen/homestead/v1/public_pb";
   import { Call } from "../lib/call.svelte";
   import CallDialog from "./CallDialog.svelte";
@@ -30,11 +31,14 @@
 
   const call = new Call();
   let frame: ReturnType<typeof CallDialog>;
+  // Ends the listing in flight, if any, as the picker goes.
+  const leaving = new AbortController();
+  onDestroy(() => leaving.abort());
   // The folder shown, and the node's answer for it.
   let shown = $state<{ path: string; answer: SharesServiceBrowseResponse } | null>(null);
 
   function browse(path: string): Promise<SharesServiceBrowseResponse> {
-    return shares.browse({ nodeId, path });
+    return shares.browse({ nodeId, path }, { signal: leaving.signal });
   }
 
   // The listing of start, if the node lists it, and of / otherwise: start
@@ -85,7 +89,7 @@
   });
 </script>
 
-<CallDialog bind:this={frame} {call} {onclose}>
+<CallDialog bind:this={frame} {call} {onclose} leavable>
   {#snippet title()}Folders on <bdi>{nodeName}</bdi>{/snippet}
 
   {#if shown}
@@ -116,7 +120,7 @@
   {/if}
 
   {#snippet actions()}
-    <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>
+    <button type="button" onclick={() => frame.close()}>Cancel</button>
     <button
       type="button"
       class="primary"

@@ -4,6 +4,7 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
+  NodesServiceWatchResponseSchema,
   ShareSchema,
   WorkloadsViewSchema,
   type SharesServiceRemoveRequest,
@@ -16,6 +17,7 @@ import {
   LEADER_ID,
   REMOVED_ID,
   WORKER_ID,
+  fixtureSnapshot,
   fixtureTransport,
   viewThenHold,
   type FixtureOverrides,
@@ -115,6 +117,15 @@ function pickerRows(): [string, string, boolean][] {
 
 function pickerButton(name: string | RegExp): HTMLButtonElement {
   return within(picker()).getByRole("button", { name }) as HTMLButtonElement;
+}
+
+// The share's dialog, under the picker when one is open.
+function shareDialog(): HTMLElement {
+  return screen.getByRole("dialog", { name: /^(Add a share|Edit )/ });
+}
+
+function nodeBoxIn(d: HTMLElement): HTMLSelectElement {
+  return within(d).getByLabelText("Node", { exact: true }) as HTMLSelectElement;
 }
 
 // Opens the picker for a new share on pi-garage, with the folder so far.
@@ -324,6 +335,78 @@ describe("Storage", () => {
       await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
       expect(box("Folder on that node").value).toBe(folder);
     }
+  });
+
+  it("can be left while a listing runs: Cancel closes it and drops the listing, and Escape isn't refused", async () => {
+    let listing: AbortSignal | undefined;
+    renderStorage(create(WorkloadsViewSchema, {}), {
+      // A listing that never ends until its caller gives up.
+      browse: (_req, ctx) => {
+        listing = ctx.signal;
+        return new Promise((_resolve, reject) => {
+          const end = (): void => reject(new ConnectError("the call was cancelled", Code.Canceled));
+          if (ctx.signal.aborted) end();
+          ctx.signal.addEventListener("abort", end, { once: true });
+        });
+      },
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+    await fireEvent.change(nodeBox(), { target: { value: ELIGIBLE_ID } });
+    await fireEvent.click(browseButton());
+    expect(within(picker()).getByText("Loading…")).toBeTruthy();
+    const escape = new Event("cancel", { cancelable: true });
+    picker().dispatchEvent(escape);
+    expect(escape.defaultPrevented).toBe(false);
+    expect(pickerButton("Cancel").disabled).toBe(false);
+    await fireEvent.click(pickerButton("Cancel"));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
+    await vi.waitFor(() => expect(listing?.aborted).toBe(true));
+    expect(box("Folder on that node").value).toBe("");
+  });
+
+  it("keeps the folder shown when the node can't list the next, saying why", async () => {
+    let calls = 0;
+    renderStorage(create(WorkloadsViewSchema, {}), {
+      browse: () => {
+        calls++;
+        if (calls > 1) throw new ConnectError("pi-garage is offline", Code.FailedPrecondition);
+        return { folders: [{ name: "srv", canOpen: true }] };
+      },
+    });
+    await browseOnPiGarage();
+    await fireEvent.click(pickerButton(/^srv/));
+    expect(await within(picker()).findByText("pi-garage is offline")).toBeTruthy();
+    expect(shownFolder()).toBe("/");
+    expect(pickerRows()).toEqual([["srv", "", true]]);
+  });
+
+  it("keeps a picker open for the node it was opened for, once that node leaves, and never opens one by itself", async () => {
+    let leave = (): void => {};
+    const left = new Promise<void>((resolve) => (leave = resolve));
+    location.hash = "#/storage";
+    const transport = fixtureTransport(undefined, {
+      workloads: { watch: (_req, ctx) => viewThenHold(create(WorkloadsViewSchema, {}), ctx.signal) },
+      nodes: {
+        async *watch(_req, ctx) {
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
+          await left;
+          // pi-garage is the node missing the data key: it stops being one
+          // as it leaves.
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "missingDataKey", value: { nodeIds: [] } } });
+          yield create(NodesServiceWatchResponseSchema, { event: { case: "nodeLeftId", value: ELIGIBLE_ID } });
+          await new Promise((resolve) => ctx.signal.addEventListener("abort", resolve, { once: true }));
+        },
+      },
+    });
+    render(App, { props: { clients: createClients(transport) } });
+    await browseOnPiGarage();
+    leave();
+    await vi.waitFor(() => expect([...nodeBoxIn(shareDialog()).options].map((o) => o.text)).not.toContain("pi-garage"));
+    expect(shownFolder()).toBe("/");
+    await fireEvent.click(pickerButton("Cancel"));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
+    await fireEvent.change(nodeBox(), { target: { value: LEADER_ID } });
+    expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull();
   });
 
   it("says when a folder holds more folders than the picker shows", async () => {
