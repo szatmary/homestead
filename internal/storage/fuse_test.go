@@ -53,7 +53,7 @@ func (f *countedFiles) close() error   { return nil }
 // owner, from the cache as from the backend.
 func TestAttrCacheKeepsNoOwner(t *testing.T) {
 	files := &countedFiles{}
-	n := &fsNode{files: files}
+	n := &fsNode{m: &fsMount{files: files}}
 	n.remember(&pb.FileAttr{Ino: 7, Size: 5, Mode: syscall.S_IFREG | 0o640, Nlink: 1})
 	for _, uid := range []uint32{1000, 2000} {
 		ctx := fuse.NewContext(context.Background(), &fuse.Caller{Owner: fuse.Owner{Uid: uid, Gid: uid + 1}})
@@ -77,7 +77,7 @@ func TestAttrCacheKeepsNoOwner(t *testing.T) {
 // each Getattr asks the backend.
 func TestSharedFolderKeepsNoAttributes(t *testing.T) {
 	files := &countedFiles{}
-	n := &fsNode{files: files, shared: true}
+	n := &fsNode{m: &fsMount{files: files, shared: true}}
 	n.remember(&pb.FileAttr{Ino: 7, Size: 5, Mode: syscall.S_IFREG | 0o640, Nlink: 1})
 	ctx := fuse.NewContext(context.Background(), &fuse.Caller{Owner: fuse.Owner{Uid: 1000, Gid: 1000}})
 	var out fuse.AttrOut

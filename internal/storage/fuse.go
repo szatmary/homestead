@@ -92,7 +92,7 @@ func mountFUSE(dir string, files fileServer, opts mountOptions, log *slog.Logger
 	}
 	options.MountOptions.ExtraCapabilities = fuse.CAP_DONT_MASK
 	umasks := &umaskFS{}
-	umasks.RawFileSystem = fs.NewNodeFS(&fsNode{files: files, shared: opts.shared, umasks: umasks}, options)
+	umasks.RawFileSystem = fs.NewNodeFS(&fsNode{m: &fsMount{files: files, shared: opts.shared, umasks: umasks}}, options)
 	server, err := fuse.NewServer(umasks, dir, &options.MountOptions)
 	if err != nil {
 		return nil, fmt.Errorf("storage: mount %s: %w", dir, err)
@@ -165,13 +165,18 @@ func fileFlags(flags uint32) *pb.FileOpenFlags {
 	}
 }
 
+// fsMount is what the nodes of a mount share.
+type fsMount struct {
+	files  fileServer
+	shared bool     // other nodes change the folder too: no attributes are kept
+	umasks *umaskFS // the umasks of the creates and mkdirs running
+}
+
 // fsNode is a file or folder of a mount, and the attributes the file system
 // keeps of it.
 type fsNode struct {
 	fs.Inode
-	files  fileServer
-	shared bool     // other nodes change the folder too: no attributes are kept
-	umasks *umaskFS // the umasks of the creates and mkdirs running
+	m *fsMount
 
 	mu     sync.Mutex
 	cached *pb.FileAttr       // never changed: replaced
@@ -198,7 +203,7 @@ var (
 
 // remember keeps a, unless the folder is shared.
 func (n *fsNode) remember(a *pb.FileAttr) {
-	if n.shared {
+	if n.m.shared {
 		return
 	}
 	n.mu.Lock()
@@ -294,7 +299,7 @@ func (n *fsNode) target(f fs.FileHandle) (p string, fh uint64, errno syscall.Err
 // do runs req in n's folder, and returns its response, and its errno. The
 // request's context isn't passed on: its interrupt ends no call (fileServer).
 func (n *fsNode) do(req *pb.FileCallRequest) (*pb.FileCallResponse, syscall.Errno) {
-	resp := n.files.call(req)
+	resp := n.m.files.call(req)
 	return resp, syscall.Errno(resp.GetErrno())
 }
 
@@ -332,7 +337,7 @@ func (n *fsNode) newChild(ctx context.Context, name string, a *pb.FileAttr) *fs.
 			return child
 		}
 	}
-	child := n.NewInode(ctx, &fsNode{files: n.files, shared: n.shared, umasks: n.umasks}, fs.StableAttr{Mode: typ, Ino: a.GetIno()})
+	child := n.NewInode(ctx, &fsNode{m: n.m}, fs.StableAttr{Mode: typ, Ino: a.GetIno()})
 	child.Operations().(*fsNode).remember(a)
 	return child
 }
@@ -447,7 +452,7 @@ func (n *fsNode) Create(ctx context.Context, name string, flags uint32, mode uin
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
-	umask, errno := n.umasks.umaskOf(ctx)
+	umask, errno := n.m.umasks.umaskOf(ctx)
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
@@ -465,7 +470,7 @@ func (n *fsNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.
 	if errno != 0 {
 		return nil, errno
 	}
-	umask, errno := n.umasks.umaskOf(ctx)
+	umask, errno := n.m.umasks.umaskOf(ctx)
 	if errno != 0 {
 		return nil, errno
 	}
