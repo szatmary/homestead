@@ -570,3 +570,18 @@ func TestEveryCopyReportsAPosition(t *testing.T) {
 		t.Fatalf("the positions with /data's found dirty are %+v, want %+v", got, want)
 	}
 }
+
+// TestReceiverWaitsForACopyInUse refuses, for now, a stream to a copy that
+// this node's storage-client has open, as this node's mount does until it
+// lets go of the folder after a move: the two never change it at once.
+func TestReceiverWaitsForACopyInUse(t *testing.T) {
+	m := newMirrorTest(t, 2)
+	_, closeOwned := ownedFolder(t, m.mirror, m.mirror.dir, slog.New(slog.DiscardHandler))
+	_, _, err := m.open(t, m.owner, mirroredContainer, mirroredPath)
+	wantCode(t, "a stream to a copy this node's mount has open", err, connect.CodeUnavailable)
+	if err := closeOwned(); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = m.open(t, m.owner, mirroredContainer, mirroredPath)
+	wantDiffers(t, "a stream to the copy, once let go", err)
+}
