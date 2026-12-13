@@ -90,7 +90,7 @@ func ownedFolder(t *testing.T, owner *testNode, dir string, log *slog.Logger, mi
 	}
 	synced := &pb.StorageSynced{Paths: []string{mirroredPath}, Generation: 1, Mirrors: mirrors, OwnerId: owner.id.String()}
 	f, err = openMirroredFolder(files, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath), mirroredContainer, mirroredPath, synced,
-		owner.h3Client(), context.Background(), log)
+		owner.h3Client(), context.Background(), log, func() {})
 	if err != nil {
 		t.Fatal(errors.Join(err, files.close()))
 	}
@@ -333,5 +333,53 @@ func TestMirrorPastTheCapStaysDown(t *testing.T) {
 	got := lines.Take()
 	if len(got) != 1 || !strings.Contains(got[0], "isn't connected") || !strings.Contains(got[0], "no longer keeps") {
 		t.Fatalf("logged %q, want one line that the mirror isn't connected, as the log no longer keeps its calls", got)
+	}
+}
+
+// breakLog makes the log in logDir unable to start a segment: its folder
+// is moved, and a file takes its name. It returns what puts the folder
+// back.
+func breakLog(t *testing.T, logDir string) (repair func()) {
+	t.Helper()
+	if err := os.Rename(logDir, logDir+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := errors.Join(os.Remove(logDir), os.Rename(logDir+".moved", logDir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestBrokenSyncedFolderIsNotSynced has a call that can't be logged break
+// the folder: its changing calls fail, it has a problem, and it doesn't
+// read synced, though its mirror is connected.
+func TestBrokenSyncedFolderIsNotSynced(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	dir := t.TempDir()
+	f, _ := ownedFolder(t, m.owner, dir, slog.New(slog.DiscardHandler), mirrorOf(m))
+	eventually(t, "the mirror is connected", func() bool { return !f.position().GetNotSynced() })
+	breakLog(t, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath))
+	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
+	data := make([]byte, maxRead)
+	var failed syscall.Errno
+	for i := 0; failed == 0 && i <= mirrorSegmentBytes/maxRead; i++ {
+		failed = syscall.Errno(f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data}).GetErrno())
+	}
+	if failed != 0 {
+		t.Fatalf("a WRITE as the log couldn't start a segment failed with %v, want it to succeed on the copy", failed)
+	}
+	if errno := syscall.Errno(f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "dir", Mode: 0o755}).GetErrno()); errno != syscall.EIO {
+		t.Fatalf("a MKDIR once the folder broke = %v, want EIO", errno)
+	}
+	if f.problem() == nil {
+		t.Error("the broken folder has no problem")
+	}
+	if got := f.position(); !got.GetNotSynced() {
+		t.Errorf("the broken folder's position is %v, want it not synced", got)
 	}
 }

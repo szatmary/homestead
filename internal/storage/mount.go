@@ -53,6 +53,7 @@ type mountedPath struct {
 	files      fileServer      // the backend it serves: closed once the server ends
 	mirrored   *mirroredFolder // files, of a Synced folder; nil for a Local one
 	unmounting bool
+	broken     *failure      // why it is unmounting, if its folder broke
 	ended      chan struct{} // closed once the server has ended
 }
 
@@ -192,7 +193,9 @@ func (m *mount) ready(gen uint64) {
 // run mounts and unmounts as the mount is wanted, until it has been left
 // out and let go: every Local folder's server has ended. A Remote folder
 // whose share's session breaks makes the mount FAILED until the share is
-// mounted afresh, once its containers have let go of it.
+// mounted afresh, once its containers have let go of it. So does a Synced
+// folder that broke, as a call couldn't be logged: it is unmounted, and
+// mounted afresh once its server has ended, with a new log.
 func (m *mount) run() {
 	for {
 		done, again := m.step()
@@ -224,7 +227,14 @@ func (m *mount) step() (done, again bool) {
 			continue
 		default:
 		}
-		if p.unmounting || (!leaving && p.serves(folders)) {
+		if p.unmounting {
+			continue
+		}
+		var broken error
+		if p.mirrored != nil {
+			broken = p.mirrored.problem()
+		}
+		if !leaving && p.serves(folders) && broken == nil {
 			continue
 		}
 		if err := detach(p.point, m.c.log); err != nil {
@@ -233,6 +243,9 @@ func (m *mount) step() (done, again bool) {
 			continue
 		}
 		p.unmounting = true
+		if broken != nil {
+			p.broken = &failure{detail: "can't log " + path, err: broken}
+		}
 	}
 	if leaving {
 		return len(m.mounted) == 0, again
@@ -253,6 +266,10 @@ func (m *mount) step() (done, again bool) {
 		p := m.mounted[w.path]
 		if p != nil && p.unmounting {
 			// Mounted again once the old mount has ended.
+			if p.broken != nil {
+				m.failed(p.broken)
+				return false, true
+			}
 			m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil)
 			return false, again
 		}
@@ -350,7 +367,7 @@ func (m *mount) mountPath(w wantedFolder) *failure {
 	var mirrored *mirroredFolder
 	if w.synced != nil {
 		logDir := nodefiles.SyncedLog(m.c.dir, m.container, w.path)
-		if mirrored, err = openMirroredFolder(local, logDir, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.log); err != nil {
+		if mirrored, err = openMirroredFolder(local, logDir, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.log, m.poke); err != nil {
 			return &failure{detail: "can't open the log of " + w.path, err: errors.Join(err, local.close())}
 		}
 		files = mirrored

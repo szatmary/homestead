@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -52,7 +53,10 @@ type mirroredFolder struct {
 
 	mu     sync.Mutex      // orders each changing call with its place in the log
 	logged map[uint64]bool // the handles whose OPEN or CREATE was logged
-	broken error           // why a call couldn't be logged: every changing call fails after it
+	// broken is why a call couldn't be logged, set under mu: every changing
+	// call fails after it. broke is called as it is set.
+	broken atomic.Pointer[error]
+	broke  func()
 
 	state   sync.Mutex // of the senders
 	senders map[uuid.UUID]*mirrorSender
@@ -68,8 +72,9 @@ var _ fileServer = (*mirroredFolder)(nil)
 // continued if the position shows the copy as that log left it at a clean
 // close, of the same owner and generation (continuedLog), and begun anew
 // otherwise, which is logged unless the copy held no log's calls before.
-// files is closed with the folder, but not on an error.
-func openMirroredFolder(files *folder, logDir, container, path string, synced *pb.StorageSynced, h *http.Client, calls context.Context, logger *slog.Logger) (*mirroredFolder, error) {
+// broke is called once a call can't be logged, which breaks the folder
+// (problem). files is closed with the folder, but not on an error.
+func openMirroredFolder(files *folder, logDir, container, path string, synced *pb.StorageSynced, h *http.Client, calls context.Context, logger *slog.Logger, broke func()) (*mirroredFolder, error) {
 	logger = logger.With("container", container, "folder", path)
 	owner, generation := uuid.MustParse(synced.GetOwnerId()), synced.GetGeneration()
 	place, pos, err := openPositionFile(logDir)
@@ -95,7 +100,7 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 	ctx, cancel := context.WithCancel(calls)
 	f := &mirroredFolder{
 		folder: files, place: place, log: l, container: container, path: path, owner: owner, generation: generation, h3: h,
-		logger: logger, calls: ctx, stopSenders: cancel,
+		logger: logger, calls: ctx, stopSenders: cancel, broke: broke,
 		logged: map[uint64]bool{}, senders: map[uuid.UUID]*mirrorSender{}, changed: make(chan struct{}),
 	}
 	f.setMirrors(synced.GetMirrors())
@@ -190,7 +195,7 @@ func (f *mirroredFolder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.broken != nil {
+	if f.problem() != nil {
 		return errnoResponse(syscall.EIO)
 	}
 	resp := f.folder.call(req)
@@ -204,8 +209,8 @@ func (f *mirroredFolder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 // (loggedCall), as the next call, and returns its sequence, or 0 if it
 // isn't kept. f.mu is held.
 func (f *mirroredFolder) record(req *pb.FileCallRequest, resp *pb.FileCallResponse) (uint64, error) {
-	if f.broken != nil {
-		return 0, f.broken
+	if err := f.problem(); err != nil {
+		return 0, err
 	}
 	c := loggedCall(req, resp, func(fh uint64) bool { return f.logged[fh] })
 	if c == nil {
@@ -232,14 +237,16 @@ func (f *mirroredFolder) record(req *pb.FileCallRequest, resp *pb.FileCallRespon
 	return seq, nil
 }
 
-// failLocked marks the folder broken, as err says, unless it is already.
-// f.mu is held.
+// failLocked marks the folder broken, as err says, unless it is already,
+// and calls broke. f.mu is held.
 func (f *mirroredFolder) failLocked(err error) {
-	if f.broken != nil {
+	if f.problem() != nil {
 		return
 	}
-	f.broken = fmt.Errorf("storage: a call to the Synced folder %s of %s wasn't logged: %w", f.path, f.container, err)
+	broken := fmt.Errorf("storage: a call to the Synced folder %s of %s wasn't logged: %w", f.path, f.container, err)
+	f.broken.Store(&broken)
 	f.logger.Error("storage: a Synced folder's call wasn't logged: its changing calls fail from now on", "err", err)
+	f.broke()
 }
 
 // waitApplied returns once a sender's node has applied the call at seq, or
@@ -286,7 +293,8 @@ func (f *mirroredFolder) acked(s *mirrorSender, applied uint64, connected bool) 
 }
 
 // position is how far the folder's log has come, and whether a sync waits
-// for another node: not while none is connected.
+// for another node: not while none is connected, nor once the folder broke,
+// when a sync fails.
 func (f *mirroredFolder) position() *pb.StorageSyncedPosition {
 	f.state.Lock()
 	connected := false
@@ -294,14 +302,15 @@ func (f *mirroredFolder) position() *pb.StorageSyncedPosition {
 		connected = connected || s.connected
 	}
 	f.state.Unlock()
-	return &pb.StorageSyncedPosition{Path: f.path, Generation: f.generation, Last: f.log.last(), NotSynced: !connected}
+	return &pb.StorageSyncedPosition{Path: f.path, Generation: f.generation, Last: f.log.last(), NotSynced: !connected || f.problem() != nil}
 }
 
 // problem is why calls can't be logged, or nil while they can.
 func (f *mirroredFolder) problem() error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.broken
+	if broken := f.broken.Load(); broken != nil {
+		return *broken
+	}
+	return nil
 }
 
 // close stops the senders, saves the copy's position clean, unless the
@@ -309,11 +318,8 @@ func (f *mirroredFolder) problem() error {
 func (f *mirroredFolder) close() error {
 	f.stopSenders()
 	f.running.Wait()
-	f.mu.Lock()
-	broken := f.broken
-	f.mu.Unlock()
 	var err error
-	if broken == nil {
+	if f.problem() == nil {
 		err = f.saveClean()
 	}
 	return errors.Join(err, f.log.close(), f.folder.close(), f.place.close())
