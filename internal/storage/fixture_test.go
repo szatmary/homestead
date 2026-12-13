@@ -1,12 +1,14 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,6 +20,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -182,6 +185,28 @@ func (n *testNode) h3Client() *http.Client {
 	return transport.NodeH3Client(&net.Dialer{}, creds.certificate, creds.verifier)
 }
 
+// onCall returns a wrap for serveWith that hands each Call of op, once
+// decoded, to handle, with the ShareService's handler, next; every other
+// request goes to next.
+func onCall(t *testing.T, op pb.FileOp, handle func(w http.ResponseWriter, req *http.Request, next http.Handler)) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			body, err := io.ReadAll(req.Body)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			req.Body = io.NopCloser(bytes.NewReader(body))
+			var call pb.ShareServiceCallRequest
+			if req.URL.Path == pbconnect.ShareServiceCallProcedure && proto.Unmarshal(body, &call) == nil && call.GetCall().GetOp() == op {
+				handle(w, req, next)
+				return
+			}
+			next.ServeHTTP(w, req)
+		})
+	}
+}
+
 // testPort is a node's port that a test serves over HTTP/3.
 type testPort struct {
 	addr string
@@ -199,6 +224,13 @@ func (c *testCluster) serve(t *testing.T, n *testNode, server *ShareServer) *tes
 // serveAt is serve on addr, as a node serves its port again once it is back.
 func (c *testCluster) serveAt(t *testing.T, addr string, n *testNode, server *ShareServer) *testPort {
 	t.Helper()
+	return c.serveWith(t, addr, n, server, func(h http.Handler) http.Handler { return h })
+}
+
+// serveWith is serveAt, with each request passed through wrap's handler
+// before the ShareService's.
+func (c *testCluster) serveWith(t *testing.T, addr string, n *testNode, server *ShareServer, wrap func(http.Handler) http.Handler) *testPort {
+	t.Helper()
 	rpc := connect.NewServer()
 	pbconnect.RegisterShareServiceHandler(rpc, server)
 	mux := http.NewServeMux()
@@ -214,7 +246,7 @@ func (c *testCluster) serveAt(t *testing.T, addr string, n *testNode, server *Sh
 	if err != nil {
 		t.Fatal(err)
 	}
-	h3 := transport.QUICServer(config, transport.RequireNode(c.verify, false, mux))
+	h3 := transport.QUICServer(config, transport.RequireNode(c.verify, false, wrap(mux)))
 	var serving sync.WaitGroup
 	serving.Go(func() { _ = h3.Serve(udp) })
 	port := &testPort{addr: udp.LocalAddr().String()}

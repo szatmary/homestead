@@ -2,8 +2,11 @@ package storage
 
 import (
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -26,7 +29,7 @@ func (s *shareTest) remoteMedia() *pb.StorageShare {
 func (s *shareTest) openRemote(t *testing.T) (*remoteShare, *atomic.Int32) {
 	t.Helper()
 	breaks := &atomic.Int32{}
-	r, err := openRemoteShare(s.a.h3Client(), s.remoteMedia(), slog.New(slog.DiscardHandler), func() { breaks.Add(1) })
+	r, err := openRemoteShare(t.Context(), s.a.h3Client(), s.remoteMedia(), slog.New(slog.DiscardHandler), func() { breaks.Add(1) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +84,7 @@ func TestOpenRemoteShareSaysWhyNot(t *testing.T) {
 		t.Run(want, func(t *testing.T) {
 			s := newShareTest(t)
 			change(s)
-			_, err := openRemoteShare(s.a.h3Client(), s.remoteMedia(), slog.New(slog.DiscardHandler), func() {})
+			_, err := openRemoteShare(t.Context(), s.a.h3Client(), s.remoteMedia(), slog.New(slog.DiscardHandler), func() {})
 			if err == nil || err.Error() != want {
 				t.Errorf("openRemoteShare = %v, want %q", err, want)
 			}
@@ -110,6 +113,83 @@ func TestRemoteShareWaitsOutABlip(t *testing.T) {
 	}
 	if r.problem() != nil || breaks.Load() != 0 {
 		t.Errorf("after the blip, problem() = %v, with %d breaks; want none", r.problem(), breaks.Load())
+	}
+}
+
+// A call whose connection fails after the node has run it, losing the
+// answer, is sent again, and gets the answer the node gave: a rename over a
+// file succeeds, and leaves the one file.
+func TestRemoteShareRunsACallOnceAcrossALostAnswer(t *testing.T) {
+	s := newShareTest(t)
+	ran, stopped := make(chan struct{}), make(chan struct{})
+	var first sync.Once
+	s.port.stop()
+	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(t, pb.FileOp_FILE_OP_RENAME, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
+		lose := false
+		first.Do(func() { lose = true })
+		if !lose {
+			next.ServeHTTP(w, req)
+			return
+		}
+		next.ServeHTTP(httptest.NewRecorder(), req) // run, its answer kept from the caller
+		close(ran)
+		select {
+		case <-req.Context().Done():
+		case <-stopped:
+		}
+	}))
+	for name, data := range map[string]string{"old": "old", "new": "new"} {
+		if err := os.WriteFile(filepath.Join(s.folder, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, breaks := s.openRemote(t)
+	done := make(chan *pb.FileCallResponse, 1)
+	go func() { done <- r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: "new", NewPath: "old"}) }()
+	<-ran
+	s.port.stop() // the connection, and the answer on it, are lost
+	close(stopped)
+	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, s.server)
+	if resp := <-done; resp.GetErrno() != 0 {
+		t.Fatalf("RENAME across a lost answer = %v, want success", syscall.Errno(resp.GetErrno()))
+	}
+	entries, err := os.ReadDir(s.folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "old" {
+		t.Errorf("the share's folder holds %v, want old alone", entries)
+	}
+	if data, err := os.ReadFile(filepath.Join(s.folder, "old")); err != nil || string(data) != "new" {
+		t.Errorf("old holds %q, %v; want the file renamed over it", data, err)
+	}
+	if breaks.Load() != 0 {
+		t.Errorf("the session broke %d times, want none", breaks.Load())
+	}
+}
+
+// A call the node takes long over, past any limit on a connection's quiet,
+// succeeds, sent once: no timer cuts it off.
+func TestRemoteShareWaitsForASlowCall(t *testing.T) {
+	t.Parallel()
+	const slow = 11 * time.Second
+	s := newShareTest(t)
+	var sent atomic.Int32
+	s.port.stop()
+	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(t, pb.FileOp_FILE_OP_FSYNC, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
+		sent.Add(1)
+		time.Sleep(slow)
+		next.ServeHTTP(w, req)
+	}))
+	r, breaks := s.openRemote(t)
+	created := mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o644})
+	start := time.Now()
+	mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: created.GetHandle()})
+	if took := time.Since(start); took < slow {
+		t.Errorf("FSYNC answered after %v, before the node had run it", took)
+	}
+	if sent.Load() != 1 || breaks.Load() != 0 {
+		t.Errorf("FSYNC was sent %d times, and the session broke %d times; want once, and never", sent.Load(), breaks.Load())
 	}
 }
 

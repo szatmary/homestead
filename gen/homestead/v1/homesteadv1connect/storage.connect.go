@@ -74,8 +74,20 @@ type ShareServiceClient interface {
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
 	// file error is the result's errno; a Connect error means the operation
-	// didn't run: NotFound once the session has ended, or for a share this
-	// node doesn't keep.
+	// didn't run.
+	//
+	// The caller numbers its calls in a session, and sends a call again, with
+	// its number, only when the connection it went over failed: the answer
+	// may have been lost on the way. A call that changes the folder, any but
+	// LSTAT, FSTAT, READDIR, READ, READLINK and STATFS, is run once: sent
+	// again, it gets the answer the first gave, once that one has run. A call
+	// that only reads runs each time it is sent.
+	//
+	//   Refusal                                                Code
+	//   the call has no number                                 InvalidArgument
+	//   the call's number is below answered_below, as sent     FailedPrecondition
+	//     on any call before
+	//   the session has ended, or the share isn't this node's  NotFound
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's: it is a
 	// folder, with its symbolic links resolved, that reaches no directory
@@ -109,8 +121,20 @@ type ShareServiceHandler interface {
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
 	// file error is the result's errno; a Connect error means the operation
-	// didn't run: NotFound once the session has ended, or for a share this
-	// node doesn't keep.
+	// didn't run.
+	//
+	// The caller numbers its calls in a session, and sends a call again, with
+	// its number, only when the connection it went over failed: the answer
+	// may have been lost on the way. A call that changes the folder, any but
+	// LSTAT, FSTAT, READDIR, READ, READLINK and STATFS, is run once: sent
+	// again, it gets the answer the first gave, once that one has run. A call
+	// that only reads runs each time it is sent.
+	//
+	//   Refusal                                                Code
+	//   the call has no number                                 InvalidArgument
+	//   the call's number is below answered_below, as sent     FailedPrecondition
+	//     on any call before
+	//   the session has ended, or the share isn't this node's  NotFound
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's: it is a
 	// folder, with its symbolic links resolved, that reaches no directory

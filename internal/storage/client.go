@@ -165,6 +165,11 @@ type client struct {
 	log     *slog.Logger
 	handles *handleSource // of the files open in the folders
 
+	// calls is the context of every call to the nodes of shares, which
+	// lasts as long as the client.
+	calls    context.Context
+	endCalls context.CancelFunc
+
 	mu      sync.Mutex
 	mounts  map[string]*mount      // by container
 	shares  map[string]*shareMount // by share ID
@@ -179,8 +184,10 @@ var _ pbconnect.StorageClientServiceHandler = (*client)(nil)
 // them with dial.
 func newClient(dir string, dial transport.Dialer, log *slog.Logger) *client {
 	creds := &credentials{dir: dir}
+	calls, endCalls := context.WithCancel(context.Background())
 	return &client{
 		dir: dir, h3: transport.NodeH3Client(dial, creds.certificate, creds.verifier), log: log, handles: newHandleSource(),
+		calls: calls, endCalls: endCalls,
 		mounts: map[string]*mount{}, shares: map[string]*shareMount{},
 	}
 }
@@ -299,8 +306,12 @@ func (c *client) pokeMounts() {
 	}
 }
 
-// releaseAll releases every mount, and returns once each has let go.
+// releaseAll ends every call to a share's node, releases every mount, and
+// returns once each has let go.
 func (c *client) releaseAll() {
+	// The containers are stopped: no call to a share's node is waited on,
+	// and none holds up an unmount.
+	c.endCalls()
 	c.mu.Lock()
 	c.closing = true
 	for _, m := range c.mounts {

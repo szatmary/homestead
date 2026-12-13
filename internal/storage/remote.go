@@ -24,16 +24,17 @@ import (
 )
 
 // A share on another node is mounted over one session (ShareServer.Open),
-// whose calls go to that node over HTTP/3. A call is tried again while the
-// node doesn't answer, for retryFor in all, each attempt for at most
-// attemptTimeout: a brief blip does no harm. Then the call fails with EIO,
-// and the session is broken: the share is mounted afresh, once its
-// containers have let go of it. A session the node has ended, as it does
-// when it restarts, is broken at once. A keepalive call every
+// whose calls go to that node over HTTP/3. No timer cuts a call off: it
+// lasts as long as the node takes, while the connection lives, and QUIC
+// finds a node gone (transport.QUICConfig). A call whose connection fails
+// is sent again, with its number, so the node runs it once, for retryFor
+// from the first failure: a brief blip does no harm. Then the call fails
+// with EIO, and the session is broken: the share is mounted afresh, once
+// its containers have let go of it. A session the node has ended, as it
+// does when it restarts, is broken at once. A keepalive call every
 // shareKeepalive finds either while no container calls.
 const (
 	retryFor       = 30 * time.Second
-	attemptTimeout = 10 * time.Second
 	shareKeepalive = 20 * time.Second
 )
 
@@ -170,29 +171,30 @@ type remoteShare struct {
 	calls    context.Context
 	endCalls context.CancelFunc
 
-	mu     sync.Mutex
-	broken error // why the session broke, in a few words: nil while it works
+	mu      sync.Mutex
+	broken  error               // why the session broke, in a few words: nil while it works
+	last    uint64              // the number of the last call made
+	waiting map[uint64]struct{} // the numbers of the calls that await their answers
 }
 
 var _ fileServer = (*remoteShare)(nil)
 
 // openRemoteShare opens a session of share sh at its node, at address, with
-// h, a NodeH3Client, and returns the share. A failure is a few words for the
-// page, wrapping its cause. onBreak is called once the session breaks.
-func openRemoteShare(h *http.Client, sh *pb.StorageShare, log *slog.Logger, onBreak func()) (*remoteShare, error) {
+// h, a NodeH3Client, and returns the share, whose calls end with ctx. A
+// failure is a few words for the page, wrapping its cause. onBreak is
+// called once the session breaks.
+func openRemoteShare(ctx context.Context, h *http.Client, sh *pb.StorageShare, log *slog.Logger, onBreak func()) (*remoteShare, error) {
 	node := uuid.MustParse(sh.GetNodeId())
 	service := NewShareClient(h, "https://"+sh.GetAddress())
-	ctx, cancel := context.WithTimeout(transport.WithPeer(context.Background(), node), attemptTimeout)
-	defer cancel()
-	resp, err := service.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: sh.GetId()})
+	resp, err := service.Open(transport.WithPeer(ctx, node), &pb.ShareServiceOpenRequest{ShareId: sh.GetId()})
 	if err != nil {
 		return nil, openProblem(sh.GetNodeName(), err)
 	}
-	calls, endCalls := context.WithCancel(context.Background())
+	calls, endCalls := context.WithCancel(ctx)
 	r := &remoteShare{
 		service: service, node: node, nodeName: sh.GetNodeName(), share: sh.GetId(), session: resp.GetSession(),
 		log: log.With("share", sh.GetName()), onBreak: onBreak, retryFor: retryFor,
-		calls: calls, endCalls: endCalls,
+		calls: calls, endCalls: endCalls, waiting: map[uint64]struct{}{},
 	}
 	go r.keepAlive()
 	return r, nil
@@ -232,17 +234,19 @@ func (r *remoteShare) keepAlive() {
 	}
 }
 
-// call runs req in the share, in the session. It tries again while the node
-// doesn't answer, for retryFor in all; then, or after a refusal, the session
-// breaks, and the call fails with EIO, as every call does once the session
-// is broken or the share closed. A kernel interrupt doesn't end it
-// (fileServer).
+// call runs req in the share, in the session. A call whose connection
+// failed is sent again, with its number, for retryFor from the first
+// failure; then, or after a refusal, the session breaks, and the call fails
+// with EIO, as every call does once the session is broken or the share
+// closed. A kernel interrupt doesn't end it (fileServer).
 func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
-	giveUp := time.Now().Add(r.retryFor)
+	number := r.number()
+	defer r.answered(number)
+	var giveUp time.Time // set at the first failure
 	for {
-		attempt, cancel := context.WithTimeout(transport.WithPeer(r.calls, r.node), min(attemptTimeout, time.Until(giveUp)))
-		resp, err := r.service.Call(attempt, &pb.ShareServiceCallRequest{ShareId: r.share, Session: r.session, Call: req})
-		cancel()
+		resp, err := r.service.Call(transport.WithPeer(r.calls, r.node), &pb.ShareServiceCallRequest{
+			ShareId: r.share, Session: r.session, Call: req, Number: number, AnsweredBelow: r.answeredBelow(),
+		})
 		switch {
 		case r.calls.Err() != nil:
 			return errnoResponse(syscall.EIO)
@@ -257,6 +261,9 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 			r.breakWith(&shareProblem{words: "lost the connection to " + r.nodeName, cause: err})
 			return errnoResponse(syscall.EIO)
 		}
+		if giveUp.IsZero() {
+			giveUp = time.Now().Add(r.retryFor)
+		}
 		select {
 		case <-r.calls.Done():
 			return errnoResponse(syscall.EIO)
@@ -267,6 +274,34 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 			return errnoResponse(syscall.EIO)
 		}
 	}
+}
+
+// number numbers a call, which awaits its answer until answered.
+func (r *remoteShare) number() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.last++
+	r.waiting[r.last] = struct{}{}
+	return r.last
+}
+
+// answered marks call number as answered.
+func (r *remoteShare) answered(number uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.waiting, number)
+}
+
+// answeredBelow is the number below which every call has its answer: the
+// lowest that awaits one, or the next to be made if none does.
+func (r *remoteShare) answeredBelow() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	lowest := r.last + 1
+	for n := range r.waiting {
+		lowest = min(lowest, n)
+	}
+	return lowest
 }
 
 func errnoResponse(errno syscall.Errno) *pb.FileCallResponse {

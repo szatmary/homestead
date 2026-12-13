@@ -49,12 +49,20 @@ func startClient(t *testing.T, dir string, dial transport.Dialer) (client pbconn
 // returns its client, once it answers.
 func runClient(t *testing.T, dir string, dial transport.Dialer) pbconnect.StorageClientServiceClient {
 	t.Helper()
-	client, _ := startClient(t, dir, dial)
+	client, _ := runStoppableClient(t, dir, dial)
+	return client
+}
+
+// runStoppableClient is runClient, and returns stop too, as startClient
+// does.
+func runStoppableClient(t *testing.T, dir string, dial transport.Dialer) (client pbconnect.StorageClientServiceClient, stop func()) {
+	t.Helper()
+	client, stop = startClient(t, dir, dial)
 	eventually(t, "the storage-client answers", func() bool {
 		_, err := client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{})
 		return err == nil
 	})
-	return client
+	return client, stop
 }
 
 // localMount is container db's mount of Local folders at paths.

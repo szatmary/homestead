@@ -215,7 +215,7 @@ func (s *shareMount) step() (done, again bool) {
 func (s *shareMount) open(sh *pb.StorageShare) (fileServer, error) {
 	dir := sh.GetFolder()
 	if dir == "" {
-		return openRemoteShare(s.c.h3, sh, s.c.log, s.poke)
+		return openRemoteShare(s.c.calls, s.c.h3, sh, s.c.log, s.poke)
 	}
 	f, err := openShareFolder(dir, nodefiles.OwnDirs(s.c.dir), s.c.handles)
 	if err != nil {

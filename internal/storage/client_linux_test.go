@@ -301,6 +301,22 @@ func TestShareFollowsAnOpenFile(t *testing.T) {
 	}
 }
 
+// A storage-client that stops lets go of a share whose node is away at
+// once: its containers are stopped, and no call to the node is waited on,
+// the unmount's own among them.
+func TestStoppingTheClientWaitsForNoNodeAway(t *testing.T) {
+	needFUSE(t)
+	s := newShareTest(t)
+	client, stop := runStoppableClient(t, s.a.dir, &net.Dialer{})
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web", ""))
+	s.port.stop()
+	start := time.Now()
+	stop()
+	if took := time.Since(start); took > retryFor/3 {
+		t.Errorf("the storage-client took %v to stop, with a share's node away; want no wait for the node", took)
+	}
+}
+
 // A share's node that is away for a moment holds the containers' calls
 // until it is back: the mount stays, its files open, READY as it was. One
 // that comes back having lost the session, as a node restarted, breaks it:

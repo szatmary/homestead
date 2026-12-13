@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -42,14 +41,6 @@ type ShareView map[string]ServedShare
 type ServedShare struct {
 	Folder  string // absolute, on this node
 	Callers []uuid.UUID
-}
-
-// session is a node's session of a share: the share's folder, opened for
-// it, with the files it opened.
-type session struct {
-	id     string
-	folder *folder
-	path   string // the folder's, as it was opened
 }
 
 // NewShareServer returns the ShareService of this node, whose own files are
@@ -121,7 +112,7 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 	if err != nil {
 		return nil, folderRefusal(fmt.Errorf("storage: the folder of share %s: %w", id, err))
 	}
-	sess := &session{id: rand.Text(), folder: f, path: sh.Folder}
+	sess := newSession(f, sh.Folder)
 	s.mu.Lock()
 	if !s.allows(id, node, sess.path) {
 		s.mu.Unlock()
@@ -153,9 +144,9 @@ func (s *ShareServer) served(id string, node uuid.UUID) (ServedShare, error) {
 	return sh, nil
 }
 
-// Call runs one file operation in the caller's session of a share. The
-// operation runs outside the lock: a session ended meanwhile closes its
-// files, and the operation fails with EIO.
+// Call runs one file operation in the caller's session of a share, once
+// (session.run). The operation runs outside the lock: a session ended
+// meanwhile closes its files, and the operation fails with EIO.
 func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest) (*pb.ShareServiceCallResponse, error) {
 	node, err := caller(ctx)
 	if err != nil {
@@ -167,7 +158,11 @@ func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest)
 	if sess == nil || sess.id != req.GetSession() {
 		return nil, connect.Errorf(connect.CodeNotFound, "storage: node %s has no session %q of share %s", node, req.GetSession(), req.GetShareId())
 	}
-	return &pb.ShareServiceCallResponse{Result: sess.folder.call(req.GetCall())}, nil
+	result, err := sess.run(ctx, req.GetNumber(), req.GetAnsweredBelow(), req.GetCall())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.ShareServiceCallResponse{Result: result}, nil
 }
 
 // Check checks a folder for a share, as storage.proto states

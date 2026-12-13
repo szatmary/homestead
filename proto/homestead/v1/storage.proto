@@ -134,8 +134,20 @@ service ShareService {
   rpc Open(ShareServiceOpenRequest) returns (ShareServiceOpenResponse);
   // Call runs one file operation in a share, in the caller's session. A
   // file error is the result's errno; a Connect error means the operation
-  // didn't run: NotFound once the session has ended, or for a share this
-  // node doesn't keep.
+  // didn't run.
+  //
+  // The caller numbers its calls in a session, and sends a call again, with
+  // its number, only when the connection it went over failed: the answer
+  // may have been lost on the way. A call that changes the folder, any but
+  // LSTAT, FSTAT, READDIR, READ, READLINK and STATFS, is run once: sent
+  // again, it gets the answer the first gave, once that one has run. A call
+  // that only reads runs each time it is sent.
+  //
+  //   Refusal                                                Code
+  //   the call has no number                                 InvalidArgument
+  //   the call's number is below answered_below, as sent     FailedPrecondition
+  //     on any call before
+  //   the session has ended, or the share isn't this node's  NotFound
   rpc Call(ShareServiceCallRequest) returns (ShareServiceCallResponse);
   // Check checks that a folder on this node can be a share's: it is a
   // folder, with its symbolic links resolved, that reaches no directory
@@ -178,6 +190,8 @@ message ShareServiceCallRequest {
   string share_id = 1; // canonical UUID text
   string session = 2; // as Open answered it
   FileCallRequest call = 3;
+  uint64 number = 4; // the call's number in the session, from 1
+  uint64 answered_below = 5; // every call of the session numbered below this has its answer: the node forgets those answers
 }
 
 message ShareServiceCallResponse {

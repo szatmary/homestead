@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -31,6 +32,7 @@ type shareTest struct {
 	port     *testPort
 	folder   string
 	nodeName string
+	numbered atomic.Uint64 // the number of the last call made
 }
 
 func newShareTest(t *testing.T) *shareTest {
@@ -63,11 +65,18 @@ func (s *shareTest) open(t *testing.T, n *testNode) string {
 	return resp.GetSession()
 }
 
-// call runs req as node n in its session of Media.
+// call runs req as node n in its session of Media, numbered after the
+// last.
 func (s *shareTest) call(t *testing.T, n *testNode, session string, req *pb.FileCallRequest) (*pb.FileCallResponse, error) {
 	t.Helper()
+	return s.callNumbered(t, n, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Call: req, Number: s.numbered.Add(1)})
+}
+
+// callNumbered sends req, a call numbered as it says, as node n.
+func (s *shareTest) callNumbered(t *testing.T, n *testNode, req *pb.ShareServiceCallRequest) (*pb.FileCallResponse, error) {
+	t.Helper()
 	client, ctx := s.client(t, n)
-	resp, err := client.Call(ctx, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Call: req})
+	resp, err := client.Call(ctx, req)
 	return resp.GetResult(), err
 }
 
@@ -98,7 +107,7 @@ func TestShareServerServesItsCallers(t *testing.T) {
 	b, ctx := s.client(t, s.b)
 	_, err := b.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: mediaID})
 	wantCode(t, "Open by a node with no container on the share", err, connect.CodePermissionDenied)
-	_, err = b.Call(ctx, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Call: &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}})
+	_, err = b.Call(ctx, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Call: &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}, Number: s.numbered.Add(1)})
 	wantCode(t, "Call by another node in a's session", err, connect.CodeNotFound)
 	a, ctx := s.client(t, s.a)
 	_, err = a.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: uuid.NewString()})
@@ -173,6 +182,44 @@ func TestShareServerRefusesAFolderThatLeadsToItsOwnFiles(t *testing.T) {
 	if !errors.Is(refusedFolder(err), errHomestead) {
 		t.Errorf("Open of a share whose folder leads to the node's data directory = %v, want its refusal, Homestead's own", err)
 	}
+}
+
+// A call that changes the folder, sent again with its number, gets the
+// answer the first gave, and isn't run again; one that only reads runs
+// again. A call numbered below what the node has heard is answered is
+// refused, as is one with no number.
+func TestShareServerRunsACallOnce(t *testing.T) {
+	s := newShareTest(t)
+	session := s.open(t, s.a)
+	create := &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Number: 5, Call: &pb.FileCallRequest{
+		Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: &pb.FileOpenFlags{Write: true, Exclusive: true}, Mode: 0o644,
+	}}
+	first, err := s.callNumbered(t, s.a, create)
+	if err != nil || first.GetErrno() != 0 {
+		t.Fatalf("CREATE = %v, %v", first, err)
+	}
+	again, err := s.callNumbered(t, s.a, create)
+	if err != nil || again.GetErrno() != 0 || again.GetHandle() != first.GetHandle() {
+		t.Errorf("CREATE sent again = %v, %v; want the first answer, %v", again, err, first)
+	}
+	read := &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Number: 6, Call: &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "file"}}
+	if resp, err := s.callNumbered(t, s.a, read); err != nil || resp.GetAttr().GetSize() != 0 {
+		t.Fatalf("LSTAT = %v, %v; want an empty file", resp, err)
+	}
+	if err := os.WriteFile(filepath.Join(s.folder, "file"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := s.callNumbered(t, s.a, read); err != nil || resp.GetAttr().GetSize() != 4 {
+		t.Errorf("LSTAT sent again = %v, %v; want it run again, finding 4 bytes", resp, err)
+	}
+	_, err = s.callNumbered(t, s.a, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Number: 7, AnsweredBelow: 7, Call: read.GetCall()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.callNumbered(t, s.a, create)
+	wantCode(t, "a call numbered below those answered", err, connect.CodeFailedPrecondition)
+	_, err = s.callNumbered(t, s.a, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Call: read.GetCall()})
+	wantCode(t, "a call with no number", err, connect.CodeInvalidArgument)
 }
 
 // Check finds a folder the homestead account can list, and make and remove

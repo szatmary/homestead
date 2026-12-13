@@ -1020,6 +1020,8 @@ type ShareServiceCallRequest struct {
 	ShareId       string                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"` // canonical UUID text
 	Session       string                 `protobuf:"bytes,2,opt,name=session,proto3" json:"session,omitempty"`                // as Open answered it
 	Call          *FileCallRequest       `protobuf:"bytes,3,opt,name=call,proto3" json:"call,omitempty"`
+	Number        uint64                 `protobuf:"varint,4,opt,name=number,proto3" json:"number,omitempty"`                                    // the call's number in the session, from 1
+	AnsweredBelow uint64                 `protobuf:"varint,5,opt,name=answered_below,json=answeredBelow,proto3" json:"answered_below,omitempty"` // every call of the session numbered below this has its answer: the node forgets those answers
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1073,6 +1075,20 @@ func (x *ShareServiceCallRequest) GetCall() *FileCallRequest {
 		return x.Call
 	}
 	return nil
+}
+
+func (x *ShareServiceCallRequest) GetNumber() uint64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *ShareServiceCallRequest) GetAnsweredBelow() uint64 {
+	if x != nil {
+		return x.AnsweredBelow
+	}
+	return 0
 }
 
 type ShareServiceCallResponse struct {
@@ -1727,11 +1743,13 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x17ShareServiceOpenRequest\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\"4\n" +
 	"\x18ShareServiceOpenResponse\x12\x18\n" +
-	"\asession\x18\x01 \x01(\tR\asession\"\x81\x01\n" +
+	"\asession\x18\x01 \x01(\tR\asession\"\xc0\x01\n" +
 	"\x17ShareServiceCallRequest\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x121\n" +
-	"\x04call\x18\x03 \x01(\v2\x1d.homestead.v1.FileCallRequestR\x04call\"R\n" +
+	"\x04call\x18\x03 \x01(\v2\x1d.homestead.v1.FileCallRequestR\x04call\x12\x16\n" +
+	"\x06number\x18\x04 \x01(\x04R\x06number\x12%\n" +
+	"\x0eanswered_below\x18\x05 \x01(\x04R\ransweredBelow\"R\n" +
 	"\x18ShareServiceCallResponse\x126\n" +
 	"\x06result\x18\x01 \x01(\v2\x1e.homestead.v1.FileCallResponseR\x06result\".\n" +
 	"\x18ShareServiceCheckRequest\x12\x12\n" +
