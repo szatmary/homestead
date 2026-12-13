@@ -28,6 +28,7 @@ import (
 
 // daemonClient calls this machine's daemon, for the local commands.
 type daemonClient struct {
+	dir    string // the daemon's data directory
 	socket string // the local socket's path
 	local  pbconnect.LocalServiceClient
 	client *http.Client
@@ -52,7 +53,7 @@ func (c *invocation) localDaemon(command string, args []string, want Operand, de
 		},
 	}}
 	local := pbconnect.NewLocalServiceClient(connect.NewClient(connecthttp.NewTransport(client, "http://homestead")))
-	return &daemonClient{socket: socket, local: local, client: client}, arg, nil
+	return &daemonClient{dir: dir, socket: socket, local: local, client: client}, arg, nil
 }
 
 // close closes the connections to the daemon.

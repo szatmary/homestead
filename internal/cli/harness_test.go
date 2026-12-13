@@ -555,6 +555,11 @@ type stubLocal struct {
 	portsErr   error              // what Ports fails with, if anything
 	shares     []*pb.DeviceRecord // what Devices lists
 	devicesErr error              // what Devices fails with, if anything
+	// folders is what each ShareFolders call lists, in turn, the last for
+	// every call after; foldersCalls counts the calls taken.
+	folders      [][]*pb.LocalShareFolder
+	foldersCalls *atomic.Int32
+	foldersErr   error // what ShareFolders fails with, if anything
 }
 
 // sendsCode is what the Join of a stubLocal sends that is waiting for its
@@ -592,6 +597,17 @@ func (s stubLocal) Devices(context.Context, *pb.LocalServiceDevicesRequest) (*pb
 		return nil, s.devicesErr
 	}
 	return &pb.LocalServiceDevicesResponse{Shares: s.shares}, nil
+}
+
+func (s stubLocal) ShareFolders(context.Context, *pb.LocalServiceShareFoldersRequest) (*pb.LocalServiceShareFoldersResponse, error) {
+	if s.foldersErr != nil {
+		return nil, s.foldersErr
+	}
+	if len(s.folders) == 0 {
+		return &pb.LocalServiceShareFoldersResponse{}, nil
+	}
+	n := int(s.foldersCalls.Add(1))
+	return &pb.LocalServiceShareFoldersResponse{Folders: s.folders[min(n, len(s.folders))-1]}, nil
 }
 
 // testCA is a cluster CA that a test makes: the CA of a cluster that no daemon

@@ -194,10 +194,16 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   button that runs a fix as root. A fix that needs root shows as `sudo
   homestead fix`, to copy and type at that machine. `homestead fix` builds
   its commands in its own code, not from anything the daemon sends. The
-  only data it takes from the daemon is port numbers, and it uses one only
-  if it is a whole number from 1 to 1023. Running it after a daemon was
-  taken over is the one way up to root that the attacker doesn't have by
-  themselves.
+  data it takes from the daemon is port numbers, which it uses only if
+  each is a whole number from 1 to 1023, devices, and the folders of the
+  machine's writable shares, which it gives the `homestead` account write
+  access to, with ACLs, once it has checked each itself: never a system
+  folder, such as /etc, /usr or /var, nor Homestead's own folder or /dev,
+  by the folder a link leads to. It lists the folders and asks first. So
+  anyone who can save a share can have any other folder on a machine
+  opened to the `homestead` account, once a person agrees there. Running
+  it after a daemon was taken over is the one way up to root that the
+  attacker doesn't have by themselves.
 - **A container that asks for a port below the machine's limit waits.** It
   waits until a person runs `sudo homestead fix` at that machine, which
   lowers the limit (`net.ipv4.ip_unprivileged_port_start` on Linux). The

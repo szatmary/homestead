@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io/fs"
 	"math"
@@ -25,24 +26,45 @@ const (
 const nothingToFix = "Nothing to fix on this machine."
 
 // fix is `homestead fix`: it works out what root can set right on this
-// machine, from what is missing, what its containers publish, and the devices
-// they use, shows the files and commands, and writes and runs them once the
-// user agrees. It writes and runs only what rootfix builds: the daemon tells
-// it port numbers and shares, which it checks, and nothing else. A machine
-// that is not Linux has nothing for it to fix.
+// machine, from what is missing, what its containers publish, the devices
+// they use, and the folders of its shares, shows the files and commands,
+// and writes and runs them once the user agrees, or at once with --yes. It
+// writes and runs only what rootfix builds: the daemon tells it port
+// numbers, devices and folders, which it checks, and nothing else. A
+// machine that is not Linux, a Mac, has only its share folders to fix.
 func (c *invocation) fix(args []string) error {
-	d, _, err := c.localDaemon("fix", args, NoOperand, noFlags)
+	var yes bool
+	d, _, err := c.localDaemon("fix", args, NoOperand, func(flags *flag.FlagSet) {
+		flags.BoolVar(&yes, "yes", false, "run the commands without asking")
+	})
 	if err != nil {
 		return err
 	}
 	defer d.close()
-	if !c.env.Linux {
-		fmt.Fprintln(c.out, nothingToFix)
-		return nil
-	}
 	if !c.env.Root {
 		return errors.New("homestead fix needs root: run " + doctor.FixCommand)
 	}
+	var said bool
+	var reported error // a step's ErrReported: the next step runs all the same
+	if c.env.Linux {
+		if said, err = c.fixSystem(d, yes); err != nil && !errors.Is(err, ErrReported) {
+			return err
+		}
+		reported = err
+	}
+	saidFolders, err := c.fixShareFolders(d, yes)
+	if err != nil && !errors.Is(err, ErrReported) {
+		return err
+	}
+	if !said && !saidFolders {
+		fmt.Fprintln(c.out, nothingToFix)
+	}
+	return errors.Join(reported, err)
+}
+
+// fixSystem is the fix of what Linux needs: packages, low ports and
+// devices. It reports whether it found anything to say.
+func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
 	var ports []uint32
 	resp, err := d.local.Ports(context.Background(), &pb.LocalServicePortsRequest{})
 	if err == nil {
@@ -52,21 +74,20 @@ func (c *invocation) fix(args []string) error {
 	}
 	fixes, err := c.fixes(ports)
 	if err != nil {
-		return err
+		return false, err
 	}
 	shares, err := d.local.Devices(context.Background(), &pb.LocalServiceDevicesRequest{})
 	if err == nil {
 		more, err := c.deviceFixes(shares.GetShares())
 		if err != nil {
-			return err
+			return false, err
 		}
 		fixes = append(fixes, more...)
 	} else {
 		fmt.Fprintf(c.out, "This machine's daemon didn't list its devices (%s), so none are fixed.\n", daemonError(err))
 	}
 	if len(fixes) == 0 {
-		fmt.Fprintln(c.out, nothingToFix)
-		return nil
+		return false, nil
 	}
 	runnable, byHand := false, false
 	for _, f := range fixes {
@@ -86,32 +107,54 @@ func (c *invocation) fix(args []string) error {
 	}
 	switch {
 	case !runnable && byHand:
-		return ErrReported
+		return true, ErrReported
 	case !runnable: // what was found is all there is to say
-		return nil
-	case !c.env.IsTerminal:
-		fmt.Fprintln(c.out, "No terminal to confirm on, so nothing was run.")
-		return ErrReported
+		return true, nil
 	}
-	fmt.Fprint(c.out, "Run these? [y/N] ")
-	reply, err := c.readLine("the answer to whether to run the commands")
-	if err != nil {
-		return err
-	}
-	if reply = strings.ToLower(reply); reply != "y" && reply != "yes" {
-		fmt.Fprintln(c.out, "Nothing was run.")
-		return nil
+	if agreed, err := c.agree("Run these?", yes); !agreed || err != nil {
+		return true, err
 	}
 	for _, f := range fixes {
 		for _, file := range f.Files {
 			if err := c.env.WriteFile(file.Path, file.Text, file.Mode); err != nil {
-				return fmt.Errorf("write %s: %w", file.Path, err)
+				return true, fmt.Errorf("write %s: %w", file.Path, err)
 			}
 		}
-		for _, command := range f.Commands {
-			if err := c.env.Run(context.Background(), command, c.out); err != nil {
-				return fmt.Errorf("%s failed: %w", doctor.CommandLine(command), err)
-			}
+		if err := c.runCommands(f.Commands); err != nil {
+			return true, err
+		}
+	}
+	return true, nil
+}
+
+// agree asks question, and reports whether the user agrees: at once, with
+// --yes, and never with no terminal to ask on, which it says, as
+// ErrReported. An answer that isn't yes runs nothing, which it says.
+func (c *invocation) agree(question string, yes bool) (bool, error) {
+	if yes {
+		return true, nil
+	}
+	if !c.env.IsTerminal {
+		fmt.Fprintln(c.out, "No terminal to confirm on, so nothing was run.")
+		return false, ErrReported
+	}
+	fmt.Fprint(c.out, question+" [y/N] ")
+	reply, err := c.readLine("the answer to whether to run the commands")
+	if err != nil {
+		return false, err
+	}
+	if reply = strings.ToLower(reply); reply != "y" && reply != "yes" {
+		fmt.Fprintln(c.out, "Nothing was run.")
+		return false, nil
+	}
+	return true, nil
+}
+
+// runCommands runs commands in order, and stops at the first that fails.
+func (c *invocation) runCommands(commands [][]string) error {
+	for _, command := range commands {
+		if err := c.env.Run(context.Background(), command, c.out); err != nil {
+			return fmt.Errorf("%s failed: %w", doctor.CommandLine(command), err)
 		}
 	}
 	return nil
