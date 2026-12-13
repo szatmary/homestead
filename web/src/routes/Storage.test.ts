@@ -387,10 +387,11 @@ describe("Storage", () => {
     location.hash = "#/storage";
     const transport = fixtureTransport(undefined, {
       workloads: { watch: (_req, ctx) => viewThenHold(create(WorkloadsViewSchema, {}), ctx.signal) },
-      // As the API answers: once pi-garage is gone, it is no member.
+      // As the API answers: once pi-garage is gone, its record keeps no
+      // name.
       shares: {
-        browse: (req) => {
-          if (gone) throw new ConnectError(`node ${req.nodeId} isn't a member`, Code.InvalidArgument);
+        browse: () => {
+          if (gone) throw new ConnectError("that node left", Code.FailedPrecondition);
           return { folders: [{ name: "srv", canOpen: true }] };
         },
       },
@@ -413,13 +414,27 @@ describe("Storage", () => {
     await vi.waitFor(() => expect([...nodeBoxIn(shareDialog()).options].map((o) => o.text)).not.toContain("pi-garage"));
     expect(shownFolder()).toBe("/");
     await fireEvent.click(pickerButton(/^srv/));
-    expect(await within(picker()).findByText("pi-garage left")).toBeTruthy();
+    expect(await within(picker()).findByText("that node left")).toBeTruthy();
     expect(document.body.textContent).not.toContain(ELIGIBLE_ID);
     expect(shownFolder()).toBe("/");
     await fireEvent.click(pickerButton("Cancel"));
     await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
     await fireEvent.change(nodeBox(), { target: { value: LEADER_ID } });
     expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull();
+  });
+
+  it("says why it can't go up, in the API's words, when Save's rule refuses the folder above", async () => {
+    renderStorage(create(WorkloadsViewSchema, {}), {
+      browse: (req) => {
+        if (req.path.endsWith(" ")) throw new ConnectError("the folder starts or ends with a space", Code.InvalidArgument);
+        return {};
+      },
+    });
+    await browseOnPiGarage("/srv/foo /bar");
+    expect(shownFolder()).toBe("/srv/foo /bar");
+    await fireEvent.click(pickerButton("Up"));
+    expect(await within(picker()).findByText("the folder starts or ends with a space")).toBeTruthy();
+    expect(shownFolder()).toBe("/srv/foo /bar");
   });
 
   it("says when a folder holds more folders than the picker shows", async () => {

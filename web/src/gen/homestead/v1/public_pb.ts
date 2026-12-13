@@ -3524,12 +3524,13 @@ export const SharesService: GenService<{
    * its folder: it is a folder, not one where Homestead keeps its own files
    * nor /dev, and the homestead account can list it, and make and remove a
    * file in it. An edit that keeps the node and the folder isn't checked
-   * again. Access: write. InvalidArgument for a field that
-   * breaks its rule, or a node that isn't an approved member; AlreadyExists
-   * for a name another share has, in any case; NotFound for an ID no share
-   * has; FailedPrecondition, with the reason in a few words, when the check
-   * fails, as "hub1 is offline", "no such folder on hub1" or "Homestead
-   * can't write there".
+   * again. Access: write. InvalidArgument for a field that breaks its
+   * rule; AlreadyExists for a name another share has, in any case; NotFound
+   * for an ID no share has; FailedPrecondition, with the reason in a few
+   * words, for a node that isn't an approved member, as "no such node",
+   * "hub1 isn't approved" or "that node left", or when the check fails, as
+   * "hub1 is offline", "no such folder on hub1" or "Homestead can't write
+   * there".
    *
    * @generated from rpc homestead.v1.SharesService.Save
    */
@@ -3557,9 +3558,9 @@ export const SharesService: GenService<{
    * path breaks Save's rule is left out. A folder the node can't list is an
    * answer, saying why, as "no such folder on hub1".
    * Access: write. InvalidArgument for a path that breaks Save's rule for
-   * one, or a node that isn't an approved member; FailedPrecondition, with
-   * the reason in a few words, when the node doesn't answer, as "hub1 is
-   * offline".
+   * one; FailedPrecondition, with the reason in a few words, for a node that
+   * isn't an approved member, as Save says it, or when the node doesn't
+   * answer, as "hub1 is offline".
    *
    * @generated from rpc homestead.v1.SharesService.Browse
    */

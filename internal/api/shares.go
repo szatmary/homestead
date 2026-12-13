@@ -112,19 +112,26 @@ func (s sharesService) Save(ctx context.Context, req *pb.SharesServiceSaveReques
 	return &pb.SharesServiceSaveResponse{Id: id}, nil
 }
 
-// approvedNode returns the node whose ID is id, a canonical UUID, if it is
-// an approved member, and InvalidArgument otherwise.
+// approvedNode returns the node whose ID is id if it is an approved
+// member: InvalidArgument if id is no canonical UUID, and otherwise
+// FailedPrecondition, in a few words that name the node, as its record
+// does, and never give its ID: "no such node", "hub1 isn't approved", or
+// "that node left", as a removed node's record keeps no name.
 func (s sharesService) approvedNode(id string) (uuid.UUID, error) {
 	node, err := uuid.Parse(id)
 	if err != nil || node.String() != id {
 		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "no node has the ID %q", id)
 	}
 	rec, ok, err := records.Node(s.node.Store(), node)
-	if err != nil {
+	switch {
+	case err != nil:
 		return uuid.Nil, err
-	}
-	if !ok || rec.GetState() != pb.NodeState_NODE_STATE_APPROVED {
-		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "node %s isn't a member", id)
+	case !ok:
+		return uuid.Nil, connect.NewError(connect.CodeFailedPrecondition, "no such node")
+	case rec.GetState() == pb.NodeState_NODE_STATE_REMOVED:
+		return uuid.Nil, connect.NewError(connect.CodeFailedPrecondition, "that node left")
+	case rec.GetState() != pb.NodeState_NODE_STATE_APPROVED:
+		return uuid.Nil, connect.NewError(connect.CodeFailedPrecondition, rec.GetName()+" isn't approved")
 	}
 	return node, nil
 }

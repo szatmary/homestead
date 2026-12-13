@@ -564,7 +564,7 @@ export function fixtureTransport(
       browse: (req) => {
         session();
         const node = [leaderNode(), eligibleNode(), offlineWorkerNode()].find((n) => n.id === req.nodeId);
-        if (node === undefined) throw new ConnectError(`node ${req.nodeId} isn't an approved member`, Code.InvalidArgument);
+        if (node === undefined) throw new ConnectError("no such node", Code.FailedPrecondition);
         if (!/^\/$|^(\/[^/]+)+$/.test(req.path) || /\/\.\.?(\/|$)/.test(req.path)) {
           throw new ConnectError(`the folder ${req.path} isn't absolute and clean`, Code.InvalidArgument);
         }

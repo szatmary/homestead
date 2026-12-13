@@ -41,22 +41,6 @@
     return shares.browse({ nodeId, path }, { signal: leaving.signal });
   }
 
-  // The listing of path, one Save's rule takes, as / and every path the
-  // picker goes to are: the API lists no folder whose path the rule
-  // refuses, and the parent of a path the rule takes, it takes too. So
-  // InvalidArgument for one says the node is no member any more, which the
-  // error says by its name, not its ID.
-  async function list(path: string): Promise<SharesServiceBrowseResponse> {
-    try {
-      return await browse(path);
-    } catch (err) {
-      if (ConnectError.from(err).code === Code.InvalidArgument) {
-        throw new ConnectError(`${nodeName} left`, Code.FailedPrecondition);
-      }
-      throw err;
-    }
-  }
-
   // The listing of start, if the node lists it, and of / otherwise: start
   // may be a path that breaks Save's rule, which the API refuses as
   // InvalidArgument, or one the node can't list.
@@ -70,7 +54,7 @@
         if (ConnectError.from(err).code !== Code.InvalidArgument) throw err;
       }
     }
-    return { path: "/", answer: await list("/") };
+    return { path: "/", answer: await browse("/") };
   }
 
   // Shows listing, unless the node can't list its folder: then the folder
@@ -84,7 +68,7 @@
   }
 
   function go(path: string): void {
-    void call.run(async () => ({ path, answer: await list(path) }), show);
+    void call.run(async () => ({ path, answer: await browse(path) }), show);
   }
 
   function into(name: string): void {
