@@ -380,12 +380,20 @@ describe("Storage", () => {
     expect(pickerRows()).toEqual([["srv", "", true]]);
   });
 
-  it("keeps a picker open for the node it was opened for, once that node leaves, and never opens one by itself", async () => {
+  it("keeps a picker open for the node it was opened for, once that node leaves, saying so by name, and never opens one by itself", async () => {
     let leave = (): void => {};
+    let gone = false;
     const left = new Promise<void>((resolve) => (leave = resolve));
     location.hash = "#/storage";
     const transport = fixtureTransport(undefined, {
       workloads: { watch: (_req, ctx) => viewThenHold(create(WorkloadsViewSchema, {}), ctx.signal) },
+      // As the API answers: once pi-garage is gone, it is no member.
+      shares: {
+        browse: (req) => {
+          if (gone) throw new ConnectError(`node ${req.nodeId} isn't a member`, Code.InvalidArgument);
+          return { folders: [{ name: "srv", canOpen: true }] };
+        },
+      },
       nodes: {
         async *watch(_req, ctx) {
           yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } });
@@ -400,8 +408,13 @@ describe("Storage", () => {
     });
     render(App, { props: { clients: createClients(transport) } });
     await browseOnPiGarage();
+    gone = true;
     leave();
     await vi.waitFor(() => expect([...nodeBoxIn(shareDialog()).options].map((o) => o.text)).not.toContain("pi-garage"));
+    expect(shownFolder()).toBe("/");
+    await fireEvent.click(pickerButton(/^srv/));
+    expect(await within(picker()).findByText("pi-garage left")).toBeTruthy();
+    expect(document.body.textContent).not.toContain(ELIGIBLE_ID);
     expect(shownFolder()).toBe("/");
     await fireEvent.click(pickerButton("Cancel"));
     await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
