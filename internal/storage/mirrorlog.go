@@ -2,12 +2,16 @@ package storage
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -20,30 +24,26 @@ import (
 // synced-log in its data directory (nodefiles.SyncedLog), and sends from to
 // each other node of the container's list (mirrorSender).
 //
-// The log is one file, mirrorOpsFile. Its header is the sequence of the
-// first call it keeps and that call's offset, each eight bytes, big-endian;
-// each call follows as its four-byte big-endian length and the MirrorOp. A
-// trim moves the header past the calls every node has; once the bytes
-// trimmed are more than mirrorCompactBytes and than those kept, the calls
-// kept are written to a new file, synced, which is renamed over the old:
-// the header always matches its file, so a crash at most brings trimmed
-// calls back. An append is written, not synced: the owner syncs the log at
-// each FSYNC and FSYNCDIR (mirrorLog.sync). A crash can tear what was
-// appended since, which opening cuts away (mirrorLog.cut).
+// The log is a run of segment files, each named by the sequence of its first
+// call (segmentName), in which each call follows as its four-byte big-endian
+// length and the MirrorOp. Calls are appended to the last segment until it
+// holds mirrorSegmentBytes; the next call then starts a segment of its own.
+// A trim, and the cap, remove whole segments, the oldest first, and never the
+// last: an append never copies the log. An append is written, not synced:
+// the owner syncs the log at each FSYNC and FSYNCDIR (mirrorLog.sync).
 
 const (
-	mirrorOpsFile = "ops"
+	mirrorSegmentPrefix = "ops-"
 	// maxMirrorLogBytes is the most bytes of calls a log keeps: an append
-	// past it drops the oldest, which a node that hasn't applied them then
-	// can't get from the log (errTrimmed).
+	// past it removes the oldest segments, whose calls a node that hasn't
+	// applied them then can't get from the log (errTrimmed).
 	maxMirrorLogBytes = 64 << 20
-	// mirrorCompactBytes is how many bytes a trim leaves dead in the file
-	// before it is compacted, if they are also more than the bytes kept.
-	mirrorCompactBytes = 4 << 20
+	// mirrorSegmentBytes is how many bytes of calls a segment holds before
+	// the next call starts a segment of its own.
+	mirrorSegmentBytes = 8 << 20
 	// mirrorBatchBytes is about how many bytes of calls from returns: at
-	// least one call, and no more than fit, past the first.
-	mirrorBatchBytes  = 1 << 20
-	mirrorHeaderBytes = 16
+	// least one, and no more than fit, past the first.
+	mirrorBatchBytes = 1 << 20
 	// maxMirrorRecordBytes bounds one call as the log reads it back: a
 	// WRITE carries at most maxRead bytes, as the kernel sends.
 	maxMirrorRecordBytes = 4 << 20
@@ -56,162 +56,167 @@ var errTrimmed = errors.New("storage: the mirror log no longer keeps that call")
 // from 1. It is safe for concurrent use.
 type mirrorLog struct {
 	dir string
-	// cut is how many bytes opening cut from the end of the file: what a
-	// crash tore of the calls appended after the last sync.
-	cut int64
 	// lastSeq is the sequence of the last call logged, which only an
-	// append changes: read without l.mu, which a sync or a compaction
-	// holds for as long as the disk takes.
+	// append changes: read without l.mu, which a sync or a read holds for
+	// as long as the disk takes.
 	lastSeq atomic.Uint64
 
-	mu      sync.Mutex
+	mu       sync.Mutex
+	segments []*logSegment // in order of sequence, never none: calls are appended to the last
+	bytes    int64         // of calls, in every segment
+}
+
+// logSegment is one file of a log.
+type logSegment struct {
+	first   uint64 // the sequence of its first call, which names it
 	file    *os.File
-	base    uint64  // the sequence of the first call kept
-	offsets []int64 // of each call kept, from base
-	end     int64   // the end of the last call, where the next goes
+	offsets []int64 // of each call in it
+	size    int64   // where the next call goes
+}
+
+// segmentName is the name of the segment whose first call is at seq.
+func segmentName(seq uint64) string { return fmt.Sprintf("%s%020d", mirrorSegmentPrefix, seq) }
+
+// last is the sequence of the segment's last call: first-1 for none.
+func (s *logSegment) last() uint64 { return s.first + uint64(len(s.offsets)) - 1 }
+
+// end is where the segment's call i ends.
+func (s *logSegment) end(i int) int64 {
+	if i+1 < len(s.offsets) {
+		return s.offsets[i+1]
+	}
+	return s.size
 }
 
 // openMirrorLog opens the log in dir, made 0700 if it isn't there, with no
-// call if it has no file yet. A torn call at the end of the file, and any
-// after it, is cut away (cut).
+// call if it has no segment yet. A log that doesn't read whole, each call
+// next in sequence, is an error.
 func openMirrorLog(dir string) (*mirrorLog, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
-	path := filepath.Join(dir, mirrorOpsFile)
-	if err := os.Remove(path + ".new"); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("storage: %w", err)
-	}
-	file, err := os.OpenFile(path, os.O_RDWR, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		file, err = writeLogFile(dir, 1, nil, 0)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("storage: open the mirror log in %s: %w", dir, err)
-	}
-	l := &mirrorLog{dir: dir, file: file}
+	l := &mirrorLog{dir: dir}
 	if err := l.load(); err != nil {
-		return nil, errors.Join(fmt.Errorf("storage: the mirror log in %s: %w", dir, err), file.Close())
+		return nil, errors.Join(fmt.Errorf("storage: the mirror log in %s: %w", dir, err), l.close())
 	}
+	l.lastSeq.Store(l.lastLocked())
 	return l, nil
 }
 
-// load reads the header and the offset of each call, and cuts what follows
-// the last whole call that is next in sequence.
+// load opens each segment, in order, and reads the offset of each call, or
+// makes the first segment if there is none.
 func (l *mirrorLog) load() error {
-	info, err := l.file.Stat()
+	entries, err := os.ReadDir(l.dir)
 	if err != nil {
 		return err
 	}
-	size := info.Size()
-	header := make([]byte, mirrorHeaderBytes)
-	if _, err := l.file.ReadAt(header, 0); err != nil {
-		return fmt.Errorf("its header: %w", err)
-	}
-	l.base = binary.BigEndian.Uint64(header)
-	first := int64(binary.BigEndian.Uint64(header[8:]))
-	if l.base == 0 || first < mirrorHeaderBytes || first > size {
-		return fmt.Errorf("its header gives call %d at offset %d, in a file of %d bytes", l.base, first, size)
-	}
-	r := bufio.NewReader(io.NewSectionReader(l.file, first, size-first))
-	at := first
-	for {
-		n, ok := nextRecord(r, l.base+uint64(len(l.offsets)))
+	var firsts []uint64
+	for _, e := range entries {
+		digits, ok := strings.CutPrefix(e.Name(), mirrorSegmentPrefix)
 		if !ok {
-			break
+			continue
 		}
-		l.offsets = append(l.offsets, at)
-		at += n
+		first, err := strconv.ParseUint(digits, 10, 64)
+		if err != nil || first == 0 || segmentName(first) != e.Name() {
+			return fmt.Errorf("the file %s is no segment", e.Name())
+		}
+		firsts = append(firsts, first)
 	}
-	l.end = at
-	l.lastSeq.Store(l.lastLocked())
-	if at < size {
-		l.cut = size - at
-		if err := l.file.Truncate(at); err != nil {
+	if len(firsts) == 0 {
+		return l.addSegment(1)
+	}
+	slices.Sort(firsts)
+	for _, first := range firsts {
+		if n := len(l.segments); n > 0 && l.segments[n-1].last()+1 != first {
+			return fmt.Errorf("segment %d follows call %d", first, l.segments[n-1].last())
+		}
+		file, err := os.OpenFile(filepath.Join(l.dir, segmentName(first)), os.O_RDWR, 0)
+		if err != nil {
 			return err
 		}
+		s := &logSegment{first: first, file: file}
+		l.segments = append(l.segments, s)
+		if err := s.load(); err != nil {
+			return fmt.Errorf("segment %d: %w", first, err)
+		}
+		l.bytes += s.size
 	}
 	return nil
 }
 
-// nextRecord reads the next call of r, and returns its length in the file,
-// with ok false if there is none whole, or it isn't the call at seq.
-func nextRecord(r *bufio.Reader, seq uint64) (n int64, ok bool) {
-	var length [4]byte
-	if _, err := io.ReadFull(r, length[:]); err != nil {
-		return 0, false
-	}
-	size := binary.BigEndian.Uint32(length[:])
-	if size > maxMirrorRecordBytes {
-		return 0, false
-	}
-	b := make([]byte, size)
-	if _, err := io.ReadFull(r, b); err != nil {
-		return 0, false
-	}
-	op := &pb.MirrorOp{}
-	if err := proto.Unmarshal(b, op); err != nil || op.GetSeq() != seq {
-		return 0, false
-	}
-	return int64(len(length)) + int64(size), true
-}
-
-// writeLogFile writes the log file in dir anew, synced: the calls from
-// base, which are the first live bytes of from. It is written under another
-// name, then renamed. It returns the file, open.
-func writeLogFile(dir string, base uint64, from io.ReaderAt, live int64) (*os.File, error) {
-	path := filepath.Join(dir, mirrorOpsFile)
-	file, err := os.OpenFile(path+".new", os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	header := make([]byte, mirrorHeaderBytes)
-	binary.BigEndian.PutUint64(header, base)
-	binary.BigEndian.PutUint64(header[8:], mirrorHeaderBytes)
-	_, err = file.Write(header)
-	if err == nil && live > 0 {
-		_, err = io.Copy(file, io.NewSectionReader(from, 0, live))
-	}
-	if err == nil {
-		err = file.Sync()
-	}
-	if err == nil {
-		err = os.Rename(path+".new", path)
-	}
-	if err == nil {
-		err = syncDir(dir)
-	}
-	if err != nil {
-		return nil, errors.Join(err, file.Close())
-	}
-	return file, nil
-}
-
-// syncDir returns once the names in dir are on the disk.
-func syncDir(dir string) error {
-	d, err := os.Open(dir)
+// load reads the offset of each call in the segment, which must hold whole
+// calls, each next in sequence.
+func (s *logSegment) load() error {
+	info, err := s.file.Stat()
 	if err != nil {
 		return err
 	}
-	return errors.Join(d.Sync(), d.Close())
+	r := bufio.NewReader(io.NewSectionReader(s.file, 0, info.Size()))
+	for s.size < info.Size() {
+		n, err := nextRecord(r, s.last()+1)
+		if err != nil {
+			return fmt.Errorf("at offset %d: %w", s.size, err)
+		}
+		s.offsets = append(s.offsets, s.size)
+		s.size += n
+	}
+	return nil
+}
+
+// nextRecord reads the next call of r, which must be the call at seq, and
+// returns its length in the file.
+func nextRecord(r *bufio.Reader, seq uint64) (int64, error) {
+	var length [4]byte
+	if _, err := io.ReadFull(r, length[:]); err != nil {
+		return 0, fmt.Errorf("call %d's length: %w", seq, err)
+	}
+	size := binary.BigEndian.Uint32(length[:])
+	if size > maxMirrorRecordBytes {
+		return 0, fmt.Errorf("call %d is %d bytes, more than a call can be", seq, size)
+	}
+	b := make([]byte, size)
+	if _, err := io.ReadFull(r, b); err != nil {
+		return 0, fmt.Errorf("call %d: %w", seq, err)
+	}
+	op := &pb.MirrorOp{}
+	if err := proto.Unmarshal(b, op); err != nil {
+		return 0, fmt.Errorf("call %d: %w", seq, err)
+	}
+	if op.GetSeq() != seq {
+		return 0, fmt.Errorf("call %d where call %d goes", op.GetSeq(), seq)
+	}
+	return int64(len(length)) + int64(size), nil
+}
+
+// addSegment makes the segment whose first call is at seq, and appends to
+// it from now on. l.mu is held, or l isn't shared yet.
+func (l *mirrorLog) addSegment(seq uint64) error {
+	file, err := os.OpenFile(filepath.Join(l.dir, segmentName(seq)), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	l.segments = append(l.segments, &logSegment{first: seq, file: file})
+	return nil
+}
+
+// removeFirst removes the oldest segment. l.mu is held.
+func (l *mirrorLog) removeFirst() error {
+	s := l.segments[0]
+	l.segments = l.segments[1:]
+	l.bytes -= s.size
+	if err := errors.Join(s.file.Close(), os.Remove(s.file.Name())); err != nil {
+		return fmt.Errorf("storage: remove a segment of the mirror log in %s: %w", l.dir, err)
+	}
+	return nil
 }
 
 // last returns the sequence of the last call logged: 0 for none ever.
 func (l *mirrorLog) last() uint64 { return l.lastSeq.Load() }
 
-func (l *mirrorLog) lastLocked() uint64 { return l.base - 1 + uint64(len(l.offsets)) }
-
-// first returns the offset of the first call kept, or the end if none is.
-// l.mu is held.
-func (l *mirrorLog) first() int64 {
-	if len(l.offsets) == 0 {
-		return l.end
-	}
-	return l.offsets[0]
-}
+func (l *mirrorLog) lastLocked() uint64 { return l.segments[len(l.segments)-1].last() }
 
 // append logs op, which must be the call after the last. Past
-// maxMirrorLogBytes, the oldest calls are dropped first.
+// maxMirrorLogBytes, the oldest segments are removed first.
 func (l *mirrorLog) append(op *pb.MirrorOp) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -227,65 +232,39 @@ func (l *mirrorLog) append(op *pb.MirrorOp) error {
 	}
 	record := binary.BigEndian.AppendUint32(make([]byte, 0, 4+len(b)), uint32(len(b)))
 	record = append(record, b...)
-	drop := 0
-	for drop < len(l.offsets) && l.end-l.offsets[drop]+int64(len(record)) > maxMirrorLogBytes {
-		drop++
+	if l.segments[len(l.segments)-1].size >= mirrorSegmentBytes {
+		if err := l.addSegment(op.GetSeq()); err != nil {
+			return fmt.Errorf("storage: start a segment of the mirror log in %s: %w", l.dir, err)
+		}
 	}
-	if drop > 0 {
-		if err := l.dropLocked(drop); err != nil {
+	for len(l.segments) > 1 && l.bytes+int64(len(record)) > maxMirrorLogBytes {
+		if err := l.removeFirst(); err != nil {
 			return err
 		}
 	}
-	if _, err := l.file.WriteAt(record, l.end); err != nil {
+	s := l.segments[len(l.segments)-1]
+	if _, err := s.file.WriteAt(record, s.size); err != nil {
 		return fmt.Errorf("storage: append call %d to the mirror log in %s: %w", op.GetSeq(), l.dir, err)
 	}
-	l.offsets = append(l.offsets, l.end)
-	l.end += int64(len(record))
+	s.offsets = append(s.offsets, s.size)
+	s.size += int64(len(record))
+	l.bytes += int64(len(record))
 	l.lastSeq.Store(op.GetSeq())
 	return nil
 }
 
-// trim drops the calls up to upTo, which every node has applied.
+// trim removes each segment, but the last, whose calls are all at or below
+// upTo, which every node has applied.
 func (l *mirrorLog) trim(upTo uint64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if upTo > l.lastLocked() {
 		return fmt.Errorf("storage: the mirror log trimmed to %d, past its last call, %d", upTo, l.lastLocked())
 	}
-	if upTo < l.base {
-		return nil
-	}
-	return l.dropLocked(int(upTo - l.base + 1))
-}
-
-// dropLocked drops the oldest n calls kept, and compacts the file once
-// enough of it is dead. l.mu is held.
-func (l *mirrorLog) dropLocked(n int) error {
-	l.offsets = l.offsets[n:]
-	l.base += uint64(n)
-	first := l.first()
-	dead, live := first-mirrorHeaderBytes, l.end-first
-	if dead < mirrorCompactBytes || dead < live {
-		header := make([]byte, mirrorHeaderBytes)
-		binary.BigEndian.PutUint64(header, l.base)
-		binary.BigEndian.PutUint64(header[8:], uint64(first))
-		if _, err := l.file.WriteAt(header, 0); err != nil {
-			return fmt.Errorf("storage: trim the mirror log in %s: %w", l.dir, err)
+	for len(l.segments) > 1 && l.segments[0].last() <= upTo {
+		if err := l.removeFirst(); err != nil {
+			return err
 		}
-		return nil
-	}
-	file, err := writeLogFile(l.dir, l.base, io.NewSectionReader(l.file, first, live), live)
-	if err != nil {
-		return fmt.Errorf("storage: compact the mirror log in %s: %w", l.dir, err)
-	}
-	old := l.file
-	l.file = file
-	for i := range l.offsets {
-		l.offsets[i] -= dead
-	}
-	l.end -= dead
-	if err := old.Close(); err != nil {
-		return fmt.Errorf("storage: close the mirror log's old file in %s: %w", l.dir, err)
 	}
 	return nil
 }
@@ -297,35 +276,51 @@ func (l *mirrorLog) from(seq uint64) ([]*pb.MirrorOp, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	last := l.lastLocked()
-	switch {
-	case seq < l.base:
-		return nil, fmt.Errorf("%w: call %d, before the first kept, %d", errTrimmed, seq, l.base)
+	switch first := l.segments[0].first; {
+	case seq < first:
+		return nil, fmt.Errorf("%w: call %d, before the first kept, %d", errTrimmed, seq, first)
 	case seq > last+1:
 		return nil, fmt.Errorf("storage: call %d asked of a mirror log whose last is %d", seq, last)
 	case seq == last+1:
 		return nil, nil
 	}
-	i := int(seq - l.base)
-	endOf := func(k int) int64 {
-		if k+1 < len(l.offsets) {
-			return l.offsets[k+1]
+	k, _ := slices.BinarySearchFunc(l.segments, seq, func(s *logSegment, seq uint64) int { return cmp.Compare(s.first, seq+1) })
+	var ops []*pb.MirrorOp
+	var bytes int64
+	for _, s := range l.segments[k-1:] {
+		i := int(seq + uint64(len(ops)) - s.first)
+		j := i
+		for j < len(s.offsets) && (len(ops) == 0 && j == i || bytes+s.end(j)-s.offsets[i] <= mirrorBatchBytes) {
+			j++
 		}
-		return l.end
+		if j == i {
+			break
+		}
+		read, err := s.read(i, j)
+		if err != nil {
+			return nil, fmt.Errorf("storage: read the mirror log in %s: %w", l.dir, err)
+		}
+		ops = append(ops, read...)
+		bytes += s.end(j-1) - s.offsets[i]
+		if j < len(s.offsets) {
+			break
+		}
 	}
-	start, j := l.offsets[i], i+1
-	for j < len(l.offsets) && endOf(j)-start <= mirrorBatchBytes {
-		j++
-	}
-	buf := make([]byte, endOf(j-1)-start)
-	if _, err := l.file.ReadAt(buf, start); err != nil {
-		return nil, fmt.Errorf("storage: read the mirror log in %s: %w", l.dir, err)
+	return ops, nil
+}
+
+// read returns the segment's calls i up to j.
+func (s *logSegment) read(i, j int) ([]*pb.MirrorOp, error) {
+	buf := make([]byte, s.end(j-1)-s.offsets[i])
+	if _, err := s.file.ReadAt(buf, s.offsets[i]); err != nil {
+		return nil, err
 	}
 	ops := make([]*pb.MirrorOp, 0, j-i)
 	for len(buf) > 0 {
 		size := binary.BigEndian.Uint32(buf)
 		op := &pb.MirrorOp{}
 		if err := proto.Unmarshal(buf[4:4+size], op); err != nil {
-			return nil, fmt.Errorf("storage: the mirror log in %s: call %d: %w", l.dir, seq+uint64(len(ops)), err)
+			return nil, fmt.Errorf("call %d: %w", s.first+uint64(i+len(ops)), err)
 		}
 		ops = append(ops, op)
 		buf = buf[4+size:]
@@ -333,20 +328,39 @@ func (l *mirrorLog) from(seq uint64) ([]*pb.MirrorOp, error) {
 	return ops, nil
 }
 
-// sync returns once every call appended is on the disk.
+// sync returns once every call appended, and every segment made or
+// removed, is on the disk.
 func (l *mirrorLog) sync() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err := l.file.Sync(); err != nil {
+	for _, s := range l.segments {
+		if err := s.file.Sync(); err != nil {
+			return fmt.Errorf("storage: sync the mirror log in %s: %w", l.dir, err)
+		}
+	}
+	if err := syncDir(l.dir); err != nil {
 		return fmt.Errorf("storage: sync the mirror log in %s: %w", l.dir, err)
 	}
 	return nil
 }
 
+// syncDir returns once the names in dir are on the disk.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
 func (l *mirrorLog) close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.file.Close()
+	var errs []error
+	for _, s := range l.segments {
+		errs = append(errs, s.file.Close())
+	}
+	return errors.Join(errs...)
 }
 
 // loggedCall returns req as a Synced folder's log keeps it, once the

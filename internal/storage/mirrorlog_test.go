@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -38,6 +39,39 @@ func wantSeqs(t *testing.T, ops []*pb.MirrorOp, first, last uint64) {
 	}
 }
 
+// appendAll appends the ops from seq to last, each a WRITE of size bytes.
+func appendAll(t *testing.T, l *mirrorLog, first, last uint64, size int) {
+	t.Helper()
+	data := make([]byte, size)
+	for seq := first; seq <= last; seq++ {
+		if err := l.append(writeOp(seq, data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// segmentsIn returns the names of the log's segments in dir, and how many
+// bytes they hold.
+func segmentsIn(t *testing.T, dir string) (names []string, size int64) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), mirrorSegmentPrefix) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, e.Name())
+		size += info.Size()
+	}
+	return names, size
+}
+
 func TestMirrorLogAppendsAndReadsFrom(t *testing.T) {
 	l := openTestLog(t, t.TempDir())
 	if l.last() != 0 {
@@ -68,29 +102,25 @@ func TestMirrorLogAppendsAndReadsFrom(t *testing.T) {
 	if _, err := l.from(7); err == nil {
 		t.Fatal("from(7), past the end, succeeded")
 	}
-	if err := l.trim(2); err != nil {
+	// A trim keeps the last segment, where every call so far is.
+	if err := l.trim(5); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.from(2); !errors.Is(err, errTrimmed) {
-		t.Fatalf("from(2) after trim(2) = %v, want errTrimmed", err)
+	if err := l.trim(6); err == nil {
+		t.Fatal("trim(6), past the last call, succeeded")
 	}
-	ops, err = l.from(3)
+	ops, err = l.from(1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantSeqs(t, ops, 3, 5)
+	wantSeqs(t, ops, 1, 5)
 }
 
 // TestMirrorLogReadsInBatches reads a log of more than a batch in bounded
 // batches.
 func TestMirrorLogReadsInBatches(t *testing.T) {
 	l := openTestLog(t, t.TempDir())
-	data := make([]byte, mirrorBatchBytes/4)
-	for seq := uint64(1); seq <= 10; seq++ {
-		if err := l.append(writeOp(seq, data)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	appendAll(t, l, 1, 10, mirrorBatchBytes/4)
 	next := uint64(1)
 	for next <= 10 {
 		ops, err := l.from(next)
@@ -105,28 +135,71 @@ func TestMirrorLogReadsInBatches(t *testing.T) {
 	}
 }
 
+// TestMirrorLogReadsAcrossSegments starts a segment once one is full, and
+// reads a batch across the two.
+func TestMirrorLogReadsAcrossSegments(t *testing.T) {
+	dir := t.TempDir()
+	l := openTestLog(t, dir)
+	// 300 KiB calls: the 28th fills the first segment, three make a batch.
+	appendAll(t, l, 1, 40, 300<<10)
+	if names, _ := segmentsIn(t, dir); len(names) != 2 || names[1] != segmentName(29) {
+		t.Fatalf("the log's segments are %v, want two, the second from call 29", names)
+	}
+	ops, err := l.from(28)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSeqs(t, ops, 28, 30)
+	for next := uint64(1); next <= 40; {
+		ops, err := l.from(next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantSeqs(t, ops, next, next+uint64(len(ops))-1)
+		next += uint64(len(ops))
+	}
+}
+
+// TestMirrorLogTrimsWholeSegments removes a segment once a trim passes its
+// last call, and never the last segment.
+func TestMirrorLogTrimsWholeSegments(t *testing.T) {
+	dir := t.TempDir()
+	l := openTestLog(t, dir)
+	appendAll(t, l, 1, 9, 1<<20) // calls 1 to 8 fill the first segment
+	if err := l.trim(7); err != nil {
+		t.Fatal(err)
+	}
+	if ops, err := l.from(1); err != nil || len(ops) == 0 {
+		t.Fatalf("from(1) after trim(7) = %d ops, %v; want the first segment kept", len(ops), err)
+	}
+	if err := l.trim(9); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.from(8); !errors.Is(err, errTrimmed) {
+		t.Fatalf("from(8) after trim(9) = %v, want errTrimmed", err)
+	}
+	ops, err := l.from(9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSeqs(t, ops, 9, 9)
+	if names, _ := segmentsIn(t, dir); len(names) != 1 || names[0] != segmentName(9) {
+		t.Fatalf("the log's segments after trim(9) are %v, want the last alone", names)
+	}
+}
+
 func TestMirrorLogTrimsPastTheCap(t *testing.T) {
 	dir := t.TempDir()
 	l := openTestLog(t, dir)
-	data := make([]byte, 1<<20)
-	var seq uint64
-	for seq = 1; seq <= 70; seq++ {
-		if err := l.append(writeOp(seq, data)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	appendAll(t, l, 1, 70, 1<<20)
 	if _, err := l.from(1); !errors.Is(err, errTrimmed) {
 		t.Fatalf("from(1) past the cap = %v, want errTrimmed", err)
 	}
 	if ops, err := l.from(70); err != nil || len(ops) != 1 {
 		t.Fatalf("from(70) = %d ops, %v; want the last op", len(ops), err)
 	}
-	info, err := os.Stat(filepath.Join(dir, mirrorOpsFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Size() > 2*maxMirrorLogBytes+mirrorCompactBytes {
-		t.Fatalf("the log's file holds %d bytes for a cap of %d", info.Size(), maxMirrorLogBytes)
+	if _, size := segmentsIn(t, dir); size > maxMirrorLogBytes {
+		t.Fatalf("the log's segments hold %d bytes for a cap of %d", size, maxMirrorLogBytes)
 	}
 }
 
@@ -136,19 +209,91 @@ func TestMirrorLogSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for seq := uint64(1); seq <= 6; seq++ {
-		if err := l.append(writeOp(seq, []byte("data"))); err != nil {
-			t.Fatal(err)
-		}
+	appendAll(t, l, 1, 6, 4)
+	if err := l.close(); err != nil {
+		t.Fatal(err)
 	}
-	if err := l.trim(2); err != nil {
+	l = openTestLog(t, dir)
+	if l.last() != 6 {
+		t.Fatalf("last after reopen = %d, want 6", l.last())
+	}
+	ops, err := l.from(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSeqs(t, ops, 1, 6)
+	appendAll(t, l, 7, 7, 4)
+	ops, err = l.from(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSeqs(t, ops, 7, 7)
+}
+
+// TestMirrorLogKeepsItsSequenceOnceTrimmed trims every segment it can, and
+// finds the next op still numbered after the last, after a reopen.
+func TestMirrorLogKeepsItsSequenceOnceTrimmed(t *testing.T) {
+	dir := t.TempDir()
+	l, err := openMirrorLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, l, 1, 9, 1<<20)
+	if err := l.trim(9); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.close(); err != nil {
 		t.Fatal(err)
 	}
-	// A record torn by a crash, after the last whole one.
-	f, err := os.OpenFile(filepath.Join(dir, mirrorOpsFile), os.O_WRONLY|os.O_APPEND, 0)
+	l = openTestLog(t, dir)
+	if l.last() != 9 {
+		t.Fatalf("last of a trimmed log after reopen = %d, want 9", l.last())
+	}
+	appendAll(t, l, 10, 10, 4)
+}
+
+// TestMirrorLogOpensATruncatedTailAfterATrim opens a log whose last
+// segment, the one a trim leaves, lost every call to a power cut: it keeps
+// no call, and the next is numbered from that segment's first.
+func TestMirrorLogOpensATruncatedTailAfterATrim(t *testing.T) {
+	dir := t.TempDir()
+	l, err := openMirrorLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, l, 1, 10, 1<<20)
+	if err := l.trim(8); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(l.close(), os.Truncate(filepath.Join(dir, segmentName(9)), 0)); err != nil {
+		t.Fatal(err)
+	}
+	l = openTestLog(t, dir)
+	if l.last() != 8 {
+		t.Fatalf("last after reopen = %d, want 8", l.last())
+	}
+	if ops, err := l.from(9); err != nil || len(ops) != 0 {
+		t.Fatalf("from(9) = %d ops, %v; want none", len(ops), err)
+	}
+	if _, err := l.from(8); !errors.Is(err, errTrimmed) {
+		t.Fatalf("from(8) = %v, want errTrimmed", err)
+	}
+	appendAll(t, l, 9, 9, 4)
+}
+
+// TestMirrorLogRefusesATornCall refuses to open a log whose last call is
+// torn.
+func TestMirrorLogRefusesATornCall(t *testing.T) {
+	dir := t.TempDir()
+	l, err := openMirrorLog(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendAll(t, l, 1, 3, 4)
+	if err := l.close(); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, segmentName(1)), os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,54 +303,8 @@ func TestMirrorLogSurvivesReopen(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-
-	l = openTestLog(t, dir)
-	if l.last() != 6 {
-		t.Fatalf("last after reopen = %d, want 6", l.last())
-	}
-	if _, err := l.from(2); !errors.Is(err, errTrimmed) {
-		t.Fatalf("from(2) after reopen = %v, want errTrimmed", err)
-	}
-	ops, err := l.from(3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantSeqs(t, ops, 3, 6)
-	if err := l.append(writeOp(7, nil)); err != nil {
-		t.Fatal(err)
-	}
-	ops, err = l.from(7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantSeqs(t, ops, 7, 7)
-}
-
-// TestMirrorLogKeepsItsSequenceOnceEmpty trims every op, past a compaction,
-// and finds the next op still numbered after the last, after a reopen.
-func TestMirrorLogKeepsItsSequenceOnceEmpty(t *testing.T) {
-	dir := t.TempDir()
-	l, err := openMirrorLog(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data := make([]byte, 1<<20)
-	for seq := uint64(1); seq <= 6; seq++ {
-		if err := l.append(writeOp(seq, data)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := l.trim(6); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.close(); err != nil {
-		t.Fatal(err)
-	}
-	l = openTestLog(t, dir)
-	if l.last() != 6 {
-		t.Fatalf("last of an emptied log after reopen = %d, want 6", l.last())
-	}
-	if err := l.append(writeOp(7, nil)); err != nil {
-		t.Fatal(err)
+	if l, err := openMirrorLog(dir); err == nil {
+		_ = l.close()
+		t.Fatal("a log with a torn call opened")
 	}
 }

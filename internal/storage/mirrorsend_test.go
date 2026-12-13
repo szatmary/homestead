@@ -152,7 +152,7 @@ func TestMirrorStreamIsZstd(t *testing.T) {
 
 // TestMirroredFolderKeepsTheMirrorsCopySame streams to a real mirror, which
 // keeps a copy the same as the owner's, and trims the log to what it
-// applied.
+// applied: past a full segment.
 func TestMirroredFolderKeepsTheMirrorsCopySame(t *testing.T) {
 	m := newMirrorTest(t, 1)
 	f := mirroredTest(t, m.owner, &pb.StorageMirror{NodeId: m.mirror.id.String(), Address: m.port.addr})
@@ -160,6 +160,12 @@ func TestMirroredFolderKeepsTheMirrorsCopySame(t *testing.T) {
 	fh := syncedFile(t, f)
 	if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "dir", Mode: 0o750}); resp.GetErrno() != 0 {
 		t.Fatalf("MKDIR: %v", syscall.Errno(resp.GetErrno()))
+	}
+	data := make([]byte, maxRead)
+	for i := range mirrorSegmentBytes/maxRead + 1 {
+		if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data}); resp.GetErrno() != 0 {
+			t.Fatalf("WRITE: %v", syscall.Errno(resp.GetErrno()))
+		}
 	}
 	if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh}); resp.GetErrno() != 0 {
 		t.Fatalf("FSYNC: %v", syscall.Errno(resp.GetErrno()))

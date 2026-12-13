@@ -374,15 +374,11 @@ func (m *mount) mountPath(w wantedFolder) *failure {
 }
 
 // openMirrored opens the log of the Synced folder w, whose copy is local,
-// and returns the copy mirrored. What a crash tore from the log's end is
-// logged.
+// and returns the copy mirrored.
 func (m *mount) openMirrored(w wantedFolder, local *folder) (*mirroredFolder, error) {
 	l, err := openMirrorLog(nodefiles.SyncedLog(m.c.dir, m.container, w.path))
 	if err != nil {
 		return nil, err
-	}
-	if l.cut > 0 {
-		m.c.log.Warn("storage: a Synced folder's log lost the end a crash tore", "container", m.container, "folder", w.path, "bytes", l.cut)
 	}
 	return newMirroredFolder(local, l, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.log), nil
 }
