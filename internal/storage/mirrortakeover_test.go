@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"math/rand/v2"
@@ -23,12 +24,14 @@ import (
 // node's copy for the other node and serves it, and a storage-client, which
 // holds the copy while the node owns the folder.
 type moveTest struct {
-	a, b *moveNode
+	cluster *testCluster
+	a, b    *moveNode
 }
 
 // moveNode is a node of a moveTest.
 type moveNode struct {
 	*testNode
+	name   string  // as the page names it
 	client *client // its storage-client
 	server *MirrorServer
 	port   *testPort
@@ -37,8 +40,7 @@ type moveNode struct {
 
 func newMoveTest(t *testing.T) *moveTest {
 	t.Helper()
-	c := newTestCluster(t)
-	m := &moveTest{}
+	m := &moveTest{cluster: newTestCluster(t)}
 	nodes := map[uuid.UUID]*moveNode{}
 	addressOf := func(id uuid.UUID) (string, bool) {
 		n, ok := nodes[id]
@@ -47,10 +49,10 @@ func newMoveTest(t *testing.T) *moveTest {
 		}
 		return n.port.addr, true
 	}
-	for _, at := range []**moveNode{&m.a, &m.b} {
-		n := &moveNode{testNode: c.node(t)}
+	for name, at := range map[string]**moveNode{"hub1": &m.a, "nuc-office": &m.b} {
+		n := &moveNode{testNode: m.cluster.node(t), name: name}
 		var local pbconnect.StorageClientServiceClient
-		n.client, local = storageClientOf(t)
+		n.client, local = storageClientAt(t, n.dir, n.h3Client())
 		n.server = NewMirrorServer(MirrorConfig{
 			Dir: n.dir, Self: n.id,
 			Claim: func(container string, _ time.Time) error {
@@ -59,13 +61,20 @@ func newMoveTest(t *testing.T) *moveTest {
 			Local: local, H3: n.h3Client(), AddressOf: addressOf, Log: slog.New(slog.DiscardHandler),
 		})
 		t.Cleanup(n.server.Close)
-		n.port = c.serveServices(t, "127.0.0.1:0", n.testNode, func(rpc *connect.Server) {
-			pbconnect.RegisterMirrorServiceHandler(rpc, countingMirror{MirrorServer: n.server, calls: &n.calls})
-		}, identityWrap)
+		m.serve(t, n, "127.0.0.1:0")
 		nodes[n.id] = n
 		*at = n
 	}
 	return m
+}
+
+// serve serves n's MirrorServer on addr, as its daemon does, counting the
+// calls it answers: on its old address, as once it is back.
+func (m *moveTest) serve(t *testing.T, n *moveNode, addr string) {
+	t.Helper()
+	n.port = m.cluster.serveServices(t, addr, n.testNode, func(rpc *connect.Server) {
+		pbconnect.RegisterMirrorServiceHandler(rpc, countingMirror{MirrorServer: n.server, calls: &n.calls})
+	}, identityWrap)
 }
 
 // other is the node of the list that n isn't.
@@ -81,19 +90,38 @@ func (m *moveTest) view(n, owner *moveNode, generation uint64) {
 	n.server.SetView(MirrorView{mirroredContainer: {Owner: owner.id, Generation: generation, Folders: []string{mirroredPath}, Nodes: []uuid.UUID{m.a.id, m.b.id}}})
 }
 
-// open opens n's copy, as its mount does once n owns the folder at
-// generation, with the other node as its mirror, and as its previous owner
-// if previous says so. n's storage-client holds the folder, which closes as
-// the test ends, unless close closed it first.
-func (m *moveTest) open(t *testing.T, n *moveNode, generation uint64, previous bool) (f *mirroredFolder, close func() error, err error) {
-	t.Helper()
+// previousOwner is what a node's mount names as the folder's previous
+// owner.
+type previousOwner int
+
+const (
+	noPrevious    previousOwner = iota // none
+	otherPrevious                      // the other node of the list
+	otherGone                          // the other node, which the cluster counts gone
+)
+
+// synced is the Synced folder as n's mount has it once n owns it at
+// generation: with the other node as its mirror, and its previous owner as
+// previous says.
+func (m *moveTest) synced(n *moveNode, generation uint64, previous previousOwner) *pb.StorageSynced {
 	o := m.other(n)
-	mirror := &pb.StorageMirror{NodeId: o.id.String(), Address: o.port.addr}
-	synced := &pb.StorageSynced{Generation: generation, Mirrors: []*pb.StorageMirror{mirror}}
-	if previous {
-		synced.Previous = mirror
+	mirror := &pb.StorageMirror{NodeId: o.id.String(), Address: o.port.addr, NodeName: o.name}
+	s := &pb.StorageSynced{Paths: []string{mirroredPath}, Generation: generation, OwnerId: n.id.String(), Mirrors: []*pb.StorageMirror{mirror}}
+	switch previous {
+	case otherPrevious:
+		s.Previous = mirror
+	case otherGone:
+		s.Previous, s.PreviousGone = mirror, true
 	}
-	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), synced); err != nil {
+	return s
+}
+
+// open opens n's copy, as its mount does once n owns the folder at
+// generation (synced). n's storage-client holds the folder, which closes as
+// the test ends, unless close closed it first.
+func (m *moveTest) open(t *testing.T, n *moveNode, generation uint64, previous previousOwner) (f *mirroredFolder, close func() error, err error) {
+	t.Helper()
+	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), m.synced(n, generation, previous)); err != nil {
 		return nil, nil, err
 	}
 	mountSynced(n.client, f)
@@ -110,13 +138,42 @@ func (m *moveTest) open(t *testing.T, n *moveNode, generation uint64, previous b
 }
 
 // mustOpen opens n's copy as open does, and fails the test unless it opens.
-func (m *moveTest) mustOpen(t *testing.T, n *moveNode, generation uint64, previous bool) (*mirroredFolder, func() error) {
+func (m *moveTest) mustOpen(t *testing.T, n *moveNode, generation uint64, previous previousOwner) (*mirroredFolder, func() error) {
 	t.Helper()
 	f, close, err := m.open(t, n, generation, previous)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return f, close
+}
+
+// step has n's storage-client take one step of a mount of the folder, as
+// once n owns it at generation (synced), and returns the mount's status
+// then. It is for a mount that waits: a copy that opens is mounted.
+func (m *moveTest) step(t *testing.T, n *moveNode, generation uint64, previous previousOwner) *pb.StorageMountStatus {
+	t.Helper()
+	mount := n.client.newMount(wantedMount{container: mirroredContainer, folders: []wantedFolder{{path: mirroredPath, synced: m.synced(n, generation, previous)}}})
+	mount.step()
+	return mount.status()
+}
+
+// wantWaiting fails the test unless st, a mount's status, is PENDING, with
+// detail.
+func wantWaiting(t *testing.T, st *pb.StorageMountStatus, detail string) {
+	t.Helper()
+	if st.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING || st.GetDetail() != detail {
+		t.Fatalf("the mount is %v, %q; want PENDING, %q", st.GetState(), st.GetDetail(), detail)
+	}
+}
+
+// positionOn returns n's copy's position, as its file holds it.
+func (m *moveTest) positionOn(t *testing.T, n *moveNode) copyPosition {
+	t.Helper()
+	pos, err := readPosition(nodefiles.SyncedLog(n.dir, mirroredContainer, mirroredPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pos
 }
 
 // copyDir is n's copy of the folder.
@@ -131,7 +188,7 @@ func (m *moveTest) start(t *testing.T) (*mirroredFolder, uint64, func() error) {
 	t.Helper()
 	m.view(m.a, m.a, 1)
 	m.view(m.b, m.a, 1)
-	fa, closeA := m.mustOpen(t, m.a, 1, false)
+	fa, closeA := m.mustOpen(t, m.a, 1, noPrevious)
 	eventually(t, "b's copy takes a's stream", func() bool { return !fa.position().GetNotSynced() })
 	fh := syncedFile(t, fa)
 	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
@@ -166,7 +223,7 @@ func TestNewOwnerTakesThePreviousOwnersLog(t *testing.T) {
 	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: late})
 	m.letGo(t, closeA)
 
-	fb, _ := m.mustOpen(t, m.b, 2, true)
+	fb, _ := m.mustOpen(t, m.b, 2, otherPrevious)
 	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
 	if logs, listings := m.a.calls.logs.Load(), m.a.calls.listings.Load(); logs != 1 || listings != 0 {
 		t.Errorf("b asked a for its log %d times, and its listing %d times; want its log once alone", logs, listings)
@@ -187,7 +244,7 @@ func TestNewOwnerComparesWhereThePreviousLogFallsShort(t *testing.T) {
 	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
 	m.letGo(t, closeA)
 
-	m.mustOpen(t, m.b, 2, true)
+	m.mustOpen(t, m.b, 2, otherPrevious)
 	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
 	if logs, listings := m.a.calls.logs.Load(), m.a.calls.listings.Load(); logs != 1 || listings == 0 {
 		t.Errorf("b asked a for its log %d times, and its listing %d times; want its log once, then its listing", logs, listings)
@@ -204,18 +261,19 @@ func TestNewOwnerComparesWithAPreviousOwnerThatStoppedUnclean(t *testing.T) {
 	m.cutOff()
 	m.letGo(t, closeA)
 	writeFile(t, filepath.Join(m.a.copyDir(), "unlogged"), []byte("made as a crashed"), 0o600)
-	markDirty(t, positionPath(m.a.dir))
+	setState(t, positionPath(m.a.dir), copyDirty)
 
-	m.mustOpen(t, m.b, 2, true)
+	m.mustOpen(t, m.b, 2, otherPrevious)
 	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
 	if logs, listings := m.a.calls.logs.Load(), m.a.calls.listings.Load(); logs != 1 || listings == 0 {
 		t.Errorf("b asked a for its log %d times, and its listing %d times; want its log once, then its listing", logs, listings)
 	}
 }
 
-// markDirty marks the position in the position file at path dirty, as a
-// copy's process that stopped before it was synced leaves it.
-func markDirty(t *testing.T, path string) {
+// setState sets the state of the position in the position file at path,
+// as a copy's process that stopped before it was synced leaves it dirty,
+// and one whose copy lost its owner's open files, differing.
+func setState(t *testing.T, path string, state copyState) {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -225,29 +283,51 @@ func markDirty(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pos.state = copyDirty
+	pos.state = state
 	if err := os.WriteFile(path, encodePosition(pos), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // A new owner waits while the previous owner still has its copy in use, as
-// while its container stops there.
+// while its container stops there: its mount says what for.
 func TestNewOwnerWaitsWhileThePreviousOwnerHasItsCopy(t *testing.T) {
 	m := newMoveTest(t)
 	_, _, closeA := m.start(t)
 	m.cutOff()
 	m.view(m.a, m.b, 2)
-	if _, _, err := m.open(t, m.b, 2, true); !errors.Is(err, errPreviousInUse) {
-		t.Fatalf("b's open while a has its copy = %v, want %v", err, errPreviousInUse)
-	}
+	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "waiting for hub1")
 	m.letGo(t, closeA)
-	m.mustOpen(t, m.b, 2, true)
+	m.mustOpen(t, m.b, 2, otherPrevious)
 	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
 }
 
-// A new owner whose previous owner can't be reached starts on its own copy:
-// what that node wrote past it is lost.
+// A new owner whose copy must be compared doesn't compare it while the
+// previous owner's container may still run there: while that node's view
+// still has it own the folder, or its storage-client still holds its copy.
+// The mount waits, and the copy is as it was.
+func TestNewOwnerDoesntCompareWhileThePreviousOwnerRuns(t *testing.T) {
+	m := newMoveTest(t)
+	fa, fh, closeA := m.start(t)
+	m.cutOff()
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: 4, Data: []byte(" and more")})
+	setState(t, positionPath(m.b.dir), copyDiffers)
+	before := m.positionOn(t, m.b)
+
+	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "waiting for hub1")
+	m.view(m.a, m.b, 2)
+	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "waiting for hub1")
+	if got := m.positionOn(t, m.b); got != before {
+		t.Fatalf("b's copy is at %+v after its takeover waited, want %+v, as it was", got, before)
+	}
+
+	m.letGo(t, closeA)
+	m.mustOpen(t, m.b, 2, otherPrevious)
+	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
+}
+
+// A new owner whose previous owner the cluster counts gone starts on its
+// own copy: what that node wrote past it is lost.
 func TestNewOwnerStartsAloneWithThePreviousOwnerGone(t *testing.T) {
 	m := newMoveTest(t)
 	fa, _, closeA := m.start(t)
@@ -256,13 +336,107 @@ func TestNewOwnerStartsAloneWithThePreviousOwnerGone(t *testing.T) {
 	m.letGo(t, closeA)
 	m.a.port.stop()
 
-	m.mustOpen(t, m.b, 2, true)
+	m.mustOpen(t, m.b, 2, otherGone)
 	if _, err := os.Lstat(filepath.Join(m.b.copyDir(), "lost")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("b's copy has what a wrote after it was cut off: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(m.b.copyDir(), "file")); err != nil {
 		t.Errorf("b's copy lost what it had: %v", err)
 	}
+}
+
+// A new owner that can't reach its previous owner, which the cluster
+// doesn't count gone, waits for it, as on a planned move whose old node
+// restarts: it takes its log once that node answers again.
+func TestNewOwnerRetriesAPreviousOwnerItCantReach(t *testing.T) {
+	m := newMoveTest(t)
+	fa, fh, closeA := m.start(t)
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
+	m.cutOff()
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "late", Mode: 0o750})
+	m.letGo(t, closeA)
+	m.a.port.stop()
+
+	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "can't reach hub1")
+	if pos := m.positionOn(t, m.b); pos.owner == m.b.id {
+		t.Fatalf("b's copy is at %+v, as its own, with its previous owner not reached", pos)
+	}
+	m.serve(t, m.a, m.a.port.addr)
+	m.mustOpen(t, m.b, 2, otherPrevious)
+	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
+	if logs, listings := m.a.calls.logs.Load(), m.a.calls.listings.Load(); logs != 1 || listings != 0 {
+		t.Errorf("a answered b's ask for its log %d times, and for its listing %d times; want its log once alone", logs, listings)
+	}
+}
+
+// cutMidway has n's server answer no Read once one comes: its port stops as
+// it does, as when the node goes away midway through a comparison.
+func (m *moveTest) cutMidway(n *moveNode) {
+	n.calls.setOnRead(func(ctx context.Context, _ *pb.MirrorServiceReadRequest) error {
+		go n.port.stop()
+		select {
+		case <-ctx.Done():
+		case <-time.After(patience):
+		}
+		return errors.New("storage tests: the node went away")
+	})
+}
+
+// A takeover whose stream to the previous owner drops midway through its
+// comparison leaves the new owner's copy incomplete: its mount waits, and
+// the copy never starts as the owner's, not even once the cluster counts
+// the previous owner gone. The takeover completes once that node answers
+// again.
+func TestTakeoverCutOffMidwayLeavesItsCopyIncomplete(t *testing.T) {
+	m := newMoveTest(t)
+	fa, fh, closeA := m.start(t)
+	m.cutOff()
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: 4, Data: []byte(" and more")})
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
+	m.letGo(t, closeA)
+	m.cutMidway(m.a)
+
+	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "can't reach hub1")
+	if pos := m.positionOn(t, m.b); pos.state != copyPartial || pos.owner != m.a.id {
+		t.Fatalf("b's copy is at %+v after its comparison was cut off, want a's calls, partial", pos)
+	}
+	wantWaiting(t, m.step(t, m.b, 2, otherGone), "copy incomplete")
+	if pos := m.positionOn(t, m.b); pos.state != copyPartial || pos.owner != m.a.id {
+		t.Fatalf("b's copy is at %+v with its previous owner gone, want it still partial", pos)
+	}
+
+	m.a.calls.setOnRead(nil)
+	m.serve(t, m.a, m.a.port.addr)
+	m.mustOpen(t, m.b, 2, otherPrevious)
+	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
+}
+
+// A takeover whose storage-client stops midway through its comparison, as
+// on a deploy, leaves the new owner's copy incomplete: the copy never
+// starts as the owner's, and the next start takes it over.
+func TestTakeoverStoppedMidwayLeavesItsCopyIncomplete(t *testing.T) {
+	m := newMoveTest(t)
+	fa, fh, closeA := m.start(t)
+	m.cutOff()
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: 4, Data: []byte(" and more")})
+	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
+	m.letGo(t, closeA)
+	m.a.calls.setOnRead(func(ctx context.Context, _ *pb.MirrorServiceReadRequest) error {
+		m.b.client.endCalls()
+		<-ctx.Done()
+		return ctx.Err()
+	})
+
+	if st := m.step(t, m.b, 2, otherPrevious); st.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING {
+		t.Fatalf("the mount is %v, %q, as its storage-client stopped, want PENDING", st.GetState(), st.GetDetail())
+	}
+	if pos := m.positionOn(t, m.b); pos.state != copyPartial || pos.owner != m.a.id {
+		t.Fatalf("b's copy is at %+v after its storage-client stopped, want a's calls, partial", pos)
+	}
+
+	m.a.calls.setOnRead(nil)
+	m.mustOpen(t, m.b, 2, otherPrevious)
+	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
 }
 
 // An owner that was cut off, and wrote on, finds the folder owned by
@@ -273,7 +447,7 @@ func TestReturningOwnerCatchesUpByComparison(t *testing.T) {
 	m := newMoveTest(t)
 	fa, _, closeA := m.start(t)
 	m.cutOff()
-	fb, _ := m.mustOpen(t, m.b, 2, false)
+	fb, _ := m.mustOpen(t, m.b, 2, noPrevious)
 	mustCall(t, fb, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "b's", Mode: 0o750})
 	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "a's, cut off", Mode: 0o750})
 	m.letGo(t, closeA)
@@ -314,7 +488,7 @@ func TestPlannedMoveLosesNothing(t *testing.T) {
 
 	m.view(m.a, m.b, 2)
 	m.view(m.b, m.b, 2)
-	m.mustOpen(t, m.b, 2, true)
+	m.mustOpen(t, m.b, 2, otherPrevious)
 	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
 	if logs, listings := m.a.calls.logs.Load(), m.a.calls.listings.Load(); logs != 1 || listings != 0 {
 		t.Errorf("b asked a for its log %d times, and its listing %d times; want its log once alone", logs, listings)

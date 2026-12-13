@@ -26,6 +26,12 @@ import (
 // it dirty, and the changes since its last sync may be on the disk in part.
 // The next to open it takes it as differing from any owner's: a copy kept for
 // another node then waits for a catch-up; the owner begins a new log.
+//
+// A copy is partial from before the first change a comparison makes to it,
+// as it catches up or as a new owner takes over, until the comparison is
+// done (catchUp): its files may then be of several moments, and it is
+// trusted as no one's, through any restart. It is never served to compare
+// with, nor started on, and placement passes over it.
 
 const (
 	copyPositionFile  = "applied"
@@ -39,7 +45,11 @@ const (
 	copyClean   copyState = iota // as its position says, on its disk
 	copyDirty                    // it may hold changes past its position
 	copyDiffers                  // it differs from any owner's: it waits for a catch-up
+	copyPartial                  // a comparison has changed it in part: it is no one's until it is done
 )
+
+// differs reports whether a copy in state s differs from any owner's.
+func (s copyState) differs() bool { return s == copyDiffers || s == copyPartial }
 
 // copyPosition is whose calls a copy holds, and how far it has come.
 type copyPosition struct {
@@ -76,7 +86,7 @@ func decodePosition(b []byte) (copyPosition, error) {
 	}
 	copy(p.owner[:], b[:16])
 	copy(p.log[:], b[24:40])
-	if p.state > copyDiffers {
+	if p.state > copyPartial {
 		return copyPosition{}, fmt.Errorf("its state is %d", p.state)
 	}
 	return p, nil

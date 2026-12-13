@@ -168,7 +168,14 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 		},
 		"a previous owner at hub1": func(m *pb.StorageMount) {
 			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID,
-				Mirrors: []*pb.StorageMirror{{NodeId: hubID}}, Previous: &pb.StorageMirror{NodeId: hubID, Address: "hub1"}}
+				Mirrors: []*pb.StorageMirror{{NodeId: hubID}}, Previous: &pb.StorageMirror{NodeId: hubID, Address: "hub1", NodeName: "hub1"}}
+		},
+		"a previous owner with no name": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID,
+				Mirrors: []*pb.StorageMirror{{NodeId: hubID}}, Previous: &pb.StorageMirror{NodeId: hubID}}
+		},
+		"a previous owner gone, and none named": func(m *pb.StorageMount) {
+			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: hubID}}, PreviousGone: true}
 		},
 		"a Remote path media/": func(m *pb.StorageMount) {
 			m.Remote = []*pb.StorageRemote{remoteFolder("/media/", "")}

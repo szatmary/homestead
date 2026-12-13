@@ -7,7 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/placement"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/storage"
 )
@@ -83,4 +85,21 @@ func copyPositions(copies []storage.CopyPosition) []membership.MirrorPosition {
 		})
 	}
 	return out
+}
+
+// gone reports whether the cluster counts node id gone, as placement counts
+// a node a copy with Failover=move leaves: removed, or not heard from for
+// placement.MoveAfter, since its latest heartbeat arrived, or, if none has
+// since this node became a member, since then. A connected node was heard
+// from within membership.DownAfter. A new owner's copy starts without its
+// previous owner's only then.
+func (c *Core) gone(id uuid.UUID) bool {
+	if state, _ := c.view.state(id); state == pb.NodeState_NODE_STATE_REMOVED {
+		return true
+	}
+	since := c.memberSince
+	if p, heard := c.table.Peer(id); heard {
+		since = p.LastSeen
+	}
+	return c.cfg.Clock.Now().Sub(since) >= placement.MoveAfter
 }

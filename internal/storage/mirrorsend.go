@@ -77,8 +77,9 @@ var _ fileServer = (*mirroredFolder)(nil)
 // its position, held, and its log, both in logDir, and its mirrors, to which
 // it streams through h until calls ends or it is closed. A copy that holds
 // no calls of this node's at the generation first takes, from the previous
-// owner synced names, what that node's copy has past it (takeOver):
-// errPreviousInUse while that node's copy is still in use there. The log is
+// owner synced names, what that node's copy has past it (takeOver), or
+// waits (waitError). A copy partly copied, as a comparison left it, never
+// opens: it waits for a takeover to complete it. The log is
 // continued if the position shows the copy as that log left it at a clean
 // close, of the same owner and generation (continuedLog), and begun anew
 // otherwise, numbered after the copy's log if that was of the same owner and
@@ -93,10 +94,13 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 	if err != nil {
 		return nil, err
 	}
-	if previous := synced.GetPrevious(); previous != nil && (pos.owner != owner || pos.generation != generation) {
-		if pos, err = takeOver(calls, h, files, place, pos, mirrorKey{container: container, folder: path}, previous, logger); err != nil {
+	if synced.GetPrevious() != nil && (pos.owner != owner || pos.generation != generation) {
+		if pos, err = takeOver(calls, h, files, place, pos, mirrorKey{container: container, folder: path}, synced, logger); err != nil {
 			return nil, errors.Join(err, place.close())
 		}
+	}
+	if pos.state == copyPartial {
+		return nil, errors.Join(&waitError{detail: "copy incomplete", err: fmt.Errorf("storage: this node's copy of %s in %s is incomplete, as a comparison left it, and no takeover can complete it now", path, container)}, place.close())
 	}
 	l, why := continuedLog(logDir, pos, owner, generation)
 	if l == nil {
@@ -141,7 +145,7 @@ func continuedLog(dir string, pos copyPosition, owner uuid.UUID, generation uint
 		return nil, fmt.Errorf("the copy holds node %s's calls of generation %d", pos.owner, pos.generation)
 	case pos.state == copyDirty:
 		return nil, errors.New("the folder wasn't closed cleanly, as after a crash or a power cut")
-	case pos.state == copyDiffers:
+	case pos.state.differs():
 		return nil, errors.New("the copy differs from its owner's")
 	}
 	l, err := openMirrorLog(dir)

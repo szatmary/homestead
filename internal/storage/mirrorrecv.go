@@ -164,7 +164,10 @@ type CopyPosition struct {
 	LogNumber         uint64    // of the owner's log they are of (mirrorLog)
 	Applied           uint64    // the sequence of the last call applied, in that log
 	Differs           bool      // the copy differs from its owner's: it waits for a catch-up
-	CatchingUp        bool      // the copy catches up from its owner by comparison
+	// CatchingUp is set while the copy catches up from its owner by
+	// comparison, and while a comparison has left it partly copied
+	// (copyPartial), through any restart: it is incomplete.
+	CatchingUp bool
 }
 
 // Positions returns the position of each copy the view lists that this
@@ -172,8 +175,8 @@ type CopyPosition struct {
 // as of its last call; of any other, as its position file holds it, which
 // differs if it is dirty, as its node stopped before it was synced, or
 // can't be read, as while the storage-client has the copy open
-// (readPosition). The copies this node owns are the storage-client's to
-// report.
+// (readPosition). A copy partly copied is catching up. The copies this node
+// owns are the storage-client's to report.
 func (s *MirrorServer) Positions() []CopyPosition {
 	s.mu.Lock()
 	var out []CopyPosition
@@ -198,14 +201,14 @@ func (s *MirrorServer) Positions() []CopyPosition {
 	for i := range out {
 		key := mirrorKey{container: out[i].Container, folder: out[i].Folder}
 		o, ok := open[key]
-		pos, differs := o.pos, o.pos.state == copyDiffers
+		pos, differs := o.pos, o.pos.state.differs()
 		if !ok {
 			var err error
 			pos, err = readPosition(nodefiles.SyncedLog(s.cfg.Dir, key.container, key.folder))
 			differs = err != nil || pos.state != copyClean
 		}
 		out[i].Owner, out[i].Generation, out[i].LogNumber, out[i].Applied, out[i].Differs = pos.owner, pos.generation, pos.logNumber, pos.seq, differs
-		out[i].CatchingUp = o.catchingUp
+		out[i].CatchingUp = o.catchingUp || pos.state == copyPartial
 	}
 	slices.SortFunc(out, func(a, b CopyPosition) int {
 		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))
@@ -439,7 +442,7 @@ func (c *mirrorCopy) hello(h mirrorHello) (applied uint64, behind bool, err erro
 		return 0, false, connect.Errorf(connect.CodeUnavailable, "storage: this node holds generation %d of %s as current, not %d", c.generation, c.key.container, h.generation)
 	case c.catching:
 		return 0, false, c.busy()
-	case pos.state == copyDiffers:
+	case pos.state.differs():
 		return 0, true, c.differs()
 	case pos.held() && (pos.owner != c.owner || pos.generation != c.generation || pos.log != h.log || pos.logNumber != h.logNumber):
 		return 0, true, c.refuse(fmt.Errorf("it holds the calls of node %s's log %s, number %d, of generation %d, not of node %s's log %s, number %d, of generation %d",
@@ -507,7 +510,7 @@ func (c *mirrorCopy) apply(h mirrorHello, op *pb.MirrorOp) (synced bool, err err
 		return false, connect.Errorf(connect.CodeInvalidArgument, "storage: call %d, %v, changes nothing", op.GetSeq(), op.GetCall().GetOp())
 	case op.GetGeneration() != c.generation:
 		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d is of generation %d; the folder's is %d", op.GetSeq(), op.GetGeneration(), c.generation)
-	case pos.state == copyDiffers:
+	case pos.state.differs():
 		return false, c.differs()
 	case pos.held() && (pos.log != h.log || pos.logNumber != h.logNumber):
 		return false, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d is of log %s, number %d; the copy holds log %s's, number %d", op.GetSeq(), h.log, h.logNumber, pos.log, pos.logNumber)

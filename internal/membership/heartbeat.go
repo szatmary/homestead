@@ -123,7 +123,9 @@ type MirrorPosition struct {
 	// owner's, and waits for a catch-up.
 	Differs bool
 	// CatchingUp is the other nodes' alone: the copy catches up from its
-	// owner's by comparison, and differs until it is done.
+	// owner's by comparison, or a comparison left it partly copied, through
+	// any restart. It differs, and is incomplete, until one is done:
+	// placement passes over it.
 	CatchingUp bool
 }
 

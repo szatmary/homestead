@@ -256,6 +256,10 @@ type Core struct {
 	fingerprint string
 	view        *memberView
 	table       *membership.Table
+	// memberSince is when the table was made: a peer it has never heard
+	// from has been disconnected since then, as far as this node knows
+	// (gone).
+	memberSince time.Time
 	eligibility *membership.Eligibility
 	chain       transport.ChainVerifier
 	verify      transport.PeerVerifier
@@ -631,6 +635,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.chain, c.verify = m.chain, m.verify
 	c.history = nodeinfo.NewHistory()
 	c.table = membership.NewTable(id.ID, c.cfg.Clock, view.member, c.history)
+	c.memberSince = c.cfg.Clock.Now()
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.h3 = transport.NodeH3Client(c.cfg.Dialer, c.nodeCertificate, m.verify)

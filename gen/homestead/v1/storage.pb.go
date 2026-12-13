@@ -1995,7 +1995,13 @@ type StorageSynced struct {
 	// previous is the node of the list that owned them at the generation
 	// before, whose calls this node's copy takes as it starts owning them
 	// (MirrorService.Log); unset for none, or when it is this node.
-	Previous      *StorageMirror `protobuf:"bytes,5,opt,name=previous,proto3" json:"previous,omitempty"`
+	Previous *StorageMirror `protobuf:"bytes,5,opt,name=previous,proto3" json:"previous,omitempty"`
+	// previous_gone is set while the cluster counts previous gone, as
+	// placement does a node a copy moves from: removed, or disconnected for
+	// placement's MoveAfter. This node's copy then starts as it is: what
+	// previous wrote past it is lost. While it is unset, the copy waits for
+	// previous, however long it can't be reached.
+	PreviousGone  bool `protobuf:"varint,6,opt,name=previous_gone,json=previousGone,proto3" json:"previous_gone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2065,13 +2071,21 @@ func (x *StorageSynced) GetPrevious() *StorageMirror {
 	return nil
 }
 
+func (x *StorageSynced) GetPreviousGone() bool {
+	if x != nil {
+		return x.PreviousGone
+	}
+	return false
+}
+
 // StorageMirror is a node that keeps a copy of a container's Synced folders,
 // as the storage-client calls it: as a node, with this node's certificate,
 // at its address, where the certificate that answers must name node_id.
 type StorageMirror struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // canonical UUID text
-	Address       string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`             // host:port, as transport.ParseNodeAddr reads it; empty while this node knows none
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`       // canonical UUID text
+	Address       string                 `protobuf:"bytes,2,opt,name=address,proto3" json:"address,omitempty"`                   // host:port, as transport.ParseNodeAddr reads it; empty while this node knows none
+	NodeName      string                 `protobuf:"bytes,3,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"` // as the page names the node: a mount that waits for it says so
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2116,6 +2130,13 @@ func (x *StorageMirror) GetNodeId() string {
 func (x *StorageMirror) GetAddress() string {
 	if x != nil {
 		return x.Address
+	}
+	return ""
+}
+
+func (x *StorageMirror) GetNodeName() string {
+	if x != nil {
+		return x.NodeName
 	}
 	return ""
 }
@@ -2532,7 +2553,7 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
 	"\x05local\x18\x02 \x03(\tR\x05local\x123\n" +
 	"\x06remote\x18\x03 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06remote\x123\n" +
-	"\x06synced\x18\x04 \x01(\v2\x1b.homestead.v1.StorageSyncedR\x06synced\"\xd0\x01\n" +
+	"\x06synced\x18\x04 \x01(\v2\x1b.homestead.v1.StorageSyncedR\x06synced\"\xf5\x01\n" +
 	"\rStorageSynced\x12\x14\n" +
 	"\x05paths\x18\x01 \x03(\tR\x05paths\x12\x1e\n" +
 	"\n" +
@@ -2540,10 +2561,12 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"generation\x125\n" +
 	"\amirrors\x18\x03 \x03(\v2\x1b.homestead.v1.StorageMirrorR\amirrors\x12\x19\n" +
 	"\bowner_id\x18\x04 \x01(\tR\aownerId\x127\n" +
-	"\bprevious\x18\x05 \x01(\v2\x1b.homestead.v1.StorageMirrorR\bprevious\"B\n" +
+	"\bprevious\x18\x05 \x01(\v2\x1b.homestead.v1.StorageMirrorR\bprevious\x12#\n" +
+	"\rprevious_gone\x18\x06 \x01(\bR\fpreviousGone\"_\n" +
 	"\rStorageMirror\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x18\n" +
-	"\aaddress\x18\x02 \x01(\tR\aaddress\"\x9d\x01\n" +
+	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1b\n" +
+	"\tnode_name\x18\x03 \x01(\tR\bnodeName\"\x9d\x01\n" +
 	"\x15StorageSyncedPosition\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1e\n" +
 	"\n" +

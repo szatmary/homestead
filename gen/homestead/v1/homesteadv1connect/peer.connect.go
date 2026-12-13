@@ -631,6 +631,11 @@ type MirrorServiceClient interface {
 	// its changes.
 	//
 	// Listing, Blocks, Read and Hold answer a node of the container's list.
+	// Listing and Hold answer only while the responder holds the caller's
+	// generation as current, and of a copy it keeps for another node, only
+	// once its storage-client has let go of it, and only of a copy that is
+	// complete: a new owner never compares itself with a copy whose
+	// container may still run, nor with one partly copied.
 	//
 	//   Refusal                                                Code
 	//   the caller is no node of the container's list          PermissionDenied
@@ -638,10 +643,11 @@ type MirrorServiceClient interface {
 	//     file is no longer there
 	//   a path isn't a clean path in the folder, or a block    InvalidArgument
 	//     is past what a file can hold
-	//   a file is no regular file                              FailedPrecondition
+	//   a file is no regular file; the copy is incomplete, as  FailedPrecondition
+	//     a comparison left it partly copied
 	//   the copy can't be held now: its container's folders    Unavailable
 	//     aren't mounted here, or the copy is in use on this
-	//     node
+	//     node; this node holds another generation as current
 	Listing(context.Context, *v1.MirrorServiceListingRequest) (MirrorServiceListingClientStream, error)
 	// Blocks streams the SHA-256 of each 1 MiB block of one file of the copy,
 	// in order: the last may be shorter.
@@ -671,7 +677,8 @@ type MirrorServiceClient interface {
 	//     no longer keeps the call after `after`: the caller
 	//     compares
 	//   the copy is still in use on this node, or this node    Unavailable
-	//     is stopping: the caller waits
+	//     holds another generation as current, or is stopping:
+	//     the caller waits
 	Log(context.Context, *v1.MirrorServiceLogRequest) (MirrorServiceLogClientStream, error)
 }
 
@@ -847,6 +854,11 @@ type MirrorServiceHandler interface {
 	// its changes.
 	//
 	// Listing, Blocks, Read and Hold answer a node of the container's list.
+	// Listing and Hold answer only while the responder holds the caller's
+	// generation as current, and of a copy it keeps for another node, only
+	// once its storage-client has let go of it, and only of a copy that is
+	// complete: a new owner never compares itself with a copy whose
+	// container may still run, nor with one partly copied.
 	//
 	//   Refusal                                                Code
 	//   the caller is no node of the container's list          PermissionDenied
@@ -854,10 +866,11 @@ type MirrorServiceHandler interface {
 	//     file is no longer there
 	//   a path isn't a clean path in the folder, or a block    InvalidArgument
 	//     is past what a file can hold
-	//   a file is no regular file                              FailedPrecondition
+	//   a file is no regular file; the copy is incomplete, as  FailedPrecondition
+	//     a comparison left it partly copied
 	//   the copy can't be held now: its container's folders    Unavailable
 	//     aren't mounted here, or the copy is in use on this
-	//     node
+	//     node; this node holds another generation as current
 	Listing(context.Context, *v1.MirrorServiceListingRequest, MirrorServiceListingServerStream) error
 	// Blocks streams the SHA-256 of each 1 MiB block of one file of the copy,
 	// in order: the last may be shorter.
@@ -887,7 +900,8 @@ type MirrorServiceHandler interface {
 	//     no longer keeps the call after `after`: the caller
 	//     compares
 	//   the copy is still in use on this node, or this node    Unavailable
-	//     is stopping: the caller waits
+	//     holds another generation as current, or is stopping:
+	//     the caller waits
 	Log(context.Context, *v1.MirrorServiceLogRequest, MirrorServiceLogServerStream) error
 }
 

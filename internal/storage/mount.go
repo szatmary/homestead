@@ -279,13 +279,13 @@ func (m *mount) step() (done, again bool) {
 			}
 			continue
 		}
-		waiting, f := m.mountPath(w)
+		wait, f := m.mountPath(w)
 		switch {
 		case f != nil:
 			m.failed(f)
 			return false, true
-		case waiting:
-			m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil)
+		case wait != nil:
+			m.waiting(wait)
 			return false, true
 		}
 	}
@@ -352,24 +352,36 @@ func (m *mount) failed(f *failure) {
 	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, f.detail, shares)
 }
 
+// waiting makes the mount PENDING, as wait says. Its error is logged
+// whenever the mount's detail changes.
+func (m *mount) waiting(wait *waitError) {
+	m.mu.Lock()
+	changed := m.st.State != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING || m.st.Detail != wait.detail
+	m.mu.Unlock()
+	if changed {
+		m.c.log.Info("storage: a mount waits: "+wait.detail, "container", m.container, "why", wait.err)
+	}
+	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, wait.detail, nil)
+}
+
 // mountPath mounts the Local or Synced folder w at its mount point: its
 // folder in the data directory, made, 0700, if it isn't there; for a Synced
 // folder, this node's copy, logged and mirrored (openMirroredFolder). If it
-// can't, it returns why; or waiting, while the copy is open elsewhere on
-// this node, as the daemon's MirrorServer keeps it until it lets go after
-// this node became the folder's owner, or while the previous owner's copy
-// is still in use there.
-func (m *mount) mountPath(w wantedFolder) (waiting bool, f *failure) {
+// can't, it returns why; or what it waits for, while the copy is open
+// elsewhere on this node, as the daemon's MirrorServer keeps it until it
+// lets go after this node became the folder's owner, or while its takeover
+// waits (waitError).
+func (m *mount) mountPath(w wantedFolder) (wait *waitError, f *failure) {
 	dir := nodefiles.LocalFolder(m.c.dir, m.container, w.path)
 	if w.synced != nil {
 		dir = nodefiles.SyncedFolder(m.c.dir, m.container, w.path)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return false, &failure{detail: "can't make the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
+		return nil, &failure{detail: "can't make the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
 	}
 	local, err := openFolder(dir, m.c.handles)
 	if err != nil {
-		return false, &failure{detail: "can't open the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
+		return nil, &failure{detail: "can't open the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
 	}
 	var files fileServer = local
 	var mirrored *mirroredFolder
@@ -377,17 +389,20 @@ func (m *mount) mountPath(w wantedFolder) (waiting bool, f *failure) {
 		logDir := nodefiles.SyncedLog(m.c.dir, m.container, w.path)
 		if mirrored, err = openMirroredFolder(local, logDir, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.log, m.poke); err != nil {
 			closeErr := local.close()
-			if (errors.Is(err, errCopyInUse) || errors.Is(err, errPreviousInUse)) && closeErr == nil {
-				return true, nil
+			if wait, ok := errors.AsType[*waitError](err); ok && closeErr == nil {
+				return wait, nil
 			}
-			return false, &failure{detail: "can't open the log of " + w.path, err: errors.Join(err, closeErr)}
+			if errors.Is(err, errCopyInUse) && closeErr == nil {
+				return &waitError{detail: "copy in use", err: err}, nil
+			}
+			return nil, &failure{detail: "can't open the log of " + w.path, err: errors.Join(err, closeErr)}
 		}
 		files = mirrored
 	}
 	point := nodefiles.MountPoint(m.c.dir, m.container, w.path)
 	server, err := mountAt(point, files, false, m.c.log)
 	if err != nil {
-		return false, &failure{detail: "can't set up the folder for " + w.path, err: errors.Join(err, files.close())}
+		return nil, &failure{detail: "can't set up the folder for " + w.path, err: errors.Join(err, files.close())}
 	}
 	p := &mountedPath{folder: w, point: point, server: server, files: files, mirrored: mirrored, ended: make(chan struct{})}
 	m.mounted[w.path] = p
@@ -400,7 +415,7 @@ func (m *mount) mountPath(w wantedFolder) (waiting bool, f *failure) {
 		close(p.ended)
 		m.poke()
 	}()
-	return false, nil
+	return nil, nil
 }
 
 // unmounted forgets the mount of path, whose server has ended: it closes the

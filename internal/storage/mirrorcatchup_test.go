@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -87,7 +88,19 @@ func holdingClient(t *testing.T, f *mirroredFolder) pbconnect.StorageClientServi
 // client of it, as the daemon's MirrorServer calls it.
 func storageClientOf(t *testing.T) (*client, pbconnect.StorageClientServiceClient) {
 	t.Helper()
-	c := newClient(t.TempDir(), failingDialer{}, slog.New(slog.DiscardHandler))
+	return storageClientAt(t, t.TempDir(), nil)
+}
+
+// storageClientAt returns the storage-client of the node whose data
+// directory is dir, which calls other nodes through h3, or through none if
+// it is nil, and a client of it, as the daemon's MirrorServer calls it.
+func storageClientAt(t *testing.T, dir string, h3 *http.Client) (*client, pbconnect.StorageClientServiceClient) {
+	t.Helper()
+	c := newClient(dir, failingDialer{}, slog.New(slog.DiscardHandler))
+	if h3 != nil {
+		c.h3 = h3
+	}
+	t.Cleanup(c.endCalls)
 	rpc := connect.NewServer()
 	pbconnect.RegisterStorageClientServiceHandler(rpc, c)
 	return c, pbconnect.NewStorageClientServiceClient(connect.NewClient(connectinprocess.New(rpc)))
@@ -106,8 +119,22 @@ func mountSynced(c *client, f *mirroredFolder) {
 }
 
 // mirrorCalls counts the calls of the kinds a test watches that a
-// MirrorServer answers.
-type mirrorCalls struct{ reads, listings, logs atomic.Int64 }
+// MirrorServer answers, and holds what a test does as one comes.
+type mirrorCalls struct {
+	reads, listings, logs atomic.Int64
+	// onRead, if set, is called with each Read before it is answered: an
+	// error it returns is the answer.
+	onRead atomic.Pointer[func(context.Context, *pb.MirrorServiceReadRequest) error]
+}
+
+// setOnRead sets onRead; nil for none.
+func (c *mirrorCalls) setOnRead(f func(context.Context, *pb.MirrorServiceReadRequest) error) {
+	if f == nil {
+		c.onRead.Store(nil)
+		return
+	}
+	c.onRead.Store(&f)
+}
 
 // countingMirror is a MirrorServer that counts the calls it answers.
 type countingMirror struct {
@@ -117,6 +144,11 @@ type countingMirror struct {
 
 func (c countingMirror) Read(ctx context.Context, req *pb.MirrorServiceReadRequest) (*pb.MirrorServiceReadResponse, error) {
 	c.calls.reads.Add(1)
+	if f := c.calls.onRead.Load(); f != nil {
+		if err := (*f)(ctx, req); err != nil {
+			return nil, err
+		}
+	}
 	return c.MirrorServer.Read(ctx, req)
 }
 
@@ -139,12 +171,19 @@ func (m *catchUpTest) from(t *testing.T) (pbconnect.MirrorServiceClient, context
 // ownerDir is the owner's copy.
 func (m *catchUpTest) ownerDir() string { return m.folder.folder.root.Name() }
 
+// comparison is node behind's comparison of its copy with the owner's,
+// through from, at generation 1, the owner's.
+func (m *catchUpTest) comparison(ctx context.Context, from pbconnect.MirrorServiceClient) *comparison {
+	return &comparison{ctx: ctx, from: from, key: mirrorKey{container: mirroredContainer, folder: mirroredPath}, generation: 1, root: m.copy,
+		begin: func() error { return nil }}
+}
+
 // catchUp catches node behind's copy up, and fails the test unless it
 // works: it returns where the copy is then.
 func (m *catchUpTest) catchUp(t *testing.T) *pb.MirrorHold {
 	t.Helper()
 	from, ctx := m.from(t)
-	held, _, err := catchUp(ctx, from, mirrorKey{container: mirroredContainer, folder: mirroredPath}, m.copy)
+	held, _, err := m.comparison(ctx, from).catchUp()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +268,7 @@ func (m *catchUpTest) holdOwner(t *testing.T) (*pb.MirrorHold, context.CancelFun
 	t.Helper()
 	from, ctx := m.from(t)
 	ctx, cancel := context.WithCancel(ctx)
-	stream, err := from.Hold(ctx, &pb.MirrorServiceHoldRequest{Container: mirroredContainer, Folder: mirroredPath})
+	stream, err := from.Hold(ctx, &pb.MirrorServiceHoldRequest{Container: mirroredContainer, Folder: mirroredPath, Generation: 1})
 	if err != nil {
 		cancel()
 		t.Fatal(err)
@@ -330,7 +369,7 @@ func TestFinalPassRepeatsOnceItsHoldRunsOut(t *testing.T) {
 		}()
 		return done
 	}}
-	held, _, err := catchUp(ctx, slow, mirrorKey{container: mirroredContainer, folder: mirroredPath}, m.copy)
+	held, _, err := m.comparison(ctx, slow).catchUp()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,10 +382,20 @@ func TestFinalPassRepeatsOnceItsHoldRunsOut(t *testing.T) {
 	wantSameTree(t, m.ownerDir(), m.copyDir)
 }
 
-// keepCopy starts node behind's MirrorServer, which keeps a copy of the
-// folder for the owner and knows the owner's address, and has the owner's
-// folder stream to it. It returns the server, and its copy of the folder.
+// keepCopy starts node behind's MirrorServer (behindServer), and has the
+// owner's folder stream to it (stream). It returns the server, and its copy
+// of the folder.
 func (m *catchUpTest) keepCopy(t *testing.T) (*MirrorServer, string) {
+	t.Helper()
+	s := m.behindServer(t)
+	m.stream(t, s)
+	return s, nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath)
+}
+
+// behindServer starts node behind's MirrorServer, which keeps a copy of
+// the folder for the owner, and knows the owner's address, as its daemon
+// runs it: after another, as after a restart.
+func (m *catchUpTest) behindServer(t *testing.T) *MirrorServer {
 	t.Helper()
 	s := NewMirrorServer(MirrorConfig{
 		Dir: m.behind.dir, Self: m.behind.id,
@@ -359,9 +408,16 @@ func (m *catchUpTest) keepCopy(t *testing.T) (*MirrorServer, string) {
 	})
 	t.Cleanup(s.Close)
 	s.SetView(MirrorView{mirroredContainer: {Owner: m.owner.id, Generation: 1, Folders: []string{mirroredPath}, Nodes: []uuid.UUID{m.owner.id, m.behind.id}}})
+	return s
+}
+
+// stream serves s, node behind's MirrorServer, and has the owner's folder
+// stream to it. It returns s's port.
+func (m *catchUpTest) stream(t *testing.T, s *MirrorServer) *testPort {
+	t.Helper()
 	port := m.cluster.serveMirror(t, m.behind, s)
 	m.folder.setMirrors([]*pb.StorageMirror{{NodeId: m.behind.id.String(), Address: port.addr}})
-	return s, nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath)
+	return port
 }
 
 // A copy that differs catches up on its own as its owner streams to it,
@@ -395,7 +451,7 @@ func TestCopyIsServedToItsListAlone(t *testing.T) {
 	writeFile(t, filepath.Join(m.ownerDir(), "dir/file"), []byte("x"), 0o600)
 	stranger := m.cluster.node(t)
 	stream, err := newMirrorClient(stranger.h3Client(), "https://"+m.port.addr).Listing(transport.WithPeer(t.Context(), m.owner.id),
-		&pb.MirrorServiceListingRequest{Container: mirroredContainer, Folder: mirroredPath})
+		&pb.MirrorServiceListingRequest{Container: mirroredContainer, Folder: mirroredPath, Generation: 1})
 	if err == nil {
 		_, err = stream.Receive()
 	}
@@ -407,4 +463,44 @@ func TestCopyIsServedToItsListAlone(t *testing.T) {
 		_, err := from.Read(ctx, &pb.MirrorServiceReadRequest{Container: mirroredContainer, Folder: mirroredPath, Path: p})
 		wantCode(t, "a Read of "+p, err, code)
 	}
+}
+
+// A catch-up that fails midway leaves the copy incomplete, which it stays
+// as its node restarts: its position shows it catching up, and it is served
+// to no node to compare with. The next catch-up completes it.
+func TestInterruptedCatchUpStaysIncomplete(t *testing.T) {
+	m := newCatchUpTest(t)
+	data := make([]byte, 3*catchUpBlockBytes)
+	_, _ = rand.NewChaCha8([32]byte{3}).Read(data)
+	writeFile(t, filepath.Join(m.ownerDir(), "db"), data, 0o600)
+	writeFile(t, filepath.Join(nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath), "stray"), []byte("never the owner's"), 0o600)
+	m.calls.setOnRead(func(context.Context, *pb.MirrorServiceReadRequest) error {
+		return connect.NewError(connect.CodeInternal, "storage tests: a read fails")
+	})
+	s, _ := m.keepCopy(t)
+	eventually(t, "the catch-up reads a block", func() bool { return m.calls.reads.Load() > 0 })
+	s.Close()
+	if pos, err := readPosition(nodefiles.SyncedLog(m.behind.dir, mirroredContainer, mirroredPath)); err != nil || pos.state != copyPartial {
+		t.Fatalf("the copy is at %+v (%v) after its catch-up failed midway, want it partial", pos, err)
+	}
+
+	again := m.behindServer(t)
+	if ps := again.Positions(); len(ps) != 1 || !ps[0].CatchingUp || !ps[0].Differs {
+		t.Fatalf("after a restart, the copy is at %+v, want it catching up, and differing", ps)
+	}
+	port := m.cluster.serveMirror(t, m.behind, again)
+	stream, err := newMirrorClient(m.owner.h3Client(), "https://"+port.addr).Listing(transport.WithPeer(t.Context(), m.behind.id),
+		&pb.MirrorServiceListingRequest{Container: mirroredContainer, Folder: mirroredPath, Generation: 1})
+	if err == nil {
+		_, err = stream.Receive()
+	}
+	wantCode(t, "a listing of a copy partly copied", err, connect.CodeFailedPrecondition)
+
+	m.calls.setOnRead(nil)
+	m.folder.setMirrors([]*pb.StorageMirror{{NodeId: m.behind.id.String(), Address: port.addr}})
+	eventually(t, "the copy caught up", func() bool {
+		ps := again.Positions()
+		return len(ps) == 1 && !ps[0].Differs && !ps[0].CatchingUp && ps[0].Applied == m.folder.log.last()
+	})
+	wantSameTree(t, m.ownerDir(), nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath))
 }

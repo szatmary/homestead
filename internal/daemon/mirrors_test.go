@@ -19,6 +19,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/placement"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -226,7 +227,7 @@ func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
 	if !got["db"].Ready || got["web"].Detail != waitsOwner {
 		t.Errorf("states %+v, want db ready, web waiting to own its folders", got)
 	}
-	mirror := &pb.StorageMirror{NodeId: worker.ID().String(), Address: "worker.local:7443"}
+	mirror := &pb.StorageMirror{NodeId: worker.ID().String(), Address: "worker.local:7443", NodeName: "worker"}
 	want := &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{
 		Paths: []string{"/data"}, Generation: 2, OwnerId: core.ID().String(), Mirrors: []*pb.StorageMirror{mirror}, Previous: mirror,
 	}}
@@ -243,6 +244,50 @@ func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
 	wantMirrors := []membership.MirrorPosition{{Container: "db", Folder: "/data", Owner: core.ID(), Generation: 2, LogNumber: 4, Applied: 7, NotSynced: true}}
 	if got := core.SelfReport().Mirrors; !slices.Equal(got, wantMirrors) {
 		t.Errorf("the report's mirrors %+v, want %+v", got, wantMirrors)
+	}
+}
+
+// The previous owner of a container's Synced folders is gone, as the mount
+// tells the storage-client, only by the cluster's view, as placement counts
+// a node a copy moves from: removed, or disconnected for MoveAfter since its
+// latest heartbeat, or since this node started, if none has come.
+func TestPreviousOwnerIsGoneByTheClustersView(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := folderCore(t, fake)
+	hub, gone := uuid.MustParse(hubNodeID), uuid.New()
+	addWorkerWithID(t, core, hub, "hub1")
+	putNode(t, core, recordstest.Node(t, gone, pb.NodeState_NODE_STATE_REMOVED, pb.Priority_PRIORITY_NORMAL))
+	nodes := []uuid.UUID{core.ID(), hub, gone}
+	previousGone := func(previous uuid.UUID) bool {
+		t.Helper()
+		s := core.folders.storageSynced([]string{"/data"}, syncedContainer{record: records.Synced{Name: "db", Owner: core.ID(), Generation: 2, Previous: previous}, nodes: nodes})
+		if s.GetPrevious().GetNodeId() != previous.String() {
+			t.Fatalf("the previous owner is %v, want node %s", s.GetPrevious(), previous)
+		}
+		return s.GetPreviousGone()
+	}
+	if !previousGone(gone) {
+		t.Error("a removed previous owner isn't gone")
+	}
+	for _, step := range []struct {
+		what    string
+		advance time.Duration
+		hear    bool
+		gone    bool
+	}{
+		{"never heard from, as this node starts", 0, false, false},
+		{"never heard from, for MoveAfter", placement.MoveAfter, false, true},
+		{"heard from", 0, true, false},
+		{"not heard from, for less than MoveAfter", placement.MoveAfter - time.Second, false, false},
+		{"not heard from, for MoveAfter", time.Second, false, true},
+	} {
+		fake.Advance(step.advance)
+		if step.hear {
+			hear(core, fake, hub)
+		}
+		if got := previousGone(hub); got != step.gone {
+			t.Errorf("%s: hub1 gone %v, want %v", step.what, got, step.gone)
+		}
 	}
 }
 

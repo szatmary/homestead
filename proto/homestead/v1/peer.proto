@@ -146,6 +146,11 @@ service MirrorService {
   // its changes.
   //
   // Listing, Blocks, Read and Hold answer a node of the container's list.
+  // Listing and Hold answer only while the responder holds the caller's
+  // generation as current, and of a copy it keeps for another node, only
+  // once its storage-client has let go of it, and only of a copy that is
+  // complete: a new owner never compares itself with a copy whose
+  // container may still run, nor with one partly copied.
   //
   //   Refusal                                                Code
   //   the caller is no node of the container's list          PermissionDenied
@@ -153,10 +158,11 @@ service MirrorService {
   //     file is no longer there
   //   a path isn't a clean path in the folder, or a block    InvalidArgument
   //     is past what a file can hold
-  //   a file is no regular file                              FailedPrecondition
+  //   a file is no regular file; the copy is incomplete, as  FailedPrecondition
+  //     a comparison left it partly copied
   //   the copy can't be held now: its container's folders    Unavailable
   //     aren't mounted here, or the copy is in use on this
-  //     node
+  //     node; this node holds another generation as current
   rpc Listing(MirrorServiceListingRequest) returns (stream MirrorServiceListingResponse);
   // Blocks streams the SHA-256 of each 1 MiB block of one file of the copy,
   // in order: the last may be shorter.
@@ -187,7 +193,8 @@ service MirrorService {
   //     no longer keeps the call after `after`: the caller
   //     compares
   //   the copy is still in use on this node, or this node    Unavailable
-  //     is stopping: the caller waits
+  //     holds another generation as current, or is stopping:
+  //     the caller waits
   rpc Log(MirrorServiceLogRequest) returns (stream MirrorServiceLogResponse);
 }
 
@@ -206,6 +213,7 @@ message MirrorServiceApplyRequest {
 message MirrorServiceListingRequest {
   string container = 1;
   string folder = 2; // the folder's path in the container
+  uint64 generation = 3; // of the folder's owner, as the caller holds it current
 }
 
 message MirrorServiceListingResponse {
@@ -236,6 +244,7 @@ message MirrorServiceReadResponse {
 message MirrorServiceHoldRequest {
   string container = 1;
   string folder = 2; // the folder's path in the container
+  uint64 generation = 3; // of the folder's owner, as the caller holds it current
 }
 
 message MirrorServiceHoldResponse {
@@ -246,6 +255,7 @@ message MirrorServiceLogRequest {
   string container = 1;
   string folder = 2;
   MirrorHold after = 3; // the caller's position; its handles are unset
+  uint64 generation = 4; // of the folder's owner, as the caller holds it current
 }
 
 message MirrorServiceLogResponse {
@@ -403,7 +413,7 @@ message HeartbeatMirror {
   string owner_id = 6; // the node whose calls the copy holds, canonical UUID text; empty for none
   bool differs = 7; // the copy differs from its owner's: it waits for a catch-up
   uint64 log_number = 8; // of the owner's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
-  bool catching_up = 9; // the copy catches up from its owner by comparison
+  bool catching_up = 9; // the copy catches up from its owner by comparison, or a comparison left it partly copied: it is incomplete
 }
 
 // HeartbeatShare is why the sender can't use a share now.

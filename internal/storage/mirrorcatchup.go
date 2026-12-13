@@ -27,7 +27,9 @@ import (
 // Catching up by comparison: a copy of a Synced folder that differs from its
 // owner's, or that lacks calls the owner's log no longer keeps, is made the
 // same as the owner's copy, and then takes the owner's stream from the
-// position it then holds.
+// position it then holds. So is a new owner's copy that its previous
+// owner's log can't bring up to date (takeOver). The copy is partial
+// (copyPartial) from before the comparison's first change until it is done.
 //
 // The copy that catches up compares itself with a copy the owner's daemon
 // reads (MirrorServer): the owner's listing, of each entry's type, mode,
@@ -171,13 +173,26 @@ func readBlock(f *os.File, block uint64) ([]byte, error) {
 	return buf[:n], nil
 }
 
-// catchUp makes the copy in root the same as the copy of the Synced folder
-// key that from serves (see above), and returns the position from's copy
-// held as the two were the same, and the files its container had open to
-// write then: by the owner's handle, each one's path in the copy, which a
-// file open with no name lacks.
-func catchUp(ctx context.Context, from pbconnect.MirrorServiceClient, key mirrorKey, root *os.Root) (*pb.MirrorHold, map[uint64]string, error) {
-	c := &comparison{ctx: ctx, from: from, key: key, root: root}
+// comparison compares the copy in root with the copy of the Synced folder
+// key that from serves, as of generation, which the node that catches up
+// holds as current, and copies what differs. begin is called once, before
+// its first change to the copy: a comparison that stops midway leaves the
+// copy of several moments.
+type comparison struct {
+	ctx        context.Context
+	from       pbconnect.MirrorServiceClient
+	key        mirrorKey
+	generation uint64
+	root       *os.Root
+	begin      func() error
+	began      bool
+}
+
+// catchUp makes the copy the same as from's (see above), and returns the
+// position from's copy held as the two were the same, and the files its
+// container had open to write then: by the owner's handle, each one's path
+// in the copy, which a file open with no name lacks.
+func (c *comparison) catchUp() (*pb.MirrorHold, map[uint64]string, error) {
 	for range catchUpRounds {
 		differences, _, err := c.round()
 		if err != nil {
@@ -193,15 +208,6 @@ func catchUp(ctx context.Context, from pbconnect.MirrorServiceClient, key mirror
 			return held, open, err
 		}
 	}
-}
-
-// comparison compares the copy in root with the copy of the Synced folder
-// key that from serves, and copies what differs.
-type comparison struct {
-	ctx  context.Context
-	from pbconnect.MirrorServiceClient
-	key  mirrorKey
-	root *os.Root
 }
 
 // finalPass takes a round while the owner's changing calls are held (Hold),
@@ -247,7 +253,7 @@ func samePosition(a, b *pb.MirrorHold) bool {
 // it, and what lets them go.
 func (c *comparison) hold() (*pb.MirrorHold, func(), error) {
 	ctx, cancel := context.WithCancel(c.ctx)
-	stream, err := c.from.Hold(ctx, &pb.MirrorServiceHoldRequest{Container: c.key.container, Folder: c.key.folder})
+	stream, err := c.from.Hold(ctx, &pb.MirrorServiceHoldRequest{Container: c.key.container, Folder: c.key.folder, Generation: c.generation})
 	if err != nil {
 		cancel()
 		return nil, nil, err
@@ -284,6 +290,12 @@ func (c *comparison) round() (differences int, names map[uint64]string, err erro
 	ours, err := c.walk()
 	if err != nil {
 		return 0, nil, err
+	}
+	if !c.began {
+		if err := c.begin(); err != nil {
+			return 0, nil, err
+		}
+		c.began = true
 	}
 	byPath := make(map[string]*pb.MirrorEntry, len(theirs))
 	names = map[uint64]string{} // the first path of each of their files
@@ -336,7 +348,7 @@ func (c *comparison) round() (differences int, names map[uint64]string, err erro
 // listing returns the owner's listing, checked: every path is clean, once,
 // after its folder, and every entry a folder, file or symbolic link.
 func (c *comparison) listing() ([]*pb.MirrorEntry, error) {
-	stream, err := c.from.Listing(c.ctx, &pb.MirrorServiceListingRequest{Container: c.key.container, Folder: c.key.folder})
+	stream, err := c.from.Listing(c.ctx, &pb.MirrorServiceListingRequest{Container: c.key.container, Folder: c.key.folder, Generation: c.generation})
 	if err != nil {
 		return nil, err
 	}
@@ -645,6 +657,35 @@ func (s *MirrorServer) reader(ctx context.Context, container, folder string) (mi
 	return mirrorKey{container: container, folder: folder}, mc, nil
 }
 
+// current is reader, for a caller that holds generation as the container's
+// current: this node must too. While it holds an older one, its own
+// container may still run; while it holds a newer one, the caller's copy
+// is no longer the one to bring up to date.
+func (s *MirrorServer) current(ctx context.Context, container, folder string, generation uint64) (mirrorKey, MirroredContainer, error) {
+	key, mc, err := s.reader(ctx, container, folder)
+	if err == nil && mc.Generation != generation {
+		err = connect.Errorf(connect.CodeUnavailable, "storage: this node holds generation %d of %s as current, not %d", mc.Generation, container, generation)
+	}
+	return key, mc, err
+}
+
+// source is current, for a copy another compares itself with. Of a copy
+// this node keeps for another, it returns the position (keptPosition):
+// one the storage-client still has open, as while the container stops
+// here, is Unavailable, and one a comparison left partly copied is
+// FailedPrecondition. A copy this node owns is its storage-client's.
+func (s *MirrorServer) source(ctx context.Context, container, folder string, generation uint64) (mirrorKey, MirroredContainer, copyPosition, error) {
+	key, mc, err := s.current(ctx, container, folder, generation)
+	if err != nil || mc.Owner == s.cfg.Self {
+		return key, mc, copyPosition{}, err
+	}
+	pos, err := s.keptPosition(key)
+	if err == nil && pos.state == copyPartial {
+		err = connect.Errorf(connect.CodeFailedPrecondition, "storage: this node's copy of %s in %s is incomplete: a comparison left it partly copied", folder, container)
+	}
+	return key, mc, pos, err
+}
+
 // openRead opens this node's copy key, to read: one not made yet is
 // NotFound.
 func (s *MirrorServer) openRead(key mirrorKey) (*os.Root, error) {
@@ -658,7 +699,7 @@ func (s *MirrorServer) openRead(key mirrorKey) (*os.Root, error) {
 // Listing streams every entry of this node's copy of a Synced folder, as
 // peer.proto states.
 func (s *MirrorServer) Listing(ctx context.Context, req *pb.MirrorServiceListingRequest, stream pbconnect.MirrorServiceListingServerStream) error {
-	key, _, err := s.reader(ctx, req.GetContainer(), req.GetFolder())
+	key, _, _, err := s.source(ctx, req.GetContainer(), req.GetFolder(), req.GetGeneration())
 	if err != nil {
 		return err
 	}
@@ -719,16 +760,12 @@ func (s *MirrorServer) openFile(ctx context.Context, container, folder, p string
 // peer.proto states: of one this node owns, through its storage-client; of
 // one it keeps for another, it answers with its position alone.
 func (s *MirrorServer) Hold(ctx context.Context, req *pb.MirrorServiceHoldRequest, stream pbconnect.MirrorServiceHoldServerStream) error {
-	key, mc, err := s.reader(ctx, req.GetContainer(), req.GetFolder())
+	key, mc, pos, err := s.source(ctx, req.GetContainer(), req.GetFolder(), req.GetGeneration())
 	if err != nil {
 		return err
 	}
 	if mc.Owner == s.cfg.Self {
 		return s.holdOwn(ctx, key, stream)
-	}
-	pos, err := s.keptPosition(key)
-	if err != nil {
-		return err
 	}
 	return stream.Send(&pb.MirrorServiceHoldResponse{Held: heldOf(pos)})
 }
@@ -854,22 +891,21 @@ func (c *mirrorCopy) catchUpFailed(err error) {
 }
 
 // catchUp makes the copy the same as its owner's, which from serves
-// (catchUp), and gives it the position the owner's then held, clean, with
-// the files the owner's container had open to write opened on it, under
-// the owner's handles. The log this node kept as the folder's owner, if it
-// was, goes: it is of no use now. The copy differs until then: one whose
-// node stops midway catches up again.
+// (comparison), and gives it the position the owner's then held, clean,
+// with the files the owner's container had open to write opened on it,
+// under the owner's handles. The log this node kept as the folder's owner,
+// if it was, goes: it is of no use now. The copy is partial from before the
+// comparison's first change until then: one whose catch-up stops midway,
+// or whose node does, catches up again.
 func (c *mirrorCopy) catchUp(ctx context.Context, from pbconnect.MirrorServiceClient) error {
 	c.mu.Lock()
 	err := c.releaseAll()
-	if err == nil && c.pos.state != copyDiffers {
-		err = c.setDiffers(errors.New("it lacks calls the owner's log no longer keeps"))
-	}
 	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	held, open, err := catchUp(ctx, from, c.key, c.folder.root)
+	compare := &comparison{ctx: ctx, from: from, key: c.key, generation: c.generation, root: c.folder.root, begin: c.setPartial}
+	held, open, err := compare.catchUp()
 	if err != nil {
 		return err
 	}
@@ -910,4 +946,16 @@ func (c *mirrorCopy) catchUp(ctx context.Context, from pbconnect.MirrorServiceCl
 		c.handles[h.GetHandle()], c.epoch = resp.GetHandle(), uint32(h.GetHandle()>>32)
 	}
 	return nil
+}
+
+// setPartial marks the copy partial, and saves its position, as a
+// comparison begins to change it.
+func (c *mirrorCopy) setPartial() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pos.state = copyPartial
+	shown := c.pos
+	c.shown.Store(&shown)
+	c.log.Info("storage: a Synced folder's copy is incomplete until its catch-up is done")
+	return c.place.save(c.pos)
 }

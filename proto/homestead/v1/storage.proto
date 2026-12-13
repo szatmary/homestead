@@ -377,6 +377,12 @@ message StorageSynced {
   // before, whose calls this node's copy takes as it starts owning them
   // (MirrorService.Log); unset for none, or when it is this node.
   StorageMirror previous = 5;
+  // previous_gone is set while the cluster counts previous gone, as
+  // placement does a node a copy moves from: removed, or disconnected for
+  // placement's MoveAfter. This node's copy then starts as it is: what
+  // previous wrote past it is lost. While it is unset, the copy waits for
+  // previous, however long it can't be reached.
+  bool previous_gone = 6;
 }
 
 // StorageMirror is a node that keeps a copy of a container's Synced folders,
@@ -385,6 +391,7 @@ message StorageSynced {
 message StorageMirror {
   string node_id = 1; // canonical UUID text
   string address = 2; // host:port, as transport.ParseNodeAddr reads it; empty while this node knows none
+  string node_name = 3; // as the page names the node: a mount that waits for it says so
 }
 
 // StorageSyncedPosition is how far the log of a Synced folder of a mount has

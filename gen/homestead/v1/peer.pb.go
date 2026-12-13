@@ -126,7 +126,8 @@ func (x *MirrorServiceApplyRequest) GetFirst() uint64 {
 type MirrorServiceListingRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
-	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"` // the folder's path in the container
+	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`          // the folder's path in the container
+	Generation    uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"` // of the folder's owner, as the caller holds it current
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -173,6 +174,13 @@ func (x *MirrorServiceListingRequest) GetFolder() string {
 		return x.Folder
 	}
 	return ""
+}
+
+func (x *MirrorServiceListingRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
 }
 
 type MirrorServiceListingResponse struct {
@@ -438,7 +446,8 @@ func (x *MirrorServiceReadResponse) GetData() []byte {
 type MirrorServiceHoldRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
-	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"` // the folder's path in the container
+	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`          // the folder's path in the container
+	Generation    uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"` // of the folder's owner, as the caller holds it current
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -485,6 +494,13 @@ func (x *MirrorServiceHoldRequest) GetFolder() string {
 		return x.Folder
 	}
 	return ""
+}
+
+func (x *MirrorServiceHoldRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
 }
 
 type MirrorServiceHoldResponse struct {
@@ -535,7 +551,8 @@ type MirrorServiceLogRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
 	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`
-	After         *MirrorHold            `protobuf:"bytes,3,opt,name=after,proto3" json:"after,omitempty"` // the caller's position; its handles are unset
+	After         *MirrorHold            `protobuf:"bytes,3,opt,name=after,proto3" json:"after,omitempty"`            // the caller's position; its handles are unset
+	Generation    uint64                 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"` // of the folder's owner, as the caller holds it current
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -589,6 +606,13 @@ func (x *MirrorServiceLogRequest) GetAfter() *MirrorHold {
 		return x.After
 	}
 	return nil
+}
+
+func (x *MirrorServiceLogRequest) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
 }
 
 type MirrorServiceLogResponse struct {
@@ -1879,7 +1903,7 @@ type HeartbeatMirror struct {
 	OwnerId       string                 `protobuf:"bytes,6,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`           // the node whose calls the copy holds, canonical UUID text; empty for none
 	Differs       bool                   `protobuf:"varint,7,opt,name=differs,proto3" json:"differs,omitempty"`                         // the copy differs from its owner's: it waits for a catch-up
 	LogNumber     uint64                 `protobuf:"varint,8,opt,name=log_number,json=logNumber,proto3" json:"log_number,omitempty"`    // of the owner's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
-	CatchingUp    bool                   `protobuf:"varint,9,opt,name=catching_up,json=catchingUp,proto3" json:"catching_up,omitempty"` // the copy catches up from its owner by comparison
+	CatchingUp    bool                   `protobuf:"varint,9,opt,name=catching_up,json=catchingUp,proto3" json:"catching_up,omitempty"` // the copy catches up from its owner by comparison, or a comparison left it partly copied: it is incomplete
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2477,10 +2501,13 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"from_empty\x18\x06 \x01(\bR\tfromEmpty\x12\x1d\n" +
 	"\n" +
 	"log_number\x18\a \x01(\x04R\tlogNumber\x12\x14\n" +
-	"\x05first\x18\b \x01(\x04R\x05first\"S\n" +
+	"\x05first\x18\b \x01(\x04R\x05first\"s\n" +
 	"\x1bMirrorServiceListingRequest\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
-	"\x06folder\x18\x02 \x01(\tR\x06folder\"S\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x03 \x01(\x04R\n" +
+	"generation\"S\n" +
 	"\x1cMirrorServiceListingResponse\x123\n" +
 	"\aentries\x18\x01 \x03(\v2\x19.homestead.v1.MirrorEntryR\aentries\"f\n" +
 	"\x1aMirrorServiceBlocksRequest\x12\x1c\n" +
@@ -2495,16 +2522,22 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12\x14\n" +
 	"\x05block\x18\x04 \x01(\x04R\x05block\"/\n" +
 	"\x19MirrorServiceReadResponse\x12\x12\n" +
-	"\x04data\x18\x01 \x01(\fR\x04data\"P\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"p\n" +
 	"\x18MirrorServiceHoldRequest\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
-	"\x06folder\x18\x02 \x01(\tR\x06folder\"I\n" +
+	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x03 \x01(\x04R\n" +
+	"generation\"I\n" +
 	"\x19MirrorServiceHoldResponse\x12,\n" +
-	"\x04held\x18\x01 \x01(\v2\x18.homestead.v1.MirrorHoldR\x04held\"\x7f\n" +
+	"\x04held\x18\x01 \x01(\v2\x18.homestead.v1.MirrorHoldR\x04held\"\x9f\x01\n" +
 	"\x17MirrorServiceLogRequest\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12.\n" +
-	"\x05after\x18\x03 \x01(\v2\x18.homestead.v1.MirrorHoldR\x05after\"D\n" +
+	"\x05after\x18\x03 \x01(\v2\x18.homestead.v1.MirrorHoldR\x05after\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x04 \x01(\x04R\n" +
+	"generation\"D\n" +
 	"\x18MirrorServiceLogResponse\x12(\n" +
 	"\x03ops\x18\x01 \x03(\v2\x16.homestead.v1.MirrorOpR\x03ops\"6\n" +
 	"\x1aMirrorServiceApplyResponse\x12\x18\n" +
