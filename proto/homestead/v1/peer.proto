@@ -284,9 +284,11 @@ message Heartbeat {
 message HeartbeatMirror {
   string container = 1; // never empty
   string folder = 2; // the path in the container; never empty
-  uint64 generation = 3; // of the last call
+  uint64 generation = 3; // of the calls the copy holds
   uint64 applied = 4; // the sequence of the last call; 0 for none
   bool not_synced = 5; // on the owner: no other node of the list is connected, and a sync returns once its own copy alone is synced
+  string owner_id = 6; // the node whose calls the copy holds, canonical UUID text; empty for none
+  bool differs = 7; // the copy differs from its owner's: it waits for a catch-up
 }
 
 // HeartbeatShare is why the sender can't use a share now.

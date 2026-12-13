@@ -195,9 +195,25 @@ func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
 	if got := creationIn(t, nodefiles.SyncedDir(dir, "db")); !got.Equal(start) {
 		t.Errorf("db's copies are marked with %v, want %v", got, start)
 	}
-	wantMirrors := []membership.MirrorPosition{{Container: "db", Folder: "/data", Generation: 2, Applied: 7, NotSynced: true}}
+	wantMirrors := []membership.MirrorPosition{{Container: "db", Folder: "/data", Owner: core.ID(), Generation: 2, Applied: 7, NotSynced: true}}
 	if got := core.SelfReport().Mirrors; !slices.Equal(got, wantMirrors) {
 		t.Errorf("the report's mirrors %+v, want %+v", got, wantMirrors)
+	}
+}
+
+// With no stream from the owner, as after a restart with the owner gone,
+// the node's heartbeats carry the position of each copy it keeps of
+// another node's Synced folders, as the mirror server reads them from their
+// files: none, for copies that hold no call.
+func TestHeartbeatCarriesEveryCopysPosition(t *testing.T) {
+	core, _ := folderCore(t, clock.NewFake(start))
+	hub := uuid.MustParse(hubNodeID)
+	w := records.Workload{Name: "db", Synced: []string{"/data", "/config"}, Created: start}
+	w.Placement.Nodes = []uuid.UUID{hub, core.ID()}
+	core.setWorkloads(listed{workloads: []records.Workload{w}, synced: []records.Synced{{Name: "db", Owner: hub, Generation: 3}}})
+	want := []membership.MirrorPosition{{Container: "db", Folder: "/config"}, {Container: "db", Folder: "/data"}}
+	if got := core.SelfReport().Mirrors; !slices.Equal(got, want) {
+		t.Errorf("the report's mirrors %+v, want %+v", got, want)
 	}
 }
 

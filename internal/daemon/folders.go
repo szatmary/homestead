@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/failurelog"
@@ -201,7 +203,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 	}
 	f.erase(list, resp.GetMounts())
 	f.problems = problemsOf(resp.GetMounts())
-	f.positions = positionsOf(resp.GetMounts())
+	f.positions = positionsOf(f.c.id.ID, resp.GetMounts())
 	statuses := make(map[string]*pb.StorageMountStatus, len(resp.GetMounts()))
 	for _, st := range resp.GetMounts() {
 		statuses[st.GetContainer()] = st
@@ -430,12 +432,14 @@ func problemsOf(mounts []*pb.StorageMountStatus) []membership.ShareProblem {
 }
 
 // positionsOf returns how far the logs of the Synced folders of mounts, the
-// storage-client's statuses, have come.
-func positionsOf(mounts []*pb.StorageMountStatus) []membership.MirrorPosition {
+// storage-client's statuses on node self, their owner, have come.
+func positionsOf(self uuid.UUID, mounts []*pb.StorageMountStatus) []membership.MirrorPosition {
 	var out []membership.MirrorPosition
 	for _, st := range mounts {
 		for _, p := range st.GetSynced() {
-			out = append(out, membership.MirrorPosition{Container: st.GetContainer(), Folder: p.GetPath(), Generation: p.GetGeneration(), Applied: p.GetLast(), NotSynced: p.GetNotSynced()})
+			out = append(out, membership.MirrorPosition{
+				Container: st.GetContainer(), Folder: p.GetPath(), Owner: self, Generation: p.GetGeneration(), Applied: p.GetLast(), NotSynced: p.GetNotSynced(),
+			})
 		}
 	}
 	return out

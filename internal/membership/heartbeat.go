@@ -107,12 +107,16 @@ type ShareProblem struct {
 // its owner, the node that runs its container, the folder's log; on any
 // other node of the container's list, the calls its copy has applied.
 type MirrorPosition struct {
-	Container, Folder string // the folder is its path in the container
-	Generation        uint64 // of the last call
-	Applied           uint64 // the sequence of the last call; 0 for none
+	Container, Folder string    // the folder is its path in the container
+	Owner             uuid.UUID // the node whose calls the copy holds; uuid.Nil for none
+	Generation        uint64    // of those calls
+	Applied           uint64    // the sequence of the last call; 0 for none
 	// NotSynced is the owner's alone: no other node of the list is
 	// connected, and a sync returns once its own copy alone is synced.
 	NotSynced bool
+	// Differs is the other nodes' alone: the copy differs from its
+	// owner's, and waits for a catch-up.
+	Differs bool
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -214,7 +218,11 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		m.Shares = append(m.Shares, &pb.HeartbeatShare{ShareId: sh.Share, Problem: sh.Problem})
 	}
 	for _, p := range hb.Mirrors {
-		m.Mirrors = append(m.Mirrors, &pb.HeartbeatMirror{Container: p.Container, Folder: p.Folder, Generation: p.Generation, Applied: p.Applied, NotSynced: p.NotSynced})
+		mp := &pb.HeartbeatMirror{Container: p.Container, Folder: p.Folder, Generation: p.Generation, Applied: p.Applied, NotSynced: p.NotSynced, Differs: p.Differs}
+		if p.Owner != uuid.Nil {
+			mp.OwnerId = p.Owner.String()
+		}
+		m.Mirrors = append(m.Mirrors, mp)
 	}
 	return m, nil
 }
@@ -392,7 +400,16 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 		case p.GetFolder() == "":
 			return Heartbeat{}, nil, fieldError(fmt.Sprintf("mirrors[%d].folder", i), errors.New("empty"))
 		}
-		hb.Mirrors = append(hb.Mirrors, MirrorPosition{Container: p.GetContainer(), Folder: p.GetFolder(), Generation: p.GetGeneration(), Applied: p.GetApplied(), NotSynced: p.GetNotSynced()})
+		var owner uuid.UUID
+		if id := p.GetOwnerId(); id != "" {
+			if owner, err = uuid.Parse(id); err != nil {
+				return Heartbeat{}, nil, fieldError(fmt.Sprintf("mirrors[%d].owner_id", i), err)
+			}
+		}
+		hb.Mirrors = append(hb.Mirrors, MirrorPosition{
+			Container: p.GetContainer(), Folder: p.GetFolder(), Owner: owner, Generation: p.GetGeneration(), Applied: p.GetApplied(),
+			NotSynced: p.GetNotSynced(), Differs: p.GetDiffers(),
+		})
 	}
 	if err := hb.check(); err != nil {
 		return Heartbeat{}, nil, err

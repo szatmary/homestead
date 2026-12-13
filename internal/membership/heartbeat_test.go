@@ -183,8 +183,9 @@ func TestHeartbeatCarriesShares(t *testing.T) {
 func TestHeartbeatCarriesMirrors(t *testing.T) {
 	r := idle
 	r.Mirrors = []MirrorPosition{
-		{Container: "db", Folder: "/config", Generation: 3, Applied: 42},
-		{Container: "db", Folder: "/data", Generation: 3, Applied: 7, NotSynced: true},
+		{Container: "db", Folder: "/config", Owner: b, Generation: 3, Applied: 42, Differs: true},
+		{Container: "db", Folder: "/data", Owner: a, Generation: 3, Applied: 7, NotSynced: true},
+		{Container: "db", Folder: "/media"},
 	}
 	hb := heartbeat(a, r, start)
 	got, _, err := decodeHeartbeat(wire(hb))
@@ -197,6 +198,7 @@ func TestHeartbeatCarriesMirrors(t *testing.T) {
 	for field, change := range map[string]func(*pb.HeartbeatMirror){
 		"mirrors[0].container": func(p *pb.HeartbeatMirror) { p.Container = "" },
 		"mirrors[0].folder":    func(p *pb.HeartbeatMirror) { p.Folder = "" },
+		"mirrors[0].owner_id":  func(p *pb.HeartbeatMirror) { p.OwnerId = "hub1" },
 	} {
 		m := wire(hb)
 		change(m.GetMirrors()[0])
