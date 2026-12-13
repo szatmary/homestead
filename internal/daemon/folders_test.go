@@ -920,16 +920,23 @@ func browsedRows(resp *pb.SharesServiceBrowseResponse) []string {
 	return rows
 }
 
-// settledHolder waits until r, a node that joined to hold a store, holds
-// it, sealed and compacted. Taking the store, and its first compaction,
-// each run the node's tasks again, its port closed meanwhile, which cuts a
-// call to the node under way.
+// settledHolder waits until r, a node that joined to hold a store, has
+// sealed its store in place and compacted it after. Taking the store, and
+// its first compaction, each run the node's tasks again, its port closed
+// meanwhile, which cuts a call to the node under way. The store is sealed
+// in place only once the tasks run, and the compaction clears the mark it
+// set (store.Store.SealedInPlace, CompactionDue). The port may not be open
+// again yet as this returns: the first call to the node goes in an await.
 func (r *running) settledHolder(t *testing.T) {
 	t.Helper()
 	core := r.member(t)
-	r.await(t, "the node holds its store, sealed and compacted", func() bool {
+	r.await(t, "the node's store is sealed in place and compacted", func() bool {
 		h := core.held.Load()
-		if h == nil || !h.store.Sealing() {
+		if h == nil {
+			return false
+		}
+		sealed, err := h.store.SealedInPlace()
+		if err != nil || !sealed {
 			return false
 		}
 		due, err := h.store.CompactionDue()
