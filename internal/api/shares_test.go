@@ -41,7 +41,48 @@ func sharesFixture(t *testing.T) (*fakeNode, sharesService, *folderChecker, uuid
 	hub := uuid.New()
 	n.addNode(t, hub, "hub1", pb.NodeState_NODE_STATE_APPROVED)
 	checker := &folderChecker{}
-	return n, sharesService{node: n, checkFolder: checker.check}, checker, hub
+	return n, sharesService{node: n, checkFolder: checker.check, browseFolder: checker.browse}, checker, hub
+}
+
+// browse stands in for a node's listing of a folder: it records each
+// folder listed, as check does, and answers with listing, or err.
+func (fc *folderChecker) browse(_ context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error) {
+	fc.checked = append(fc.checked, node.String()+":"+path)
+	if fc.err != nil {
+		return nil, fc.err
+	}
+	return &pb.SharesServiceBrowseResponse{Folders: []*pb.BrowsedFolder{{Name: "media", CanOpen: true}}}, nil
+}
+
+// Browse has the node list the folder; it refuses a path that breaks
+// Save's rule, and a node that isn't an approved member, without asking
+// one; and a node that doesn't answer is FailedPrecondition, in its words.
+func TestBrowseAsksTheNode(t *testing.T) {
+	n, s, checker, hub := sharesFixture(t)
+	resp, err := s.Browse(t.Context(), &pb.SharesServiceBrowseRequest{NodeId: hub.String(), Path: "/srv"})
+	if err != nil || len(resp.GetFolders()) != 1 || resp.GetFolders()[0].GetName() != "media" {
+		t.Fatalf("Browse = %v, %v; want the node's listing", resp, err)
+	}
+	pending := uuid.New()
+	n.addNode(t, pending, "nuc-office", pb.NodeState_NODE_STATE_PENDING)
+	for what, req := range map[string]*pb.SharesServiceBrowseRequest{
+		"a relative path":       {NodeId: hub.String(), Path: "srv"},
+		"a path not clean":      {NodeId: hub.String(), Path: "/srv/../etc"},
+		"a pending node":        {NodeId: pending.String(), Path: "/srv"},
+		"a node with no record": {NodeId: uuid.NewString(), Path: "/srv"},
+	} {
+		if _, err := s.Browse(t.Context(), req); connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("Browse of %s = %v, want InvalidArgument", what, err)
+		}
+	}
+	if want := []string{hub.String() + ":/srv"}; !slices.Equal(checker.checked, want) {
+		t.Errorf("the nodes were asked of %v, want only %v", checker.checked, want)
+	}
+	checker.err = errors.New("hub1 is offline")
+	_, err = s.Browse(t.Context(), &pb.SharesServiceBrowseRequest{NodeId: hub.String(), Path: "/srv"})
+	if e, ok := errors.AsType[*connect.Error](err); !ok || e.Code() != connect.CodeFailedPrecondition || e.Message() != "hub1 is offline" {
+		t.Errorf("Browse with the node offline = %v, want FailedPrecondition: hub1 is offline", err)
+	}
 }
 
 // media is share Media, the folder /srv/media on node.

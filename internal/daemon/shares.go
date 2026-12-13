@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
@@ -21,7 +22,8 @@ import (
 // mounts a share of its own from its folder.
 
 // shareCheckTimeout bounds the check of a share's folder on its node, as a
-// share is saved (checkShareFolder).
+// share is saved (checkShareFolder), and a listing of a folder there, for
+// a share's folder picker (browseShareFolder).
 const shareCheckTimeout = 10 * time.Second
 
 // servedShares returns what node self serves of shares: each share on self,
@@ -68,15 +70,53 @@ func (c *Core) checkShareFolder(ctx context.Context, node uuid.UUID, path string
 
 // folderCheck is checkShareFolder, unlogged.
 func (c *Core) folderCheck(ctx context.Context, node uuid.UUID, path string) error {
+	_, err := askNode(ctx, c, node,
+		func(name string) (struct{}, error) {
+			return struct{}{}, storage.CheckFolder(name, path, nodefiles.OwnDirs(c.cfg.DataDir))
+		},
+		func(ctx context.Context, name, addr string) (struct{}, error) {
+			return struct{}{}, storage.CheckRemoteFolder(ctx, c.h3.Client, node, name, addr, path)
+		})
+	return err
+}
+
+// askNode asks node a question about a folder there: local, with its name,
+// if it is this node, and otherwise remote, with its name and address,
+// within shareCheckTimeout. A node whose address isn't known is offline.
+func askNode[T any](ctx context.Context, c *Core, node uuid.UUID, local func(name string) (T, error), remote func(ctx context.Context, name, addr string) (T, error)) (T, error) {
 	name := c.nodeLabel(node)
 	if node == c.id.ID {
-		return storage.CheckFolder(name, path, nodefiles.OwnDirs(c.cfg.DataDir))
+		return local(name)
 	}
 	addr, ok := c.addressOf(node)
 	if !ok {
-		return storage.Offline(name, fmt.Errorf("daemon: no address is known for node %s", node))
+		var none T
+		return none, storage.Offline(name, fmt.Errorf("daemon: no address is known for node %s", node))
 	}
 	ctx, cancel := context.WithTimeout(ctx, shareCheckTimeout)
 	defer cancel()
-	return storage.CheckRemoteFolder(ctx, c.h3.Client, node, name, addr, path)
+	return remote(ctx, name, addr)
+}
+
+// browseShareFolder is api.Config.BrowseShareFolder: node lists the
+// folders in path, a folder there, over its port unless it is this node
+// (storage.BrowseFolder, storage.BrowseRemoteFolder). Each failure is a
+// few words for the page, which may name the node; its cause is logged.
+func (c *Core) browseShareFolder(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error) {
+	resp, err := c.folderBrowse(ctx, node, path)
+	if err != nil {
+		c.cfg.Log.Warn("daemon: a node didn't list a folder for a share", "node", node, "folder", path, "err", err)
+	}
+	return resp, err
+}
+
+// folderBrowse is browseShareFolder, unlogged.
+func (c *Core) folderBrowse(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error) {
+	return askNode(ctx, c, node,
+		func(name string) (*pb.SharesServiceBrowseResponse, error) {
+			return storage.BrowseFolder(name, path, nodefiles.OwnDirs(c.cfg.DataDir))
+		},
+		func(ctx context.Context, name, addr string) (*pb.SharesServiceBrowseResponse, error) {
+			return storage.BrowseRemoteFolder(ctx, c.h3.Client, node, name, addr, path)
+		})
 }

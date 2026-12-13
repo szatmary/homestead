@@ -32,6 +32,8 @@ const (
 	ShareServiceCallProcedure = "/homestead.v1.ShareService/Call"
 	// ShareServiceCheckProcedure is the procedure name of the ShareService's Check RPC.
 	ShareServiceCheckProcedure = "/homestead.v1.ShareService/Check"
+	// ShareServiceBrowseProcedure is the procedure name of the ShareService's Browse RPC.
+	ShareServiceBrowseProcedure = "/homestead.v1.ShareService/Browse"
 	// ShareServiceCloseProcedure is the procedure name of the ShareService's Close RPC.
 	ShareServiceCloseProcedure = "/homestead.v1.ShareService/Close"
 	// StorageClientServiceSyncProcedure is the procedure name of the StorageClientService's Sync RPC.
@@ -58,6 +60,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("ShareService").Methods().ByName("Check"),
 			Procedure:  ShareServiceCheckProcedure,
+		}
+	})
+	shareServiceBrowseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("ShareService").Methods().ByName("Browse"),
+			Procedure:  ShareServiceBrowseProcedure,
 		}
 	})
 	shareServiceCloseSpec = sync.OnceValue(func() connect.Spec {
@@ -118,6 +127,25 @@ type ShareServiceClient interface {
 	//   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
 	//   the folder can't be checked                            Internal
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
+	// Browse lists the folders in a folder on this node, for the folder
+	// picker of a share, each with whether it can be a share's folder, by
+	// Check's rule, and whether it can be listed in turn. It reads the names
+	// in the folder, never what is in a file, and tells whether the homestead
+	// account may read and write each folder from its permissions, making
+	// nothing. A folder that can't be listed is an answer, not an error: it
+	// isn't there, isn't a folder, the homestead account can't read it, or it
+	// is, or lies inside, /dev or a directory where Homestead keeps its own
+	// files. A folder that only holds one of those is listed. A link that
+	// leads to a folder is listed as one; a name that isn't UTF-8, which no
+	// share's folder can name, is left out.
+	//
+	// Only a node that may lead calls it, as for Check.
+	//
+	//   Refusal                                                Code
+	//   the caller may not lead                                PermissionDenied
+	//   a path that isn't absolute and clean                   InvalidArgument
+	//   the folder can't be listed for another reason          Internal
+	Browse(context.Context, *v1.ShareServiceBrowseRequest) (*v1.ShareServiceBrowseResponse, error)
 	// Close ends the caller's session of a share, if it is the one named, as
 	// the caller unmounts the share. A session ended already is no error.
 	Close(context.Context, *v1.ShareServiceCloseRequest) (*v1.ShareServiceCloseResponse, error)
@@ -178,6 +206,25 @@ type ShareServiceHandler interface {
 	//   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
 	//   the folder can't be checked                            Internal
 	Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error)
+	// Browse lists the folders in a folder on this node, for the folder
+	// picker of a share, each with whether it can be a share's folder, by
+	// Check's rule, and whether it can be listed in turn. It reads the names
+	// in the folder, never what is in a file, and tells whether the homestead
+	// account may read and write each folder from its permissions, making
+	// nothing. A folder that can't be listed is an answer, not an error: it
+	// isn't there, isn't a folder, the homestead account can't read it, or it
+	// is, or lies inside, /dev or a directory where Homestead keeps its own
+	// files. A folder that only holds one of those is listed. A link that
+	// leads to a folder is listed as one; a name that isn't UTF-8, which no
+	// share's folder can name, is left out.
+	//
+	// Only a node that may lead calls it, as for Check.
+	//
+	//   Refusal                                                Code
+	//   the caller may not lead                                PermissionDenied
+	//   a path that isn't absolute and clean                   InvalidArgument
+	//   the folder can't be listed for another reason          Internal
+	Browse(context.Context, *v1.ShareServiceBrowseRequest) (*v1.ShareServiceBrowseResponse, error)
 	// Close ends the caller's session of a share, if it is the one named, as
 	// the caller unmounts the share. A session ended already is no error.
 	Close(context.Context, *v1.ShareServiceCloseRequest) (*v1.ShareServiceCloseResponse, error)
@@ -191,6 +238,7 @@ func RegisterShareServiceHandler(server *connect.Server, svc ShareServiceHandler
 		connect.Method{Spec: shareServiceOpenSpec(), Handler: adapter.open},
 		connect.Method{Spec: shareServiceCallSpec(), Handler: adapter.call},
 		connect.Method{Spec: shareServiceCheckSpec(), Handler: adapter.check},
+		connect.Method{Spec: shareServiceBrowseSpec(), Handler: adapter.browse},
 		connect.Method{Spec: shareServiceCloseSpec(), Handler: adapter.close},
 	)
 }
@@ -208,6 +256,10 @@ func (UnimplementedShareServiceHandler) Call(context.Context, *v1.ShareServiceCa
 
 func (UnimplementedShareServiceHandler) Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ShareService.Check is not implemented")
+}
+
+func (UnimplementedShareServiceHandler) Browse(context.Context, *v1.ShareServiceBrowseRequest) (*v1.ShareServiceBrowseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ShareService.Browse is not implemented")
 }
 
 func (UnimplementedShareServiceHandler) Close(context.Context, *v1.ShareServiceCloseRequest) (*v1.ShareServiceCloseResponse, error) {
@@ -237,6 +289,14 @@ func (c *shareServiceClient) Call(ctx context.Context, req *v1.ShareServiceCallR
 func (c *shareServiceClient) Check(ctx context.Context, req *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error) {
 	var res v1.ShareServiceCheckResponse
 	if err := c.client.CallUnary(ctx, shareServiceCheckSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *shareServiceClient) Browse(ctx context.Context, req *v1.ShareServiceBrowseRequest) (*v1.ShareServiceBrowseResponse, error) {
+	var res v1.ShareServiceBrowseResponse
+	if err := c.client.CallUnary(ctx, shareServiceBrowseSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -282,6 +342,18 @@ func (h shareServiceHandler) check(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	res, err := h.svc.Check(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h shareServiceHandler) browse(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ShareServiceBrowseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Browse(ctx, &req)
 	if err != nil {
 		return err
 	}

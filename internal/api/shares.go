@@ -22,6 +22,27 @@ type sharesService struct {
 	// checkFolder has node check that path, a folder there, can be a
 	// share's, and says why not in a few words.
 	checkFolder func(ctx context.Context, node uuid.UUID, path string) error
+	// browseFolder has node list the folders in path, a folder there, and
+	// says why it didn't in a few words.
+	browseFolder func(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error)
+}
+
+// Browse has a node list the folders in a folder there, for a share's
+// folder picker, as public.proto states: the path is held to Save's rule,
+// and the node must be an approved member.
+func (s sharesService) Browse(ctx context.Context, req *pb.SharesServiceBrowseRequest) (*pb.SharesServiceBrowseResponse, error) {
+	if err := shares.CheckPath(req.GetPath()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+	}
+	node, err := s.approvedNode(req.GetNodeId())
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.browseFolder(ctx, node, req.GetPath())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+	}
+	return resp, nil
 }
 
 // Save checks the share a request gives, has its node check its folder, and

@@ -325,7 +325,7 @@ func refuseSource(src string, dataDirs []string) string {
 
 // AllowResolved checks the bind sources of file, which Allow accepts, with
 // check, which looks at each on this node, through its symbolic links
-// (hostfolder.CheckSource): one there that is /dev or a directory where
+// (hostfolder.Check): one there that is /dev or a directory where
 // Homestead keeps its own files, lies inside one, or holds one, is refused,
 // as Allow refuses one written so. A source that check finds missing is left
 // to Podman, which says so; any other error of check refuses it. It returns

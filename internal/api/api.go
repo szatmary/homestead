@@ -140,6 +140,10 @@ type Config struct {
 	// CheckShareFolder has node check that path, a folder there, can be a
 	// share's, and says why not in a few words: SharesService.Save's check.
 	CheckShareFolder func(ctx context.Context, node uuid.UUID, path string) error
+	// BrowseShareFolder has node list the folders in path, a folder there,
+	// for a share's folder picker, and says why it didn't in a few words:
+	// SharesService.Browse's answer.
+	BrowseShareFolder func(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error)
 	// ImageFolders reads the folders an image's configuration names from its
 	// registry, as registry.Client.Folders does: WorkloadsService.ImageFolders.
 	ImageFolders func(ctx context.Context, image string) ([]string, error)
@@ -175,7 +179,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
-	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, checkFolder: cfg.CheckShareFolder})
+	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))

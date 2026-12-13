@@ -28,9 +28,10 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 			HandoffTimeout:     ErrHandoffTimeout,
 			HandoffUnconfirmed: ErrHandoffUnconfirmed,
 		},
-		DataDir:          c.cfg.DataDir,
-		Port:             c.port,
-		CheckShareFolder: c.checkShareFolder,
+		DataDir:           c.cfg.DataDir,
+		Port:              c.port,
+		CheckShareFolder:  c.checkShareFolder,
+		BrowseShareFolder: c.browseShareFolder,
 		ImageFolders: func(ctx context.Context, image string) ([]string, error) {
 			ctx, cancel := context.WithTimeout(ctx, registryTimeout)
 			defer cancel()

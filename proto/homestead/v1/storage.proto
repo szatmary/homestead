@@ -173,6 +173,25 @@ service ShareService {
   //   the folder can't be a share's                          FailedPrecondition, with a ShareFolderRefusal
   //   the folder can't be checked                            Internal
   rpc Check(ShareServiceCheckRequest) returns (ShareServiceCheckResponse);
+  // Browse lists the folders in a folder on this node, for the folder
+  // picker of a share, each with whether it can be a share's folder, by
+  // Check's rule, and whether it can be listed in turn. It reads the names
+  // in the folder, never what is in a file, and tells whether the homestead
+  // account may read and write each folder from its permissions, making
+  // nothing. A folder that can't be listed is an answer, not an error: it
+  // isn't there, isn't a folder, the homestead account can't read it, or it
+  // is, or lies inside, /dev or a directory where Homestead keeps its own
+  // files. A folder that only holds one of those is listed. A link that
+  // leads to a folder is listed as one; a name that isn't UTF-8, which no
+  // share's folder can name, is left out.
+  //
+  // Only a node that may lead calls it, as for Check.
+  //
+  //   Refusal                                                Code
+  //   the caller may not lead                                PermissionDenied
+  //   a path that isn't absolute and clean                   InvalidArgument
+  //   the folder can't be listed for another reason          Internal
+  rpc Browse(ShareServiceBrowseRequest) returns (ShareServiceBrowseResponse);
   // Close ends the caller's session of a share, if it is the one named, as
   // the caller unmounts the share. A session ended already is no error.
   rpc Close(ShareServiceCloseRequest) returns (ShareServiceCloseResponse);
@@ -229,6 +248,27 @@ message ShareServiceCheckRequest {
 }
 
 message ShareServiceCheckResponse {}
+
+message ShareServiceBrowseRequest {
+  string path = 1; // the folder on this node
+}
+
+message ShareServiceBrowseResponse {
+  // Why the folder can't be listed: MISSING, NOT_A_FOLDER, CANT_READ,
+  // HOMESTEAD or DEVICES; UNSPECIFIED when it is listed. A folder that
+  // can't be listed has no other field set.
+  ShareFolderProblem unlisted = 1;
+  ShareFolderProblem problem = 2; // why the folder can't be a share's; UNSPECIFIED if it can
+  repeated ShareBrowseFolder folders = 3; // its first folders, sorted by name, in any case: at most 1000
+  bool more = 4; // it holds more folders than those listed
+}
+
+// ShareBrowseFolder is a folder in a folder that Browse lists.
+message ShareBrowseFolder {
+  string name = 1;
+  ShareFolderProblem problem = 2; // why it can't be a share's: CANT_READ, CANT_WRITE, HOMESTEAD or DEVICES; UNSPECIFIED if it can
+  bool can_open = 3; // Browse lists it: the homestead account can read it, and it is not, nor lies inside, /dev or a directory where Homestead keeps its own files
+}
 
 // StorageShare is a share as a node mounts it: a folder on the share's node.
 message StorageShare {
