@@ -209,7 +209,7 @@ func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest)
 	}
 	sess.begin()
 	defer sess.finish(s.abandonedAfter)
-	result, err := sess.run(ctx, req.GetNumber(), req.GetAnsweredBelow(), req.GetCall())
+	result, err := sess.run(ctx, req.GetNumber(), req.GetAwaiting(), req.GetCall())
 	if err != nil {
 		return nil, err
 	}

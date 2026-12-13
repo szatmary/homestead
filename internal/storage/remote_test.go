@@ -1,11 +1,13 @@
 package storage
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -166,6 +168,30 @@ func TestRemoteShareRunsACallOnceAcrossALostAnswer(t *testing.T) {
 	}
 	if breaks.Load() != 0 {
 		t.Errorf("the session broke %d times, want none", breaks.Load())
+	}
+}
+
+// While one call runs on, the share's node holds the answers only of the
+// calls this node awaits, and of the latest: each call names those awaited.
+func TestRemoteShareTellsTheNodeTheCallsAwaited(t *testing.T) {
+	s := newShareTest(t)
+	r, _ := s.openRemote(t)
+	open, finish := blockingOpen(t, s.folder)
+	done := make(chan *pb.FileCallResponse, 1)
+	go func() { done <- r.call(open) }()
+	s.server.mu.Lock()
+	sess := s.server.sessions[mediaID][s.a.id]
+	s.server.mu.Unlock()
+	waitRunning(t, sess, 1)
+	for n := 2; n <= 20; n++ {
+		mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: fmt.Sprintf("d%d", n), Mode: 0o755})
+	}
+	if got := held(sess); !slices.Equal(got, []uint64{1, 20}) {
+		t.Errorf("with call 1 running, after call 20 the node holds %v, want [1 20]", got)
+	}
+	finish()
+	if resp := <-done; resp.GetErrno() != 0 {
+		t.Errorf("OPEN of the FIFO = %v", syscall.Errno(resp.GetErrno()))
 	}
 }
 

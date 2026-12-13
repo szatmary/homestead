@@ -195,8 +195,8 @@ func TestShareServerRefusesAFolderThatLeadsToItsOwnFiles(t *testing.T) {
 
 // A call that changes the folder, sent again with its number, gets the
 // answer the first gave, and isn't run again; one that only reads runs
-// again. A call numbered below what the node has heard is answered is
-// refused, as is one with no number.
+// again. A copy of a call the node has the answer of, as a later call
+// shows, is refused, as is one with no number.
 func TestShareServerRunsACallOnce(t *testing.T) {
 	s := newShareTest(t)
 	session := s.open(t, s.a)
@@ -221,12 +221,12 @@ func TestShareServerRunsACallOnce(t *testing.T) {
 	if resp, err := s.callNumbered(t, s.a, read); err != nil || resp.GetAttr().GetSize() != 4 {
 		t.Errorf("LSTAT sent again = %v, %v; want it run again, finding 4 bytes", resp, err)
 	}
-	_, err = s.callNumbered(t, s.a, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Number: 7, AnsweredBelow: 7, Call: read.GetCall()})
+	_, err = s.callNumbered(t, s.a, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Number: 7, Call: read.GetCall()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = s.callNumbered(t, s.a, create)
-	wantCode(t, "a call numbered below those answered", err, connect.CodeFailedPrecondition)
+	wantCode(t, "a call answered, as call 7 shows", err, connect.CodeFailedPrecondition)
 	_, err = s.callNumbered(t, s.a, &pb.ShareServiceCallRequest{ShareId: mediaID, Session: session, Call: read.GetCall()})
 	wantCode(t, "a call with no number", err, connect.CodeInvalidArgument)
 }

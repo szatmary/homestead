@@ -90,12 +90,18 @@ type ShareServiceClient interface {
 	// may have been lost on the way. A call that changes the folder, any but
 	// LSTAT, FSTAT, READDIR, READ, READLINK and STATFS, is run once: sent
 	// again, it gets the answer the first gave, once that one has run. A call
-	// that only reads runs each time it is sent.
+	// that only reads runs each time it is sent. With each call, the caller
+	// sends the numbers below its own of the calls still awaiting their
+	// answers: it has the answer of every other call numbered below, which
+	// this node forgets. So the answers this node holds for a session are
+	// only those of the calls the caller awaits, and of those numbered after
+	// the latest it has heard of, however long one of them runs.
 	//
 	//   Refusal                                                Code
-	//   the call has no number                                 InvalidArgument
-	//   the call's number is below answered_below, as sent     FailedPrecondition
-	//     on any call before
+	//   the call has no number, or awaits one not numbered     InvalidArgument
+	//     below it
+	//   the caller has the call's answer: a call numbered      FailedPrecondition
+	//     below one sent before, and not awaited by it
 	//   the session has ended, or the share isn't this node's  NotFound
 	//   the call, sent again, ended before the first had run   Unavailable
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
@@ -144,12 +150,18 @@ type ShareServiceHandler interface {
 	// may have been lost on the way. A call that changes the folder, any but
 	// LSTAT, FSTAT, READDIR, READ, READLINK and STATFS, is run once: sent
 	// again, it gets the answer the first gave, once that one has run. A call
-	// that only reads runs each time it is sent.
+	// that only reads runs each time it is sent. With each call, the caller
+	// sends the numbers below its own of the calls still awaiting their
+	// answers: it has the answer of every other call numbered below, which
+	// this node forgets. So the answers this node holds for a session are
+	// only those of the calls the caller awaits, and of those numbered after
+	// the latest it has heard of, however long one of them runs.
 	//
 	//   Refusal                                                Code
-	//   the call has no number                                 InvalidArgument
-	//   the call's number is below answered_below, as sent     FailedPrecondition
-	//     on any call before
+	//   the call has no number, or awaits one not numbered     InvalidArgument
+	//     below it
+	//   the caller has the call's answer: a call numbered      FailedPrecondition
+	//     below one sent before, and not awaited by it
 	//   the session has ended, or the share isn't this node's  NotFound
 	//   the call, sent again, ended before the first had run   Unavailable
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)

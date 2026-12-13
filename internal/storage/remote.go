@@ -267,7 +267,7 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	var giveUp time.Time // set at the first failure
 	for {
 		resp, err := r.service.Call(transport.WithPeer(r.calls, r.node), &pb.ShareServiceCallRequest{
-			ShareId: r.share, Session: r.session, Call: req, Number: number, AnsweredBelow: r.answeredBelow(),
+			ShareId: r.share, Session: r.session, Call: req, Number: number, Awaiting: r.awaiting(number),
 		})
 		switch {
 		case r.calls.Err() != nil:
@@ -317,16 +317,18 @@ func (r *remoteShare) answered(number uint64) {
 	delete(r.waiting, number)
 }
 
-// answeredBelow is the number below which every call has its answer: the
-// lowest that awaits one, or the next to be made if none does.
-func (r *remoteShare) answeredBelow() uint64 {
+// awaiting returns the numbers below number of the calls that await their
+// answers: every other call numbered below has its answer.
+func (r *remoteShare) awaiting(number uint64) []uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	lowest := r.last + 1
+	var awaiting []uint64
 	for n := range r.waiting {
-		lowest = min(lowest, n)
+		if n < number {
+			awaiting = append(awaiting, n)
+		}
 	}
-	return lowest
+	return awaiting
 }
 
 func errnoResponse(errno syscall.Errno) *pb.FileCallResponse {

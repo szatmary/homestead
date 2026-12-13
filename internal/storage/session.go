@@ -22,17 +22,22 @@ const sessionAbandonedAfter = 2 * (shareKeepalive + retryFor)
 // the folder, until the node has them. The node numbers its calls, and
 // sends one again, with its number, only when the connection it went over
 // failed, which may have lost the answer: a call that changes the folder is
-// run once, and sent again, gets its first answer (run). A session that
-// goes unused, with no call running, for as long as the server gives it,
-// is given up (unused).
+// run once, and sent again, gets its first answer (run). With each call,
+// the node sends the numbers below its own of the calls that await their
+// answers: it has the answer of every other call numbered below, which the
+// session forgets (heard). So the session holds the answers only of the
+// calls the node awaits, and of those numbered after the latest it heard
+// of, however long one of them runs. A session that goes unused, with no
+// call running, for as long as the server gives it, is given up (unused).
 type session struct {
 	id     string
 	folder *folder
 	path   string // the folder's, as it was opened
 
 	mu       sync.Mutex
-	answered uint64              // every call numbered below has its answer: the highest answered_below sent
-	changes  map[uint64]*running // the calls that change the folder, by number, until answered
+	latest   uint64              // the highest number of a call heard of
+	awaiting map[uint64]struct{} // the numbers below latest of the calls that awaited their answers as that call was sent
+	changes  map[uint64]*running // the calls that change the folder, by number, until the node has their answers
 	calls    int                 // the calls running
 	unused   *time.Timer         // fires once the session has gone unused for long enough, while no call runs
 }
@@ -89,27 +94,28 @@ func readsOnly(op pb.FileOp) bool {
 	return false
 }
 
-// run runs req, the call numbered number, in the session, and returns its
-// answer: a call that changes the folder, sent before, isn't run again, and
-// gets the first one's answer once that has run. One whose ctx ends first,
-// as it does as this node's run ends, answers Unavailable: its node sends
-// it again, and gets the first one's answer then, or finds the session
-// ended. The answers of the calls numbered below answeredBelow are
-// forgotten, and those calls, a copy that comes late, are refused.
-func (s *session) run(ctx context.Context, number, answeredBelow uint64, req *pb.FileCallRequest) (*pb.FileCallResponse, error) {
+// run runs req, the call numbered number, sent while the calls numbered
+// awaiting, below it, awaited their answers, in the session, and returns
+// its answer: a call that changes the folder, sent before, isn't run again,
+// and gets the first one's answer once that has run. One whose ctx ends
+// first, as it does as this node's run ends, answers Unavailable: its node
+// sends it again, and gets the first one's answer then, or finds the
+// session ended. A call whose answer the node has, a copy that comes late,
+// is refused.
+func (s *session) run(ctx context.Context, number uint64, awaiting []uint64, req *pb.FileCallRequest) (*pb.FileCallResponse, error) {
 	if number == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "storage: the call has no number")
 	}
-	s.mu.Lock()
-	if answeredBelow > s.answered {
-		s.answered = answeredBelow
-		for n := range s.changes {
-			if n < s.answered {
-				delete(s.changes, n)
-			}
+	for _, n := range awaiting {
+		if n == 0 || n >= number {
+			return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: call %d awaits call %d, which isn't numbered below it", number, n)
 		}
 	}
-	if number < s.answered {
+	s.mu.Lock()
+	if number > s.latest {
+		s.heard(number, awaiting)
+	}
+	if s.answered(number) {
 		s.mu.Unlock()
 		return nil, connect.Errorf(connect.CodeFailedPrecondition, "storage: call %d of the session has its answer already", number)
 	}
@@ -132,4 +138,29 @@ func (s *session) run(ctx context.Context, number, answeredBelow uint64, req *pb
 	c.result = s.folder.call(req)
 	close(c.done)
 	return c.result, nil
+}
+
+// heard records call number, the latest yet, sent while the calls numbered
+// awaiting, below it, awaited their answers: the node has the answer of
+// every other call numbered below it, which the session forgets. A call
+// forgotten as it runs goes on running, and its answer is dropped.
+func (s *session) heard(number uint64, awaiting []uint64) {
+	s.latest = number
+	s.awaiting = make(map[uint64]struct{}, len(awaiting))
+	for _, n := range awaiting {
+		s.awaiting[n] = struct{}{}
+	}
+	for n := range s.changes {
+		if s.answered(n) {
+			delete(s.changes, n)
+		}
+	}
+}
+
+// answered reports whether the node has the answer of call number: it is
+// numbered below the latest call heard of, and didn't await its answer as
+// that one was sent.
+func (s *session) answered(number uint64) bool {
+	_, awaited := s.awaiting[number]
+	return number < s.latest && !awaited
 }
