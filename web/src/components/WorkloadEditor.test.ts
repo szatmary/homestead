@@ -820,7 +820,6 @@ describe("WorkloadEditor", () => {
         ["Remote", true],
       ]);
       expect(screen.getByRole("link", { name: "Add a share in Storage" }).getAttribute("href")).toBe("#/storage");
-      expect(screen.queryByText("Remote: not for databases")).toBeNull();
     });
 
     it("keeps a folder on a share's subfolder, which the next file carries", async () => {
@@ -830,11 +829,11 @@ describe("WorkloadEditor", () => {
       renderEditor("#/workloads/new", view, { fileFromFields });
       await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
       await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
-      expect(screen.getByText("Remote: not for databases")).toBeTruthy();
       expect(screen.queryByRole("link", { name: "Add a share in Storage" })).toBeNull();
       expect(screen.queryByLabelText("Folder 1 in the share")).toBeNull();
       await fireEvent.input(folderBox(1), { target: { value: "/media" } });
       await fireEvent.change(screen.getByLabelText("Folder 1 kept on"), { target: { value: MEDIA_ID } });
+      expect(screen.getByLabelText("Folder 1 in the share").getAttribute("placeholder")).toBe("Subfolder (optional)");
       await fireEvent.input(screen.getByLabelText("Folder 1 in the share"), { target: { value: "movies" } });
       await fireEvent.click(tab("File"));
       await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));

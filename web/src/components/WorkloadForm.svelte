@@ -337,7 +337,7 @@
         {#if isRemote(folder)}
           <input
             aria-label="Folder {i + 1} in the share"
-            placeholder="Whole share"
+            placeholder="Subfolder (optional)"
             autocomplete="off"
             spellcheck="false"
             bind:value={folder.subfolder}
@@ -355,9 +355,7 @@
     {:else if fields.folders.length > 0}
       <p class="hint">{notSynced}</p>
     {/if}
-    {#if shares.length > 0}
-      <p class="hint">Remote: not for databases</p>
-    {:else if fields.folders.length > 0}
+    {#if shares.length === 0 && fields.folders.length > 0}
       <p class="hint"><a href="#/storage">Add a share in Storage</a></p>
     {/if}
   </fieldset>
