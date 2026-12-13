@@ -334,10 +334,9 @@ service StorageClientService {
   // share's new name or address is used as it is next mounted.
   //
   //   Refusal                                                Code
-  //   a container name, path, share or subfolder isn't       InvalidArgument
-  //     valid, a mount names no path or one twice, a
-  //     container has two mounts, or a share is given two
-  //     ways
+  //   a container name, path or share isn't valid, a         InvalidArgument
+  //     mount names no path or one twice, a container has
+  //     two mounts, or a share is given two ways
   //   the client is stopping                                 Unavailable
   rpc Sync(StorageClientServiceSyncRequest) returns (StorageClientServiceSyncResponse);
 
@@ -371,13 +370,13 @@ message StorageMount {
   repeated StorageRemote remote = 3; // its Remote folders
 }
 
-// StorageRemote is a Remote folder: a share's folder at a path in the
+// StorageRemote is a Remote folder: a whole share at a path in the
 // container.
 message StorageRemote {
-  reserved 2;
+  reserved 2, 3;
+  reserved "subfolder";
   string path = 1; // in the container
   StorageShare share = 4;
-  string subfolder = 3; // in the share; empty for the whole share
 }
 
 // StorageShareProblem is why a mount can't use a share now.

@@ -644,16 +644,14 @@ const (
 	filmsID = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
 )
 
-// remoteSpec is the container name, whose /media is the subfolder movies of
-// the share of ID share.
+// remoteSpec is the container name, whose /media is the share of ID share.
 func remoteSpec(name, share string) workload.Spec {
-	return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Remote: []quadlet.Remote{{Share: share, Sub: "movies", Path: "/media"}}}
+	return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Remote: []quadlet.Remote{{Share: share, Path: "/media"}}}
 }
 
-// onShare is the mount of the container name, whose /media is the subfolder
-// movies of share.
+// onShare is the mount of the container name, whose /media is share.
 func onShare(name string, share *pb.StorageShare) *pb.StorageMount {
-	return &pb.StorageMount{Container: name, Remote: []*pb.StorageRemote{{Path: "/media", Share: share, Subfolder: "movies"}}}
+	return &pb.StorageMount{Container: name, Remote: []*pb.StorageRemote{{Path: "/media", Share: share}}}
 }
 
 // A Remote folder is mounted from its share's folder, if the share is on
@@ -717,10 +715,9 @@ func TestMountWaitsForAShareOnANodeRemoved(t *testing.T) {
 	}
 }
 
-// remoteFile is a container whose /media is the subfolder movies of the
-// share of ID share.
+// remoteFile is a container whose /media is the share of ID share.
 func remoteFile(share string) []byte {
-	return []byte("[Homestead]\nRemote=" + share + "/movies:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")
+	return []byte("[Homestead]\nRemote=" + share + ":/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")
 }
 
 // A worker takes the shares of its member list, read only or not: one on

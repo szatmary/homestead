@@ -884,14 +884,15 @@ message WorkloadFields {
   reserved "paired_paths", "paired_node";
   repeated string devices = 12; // the shared devices it uses, by name, as its Device= lines give them
   repeated string local = 13; // the paths in the container of its Local folders: a folder on the node each copy runs on
-  repeated RemoteFolder remote = 14; // its Remote folders: a share's folder, in the order of its Remote= lines
+  repeated RemoteFolder remote = 14; // its Remote folders: a whole share each, in the order of its Remote= lines
 }
 
-// RemoteFolder is a folder of a share at a path in a container, as a
-// Remote= line gives it.
+// RemoteFolder is a whole share at a path in a container, as a Remote= line
+// gives it.
 message RemoteFolder {
+  reserved 2;
+  reserved "subfolder";
   string share_id = 1; // the share's ID
-  string subfolder = 2; // the folder in the share, with "/" between its names; empty for the whole share
   string path = 3; // the path in the container
 }
 

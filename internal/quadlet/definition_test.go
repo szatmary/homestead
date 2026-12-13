@@ -419,23 +419,14 @@ func TestCheckLocal(t *testing.T) {
 	}
 }
 
-// A share's subfolder, as a storage-client is given it, has no colon: its
-// Volume= line would end there.
-func TestCheckSubfolderRefusesAColon(t *testing.T) {
-	if err := CheckSubfolder("a:b"); err == nil || err.Error() != `the folder "a:b" has a colon` {
-		t.Errorf(`CheckSubfolder("a:b") = %v, want the colon refused`, err)
-	}
-}
-
-// Remote= names a share's folder, or the whole share, at a path in the
-// container, which no other folder has.
+// Remote= names a whole share at a path in the container, which no other
+// folder has. A folder in a share is no share: a person adds a share for
+// it.
 func TestCheckRemote(t *testing.T) {
 	const share = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
 	ok := map[string][]Remote{
-		"Remote=" + share + ":/media":                             {{Share: share, Path: "/media"}},
-		"Remote=" + share + "/Movies/2024:/movies":                {{Share: share, Sub: "Movies/2024", Path: "/movies"}},
-		"Local=/config\nRemote=" + share + "/TV Shows:/config/tv": {{Share: share, Sub: "TV Shows", Path: "/config/tv"}},
-		"Remote=" + share + `/What? "Best" <of> *a|b\c:/media`:    {{Share: share, Sub: `What? "Best" <of> *a|b\c`, Path: "/media"}},
+		"Remote=" + share + ":/media":                    {{Share: share, Path: "/media"}},
+		"Local=/config\nRemote=" + share + ":/config/tv": {{Share: share, Path: "/config/tv"}},
 	}
 	for in, want := range ok {
 		def, err := Check("x", container("[Homestead]\n"+in+"\n"))
@@ -444,15 +435,12 @@ func TestCheckRemote(t *testing.T) {
 		}
 	}
 	for in, msg := range map[string]string{
-		"Remote=/media":       "Remote=/media: write <share ID>[/<folder>]:<path>",
+		"Remote=/media":       "Remote=/media: write <share ID>:<path>",
 		"Remote=media:/media": `Remote=media:/media: "media" is not a share ID`,
 		"Remote=" + strings.ToUpper(share) + ":/media": "is not a share ID",
-		"Remote=" + share + "/:/media":                 "has an empty, . or .. name",
-		"Remote=" + share + "/a/../b:/media":           "has an empty, . or .. name",
-		"Remote=" + share + "/50%:/media":              "has a % or $, which systemd would expand",
-		"Remote=" + share + "/a/$HOME:/media":          "has a % or $, which systemd would expand",
+		"Remote=" + share + "/Movies:/movies":          `"` + share + `/Movies" is not a share ID`,
 		"Remote=" + share + ":media":                   "Remote=" + share + ":media is not an absolute path",
-		"Remote=" + share + "/tv:/media/":              "Remote=" + share + "/tv:/media/ is not a clean path: write Remote=" + share + "/tv:/media",
+		"Remote=" + share + ":/media/":                 "Remote=" + share + ":/media/ is not a clean path: write Remote=" + share + ":/media",
 		"Local=/media\nRemote=" + share + ":/media":    "/media is a folder twice",
 	} {
 		file := container("[Homestead]\n" + in + "\n")

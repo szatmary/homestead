@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/hanwen/go-fuse/v2/fuse"
@@ -246,8 +245,8 @@ func (m *mount) step() (done, again bool) {
 }
 
 // shareReady reports whether the Remote folder w is ready: its share is
-// mounted, and its subfolder is a folder there. If it isn't, f says why, or
-// is nil while the share is still to be mounted.
+// mounted. If it isn't, f says why, or is nil while the share is still to
+// be mounted.
 func (m *mount) shareReady(w wantedFolder) (ready bool, f *failure) {
 	s := m.c.shareMount(w.remote.GetShare().GetId())
 	if s == nil {
@@ -257,34 +256,11 @@ func (m *mount) shareReady(w wantedFolder) (ready bool, f *failure) {
 	if st.files == nil {
 		return false, st.failure
 	}
-	if sub := w.remote.GetSubfolder(); sub != "" {
-		if err := checkSubfolder(st.files, w.remote.GetShare(), sub); err != nil {
-			return false, shareFailure(w.remote.GetShare(), err)
-		}
-	}
 	if m.shareGens[w.path] != st.gen {
 		m.shareGens[w.path] = st.gen
 		m.mountedAnew = true
 	}
 	return true, nil
-}
-
-// checkSubfolder returns nil if sub, a path in share sh with / between
-// names, is a folder there, as files, its backend, has it, and otherwise why
-// not, in a few words for the page.
-func checkSubfolder(files fileServer, sh *pb.StorageShare, sub string) error {
-	resp := files.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: sub})
-	errno := syscall.Errno(resp.GetErrno())
-	switch {
-	case errno == 0 && resp.GetAttr().GetMode()&syscall.S_IFMT == syscall.S_IFDIR:
-		return nil
-	case errno == 0 || errno == syscall.ENOENT || errno == syscall.ENOTDIR:
-		return &shareProblem{words: "no folder " + sub + " in " + sh.GetName(), cause: fmt.Errorf("storage: LSTAT %s: %v", sub, errno)}
-	}
-	if broken := files.problem(); broken != nil {
-		return broken
-	}
-	return &shareProblem{words: "can't open " + sub + " in " + sh.GetName(), cause: fmt.Errorf("storage: LSTAT %s: %w", sub, errno)}
 }
 
 // failed makes the mount FAILED, as f says. f's error is logged whenever

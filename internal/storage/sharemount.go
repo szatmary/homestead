@@ -12,8 +12,8 @@ import (
 )
 
 // shareMount is the FUSE mount of one share on this node: the whole share,
-// at its mount point (nodefiles.ShareMountPoint), of which each container
-// that uses the share binds its subfolder. A share on this node is its
+// at its mount point (nodefiles.ShareMountPoint), which each container that
+// uses the share binds. A share on this node is its
 // folder; one on another node is one session of it there (remoteShare), so
 // locks hold among this node's containers. The share is mounted as the
 // first container wants it, and unmounted once none does. A session that

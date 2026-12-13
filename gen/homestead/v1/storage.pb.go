@@ -1866,13 +1866,12 @@ func (x *StorageMount) GetRemote() []*StorageRemote {
 	return nil
 }
 
-// StorageRemote is a Remote folder: a share's folder at a path in the
+// StorageRemote is a Remote folder: a whole share at a path in the
 // container.
 type StorageRemote struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // in the container
 	Share         *StorageShare          `protobuf:"bytes,4,opt,name=share,proto3" json:"share,omitempty"`
-	Subfolder     string                 `protobuf:"bytes,3,opt,name=subfolder,proto3" json:"subfolder,omitempty"` // in the share; empty for the whole share
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1919,13 +1918,6 @@ func (x *StorageRemote) GetShare() *StorageShare {
 		return x.Share
 	}
 	return nil
-}
-
-func (x *StorageRemote) GetSubfolder() string {
-	if x != nil {
-		return x.Subfolder
-	}
-	return ""
 }
 
 // StorageShareProblem is why a mount can't use a share now.
@@ -2178,11 +2170,10 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\fStorageMount\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
 	"\x05local\x18\x02 \x03(\tR\x05local\x123\n" +
-	"\x06remote\x18\x03 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06remote\"y\n" +
+	"\x06remote\x18\x03 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06remote\"l\n" +
 	"\rStorageRemote\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x120\n" +
-	"\x05share\x18\x04 \x01(\v2\x1a.homestead.v1.StorageShareR\x05share\x12\x1c\n" +
-	"\tsubfolder\x18\x03 \x01(\tR\tsubfolderJ\x04\b\x02\x10\x03\"J\n" +
+	"\x05share\x18\x04 \x01(\v2\x1a.homestead.v1.StorageShareR\x05shareJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\tsubfolder\"J\n" +
 	"\x13StorageShareProblem\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x18\n" +
 	"\aproblem\x18\x02 \x01(\tR\aproblem\"\xf9\x01\n" +

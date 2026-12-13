@@ -436,10 +436,9 @@ type StorageClientServiceClient interface {
 	// share's new name or address is used as it is next mounted.
 	//
 	//   Refusal                                                Code
-	//   a container name, path, share or subfolder isn't       InvalidArgument
-	//     valid, a mount names no path or one twice, a
-	//     container has two mounts, or a share is given two
-	//     ways
+	//   a container name, path or share isn't valid, a         InvalidArgument
+	//     mount names no path or one twice, a container has
+	//     two mounts, or a share is given two ways
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
 	// Status answers at once with the status of every mount the client has,
@@ -478,10 +477,9 @@ type StorageClientServiceHandler interface {
 	// share's new name or address is used as it is next mounted.
 	//
 	//   Refusal                                                Code
-	//   a container name, path, share or subfolder isn't       InvalidArgument
-	//     valid, a mount names no path or one twice, a
-	//     container has two mounts, or a share is given two
-	//     ways
+	//   a container name, path or share isn't valid, a         InvalidArgument
+	//     mount names no path or one twice, a container has
+	//     two mounts, or a share is given two ways
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
 	// Status answers at once with the status of every mount the client has,

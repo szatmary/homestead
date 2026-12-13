@@ -190,10 +190,10 @@ func TestSyncReleasesAfterUnmount(t *testing.T) {
 	wantKept(t, dir)
 }
 
-// onMedia is container's mount of the subfolder sub of Media, at /media, as
-// node a mounts it from hub1.
-func (s *shareTest) onMedia(container, sub string) *pb.StorageMount {
-	return &pb.StorageMount{Container: container, Remote: []*pb.StorageRemote{{Path: "/media", Share: s.remoteMedia(), Subfolder: sub}}}
+// onMedia is container's mount of Media, at /media, as node a mounts it
+// from hub1.
+func (s *shareTest) onMedia(container string) *pb.StorageMount {
+	return &pb.StorageMount{Container: container, Remote: []*pb.StorageRemote{{Path: "/media", Share: s.remoteMedia()}}}
 }
 
 // waitAll syncs mounts until client reports every one of them in state, and
@@ -208,29 +208,22 @@ func waitAll(t *testing.T, client pbconnect.StorageClientServiceClient, state pb
 	return got
 }
 
-// Two containers on subfolders of a share on another node use one mount of
-// it, whose files are the folder's on that node. The mount is let go, with
-// its mount point, once neither uses it.
+// Two containers on a share on another node use one mount of it, whose
+// files are the folder's on that node. The mount is let go, with its mount
+// point, once neither uses it.
 func TestContainersShareTheMountOfAShare(t *testing.T) {
 	needFUSE(t)
 	s := newShareTest(t)
-	for _, sub := range []string{"movies", "shows"} {
-		if err := os.Mkdir(filepath.Join(s.folder, sub), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
 	client := runClient(t, s.a.dir, &net.Dialer{})
-	waitAll(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web", "movies"), s.onMedia("tv", "shows"))
+	waitAll(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web"), s.onMedia("tv"))
 	point := nodefiles.ShareMountPoint(s.a.dir, mediaID)
 	if deviceAt(t, point) == deviceAt(t, nodefiles.SharesDir(s.a.dir)) {
 		t.Fatal("the share isn't mounted at its mount point")
 	}
-	for _, sub := range []string{"movies", "shows"} {
-		if err := os.WriteFile(filepath.Join(point, sub, "file"), []byte(sub), 0o644); err != nil {
-			t.Error(err)
-		}
-		wantInFolder(t, s.folder, sub+"/file", sub)
+	if err := os.WriteFile(filepath.Join(point, "file"), []byte("kept"), 0o644); err != nil {
+		t.Error(err)
 	}
+	wantInFolder(t, s.folder, "file", "kept")
 	if _, err := os.Lstat(nodefiles.MountPoint(s.a.dir, "web", "/media")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a container's own mount point of a Remote folder is %v; want none", err)
 	}
@@ -250,7 +243,7 @@ func TestShareFollowsAnOpenFile(t *testing.T) {
 	needFUSE(t)
 	s := newShareTest(t)
 	client := runClient(t, s.a.dir, &net.Dialer{})
-	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web", ""))
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web"))
 	point := nodefiles.ShareMountPoint(s.a.dir, mediaID)
 
 	draft, err := os.OpenFile(filepath.Join(point, "draft"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
@@ -302,7 +295,7 @@ func TestStoppingTheClientWaitsForNoNodeAway(t *testing.T) {
 	needFUSE(t)
 	s := newShareTest(t)
 	client, stop := runStoppableClient(t, s.a.dir, &net.Dialer{})
-	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web", ""))
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web"))
 	s.port.stop()
 	start := time.Now()
 	stop()
@@ -320,7 +313,7 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 	needFUSE(t)
 	s := newShareTest(t)
 	client := runClient(t, s.a.dir, &net.Dialer{})
-	mount := s.onMedia("web", "")
+	mount := s.onMedia("web")
 	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, mount).GetReadySince().AsTime()
 	held, err := os.OpenFile(filepath.Join(nodefiles.ShareMountPoint(s.a.dir, mediaID), "held"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -372,36 +365,18 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 }
 
 // A share on this node is mounted from its folder, which needs no node
-// certificate; a subfolder that isn't there keeps its container's mount
-// FAILED, saying so.
+// certificate.
 func TestShareOnThisNodeIsItsFolder(t *testing.T) {
 	needFUSE(t)
 	dir, folder := shortDir(t), t.TempDir()
-	if err := os.Mkdir(filepath.Join(folder, "movies"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	client := runClient(t, dir, failingDialer{})
-	onFolder := func(container, sub string) *pb.StorageMount {
-		r := remoteFolder("/media", sub)
-		r.Share.At = &pb.StorageShare_Folder{Folder: folder}
-		return &pb.StorageMount{Container: container, Remote: []*pb.StorageRemote{r}}
-	}
-	web := onFolder("web", "movies")
-	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, web)
-	if err := os.WriteFile(filepath.Join(nodefiles.ShareMountPoint(dir, mediaID), "movies", "file"), []byte("kept"), 0o644); err != nil {
+	r := remoteFolder("/media")
+	r.Share.At = &pb.StorageShare_Folder{Folder: folder}
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, &pb.StorageMount{Container: "web", Remote: []*pb.StorageRemote{r}})
+	if err := os.WriteFile(filepath.Join(nodefiles.ShareMountPoint(dir, mediaID), "file"), []byte("kept"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	wantInFolder(t, folder, "movies/file", "kept")
-
-	tv := onFolder("tv", "shows")
-	eventually(t, "the mount of a subfolder that isn't there fails", func() bool {
-		for _, st := range syncMounts(t, client, web, tv) {
-			if st.GetContainer() == "tv" {
-				return st.GetState() == pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED && st.GetDetail() == "no folder shows in Media"
-			}
-		}
-		return false
-	})
+	wantInFolder(t, folder, "file", "kept")
 }
 
 // A read-only share is mounted read only, from another node and on its own:
@@ -413,9 +388,9 @@ func TestReadOnlyShareIsMountedReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.server.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}, ReadOnly: true}})
-	fromHub := s.onMedia("web", "")
+	fromHub := s.onMedia("web")
 	fromHub.Remote[0].Share.ReadOnly = true
-	onItsNode := remoteFolder("/media", "")
+	onItsNode := remoteFolder("/media")
 	onItsNode.Share.At, onItsNode.Share.ReadOnly = &pb.StorageShare_Folder{Folder: s.folder}, true
 	for what, tc := range map[string]struct {
 		dir   string
