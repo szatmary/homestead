@@ -36,6 +36,8 @@ const (
 	ShareServiceCloseProcedure = "/homestead.v1.ShareService/Close"
 	// StorageClientServiceSyncProcedure is the procedure name of the StorageClientService's Sync RPC.
 	StorageClientServiceSyncProcedure = "/homestead.v1.StorageClientService/Sync"
+	// StorageClientServiceHoldProcedure is the procedure name of the StorageClientService's Hold RPC.
+	StorageClientServiceHoldProcedure = "/homestead.v1.StorageClientService/Hold"
 )
 
 var (
@@ -308,6 +310,13 @@ var (
 			Procedure:  StorageClientServiceSyncProcedure,
 		}
 	})
+	storageClientServiceHoldSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageClientService").Methods().ByName("Hold"),
+			Procedure:  StorageClientServiceHoldProcedure,
+		}
+	})
 )
 
 // StorageClientServiceClient is a client for the homestead.v1.StorageClientService service.
@@ -339,12 +348,44 @@ type StorageClientServiceClient interface {
 	//     ways
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
+	// Hold holds the changing calls of a Synced folder mounted here, as its
+	// owner's, while the stream is open, for at most 2 s, as the daemon's
+	// MirrorService.Hold asks for a node that catches up (peer.proto). It
+	// answers once they are held, with the folder as they find it, and the
+	// stream ends as the hold does.
+	//
+	//   Refusal                                                Code
+	//   no Synced folder of that path and container is         NotFound
+	//     mounted here
+	//   the folder broke: a call couldn't be logged            FailedPrecondition
+	Hold(context.Context, *v1.StorageClientServiceHoldRequest) (StorageClientServiceHoldClientStream, error)
 }
 
 // NewStorageClientServiceClient constructs a client for the homestead.v1.StorageClientService
 // service. Multiple service clients may share a single connect.Client.
 func NewStorageClientServiceClient(client *connect.Client) StorageClientServiceClient {
 	return &storageClientServiceClient{client: client}
+}
+
+// StorageClientServiceHoldClientStream is the client stream for the StorageClientService's Hold
+// RPC.
+type StorageClientServiceHoldClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s StorageClientServiceHoldClientStream) Receive() (*v1.StorageClientServiceHoldResponse, error) {
+	var res v1.StorageClientServiceHoldResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s StorageClientServiceHoldClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // StorageClientServiceHandler is an implementation of the homestead.v1.StorageClientService
@@ -377,6 +418,17 @@ type StorageClientServiceHandler interface {
 	//     ways
 	//   the client is stopping                                 Unavailable
 	Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error)
+	// Hold holds the changing calls of a Synced folder mounted here, as its
+	// owner's, while the stream is open, for at most 2 s, as the daemon's
+	// MirrorService.Hold asks for a node that catches up (peer.proto). It
+	// answers once they are held, with the folder as they find it, and the
+	// stream ends as the hold does.
+	//
+	//   Refusal                                                Code
+	//   no Synced folder of that path and container is         NotFound
+	//     mounted here
+	//   the folder broke: a call couldn't be logged            FailedPrecondition
+	Hold(context.Context, *v1.StorageClientServiceHoldRequest, StorageClientServiceHoldServerStream) error
 }
 
 // RegisterStorageClientServiceHandler registers svc as the homestead.v1.StorageClientService
@@ -385,7 +437,24 @@ func RegisterStorageClientServiceHandler(server *connect.Server, svc StorageClie
 	adapter := storageClientServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: storageClientServiceSyncSpec(), Handler: adapter.sync},
+		connect.Method{Spec: storageClientServiceHoldSpec(), Handler: adapter.hold},
 	)
+}
+
+// StorageClientServiceHoldServerStream is the server stream for the StorageClientService's Hold
+// RPC.
+type StorageClientServiceHoldServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s StorageClientServiceHoldServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s StorageClientServiceHoldServerStream) Send(res *v1.StorageClientServiceHoldResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedStorageClientServiceHandler returns CodeUnimplemented from all methods.
@@ -393,6 +462,10 @@ type UnimplementedStorageClientServiceHandler struct{}
 
 func (UnimplementedStorageClientServiceHandler) Sync(context.Context, *v1.StorageClientServiceSyncRequest) (*v1.StorageClientServiceSyncResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageClientService.Sync is not implemented")
+}
+
+func (UnimplementedStorageClientServiceHandler) Hold(context.Context, *v1.StorageClientServiceHoldRequest, StorageClientServiceHoldServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageClientService.Hold is not implemented")
 }
 
 type storageClientServiceClient struct {
@@ -407,6 +480,14 @@ func (c *storageClientServiceClient) Sync(ctx context.Context, req *v1.StorageCl
 	return &res, nil
 }
 
+func (c *storageClientServiceClient) Hold(ctx context.Context, req *v1.StorageClientServiceHoldRequest) (StorageClientServiceHoldClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, storageClientServiceHoldSpec(), req)
+	if err != nil {
+		return StorageClientServiceHoldClientStream{}, err
+	}
+	return StorageClientServiceHoldClientStream{stream: stream}, nil
+}
+
 type storageClientServiceHandler struct{ svc StorageClientServiceHandler }
 
 func (h storageClientServiceHandler) sync(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -419,4 +500,12 @@ func (h storageClientServiceHandler) sync(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h storageClientServiceHandler) hold(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StorageClientServiceHoldRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Hold(ctx, &req, StorageClientServiceHoldServerStream{stream: stream})
 }

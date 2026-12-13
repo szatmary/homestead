@@ -152,18 +152,18 @@ type listed struct {
 
 // setWorkloads gives the folder storage the marks of the Local folders to
 // delete, the shares, the containers with Synced folders
-// (syncedContainers), and the copies of Synced folders this node keeps for
-// other nodes (mirroredBy), which the mirror server is given too; the share
+// (syncedContainers), and the copies of Synced folders this node keeps
+// (copiesOn), which the mirror server is given too; the share
 // server the shares on this node and the nodes that use each
 // (servedShares); and the reconciler, as its list, the containers that l
 // assigns to this node (assignedTo).
 func (c *Core) setWorkloads(l listed) {
 	synced := syncedContainers(l.workloads, l.synced)
-	mirrored := mirroredBy(c.id.ID, synced)
+	copies := copiesOn(c.id.ID, synced)
 	c.folders.setErased(l.erased)
 	c.folders.setShares(l.shares)
-	c.folders.setSynced(synced, mirrored)
-	c.mirrors.SetView(mirrored)
+	c.folders.setSynced(synced, copies)
+	c.mirrors.SetView(copies)
 	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
 	c.reconciler.SetList(assignedTo(c.id.ID, l.workloads, l.assignments))
 }

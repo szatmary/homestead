@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -53,6 +55,11 @@ type mirroredFolder struct {
 
 	mu     sync.Mutex      // orders each changing call with its place in the log
 	logged map[uint64]bool // the handles whose OPEN or CREATE was logged
+	// holds counts the holds of the folder's changing calls (hold), under
+	// mu: a changing call waits while one is held, until unheld is
+	// signalled.
+	holds  int
+	unheld *sync.Cond
 	// broken is why a call couldn't be logged, set under mu: every changing
 	// call fails after it. broke is called as it is set.
 	broken atomic.Pointer[error]
@@ -109,6 +116,7 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 		logger: logger, calls: ctx, stopSenders: cancel, broke: broke,
 		logged: map[uint64]bool{}, senders: map[uuid.UUID]*mirrorSender{}, changed: make(chan struct{}),
 	}
+	f.unheld = sync.NewCond(&f.mu)
 	f.setMirrors(synced.GetMirrors())
 	return f, nil
 }
@@ -182,9 +190,10 @@ func (f *mirroredFolder) notify() {
 }
 
 // call runs req on the copy. A read runs alone; a changing call runs and is
-// logged under f.mu; a FSYNC or FSYNCDIR syncs the copy outside it, and
-// returns once the sync's place in the log is applied (waitApplied). Once a
-// call couldn't be logged, every changing call fails with EIO.
+// logged under f.mu, once no hold holds it (hold); a FSYNC or FSYNCDIR syncs
+// the copy outside it, and returns once the sync's place in the log is
+// applied (waitApplied). Once a call couldn't be logged, every changing call
+// fails with EIO.
 func (f *mirroredFolder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	switch op := req.GetOp(); {
 	case readsOnly(op):
@@ -195,6 +204,7 @@ func (f *mirroredFolder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 			return resp
 		}
 		f.mu.Lock()
+		f.waitUnheld()
 		seq, err := f.record(req, resp)
 		if err != nil {
 			f.failLocked(err)
@@ -208,6 +218,7 @@ func (f *mirroredFolder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.waitUnheld()
 	if f.problem() != nil {
 		return errnoResponse(syscall.EIO)
 	}
@@ -216,6 +227,50 @@ func (f *mirroredFolder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 		f.failLocked(err)
 	}
 	return resp
+}
+
+// waitUnheld returns once no hold holds the folder's changing calls. f.mu
+// is held.
+func (f *mirroredFolder) waitUnheld() {
+	for f.holds > 0 {
+		f.unheld.Wait()
+	}
+}
+
+// hold holds the folder's changing calls until release is called: each
+// waits, and those under way are done. It returns the folder as they find
+// it: its position, and the files its container has open to write, whose
+// OPEN or CREATE was logged, with each one's inode number. A folder that
+// broke is refused.
+func (f *mirroredFolder) hold() (held *pb.MirrorHold, release func(), err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.problem(); err != nil {
+		return nil, nil, err
+	}
+	held = heldOf(ownPosition(f.owner, f.generation, f.log, copyDirty))
+	for _, fh := range slices.Sorted(maps.Keys(f.logged)) {
+		file, err := f.folder.files.get(fh)
+		if err != nil {
+			return nil, nil, fmt.Errorf("storage: the file of logged handle %#x isn't open: %w", fh, err)
+		}
+		info, err := file.Stat()
+		if err != nil {
+			return nil, nil, err
+		}
+		held.Handles = append(held.Handles, &pb.MirrorHandle{Handle: fh, Ino: attrOf(info).GetIno(), Append: file.append})
+	}
+	f.holds++
+	return held, sync.OnceFunc(f.unhold), nil
+}
+
+// unhold lets go of a hold of the folder's changing calls.
+func (f *mirroredFolder) unhold() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.holds--; f.holds == 0 {
+		f.unheld.Broadcast()
+	}
 }
 
 // record logs req, which the copy answered resp, if the log keeps it
@@ -412,7 +467,7 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) error {
 	defer func() { _ = st.Close() }()
 	hello := &pb.MirrorServiceApplyRequest{
 		Container: s.f.container, Folder: s.f.path,
-		Generation: s.f.generation, LogId: s.f.log.id[:], LogNumber: s.f.log.number, FromEmpty: s.f.log.fromEmpty,
+		Generation: s.f.generation, LogId: s.f.log.id[:], LogNumber: s.f.log.number, FromEmpty: s.f.log.fromEmpty, First: s.f.log.first(),
 	}
 	if err := st.Send(hello); err != nil {
 		_, recvErr := st.Receive()

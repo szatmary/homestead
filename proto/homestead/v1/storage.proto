@@ -291,6 +291,59 @@ service StorageClientService {
   //     ways
   //   the client is stopping                                 Unavailable
   rpc Sync(StorageClientServiceSyncRequest) returns (StorageClientServiceSyncResponse);
+
+  // Hold holds the changing calls of a Synced folder mounted here, as its
+  // owner's, while the stream is open, for at most 2 s, as the daemon's
+  // MirrorService.Hold asks for a node that catches up (peer.proto). It
+  // answers once they are held, with the folder as they find it, and the
+  // stream ends as the hold does.
+  //
+  //   Refusal                                                Code
+  //   no Synced folder of that path and container is         NotFound
+  //     mounted here
+  //   the folder broke: a call couldn't be logged            FailedPrecondition
+  rpc Hold(StorageClientServiceHoldRequest) returns (stream StorageClientServiceHoldResponse);
+}
+
+message StorageClientServiceHoldRequest {
+  string container = 1;
+  string path = 2; // the folder's path in the container
+}
+
+message StorageClientServiceHoldResponse {
+  MirrorHold held = 1;
+}
+
+// MirrorHold is a copy of a Synced folder as a hold of its changing calls
+// finds it: whose calls it holds, and how far it has come; and, of the
+// owner's copy, the files its container has open to write, which the calls
+// after go on writing through.
+message MirrorHold {
+  string owner_id = 1; // the node whose calls the copy holds, canonical UUID text; empty for none
+  uint64 generation = 2; // of those calls
+  bytes log_id = 3; // of the owner's log they are of, 16 bytes; empty for none
+  uint64 log_number = 4; // of that log
+  uint64 seq = 5; // the sequence of the last call the copy holds; 0 for none
+  repeated MirrorHandle handles = 6; // in order of handle
+}
+
+// MirrorHandle is a file the owner's container has open to write, as the
+// calls of its log name it.
+message MirrorHandle {
+  uint64 handle = 1; // as the log's calls name it
+  uint64 ino = 2; // on the owner's disk, as its listing gives it (MirrorEntry)
+  bool append = 3; // it was opened to append
+}
+
+// MirrorEntry is the folder, or a file, folder or symbolic link in it, of a
+// copy of a Synced folder, as MirrorService.Listing gives it.
+message MirrorEntry {
+  string path = 1; // in the folder, with / between names; "." for the folder itself
+  uint32 mode = 2; // its type and permission bits, as lstat gives them
+  uint64 size = 3; // a file's
+  int64 mtime_unix_nano = 4; // a file's
+  string target = 5; // a symbolic link's
+  uint64 ino = 6; // on the responder's disk: the names of one file share it
 }
 
 message StorageClientServiceSyncRequest {

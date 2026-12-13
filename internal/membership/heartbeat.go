@@ -122,6 +122,9 @@ type MirrorPosition struct {
 	// Differs is the other nodes' alone: the copy differs from its
 	// owner's, and waits for a catch-up.
 	Differs bool
+	// CatchingUp is the other nodes' alone: the copy catches up from its
+	// owner's by comparison, and differs until it is done.
+	CatchingUp bool
 }
 
 // Compare orders p and q, two copies of one Synced folder, by what each
@@ -257,7 +260,7 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 	for _, p := range hb.Mirrors {
 		mp := &pb.HeartbeatMirror{
 			Container: p.Container, Folder: p.Folder, Generation: p.Generation, LogNumber: p.LogNumber, Applied: p.Applied,
-			NotSynced: p.NotSynced, Differs: p.Differs,
+			NotSynced: p.NotSynced, Differs: p.Differs, CatchingUp: p.CatchingUp,
 		}
 		if p.Owner != uuid.Nil {
 			mp.OwnerId = p.Owner.String()
@@ -448,7 +451,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 		}
 		hb.Mirrors = append(hb.Mirrors, MirrorPosition{
 			Container: p.GetContainer(), Folder: p.GetFolder(), Owner: owner, Generation: p.GetGeneration(), LogNumber: p.GetLogNumber(),
-			Applied: p.GetApplied(), NotSynced: p.GetNotSynced(), Differs: p.GetDiffers(),
+			Applied: p.GetApplied(), NotSynced: p.GetNotSynced(), Differs: p.GetDiffers(), CatchingUp: p.GetCatchingUp(),
 		})
 	}
 	if err := hb.check(); err != nil {

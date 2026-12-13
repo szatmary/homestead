@@ -400,7 +400,8 @@ type Core struct {
 	// outlast a role change.
 	shares *storage.ShareServer
 	// mirrors keeps this node's copies of the Synced folders of containers
-	// that run on other nodes (MirrorService), until Run ends.
+	// that run on other nodes, and serves each copy on the node to the
+	// others of its list to catch up from (MirrorService), until Run ends.
 	mirrors *storage.MirrorServer
 	// listMu serializes the reloads of the reconciler's list from the store
 	// (reloadWorkloads), so that the last is of the store's latest records.
@@ -467,7 +468,6 @@ func NewCore(cfg Config) (*Core, error) {
 	c.folders = newFolderStorage(c)
 	// Only a node that may lead has a folder checked, as a share is saved.
 	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), func(node uuid.UUID) bool { return c.view.ranked(node) }, cfg.Log)
-	c.mirrors = storage.NewMirrorServer(cfg.DataDir, c.folders.claimSynced, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, cfg.Clock, cfg.Log)
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
@@ -634,6 +634,10 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.h3 = transport.NodeH3Client(c.cfg.Dialer, c.nodeCertificate, m.verify)
+	c.mirrors = storage.NewMirrorServer(storage.MirrorConfig{
+		Dir: c.cfg.DataDir, Self: id.ID, Claim: c.folders.claimSynced, Local: c.folders.client,
+		H3: c.h3.Client, AddressOf: c.addressOf, Log: c.cfg.Log,
+	})
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
 	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)

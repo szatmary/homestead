@@ -44,6 +44,14 @@ const (
 	PeerServiceIssueSetupCodeProcedure = "/homestead.v1.PeerService/IssueSetupCode"
 	// MirrorServiceApplyProcedure is the procedure name of the MirrorService's Apply RPC.
 	MirrorServiceApplyProcedure = "/homestead.v1.MirrorService/Apply"
+	// MirrorServiceListingProcedure is the procedure name of the MirrorService's Listing RPC.
+	MirrorServiceListingProcedure = "/homestead.v1.MirrorService/Listing"
+	// MirrorServiceBlocksProcedure is the procedure name of the MirrorService's Blocks RPC.
+	MirrorServiceBlocksProcedure = "/homestead.v1.MirrorService/Blocks"
+	// MirrorServiceReadProcedure is the procedure name of the MirrorService's Read RPC.
+	MirrorServiceReadProcedure = "/homestead.v1.MirrorService/Read"
+	// MirrorServiceHoldProcedure is the procedure name of the MirrorService's Hold RPC.
+	MirrorServiceHoldProcedure = "/homestead.v1.MirrorService/Hold"
 )
 
 var (
@@ -534,6 +542,34 @@ var (
 			Procedure:  MirrorServiceApplyProcedure,
 		}
 	})
+	mirrorServiceListingSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("MirrorService").Methods().ByName("Listing"),
+			Procedure:  MirrorServiceListingProcedure,
+		}
+	})
+	mirrorServiceBlocksSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("MirrorService").Methods().ByName("Blocks"),
+			Procedure:  MirrorServiceBlocksProcedure,
+		}
+	})
+	mirrorServiceReadSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("MirrorService").Methods().ByName("Read"),
+			Procedure:  MirrorServiceReadProcedure,
+		}
+	})
+	mirrorServiceHoldSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("MirrorService").Methods().ByName("Hold"),
+			Procedure:  MirrorServiceHoldProcedure,
+		}
+	})
 )
 
 // MirrorServiceClient is a client for the homestead.v1.MirrorService service.
@@ -570,7 +606,47 @@ type MirrorServiceClient interface {
 	//     deleted, or is still in use on this node, or this
 	//     node holds another generation as current, or is
 	//     stopping
+	//
+	// A copy that differs, or that lacks calls the log no longer keeps (the
+	// first request's first), catches up from its owner by comparison, with
+	// the four calls below: Listing, Blocks and Read, until few of its
+	// blocks differ, and then a last comparison under Hold. Once it holds
+	// what the owner's copy held at the Hold's position, it takes the
+	// owner's stream from the call after.
 	Apply(context.Context) (MirrorServiceApplyClientStream, error)
+	// Listing streams every entry of the responder's copy of one Synced
+	// folder (MirrorEntry): the folder itself first, then each folder before
+	// what it holds. The copy is the responder's own, as the folder's owner,
+	// or one it keeps for the owner, which a new owner takes over from. It is
+	// read as it is, as its owner's container changes it, unless a Hold holds
+	// its changes.
+	//
+	// Listing, Blocks, Read and Hold answer a node of the container's list.
+	//
+	//   Refusal                                                Code
+	//   the caller is no node of the container's list          PermissionDenied
+	//   this node keeps no copy of that Synced folder, or a    NotFound
+	//     file is no longer there
+	//   a path isn't a clean path in the folder, or a block    InvalidArgument
+	//     is past what a file can hold
+	//   a file is no regular file                              FailedPrecondition
+	//   the copy can't be held now: its container's folders    Unavailable
+	//     aren't mounted here, or the copy is in use on this
+	//     node
+	Listing(context.Context, *v1.MirrorServiceListingRequest) (MirrorServiceListingClientStream, error)
+	// Blocks streams the SHA-256 of each 1 MiB block of one file of the copy,
+	// in order: the last may be shorter.
+	Blocks(context.Context, *v1.MirrorServiceBlocksRequest) (MirrorServiceBlocksClientStream, error)
+	// Read returns one 1 MiB block of one file of the copy: fewer bytes for
+	// its last, and none past its end.
+	Read(context.Context, *v1.MirrorServiceReadRequest) (*v1.MirrorServiceReadResponse, error)
+	// Hold holds the changing calls of the responder's own copy, as the
+	// folder's owner, while the stream is open, for at most 2 s: they wait in
+	// the FUSE layer. It answers once they are held, with the copy as they
+	// find it (MirrorHold), and the stream ends as the hold does. A copy the
+	// responder keeps for another node changes only by that node's stream:
+	// Hold answers with its position, holds nothing, and ends.
+	Hold(context.Context, *v1.MirrorServiceHoldRequest) (MirrorServiceHoldClientStream, error)
 }
 
 // NewMirrorServiceClient constructs a client for the homestead.v1.MirrorService service. Multiple
@@ -615,6 +691,66 @@ func (s MirrorServiceApplyClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// MirrorServiceListingClientStream is the client stream for the MirrorService's Listing RPC.
+type MirrorServiceListingClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s MirrorServiceListingClientStream) Receive() (*v1.MirrorServiceListingResponse, error) {
+	var res v1.MirrorServiceListingResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s MirrorServiceListingClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// MirrorServiceBlocksClientStream is the client stream for the MirrorService's Blocks RPC.
+type MirrorServiceBlocksClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s MirrorServiceBlocksClientStream) Receive() (*v1.MirrorServiceBlocksResponse, error) {
+	var res v1.MirrorServiceBlocksResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s MirrorServiceBlocksClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// MirrorServiceHoldClientStream is the client stream for the MirrorService's Hold RPC.
+type MirrorServiceHoldClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s MirrorServiceHoldClientStream) Receive() (*v1.MirrorServiceHoldResponse, error) {
+	var res v1.MirrorServiceHoldResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s MirrorServiceHoldClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // MirrorServiceHandler is an implementation of the homestead.v1.MirrorService service.
 type MirrorServiceHandler interface {
 	// Apply streams the changing calls of one Synced folder's log, in order,
@@ -649,7 +785,47 @@ type MirrorServiceHandler interface {
 	//     deleted, or is still in use on this node, or this
 	//     node holds another generation as current, or is
 	//     stopping
+	//
+	// A copy that differs, or that lacks calls the log no longer keeps (the
+	// first request's first), catches up from its owner by comparison, with
+	// the four calls below: Listing, Blocks and Read, until few of its
+	// blocks differ, and then a last comparison under Hold. Once it holds
+	// what the owner's copy held at the Hold's position, it takes the
+	// owner's stream from the call after.
 	Apply(context.Context, MirrorServiceApplyServerStream) error
+	// Listing streams every entry of the responder's copy of one Synced
+	// folder (MirrorEntry): the folder itself first, then each folder before
+	// what it holds. The copy is the responder's own, as the folder's owner,
+	// or one it keeps for the owner, which a new owner takes over from. It is
+	// read as it is, as its owner's container changes it, unless a Hold holds
+	// its changes.
+	//
+	// Listing, Blocks, Read and Hold answer a node of the container's list.
+	//
+	//   Refusal                                                Code
+	//   the caller is no node of the container's list          PermissionDenied
+	//   this node keeps no copy of that Synced folder, or a    NotFound
+	//     file is no longer there
+	//   a path isn't a clean path in the folder, or a block    InvalidArgument
+	//     is past what a file can hold
+	//   a file is no regular file                              FailedPrecondition
+	//   the copy can't be held now: its container's folders    Unavailable
+	//     aren't mounted here, or the copy is in use on this
+	//     node
+	Listing(context.Context, *v1.MirrorServiceListingRequest, MirrorServiceListingServerStream) error
+	// Blocks streams the SHA-256 of each 1 MiB block of one file of the copy,
+	// in order: the last may be shorter.
+	Blocks(context.Context, *v1.MirrorServiceBlocksRequest, MirrorServiceBlocksServerStream) error
+	// Read returns one 1 MiB block of one file of the copy: fewer bytes for
+	// its last, and none past its end.
+	Read(context.Context, *v1.MirrorServiceReadRequest) (*v1.MirrorServiceReadResponse, error)
+	// Hold holds the changing calls of the responder's own copy, as the
+	// folder's owner, while the stream is open, for at most 2 s: they wait in
+	// the FUSE layer. It answers once they are held, with the copy as they
+	// find it (MirrorHold), and the stream ends as the hold does. A copy the
+	// responder keeps for another node changes only by that node's stream:
+	// Hold answers with its position, holds nothing, and ends.
+	Hold(context.Context, *v1.MirrorServiceHoldRequest, MirrorServiceHoldServerStream) error
 }
 
 // RegisterMirrorServiceHandler registers svc as the homestead.v1.MirrorService implementation on
@@ -658,6 +834,10 @@ func RegisterMirrorServiceHandler(server *connect.Server, svc MirrorServiceHandl
 	adapter := mirrorServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: mirrorServiceApplySpec(), Handler: adapter.apply},
+		connect.Method{Spec: mirrorServiceListingSpec(), Handler: adapter.listing},
+		connect.Method{Spec: mirrorServiceBlocksSpec(), Handler: adapter.blocks},
+		connect.Method{Spec: mirrorServiceReadSpec(), Handler: adapter.read},
+		connect.Method{Spec: mirrorServiceHoldSpec(), Handler: adapter.hold},
 	)
 }
 
@@ -685,11 +865,72 @@ func (s MirrorServiceApplyServerStream) Send(res *v1.MirrorServiceApplyResponse)
 	return s.stream.Send(res)
 }
 
+// MirrorServiceListingServerStream is the server stream for the MirrorService's Listing RPC.
+type MirrorServiceListingServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s MirrorServiceListingServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s MirrorServiceListingServerStream) Send(res *v1.MirrorServiceListingResponse) error {
+	return s.stream.Send(res)
+}
+
+// MirrorServiceBlocksServerStream is the server stream for the MirrorService's Blocks RPC.
+type MirrorServiceBlocksServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s MirrorServiceBlocksServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s MirrorServiceBlocksServerStream) Send(res *v1.MirrorServiceBlocksResponse) error {
+	return s.stream.Send(res)
+}
+
+// MirrorServiceHoldServerStream is the server stream for the MirrorService's Hold RPC.
+type MirrorServiceHoldServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s MirrorServiceHoldServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s MirrorServiceHoldServerStream) Send(res *v1.MirrorServiceHoldResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedMirrorServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedMirrorServiceHandler struct{}
 
 func (UnimplementedMirrorServiceHandler) Apply(context.Context, MirrorServiceApplyServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.MirrorService.Apply is not implemented")
+}
+
+func (UnimplementedMirrorServiceHandler) Listing(context.Context, *v1.MirrorServiceListingRequest, MirrorServiceListingServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.MirrorService.Listing is not implemented")
+}
+
+func (UnimplementedMirrorServiceHandler) Blocks(context.Context, *v1.MirrorServiceBlocksRequest, MirrorServiceBlocksServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.MirrorService.Blocks is not implemented")
+}
+
+func (UnimplementedMirrorServiceHandler) Read(context.Context, *v1.MirrorServiceReadRequest) (*v1.MirrorServiceReadResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.MirrorService.Read is not implemented")
+}
+
+func (UnimplementedMirrorServiceHandler) Hold(context.Context, *v1.MirrorServiceHoldRequest, MirrorServiceHoldServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.MirrorService.Hold is not implemented")
 }
 
 type mirrorServiceClient struct {
@@ -704,8 +945,76 @@ func (c *mirrorServiceClient) Apply(ctx context.Context) (MirrorServiceApplyClie
 	return MirrorServiceApplyClientStream{stream: stream}, nil
 }
 
+func (c *mirrorServiceClient) Listing(ctx context.Context, req *v1.MirrorServiceListingRequest) (MirrorServiceListingClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, mirrorServiceListingSpec(), req)
+	if err != nil {
+		return MirrorServiceListingClientStream{}, err
+	}
+	return MirrorServiceListingClientStream{stream: stream}, nil
+}
+
+func (c *mirrorServiceClient) Blocks(ctx context.Context, req *v1.MirrorServiceBlocksRequest) (MirrorServiceBlocksClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, mirrorServiceBlocksSpec(), req)
+	if err != nil {
+		return MirrorServiceBlocksClientStream{}, err
+	}
+	return MirrorServiceBlocksClientStream{stream: stream}, nil
+}
+
+func (c *mirrorServiceClient) Read(ctx context.Context, req *v1.MirrorServiceReadRequest) (*v1.MirrorServiceReadResponse, error) {
+	var res v1.MirrorServiceReadResponse
+	if err := c.client.CallUnary(ctx, mirrorServiceReadSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *mirrorServiceClient) Hold(ctx context.Context, req *v1.MirrorServiceHoldRequest) (MirrorServiceHoldClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, mirrorServiceHoldSpec(), req)
+	if err != nil {
+		return MirrorServiceHoldClientStream{}, err
+	}
+	return MirrorServiceHoldClientStream{stream: stream}, nil
+}
+
 type mirrorServiceHandler struct{ svc MirrorServiceHandler }
 
 func (h mirrorServiceHandler) apply(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	return h.svc.Apply(ctx, MirrorServiceApplyServerStream{stream: stream})
+}
+
+func (h mirrorServiceHandler) listing(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MirrorServiceListingRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Listing(ctx, &req, MirrorServiceListingServerStream{stream: stream})
+}
+
+func (h mirrorServiceHandler) blocks(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MirrorServiceBlocksRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Blocks(ctx, &req, MirrorServiceBlocksServerStream{stream: stream})
+}
+
+func (h mirrorServiceHandler) read(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MirrorServiceReadRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Read(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h mirrorServiceHandler) hold(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MirrorServiceHoldRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Hold(ctx, &req, MirrorServiceHoldServerStream{stream: stream})
 }

@@ -37,16 +37,19 @@ import (
 // its owner's refuses every stream until a catch-up.
 
 // MirrorServer is MirrorService: it keeps this node's copies of the Synced
-// folders its view lists, for the nodes that own them. It must be served
-// behind transport.RequireNode, which names the calling node.
+// folders its view lists, for the nodes that own them, and catches each up
+// from its owner once it differs, or lacks calls its owner's log no longer
+// keeps (mirrorcatchup.go). It serves every copy of its view to the nodes
+// of the copy's list, to catch up from: those it keeps, and those this node
+// owns, which this node's storage-client holds. It must be served behind
+// transport.RequireNode, which names the calling node.
 type MirrorServer struct {
-	dir string // the data directory
-	// claim makes the folder of a container's copies ready to keep, as of
-	// its creation, or returns why it isn't: as the folder of an earlier
-	// creation waits to be deleted.
-	claim   func(container string, created time.Time) error
+	cfg     MirrorConfig
 	handles *handleSource
-	log     *slog.Logger
+	// catchUps is the context of every catch-up, which ends as Close is
+	// called.
+	catchUps    context.Context
+	endCatchUps context.CancelFunc
 
 	mu     sync.Mutex
 	view   MirrorView
@@ -56,26 +59,48 @@ type MirrorServer struct {
 
 var _ pbconnect.MirrorServiceHandler = (*MirrorServer)(nil)
 
+// MirrorConfig is what a MirrorServer needs of its node.
+type MirrorConfig struct {
+	Dir  string    // the node's data directory
+	Self uuid.UUID // the node's ID
+	// Claim makes the folder of a container's copies ready to keep, as of
+	// its creation, or returns why it isn't: as the folder of an earlier
+	// creation waits to be deleted.
+	Claim func(container string, created time.Time) error
+	// Local is the node's storage-client, which holds the copies of the
+	// Synced folders the node owns, and their changing calls (Hold).
+	Local pbconnect.StorageClientServiceClient
+	// H3 calls other nodes as this node, at the addresses AddressOf knows
+	// of them: a copy catches up from its owner through them.
+	H3        *http.Client
+	AddressOf func(uuid.UUID) (string, bool)
+	Log       *slog.Logger
+}
+
 // MirrorView is the containers whose Synced folders this node keeps a copy
-// of, by name.
+// of, by name: for the nodes that own them, and for itself.
 type MirrorView map[string]MirroredContainer
 
 // MirroredContainer is a container whose Synced folders this node keeps a
 // copy of: the node that owns them, the generation of its SyncedRecord, its
-// creation, and the folders' paths in the container.
+// creation, the folders' paths in the container, and the nodes of its list,
+// each of which keeps a copy. While this node owns them, its storage-client
+// holds its copies.
 type MirroredContainer struct {
 	Owner      uuid.UUID
 	Generation uint64
 	Created    time.Time
 	Folders    []string
+	Nodes      []uuid.UUID
 }
 
 type mirrorKey struct{ container, folder string }
 
-// NewMirrorServer returns the MirrorService of the node whose data
-// directory is dir, which keeps no copy until SetView.
-func NewMirrorServer(dir string, claim func(container string, created time.Time) error, log *slog.Logger) *MirrorServer {
-	return &MirrorServer{dir: dir, claim: claim, handles: newHandleSource(), log: log, copies: map[mirrorKey]*mirrorCopy{}}
+// NewMirrorServer returns the MirrorService of the node cfg names, which
+// keeps no copy until SetView.
+func NewMirrorServer(cfg MirrorConfig) *MirrorServer {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &MirrorServer{cfg: cfg, handles: newHandleSource(), catchUps: ctx, endCatchUps: cancel, copies: map[mirrorKey]*mirrorCopy{}}
 }
 
 // newMirrorClient is a client of the MirrorService at baseURL, through h,
@@ -110,9 +135,11 @@ func (s *MirrorServer) allows(key mirrorKey, owner uuid.UUID, generation uint64,
 	return ok && mc.Owner == owner && mc.Generation == generation && mc.Created.Equal(created) && slices.Contains(mc.Folders, key.folder)
 }
 
-// Close closes every copy, synced and saved clean unless it differs, and
-// refuses every stream after. A second Close does nothing.
+// Close ends every catch-up, closes every copy, synced and saved clean
+// unless it differs, and refuses every call after. A second Close does
+// nothing.
 func (s *MirrorServer) Close() {
+	s.endCatchUps()
 	s.mu.Lock()
 	s.closed = true
 	ended := slices.Collect(maps.Values(s.copies))
@@ -124,7 +151,7 @@ func (s *MirrorServer) Close() {
 func (s *MirrorServer) closeCopies(copies []*mirrorCopy) {
 	for _, c := range copies {
 		if err := c.close(); err != nil {
-			s.log.Warn("storage: a Synced folder's copy didn't close cleanly", "container", c.key.container, "folder", c.key.folder, "err", err)
+			s.cfg.Log.Warn("storage: a Synced folder's copy didn't close cleanly", "container", c.key.container, "folder", c.key.folder, "err", err)
 		}
 	}
 }
@@ -137,22 +164,32 @@ type CopyPosition struct {
 	LogNumber         uint64    // of the owner's log they are of (mirrorLog)
 	Applied           uint64    // the sequence of the last call applied, in that log
 	Differs           bool      // the copy differs from its owner's: it waits for a catch-up
+	CatchingUp        bool      // the copy catches up from its owner by comparison
 }
 
-// Positions returns the position of each copy the view lists, in order of
-// container and folder: of a copy open, as of its last call; of any other,
-// as its position file holds it, which differs if it is dirty, as its node
-// stopped before it was synced, or can't be read, as while the
-// storage-client has the copy open (readPosition).
+// Positions returns the position of each copy the view lists that this
+// node keeps for another, in order of container and folder: of a copy open,
+// as of its last call; of any other, as its position file holds it, which
+// differs if it is dirty, as its node stopped before it was synced, or
+// can't be read, as while the storage-client has the copy open
+// (readPosition). The copies this node owns are the storage-client's to
+// report.
 func (s *MirrorServer) Positions() []CopyPosition {
 	s.mu.Lock()
 	var out []CopyPosition
-	open := map[mirrorKey]copyPosition{}
+	type shown struct {
+		pos        copyPosition
+		catchingUp bool
+	}
+	open := map[mirrorKey]shown{}
 	for name, mc := range s.view {
+		if mc.Owner == s.cfg.Self {
+			continue
+		}
 		for _, folder := range mc.Folders {
 			key := mirrorKey{container: name, folder: folder}
 			if c := s.copies[key]; c != nil {
-				open[key] = c.position()
+				open[key] = shown{pos: c.position(), catchingUp: c.catchingUp.Load()}
 			}
 			out = append(out, CopyPosition{Container: name, Folder: folder})
 		}
@@ -160,14 +197,15 @@ func (s *MirrorServer) Positions() []CopyPosition {
 	s.mu.Unlock()
 	for i := range out {
 		key := mirrorKey{container: out[i].Container, folder: out[i].Folder}
-		pos, ok := open[key]
-		differs := pos.state == copyDiffers
+		o, ok := open[key]
+		pos, differs := o.pos, o.pos.state == copyDiffers
 		if !ok {
 			var err error
-			pos, err = readPosition(nodefiles.SyncedLog(s.dir, key.container, key.folder))
+			pos, err = readPosition(nodefiles.SyncedLog(s.cfg.Dir, key.container, key.folder))
 			differs = err != nil || pos.state != copyClean
 		}
 		out[i].Owner, out[i].Generation, out[i].LogNumber, out[i].Applied, out[i].Differs = pos.owner, pos.generation, pos.logNumber, pos.seq, differs
+		out[i].CatchingUp = o.catchingUp
 	}
 	slices.SortFunc(out, func(a, b CopyPosition) int {
 		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))
@@ -195,7 +233,10 @@ func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorService
 	if err != nil {
 		return err
 	}
-	applied, err := c.hello(h)
+	applied, behind, err := c.hello(h)
+	if behind {
+		s.startCatchUp(c)
+	}
 	if err != nil {
 		return err
 	}
@@ -209,7 +250,7 @@ func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorService
 		for i, op := range req.GetOps() {
 			synced, err := c.apply(h, op)
 			if err != nil {
-				s.log.Warn("storage: a Synced folder's call wasn't applied to this node's copy", "container", key.container, "folder", key.folder, "seq", op.GetSeq(), "err", err)
+				s.cfg.Log.Warn("storage: a Synced folder's call wasn't applied to this node's copy", "container", key.container, "folder", key.folder, "seq", op.GetSeq(), "err", err)
 				return err
 			}
 			if synced || i == len(req.GetOps())-1 {
@@ -229,13 +270,14 @@ func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorService
 }
 
 // mirrorHello is what the first request of a stream names of the owner's
-// log: the generation it owns the folder at, the log's ID and number, and
-// whether the log began on an empty copy.
+// log: the generation it owns the folder at, the log's ID and number,
+// whether the log began on an empty copy, and the first call it keeps.
 type mirrorHello struct {
 	generation uint64
 	log        uuid.UUID
 	logNumber  uint64
 	fromEmpty  bool
+	first      uint64
 }
 
 func helloOf(req *pb.MirrorServiceApplyRequest) (mirrorHello, error) {
@@ -245,8 +287,10 @@ func helloOf(req *pb.MirrorServiceApplyRequest) (mirrorHello, error) {
 		return mirrorHello{}, connect.Errorf(connect.CodeInvalidArgument, "storage: a stream's first request names no log: log_id %x", req.GetLogId())
 	case req.GetLogNumber() == 0:
 		return mirrorHello{}, connect.Errorf(connect.CodeInvalidArgument, "storage: a stream's first request names log %s, and no log number", log)
+	case req.GetFirst() == 0:
+		return mirrorHello{}, connect.Errorf(connect.CodeInvalidArgument, "storage: a stream's first request names log %s, and not the first call it keeps", log)
 	}
-	return mirrorHello{generation: req.GetGeneration(), log: log, logNumber: req.GetLogNumber(), fromEmpty: req.GetFromEmpty()}, nil
+	return mirrorHello{generation: req.GetGeneration(), log: log, logNumber: req.GetLogNumber(), fromEmpty: req.GetFromEmpty(), first: req.GetFirst()}, nil
 }
 
 // copyFor returns the copy key, open, if node owns it, by the view. The
@@ -263,15 +307,15 @@ func (s *MirrorServer) copyFor(node uuid.UUID, key mirrorKey) (*mirrorCopy, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := s.claim(key.container, mc.Created); err != nil {
+	if err := s.cfg.Claim(key.container, mc.Created); err != nil {
 		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copies of %s can't be kept yet: %v", key.container, err)
 	}
-	opened, err := openCopy(s.dir, key, mc, s.handles, s.log)
+	opened, err := openCopy(s.cfg.Dir, key, mc, s.handles, s.cfg.Log)
 	if errors.Is(err, errCopyInUse) {
 		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is still in use on this node", key.folder, key.container)
 	}
 	if err != nil {
-		s.log.Warn("storage: a Synced folder's copy can't be opened", "container", key.container, "folder", key.folder, "err", err)
+		s.cfg.Log.Warn("storage: a Synced folder's copy can't be opened", "container", key.container, "folder", key.folder, "err", err)
 		return nil, connect.Errorf(connect.CodeInternal, "storage: open the copy of %s in %s: %v", key.folder, key.container, err)
 	}
 	s.mu.Lock()
@@ -322,6 +366,9 @@ type mirrorCopy struct {
 	// without mu, which a call holds for as long as the disk takes.
 	shown atomic.Pointer[copyPosition]
 
+	// catchingUp is catching, read without mu.
+	catchingUp atomic.Bool
+
 	mu      sync.Mutex
 	folder  *folder
 	place   *positionFile
@@ -329,6 +376,12 @@ type mirrorCopy struct {
 	handles map[uint64]uint64 // the files the owner has open to write: its handles, to the copy's
 	epoch   uint32            // of the owner's handles in handles
 	closed  bool
+	// catching is whether a catch-up runs (runCatchUp), which stopCatchUp
+	// ends; caughtUp is closed as it ends. Streams are refused meanwhile.
+	catching    bool
+	stopCatchUp context.CancelFunc
+	caughtUp    chan struct{}
+	failed      string // why the last catch-up failed, as logged; empty once one works
 }
 
 // openCopy opens the copy key of mc in the data directory dir, and its
@@ -368,38 +421,49 @@ func (c *mirrorCopy) position() copyPosition { return *c.shown.Load() }
 
 // hello returns the sequence of the last call the copy applied of the log h
 // names, or 0 for none. The copy must hold the calls of that log, of the
-// container's owner and generation; or none, and be empty, and the log must
-// have begun on an empty copy. Otherwise it differs from the owner's: it is
-// refused, and waits for a catch-up. A generation other than the copy's is
-// refused for now: this node's view of the folder's owner is behind, or
-// ahead.
-func (c *mirrorCopy) hello(h mirrorHello) (uint64, error) {
+// container's owner and generation, up to the call before the first the log
+// keeps, or past it; or none, and be empty, and the log must have begun on
+// an empty copy. Otherwise it is refused, and catches up (behind): it
+// differs from the owner's, or lacks calls the log no longer keeps. A
+// generation other than the copy's is refused for now: this node's view of
+// the folder's owner is behind, or ahead. So is a stream while the copy
+// catches up.
+func (c *mirrorCopy) hello(h mirrorHello) (applied uint64, behind bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	pos := c.pos
 	switch {
 	case c.closed:
-		return 0, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is closed", c.key.folder, c.key.container)
+		return 0, false, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is closed", c.key.folder, c.key.container)
 	case h.generation != c.generation:
-		return 0, connect.Errorf(connect.CodeUnavailable, "storage: this node holds generation %d of %s as current, not %d", c.generation, c.key.container, h.generation)
+		return 0, false, connect.Errorf(connect.CodeUnavailable, "storage: this node holds generation %d of %s as current, not %d", c.generation, c.key.container, h.generation)
+	case c.catching:
+		return 0, false, c.busy()
 	case pos.state == copyDiffers:
-		return 0, c.differs()
+		return 0, true, c.differs()
 	case pos.held() && (pos.owner != c.owner || pos.generation != c.generation || pos.log != h.log || pos.logNumber != h.logNumber):
-		return 0, c.refuse(fmt.Errorf("it holds the calls of node %s's log %s, number %d, of generation %d, not of node %s's log %s, number %d, of generation %d",
+		return 0, true, c.refuse(fmt.Errorf("it holds the calls of node %s's log %s, number %d, of generation %d, not of node %s's log %s, number %d, of generation %d",
 			pos.owner, pos.log, pos.logNumber, pos.generation, c.owner, h.log, h.logNumber, c.generation))
+	case pos.held() && pos.seq+1 < h.first:
+		return 0, true, connect.Errorf(connect.CodeFailedPrecondition, "storage: the copy of %s in %s lacks calls from %d on, which the log no longer keeps: it catches up", c.key.folder, c.key.container, pos.seq+1)
 	case pos.held():
-		return pos.seq, nil
+		return pos.seq, false, nil
 	case !h.fromEmpty:
-		return 0, c.refuse(fmt.Errorf("it holds no call, and node %s's log %s didn't begin on an empty copy", c.owner, h.log))
+		return 0, true, c.refuse(fmt.Errorf("it holds no call, and node %s's log %s didn't begin on an empty copy", c.owner, h.log))
 	}
 	empty, err := folderEmpty(c.folder)
 	if err != nil {
-		return 0, connect.Errorf(connect.CodeInternal, "storage: read the copy of %s in %s: %v", c.key.folder, c.key.container, err)
+		return 0, false, connect.Errorf(connect.CodeInternal, "storage: read the copy of %s in %s: %v", c.key.folder, c.key.container, err)
 	}
 	if !empty {
-		return 0, c.refuse(errors.New("it holds no call, and isn't empty"))
+		return 0, true, c.refuse(errors.New("it holds no call, and isn't empty"))
 	}
-	return 0, nil
+	return 0, false, nil
+}
+
+// busy is the refusal of a stream while the copy catches up.
+func (c *mirrorCopy) busy() error {
+	return connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s catches up from its owner", c.key.folder, c.key.container)
 }
 
 // differs is the refusal of a copy that differs from its owner's.
@@ -437,6 +501,8 @@ func (c *mirrorCopy) apply(h mirrorHello, op *pb.MirrorOp) (synced bool, err err
 	switch {
 	case c.closed:
 		return false, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is closed", c.key.folder, c.key.container)
+	case c.catching:
+		return false, c.busy()
 	case !changingCall(op.GetCall()):
 		return false, connect.Errorf(connect.CodeInvalidArgument, "storage: call %d, %v, changes nothing", op.GetSeq(), op.GetCall().GetOp())
 	case op.GetGeneration() != c.generation:
@@ -539,14 +605,23 @@ func (c *mirrorCopy) releaseAll() error {
 	return errors.Join(errs...)
 }
 
-// close syncs the copy, if it is dirty, and saves it clean, and closes it.
+// close ends the copy's catch-up, if one runs, syncs the copy, if it is
+// dirty, and saves it clean, and closes it.
 func (c *mirrorCopy) close() error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.closed {
+		c.mu.Unlock()
 		return nil
 	}
 	c.closed = true
+	if c.catching {
+		c.stopCatchUp()
+		caughtUp := c.caughtUp
+		c.mu.Unlock()
+		<-caughtUp
+		c.mu.Lock()
+	}
+	defer c.mu.Unlock()
 	var err error
 	if c.pos.state == copyDirty {
 		if err = syncFolder(c.folder); err == nil {

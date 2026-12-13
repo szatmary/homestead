@@ -184,7 +184,7 @@ func TestHeartbeatCarriesShares(t *testing.T) {
 func TestHeartbeatCarriesMirrors(t *testing.T) {
 	r := idle
 	r.Mirrors = []MirrorPosition{
-		{Container: "db", Folder: "/config", Owner: b, Generation: 3, LogNumber: 2, Applied: 42, Differs: true},
+		{Container: "db", Folder: "/config", Owner: b, Generation: 3, LogNumber: 2, Applied: 42, Differs: true, CatchingUp: true},
 		{Container: "db", Folder: "/data", Owner: a, Generation: 3, LogNumber: 5, Applied: 7, NotSynced: true},
 		{Container: "db", Folder: "/media"},
 	}

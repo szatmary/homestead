@@ -33,8 +33,9 @@ const (
 // mirrorTest is a Synced folder whose owner, node owner, keeps its copy in
 // src, and logs each changing call it makes there, as the storage-client
 // does, to stream to node mirror, whose MirrorServer keeps the other copy.
-// The owner's log has the ID log and the number logNumber, and begins on an
-// empty copy if fromEmpty says so, as its streams say.
+// The owner's log has the ID log and the number logNumber, begins on an
+// empty copy if fromEmpty says so, and keeps its calls from first on, as
+// its streams say.
 type mirrorTest struct {
 	cluster       *testCluster
 	owner, mirror *testNode
@@ -44,6 +45,7 @@ type mirrorTest struct {
 	log           uuid.UUID
 	logNumber     uint64
 	fromEmpty     bool
+	first         uint64
 
 	src    *folder
 	srcDir string
@@ -54,7 +56,7 @@ type mirrorTest struct {
 func newMirrorTest(t *testing.T, gen uint64) *mirrorTest {
 	t.Helper()
 	c := newTestCluster(t)
-	m := &mirrorTest{cluster: c, owner: c.node(t), mirror: c.node(t), gen: gen, log: uuid.New(), logNumber: 1, fromEmpty: true, logged: map[uint64]bool{}}
+	m := &mirrorTest{cluster: c, owner: c.node(t), mirror: c.node(t), gen: gen, log: uuid.New(), logNumber: 1, fromEmpty: true, first: 1, logged: map[uint64]bool{}}
 	m.src, m.srcDir = testFolder(t, 0x0a)
 	m.startServer(t)
 	return m
@@ -68,7 +70,10 @@ func (m *mirrorTest) startServer(t *testing.T) {
 	claim := func(container string, _ time.Time) error {
 		return os.MkdirAll(nodefiles.SyncedDir(m.mirror.dir, container), 0o700)
 	}
-	m.server = NewMirrorServer(m.mirror.dir, claim, slog.New(slog.DiscardHandler))
+	m.server = NewMirrorServer(MirrorConfig{
+		Dir: m.mirror.dir, Self: m.mirror.id, Claim: claim,
+		H3: m.mirror.h3Client(), AddressOf: noAddresses, Log: slog.New(slog.DiscardHandler),
+	})
 	t.Cleanup(m.server.Close)
 	m.setOwner(m.owner)
 	m.port = m.cluster.serveMirror(t, m.mirror, m.server)
@@ -131,7 +136,7 @@ func (m *mirrorTest) open(t *testing.T, from *testNode, container, folder string
 	}
 	s := &mirrorStream{stream: stream, cancel: cancel}
 	t.Cleanup(func() { _ = stream.Close() })
-	hello := &pb.MirrorServiceApplyRequest{Container: container, Folder: folder, Generation: m.gen, LogId: m.log[:], LogNumber: m.logNumber, FromEmpty: m.fromEmpty}
+	hello := &pb.MirrorServiceApplyRequest{Container: container, Folder: folder, Generation: m.gen, LogId: m.log[:], LogNumber: m.logNumber, FromEmpty: m.fromEmpty, First: m.first}
 	if err := stream.Send(hello); err != nil {
 		return nil, 0, s.err(err)
 	}
@@ -354,6 +359,21 @@ func TestReceiverResumesAfterItsAppliedSequence(t *testing.T) {
 	wantCode(t, "a call past the next", err, connect.CodeFailedPrecondition)
 }
 
+// A stream of a log that no longer keeps the call after the copy's
+// position is refused: the copy catches up by comparison.
+func TestReceiverRefusesALogThatLacksItsNextCall(t *testing.T) {
+	m := newMirrorTest(t, 1)
+	s := m.openOwner(t, 0)
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "one", Mode: 0o755})
+	m.sendAll(t, s, 1)
+	s.cancel()
+	m.first = 3
+	_, _, err := m.open(t, m.owner, mirroredContainer, mirroredPath)
+	wantCode(t, "a stream of a log from call 3 to a copy at call 1", err, connect.CodeFailedPrecondition)
+	m.first = 2
+	m.openOwner(t, 1)
+}
+
 func TestReceiverRefusesAnOldGeneration(t *testing.T) {
 	m := newMirrorTest(t, 2)
 	s := m.openOwner(t, 0)
@@ -563,7 +583,8 @@ func TestReceiverRefusesItsLogUnderAnotherNumber(t *testing.T) {
 
 // TestEveryCopyReportsAPosition reports the position of each copy the view
 // lists with no stream open, after a restart: as its file holds it; none
-// for a copy that has none; one that differs for a copy found dirty.
+// for a copy that has none; one that differs for a copy found dirty. A copy
+// the node owns is its storage-client's to report.
 func TestEveryCopyReportsAPosition(t *testing.T) {
 	m := newMirrorTest(t, 1)
 	s := m.openOwner(t, 0)
@@ -576,7 +597,10 @@ func TestEveryCopyReportsAPosition(t *testing.T) {
 	m.port.stop()
 
 	m.startServer(t)
-	m.server.SetView(MirrorView{mirroredContainer: {Owner: m.owner.id, Generation: 1, Folders: []string{mirroredPath, "/config"}}})
+	m.server.SetView(MirrorView{
+		mirroredContainer: {Owner: m.owner.id, Generation: 1, Folders: []string{mirroredPath, "/config"}},
+		"own":             {Owner: m.mirror.id, Generation: 1, Folders: []string{mirroredPath}},
+	})
 	want := []CopyPosition{
 		{Container: mirroredContainer, Folder: "/config"},
 		{Container: mirroredContainer, Folder: mirroredPath, Owner: m.owner.id, Generation: 1, LogNumber: 1, Applied: 2},

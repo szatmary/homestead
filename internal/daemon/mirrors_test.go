@@ -96,8 +96,8 @@ func TestClaimSynced(t *testing.T) {
 }
 
 // A node keeps copies of a container's Synced folders when its list names
-// the node and its synced record names another node as owner.
-func TestMirroredBy(t *testing.T) {
+// the node: for the owner its synced record names, which may be the node.
+func TestCopiesOn(t *testing.T) {
 	self, owner, other := uuid.New(), uuid.New(), uuid.New()
 	workload := func(name string, synced []string, nodes ...uuid.UUID) records.Workload {
 		w := records.Workload{Name: name, Synced: synced, Created: start}
@@ -117,9 +117,12 @@ func TestMirroredBy(t *testing.T) {
 		{Name: "elsewhere", Owner: owner, Generation: 1},
 		{Name: "local", Owner: owner, Generation: 1},
 	}
-	want := storage.MirrorView{"db": {Owner: owner, Generation: 3, Created: start, Folders: []string{"/data", "/config"}}}
-	if got := mirroredBy(self, syncedContainers(ws, synced)); !reflect.DeepEqual(got, want) {
-		t.Errorf("mirroredBy = %v, want %v", got, want)
+	want := storage.MirrorView{
+		"db":   {Owner: owner, Generation: 3, Created: start, Folders: []string{"/data", "/config"}, Nodes: []uuid.UUID{owner, self}},
+		"mine": {Owner: self, Generation: 1, Created: start, Folders: []string{"/data"}, Nodes: []uuid.UUID{owner, self}},
+	}
+	if got := copiesOn(self, syncedContainers(ws, synced)); !reflect.DeepEqual(got, want) {
+		t.Errorf("copiesOn = %v, want %v", got, want)
 	}
 }
 
@@ -259,12 +262,12 @@ func TestCopyPositionsCarryEveryField(t *testing.T) {
 	hub := uuid.MustParse(hubNodeID)
 	got := copyPositions([]storage.CopyPosition{
 		{Container: "db", Folder: "/data", Owner: hub, Generation: 3, LogNumber: 2, Applied: 42},
-		{Container: "db", Folder: "/config", Owner: hub, Generation: 3, LogNumber: 1, Applied: 7, Differs: true},
+		{Container: "db", Folder: "/config", Owner: hub, Generation: 3, LogNumber: 1, Applied: 7, Differs: true, CatchingUp: true},
 		{Container: "web", Folder: "/media"},
 	})
 	want := []membership.MirrorPosition{
 		{Container: "db", Folder: "/data", Owner: hub, Generation: 3, LogNumber: 2, Applied: 42},
-		{Container: "db", Folder: "/config", Owner: hub, Generation: 3, LogNumber: 1, Applied: 7, Differs: true},
+		{Container: "db", Folder: "/config", Owner: hub, Generation: 3, LogNumber: 1, Applied: 7, Differs: true, CatchingUp: true},
 		{Container: "web", Folder: "/media"},
 	}
 	if !slices.Equal(got, want) {

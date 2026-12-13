@@ -77,7 +77,7 @@ type folderStorage struct {
 	erased   []records.Erase            // the marks of the Local folders to delete
 	shares   map[string]records.Share   // by ID
 	synced   map[string]syncedContainer // the containers with Synced folders, by name
-	mirrored storage.MirrorView         // the copies of Synced folders this node keeps for other nodes
+	copies   storage.MirrorView         // the copies of Synced folders this node keeps
 	problems []membership.ShareProblem  // the shares the client can't use, by its last answer, in order of ID
 	// positions are how far the logs of the Synced folders mounted have
 	// come, by the client's last answer.
@@ -106,11 +106,11 @@ func (f *folderStorage) setErased(marks []records.Erase) {
 
 // setSynced sets the containers with Synced folders, whose folders the
 // next Mount mounts on their owner, and the copies of Synced folders this
-// node keeps for other nodes, which erase leaves.
-func (f *folderStorage) setSynced(synced map[string]syncedContainer, mirrored storage.MirrorView) {
+// node keeps, which erase leaves.
+func (f *folderStorage) setSynced(synced map[string]syncedContainer, copies storage.MirrorView) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.synced, f.mirrored = synced, mirrored
+	f.synced, f.copies = synced, copies
 }
 
 // syncedPositions returns how far the logs of the Synced folders mounted
@@ -261,7 +261,7 @@ func (f *folderStorage) claim(dir, name string, created time.Time) (wait string,
 	return "", nil
 }
 
-// claimSynced is the mirror server's claim (storage.NewMirrorServer): it
+// claimSynced is the mirror server's claim (storage.MirrorConfig): it
 // makes the folder of this node's copies of the Synced folders of container,
 // created then, ready to keep (claimSyncedDir), and returns why it can't
 // be, or nil.
@@ -486,7 +486,7 @@ func (f *folderStorage) erase(list []workload.Spec, mounted []*pb.StorageMountSt
 		}
 		dd := f.c.cfg.DataDir
 		deleted, err := eraseCreation(e, nodefiles.LocalDir(dd, e.Name))
-		if mc, kept := f.mirrored[e.Name]; err == nil && !(kept && mc.Created.Equal(e.Created)) {
+		if mc, kept := f.copies[e.Name]; err == nil && !(kept && mc.Created.Equal(e.Created)) {
 			var copies bool
 			copies, err = eraseCreation(e, nodefiles.SyncedDir(dd, e.Name), nodefiles.SyncedLogDir(dd, e.Name))
 			deleted = deleted || copies

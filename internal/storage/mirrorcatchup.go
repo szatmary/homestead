@@ -1,0 +1,909 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"slices"
+	"syscall"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// Catching up by comparison: a copy of a Synced folder that differs from its
+// owner's, or that lacks calls the owner's log no longer keeps, is made the
+// same as the owner's copy, and then takes the owner's stream from the
+// position it then holds.
+//
+// The copy that catches up compares itself with a copy the owner's daemon
+// reads (MirrorServer): the owner's listing, of each entry's type, mode,
+// size and time; and, of each file whose size or time differs, the SHA-256
+// of its blocks of 1 MiB. It copies the blocks that differ, removes what the
+// owner's copy no longer has, and gives each file it took the owner's mode
+// and time, so that the next comparison passes over the files that haven't
+// changed since. Rounds repeat until fewer than fewDifferences differ, or
+// catchUpRounds have run, as the owner's container goes on changing its
+// copy. Then the final pass holds the owner's changing calls (Hold), takes
+// a last round, and holds them again, to find that the owner's position
+// didn't move: if it did, as when the hold of maxHold ran out before the
+// round was done, the final pass is taken again.
+
+const (
+	// catchUpBlockBytes is the size of the blocks of a file that are
+	// compared, and copied, whole.
+	catchUpBlockBytes = 1 << 20
+	// fewDifferences is how few differences a round of the comparison
+	// leaves for the final pass to take under a hold.
+	fewDifferences = 8
+	// catchUpRounds is the most rounds before the final pass.
+	catchUpRounds = 3
+	// maxHold is the longest the owner holds its changing calls for a
+	// final pass.
+	maxHold = 2 * time.Second
+	// listingBatch and blocksBatch are how many entries, or blocks'
+	// hashes, each response of a Listing or Blocks stream holds at most.
+	listingBatch = 1024
+	blocksBatch  = 1024
+)
+
+// listCopy sends every entry of the copy in root to send, in batches of
+// listingBatch: the folder itself first, then each folder before what it
+// holds. An entry that goes as it is read is passed over: the copy is read
+// as its owner's container changes it.
+func listCopy(root *os.Root, send func([]*pb.MirrorEntry) error) error {
+	var batch []*pb.MirrorEntry
+	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		info, err := root.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		a := attrOf(info)
+		e := &pb.MirrorEntry{Path: p, Mode: a.GetMode(), Ino: a.GetIno()}
+		switch {
+		case info.Mode().IsRegular():
+			e.Size, e.MtimeUnixNano = a.GetSize(), a.GetMtimeUnixNano()
+		case info.Mode()&fs.ModeSymlink != 0:
+			if e.Target, err = root.Readlink(p); errors.Is(err, fs.ErrNotExist) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+		}
+		if batch = append(batch, e); len(batch) == listingBatch {
+			err, batch = send(batch), nil
+		}
+		return err
+	})
+	if err == nil && len(batch) > 0 {
+		err = send(batch)
+	}
+	return err
+}
+
+// openCopyFile opens the regular file at p in the copy in root, to read: a
+// p that isn't a clean path in the copy is InvalidArgument, a file no longer
+// there NotFound, and one that is no regular file FailedPrecondition.
+func openCopyFile(root *os.Root, p string) (*os.File, error) {
+	if !fs.ValidPath(p) || p == "." {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: %q is no clean path in the folder", p)
+	}
+	f, err := root.Open(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, connect.Errorf(connect.CodeNotFound, "storage: no file %s", p)
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = connect.Errorf(connect.CodeFailedPrecondition, "storage: %s is no regular file", p)
+	}
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
+}
+
+// hashBlocks sends the SHA-256 of each block of f, in order, to send, in
+// batches of blocksBatch.
+func hashBlocks(f *os.File, send func([][]byte) error) error {
+	buf := make([]byte, catchUpBlockBytes)
+	var batch [][]byte
+	for at := int64(0); ; at += catchUpBlockBytes {
+		n, err := f.ReadAt(buf, at)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		if n == 0 {
+			break
+		}
+		sum := sha256.Sum256(buf[:n])
+		if batch = append(batch, sum[:]); len(batch) == blocksBatch {
+			if err := send(batch); err != nil {
+				return err
+			}
+			batch = nil
+		}
+		if n < len(buf) {
+			break
+		}
+	}
+	if len(batch) > 0 {
+		return send(batch)
+	}
+	return nil
+}
+
+// readBlock returns block of f: fewer bytes for its last, and none past
+// its end.
+func readBlock(f *os.File, block uint64) ([]byte, error) {
+	if block > uint64(1<<63-1)/catchUpBlockBytes {
+		return nil, connect.Errorf(connect.CodeInvalidArgument, "storage: block %d is past what a file can hold", block)
+	}
+	buf := make([]byte, catchUpBlockBytes)
+	n, err := f.ReadAt(buf, int64(block)*catchUpBlockBytes)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
+// catchUp makes the copy in root the same as the copy of the Synced folder
+// key that from serves (see above), and returns the position from's copy
+// held as the two were the same, and the files its container had open to
+// write then: by the owner's handle, each one's path in the copy, which a
+// file open with no name lacks.
+func catchUp(ctx context.Context, from pbconnect.MirrorServiceClient, key mirrorKey, root *os.Root) (*pb.MirrorHold, map[uint64]string, error) {
+	c := &comparison{ctx: ctx, from: from, key: key, root: root}
+	for range catchUpRounds {
+		differences, _, err := c.round()
+		if err != nil {
+			return nil, nil, err
+		}
+		if differences < fewDifferences {
+			break
+		}
+	}
+	for {
+		held, open, err := c.finalPass()
+		if err != nil || held != nil {
+			return held, open, err
+		}
+	}
+}
+
+// comparison compares the copy in root with the copy of the Synced folder
+// key that from serves, and copies what differs.
+type comparison struct {
+	ctx  context.Context
+	from pbconnect.MirrorServiceClient
+	key  mirrorKey
+	root *os.Root
+}
+
+// finalPass takes a round while the owner's changing calls are held (Hold),
+// and returns the position the owner's copy held, and the files its
+// container had open to write, by handle, at their paths in the copy; or
+// none, if the owner's copy moved on before the round was done, as when the
+// hold ran out.
+func (c *comparison) finalPass() (*pb.MirrorHold, map[uint64]string, error) {
+	held, release, err := c.hold()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer release()
+	_, names, err := c.round()
+	if err != nil {
+		return nil, nil, err
+	}
+	after, releaseAfter, err := c.hold()
+	if err != nil {
+		return nil, nil, err
+	}
+	releaseAfter()
+	if !samePosition(held, after) {
+		return nil, nil, nil
+	}
+	open := map[uint64]string{}
+	for _, h := range held.GetHandles() {
+		if p, ok := names[h.GetIno()]; ok {
+			open[h.GetHandle()] = p
+		}
+	}
+	return held, open, nil
+}
+
+// samePosition reports whether a and b, two holds of a copy, hold it at one
+// position.
+func samePosition(a, b *pb.MirrorHold) bool {
+	return a.GetOwnerId() == b.GetOwnerId() && a.GetGeneration() == b.GetGeneration() && bytes.Equal(a.GetLogId(), b.GetLogId()) &&
+		a.GetLogNumber() == b.GetLogNumber() && a.GetSeq() == b.GetSeq()
+}
+
+// hold holds the owner's changing calls, and returns its copy as they find
+// it, and what lets them go.
+func (c *comparison) hold() (*pb.MirrorHold, func(), error) {
+	ctx, cancel := context.WithCancel(c.ctx)
+	stream, err := c.from.Hold(ctx, &pb.MirrorServiceHoldRequest{Container: c.key.container, Folder: c.key.folder})
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	resp, err := stream.Receive()
+	if err != nil {
+		cancel()
+		return nil, nil, errors.Join(err, stream.Close())
+	}
+	return proto.CloneOf(resp.GetHeld()), func() { cancel(); _ = stream.Close() }, nil
+}
+
+// copyEntry is an entry of the copy that catches up, as lstat gives it.
+type copyEntry struct {
+	mode  uint32 // type and permission bits
+	size  uint64
+	mtime int64
+	ino   uint64
+	nlink uint32
+}
+
+func (e copyEntry) kind() uint32 { return e.mode & syscall.S_IFMT }
+
+// round takes one round of the comparison: it removes what the owner's
+// copy, as listed, doesn't have, and makes and copies what differs. It
+// returns how many differences it found: each entry removed or made, block
+// copied, and mode, size or time set. It returns too the path, in the copy,
+// of each file of the owner's by its inode number on the owner's disk.
+func (c *comparison) round() (differences int, names map[uint64]string, err error) {
+	theirs, err := c.listing()
+	if err != nil {
+		return 0, nil, err
+	}
+	ours, err := c.walk()
+	if err != nil {
+		return 0, nil, err
+	}
+	byPath := make(map[string]*pb.MirrorEntry, len(theirs))
+	names = map[uint64]string{} // the first path of each of their files
+	for _, e := range theirs {
+		byPath[e.GetPath()] = e
+		if e.GetMode()&syscall.S_IFMT == syscall.S_IFREG {
+			if _, ok := names[e.GetIno()]; !ok {
+				names[e.GetIno()] = e.GetPath()
+			}
+		}
+	}
+	// A folder of ours is written in, or removed from, only with its
+	// owner's write and search bits: the files are the account's own.
+	for p, e := range ours {
+		if e.kind() == syscall.S_IFDIR && e.mode&0o700 != 0o700 {
+			if err := c.root.Chmod(p, fileMode(e.mode|0o700)); err != nil {
+				return 0, nil, err
+			}
+		}
+	}
+	removed, err := c.removeUnwanted(ours, byPath)
+	if err != nil {
+		return 0, nil, err
+	}
+	differences += removed
+	for _, e := range theirs {
+		n, err := c.make(e, ours, names)
+		if err != nil {
+			return 0, nil, fmt.Errorf("storage: catch up %s: %w", e.GetPath(), err)
+		}
+		differences += n
+	}
+	for _, e := range slices.Backward(theirs) {
+		if e.GetMode()&syscall.S_IFMT != syscall.S_IFDIR {
+			continue
+		}
+		info, err := c.root.Lstat(e.GetPath())
+		if err != nil {
+			return 0, nil, err
+		}
+		if attrOf(info).GetMode()&0o1777 != e.GetMode()&0o1777 {
+			if err := c.root.Chmod(e.GetPath(), fileMode(e.GetMode())); err != nil {
+				return 0, nil, err
+			}
+		}
+	}
+	return differences, names, nil
+}
+
+// listing returns the owner's listing, checked: every path is clean, once,
+// after its folder, and every entry a folder, file or symbolic link.
+func (c *comparison) listing() ([]*pb.MirrorEntry, error) {
+	stream, err := c.from.Listing(c.ctx, &pb.MirrorServiceListingRequest{Container: c.key.container, Folder: c.key.folder})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = stream.Close() }()
+	var out []*pb.MirrorEntry
+	folders := map[string]bool{}
+	for {
+		resp, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range resp.GetEntries() {
+			p := e.GetPath()
+			switch kind := e.GetMode() & syscall.S_IFMT; {
+			case !fs.ValidPath(p) || (len(out) == 0) != (p == "."):
+				return nil, fmt.Errorf("storage: the owner's listing names %q where %s goes", p, map[bool]string{true: "the folder", false: "an entry in it"}[len(out) == 0])
+			case p != "." && !folders[path.Dir(p)]:
+				return nil, fmt.Errorf("storage: the owner's listing names %s before its folder", p)
+			case kind == syscall.S_IFDIR:
+				if folders[p] {
+					return nil, fmt.Errorf("storage: the owner's listing names %s twice", p)
+				}
+				folders[p] = true
+			case kind != syscall.S_IFREG && kind != syscall.S_IFLNK:
+				return nil, fmt.Errorf("storage: the owner's copy holds %s, of mode %#o, which is no file, folder or symbolic link", p, e.GetMode())
+			case p == ".":
+				return nil, errors.New("storage: the owner's folder is no folder")
+			}
+			out = append(out, e)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("storage: the owner's listing is empty")
+	}
+	return out, nil
+}
+
+// walk returns every entry of the copy, by path, but the folder itself.
+func (c *comparison) walk() (map[string]copyEntry, error) {
+	out := map[string]copyEntry{}
+	err := fs.WalkDir(c.root.FS(), ".", func(p string, _ fs.DirEntry, err error) error {
+		if err != nil || p == "." {
+			return err
+		}
+		info, err := c.root.Lstat(p)
+		if err != nil {
+			return err
+		}
+		a := attrOf(info)
+		out[p] = copyEntry{mode: a.GetMode(), size: a.GetSize(), mtime: a.GetMtimeUnixNano(), ino: a.GetIno(), nlink: a.GetNlink()}
+		return nil
+	})
+	return out, err
+}
+
+// removeUnwanted removes each entry of ours that theirs, the owner's
+// listing by path, doesn't have, or has as another type, and each name of
+// a file of ours under several names that aren't the names of one file of
+// theirs: it is made again. It returns how many it removed, of those whose
+// folder stays.
+func (c *comparison) removeUnwanted(ours map[string]copyEntry, theirs map[string]*pb.MirrorEntry) (int, error) {
+	linked := map[uint64][]string{} // our names of each file of ours under several
+	for p, e := range ours {
+		if e.kind() == syscall.S_IFREG && e.nlink > 1 {
+			linked[e.ino] = append(linked[e.ino], p)
+		}
+	}
+	var unwanted []string
+	for p, e := range ours {
+		t, ok := theirs[p]
+		switch {
+		case !ok || t.GetMode()&syscall.S_IFMT != e.kind():
+			unwanted = append(unwanted, p)
+		case e.kind() == syscall.S_IFREG && e.nlink > 1 && !sameNames(linked[e.ino], t.GetIno(), theirs):
+			unwanted = append(unwanted, p)
+		}
+	}
+	gone := map[string]bool{}
+	for _, p := range unwanted {
+		gone[p] = true
+	}
+	removed := 0
+	for p := range ours {
+		switch {
+		case underAny(p, gone):
+			delete(ours, p)
+		case gone[p]:
+			if err := c.root.RemoveAll(p); err != nil {
+				return 0, err
+			}
+			delete(ours, p)
+			removed++
+		}
+	}
+	return removed, nil
+}
+
+// underAny reports whether a folder that holds p, but the copy itself, is
+// one of folders.
+func underAny(p string, folders map[string]bool) bool {
+	for d := path.Dir(p); d != "."; d = path.Dir(d) {
+		if folders[d] {
+			return true
+		}
+	}
+	return false
+}
+
+// sameNames reports whether names, the names of one file of ours, are the
+// names of the file whose inode number on the owner's disk is ino, by
+// theirs, the owner's listing by path.
+func sameNames(names []string, ino uint64, theirs map[string]*pb.MirrorEntry) bool {
+	count := 0
+	for _, e := range theirs {
+		if e.GetMode()&syscall.S_IFMT == syscall.S_IFREG && e.GetIno() == ino {
+			count++
+		}
+	}
+	return count == len(names) && !slices.ContainsFunc(names, func(p string) bool {
+		t, ok := theirs[p]
+		return !ok || t.GetIno() != ino
+	})
+}
+
+// make makes e, an entry of the owner's, in the copy, as ours, the copy's
+// entries by path, has it or not, and returns how many differences it
+// found. A file of the owner's under several names is linked under each
+// but the first, names[e.ino].
+func (c *comparison) make(e *pb.MirrorEntry, ours map[string]copyEntry, names map[uint64]string) (int, error) {
+	p := e.GetPath()
+	o, ok := ours[p]
+	switch e.GetMode() & syscall.S_IFMT {
+	case syscall.S_IFDIR:
+		if p == "." || ok {
+			return 0, nil
+		}
+		return 1, c.root.Mkdir(p, 0o700)
+	case syscall.S_IFLNK:
+		if ok {
+			target, err := c.root.Readlink(p)
+			if err != nil || target == e.GetTarget() {
+				return 0, err
+			}
+			if err := c.root.Remove(p); err != nil {
+				return 0, err
+			}
+		}
+		return 1, c.root.Symlink(e.GetTarget(), p)
+	}
+	if first := names[e.GetIno()]; first != p {
+		return c.link(first, p, ok)
+	}
+	differences, err := c.file(e, o, ok)
+	if err != nil {
+		return 0, err
+	}
+	info, err := c.root.Lstat(p)
+	if err != nil {
+		return 0, err
+	}
+	if attrOf(info).GetMode()&0o1777 != e.GetMode()&0o1777 {
+		differences++
+		if err := c.root.Chmod(p, fileMode(e.GetMode())); err != nil {
+			return 0, err
+		}
+	}
+	if attrOf(info).GetMtimeUnixNano() != e.GetMtimeUnixNano() {
+		if err := c.root.Chtimes(p, time.Time{}, time.Unix(0, e.GetMtimeUnixNano())); err != nil {
+			return 0, err
+		}
+	}
+	return differences, nil
+}
+
+// link makes p, which is there if present, a name of the file of the copy
+// at first, unless it is already, and reports whether it made it.
+func (c *comparison) link(first, p string, present bool) (int, error) {
+	if present {
+		a, err := c.root.Lstat(first)
+		if err != nil {
+			return 0, err
+		}
+		b, err := c.root.Lstat(p)
+		if err != nil {
+			return 0, err
+		}
+		if attrOf(a).GetIno() == attrOf(b).GetIno() {
+			return 0, nil
+		}
+		if err := c.root.Remove(p); err != nil {
+			return 0, err
+		}
+	}
+	return 1, c.root.Link(first, p)
+}
+
+// file makes the copy's file at e's path hold what the owner's does: its
+// blocks that differ, by their SHA-256, are copied, and it is cut to the
+// owner's size. One of the owner's size and time is taken as it is. It
+// returns how many differences it found.
+func (c *comparison) file(e *pb.MirrorEntry, ours copyEntry, present bool) (int, error) {
+	p := e.GetPath()
+	if present && ours.size == e.GetSize() && ours.mtime == e.GetMtimeUnixNano() {
+		return 0, nil
+	}
+	if present && ours.mode&0o200 == 0 {
+		if err := c.root.Chmod(p, fileMode(ours.mode|0o200)); err != nil {
+			return 0, err
+		}
+	}
+	var theirs [][]byte
+	if present && ours.size > 0 {
+		var err error
+		if theirs, err = c.blocks(p); err != nil {
+			return 0, err
+		}
+	}
+	f, err := c.root.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	differences, err := c.copyBlocks(f, e, theirs, ours.size)
+	if err == nil && (!present || ours.size != e.GetSize()) {
+		differences++
+		err = f.Truncate(int64(e.GetSize()))
+	}
+	return differences, errors.Join(err, f.Close())
+}
+
+// copyBlocks writes into f, the copy's file of e's, which holds size bytes,
+// each block of the owner's that differs from f's: by theirs, the SHA-256
+// of the owner's blocks, where it has one. It returns how many it wrote.
+func (c *comparison) copyBlocks(f *os.File, e *pb.MirrorEntry, theirs [][]byte, size uint64) (int, error) {
+	copied := 0
+	buf := make([]byte, catchUpBlockBytes)
+	for block := uint64(0); block*catchUpBlockBytes < e.GetSize(); block++ {
+		at := int64(block) * catchUpBlockBytes
+		if block < uint64(len(theirs)) && uint64(at) < size {
+			n, err := f.ReadAt(buf, at)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return 0, err
+			}
+			if sum := sha256.Sum256(buf[:n]); bytes.Equal(sum[:], theirs[block]) {
+				continue
+			}
+		}
+		resp, err := c.from.Read(c.ctx, &pb.MirrorServiceReadRequest{Container: c.key.container, Folder: c.key.folder, Path: e.GetPath(), Block: block})
+		if err != nil {
+			return 0, err
+		}
+		if _, err := f.WriteAt(resp.GetData(), at); err != nil {
+			return 0, err
+		}
+		copied++
+	}
+	return copied, nil
+}
+
+// blocks returns the SHA-256 of each block of the owner's file at p.
+func (c *comparison) blocks(p string) ([][]byte, error) {
+	stream, err := c.from.Blocks(c.ctx, &pb.MirrorServiceBlocksRequest{Container: c.key.container, Folder: c.key.folder, Path: p})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = stream.Close() }()
+	var out [][]byte
+	for {
+		resp, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, sum := range resp.GetSha256() {
+			if len(sum) != sha256.Size {
+				return nil, fmt.Errorf("storage: a block of the owner's %s has a SHA-256 of %d bytes", p, len(sum))
+			}
+			out = append(out, sum)
+		}
+	}
+}
+
+// reader returns the copy of folder in container, and its container by the
+// view, if the calling node may read it: the view lists it, and the caller
+// is a node of its list.
+func (s *MirrorServer) reader(ctx context.Context, container, folder string) (mirrorKey, MirroredContainer, error) {
+	node, err := caller(ctx)
+	if err != nil {
+		return mirrorKey{}, MirroredContainer{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mc, ok := s.view[container]
+	switch {
+	case s.closed:
+		return mirrorKey{}, MirroredContainer{}, connect.NewError(connect.CodeUnavailable, "storage: this node is stopping")
+	case !ok || !slices.Contains(mc.Folders, folder):
+		return mirrorKey{}, MirroredContainer{}, connect.Errorf(connect.CodeNotFound, "storage: this node keeps no copy of %s in %s", folder, container)
+	case !slices.Contains(mc.Nodes, node):
+		return mirrorKey{}, MirroredContainer{}, connect.Errorf(connect.CodePermissionDenied, "storage: node %s is no node of the list of %s", node, container)
+	}
+	return mirrorKey{container: container, folder: folder}, mc, nil
+}
+
+// openRead opens this node's copy key, to read: one not made yet is
+// NotFound.
+func (s *MirrorServer) openRead(key mirrorKey) (*os.Root, error) {
+	root, err := os.OpenRoot(nodefiles.SyncedFolder(s.cfg.Dir, key.container, key.folder))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, connect.Errorf(connect.CodeNotFound, "storage: this node holds no copy of %s in %s yet", key.folder, key.container)
+	}
+	return root, err
+}
+
+// Listing streams every entry of this node's copy of a Synced folder, as
+// peer.proto states.
+func (s *MirrorServer) Listing(ctx context.Context, req *pb.MirrorServiceListingRequest, stream pbconnect.MirrorServiceListingServerStream) error {
+	key, _, err := s.reader(ctx, req.GetContainer(), req.GetFolder())
+	if err != nil {
+		return err
+	}
+	root, err := s.openRead(key)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return listCopy(root, func(entries []*pb.MirrorEntry) error {
+		return stream.Send(&pb.MirrorServiceListingResponse{Entries: entries})
+	})
+}
+
+// Blocks streams the SHA-256 of each block of a file of this node's copy
+// of a Synced folder, as peer.proto states.
+func (s *MirrorServer) Blocks(ctx context.Context, req *pb.MirrorServiceBlocksRequest, stream pbconnect.MirrorServiceBlocksServerStream) error {
+	f, err := s.openFile(ctx, req.GetContainer(), req.GetFolder(), req.GetPath())
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return hashBlocks(f, func(sums [][]byte) error {
+		return stream.Send(&pb.MirrorServiceBlocksResponse{Sha256: sums})
+	})
+}
+
+// Read returns a block of a file of this node's copy of a Synced folder, as
+// peer.proto states.
+func (s *MirrorServer) Read(ctx context.Context, req *pb.MirrorServiceReadRequest) (*pb.MirrorServiceReadResponse, error) {
+	f, err := s.openFile(ctx, req.GetContainer(), req.GetFolder(), req.GetPath())
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := readBlock(f, req.GetBlock())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.MirrorServiceReadResponse{Data: data}, nil
+}
+
+// openFile opens the regular file at p in this node's copy of folder in
+// container, to read, if the calling node may (reader).
+func (s *MirrorServer) openFile(ctx context.Context, container, folder, p string) (*os.File, error) {
+	key, _, err := s.reader(ctx, container, folder)
+	if err != nil {
+		return nil, err
+	}
+	root, err := s.openRead(key)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return openCopyFile(root, p)
+}
+
+// Hold holds the changing calls of this node's copy of a Synced folder, as
+// peer.proto states: of one this node owns, through its storage-client; of
+// one it keeps for another, it answers with its position alone.
+func (s *MirrorServer) Hold(ctx context.Context, req *pb.MirrorServiceHoldRequest, stream pbconnect.MirrorServiceHoldServerStream) error {
+	key, mc, err := s.reader(ctx, req.GetContainer(), req.GetFolder())
+	if err != nil {
+		return err
+	}
+	if mc.Owner == s.cfg.Self {
+		return s.holdOwn(ctx, key, stream)
+	}
+	pos, err := s.keptPosition(key)
+	if err != nil {
+		return err
+	}
+	return stream.Send(&pb.MirrorServiceHoldResponse{Held: heldOf(pos)})
+}
+
+// holdOwn holds the changing calls of the copy key, which this node owns,
+// through its storage-client, until ctx ends or the storage-client lets them
+// go.
+func (s *MirrorServer) holdOwn(ctx context.Context, key mirrorKey, stream pbconnect.MirrorServiceHoldServerStream) error {
+	unavailable := func(err error) error {
+		return connect.Errorf(connect.CodeUnavailable, "storage: this node's copy of %s in %s can't be held now: %v", key.folder, key.container, err)
+	}
+	local, err := s.cfg.Local.Hold(ctx, &pb.StorageClientServiceHoldRequest{Container: key.container, Path: key.folder})
+	if err != nil {
+		return unavailable(err)
+	}
+	defer func() { _ = local.Close() }()
+	resp, err := local.Receive()
+	if err != nil {
+		return unavailable(err)
+	}
+	if err := stream.Send(&pb.MirrorServiceHoldResponse{Held: resp.GetHeld()}); err != nil {
+		return err
+	}
+	if _, err := local.Receive(); !errors.Is(err, io.EOF) && ctx.Err() == nil {
+		return unavailable(err)
+	}
+	return nil
+}
+
+// keptPosition returns the position of the copy key, which this node keeps
+// for another: of a copy open, as of its last call; of any other, as its
+// position file holds it. One the storage-client has open is Unavailable.
+func (s *MirrorServer) keptPosition(key mirrorKey) (copyPosition, error) {
+	s.mu.Lock()
+	c := s.copies[key]
+	s.mu.Unlock()
+	if c != nil {
+		return c.position(), nil
+	}
+	pos, err := readPosition(nodefiles.SyncedLog(s.cfg.Dir, key.container, key.folder))
+	if errors.Is(err, errCopyInUse) {
+		return copyPosition{}, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is still in use on this node", key.folder, key.container)
+	}
+	return pos, err
+}
+
+// heldOf is pos as a Hold answers with it.
+func heldOf(pos copyPosition) *pb.MirrorHold {
+	held := &pb.MirrorHold{Generation: pos.generation, LogNumber: pos.logNumber, Seq: pos.seq}
+	if pos.held() {
+		held.OwnerId, held.LogId = pos.owner.String(), pos.log[:]
+	}
+	return held
+}
+
+// positionOf is the position held names, of a copy that holds what held's
+// does: clean.
+func positionOf(held *pb.MirrorHold) (copyPosition, error) {
+	pos := copyPosition{generation: held.GetGeneration(), logNumber: held.GetLogNumber(), seq: held.GetSeq(), state: copyClean}
+	if held.GetOwnerId() == "" {
+		return pos, nil
+	}
+	var err error
+	if pos.owner, err = uuid.Parse(held.GetOwnerId()); err != nil {
+		return copyPosition{}, fmt.Errorf("storage: the owner's copy names its owner %q: %w", held.GetOwnerId(), err)
+	}
+	if pos.log, err = uuid.FromBytes(held.GetLogId()); err != nil {
+		return copyPosition{}, fmt.Errorf("storage: the owner's copy names its log %x: %w", held.GetLogId(), err)
+	}
+	return pos, nil
+}
+
+// startCatchUp starts c's catch-up from its owner (runCatchUp), unless one
+// runs, or c is closed.
+func (s *MirrorServer) startCatchUp(c *mirrorCopy) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.catching {
+		return
+	}
+	addr, ok := s.cfg.AddressOf(c.owner)
+	if !ok {
+		c.catchUpFailed(fmt.Errorf("storage: no address is known for node %s, the owner", c.owner))
+		return
+	}
+	from := newMirrorClient(s.cfg.H3, "https://"+addr)
+	ctx, cancel := context.WithCancel(transport.WithPeer(s.catchUps, c.owner))
+	caughtUp := make(chan struct{})
+	c.catching, c.stopCatchUp, c.caughtUp = true, cancel, caughtUp
+	c.catchingUp.Store(true)
+	go func() {
+		defer close(caughtUp)
+		defer cancel()
+		c.runCatchUp(ctx, from)
+	}()
+}
+
+// runCatchUp catches the copy up from from, its owner's MirrorService
+// (catchUp), and logs how it went.
+func (c *mirrorCopy) runCatchUp(ctx context.Context, from pbconnect.MirrorServiceClient) {
+	c.log.Info("storage: a Synced folder's copy catches up from its owner", "owner", c.owner)
+	err := c.catchUp(ctx, from)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.catching = false
+	c.catchingUp.Store(false)
+	switch {
+	case err == nil:
+		c.failed = ""
+		c.log.Info("storage: a Synced folder's copy caught up with its owner's", "seq", c.pos.seq)
+	case !c.closed:
+		c.catchUpFailed(err)
+	}
+}
+
+// catchUpFailed logs why a catch-up failed, unless it is why the last
+// failed. c.mu is held.
+func (c *mirrorCopy) catchUpFailed(err error) {
+	if err.Error() != c.failed {
+		c.failed = err.Error()
+		c.log.Warn("storage: a Synced folder's copy couldn't catch up: it tries again as its owner calls", "err", err)
+	}
+}
+
+// catchUp makes the copy the same as its owner's, which from serves
+// (catchUp), and gives it the position the owner's then held, clean, with
+// the files the owner's container had open to write opened on it, under
+// the owner's handles. The copy differs until then: one whose node stops
+// midway catches up again.
+func (c *mirrorCopy) catchUp(ctx context.Context, from pbconnect.MirrorServiceClient) error {
+	c.mu.Lock()
+	err := c.releaseAll()
+	if err == nil && c.pos.state != copyDiffers {
+		err = c.setDiffers(errors.New("it lacks calls the owner's log no longer keeps"))
+	}
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	held, open, err := catchUp(ctx, from, c.key, c.folder.root)
+	if err != nil {
+		return err
+	}
+	pos, err := positionOf(held)
+	if err != nil {
+		return err
+	}
+	if pos.owner != c.owner || pos.generation != c.generation {
+		return fmt.Errorf("storage: the owner's copy holds node %s's calls of generation %d, not node %s's of generation %d", pos.owner, pos.generation, c.owner, c.generation)
+	}
+	if err := syncFolder(c.folder); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return errors.New("storage: the copy closed as it caught up")
+	}
+	if err := c.place.save(pos); err != nil {
+		return err
+	}
+	c.pos = pos
+	shown := pos
+	c.shown.Store(&shown)
+	for _, h := range held.GetHandles() {
+		p, ok := open[h.GetHandle()]
+		if !ok {
+			continue
+		}
+		resp := c.folder.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: p, Flags: &pb.FileOpenFlags{Write: true, Append: h.GetAppend()}})
+		if errno := syscall.Errno(resp.GetErrno()); errno != 0 {
+			c.log.Warn("storage: a file the owner's container has open to write can't be opened on the copy: a write through it makes the copy differ", "path", p, "err", errno)
+			continue
+		}
+		c.handles[h.GetHandle()], c.epoch = resp.GetHandle(), uint32(h.GetHandle()>>32)
+	}
+	return nil
+}

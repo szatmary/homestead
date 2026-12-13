@@ -264,6 +264,44 @@ func (c *client) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest
 	return &pb.StorageClientServiceSyncResponse{Mounts: out}, nil
 }
 
+// Hold holds the changing calls of a Synced folder mounted here, as
+// storage.proto states, for at most maxHold.
+func (c *client) Hold(ctx context.Context, req *pb.StorageClientServiceHoldRequest, stream pbconnect.StorageClientServiceHoldServerStream) error {
+	f := c.syncedFolder(req.GetContainer(), req.GetPath())
+	if f == nil {
+		return connect.Errorf(connect.CodeNotFound, "storage: no Synced folder %s of %s is mounted here", req.GetPath(), req.GetContainer())
+	}
+	held, release, err := f.hold()
+	if err != nil {
+		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	defer release()
+	if err := stream.Send(&pb.StorageClientServiceHoldResponse{Held: held}); err != nil {
+		return err
+	}
+	timer := time.NewTimer(maxHold)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	return nil
+}
+
+// syncedFolder returns the Synced folder at path of container's mount, or
+// nil if none is mounted.
+func (c *client) syncedFolder(container, path string) *mirroredFolder {
+	c.mu.Lock()
+	m := c.mounts[container]
+	c.mu.Unlock()
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.synced[path]
+}
+
 // startMount starts the mount w asks for. c.mu is held.
 func (c *client) startMount(w wantedMount) {
 	m := c.newMount(w)

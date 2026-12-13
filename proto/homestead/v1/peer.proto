@@ -129,7 +129,48 @@ service MirrorService {
   //     deleted, or is still in use on this node, or this
   //     node holds another generation as current, or is
   //     stopping
+  //
+  // A copy that differs, or that lacks calls the log no longer keeps (the
+  // first request's first), catches up from its owner by comparison, with
+  // the four calls below: Listing, Blocks and Read, until few of its
+  // blocks differ, and then a last comparison under Hold. Once it holds
+  // what the owner's copy held at the Hold's position, it takes the
+  // owner's stream from the call after.
   rpc Apply(stream MirrorServiceApplyRequest) returns (stream MirrorServiceApplyResponse);
+
+  // Listing streams every entry of the responder's copy of one Synced
+  // folder (MirrorEntry): the folder itself first, then each folder before
+  // what it holds. The copy is the responder's own, as the folder's owner,
+  // or one it keeps for the owner, which a new owner takes over from. It is
+  // read as it is, as its owner's container changes it, unless a Hold holds
+  // its changes.
+  //
+  // Listing, Blocks, Read and Hold answer a node of the container's list.
+  //
+  //   Refusal                                                Code
+  //   the caller is no node of the container's list          PermissionDenied
+  //   this node keeps no copy of that Synced folder, or a    NotFound
+  //     file is no longer there
+  //   a path isn't a clean path in the folder, or a block    InvalidArgument
+  //     is past what a file can hold
+  //   a file is no regular file                              FailedPrecondition
+  //   the copy can't be held now: its container's folders    Unavailable
+  //     aren't mounted here, or the copy is in use on this
+  //     node
+  rpc Listing(MirrorServiceListingRequest) returns (stream MirrorServiceListingResponse);
+  // Blocks streams the SHA-256 of each 1 MiB block of one file of the copy,
+  // in order: the last may be shorter.
+  rpc Blocks(MirrorServiceBlocksRequest) returns (stream MirrorServiceBlocksResponse);
+  // Read returns one 1 MiB block of one file of the copy: fewer bytes for
+  // its last, and none past its end.
+  rpc Read(MirrorServiceReadRequest) returns (MirrorServiceReadResponse);
+  // Hold holds the changing calls of the responder's own copy, as the
+  // folder's owner, while the stream is open, for at most 2 s: they wait in
+  // the FUSE layer. It answers once they are held, with the copy as they
+  // find it (MirrorHold), and the stream ends as the hold does. A copy the
+  // responder keeps for another node changes only by that node's stream:
+  // Hold answers with its position, holds nothing, and ends.
+  rpc Hold(MirrorServiceHoldRequest) returns (stream MirrorServiceHoldResponse);
 }
 
 message MirrorServiceApplyRequest {
@@ -141,6 +182,46 @@ message MirrorServiceApplyRequest {
   bytes log_id = 5; // the ID of the caller's log, 16 bytes: a new log, as one begun after its owner stopped unsynced, has a new ID
   bool from_empty = 6; // the log began on an empty copy: an empty copy that takes it from its first call is the owner's
   uint64 log_number = 7; // the number of the caller's log: 1 for its first of the generation, and one more for each it begins after
+  uint64 first = 8; // the sequence of the first call the log keeps: a copy that lacks a call before it catches up
+}
+
+message MirrorServiceListingRequest {
+  string container = 1;
+  string folder = 2; // the folder's path in the container
+}
+
+message MirrorServiceListingResponse {
+  repeated MirrorEntry entries = 1; // the next entries
+}
+
+message MirrorServiceBlocksRequest {
+  string container = 1;
+  string folder = 2; // the folder's path in the container
+  string path = 3; // the file's, in the folder, with / between names
+}
+
+message MirrorServiceBlocksResponse {
+  repeated bytes sha256 = 1; // of the next blocks, 32 bytes each
+}
+
+message MirrorServiceReadRequest {
+  string container = 1;
+  string folder = 2; // the folder's path in the container
+  string path = 3; // the file's, in the folder, with / between names
+  uint64 block = 4; // from 0: the block at 1 MiB times it
+}
+
+message MirrorServiceReadResponse {
+  bytes data = 1;
+}
+
+message MirrorServiceHoldRequest {
+  string container = 1;
+  string folder = 2; // the folder's path in the container
+}
+
+message MirrorServiceHoldResponse {
+  MirrorHold held = 1;
 }
 
 message MirrorServiceApplyResponse {
@@ -294,6 +375,7 @@ message HeartbeatMirror {
   string owner_id = 6; // the node whose calls the copy holds, canonical UUID text; empty for none
   bool differs = 7; // the copy differs from its owner's: it waits for a catch-up
   uint64 log_number = 8; // of the owner's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
+  bool catching_up = 9; // the copy catches up from its owner by comparison
 }
 
 // HeartbeatShare is why the sender can't use a share now.

@@ -16,9 +16,9 @@ import (
 // copy of each, in synced in its data directory. The node that runs it, the
 // owner its synced record names, mounts its copy (folderStorage.mountOf),
 // logs each changing call, and streams the log to the list's other nodes,
-// whose MirrorService (c.mirrors) applies it to theirs (mirroredBy). The
-// leader writes the synced record as it assigns the container
-// (placeAll).
+// whose MirrorService (c.mirrors) applies it to theirs, and serves each
+// copy on the node to the others to catch up from (copiesOn). The leader
+// writes the synced record as it assigns the container (placeAll).
 
 // syncedContainer is a container with Synced folders: its synced record,
 // the nodes of its list, each of which keeps a copy of them, the folders'
@@ -45,14 +45,16 @@ func syncedContainers(ws []records.Workload, synced []records.Synced) map[string
 	return out
 }
 
-// mirroredBy returns the copies node self keeps for other nodes: of each
-// of containers whose list names self, and whose synced record names
-// another node as its owner.
-func mirroredBy(self uuid.UUID, containers map[string]syncedContainer) storage.MirrorView {
+// copiesOn returns the copies node self keeps: of each of containers whose
+// list names self, for the node its synced record names as owner, which
+// may be self.
+func copiesOn(self uuid.UUID, containers map[string]syncedContainer) storage.MirrorView {
 	view := storage.MirrorView{}
 	for name, sc := range containers {
-		if slices.Contains(sc.nodes, self) && sc.record.Owner != self {
-			view[name] = storage.MirroredContainer{Owner: sc.record.Owner, Generation: sc.record.Generation, Created: sc.created, Folders: sc.folders}
+		if slices.Contains(sc.nodes, self) {
+			view[name] = storage.MirroredContainer{
+				Owner: sc.record.Owner, Generation: sc.record.Generation, Created: sc.created, Folders: sc.folders, Nodes: sc.nodes,
+			}
 		}
 	}
 	return view
@@ -77,7 +79,7 @@ func copyPositions(copies []storage.CopyPosition) []membership.MirrorPosition {
 	for _, p := range copies {
 		out = append(out, membership.MirrorPosition{
 			Container: p.Container, Folder: p.Folder, Owner: p.Owner, Generation: p.Generation, LogNumber: p.LogNumber, Applied: p.Applied,
-			Differs: p.Differs,
+			Differs: p.Differs, CatchingUp: p.CatchingUp,
 		})
 	}
 	return out

@@ -9,7 +9,7 @@ import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import { file_homestead_v1_public } from "./public_pb";
 import type { Device, DiskEncryption, WorkloadState } from "./records_pb";
 import { file_homestead_v1_records } from "./records_pb";
-import type { MirrorOp } from "./storage_pb";
+import type { MirrorEntry, MirrorHold, MirrorOp } from "./storage_pb";
 import { file_homestead_v1_storage } from "./storage_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/peer.proto.
  */
 export const file_homestead_v1_peer: GenFile = /*@__PURE__*/
-  fileDesc("Chdob21lc3RlYWQvdjEvcGVlci5wcm90bxIMaG9tZXN0ZWFkLnYxIq8BChlNaXJyb3JTZXJ2aWNlQXBwbHlSZXF1ZXN0EhEKCWNvbnRhaW5lchgBIAEoCRIOCgZmb2xkZXIYAiABKAkSIwoDb3BzGAMgAygLMhYuaG9tZXN0ZWFkLnYxLk1pcnJvck9wEhIKCmdlbmVyYXRpb24YBCABKAQSDgoGbG9nX2lkGAUgASgMEhIKCmZyb21fZW1wdHkYBiABKAgSEgoKbG9nX251bWJlchgHIAEoBCItChpNaXJyb3JTZXJ2aWNlQXBwbHlSZXNwb25zZRIPCgdhcHBsaWVkGAEgASgEIg4KDExlYXZlUmVxdWVzdCIPCg1MZWF2ZVJlc3BvbnNlIhcKFUlzc3VlU2V0dXBDb2RlUmVxdWVzdCIsChZJc3N1ZVNldHVwQ29kZVJlc3BvbnNlEhIKCnNldHVwX2NvZGUYASABKAkiJAoQUmVuZXdDZXJ0UmVxdWVzdBIQCghob3N0bmFtZRgBIAEoCSJAChFSZW5ld0NlcnRSZXNwb25zZRIVCg1ub2RlX2NlcnRfcGVtGAEgASgMEhQKDHdlYl9jZXJ0X3BlbRgCIAEoDCIzCglOb3RMZWFkZXISEQoJbGVhZGVyX2lkGAEgASgJEhMKC2xlYWRlcl9hZGRyGAIgASgJIhAKDk1lbWJlcnNSZXF1ZXN0IpECCg9NZW1iZXJzUmVzcG9uc2USJQoHbWVtYmVycxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSJwoJd29ya2xvYWRzGAIgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBIpCgthc3NpZ25tZW50cxgDIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSIwoFZXJhc2UYBSADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEiQKBnNoYXJlcxgHIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSJAoGc3luY2VkGAggAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZEoECAQQBUoECAYQB1IGcGFpcmVkIjkKDE1lcmdlUmVxdWVzdBIpCgZkaWdlc3QYASADKAsyGS5ob21lc3RlYWQudjEuRGlnZXN0RW50cnkiYQoNTWVyZ2VSZXNwb25zZRIlCgdyZWNvcmRzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBIpCgZkaWdlc3QYAiADKAsyGS5ob21lc3RlYWQudjEuRGlnZXN0RW50cnkiOwoSUHVzaFJlY29yZHNSZXF1ZXN0EiUKB3JlY29yZHMYASADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkIhUKE1B1c2hSZWNvcmRzUmVzcG9uc2UiPQoQUmVwbGljYXRlUmVxdWVzdBIpCgZkaWdlc3QYASADKAsyGS5ob21lc3RlYWQudjEuRGlnZXN0RW50cnkiOgoRUmVwbGljYXRlUmVzcG9uc2USJQoHcmVjb3JkcxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQidgoGUmVjb3JkEgwKBGtpbmQYASABKAkSCgoCaWQYAiABKAkSDQoFdmFsdWUYAyABKAwSIgoFc3RhbXAYBCABKAsyEy5ob21lc3RlYWQudjEuU3RhbXASDwoHZGVsZXRlZBgFIAEoCBIOCgZzdGlja3kYBiABKAgiNAoFU3RhbXASDAoEd2FsbBgBIAEoAxIPCgdjb3VudGVyGAIgASgNEgwKBG5vZGUYAyABKAwiWwoLRGlnZXN0RW50cnkSDAoEa2luZBgBIAEoCRIKCgJpZBgCIAEoCRIiCgVzdGFtcBgDIAEoCzITLmhvbWVzdGVhZC52MS5TdGFtcBIOCgZzdGlja3kYBCABKAgiPgoQSGVhcnRiZWF0UmVxdWVzdBIqCgloZWFydGJlYXQYASABKAsyFy5ob21lc3RlYWQudjEuSGVhcnRiZWF0Ij8KEUhlYXJ0YmVhdFJlc3BvbnNlEioKCWhlYXJ0YmVhdBgBIAEoCzIXLmhvbWVzdGVhZC52MS5IZWFydGJlYXQixAQKCUhlYXJ0YmVhdBIMCgRmcm9tGAEgASgJEgwKBHRpZXIYAiABKA0SEAoIZWxpZ2libGUYAyABKAgSDgoGbGVhZGVyGAQgASgJEigKBHdhbGwYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiIKBXVzYWdlGAYgASgLMhMuaG9tZXN0ZWFkLnYxLlVzYWdlEiUKBXBlZXJzGAcgAygLMhYuaG9tZXN0ZWFkLnYxLlBlZXJBZGRyEhEKCXJlc3luY2luZxgIIAEoCBIUCgxza2V3ZWRfcGVlcnMYCSADKAkSDAoEcG9ydBgKIAEoDRIsCgZjaGVja3MYCyADKAsyHC5ob21lc3RlYWQudjEuSGVhcnRiZWF0Q2hlY2sSMgoJd29ya2xvYWRzGAwgAygLMh8uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFdvcmtsb2FkEg8KB3ZlcnNpb24YDSABKAkSNQoPZGlza19lbmNyeXB0aW9uGA4gASgOMhwuaG9tZXN0ZWFkLnYxLkRpc2tFbmNyeXB0aW9uEh4KFmRpc2tfZW5jcnlwdGlvbl9yZWFzb24YDyABKAkSJQoHZGV2aWNlcxgQIAMoCzIULmhvbWVzdGVhZC52MS5EZXZpY2USLAoGc2hhcmVzGBEgAygLMhwuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFNoYXJlEi4KB21pcnJvcnMYEiADKAsyHS5ob21lc3RlYWQudjEuSGVhcnRiZWF0TWlycm9yIqQBCg9IZWFydGJlYXRNaXJyb3ISEQoJY29udGFpbmVyGAEgASgJEg4KBmZvbGRlchgCIAEoCRISCgpnZW5lcmF0aW9uGAMgASgEEg8KB2FwcGxpZWQYBCABKAQSEgoKbm90X3N5bmNlZBgFIAEoCBIQCghvd25lcl9pZBgGIAEoCRIPCgdkaWZmZXJzGAcgASgIEhIKCmxvZ19udW1iZXIYCCABKAQiMwoOSGVhcnRiZWF0U2hhcmUSEAoIc2hhcmVfaWQYASABKAkSDwoHcHJvYmxlbRgCIAEoCSJzCg5IZWFydGJlYXRDaGVjaxIMCgRuYW1lGAEgASgJEgoKAm9rGAIgASgIEg0KBWZvdW5kGAMgASgJEgsKA2ZpeBgEIAEoCRIMCgRub3RlGAUgASgIEhIKCmNvbnRhaW5lcnMYByADKAlKBAgGEAdSA3J1biLSAQoRSGVhcnRiZWF0V29ya2xvYWQSDAoEbmFtZRgBIAEoCRIqCgVzdGF0ZRgCIAEoDjIbLmhvbWVzdGVhZC52MS5Xb3JrbG9hZFN0YXRlEg4KBmRldGFpbBgDIAEoCRIxCg1ydW5uaW5nX3NpbmNlGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghyZXN0YXJ0cxgFIAEoDRIuCgpuZXh0X3N0YXJ0GAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIkCghQZWVyQWRkchIKCgJpZBgBIAEoCRIMCgRhZGRyGAIgASgJIqMBCgVVc2FnZRImCgJhdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLY3B1X3BlcmNlbnQYAiABKAESEAoIbWVtX3VzZWQYAyABKAQSJgoFZGlza3MYBCADKAsyFy5ob21lc3RlYWQudjEuRGlza1VzYWdlEiMKA2dwdRgFIAEoCzIWLmhvbWVzdGVhZC52MS5HUFVVc2FnZSJKCglEaXNrVXNhZ2USDQoFbW91bnQYASABKAkSDAoEdXNlZBgCIAEoBBINCgV0b3RhbBgDIAEoBBIRCglhdmFpbGFibGUYBCABKAgiUgoIR1BVVXNhZ2USEQoJYXZhaWxhYmxlGAEgASgIEg8KB3BlcmNlbnQYAiABKAESFQoIbWVtX3VzZWQYAyABKARIAIgBAUILCglfbWVtX3VzZWQy+AQKC1BlZXJTZXJ2aWNlEkwKCUhlYXJ0YmVhdBIeLmhvbWVzdGVhZC52MS5IZWFydGJlYXRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFJlc3BvbnNlEkAKBU1lcmdlEhouaG9tZXN0ZWFkLnYxLk1lcmdlUmVxdWVzdBobLmhvbWVzdGVhZC52MS5NZXJnZVJlc3BvbnNlElIKC1B1c2hSZWNvcmRzEiAuaG9tZXN0ZWFkLnYxLlB1c2hSZWNvcmRzUmVxdWVzdBohLmhvbWVzdGVhZC52MS5QdXNoUmVjb3Jkc1Jlc3BvbnNlEk4KCVJlcGxpY2F0ZRIeLmhvbWVzdGVhZC52MS5SZXBsaWNhdGVSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLlJlcGxpY2F0ZVJlc3BvbnNlMAESTAoJUmVuZXdDZXJ0Eh4uaG9tZXN0ZWFkLnYxLlJlbmV3Q2VydFJlcXVlc3QaHy5ob21lc3RlYWQudjEuUmVuZXdDZXJ0UmVzcG9uc2USSAoHTWVtYmVycxIcLmhvbWVzdGVhZC52MS5NZW1iZXJzUmVxdWVzdBodLmhvbWVzdGVhZC52MS5NZW1iZXJzUmVzcG9uc2UwARJACgVMZWF2ZRIaLmhvbWVzdGVhZC52MS5MZWF2ZVJlcXVlc3QaGy5ob21lc3RlYWQudjEuTGVhdmVSZXNwb25zZRJbCg5Jc3N1ZVNldHVwQ29kZRIjLmhvbWVzdGVhZC52MS5Jc3N1ZVNldHVwQ29kZVJlcXVlc3QaJC5ob21lc3RlYWQudjEuSXNzdWVTZXR1cENvZGVSZXNwb25zZTJvCg1NaXJyb3JTZXJ2aWNlEl4KBUFwcGx5EicuaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VBcHBseVJlcXVlc3QaKC5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUFwcGx5UmVzcG9uc2UoATABQqoBChBjb20uaG9tZXN0ZWFkLnYxQglQZWVyUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_homestead_v1_public, file_homestead_v1_records, file_homestead_v1_storage]);
+  fileDesc("Chdob21lc3RlYWQvdjEvcGVlci5wcm90bxIMaG9tZXN0ZWFkLnYxIr4BChlNaXJyb3JTZXJ2aWNlQXBwbHlSZXF1ZXN0EhEKCWNvbnRhaW5lchgBIAEoCRIOCgZmb2xkZXIYAiABKAkSIwoDb3BzGAMgAygLMhYuaG9tZXN0ZWFkLnYxLk1pcnJvck9wEhIKCmdlbmVyYXRpb24YBCABKAQSDgoGbG9nX2lkGAUgASgMEhIKCmZyb21fZW1wdHkYBiABKAgSEgoKbG9nX251bWJlchgHIAEoBBINCgVmaXJzdBgIIAEoBCJAChtNaXJyb3JTZXJ2aWNlTGlzdGluZ1JlcXVlc3QSEQoJY29udGFpbmVyGAEgASgJEg4KBmZvbGRlchgCIAEoCSJKChxNaXJyb3JTZXJ2aWNlTGlzdGluZ1Jlc3BvbnNlEioKB2VudHJpZXMYASADKAsyGS5ob21lc3RlYWQudjEuTWlycm9yRW50cnkiTQoaTWlycm9yU2VydmljZUJsb2Nrc1JlcXVlc3QSEQoJY29udGFpbmVyGAEgASgJEg4KBmZvbGRlchgCIAEoCRIMCgRwYXRoGAMgASgJIi0KG01pcnJvclNlcnZpY2VCbG9ja3NSZXNwb25zZRIOCgZzaGEyNTYYASADKAwiWgoYTWlycm9yU2VydmljZVJlYWRSZXF1ZXN0EhEKCWNvbnRhaW5lchgBIAEoCRIOCgZmb2xkZXIYAiABKAkSDAoEcGF0aBgDIAEoCRINCgVibG9jaxgEIAEoBCIpChlNaXJyb3JTZXJ2aWNlUmVhZFJlc3BvbnNlEgwKBGRhdGEYASABKAwiPQoYTWlycm9yU2VydmljZUhvbGRSZXF1ZXN0EhEKCWNvbnRhaW5lchgBIAEoCRIOCgZmb2xkZXIYAiABKAkiQwoZTWlycm9yU2VydmljZUhvbGRSZXNwb25zZRImCgRoZWxkGAEgASgLMhguaG9tZXN0ZWFkLnYxLk1pcnJvckhvbGQiLQoaTWlycm9yU2VydmljZUFwcGx5UmVzcG9uc2USDwoHYXBwbGllZBgBIAEoBCIOCgxMZWF2ZVJlcXVlc3QiDwoNTGVhdmVSZXNwb25zZSIXChVJc3N1ZVNldHVwQ29kZVJlcXVlc3QiLAoWSXNzdWVTZXR1cENvZGVSZXNwb25zZRISCgpzZXR1cF9jb2RlGAEgASgJIiQKEFJlbmV3Q2VydFJlcXVlc3QSEAoIaG9zdG5hbWUYASABKAkiQAoRUmVuZXdDZXJ0UmVzcG9uc2USFQoNbm9kZV9jZXJ0X3BlbRgBIAEoDBIUCgx3ZWJfY2VydF9wZW0YAiABKAwiMwoJTm90TGVhZGVyEhEKCWxlYWRlcl9pZBgBIAEoCRITCgtsZWFkZXJfYWRkchgCIAEoCSIQCg5NZW1iZXJzUmVxdWVzdCKRAgoPTWVtYmVyc1Jlc3BvbnNlEiUKB21lbWJlcnMYASADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEicKCXdvcmtsb2FkcxgCIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSKQoLYXNzaWdubWVudHMYAyADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEiMKBWVyYXNlGAUgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBIkCgZzaGFyZXMYByADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEiQKBnN5bmNlZBgIIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmRKBAgEEAVKBAgGEAdSBnBhaXJlZCI5CgxNZXJnZVJlcXVlc3QSKQoGZGlnZXN0GAEgAygLMhkuaG9tZXN0ZWFkLnYxLkRpZ2VzdEVudHJ5ImEKDU1lcmdlUmVzcG9uc2USJQoHcmVjb3JkcxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSKQoGZGlnZXN0GAIgAygLMhkuaG9tZXN0ZWFkLnYxLkRpZ2VzdEVudHJ5IjsKElB1c2hSZWNvcmRzUmVxdWVzdBIlCgdyZWNvcmRzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZCIVChNQdXNoUmVjb3Jkc1Jlc3BvbnNlIj0KEFJlcGxpY2F0ZVJlcXVlc3QSKQoGZGlnZXN0GAEgAygLMhkuaG9tZXN0ZWFkLnYxLkRpZ2VzdEVudHJ5IjoKEVJlcGxpY2F0ZVJlc3BvbnNlEiUKB3JlY29yZHMYASADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkInYKBlJlY29yZBIMCgRraW5kGAEgASgJEgoKAmlkGAIgASgJEg0KBXZhbHVlGAMgASgMEiIKBXN0YW1wGAQgASgLMhMuaG9tZXN0ZWFkLnYxLlN0YW1wEg8KB2RlbGV0ZWQYBSABKAgSDgoGc3RpY2t5GAYgASgIIjQKBVN0YW1wEgwKBHdhbGwYASABKAMSDwoHY291bnRlchgCIAEoDRIMCgRub2RlGAMgASgMIlsKC0RpZ2VzdEVudHJ5EgwKBGtpbmQYASABKAkSCgoCaWQYAiABKAkSIgoFc3RhbXAYAyABKAsyEy5ob21lc3RlYWQudjEuU3RhbXASDgoGc3RpY2t5GAQgASgIIj4KEEhlYXJ0YmVhdFJlcXVlc3QSKgoJaGVhcnRiZWF0GAEgASgLMhcuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdCI/ChFIZWFydGJlYXRSZXNwb25zZRIqCgloZWFydGJlYXQYASABKAsyFy5ob21lc3RlYWQudjEuSGVhcnRiZWF0IsQECglIZWFydGJlYXQSDAoEZnJvbRgBIAEoCRIMCgR0aWVyGAIgASgNEhAKCGVsaWdpYmxlGAMgASgIEg4KBmxlYWRlchgEIAEoCRIoCgR3YWxsGAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIiCgV1c2FnZRgGIAEoCzITLmhvbWVzdGVhZC52MS5Vc2FnZRIlCgVwZWVycxgHIAMoCzIWLmhvbWVzdGVhZC52MS5QZWVyQWRkchIRCglyZXN5bmNpbmcYCCABKAgSFAoMc2tld2VkX3BlZXJzGAkgAygJEgwKBHBvcnQYCiABKA0SLAoGY2hlY2tzGAsgAygLMhwuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdENoZWNrEjIKCXdvcmtsb2FkcxgMIAMoCzIfLmhvbWVzdGVhZC52MS5IZWFydGJlYXRXb3JrbG9hZBIPCgd2ZXJzaW9uGA0gASgJEjUKD2Rpc2tfZW5jcnlwdGlvbhgOIAEoDjIcLmhvbWVzdGVhZC52MS5EaXNrRW5jcnlwdGlvbhIeChZkaXNrX2VuY3J5cHRpb25fcmVhc29uGA8gASgJEiUKB2RldmljZXMYECADKAsyFC5ob21lc3RlYWQudjEuRGV2aWNlEiwKBnNoYXJlcxgRIAMoCzIcLmhvbWVzdGVhZC52MS5IZWFydGJlYXRTaGFyZRIuCgdtaXJyb3JzGBIgAygLMh0uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdE1pcnJvciK5AQoPSGVhcnRiZWF0TWlycm9yEhEKCWNvbnRhaW5lchgBIAEoCRIOCgZmb2xkZXIYAiABKAkSEgoKZ2VuZXJhdGlvbhgDIAEoBBIPCgdhcHBsaWVkGAQgASgEEhIKCm5vdF9zeW5jZWQYBSABKAgSEAoIb3duZXJfaWQYBiABKAkSDwoHZGlmZmVycxgHIAEoCBISCgpsb2dfbnVtYmVyGAggASgEEhMKC2NhdGNoaW5nX3VwGAkgASgIIjMKDkhlYXJ0YmVhdFNoYXJlEhAKCHNoYXJlX2lkGAEgASgJEg8KB3Byb2JsZW0YAiABKAkicwoOSGVhcnRiZWF0Q2hlY2sSDAoEbmFtZRgBIAEoCRIKCgJvaxgCIAEoCBINCgVmb3VuZBgDIAEoCRILCgNmaXgYBCABKAkSDAoEbm90ZRgFIAEoCBISCgpjb250YWluZXJzGAcgAygJSgQIBhAHUgNydW4i0gEKEUhlYXJ0YmVhdFdvcmtsb2FkEgwKBG5hbWUYASABKAkSKgoFc3RhdGUYAiABKA4yGy5ob21lc3RlYWQudjEuV29ya2xvYWRTdGF0ZRIOCgZkZXRhaWwYAyABKAkSMQoNcnVubmluZ19zaW5jZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEAoIcmVzdGFydHMYBSABKA0SLgoKbmV4dF9zdGFydBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiJAoIUGVlckFkZHISCgoCaWQYASABKAkSDAoEYWRkchgCIAEoCSKjAQoFVXNhZ2USJgoCYXQYASABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKC2NwdV9wZXJjZW50GAIgASgBEhAKCG1lbV91c2VkGAMgASgEEiYKBWRpc2tzGAQgAygLMhcuaG9tZXN0ZWFkLnYxLkRpc2tVc2FnZRIjCgNncHUYBSABKAsyFi5ob21lc3RlYWQudjEuR1BVVXNhZ2UiSgoJRGlza1VzYWdlEg0KBW1vdW50GAEgASgJEgwKBHVzZWQYAiABKAQSDQoFdG90YWwYAyABKAQSEQoJYXZhaWxhYmxlGAQgASgIIlIKCEdQVVVzYWdlEhEKCWF2YWlsYWJsZRgBIAEoCBIPCgdwZXJjZW50GAIgASgBEhUKCG1lbV91c2VkGAMgASgESACIAQFCCwoJX21lbV91c2VkMvgECgtQZWVyU2VydmljZRJMCglIZWFydGJlYXQSHi5ob21lc3RlYWQudjEuSGVhcnRiZWF0UmVxdWVzdBofLmhvbWVzdGVhZC52MS5IZWFydGJlYXRSZXNwb25zZRJACgVNZXJnZRIaLmhvbWVzdGVhZC52MS5NZXJnZVJlcXVlc3QaGy5ob21lc3RlYWQudjEuTWVyZ2VSZXNwb25zZRJSCgtQdXNoUmVjb3JkcxIgLmhvbWVzdGVhZC52MS5QdXNoUmVjb3Jkc1JlcXVlc3QaIS5ob21lc3RlYWQudjEuUHVzaFJlY29yZHNSZXNwb25zZRJOCglSZXBsaWNhdGUSHi5ob21lc3RlYWQudjEuUmVwbGljYXRlUmVxdWVzdBofLmhvbWVzdGVhZC52MS5SZXBsaWNhdGVSZXNwb25zZTABEkwKCVJlbmV3Q2VydBIeLmhvbWVzdGVhZC52MS5SZW5ld0NlcnRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLlJlbmV3Q2VydFJlc3BvbnNlEkgKB01lbWJlcnMSHC5ob21lc3RlYWQudjEuTWVtYmVyc1JlcXVlc3QaHS5ob21lc3RlYWQudjEuTWVtYmVyc1Jlc3BvbnNlMAESQAoFTGVhdmUSGi5ob21lc3RlYWQudjEuTGVhdmVSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLkxlYXZlUmVzcG9uc2USWwoOSXNzdWVTZXR1cENvZGUSIy5ob21lc3RlYWQudjEuSXNzdWVTZXR1cENvZGVSZXF1ZXN0GiQuaG9tZXN0ZWFkLnYxLklzc3VlU2V0dXBDb2RlUmVzcG9uc2Uy6AMKDU1pcnJvclNlcnZpY2USXgoFQXBwbHkSJy5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUFwcGx5UmVxdWVzdBooLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlQXBwbHlSZXNwb25zZSgBMAESYgoHTGlzdGluZxIpLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlTGlzdGluZ1JlcXVlc3QaKi5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUxpc3RpbmdSZXNwb25zZTABEl8KBkJsb2NrcxIoLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlQmxvY2tzUmVxdWVzdBopLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlQmxvY2tzUmVzcG9uc2UwARJXCgRSZWFkEiYuaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VSZWFkUmVxdWVzdBonLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlUmVhZFJlc3BvbnNlElkKBEhvbGQSJi5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUhvbGRSZXF1ZXN0GicuaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VIb2xkUmVzcG9uc2UwAUKqAQoQY29tLmhvbWVzdGVhZC52MUIJUGVlclByb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_homestead_v1_public, file_homestead_v1_records, file_homestead_v1_storage]);
 
 /**
  * @generated from message homestead.v1.MirrorServiceApplyRequest
@@ -71,6 +71,13 @@ export type MirrorServiceApplyRequest = Message<"homestead.v1.MirrorServiceApply
    * @generated from field: uint64 log_number = 7;
    */
   logNumber: bigint;
+
+  /**
+   * the sequence of the first call the log keeps: a copy that lacks a call before it catches up
+   *
+   * @generated from field: uint64 first = 8;
+   */
+  first: bigint;
 };
 
 /**
@@ -79,6 +86,195 @@ export type MirrorServiceApplyRequest = Message<"homestead.v1.MirrorServiceApply
  */
 export const MirrorServiceApplyRequestSchema: GenMessage<MirrorServiceApplyRequest> = /*@__PURE__*/
   messageDesc(file_homestead_v1_peer, 0);
+
+/**
+ * @generated from message homestead.v1.MirrorServiceListingRequest
+ */
+export type MirrorServiceListingRequest = Message<"homestead.v1.MirrorServiceListingRequest"> & {
+  /**
+   * @generated from field: string container = 1;
+   */
+  container: string;
+
+  /**
+   * the folder's path in the container
+   *
+   * @generated from field: string folder = 2;
+   */
+  folder: string;
+};
+
+/**
+ * Describes the message homestead.v1.MirrorServiceListingRequest.
+ * Use `create(MirrorServiceListingRequestSchema)` to create a new message.
+ */
+export const MirrorServiceListingRequestSchema: GenMessage<MirrorServiceListingRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 1);
+
+/**
+ * @generated from message homestead.v1.MirrorServiceListingResponse
+ */
+export type MirrorServiceListingResponse = Message<"homestead.v1.MirrorServiceListingResponse"> & {
+  /**
+   * the next entries
+   *
+   * @generated from field: repeated homestead.v1.MirrorEntry entries = 1;
+   */
+  entries: MirrorEntry[];
+};
+
+/**
+ * Describes the message homestead.v1.MirrorServiceListingResponse.
+ * Use `create(MirrorServiceListingResponseSchema)` to create a new message.
+ */
+export const MirrorServiceListingResponseSchema: GenMessage<MirrorServiceListingResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 2);
+
+/**
+ * @generated from message homestead.v1.MirrorServiceBlocksRequest
+ */
+export type MirrorServiceBlocksRequest = Message<"homestead.v1.MirrorServiceBlocksRequest"> & {
+  /**
+   * @generated from field: string container = 1;
+   */
+  container: string;
+
+  /**
+   * the folder's path in the container
+   *
+   * @generated from field: string folder = 2;
+   */
+  folder: string;
+
+  /**
+   * the file's, in the folder, with / between names
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+};
+
+/**
+ * Describes the message homestead.v1.MirrorServiceBlocksRequest.
+ * Use `create(MirrorServiceBlocksRequestSchema)` to create a new message.
+ */
+export const MirrorServiceBlocksRequestSchema: GenMessage<MirrorServiceBlocksRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 3);
+
+/**
+ * @generated from message homestead.v1.MirrorServiceBlocksResponse
+ */
+export type MirrorServiceBlocksResponse = Message<"homestead.v1.MirrorServiceBlocksResponse"> & {
+  /**
+   * of the next blocks, 32 bytes each
+   *
+   * @generated from field: repeated bytes sha256 = 1;
+   */
+  sha256: Uint8Array[];
+};
+
+/**
+ * Describes the message homestead.v1.MirrorServiceBlocksResponse.
+ * Use `create(MirrorServiceBlocksResponseSchema)` to create a new message.
+ */
+export const MirrorServiceBlocksResponseSchema: GenMessage<MirrorServiceBlocksResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 4);
+
+/**
+ * @generated from message homestead.v1.MirrorServiceReadRequest
+ */
+export type MirrorServiceReadRequest = Message<"homestead.v1.MirrorServiceReadRequest"> & {
+  /**
+   * @generated from field: string container = 1;
+   */
+  container: string;
+
+  /**
+   * the folder's path in the container
+   *
+   * @generated from field: string folder = 2;
+   */
+  folder: string;
+
+  /**
+   * the file's, in the folder, with / between names
+   *
+   * @generated from field: string path = 3;
+   */
+  path: string;
+
+  /**
+   * from 0: the block at 1 MiB times it
+   *
+   * @generated from field: uint64 block = 4;
+   */
+  block: bigint;
+};
+
+/**
+ * Describes the message homestead.v1.MirrorServiceReadRequest.
+ * Use `create(MirrorServiceReadRequestSchema)` to create a new message.
+ */
+export const MirrorServiceReadRequestSchema: GenMessage<MirrorServiceReadRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 5);
+
+/**
+ * @generated from message homestead.v1.MirrorServiceReadResponse
+ */
+export type MirrorServiceReadResponse = Message<"homestead.v1.MirrorServiceReadResponse"> & {
+  /**
+   * @generated from field: bytes data = 1;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message homestead.v1.MirrorServiceReadResponse.
+ * Use `create(MirrorServiceReadResponseSchema)` to create a new message.
+ */
+export const MirrorServiceReadResponseSchema: GenMessage<MirrorServiceReadResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 6);
+
+/**
+ * @generated from message homestead.v1.MirrorServiceHoldRequest
+ */
+export type MirrorServiceHoldRequest = Message<"homestead.v1.MirrorServiceHoldRequest"> & {
+  /**
+   * @generated from field: string container = 1;
+   */
+  container: string;
+
+  /**
+   * the folder's path in the container
+   *
+   * @generated from field: string folder = 2;
+   */
+  folder: string;
+};
+
+/**
+ * Describes the message homestead.v1.MirrorServiceHoldRequest.
+ * Use `create(MirrorServiceHoldRequestSchema)` to create a new message.
+ */
+export const MirrorServiceHoldRequestSchema: GenMessage<MirrorServiceHoldRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 7);
+
+/**
+ * @generated from message homestead.v1.MirrorServiceHoldResponse
+ */
+export type MirrorServiceHoldResponse = Message<"homestead.v1.MirrorServiceHoldResponse"> & {
+  /**
+   * @generated from field: homestead.v1.MirrorHold held = 1;
+   */
+  held?: MirrorHold | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.MirrorServiceHoldResponse.
+ * Use `create(MirrorServiceHoldResponseSchema)` to create a new message.
+ */
+export const MirrorServiceHoldResponseSchema: GenMessage<MirrorServiceHoldResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 8);
 
 /**
  * @generated from message homestead.v1.MirrorServiceApplyResponse
@@ -97,7 +293,7 @@ export type MirrorServiceApplyResponse = Message<"homestead.v1.MirrorServiceAppl
  * Use `create(MirrorServiceApplyResponseSchema)` to create a new message.
  */
 export const MirrorServiceApplyResponseSchema: GenMessage<MirrorServiceApplyResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 1);
+  messageDesc(file_homestead_v1_peer, 9);
 
 /**
  * @generated from message homestead.v1.LeaveRequest
@@ -110,7 +306,7 @@ export type LeaveRequest = Message<"homestead.v1.LeaveRequest"> & {
  * Use `create(LeaveRequestSchema)` to create a new message.
  */
 export const LeaveRequestSchema: GenMessage<LeaveRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 2);
+  messageDesc(file_homestead_v1_peer, 10);
 
 /**
  * @generated from message homestead.v1.LeaveResponse
@@ -123,7 +319,7 @@ export type LeaveResponse = Message<"homestead.v1.LeaveResponse"> & {
  * Use `create(LeaveResponseSchema)` to create a new message.
  */
 export const LeaveResponseSchema: GenMessage<LeaveResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 3);
+  messageDesc(file_homestead_v1_peer, 11);
 
 /**
  * @generated from message homestead.v1.IssueSetupCodeRequest
@@ -136,7 +332,7 @@ export type IssueSetupCodeRequest = Message<"homestead.v1.IssueSetupCodeRequest"
  * Use `create(IssueSetupCodeRequestSchema)` to create a new message.
  */
 export const IssueSetupCodeRequestSchema: GenMessage<IssueSetupCodeRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 4);
+  messageDesc(file_homestead_v1_peer, 12);
 
 /**
  * @generated from message homestead.v1.IssueSetupCodeResponse
@@ -155,7 +351,7 @@ export type IssueSetupCodeResponse = Message<"homestead.v1.IssueSetupCodeRespons
  * Use `create(IssueSetupCodeResponseSchema)` to create a new message.
  */
 export const IssueSetupCodeResponseSchema: GenMessage<IssueSetupCodeResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 5);
+  messageDesc(file_homestead_v1_peer, 13);
 
 /**
  * @generated from message homestead.v1.RenewCertRequest
@@ -174,7 +370,7 @@ export type RenewCertRequest = Message<"homestead.v1.RenewCertRequest"> & {
  * Use `create(RenewCertRequestSchema)` to create a new message.
  */
 export const RenewCertRequestSchema: GenMessage<RenewCertRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 6);
+  messageDesc(file_homestead_v1_peer, 14);
 
 /**
  * @generated from message homestead.v1.RenewCertResponse
@@ -196,7 +392,7 @@ export type RenewCertResponse = Message<"homestead.v1.RenewCertResponse"> & {
  * Use `create(RenewCertResponseSchema)` to create a new message.
  */
 export const RenewCertResponseSchema: GenMessage<RenewCertResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 7);
+  messageDesc(file_homestead_v1_peer, 15);
 
 /**
  * NotLeader is the detail of the refusal of RenewCert, Leave or
@@ -226,7 +422,7 @@ export type NotLeader = Message<"homestead.v1.NotLeader"> & {
  * Use `create(NotLeaderSchema)` to create a new message.
  */
 export const NotLeaderSchema: GenMessage<NotLeader> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 8);
+  messageDesc(file_homestead_v1_peer, 16);
 
 /**
  * @generated from message homestead.v1.MembersRequest
@@ -239,7 +435,7 @@ export type MembersRequest = Message<"homestead.v1.MembersRequest"> & {
  * Use `create(MembersRequestSchema)` to create a new message.
  */
 export const MembersRequestSchema: GenMessage<MembersRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 9);
+  messageDesc(file_homestead_v1_peer, 17);
 
 /**
  * @generated from message homestead.v1.MembersResponse
@@ -293,7 +489,7 @@ export type MembersResponse = Message<"homestead.v1.MembersResponse"> & {
  * Use `create(MembersResponseSchema)` to create a new message.
  */
 export const MembersResponseSchema: GenMessage<MembersResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 10);
+  messageDesc(file_homestead_v1_peer, 18);
 
 /**
  * @generated from message homestead.v1.MergeRequest
@@ -312,7 +508,7 @@ export type MergeRequest = Message<"homestead.v1.MergeRequest"> & {
  * Use `create(MergeRequestSchema)` to create a new message.
  */
 export const MergeRequestSchema: GenMessage<MergeRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 11);
+  messageDesc(file_homestead_v1_peer, 19);
 
 /**
  * @generated from message homestead.v1.MergeResponse
@@ -338,7 +534,7 @@ export type MergeResponse = Message<"homestead.v1.MergeResponse"> & {
  * Use `create(MergeResponseSchema)` to create a new message.
  */
 export const MergeResponseSchema: GenMessage<MergeResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 12);
+  messageDesc(file_homestead_v1_peer, 20);
 
 /**
  * @generated from message homestead.v1.PushRecordsRequest
@@ -357,7 +553,7 @@ export type PushRecordsRequest = Message<"homestead.v1.PushRecordsRequest"> & {
  * Use `create(PushRecordsRequestSchema)` to create a new message.
  */
 export const PushRecordsRequestSchema: GenMessage<PushRecordsRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 13);
+  messageDesc(file_homestead_v1_peer, 21);
 
 /**
  * @generated from message homestead.v1.PushRecordsResponse
@@ -370,7 +566,7 @@ export type PushRecordsResponse = Message<"homestead.v1.PushRecordsResponse"> & 
  * Use `create(PushRecordsResponseSchema)` to create a new message.
  */
 export const PushRecordsResponseSchema: GenMessage<PushRecordsResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 14);
+  messageDesc(file_homestead_v1_peer, 22);
 
 /**
  * @generated from message homestead.v1.ReplicateRequest
@@ -389,7 +585,7 @@ export type ReplicateRequest = Message<"homestead.v1.ReplicateRequest"> & {
  * Use `create(ReplicateRequestSchema)` to create a new message.
  */
 export const ReplicateRequestSchema: GenMessage<ReplicateRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 15);
+  messageDesc(file_homestead_v1_peer, 23);
 
 /**
  * @generated from message homestead.v1.ReplicateResponse
@@ -408,7 +604,7 @@ export type ReplicateResponse = Message<"homestead.v1.ReplicateResponse"> & {
  * Use `create(ReplicateResponseSchema)` to create a new message.
  */
 export const ReplicateResponseSchema: GenMessage<ReplicateResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 16);
+  messageDesc(file_homestead_v1_peer, 24);
 
 /**
  * Record is one versioned store record.
@@ -462,7 +658,7 @@ export type Record = Message<"homestead.v1.Record"> & {
  * Use `create(RecordSchema)` to create a new message.
  */
 export const RecordSchema: GenMessage<Record> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 17);
+  messageDesc(file_homestead_v1_peer, 25);
 
 /**
  * Stamp is a record's version, a hybrid logical clock value: wall, then
@@ -496,7 +692,7 @@ export type Stamp = Message<"homestead.v1.Stamp"> & {
  * Use `create(StampSchema)` to create a new message.
  */
 export const StampSchema: GenMessage<Stamp> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 18);
+  messageDesc(file_homestead_v1_peer, 26);
 
 /**
  * DigestEntry names a record and its version, without its value.
@@ -530,7 +726,7 @@ export type DigestEntry = Message<"homestead.v1.DigestEntry"> & {
  * Use `create(DigestEntrySchema)` to create a new message.
  */
 export const DigestEntrySchema: GenMessage<DigestEntry> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 19);
+  messageDesc(file_homestead_v1_peer, 27);
 
 /**
  * @generated from message homestead.v1.HeartbeatRequest
@@ -547,7 +743,7 @@ export type HeartbeatRequest = Message<"homestead.v1.HeartbeatRequest"> & {
  * Use `create(HeartbeatRequestSchema)` to create a new message.
  */
 export const HeartbeatRequestSchema: GenMessage<HeartbeatRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 20);
+  messageDesc(file_homestead_v1_peer, 28);
 
 /**
  * @generated from message homestead.v1.HeartbeatResponse
@@ -564,7 +760,7 @@ export type HeartbeatResponse = Message<"homestead.v1.HeartbeatResponse"> & {
  * Use `create(HeartbeatResponseSchema)` to create a new message.
  */
 export const HeartbeatResponseSchema: GenMessage<HeartbeatResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 21);
+  messageDesc(file_homestead_v1_peer, 29);
 
 /**
  * Heartbeat is what a node says about itself every two seconds. It never
@@ -713,7 +909,7 @@ export type Heartbeat = Message<"homestead.v1.Heartbeat"> & {
  * Use `create(HeartbeatSchema)` to create a new message.
  */
 export const HeartbeatSchema: GenMessage<Heartbeat> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 22);
+  messageDesc(file_homestead_v1_peer, 30);
 
 /**
  * HeartbeatMirror is how far the sender's copy of a Synced folder has come:
@@ -781,6 +977,13 @@ export type HeartbeatMirror = Message<"homestead.v1.HeartbeatMirror"> & {
    * @generated from field: uint64 log_number = 8;
    */
   logNumber: bigint;
+
+  /**
+   * the copy catches up from its owner by comparison
+   *
+   * @generated from field: bool catching_up = 9;
+   */
+  catchingUp: boolean;
 };
 
 /**
@@ -788,7 +991,7 @@ export type HeartbeatMirror = Message<"homestead.v1.HeartbeatMirror"> & {
  * Use `create(HeartbeatMirrorSchema)` to create a new message.
  */
 export const HeartbeatMirrorSchema: GenMessage<HeartbeatMirror> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 23);
+  messageDesc(file_homestead_v1_peer, 31);
 
 /**
  * HeartbeatShare is why the sender can't use a share now.
@@ -816,7 +1019,7 @@ export type HeartbeatShare = Message<"homestead.v1.HeartbeatShare"> & {
  * Use `create(HeartbeatShareSchema)` to create a new message.
  */
 export const HeartbeatShareSchema: GenMessage<HeartbeatShare> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 24);
+  messageDesc(file_homestead_v1_peer, 32);
 
 /**
  * HeartbeatCheck is one Doctor check on the sender.
@@ -866,7 +1069,7 @@ export type HeartbeatCheck = Message<"homestead.v1.HeartbeatCheck"> & {
  * Use `create(HeartbeatCheckSchema)` to create a new message.
  */
 export const HeartbeatCheckSchema: GenMessage<HeartbeatCheck> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 25);
+  messageDesc(file_homestead_v1_peer, 33);
 
 /**
  * HeartbeatWorkload is the sender's report of one of its containers.
@@ -920,7 +1123,7 @@ export type HeartbeatWorkload = Message<"homestead.v1.HeartbeatWorkload"> & {
  * Use `create(HeartbeatWorkloadSchema)` to create a new message.
  */
 export const HeartbeatWorkloadSchema: GenMessage<HeartbeatWorkload> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 26);
+  messageDesc(file_homestead_v1_peer, 34);
 
 /**
  * @generated from message homestead.v1.PeerAddr
@@ -946,7 +1149,7 @@ export type PeerAddr = Message<"homestead.v1.PeerAddr"> & {
  * Use `create(PeerAddrSchema)` to create a new message.
  */
 export const PeerAddrSchema: GenMessage<PeerAddr> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 27);
+  messageDesc(file_homestead_v1_peer, 35);
 
 /**
  * @generated from message homestead.v1.Usage
@@ -983,7 +1186,7 @@ export type Usage = Message<"homestead.v1.Usage"> & {
  * Use `create(UsageSchema)` to create a new message.
  */
 export const UsageSchema: GenMessage<Usage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 28);
+  messageDesc(file_homestead_v1_peer, 36);
 
 /**
  * @generated from message homestead.v1.DiskUsage
@@ -1018,7 +1221,7 @@ export type DiskUsage = Message<"homestead.v1.DiskUsage"> & {
  * Use `create(DiskUsageSchema)` to create a new message.
  */
 export const DiskUsageSchema: GenMessage<DiskUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 29);
+  messageDesc(file_homestead_v1_peer, 37);
 
 /**
  * @generated from message homestead.v1.GPUUsage
@@ -1048,7 +1251,7 @@ export type GPUUsage = Message<"homestead.v1.GPUUsage"> & {
  * Use `create(GPUUsageSchema)` to create a new message.
  */
 export const GPUUsageSchema: GenMessage<GPUUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 30);
+  messageDesc(file_homestead_v1_peer, 38);
 
 /**
  * PeerService is called by cluster nodes only. It is served behind
@@ -1234,12 +1437,84 @@ export const MirrorService: GenService<{
    *     node holds another generation as current, or is
    *     stopping
    *
+   * A copy that differs, or that lacks calls the log no longer keeps (the
+   * first request's first), catches up from its owner by comparison, with
+   * the four calls below: Listing, Blocks and Read, until few of its
+   * blocks differ, and then a last comparison under Hold. Once it holds
+   * what the owner's copy held at the Hold's position, it takes the
+   * owner's stream from the call after.
+   *
    * @generated from rpc homestead.v1.MirrorService.Apply
    */
   apply: {
     methodKind: "bidi_streaming";
     input: typeof MirrorServiceApplyRequestSchema;
     output: typeof MirrorServiceApplyResponseSchema;
+  },
+  /**
+   * Listing streams every entry of the responder's copy of one Synced
+   * folder (MirrorEntry): the folder itself first, then each folder before
+   * what it holds. The copy is the responder's own, as the folder's owner,
+   * or one it keeps for the owner, which a new owner takes over from. It is
+   * read as it is, as its owner's container changes it, unless a Hold holds
+   * its changes.
+   *
+   * Listing, Blocks, Read and Hold answer a node of the container's list.
+   *
+   *   Refusal                                                Code
+   *   the caller is no node of the container's list          PermissionDenied
+   *   this node keeps no copy of that Synced folder, or a    NotFound
+   *     file is no longer there
+   *   a path isn't a clean path in the folder, or a block    InvalidArgument
+   *     is past what a file can hold
+   *   a file is no regular file                              FailedPrecondition
+   *   the copy can't be held now: its container's folders    Unavailable
+   *     aren't mounted here, or the copy is in use on this
+   *     node
+   *
+   * @generated from rpc homestead.v1.MirrorService.Listing
+   */
+  listing: {
+    methodKind: "server_streaming";
+    input: typeof MirrorServiceListingRequestSchema;
+    output: typeof MirrorServiceListingResponseSchema;
+  },
+  /**
+   * Blocks streams the SHA-256 of each 1 MiB block of one file of the copy,
+   * in order: the last may be shorter.
+   *
+   * @generated from rpc homestead.v1.MirrorService.Blocks
+   */
+  blocks: {
+    methodKind: "server_streaming";
+    input: typeof MirrorServiceBlocksRequestSchema;
+    output: typeof MirrorServiceBlocksResponseSchema;
+  },
+  /**
+   * Read returns one 1 MiB block of one file of the copy: fewer bytes for
+   * its last, and none past its end.
+   *
+   * @generated from rpc homestead.v1.MirrorService.Read
+   */
+  read: {
+    methodKind: "unary";
+    input: typeof MirrorServiceReadRequestSchema;
+    output: typeof MirrorServiceReadResponseSchema;
+  },
+  /**
+   * Hold holds the changing calls of the responder's own copy, as the
+   * folder's owner, while the stream is open, for at most 2 s: they wait in
+   * the FUSE layer. It answers once they are held, with the copy as they
+   * find it (MirrorHold), and the stream ends as the hold does. A copy the
+   * responder keeps for another node changes only by that node's stream:
+   * Hold answers with its position, holds nothing, and ends.
+   *
+   * @generated from rpc homestead.v1.MirrorService.Hold
+   */
+  hold: {
+    methodKind: "server_streaming";
+    input: typeof MirrorServiceHoldRequestSchema;
+    output: typeof MirrorServiceHoldResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_homestead_v1_peer, 1);
