@@ -11,7 +11,15 @@ import {
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
-import { ELIGIBLE_ID, LEADER_ID, REMOVED_ID, fixtureTransport, viewThenHold, type FixtureOverrides } from "../testing/fixtures";
+import {
+  ELIGIBLE_ID,
+  LEADER_ID,
+  REMOVED_ID,
+  WORKER_ID,
+  fixtureTransport,
+  viewThenHold,
+  type FixtureOverrides,
+} from "../testing/fixtures";
 
 const MEDIA = create(ShareSchema, {
   id: "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70",
@@ -78,6 +86,44 @@ function saysNoneOf(): void {
 
 function saveButton(): HTMLButtonElement {
   return within(dialog()).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+}
+
+function browseButton(): HTMLButtonElement {
+  return within(dialog()).getByRole("button", { name: "Browse" }) as HTMLButtonElement;
+}
+
+// The folder picker, open over the share's dialog.
+function picker(): HTMLElement {
+  return screen.getByRole("dialog", { name: /^Folders on / });
+}
+
+// The folder the picker shows.
+function shownFolder(): string | null | undefined {
+  return picker().querySelector(".path")?.textContent;
+}
+
+// The picker's rows: each one's name, why it can't be a share's folder,
+// and whether it can be gone into.
+function pickerRows(): [string, string, boolean][] {
+  const buttons = within(picker()).getByRole("list", { name: "Folders" }).querySelectorAll("button");
+  return [...buttons].map((b) => [
+    (b.querySelector("bdi") ?? b).textContent ?? "",
+    b.querySelector(".hint")?.textContent ?? "",
+    !b.disabled,
+  ]);
+}
+
+function pickerButton(name: string | RegExp): HTMLButtonElement {
+  return within(picker()).getByRole("button", { name }) as HTMLButtonElement;
+}
+
+// Opens the picker for a new share on pi-garage, with the folder so far.
+async function browseOnPiGarage(folder = ""): Promise<void> {
+  await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+  await fireEvent.change(nodeBox(), { target: { value: ELIGIBLE_ID } });
+  await fireEvent.input(box("Folder on that node"), { target: { value: folder } });
+  await fireEvent.click(browseButton());
+  await vi.waitFor(() => expect(shownFolder()).toBeTruthy());
 }
 
 afterEach(() => {
@@ -201,6 +247,91 @@ describe("Storage", () => {
     expect(remove.disabled).toBe(true);
     // Why it can't be removed is on the page, and is the button's description.
     expect(screen.getByRole("button", { name: "Remove Media", description: "Used by jellyfin, sonarr" })).toBe(remove);
+  });
+
+  it("greys Browse until a node is chosen, and while that node is offline, saying so", async () => {
+    renderStorage(create(WorkloadsViewSchema, {}));
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+    expect(browseButton().disabled).toBe(true);
+    await fireEvent.change(nodeBox(), { target: { value: WORKER_ID } });
+    expect(browseButton().disabled).toBe(true);
+    expect(dialog().textContent).toContain("pi-attic is offline");
+    await fireEvent.change(nodeBox(), { target: { value: ELIGIBLE_ID } });
+    expect(browseButton().disabled).toBe(false);
+    expect(dialog().textContent).not.toContain("is offline");
+  });
+
+  it("picks a folder on the node, going into folders and up, and Choose fills in the folder", async () => {
+    renderStorage(create(WorkloadsViewSchema, {}));
+    await browseOnPiGarage();
+    expect(picker().querySelector("h2")?.textContent).toBe("Folders on pi-garage");
+    expect(shownFolder()).toBe("/");
+    expect(pickerRows()).toEqual([
+      ["root", "Homestead can't read there", false],
+      ["srv", "", true],
+      ["var", "Homestead's own folder", true],
+    ]);
+    await fireEvent.click(pickerButton(/^srv/));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv"));
+    expect(pickerRows()).toEqual([
+      ["Up", "", true],
+      ["media", "", true],
+      ["photos", "", true],
+    ]);
+    await fireEvent.click(pickerButton(/^media/));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv/media"));
+    expect(within(picker()).getByText("No folders")).toBeTruthy();
+    await fireEvent.click(pickerButton("Up"));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv"));
+    await fireEvent.click(pickerButton(/^photos/));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv/photos"));
+    saysNoneOf();
+    await fireEvent.click(pickerButton("Choose"));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
+    expect(box("Folder on that node").value).toBe("/srv/photos");
+  });
+
+  it("greys a folder that can't be a share's, saying why, and Choose on one", async () => {
+    renderStorage(create(WorkloadsViewSchema, {}));
+    await browseOnPiGarage("/var/lib");
+    expect(shownFolder()).toBe("/var/lib");
+    expect(pickerRows()).toEqual([
+      ["Up", "", true],
+      ["homestead", "Homestead's own folder", false],
+    ]);
+    expect(pickerButton("Choose").disabled).toBe(true);
+    expect(within(picker()).getByText("Can't choose: Homestead's own folder")).toBeTruthy();
+    await fireEvent.click(pickerButton("Up"));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/var"));
+    expect(pickerButton("Choose").disabled).toBe(true);
+  });
+
+  it("starts at the folder so far if the node lists it, and at / if not; Cancel leaves the folder as it was", async () => {
+    renderStorage(create(WorkloadsViewSchema, { shares: [PHOTOS] }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Edit Photos" }));
+    await fireEvent.click(browseButton());
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv/photos"));
+    await fireEvent.click(pickerButton("Up"));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv"));
+    await fireEvent.click(pickerButton("Cancel"));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
+    expect(box("Folder on that node").value).toBe("/srv/photos");
+    for (const folder of ["/srv/films", "srv/photos"]) {
+      await fireEvent.input(box("Folder on that node"), { target: { value: folder } });
+      await fireEvent.click(browseButton());
+      await vi.waitFor(() => expect(shownFolder()).toBe("/"));
+      await fireEvent.click(pickerButton("Cancel"));
+      await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
+      expect(box("Folder on that node").value).toBe(folder);
+    }
+  });
+
+  it("says when a folder holds more folders than the picker shows", async () => {
+    renderStorage(create(WorkloadsViewSchema, {}), {
+      browse: () => ({ folders: [{ name: "d0000", canOpen: true }], more: true }),
+    });
+    await browseOnPiGarage();
+    expect(within(picker()).getByText("First 1000 folders")).toBeTruthy();
   });
 
   it("removes a share once asked", async () => {

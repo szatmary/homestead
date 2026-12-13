@@ -2,7 +2,8 @@
      a node, and a folder on that node, which the node checks before the
      cluster saves the share. A new share starts with no node chosen, and an
      edit of a share whose node is no longer a member shows that node,
-     greyed: either way Save waits for a member node. -->
+     greyed: either way Save waits for a member node. Browse picks the
+     folder on the node chosen, once it is online (FolderPicker). -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { untrack } from "svelte";
@@ -12,6 +13,7 @@
   import { shareNode } from "../lib/shares";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
+  import FolderPicker from "./FolderPicker.svelte";
 
   let {
     share,
@@ -39,7 +41,9 @@
   );
   // The share the dialog edits, if its node is not a member.
   const gone = $derived(share !== null && !approved.some((n) => n.id === share.nodeId) ? share : null);
-  const onMember = $derived(approved.some((n) => n.id === fields.nodeId));
+  // The member node chosen, if one is.
+  const member = $derived(approved.find((n) => n.id === fields.nodeId));
+  let browsing = $state(false);
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -65,20 +69,50 @@
       {#if gone}<option value={gone.nodeId} disabled>{shareNode(gone)}</option>{/if}
     </select>
     <label for="{uid}-path">Folder on that node</label>
-    <input
-      id="{uid}-path"
-      bind:value={fields.path}
-      placeholder="/srv/media"
-      autocomplete="off"
-      spellcheck="false"
-      disabled={call.running}
-    />
+    <div class="folder">
+      <input
+        id="{uid}-path"
+        bind:value={fields.path}
+        placeholder="/srv/media"
+        autocomplete="off"
+        spellcheck="false"
+        disabled={call.running}
+      />
+      <button type="button" disabled={call.running || !member?.connected} onclick={() => (browsing = true)}>
+        Browse
+      </button>
+    </div>
+    {#if member && !member.connected}<p class="hint"><bdi>{member.name}</bdi> is offline</p>{/if}
   </form>
 
   {#snippet actions()}
     <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>
-    <button type="submit" form="{uid}-form" class="primary" disabled={call.running || !onMember}>
+    <button type="submit" form="{uid}-form" class="primary" disabled={call.running || !member}>
       {call.running ? "Checking…" : "Save"}
     </button>
   {/snippet}
 </CallDialog>
+
+{#if browsing && member}
+  <FolderPicker
+    nodeId={member.id}
+    nodeName={member.name}
+    start={fields.path}
+    {shares}
+    onchoose={(path) => (fields.path = path)}
+    onclose={() => (browsing = false)}
+  />
+{/if}
+
+<style>
+  .folder {
+    display: flex;
+    gap: 0.5rem;
+    max-width: 24rem;
+  }
+
+  .folder input {
+    flex: 1;
+    min-width: 0;
+  }
+</style>
