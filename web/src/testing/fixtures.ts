@@ -188,7 +188,7 @@ const FIXTURE_FOLDERS: Readonly<Record<string, MessageInitShape<typeof SharesSer
     ],
   },
   "/srv/media": {},
-  "/srv/music": { writeProblem: "needs `sudo homestead fix` on pi-garage" },
+  "/srv/music": { writeProblem: "needs sudo homestead fix on pi-garage" },
   "/srv/photos": {},
   "/var": { problem: OWN_FOLDER, folders: [{ name: "lib", problem: OWN_FOLDER, canOpen: true }] },
   "/var/lib": { problem: OWN_FOLDER, folders: [{ name: "homestead", problem: OWN_FOLDER }] },
@@ -304,7 +304,7 @@ export function eligibleNode(): Node {
         name: "Podman",
         ok: false,
         found: "not installed",
-        fix: "sudo apt install podman",
+        fix: "install Podman 4.9 or later",
       }),
       create(DoctorCheckSchema, { name: "systemd", ok: true, found: "257" }),
     ],
@@ -334,7 +334,7 @@ export function offlineWorkerNode(): Node {
     connected: false,
     lastHeard: timestampFromDate(WORKER_LAST_HEARD),
     // What it found before it went offline: the page does not show it.
-    checks: [create(DoctorCheckSchema, { name: "Podman", ok: false, found: "not installed", fix: "sudo apt install podman" })],
+    checks: [create(DoctorCheckSchema, { name: "Podman", ok: false, found: "not installed", fix: "install Podman 4.9 or later" })],
   });
 }
 

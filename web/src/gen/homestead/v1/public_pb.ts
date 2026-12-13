@@ -1810,7 +1810,7 @@ export type SharesServiceBrowseResponse = Message<"homestead.v1.SharesServiceBro
 
   /**
    * Why a writable share of the folder would wait, in a few words, as
-   * "needs `sudo homestead fix` on hub1": the node can list the folder, not
+   * "needs sudo homestead fix on hub1": the node can list the folder, not
    * write in it. Empty if it can write in it.
    *
    * @generated from field: string write_problem = 5;
@@ -2720,7 +2720,7 @@ export type Share = Message<"homestead.v1.Share"> & {
   /**
    * The connected nodes that can't use it now, ordered by node name: those
    * that use it, and its own node, when the folder can't be used as the
-   * share needs, as "needs `sudo homestead fix` on hub1".
+   * share needs, as "needs sudo homestead fix on hub1".
    *
    * @generated from field: repeated homestead.v1.ShareProblem problems = 7;
    */
@@ -3707,7 +3707,7 @@ export const SharesService: GenService<{
    * its folder: it is a folder, not one where Homestead keeps its own files
    * nor /dev, and the homestead account can list it. A writable share of a
    * folder the account can't write in is saved all the same: its node then
-   * reports the problem "needs `sudo homestead fix` on hub1" with it, and its
+   * reports the problem "needs sudo homestead fix on hub1" with it, and its
    * containers wait, until the command has run there. A folder macOS keeps
    * from the account is saved too, with "needs Full Disk Access on hub1". An
    * edit that keeps the node and the folder isn't checked again. Access:

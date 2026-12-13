@@ -835,7 +835,8 @@ export const LocalService: GenService<{
    * Each check is taken in as this node's latest, which its heartbeats
    * carry. It answers in every state: a node that is not a member keeps no
    * share, and lists none. Unavailable on a member that has no list of its
-   * shares yet, as just after the daemon starts.
+   * shares yet, as just after the daemon starts, and when the check takes
+   * over 10 seconds, as on a network filesystem that hangs.
    *
    * @generated from rpc homestead.v1.LocalService.ShareFolders
    */

@@ -3624,7 +3624,7 @@ type SharesServiceBrowseResponse struct {
 	Unlisted string `protobuf:"bytes,1,opt,name=unlisted,proto3" json:"unlisted,omitempty"`
 	Problem  string `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"` // why the folder can't be a share's, in a few words; empty if it can
 	// Why a writable share of the folder would wait, in a few words, as
-	// "needs `sudo homestead fix` on hub1": the node can list the folder, not
+	// "needs sudo homestead fix on hub1": the node can list the folder, not
 	// write in it. Empty if it can write in it.
 	WriteProblem  string           `protobuf:"bytes,5,opt,name=write_problem,json=writeProblem,proto3" json:"write_problem,omitempty"`
 	Folders       []*BrowsedFolder `protobuf:"bytes,3,rep,name=folders,proto3" json:"folders,omitempty"` // its first folders, sorted by name, in any case: at most 1000
@@ -5142,7 +5142,7 @@ type Share struct {
 	UsedBy      []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`                  // the containers whose Remote folders use it, sorted
 	// The connected nodes that can't use it now, ordered by node name: those
 	// that use it, and its own node, when the folder can't be used as the
-	// share needs, as "needs `sudo homestead fix` on hub1".
+	// share needs, as "needs sudo homestead fix on hub1".
 	Problems      []*ShareProblem `protobuf:"bytes,7,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

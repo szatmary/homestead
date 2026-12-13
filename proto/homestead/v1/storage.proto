@@ -15,13 +15,13 @@ enum FileOp {
   FILE_OP_SETATTR = 3; // handle, or path when handle is 0; setattr; attr
   FILE_OP_READDIR = 4; // path; entries
   FILE_OP_OPEN = 5; // path, flags; handle
-  FILE_OP_CREATE = 6; // path, flags, mode; handle, attr
+  FILE_OP_CREATE = 6; // path, flags, mode, umask; handle, attr
   FILE_OP_READ = 7; // handle, offset, size; data
   FILE_OP_WRITE = 8; // handle, offset, data; written
   FILE_OP_FSYNC = 9; // handle
   FILE_OP_FSYNCDIR = 10; // path
   FILE_OP_RELEASE = 11; // handle
-  FILE_OP_MKDIR = 12; // path, mode; attr
+  FILE_OP_MKDIR = 12; // path, mode, umask; attr
   FILE_OP_REMOVE = 13; // path: a file, link or empty folder
   FILE_OP_RENAME = 14; // path, new_path
   FILE_OP_LINK = 15; // path, the existing file; new_path, the new name; attr
@@ -39,6 +39,11 @@ message FileCallRequest {
   uint64 handle = 5; // an open file, as OPEN or CREATE answered it
   FileOpenFlags flags = 6;
   uint32 mode = 7; // the mode bits asked for: setuid and setgid are never set
+  // CREATE and MKDIR: the umask of the process that makes the file, which
+  // mode doesn't take in yet. The backend follows POSIX: in a folder with
+  // a default ACL the file takes its ACL from it and from mode, and the
+  // umask is ignored; elsewhere its mode is mode without the umask's bits.
+  uint32 umask = 12;
   int64 offset = 8;
   uint32 size = 9; // the most bytes to read
   bytes data = 10;
@@ -365,6 +370,14 @@ service StorageClientService {
   //     mounted here
   //   the folder broke: a call couldn't be logged            FailedPrecondition
   rpc Hold(StorageClientServiceHoldRequest) returns (stream StorageClientServiceHoldResponse);
+
+  // Status answers at once with the status of every mount the client has,
+  // as Sync does, and changes nothing: the daemon asks it once a
+  // heartbeat, so that a share that can be used again shows so within one.
+  //
+  //   Refusal                                                Code
+  //   the client is stopping                                 Unavailable
+  rpc Status(StorageClientServiceStatusRequest) returns (StorageClientServiceStatusResponse);
 }
 
 message StorageClientServiceHoldRequest {
@@ -406,6 +419,12 @@ message MirrorEntry {
   int64 mtime_unix_nano = 4; // a file's
   string target = 5; // a symbolic link's
   uint64 ino = 6; // on the responder's disk: the names of one file share it
+}
+
+message StorageClientServiceStatusRequest {}
+
+message StorageClientServiceStatusResponse {
+  repeated StorageMountStatus mounts = 1;
 }
 
 message StorageClientServiceSyncRequest {

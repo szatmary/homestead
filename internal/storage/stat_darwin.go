@@ -83,3 +83,8 @@ func setTimes(file *os.File, atime, mtime *int64) error {
 	}
 	return setErr
 }
+
+// hasDefaultACL reports whether dir, an open folder, has a default ACL:
+// never, on a Mac, whose inherited ACL entries leave a file's mode to the
+// umask.
+func hasDefaultACL(dir *os.File) (bool, error) { return false, nil }

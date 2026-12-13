@@ -490,7 +490,7 @@ func TestCheckTakesAFolderTheAccountCantWriteIn(t *testing.T) {
 		t.Errorf("CheckRemoteFolder of a folder the account can't write in = %v", err)
 	}
 
-	const needsFix = "needs `sudo homestead fix` on hub1"
+	const needsFix = "needs sudo homestead fix on hub1"
 	if err := FolderAccess("hub1", locked, own, false); err == nil || err.Error() != needsFix || ProblemOf(err) != pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE {
 		t.Errorf("FolderAccess of a writable share's folder the account can't write in = %v (%v); want %q, CANT_WRITE", err, ProblemOf(err), needsFix)
 	}

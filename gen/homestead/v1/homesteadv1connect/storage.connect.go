@@ -40,6 +40,9 @@ const (
 	StorageClientServiceSyncProcedure = "/homestead.v1.StorageClientService/Sync"
 	// StorageClientServiceHoldProcedure is the procedure name of the StorageClientService's Hold RPC.
 	StorageClientServiceHoldProcedure = "/homestead.v1.StorageClientService/Hold"
+	// StorageClientServiceStatusProcedure is the procedure name of the StorageClientService's Status
+	// RPC.
+	StorageClientServiceStatusProcedure = "/homestead.v1.StorageClientService/Status"
 )
 
 var (
@@ -413,6 +416,13 @@ var (
 			Procedure:  StorageClientServiceHoldProcedure,
 		}
 	})
+	storageClientServiceStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("StorageClientService").Methods().ByName("Status"),
+			Procedure:  StorageClientServiceStatusProcedure,
+		}
+	})
 )
 
 // StorageClientServiceClient is a client for the homestead.v1.StorageClientService service.
@@ -455,6 +465,13 @@ type StorageClientServiceClient interface {
 	//     mounted here
 	//   the folder broke: a call couldn't be logged            FailedPrecondition
 	Hold(context.Context, *v1.StorageClientServiceHoldRequest) (StorageClientServiceHoldClientStream, error)
+	// Status answers at once with the status of every mount the client has,
+	// as Sync does, and changes nothing: the daemon asks it once a
+	// heartbeat, so that a share that can be used again shows so within one.
+	//
+	//   Refusal                                                Code
+	//   the client is stopping                                 Unavailable
+	Status(context.Context, *v1.StorageClientServiceStatusRequest) (*v1.StorageClientServiceStatusResponse, error)
 }
 
 // NewStorageClientServiceClient constructs a client for the homestead.v1.StorageClientService
@@ -525,6 +542,13 @@ type StorageClientServiceHandler interface {
 	//     mounted here
 	//   the folder broke: a call couldn't be logged            FailedPrecondition
 	Hold(context.Context, *v1.StorageClientServiceHoldRequest, StorageClientServiceHoldServerStream) error
+	// Status answers at once with the status of every mount the client has,
+	// as Sync does, and changes nothing: the daemon asks it once a
+	// heartbeat, so that a share that can be used again shows so within one.
+	//
+	//   Refusal                                                Code
+	//   the client is stopping                                 Unavailable
+	Status(context.Context, *v1.StorageClientServiceStatusRequest) (*v1.StorageClientServiceStatusResponse, error)
 }
 
 // RegisterStorageClientServiceHandler registers svc as the homestead.v1.StorageClientService
@@ -534,6 +558,7 @@ func RegisterStorageClientServiceHandler(server *connect.Server, svc StorageClie
 	server.Register(
 		connect.Method{Spec: storageClientServiceSyncSpec(), Handler: adapter.sync},
 		connect.Method{Spec: storageClientServiceHoldSpec(), Handler: adapter.hold},
+		connect.Method{Spec: storageClientServiceStatusSpec(), Handler: adapter.status},
 	)
 }
 
@@ -564,6 +589,10 @@ func (UnimplementedStorageClientServiceHandler) Hold(context.Context, *v1.Storag
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageClientService.Hold is not implemented")
 }
 
+func (UnimplementedStorageClientServiceHandler) Status(context.Context, *v1.StorageClientServiceStatusRequest) (*v1.StorageClientServiceStatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.StorageClientService.Status is not implemented")
+}
+
 type storageClientServiceClient struct {
 	client *connect.Client
 }
@@ -582,6 +611,14 @@ func (c *storageClientServiceClient) Hold(ctx context.Context, req *v1.StorageCl
 		return StorageClientServiceHoldClientStream{}, err
 	}
 	return StorageClientServiceHoldClientStream{stream: stream}, nil
+}
+
+func (c *storageClientServiceClient) Status(ctx context.Context, req *v1.StorageClientServiceStatusRequest) (*v1.StorageClientServiceStatusResponse, error) {
+	var res v1.StorageClientServiceStatusResponse
+	if err := c.client.CallUnary(ctx, storageClientServiceStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 type storageClientServiceHandler struct{ svc StorageClientServiceHandler }
@@ -604,4 +641,16 @@ func (h storageClientServiceHandler) hold(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	return h.svc.Hold(ctx, &req, StorageClientServiceHoldServerStream{stream: stream})
+}
+
+func (h storageClientServiceHandler) status(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.StorageClientServiceStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Status(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

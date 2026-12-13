@@ -1420,7 +1420,7 @@ type SharesServiceClient interface {
 	// its folder: it is a folder, not one where Homestead keeps its own files
 	// nor /dev, and the homestead account can list it. A writable share of a
 	// folder the account can't write in is saved all the same: its node then
-	// reports the problem "needs `sudo homestead fix` on hub1" with it, and its
+	// reports the problem "needs sudo homestead fix on hub1" with it, and its
 	// containers wait, until the command has run there. A folder macOS keeps
 	// from the account is saved too, with "needs Full Disk Access on hub1". An
 	// edit that keeps the node and the folder isn't checked again. Access:
@@ -1460,7 +1460,7 @@ type SharesServiceHandler interface {
 	// its folder: it is a folder, not one where Homestead keeps its own files
 	// nor /dev, and the homestead account can list it. A writable share of a
 	// folder the account can't write in is saved all the same: its node then
-	// reports the problem "needs `sudo homestead fix` on hub1" with it, and its
+	// reports the problem "needs sudo homestead fix on hub1" with it, and its
 	// containers wait, until the command has run there. A folder macOS keeps
 	// from the account is saved too, with "needs Full Disk Access on hub1". An
 	// edit that keeps the node and the folder isn't checked again. Access:

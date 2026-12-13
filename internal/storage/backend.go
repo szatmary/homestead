@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"os"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -239,7 +240,7 @@ func (f *folder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	case pb.FileOp_FILE_OP_OPEN:
 		resp.Handle, err = f.open(req.GetPath(), req.GetFlags())
 	case pb.FileOp_FILE_OP_CREATE:
-		resp.Handle, resp.Attr, err = f.create(req.GetPath(), req.GetFlags(), req.GetMode())
+		resp.Handle, resp.Attr, err = f.create(req.GetPath(), req.GetFlags(), req.GetMode(), req.GetUmask())
 	case pb.FileOp_FILE_OP_READ:
 		resp.Data, err = f.read(req.GetHandle(), req.GetOffset(), req.GetSize())
 	case pb.FileOp_FILE_OP_WRITE:
@@ -253,7 +254,7 @@ func (f *folder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	case pb.FileOp_FILE_OP_RELEASE:
 		err = f.release(req.GetHandle())
 	case pb.FileOp_FILE_OP_MKDIR:
-		resp.Attr, err = f.mkdir(req.GetPath(), req.GetMode())
+		resp.Attr, err = f.mkdir(req.GetPath(), req.GetMode(), req.GetUmask())
 	case pb.FileOp_FILE_OP_REMOVE:
 		err = f.remove(req.GetPath())
 	case pb.FileOp_FILE_OP_RENAME:
@@ -372,11 +373,21 @@ func fileMode(mode uint32) os.FileMode {
 	return m
 }
 
-// create opens the file at path, making it with mode if it isn't there. The
-// file it makes gets mode exactly (fileMode), whatever the umask: os.Root
-// makes a file with no more than the permission bits, so it is set
-// afterwards. A file that was there keeps its mode.
-func (f *folder) create(path string, flags *pb.FileOpenFlags, mode uint32) (uint64, *pb.FileAttr, error) {
+// create opens the file at path, making it if it isn't there with mode,
+// as POSIX does with umask, its maker's: in a folder with a default ACL
+// (inheritsACL), the file takes its ACL from it and from mode, and the
+// umask is ignored, so the access the ACL gives others is kept; elsewhere
+// it gets mode without the umask's bits exactly (fileMode), whatever this
+// process's umask: os.Root makes a file with no more than the permission
+// bits, so they are set afterwards. A file that was there keeps its mode.
+func (f *folder) create(path string, flags *pb.FileOpenFlags, mode, umask uint32) (uint64, *pb.FileAttr, error) {
+	inherits, err := f.inheritsACL(path)
+	if err != nil {
+		return 0, nil, err
+	}
+	if !inherits {
+		mode &^= umask
+	}
 	file, err := f.root.OpenFile(path, openFlags(flags)|os.O_CREATE|os.O_EXCL, fileMode(mode&0o777))
 	made := err == nil
 	if errors.Is(err, os.ErrExist) && !flags.GetExclusive() {
@@ -385,7 +396,7 @@ func (f *folder) create(path string, flags *pb.FileOpenFlags, mode uint32) (uint
 	if err != nil {
 		return 0, nil, err
 	}
-	if made {
+	if made && !inherits {
 		if err := file.Chmod(fileMode(mode)); err != nil {
 			return 0, nil, errors.Join(err, file.Close())
 		}
@@ -521,19 +532,52 @@ func (f *folder) truncate(path string, size int64) error {
 	return errors.Join(file.Truncate(size), file.Close())
 }
 
-// mkdir makes the folder at path with mode exactly (fileMode), whatever the
-// umask: os.Root makes a folder with no more than the permission bits, so
-// it is set afterwards, which also takes away the setgid a folder gets from
-// one above it. The runtime makes a nested folder's mount point with mode
-// 01755.
-func (f *folder) mkdir(path string, mode uint32) (*pb.FileAttr, error) {
+// mkdir makes the folder at path with mode, as POSIX does with umask, its
+// maker's, as create makes a file: in a folder with a default ACL it takes
+// its ACLs from it and from mode, and only the sticky bit is set
+// afterwards, with the permission bits the ACL gave; elsewhere it gets
+// mode without the umask's bits exactly (fileMode), whatever this
+// process's umask: os.Root makes a folder with no more than the permission
+// bits, so they are set afterwards. Either way the setgid a folder gets
+// from one above it is taken away. The runtime makes a nested folder's
+// mount point with mode 01755.
+func (f *folder) mkdir(path string, mode, umask uint32) (*pb.FileAttr, error) {
+	inherits, err := f.inheritsACL(path)
+	if err != nil {
+		return nil, err
+	}
+	if !inherits {
+		mode &^= umask
+	}
 	if err := f.root.Mkdir(path, fileMode(mode&0o777)); err != nil {
 		return nil, err
 	}
-	if err := f.root.Chmod(path, fileMode(mode)); err != nil {
+	want := fileMode(mode)
+	if inherits {
+		info, err := f.root.Lstat(path)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) == want&os.ModeSticky {
+			return f.attrOf(info), nil
+		}
+		want = info.Mode().Perm() | want&os.ModeSticky
+	}
+	if err := f.root.Chmod(path, want); err != nil {
 		return nil, err
 	}
 	return f.lstat(path)
+}
+
+// inheritsACL reports whether the folder that holds path has a default
+// ACL, which a file made there takes its ACL from (hasDefaultACL).
+func (f *folder) inheritsACL(path string) (bool, error) {
+	dir, err := f.root.Open(filepath.Dir(path))
+	if err != nil {
+		return false, err
+	}
+	has, err := hasDefaultACL(dir)
+	return has, errors.Join(err, dir.Close())
 }
 
 // remove removes the file, link or empty folder at path.

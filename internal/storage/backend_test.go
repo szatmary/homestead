@@ -48,16 +48,16 @@ func TestBackendConfined(t *testing.T) {
 	if err := os.Symlink("/etc", filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.mkdir("a", 0o755); err != nil {
+	if _, err := f.mkdir("a", 0o755, 0); err != nil {
 		t.Fatal(err)
 	}
 	for name, err := range map[string]error{
 		"lstat ../x":           second(f.lstat("../x")),
-		"create a/../../x":     third(f.create("a/../../x", writable, 0o644)),
+		"create a/../../x":     third(f.create("a/../../x", writable, 0o644, 0)),
 		"lstat link/passwd":    second(f.lstat("link/passwd")),
 		"open link/passwd":     second(f.open("link/passwd", &pb.FileOpenFlags{})),
 		"readdir link":         second(f.readdir("link")),
-		"mkdir ../made":        second(f.mkdir("../made", 0o755)),
+		"mkdir ../made":        second(f.mkdir("../made", 0o755, 0)),
 		"rename a to ../moved": f.rename("a", "../moved"),
 		"symlink ../x":         second(f.symlink("target", "../x")),
 		"link a/../../linked":  second(f.link("a", "a/../../linked")),
@@ -87,10 +87,10 @@ func TestCreateKeepsAskedMode(t *testing.T) {
 	t.Cleanup(func() { syscall.Umask(old) })
 	f, dir := testFolder(t, 1)
 
-	if _, err := f.mkdir("d", 0o1755); err != nil {
+	if _, err := f.mkdir("d", 0o1755, 0); err != nil {
 		t.Fatal(err)
 	}
-	fh, attr, err := f.create("file", writable, 0o644)
+	fh, attr, err := f.create("file", writable, 0o644, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,22 +111,53 @@ func TestCreateKeepsAskedMode(t *testing.T) {
 	}
 }
 
-// A folder never gives a file or folder setuid or setgid, however it is
-// asked to: a file made setuid in a share's folder would run as the
-// homestead account for anyone on the node who can reach it.
-func TestFolderNeverSetsSetuidOrSetgid(t *testing.T) {
+// A file or folder made in a folder with no default ACL gets the mode asked
+// for without the bits of its maker's umask, which the kernel passes
+// beside it, whatever this process's umask.
+func TestCreateTakesTheMakersUmask(t *testing.T) {
+	old := syscall.Umask(0o077)
+	t.Cleanup(func() { syscall.Umask(old) })
 	f, dir := testFolder(t, 1)
-	if _, err := f.mkdir("d", 0o3755); err != nil {
+	if _, err := f.mkdir("d", 0o1777, 0o027); err != nil {
 		t.Fatal(err)
 	}
-	fh, _, err := f.create("made", writable, 0o4755)
+	fh, attr, err := f.create("file", writable, 0o666, 0o022)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := f.release(fh); err != nil {
 		t.Fatal(err)
 	}
-	fh, _, err = f.create("changed", writable, 0o755)
+	for name, want := range map[string]os.FileMode{"d": os.ModeDir | os.ModeSticky | 0o750, "file": 0o644} {
+		info, err := os.Lstat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode() != want {
+			t.Errorf("%s on disk is %v, want %v", name, info.Mode(), want)
+		}
+	}
+	if attr.GetMode()&0o7777 != 0o644 {
+		t.Errorf("create answered mode %o, want 644", attr.GetMode()&0o7777)
+	}
+}
+
+// A folder never gives a file or folder setuid or setgid, however it is
+// asked to: a file made setuid in a share's folder would run as the
+// homestead account for anyone on the node who can reach it.
+func TestFolderNeverSetsSetuidOrSetgid(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	if _, err := f.mkdir("d", 0o3755, 0); err != nil {
+		t.Fatal(err)
+	}
+	fh, _, err := f.create("made", writable, 0o4755, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.release(fh); err != nil {
+		t.Fatal(err)
+	}
+	fh, _, err = f.create("changed", writable, 0o755, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,12 +188,12 @@ func TestFolderNeverSetsSetuidOrSetgid(t *testing.T) {
 // never reaches a file opened since; so does a released one.
 func TestStaleHandleFails(t *testing.T) {
 	before, dir := testFolder(t, 1)
-	stale, _, err := before.create("old", writable, 0o644)
+	stale, _, err := before.create("old", writable, 0o644, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	after := openTestFolder(t, dir, 2)
-	fresh, _, err := after.create("new", writable, 0o644)
+	fresh, _, err := after.create("new", writable, 0o644, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +262,7 @@ func TestTruncateBySetattr(t *testing.T) {
 // the file has no name: the folder is left as it was.
 func TestSetattrByHandleOfUnlinkedFile(t *testing.T) {
 	f, dir := testFolder(t, 1)
-	fh, _, err := f.create("tmp", writable, 0o644)
+	fh, _, err := f.create("tmp", writable, 0o644, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +292,7 @@ func TestSetattrByHandleOfUnlinkedFile(t *testing.T) {
 
 func TestFsyncdir(t *testing.T) {
 	f, _ := testFolder(t, 1)
-	if _, err := f.mkdir("sub", 0o755); err != nil {
+	if _, err := f.mkdir("sub", 0o755, 0); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range []string{".", "sub"} {

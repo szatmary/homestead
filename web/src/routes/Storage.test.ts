@@ -62,7 +62,7 @@ const FILMS = create(ShareSchema, {
   nodeId: ELIGIBLE_ID,
   nodeName: "pi-garage",
   path: "/srv/films",
-  problems: [{ nodeId: ELIGIBLE_ID, nodeName: "pi-garage", problem: "needs `sudo homestead fix` on pi-garage" }],
+  problems: [{ nodeId: ELIGIBLE_ID, nodeName: "pi-garage", problem: "needs sudo homestead fix on pi-garage" }],
 });
 // Used is Media, used by two containers, one of whose nodes can't reach it.
 const USED = create(ShareSchema, {
@@ -315,7 +315,7 @@ describe("Storage", () => {
   it("shows the problem a share's own node reports in its own words, as one that needs the fix there", async () => {
     renderStorage(create(WorkloadsViewSchema, { shares: [FILMS] }));
     const rows = (await screen.findAllByRole("row")).slice(1);
-    expect(rows[1]?.textContent).toBe("needs `sudo homestead fix` on pi-garage");
+    expect(rows[1]?.textContent).toBe("needs sudo homestead fix on pi-garage");
     saysNoneOf();
   });
 
@@ -376,7 +376,7 @@ describe("Storage", () => {
     expect(box("Folder on that node").value).toBe("/srv/music");
     expect(box("Read only").checked).toBe(false);
     expect(box("Read only").disabled).toBe(false);
-    const needs = "needs `sudo homestead fix` on pi-garage";
+    const needs = "needs sudo homestead fix on pi-garage";
     expect(within(dialog()).getByText(needs)).toBeTruthy();
     saysNoneOf();
     await fireEvent.click(box("Read only"));
@@ -390,7 +390,7 @@ describe("Storage", () => {
   });
 
   it("says nothing of the fix once a folder Homestead can write is chosen, or the folder is changed by hand", async () => {
-    const needs = "needs `sudo homestead fix` on pi-garage";
+    const needs = "needs sudo homestead fix on pi-garage";
     renderStorage(create(WorkloadsViewSchema, {}));
     await browseOnPiGarage("/srv/music");
     await fireEvent.click(pickerButton("Choose"));

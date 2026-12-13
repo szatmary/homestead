@@ -709,7 +709,7 @@ service SharesService {
   // its folder: it is a folder, not one where Homestead keeps its own files
   // nor /dev, and the homestead account can list it. A writable share of a
   // folder the account can't write in is saved all the same: its node then
-  // reports the problem "needs `sudo homestead fix` on hub1" with it, and its
+  // reports the problem "needs sudo homestead fix on hub1" with it, and its
   // containers wait, until the command has run there. A folder macOS keeps
   // from the account is saved too, with "needs Full Disk Access on hub1". An
   // edit that keeps the node and the folder isn't checked again. Access:
@@ -749,7 +749,7 @@ message SharesServiceBrowseResponse {
   string unlisted = 1;
   string problem = 2; // why the folder can't be a share's, in a few words; empty if it can
   // Why a writable share of the folder would wait, in a few words, as
-  // "needs `sudo homestead fix` on hub1": the node can list the folder, not
+  // "needs sudo homestead fix on hub1": the node can list the folder, not
   // write in it. Empty if it can write in it.
   string write_problem = 5;
   repeated BrowsedFolder folders = 3; // its first folders, sorted by name, in any case: at most 1000
@@ -1071,7 +1071,7 @@ message Share {
   repeated string used_by = 6; // the containers whose Remote folders use it, sorted
   // The connected nodes that can't use it now, ordered by node name: those
   // that use it, and its own node, when the folder can't be used as the
-  // share needs, as "needs `sudo homestead fix` on hub1".
+  // share needs, as "needs sudo homestead fix on hub1".
   repeated ShareProblem problems = 7;
 }
 

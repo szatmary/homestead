@@ -119,7 +119,7 @@ func TestBrowseSaysWhatTheAccountCantDo(t *testing.T) {
 	if err != nil || len(page.GetFolders()) != 2 || !page.GetFolders()[0].GetCantWrite() || page.GetFolders()[0].GetProblem() != "" || page.GetFolders()[1].GetCantWrite() || page.GetWriteProblem() != "" {
 		t.Errorf("BrowseFolder = %v, %v; want locked not writable, with no problem, and unlisted not", page, err)
 	}
-	const needsFix = "needs `sudo homestead fix` on hub1"
+	const needsFix = "needs sudo homestead fix on hub1"
 	if page, err := BrowseFolder(t.Context(), "hub1", filepath.Join(folder, "locked"), nil, log); err != nil || page.GetWriteProblem() != needsFix || page.GetProblem() != "" {
 		t.Errorf("BrowseFolder of the folder the account can't write in = %v, %v; want %q, with no problem", page, err, needsFix)
 	}

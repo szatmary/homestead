@@ -1,7 +1,8 @@
 <!-- The Doctor (spec §6.8): for each APPROVED node, what it checked of what it
      needs to run containers. Nodes with a failed check come first. A failure
-     shows its fix, and a fix typed at the node says on which node, with a
-     button that copies it; a note shows what it says as plain text. An
+     shows its fix: a command typed at the node as code, saying on which
+     node, with a button that copies it; any other fix, as where to set
+     something, as plain text, as a note shows what it says. An
      offline node shows only that it is offline: its last results are
      stale. -->
 <script lang="ts">
@@ -73,10 +74,12 @@
               {#if check.containers.length > 0}
                 <bdi class="affects">Affects: {check.containers.join(", ")}</bdi>
               {/if}
-              <code class="fix">{check.fix}</code>
               {@const command = TYPED_AT_NODE.find((c) => c === check.fix)}
-              {#if command}
+              {#if !command}
+                <bdi class="says">{check.fix}</bdi>
+              {:else}
                 {@const key = `${node.id}/${i}`}
+                <code class="fix">{command}</code>
                 <div class="copy">
                   <span>on <bdi>{node.name}</bdi></span>
                   <button

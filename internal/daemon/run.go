@@ -160,6 +160,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("discovery", func() error { return c.findPeers(ctx) })
 	tasks.start("the doctor", func() error { return c.runDoctor(ctx) })
 	tasks.start("share folders", func() error { return c.shareFolders.run(ctx) })
+	tasks.start("the storage-client's shares", func() error { return c.folders.watchShares(ctx) })
 	tasks.start("workloads", func() error { return c.runWorkloads(ctx) })
 	tasks.start("leaving", func() error {
 		select {
