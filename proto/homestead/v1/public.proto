@@ -1008,7 +1008,7 @@ enum SyncedState {
   SYNCED_STATE_UNSPECIFIED = 0;
   SYNCED_STATE_IN_SYNC = 1; // the copy holds every call the owner's holds; the owner's own copy is in sync unless NOT_SYNCED
   SYNCED_STATE_BEHIND = 2; // the node is connected, and its copy holds fewer calls
-  SYNCED_STATE_CATCHING_UP = 3; // the copy differs, or is partly copied: it catches up by comparison, or waits to
+  SYNCED_STATE_CATCHING_UP = 3; // the copy differs, is partly copied, or holds calls of a later generation than the owner's record: it catches up by comparison, or waits to
   SYNCED_STATE_DOWN = 4; // the node is not connected
   SYNCED_STATE_NOT_SYNCED = 5; // the owner's own copy, while no other node of the list is connected: a sync returns once that copy alone is synced
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -143,6 +144,37 @@ func TestViewReportsSyncedCopies(t *testing.T) {
 	}
 }
 
+// A copy ahead of the owner's last report is in sync: the nodes report at
+// different moments, so one that took the owner's calls since is ahead of
+// it. A copy of a later generation than the synced record's is catching
+// up: its calls are of an owner this node doesn't know yet, or of one a
+// split made, and a catch-up from the owner's throws them away.
+func TestViewSyncedCopyAheadOrOfALaterGeneration(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	hub1, hub2, hub3 := uuid.New(), uuid.New(), uuid.New()
+	n.addLinuxNode(t, hub1, "hub1")
+	n.addLinuxNode(t, hub2, "hub2")
+	n.addLinuxNode(t, hub3, "hub3")
+	create(t, s, "db", "[Homestead]\nNodes="+hub1.String()+" "+hub2.String()+" "+hub3.String()+"\nSynced=/data\n\n[Container]\nImage=r.io/x\n")
+	n.own(t, "db", hub1)
+	at := func(generation, applied uint64) []membership.MirrorPosition {
+		return []membership.MirrorPosition{{Container: "db", Folder: "/data", Owner: hub1, Generation: generation, LogNumber: 1, Applied: applied}}
+	}
+	n.hear(hub1, membership.Report{Mirrors: at(1, 40)})
+	n.hear(hub2, membership.Report{Mirrors: at(1, 42)})
+	n.hear(hub3, membership.Report{Mirrors: at(2, 1)})
+
+	want := []syncedRow{
+		{"hub1", "/data", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+		{"hub2", "/data", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+		{"hub3", "/data", pb.SyncedState_SYNCED_STATE_CATCHING_UP},
+	}
+	if got := syncedRows(t, s); !slices.Equal(got, want) {
+		t.Fatalf("the copies = %v\nwant %v", got, want)
+	}
+}
+
 // A container that no node owns yet, which has no synced record, judges
 // each copy against the furthest any node reports; and the node a container
 // runs on has a row though its list no longer names it.
@@ -177,6 +209,44 @@ func TestViewSyncedCopiesOfNoOwnerAndOfAnUnlistedOwner(t *testing.T) {
 	}
 	if got := syncedRows(t, s); !slices.Equal(got, want) {
 		t.Fatalf("with hub1, unlisted, the owner, the copies = %v\nwant %v", got, want)
+	}
+}
+
+// Watch sends the view again as a container's Synced folders change owner,
+// without waiting for the next tick.
+func TestWatchSendsOnSyncedOwnerChange(t *testing.T) {
+	n := newFakeNode(t)
+	client, _ := serve(t, n)
+	s := n.service(t)
+	hub1, hub2, hub3 := uuid.New(), uuid.New(), uuid.New()
+	n.addLinuxNode(t, hub1, "hub1")
+	n.addLinuxNode(t, hub2, "hub2")
+	n.addLinuxNode(t, hub3, "hub3")
+	create(t, s, "db", syncedFile(hub2, hub3))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stream, err := client.Watch(ctx, &pb.WorkloadsServiceWatchRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	copies := func() int {
+		t.Helper()
+		m, err := stream.Receive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(m.GetView().GetWorkloads()[0].GetSynced())
+	}
+	if got := copies(); got != 4 {
+		t.Fatalf("the first view has %d copies, want hub2's and hub3's of /data and /config", got)
+	}
+
+	// hub1, which the list doesn't name, becomes the owner: its copies join
+	// the view at once.
+	n.own(t, "db", hub1)
+	if got := copies(); got != 6 {
+		t.Fatalf("the view after hub1 became the owner has %d copies, want hub1's too", got)
 	}
 }
 

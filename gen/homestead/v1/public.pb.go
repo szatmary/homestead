@@ -86,7 +86,7 @@ const (
 	SyncedState_SYNCED_STATE_UNSPECIFIED SyncedState = 0
 	SyncedState_SYNCED_STATE_IN_SYNC     SyncedState = 1 // the copy holds every call the owner's holds; the owner's own copy is in sync unless NOT_SYNCED
 	SyncedState_SYNCED_STATE_BEHIND      SyncedState = 2 // the node is connected, and its copy holds fewer calls
-	SyncedState_SYNCED_STATE_CATCHING_UP SyncedState = 3 // the copy differs, or is partly copied: it catches up by comparison, or waits to
+	SyncedState_SYNCED_STATE_CATCHING_UP SyncedState = 3 // the copy differs, is partly copied, or holds calls of a later generation than the owner's record: it catches up by comparison, or waits to
 	SyncedState_SYNCED_STATE_DOWN        SyncedState = 4 // the node is not connected
 	SyncedState_SYNCED_STATE_NOT_SYNCED  SyncedState = 5 // the owner's own copy, while no other node of the list is connected: a sync returns once that copy alone is synced
 )

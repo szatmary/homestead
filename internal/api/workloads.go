@@ -322,7 +322,7 @@ func (s workloadsService) List(context.Context, *pb.WorkloadsServiceListRequest)
 
 // Watch sends the containers as they stand, then the whole view again each
 // time it differs from the last one sent, until the call ends. It wakes as
-// a workload, node, token or session record is stored, and every
+// a record of a kind in workloadWakes is stored, and every
 // membership.Interval, which brings the states the nodes report; woken, it
 // authenticates the call's credential again before it reads the view, as
 // NodesService.Watch does, and ends as it does.
@@ -351,12 +351,13 @@ func (s workloadsService) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatch
 }
 
 // workloadWakes holds the kinds of record whose change wakes WorkloadsService
-// Watch: the containers, where they are assigned, the nodes it lists them
-// on, the shares, and the tokens and sessions that its caller's credential
-// names.
+// Watch: the containers, where they are assigned, which node owns their
+// Synced folders, the nodes it lists them on, the shares, and the tokens and
+// sessions that its caller's credential names.
 var workloadWakes = map[store.Kind]bool{
 	store.KindWorkload:   true,
 	store.KindAssignment: true,
+	store.KindSynced:     true,
 	store.KindNode:       true,
 	store.KindShare:      true,
 	store.KindToken:      true,

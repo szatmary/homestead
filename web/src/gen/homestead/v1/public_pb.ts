@@ -3209,7 +3209,7 @@ export enum SyncedState {
   BEHIND = 2,
 
   /**
-   * the copy differs, or is partly copied: it catches up by comparison, or waits to
+   * the copy differs, is partly copied, or holds calls of a later generation than the owner's record: it catches up by comparison, or waits to
    *
    * @generated from enum value: SYNCED_STATE_CATCHING_UP = 3;
    */

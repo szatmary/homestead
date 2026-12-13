@@ -55,10 +55,11 @@ func (s workloadsService) newCopySight(nodes []*pb.NodeRecord) (copySight, error
 // longer names it, ordered as the Nodes list is (nodeOrder). nodes holds
 // every node record by id.
 //
-// Each copy is judged against the owner's, as the owner last reported it
-// (copyState). With no owner, before the container first runs, or no
-// report of the owner's copy, it is judged against the furthest copy the
-// nodes report: the one placement would start the container on.
+// Each copy is judged against the owner's, as the owner last reported it,
+// and against the generation of the synced record (copyState). With no
+// owner, before the container first runs, or no report of the owner's
+// copy, it is judged against the furthest copy the nodes report: the one
+// placement would start the container on.
 func (c copySight) copiesOf(name string, fields *pb.WorkloadFields, nodes map[string]*pb.NodeRecord) []*pb.SyncedCopy {
 	if len(fields.GetSynced()) == 0 {
 		return nil
@@ -80,12 +81,14 @@ func (c copySight) copiesOf(name string, fields *pb.WorkloadFields, nodes map[st
 
 	var out []*pb.SyncedCopy
 	for _, folder := range fields.GetSynced() {
-		reference, ok := membership.MirrorPosition{}, false
+		judge := yardstick{}
+		ok := false
 		if owned {
-			reference, ok = c.position(owner.Owner, name, folder)
+			judge.owner, judge.generation = owner.Owner, owner.Generation
+			judge.reference, ok = c.position(owner.Owner, name, folder)
 		}
 		if !ok {
-			reference = c.furthest(holders, name, folder)
+			judge.reference = c.furthest(holders, name, folder)
 		}
 		for _, rec := range holders {
 			id := uuid.MustParse(rec.GetId())
@@ -94,7 +97,7 @@ func (c copySight) copiesOf(name string, fields *pb.WorkloadFields, nodes map[st
 				NodeId:   rec.GetId(),
 				NodeName: rec.GetName(),
 				Folder:   folder,
-				State:    copyState(owned && id == owner.Owner, c.connected[id], p, reference),
+				State:    judge.state(id, c.connected[id], p),
 			})
 		}
 	}
@@ -127,23 +130,35 @@ func (c copySight) furthest(nodes []*pb.NodeRecord, container, folder string) me
 	return best
 }
 
-// copyState returns how p, a node's copy of a Synced folder, stands against
-// reference, the copy it is judged against: down when its node isn't
-// connected; catching up when it differs or is partly copied, as only a
-// copy that isn't the owner's mounted one can be; for the owner's own copy,
-// not synced when it says so, and in sync otherwise; for any other, behind
-// when it holds fewer calls than reference, and in sync otherwise. A copy
-// ahead of the owner's holds every call the owner's does: it is the copy
-// the owner takes over from, while the owner's catches up.
-func copyState(isOwner, connected bool, p, reference membership.MirrorPosition) pb.SyncedState {
+// yardstick is what every node's copy of one Synced folder is judged by.
+type yardstick struct {
+	reference  membership.MirrorPosition // the copy each is judged against
+	owner      uuid.UUID                 // the synced record's owner; uuid.Nil with no record
+	generation uint64                    // the synced record's generation, from 1; 0 with no record
+}
+
+// state returns how p, node's copy, stands: down when node isn't
+// connected; catching up when the copy differs or is partly copied, as only
+// a copy that isn't the owner's mounted one can be, or holds calls of a
+// later generation than the record's, which a catch-up from the owner's
+// throws away; for the owner's own copy, not synced when it says so, and in
+// sync otherwise; for any other, behind when it holds fewer calls than the
+// reference, and in sync otherwise.
+//
+// A copy ahead of the reference holds every call the reference does. The
+// nodes report at different moments, so a copy that took the owner's calls
+// since its last report is ahead of it; and in a takeover the copy the
+// owner catches up from is ahead of the owner's.
+func (y yardstick) state(node uuid.UUID, connected bool, p membership.MirrorPosition) pb.SyncedState {
+	isOwner := y.owner != uuid.Nil && node == y.owner
 	switch {
 	case !connected:
 		return pb.SyncedState_SYNCED_STATE_DOWN
-	case p.CatchingUp || p.Differs:
+	case p.CatchingUp || p.Differs, y.generation > 0 && p.Generation > y.generation:
 		return pb.SyncedState_SYNCED_STATE_CATCHING_UP
 	case isOwner && p.NotSynced:
 		return pb.SyncedState_SYNCED_STATE_NOT_SYNCED
-	case !isOwner && p.Compare(reference) < 0:
+	case !isOwner && p.Compare(y.reference) < 0:
 		return pb.SyncedState_SYNCED_STATE_BEHIND
 	}
 	return pb.SyncedState_SYNCED_STATE_IN_SYNC
