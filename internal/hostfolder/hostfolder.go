@@ -19,8 +19,10 @@
 // by that directory's own path. Nothing is looked up inside the folder
 // checked, and nothing but search permission is needed on the folders
 // above it, as for a bind; a share's folder is opened to read, which its
-// share needs all the same (OpenDir). Away from the node, as a definition
-// is saved, there is only the text to check (CheckWritten).
+// share needs all the same (OpenDir). A folder picker opens a folder the
+// same way, and checks each name in it there, not by the folder's path
+// again (Folder.CheckName). Away from the node, as a definition is saved,
+// there is only the text to check (CheckWritten).
 package hostfolder
 
 import (
@@ -80,39 +82,76 @@ func isInside(path, dir string) bool {
 // isn't there holds nothing, and is left out. Something other than a
 // folder at path is syscall.ENOTDIR.
 func OpenDir(path string, ownDirs []string) (*os.File, error) {
-	dir, refusal, err := Open(path, ownDirs)
+	f, err := Open(path, ownDirs)
 	if err != nil {
 		return nil, err
 	}
-	if refusal != nil {
-		return nil, errors.Join(refusal, dir.Close())
+	if f.Refusal != nil {
+		return nil, errors.Join(f.Refusal, f.Close())
 	}
-	return dir, nil
+	return f.File, nil
 }
 
-// Open opens the folder at path as OpenDir does, and returns it with the
-// refusal OpenDir would give of it, if any, as a folder picker lists a
-// folder that holds one of ownDirs, or is one.
-func Open(path string, ownDirs []string) (dir *os.File, refusal error, err error) {
+// Folder is a folder open to read for a folder picker (Open), which may
+// list a folder OpenDir refuses, as one that holds a directory of
+// Homestead's: the rule's refusal of it, if any, and the names in it,
+// checked by the rule in the folder opened (CheckName).
+type Folder struct {
+	*os.File
+	Refusal error // OpenDir's refusal of the folder; nil if it has none
+
+	path  string   // the folder's path, with no symbolic links on it
+	chain []fileID // what each folder from / to the folder is
+	rule  *rule
+}
+
+// Open opens the folder at path as OpenDir does, with OpenDir's refusal of
+// it, if any, for a folder picker.
+func Open(path string, ownDirs []string) (*Folder, error) {
+	r, err := ruleOf(ownDirs)
+	if err != nil {
+		return nil, err
+	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	w, err := walk(resolved)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer w.close()
 	fd, id, err := w.open(unix.O_RDONLY | unix.O_DIRECTORY)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	dir = os.NewFile(uintptr(fd), resolved)
-	refusal, err = check(append(w.ids, id), true, ownDirs)
-	if err != nil {
-		return nil, nil, errors.Join(err, dir.Close())
+	chain := append(w.ids, id)
+	return &Folder{
+		File:    os.NewFile(uintptr(fd), resolved),
+		Refusal: r.check(chain, true),
+		path:    resolved,
+		chain:   chain,
+		rule:    r,
+	}, nil
+}
+
+// CheckName checks name, in f, as Check checks a path, but looked up in
+// the folder opened, not by its path: a folder by what it is, a symbolic
+// link by what it leads to (Check), and anything else by f. Nothing named
+// name is fs.ErrNotExist.
+func (f *Folder) CheckName(name string) error {
+	path := filepath.Join(f.path, name)
+	var st unix.Stat_t
+	if err := unix.Fstatat(int(f.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return &fs.PathError{Op: "stat", Path: path, Err: err}
 	}
-	return dir, refusal, nil
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFLNK:
+		return f.rule.checkPath(path)
+	case unix.S_IFDIR:
+		return f.rule.check(slices.Concat(f.chain, []fileID{idOf(&st)}), true)
+	}
+	return f.rule.check(f.chain, false)
 }
 
 // Check checks the file at path on this node, as the source of a volume or
@@ -121,6 +160,35 @@ func Open(path string, ownDirs []string) (dir *os.File, refusal error, err error
 // else by the folder it is in, which may not be /dev or one of ownDirs,
 // nor lie inside one. Nothing at path is fs.ErrNotExist.
 func Check(path string, ownDirs []string) error {
+	r, err := ruleOf(ownDirs)
+	if err != nil {
+		return err
+	}
+	return r.checkPath(path)
+}
+
+// rule is what the rule needs to know on this node: what /dev is, and the
+// directories where Homestead keeps its own files.
+type rule struct {
+	dev  fileID
+	owns []ownDir
+}
+
+// ruleOf finds out what the rule needs to know on this node, for ownDirs.
+func ruleOf(ownDirs []string) (*rule, error) {
+	dev, err := statPath("/dev")
+	if err != nil {
+		return nil, err
+	}
+	owns, err := ownDirsOf(ownDirs)
+	if err != nil {
+		return nil, err
+	}
+	return &rule{dev: dev, owns: owns}, nil
+}
+
+// checkPath checks path as Check does.
+func (r *rule) checkPath(path string) error {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return err
@@ -138,37 +206,28 @@ func Check(path string, ownDirs []string) error {
 	if isDir {
 		chain = append(chain, id)
 	}
-	refusal, err := check(chain, isDir, ownDirs)
-	return errors.Join(refusal, err)
+	return r.check(chain, isDir)
 }
 
 // check returns the refusal of chain, what each folder on a path is, from
-// /, if it passes /dev (ErrDevices), or one of ownDirs (*OwnFolderError);
-// or, if holds, its last is a folder above one of ownDirs (*OwnFolderError,
-// with Holds). Its error is that of finding what /dev and ownDirs are.
-func check(chain []fileID, holds bool, ownDirs []string) (refusal, err error) {
-	dev, err := statPath("/dev")
-	if err != nil {
-		return nil, err
+// /, if it passes /dev (ErrDevices), or one of the own directories
+// (*OwnFolderError); or, if holds, its last is a folder above one of them
+// (*OwnFolderError, with Holds); nil otherwise.
+func (r *rule) check(chain []fileID, holds bool) error {
+	if slices.Contains(chain, r.dev) {
+		return ErrDevices
 	}
-	if slices.Contains(chain, dev) {
-		return ErrDevices, nil
-	}
-	owns, err := ownDirsOf(ownDirs)
-	if err != nil {
-		return nil, err
-	}
-	for _, o := range owns {
+	for _, o := range r.owns {
 		if slices.Contains(chain, o.id) {
-			return &OwnFolderError{Dir: o.path}, nil
+			return &OwnFolderError{Dir: o.path}
 		}
 	}
-	for _, o := range owns {
+	for _, o := range r.owns {
 		if holds && slices.Contains(o.above, chain[len(chain)-1]) {
-			return &OwnFolderError{Dir: o.path, Holds: true}, nil
+			return &OwnFolderError{Dir: o.path, Holds: true}
 		}
 	}
-	return nil, nil
+	return nil
 }
 
 // fileID is what a file is on disk: its device and inode.

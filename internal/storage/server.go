@@ -229,12 +229,20 @@ func (s *ShareServer) Check(ctx context.Context, req *pb.ShareServiceCheckReques
 }
 
 // Browse lists a folder's folders for a share's folder picker, as
-// storage.proto states (browseFolder), for a node that may lead.
+// storage.proto states (browseFolder), for a node that may lead, until the
+// caller gives up.
 func (s *ShareServer) Browse(ctx context.Context, req *pb.ShareServiceBrowseRequest) (*pb.ShareServiceBrowseResponse, error) {
 	if err := s.mayAsk(ctx, req.GetPath()); err != nil {
 		return nil, err
 	}
-	return browseFolder(req.GetPath(), s.ownDirs)
+	resp, err := browseFolder(ctx, req.GetPath(), s.ownDirs, s.log)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return nil, err // the caller gave up: its code is the context's
+	case err != nil:
+		return nil, connect.NewError(connect.CodeInternal, err.Error()).WithCause(err)
+	}
+	return resp, nil
 }
 
 // mayAsk returns nil if the caller of ctx may ask about dir, a folder on

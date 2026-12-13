@@ -1,15 +1,22 @@
 package storage
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
 	"testing"
 
 	"connectrpc.com/connect/v2"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/hostfolder"
 )
 
 const (
@@ -44,7 +51,7 @@ func browseTree(t *testing.T) (folder, dataDir string) {
 
 func browse(t *testing.T, dir string, own ...string) *pb.ShareServiceBrowseResponse {
 	t.Helper()
-	resp, err := browseFolder(dir, own)
+	resp, err := browseFolder(t.Context(), dir, own, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("browseFolder(%s) = %v", dir, err)
 	}
@@ -136,6 +143,91 @@ func TestBrowseListsTheFirstThousand(t *testing.T) {
 	}
 }
 
+// Of a folder of many files and a few folders, the folders are listed.
+func TestBrowseListsTheFoldersAmongManyFiles(t *testing.T) {
+	folder := t.TempDir()
+	for i := range 3000 {
+		if err := os.WriteFile(filepath.Join(folder, fmt.Sprintf("f%04d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{"zebra", "Apple", "mango"} {
+		if err := os.Mkdir(filepath.Join(folder, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []row{{"Apple", noProblem, true}, {"mango", noProblem, true}, {"zebra", noProblem, true}}
+	if resp := browse(t, folder); !slices.Equal(rows(resp), want) || resp.GetMore() {
+		t.Errorf("Browse of 3000 files and 3 folders = %v, more %v; want %v", rows(resp), resp.GetMore(), want)
+	}
+}
+
+// A listing stops once its context ends.
+func TestBrowseStopsWhenItsContextEnds(t *testing.T) {
+	folder, _ := browseTree(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if resp, err := browseFolder(ctx, folder, nil, slog.New(slog.DiscardHandler)); !errors.Is(err, context.Canceled) {
+		t.Errorf("Browse with its context ended = %v, %v; want context.Canceled", resp, err)
+	}
+	if _, err := BrowseFolder(ctx, "hub1", folder, nil, slog.New(slog.DiscardHandler)); err == nil || err.Error() != "hub1 didn't answer" {
+		t.Errorf("BrowseFolder with its context ended = %v, want \"hub1 didn't answer\"", err)
+	}
+}
+
+// A folder whose check fails for a reason of its own, as a dead network
+// folder's, is listed as one Homestead can't read, not to be gone into, and
+// the reason is logged: the rest are listed.
+func TestBrowseRowThatCantBeChecked(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.Mkdir(filepath.Join(folder, "remote"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := hostfolder.Open(folder, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var logged strings.Builder
+	dead := &fs.PathError{Op: "stat", Path: filepath.Join(folder, "remote"), Err: syscall.ENOTCONN}
+	got, listed := folderRow(f, folder, "remote", dead, slog.New(slog.NewTextHandler(&logged, nil)))
+	if !listed || got.GetProblem() != cantRead || got.GetCanOpen() {
+		t.Errorf("the row of a folder whose check failed = %v, listed %v; want it, Homestead can't read there, not to be gone into", got, listed)
+	}
+	if !strings.Contains(logged.String(), "remote") || !strings.Contains(logged.String(), syscall.ENOTCONN.Error()) {
+		t.Errorf("the log says %q; want the folder and its error", logged.String())
+	}
+}
+
+// The rows are judged in the folder opened, not by its path again: a
+// folder put at that path since leaves them as they were.
+func TestBrowseJudgesTheFolderOpened(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes in any folder: the test needs an account a folder shuts out")
+	}
+	parent := t.TempDir()
+	folder := filepath.Join(parent, "media")
+	if err := os.MkdirAll(filepath.Join(folder, "films"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := hostfolder.Open(folder, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := errors.Join(
+		os.Rename(folder, filepath.Join(parent, "moved")),
+		os.Mkdir(folder, 0o755),
+		os.Mkdir(filepath.Join(folder, "films"), 0o500),
+	); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := listFolders(t.Context(), f, folder, slog.New(slog.DiscardHandler))
+	if err != nil || !slices.Equal(rows(resp), []row{{"films", noProblem, true}}) {
+		t.Errorf("the listing of a folder moved as it was listed = %v, %v; want the folder opened's films, which can be a share's", resp, err)
+	}
+}
+
 // A folder whose name isn't UTF-8 is left out, and the rest are listed. A
 // file system that refuses such a name, as macOS's does, skips the test.
 func TestBrowseLeavesOutANameThatIsntUTF8(t *testing.T) {
@@ -178,6 +270,8 @@ func TestBrowseRemoteFolder(t *testing.T) {
 	client, ctx := s.client(t, s.b)
 	_, err = client.Browse(ctx, &pb.ShareServiceBrowseRequest{Path: "srv/media"})
 	wantCode(t, "Browse of a relative path", err, connect.CodeInvalidArgument)
+	_, err = client.Browse(ctx, &pb.ShareServiceBrowseRequest{Path: filepath.Join(s.folder, strings.Repeat("a", 300))})
+	wantCode(t, "Browse of a folder that can't be listed", err, connect.CodeInternal)
 	s.port.stop()
 	if _, err := BrowseRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 is offline" {
 		t.Errorf("BrowseRemoteFolder with the node away = %v, want \"hub1 is offline\"", err)
@@ -187,11 +281,12 @@ func TestBrowseRemoteFolder(t *testing.T) {
 // BrowseFolder lists a folder on this node in words for the page.
 func TestBrowseFolderOnThisNode(t *testing.T) {
 	folder, dataDir := browseTree(t)
-	resp, err := BrowseFolder("hub1", filepath.Join(folder, "outer"), []string{dataDir})
+	log := slog.New(slog.DiscardHandler)
+	resp, err := BrowseFolder(t.Context(), "hub1", filepath.Join(folder, "outer"), []string{dataDir}, log)
 	if err != nil || resp.GetProblem() != "Homestead's own folder" || len(resp.GetFolders()) != 1 || resp.GetFolders()[0].GetProblem() != "Homestead's own folder" || resp.GetFolders()[0].GetCanOpen() {
 		t.Errorf("BrowseFolder = %v, %v; want the data directory, Homestead's own, not to be gone into", resp, err)
 	}
-	if resp, err := BrowseFolder("hub1", filepath.Join(folder, "nothing"), nil); err != nil || resp.GetUnlisted() != "no such folder on hub1" {
+	if resp, err := BrowseFolder(t.Context(), "hub1", filepath.Join(folder, "nothing"), nil, log); err != nil || resp.GetUnlisted() != "no such folder on hub1" {
 		t.Errorf("BrowseFolder of nothing = %v, %v; want \"no such folder on hub1\"", resp, err)
 	}
 	if _, err := problemWords("hub1", pb.ShareFolderProblem(99)); err == nil || err.Error() != "hub1 can't list the folder" {

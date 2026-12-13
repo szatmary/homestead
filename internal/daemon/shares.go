@@ -71,7 +71,7 @@ func (c *Core) checkShareFolder(ctx context.Context, node uuid.UUID, path string
 // folderCheck is checkShareFolder, unlogged.
 func (c *Core) folderCheck(ctx context.Context, node uuid.UUID, path string) error {
 	_, err := askNode(ctx, c, node,
-		func(name string) (struct{}, error) {
+		func(_ context.Context, name string) (struct{}, error) {
 			return struct{}{}, storage.CheckFolder(name, path, nodefiles.OwnDirs(c.cfg.DataDir))
 		},
 		func(ctx context.Context, name, addr string) (struct{}, error) {
@@ -80,21 +80,22 @@ func (c *Core) folderCheck(ctx context.Context, node uuid.UUID, path string) err
 	return err
 }
 
-// askNode asks node a question about a folder there: local, with its name,
-// if it is this node, and otherwise remote, with its name and address,
-// within shareCheckTimeout. A node whose address isn't known is offline.
-func askNode[T any](ctx context.Context, c *Core, node uuid.UUID, local func(name string) (T, error), remote func(ctx context.Context, name, addr string) (T, error)) (T, error) {
+// askNode asks node a question about a folder there, within
+// shareCheckTimeout: local, with its name, if it is this node, and
+// otherwise remote, with its name and address. A node whose address isn't
+// known is offline.
+func askNode[T any](ctx context.Context, c *Core, node uuid.UUID, local func(ctx context.Context, name string) (T, error), remote func(ctx context.Context, name, addr string) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, shareCheckTimeout)
+	defer cancel()
 	name := c.nodeLabel(node)
 	if node == c.id.ID {
-		return local(name)
+		return local(ctx, name)
 	}
 	addr, ok := c.addressOf(node)
 	if !ok {
 		var none T
 		return none, storage.Offline(name, fmt.Errorf("daemon: no address is known for node %s", node))
 	}
-	ctx, cancel := context.WithTimeout(ctx, shareCheckTimeout)
-	defer cancel()
 	return remote(ctx, name, addr)
 }
 
@@ -113,8 +114,8 @@ func (c *Core) browseShareFolder(ctx context.Context, node uuid.UUID, path strin
 // folderBrowse is browseShareFolder, unlogged.
 func (c *Core) folderBrowse(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error) {
 	return askNode(ctx, c, node,
-		func(name string) (*pb.SharesServiceBrowseResponse, error) {
-			return storage.BrowseFolder(name, path, nodefiles.OwnDirs(c.cfg.DataDir))
+		func(ctx context.Context, name string) (*pb.SharesServiceBrowseResponse, error) {
+			return storage.BrowseFolder(ctx, name, path, nodefiles.OwnDirs(c.cfg.DataDir), c.cfg.Log)
 		},
 		func(ctx context.Context, name, addr string) (*pb.SharesServiceBrowseResponse, error) {
 			return storage.BrowseRemoteFolder(ctx, c.h3.Client, node, name, addr, path)

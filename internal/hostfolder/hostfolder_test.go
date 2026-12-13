@@ -87,18 +87,93 @@ func TestOpenSaysWhetherAFolderOnlyHoldsIt(t *testing.T) {
 		filepath.Join(dir, "keys"): {Dir: dir},
 		t.TempDir():                nil,
 	} {
-		f, refusal, err := Open(path, []string{dir})
+		f, err := Open(path, []string{dir})
 		if err != nil {
 			t.Fatalf("Open(%s) = %v", path, err)
 		}
 		if err := f.Close(); err != nil {
 			t.Fatal(err)
 		}
-		own, _ := errors.AsType[*OwnFolderError](refusal)
-		if (own == nil) != (want == nil) || own != nil && *own != *want {
-			t.Errorf("Open(%s) refusal = %v, want %+v", path, refusal, want)
-		}
+		wantRefusal(t, "Open("+path+")", f.Refusal, want)
 	}
+}
+
+// wantRefusal fails the test unless refusal is want, an own folder's, or
+// nil if want is.
+func wantRefusal(t *testing.T, what string, refusal error, want *OwnFolderError) {
+	t.Helper()
+	own, _ := errors.AsType[*OwnFolderError](refusal)
+	if (own == nil) != (want == nil) || own != nil && *own != *want || own == nil && refusal != nil {
+		t.Errorf("%s refusal = %v, want %+v", what, refusal, want)
+	}
+}
+
+// A folder open for a picker checks each name in it as Check checks its
+// path: a folder by what it is, a link by what it leads to, and a file by
+// the folder.
+func TestFolderChecksTheNamesInIt(t *testing.T) {
+	parent, dir := dataDir(t)
+	if err := errors.Join(
+		os.Mkdir(filepath.Join(parent, "films"), 0o755),
+		os.Symlink(dir, filepath.Join(parent, "toData")),
+		os.WriteFile(filepath.Join(parent, "notes"), nil, 0o600),
+	); err != nil {
+		t.Fatal(err)
+	}
+	own := []string{dir}
+	f := open(t, parent, own)
+	for name, want := range map[string]*OwnFolderError{
+		"homestead": {Dir: dir},
+		"toData":    {Dir: dir},
+		"films":     nil,
+		"notes":     nil,
+	} {
+		wantRefusal(t, "CheckName("+name+")", f.CheckName(name), want)
+	}
+	if err := f.CheckName("gone"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("CheckName of nothing = %v, want fs.ErrNotExist", err)
+	}
+	above := open(t, filepath.Dir(parent), own)
+	wantRefusal(t, "CheckName of the folder that holds the data directory", above.CheckName(filepath.Base(parent)), &OwnFolderError{Dir: dir, Holds: true})
+	if err := open(t, "/", own).CheckName("dev"); !errors.Is(err, ErrDevices) {
+		t.Errorf("CheckName(dev) in / = %v, want ErrDevices", err)
+	}
+}
+
+// A name is looked up in the folder opened, not by the folder's path: a
+// folder put at that path since leaves the answers as they were.
+func TestFolderChecksTheFolderOpened(t *testing.T) {
+	parent, dir := dataDir(t)
+	folder := filepath.Join(parent, "media")
+	if err := os.MkdirAll(filepath.Join(folder, "films"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f := open(t, folder, []string{dir})
+	if err := errors.Join(
+		os.Rename(folder, filepath.Join(parent, "moved")),
+		os.Mkdir(folder, 0o755),
+		os.Symlink(dir, filepath.Join(folder, "films")),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.CheckName("films"); err != nil {
+		t.Errorf("CheckName(films) after the folder moved = %v, want the folder opened's films, which is no own folder", err)
+	}
+}
+
+// open opens the folder at path for a picker until the test ends.
+func open(t *testing.T, path string, own []string) *Folder {
+	t.Helper()
+	f, err := Open(path, own)
+	if err != nil {
+		t.Fatalf("Open(%s) = %v", path, err)
+	}
+	t.Cleanup(func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return f
 }
 
 // On a file system that ignores case, the data directory in another case is
