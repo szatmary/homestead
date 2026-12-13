@@ -1,8 +1,9 @@
 <!-- The Storage tab: the shares that containers' folders use, each a folder
      on a node (public.proto, SharesService), which it adds, edits and
-     removes, with the containers that use each, and why a node can't, if
-     so. A share in use can't be removed: its Remove button is greyed, and
-     described by the containers that use it. -->
+     removes, with whether each is read only, the containers that use it,
+     and why a node can't, if so. A share in use can't be removed: its
+     Remove button is greyed, and described by the containers that use
+     it. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import RemoveShareDialog from "../components/RemoveShareDialog.svelte";
@@ -53,7 +54,7 @@
         <tr>
           <td><bdi>{s.name}</bdi></td>
           <td><bdi>{shareNode(s)}</bdi></td>
-          <td><bdi>{s.path}</bdi></td>
+          <td><bdi>{s.path}</bdi>{#if s.readOnly}<span class="hint read-only">read only</span>{/if}</td>
           <td id="{uid}-users-{i}"><bdi>{s.usedBy.join(", ")}</bdi></td>
           <td class="actions">
             <button type="button" aria-label="Edit {s.name}" onclick={() => (editing = s)}>Edit</button>
@@ -115,5 +116,9 @@
   .actions {
     text-align: right;
     white-space: nowrap;
+  }
+
+  .read-only {
+    margin-inline-start: 0.5rem;
   }
 </style>

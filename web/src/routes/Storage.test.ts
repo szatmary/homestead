@@ -37,6 +37,15 @@ const PHOTOS = create(ShareSchema, {
   nodeName: "pi-garage",
   path: "/srv/photos",
 });
+// Music is read only.
+const MUSIC = create(ShareSchema, {
+  id: "5d7f9b1c-3e5a-4c7e-8f0a-1b3d5f7a9c2e",
+  name: "Music",
+  nodeId: ELIGIBLE_ID,
+  nodeName: "pi-garage",
+  path: "/srv/music",
+  readOnly: true,
+});
 // Scans is on a node removed.
 const SCANS = create(ShareSchema, {
   id: "4c6e8a0b-2d4f-4a6c-9e8b-0a2c4e6f8b1d",
@@ -104,8 +113,8 @@ function shownFolder(): string | null | undefined {
   return picker().querySelector(".path")?.textContent;
 }
 
-// The picker's rows: each one's name, why it can't be a share's folder,
-// and whether it can be gone into.
+// The picker's rows: each one's name, why it can't be a share's folder or
+// that it can be one read only, and whether it can be gone into.
 function pickerRows(): [string, string, boolean][] {
   const buttons = within(picker()).getByRole("list", { name: "Folders" }).querySelectorAll("button");
   return [...buttons].map((b) => [
@@ -183,6 +192,15 @@ describe("Storage", () => {
     ]);
   });
 
+  it("marks a read-only share", async () => {
+    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA, MUSIC] }));
+    const rows = (await screen.findAllByRole("row")).slice(1);
+    const folders = rows.map((r) => r.querySelectorAll("td")[2] as HTMLElement);
+    expect(within(folders[1] as HTMLElement).getByText("read only")).toBeTruthy();
+    expect(folders[1]?.querySelector("bdi")?.textContent).toBe("/srv/music");
+    expect(within(folders[0] as HTMLElement).queryByText("read only")).toBeNull();
+  });
+
   it("adds a share on a member node, which the node checks as the cluster saves it", async () => {
     const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MEDIA.id }));
     renderStorage(create(WorkloadsViewSchema, {}), { save });
@@ -208,7 +226,31 @@ describe("Storage", () => {
       name: "Photos",
       nodeId: ELIGIBLE_ID,
       path: "/srv/photos",
+      readOnly: false,
     });
+  });
+
+  it("saves a share read only when its box is ticked, and edits one, which starts ticked", async () => {
+    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MUSIC.id }));
+    renderStorage(create(WorkloadsViewSchema, { shares: [MUSIC] }), { save });
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+    expect(box("Read only").checked).toBe(false);
+    await fireEvent.input(box("Name"), { target: { value: "Films" } });
+    await fireEvent.change(nodeBox(), { target: { value: ELIGIBLE_ID } });
+    await fireEvent.input(box("Folder on that node"), { target: { value: "/srv/films" } });
+    await fireEvent.click(box("Read only"));
+    await fireEvent.click(saveButton());
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]?.[0]).toMatchObject({ id: "", path: "/srv/films", readOnly: true });
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await fireEvent.click(screen.getByRole("button", { name: "Edit Music" }));
+    expect(box("Read only").checked).toBe(true);
+    expect(box("Read only").disabled).toBe(false);
+    await fireEvent.click(box("Read only"));
+    await fireEvent.click(saveButton());
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    expect(save.mock.calls[1]?.[0]).toMatchObject({ id: MUSIC.id, path: "/srv/music", readOnly: false });
   });
 
   it("keeps the dialog open on a folder its node refuses, saying why", async () => {
@@ -288,6 +330,7 @@ describe("Storage", () => {
     expect(pickerRows()).toEqual([
       ["Up", "", true],
       ["media", "", true],
+      ["music", "read only", true],
       ["photos", "", true],
     ]);
     await fireEvent.click(pickerButton(/^media/));
@@ -301,6 +344,59 @@ describe("Storage", () => {
     await fireEvent.click(pickerButton("Choose"));
     await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
     expect(box("Folder on that node").value).toBe("/srv/photos");
+  });
+
+  it("chooses a folder Homestead can only read, which ticks Read only and greys it, saying why", async () => {
+    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MUSIC.id }));
+    renderStorage(create(WorkloadsViewSchema, {}), { save });
+    await browseOnPiGarage("/srv/music");
+    expect(shownFolder()).toBe("/srv/music");
+    expect(within(picker()).getByText("Read only")).toBeTruthy();
+    expect(pickerButton("Choose").disabled).toBe(false);
+    saysNoneOf();
+    await fireEvent.click(pickerButton("Choose"));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
+    expect(box("Folder on that node").value).toBe("/srv/music");
+    expect(box("Read only").checked).toBe(true);
+    expect(box("Read only").disabled).toBe(true);
+    expect(within(dialog()).getByRole("checkbox", { name: "Read only", description: "Homestead can't write there" })).toBe(
+      box("Read only"),
+    );
+    saysNoneOf();
+    await fireEvent.input(box("Name"), { target: { value: "Music" } });
+    await fireEvent.click(saveButton());
+    await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    expect(save.mock.calls[0]?.[0]).toMatchObject({ nodeId: ELIGIBLE_ID, path: "/srv/music", readOnly: true });
+  });
+
+  it("leaves Read only free once a folder Homestead can write is chosen, or the folder is changed by hand", async () => {
+    renderStorage(create(WorkloadsViewSchema, {}));
+    await browseOnPiGarage("/srv/music");
+    await fireEvent.click(pickerButton("Choose"));
+    await vi.waitFor(() => expect(box("Read only").disabled).toBe(true));
+    await fireEvent.click(browseButton());
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv/music"));
+    await fireEvent.click(pickerButton("Up"));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv"));
+    await fireEvent.click(pickerButton(/^photos/));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv/photos"));
+    expect(within(picker()).queryByText("Read only")).toBeNull();
+    await fireEvent.click(pickerButton("Choose"));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: /^Folders on / })).toBeNull());
+    expect(box("Folder on that node").value).toBe("/srv/photos");
+    expect(box("Read only").disabled).toBe(false);
+    expect(dialog().textContent).not.toContain("Homestead can't write there");
+
+    await fireEvent.click(browseButton());
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv/photos"));
+    await fireEvent.click(pickerButton("Up"));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv"));
+    await fireEvent.click(pickerButton(/^music/));
+    await vi.waitFor(() => expect(shownFolder()).toBe("/srv/music"));
+    await fireEvent.click(pickerButton("Choose"));
+    await vi.waitFor(() => expect(box("Read only").disabled).toBe(true));
+    await fireEvent.input(box("Folder on that node"), { target: { value: "/srv/films" } });
+    expect(box("Read only").disabled).toBe(false);
   });
 
   it("greys a folder that can't be a share's, saying why, and Choose on one", async () => {

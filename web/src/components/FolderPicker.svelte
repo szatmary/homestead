@@ -1,10 +1,11 @@
 <!-- Picks a share's folder on a node (public.proto, SharesService.Browse):
      it lists the folders in one folder there, goes into one or up, and
-     Choose hands the folder it shows to onchoose. It starts at start, the
-     share's folder so far, if the node lists it, and at / otherwise. A
-     folder that can't be a share's is greyed, saying why, and can still be
-     gone into if the node lets it. A listing changes nothing, so the picker
-     can be left while one runs: leaving ends it. -->
+     Choose hands the folder it shows to onchoose, with whether Homestead
+     can only read it. It starts at start, the share's folder so far, if the
+     node lists it, and at / otherwise. A folder that can't be a share's is
+     greyed, saying why, and can still be gone into if the node lets it; one
+     Homestead can only read says so, and can be chosen. A listing changes
+     nothing, so the picker can be left while one runs: leaving ends it. -->
 <script lang="ts">
   import { Code, ConnectError, type Client } from "@connectrpc/connect";
   import { onDestroy, onMount } from "svelte";
@@ -25,7 +26,8 @@
     // The share's folder so far: empty, or a path the node may not list.
     start: string;
     shares: Client<typeof SharesService>;
-    onchoose: (path: string) => void;
+    // Takes the folder chosen, and whether Homestead can only read it.
+    onchoose: (path: string, readOnly: boolean) => void;
     onclose: () => void;
   } = $props();
 
@@ -89,7 +91,7 @@
   }
 
   function choose(): void {
-    if (shown) onchoose(shown.path);
+    if (shown) onchoose(shown.path, shown.answer.readOnly);
     frame.close();
   }
 
@@ -117,12 +119,20 @@
             onclick={() => into(f.name)}
           >
             <bdi>{f.name}</bdi>
-            {#if f.problem !== ""}<span class="hint">{f.problem}</span>{/if}
+            {#if f.problem !== ""}
+              <span class="hint">{f.problem}</span>
+            {:else if f.readOnly}
+              <span class="hint">read only</span>
+            {/if}
           </button>
         </li>
       {/each}
     </ul>
-    {#if shown.answer.problem !== ""}<p class="hint">Can't choose: {shown.answer.problem}</p>{/if}
+    {#if shown.answer.problem !== ""}
+      <p class="hint">Can't choose: {shown.answer.problem}</p>
+    {:else if shown.answer.readOnly}
+      <p class="hint">Read only</p>
+    {/if}
   {:else if call.running}
     <p class="hint">Loading…</p>
   {/if}

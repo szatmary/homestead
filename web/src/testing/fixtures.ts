@@ -180,8 +180,15 @@ const FIXTURE_FOLDERS: Readonly<Record<string, MessageInitShape<typeof SharesSer
       { name: "var", problem: OWN_FOLDER, canOpen: true },
     ],
   },
-  "/srv": { folders: [{ name: "media", canOpen: true }, { name: "photos", canOpen: true }] },
+  "/srv": {
+    folders: [
+      { name: "media", canOpen: true },
+      { name: "music", readOnly: true, canOpen: true },
+      { name: "photos", canOpen: true },
+    ],
+  },
   "/srv/media": {},
+  "/srv/music": { readOnly: true },
   "/srv/photos": {},
   "/var": { problem: OWN_FOLDER, folders: [{ name: "lib", problem: OWN_FOLDER, canOpen: true }] },
   "/var/lib": { problem: OWN_FOLDER, folders: [{ name: "homestead", problem: OWN_FOLDER }] },
