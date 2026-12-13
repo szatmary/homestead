@@ -733,7 +733,7 @@ func TestPlacerListsRemovedNodes(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	kept, gone := addWorker(t, core, "kept"), addWorker(t, core, "gone")
 	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", nodesLine(gone, kept)))
-	if err := core.RemoveNode(gone); err != nil {
+	if err := core.RemoveNode(gone, false); err != nil {
 		t.Fatal(err)
 	}
 	placeNow(t, core)

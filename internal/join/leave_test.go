@@ -1,11 +1,18 @@
 package join_test
 
 import (
+	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connectinprocess"
+	"github.com/google/uuid"
+
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
@@ -26,7 +33,7 @@ func TestLeaveAsksTheLeaderThatARefusalNames(t *testing.T) {
 	}
 
 	var called calls
-	if err := join.Leave(t.Context(), r.asker.ID, []membership.PeerAddr{follower}, called.client(t, r.asker)); err != nil {
+	if err := join.Leave(t.Context(), r.asker.ID, false, []membership.PeerAddr{follower}, called.client(t, r.asker)); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{follower.Addr, r.leaderAddr}; !reflect.DeepEqual(called.called(), want) {
@@ -45,7 +52,7 @@ func TestLeaveOfANodeRemovedMeanwhileCompletes(t *testing.T) {
 	r := newRenewing(t)
 	// The leader's store records the asker as REMOVED, while the member list
 	// of the peer checks, a step behind, still approves it.
-	if err := r.core.RemoveNode(r.asker.ID); err != nil {
+	if err := r.core.RemoveNode(r.asker.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := peerClient(t, r.asker, r.leaderAddr).Leave(transport.WithPeer(t.Context(), r.leader.ID), &pb.LeaveRequest{}); err != nil {
@@ -63,11 +70,48 @@ func TestLeaveOfARemovedNodeIsRefusedAsRemoved(t *testing.T) {
 	r.nodes.Remove(r.asker)
 	follower := r.follower(t, r.leader.ID, r.leaderAddr, true)
 	var called calls
-	err := join.Leave(t.Context(), r.asker.ID, []membership.PeerAddr{{ID: r.leader.ID, Addr: r.leaderAddr}, follower}, called.client(t, r.asker))
+	err := join.Leave(t.Context(), r.asker.ID, false, []membership.PeerAddr{{ID: r.leader.ID, Addr: r.leaderAddr}, follower}, called.client(t, r.asker))
 	if !errors.Is(err, transport.ErrRemoved) {
 		t.Fatalf("Leave = %v, want transport.ErrRemoved", err)
 	}
 	if want := []string{r.leaderAddr}; !reflect.DeepEqual(called.called(), want) {
 		t.Errorf("Leave called %v, want %v alone", called.called(), want)
+	}
+}
+
+// refusingLeader is a leader that refuses each Leave without force as its
+// Synced containers didn't move first, and removes the caller with force.
+type refusingLeader struct {
+	pbconnect.UnimplementedPeerServiceHandler
+}
+
+func (refusingLeader) Leave(_ context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
+	if req.GetForce() {
+		return &pb.LeaveResponse{}, nil
+	}
+	return nil, connect.NewError(connect.CodeAborted, join.ErrNotMoved.Error()+": web didn't move")
+}
+
+// The leader's refusal of a Leave whose planned moves didn't complete ends
+// Leave at once, saying which container didn't move: no other peer is
+// asked. With force, Leave asks the leader to remove the node anyway.
+func TestLeaveEndsOnTheLeadersRefusalToMoveFirst(t *testing.T) {
+	rpc := connect.NewServer()
+	pbconnect.RegisterPeerServiceHandler(rpc, refusingLeader{})
+	var asked []string
+	client := func(addr string) pbconnect.PeerServiceClient {
+		asked = append(asked, addr)
+		return pbconnect.NewPeerServiceClient(connect.NewClient(connectinprocess.New(rpc)))
+	}
+	peers := []membership.PeerAddr{{ID: uuid.New(), Addr: "hub1.local:7443"}, {ID: uuid.New(), Addr: "nuc-office.local:7443"}}
+	err := join.Leave(t.Context(), uuid.New(), false, peers, client)
+	if !errors.Is(err, join.ErrNotMoved) || !strings.HasSuffix(err.Error(), "not removed: web didn't move") {
+		t.Fatalf("Leave = %v, want join.ErrNotMoved, ending %q", err, "not removed: web didn't move")
+	}
+	if want := []string{"hub1.local:7443"}; !reflect.DeepEqual(asked, want) {
+		t.Errorf("Leave asked %v, want %v alone", asked, want)
+	}
+	if err := join.Leave(t.Context(), uuid.New(), true, peers, client); err != nil {
+		t.Errorf("Leave with force = %v, want the leader to remove the node", err)
 	}
 }

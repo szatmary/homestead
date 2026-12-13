@@ -13,6 +13,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/devices"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
@@ -121,7 +122,8 @@ func localError(err error) error {
 	case errors.Is(err, ErrNotLastEligible),
 		errors.Is(err, errBadAddress):
 		code = connect.CodeInvalidArgument
-	case errors.Is(err, ErrHandoffTimeout):
+	case errors.Is(err, ErrHandoffTimeout),
+		errors.Is(err, join.ErrNotMoved):
 		code = connect.CodeAborted
 	case errors.Is(err, ErrNoLeaderAnswered),
 		errors.Is(err, ErrNoLeader),

@@ -822,7 +822,7 @@ func TestNodeCallsAnswerTheirCodes(t *testing.T) {
 		public := c.publicAPI(t, browserAddr, leader)
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
 		gone := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
-		if err := leader.Core.RemoveNode(gone.Core.ID()); err != nil {
+		if err := leader.Core.RemoveNode(gone.Core.ID(), false); err != nil {
 			t.Fatal(err)
 		}
 		c.Advance(oneRound)

@@ -690,6 +690,9 @@ export const LocalService: GenService<{
    *   the leader cannot be reached (without force)           Unavailable
    *   the hand-off timed out: nothing changed; may retry     Aborted
    *     (without force)
+   *   a Synced container this node owns didn't move off it   Aborted
+   *     first: nothing changed; the message names it
+   *     (without force)
    *   the last leader-eligible node, without destroy_cluster PermissionDenied
    *   destroy_cluster on a node that is not the last         InvalidArgument
    *     leader-eligible node

@@ -166,7 +166,9 @@ type PeerServiceClient interface {
 	// the leader answers, and the call is never relayed, since the caller's
 	// identity, from its certificate, is what it asks about: any other node
 	// refuses it with FailedPrecondition and a NotLeader detail. A caller
-	// already removed is refused as removed.
+	// already removed is refused as removed. Unless force is set, the leader
+	// first moves each Synced container the caller owns off it, as Remove
+	// does: one that doesn't move is Aborted, naming it, and the caller stays.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
 	// IssueSetupCode issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec
@@ -280,7 +282,9 @@ type PeerServiceHandler interface {
 	// the leader answers, and the call is never relayed, since the caller's
 	// identity, from its certificate, is what it asks about: any other node
 	// refuses it with FailedPrecondition and a NotLeader detail. A caller
-	// already removed is refused as removed.
+	// already removed is refused as removed. Unless force is set, the leader
+	// first moves each Synced container the caller owns off it, as Remove
+	// does: one that doesn't move is Aborted, naming it, and the caller stays.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
 	// IssueSetupCode issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec

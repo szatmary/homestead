@@ -259,13 +259,18 @@ service NodesService {
   rpc Reject(NodesServiceRejectRequest) returns (NodesServiceRejectResponse);
   // Remove takes an APPROVED node out of the cluster for good (spec §12,
   // "Leaving and removal"). A PENDING node is rejected, not removed.
-  // Removing the leader hands off first (spec §12, "Role changes"). Access:
-  // write.
+  // Unless force is set, each Synced container a connected node owns first
+  // moves off it, and starts on its new node, within two minutes: nothing
+  // it wrote is lost. Removing the leader then hands off (spec §12, "Role
+  // changes"). Access: write.
   //
   //   Outcome                                               Code
   //   removed                                               OK, confirmed true
   //   the leader's removal is written, not yet confirmed    OK, confirmed false
   //   the hand-off timed out: nothing changed; may retry    Aborted
+  //   a Synced container didn't move off the node first:    Aborted
+  //     nothing removed; the message names it, as "not
+  //     removed: web didn't move"; force removes anyway
   //   the node is the last leader-eligible node             FailedPrecondition
   //   no APPROVED node has the id                           NotFound
   //   the id is not a canonical UUID                        InvalidArgument
@@ -606,6 +611,7 @@ message NodesServiceRejectResponse {}
 
 message NodesServiceRemoveRequest {
   string id = 1; // the APPROVED node's UUID, canonical text
+  bool force = 2; // remove the node at once: its Synced containers move after it, as from a node gone, and lose what it wrote that no other copy took
 }
 
 message NodesServiceRemoveResponse {

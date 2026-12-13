@@ -2821,7 +2821,8 @@ func (*NodesServiceRejectResponse) Descriptor() ([]byte, []int) {
 
 type NodesServiceRemoveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // the APPROVED node's UUID, canonical text
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`        // the APPROVED node's UUID, canonical text
+	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"` // remove the node at once: its Synced containers move after it, as from a node gone, and lose what it wrote that no other copy took
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2861,6 +2862,13 @@ func (x *NodesServiceRemoveRequest) GetId() string {
 		return x.Id
 	}
 	return ""
+}
+
+func (x *NodesServiceRemoveRequest) GetForce() bool {
+	if x != nil {
+		return x.Force
+	}
+	return false
 }
 
 type NodesServiceRemoveResponse struct {
@@ -5936,9 +5944,10 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x1bNodesServiceApproveResponse\"+\n" +
 	"\x19NodesServiceRejectRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x1c\n" +
-	"\x1aNodesServiceRejectResponse\"+\n" +
+	"\x1aNodesServiceRejectResponse\"A\n" +
 	"\x19NodesServiceRemoveRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\":\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05force\x18\x02 \x01(\bR\x05force\":\n" +
 	"\x1aNodesServiceRemoveResponse\x12\x1c\n" +
 	"\tconfirmed\x18\x01 \x01(\bR\tconfirmed\"\x93\x01\n" +
 	"\x19NodesServiceUpdateRequest\x12\x0e\n" +

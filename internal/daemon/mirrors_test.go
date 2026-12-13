@@ -2,10 +2,12 @@ package daemon
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/placement"
@@ -514,4 +517,201 @@ func syncedOf(t *testing.T, core *Core, name string) records.Synced {
 		t.Fatalf("the store holds no synced record of %s", name)
 	}
 	return all[i]
+}
+
+// leavingOwner is db, one copy with the Synced folder /data, on owner, a
+// connected worker that started it as owner, at generation 1, and may run
+// on others too, connected workers whose copies hold owner's log.
+type leavingOwner struct {
+	fake   *clock.Fake
+	core   *Core
+	owner  uuid.UUID
+	others []uuid.UUID
+	nodes  []uuid.UUID
+}
+
+func newLeavingOwner(t *testing.T, names ...string) *leavingOwner {
+	t.Helper()
+	m := &leavingOwner{fake: clock.NewFake(start)}
+	m.core, _ = bootstrapped(t, m.fake)
+	for _, name := range names {
+		m.nodes = append(m.nodes, addWorker(t, m.core, name))
+	}
+	for _, id := range m.nodes {
+		hear(m.core, m.fake, id)
+	}
+	writeWorkload(t, m.core, "db", containerFile(busybox, "Copies=1", "Failover=stay", nodesLine(m.nodes...), "Synced=/data"))
+	placeNow(t, m.core)
+	m.owner = assignmentOf(t, m.core, "db").Nodes[0]
+	m.others = slices.DeleteFunc(slices.Clone(m.nodes), func(id uuid.UUID) bool { return id == m.owner })
+	started := membership.MirrorPosition{Container: "db", Folder: "/data", Owner: m.owner, Generation: 1, LogNumber: 1, Applied: 3}
+	hearCopies(m.core, m.fake, m.owner, started)
+	for _, id := range m.others {
+		hearCopies(m.core, m.fake, id, started)
+	}
+	return m
+}
+
+// remove has core remove node id, with force as given, in the background:
+// the removal's answer comes on the channel returned.
+func (m *leavingOwner) remove(id uuid.UUID, force bool) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- m.core.RemoveNode(id, force) }()
+	return done
+}
+
+// wait returns the removal's answer from done, as the clock moves on a
+// heartbeat's interval at a time, as its waits need.
+func (m *leavingOwner) wait(t *testing.T, done <-chan error) error {
+	t.Helper()
+	deadline := time.After(patience)
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-deadline:
+			t.Fatal("the removal didn't return")
+		case <-time.After(5 * time.Millisecond):
+			m.fake.Advance(membership.Interval)
+		}
+	}
+}
+
+// stateOf returns the state of node id's record in core's store.
+func (m *leavingOwner) stateOf(t *testing.T, id uuid.UUID) pb.NodeState {
+	t.Helper()
+	n, _, err := records.Node(m.core.Store(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n.GetState()
+}
+
+// Removing a connected node moves the Synced containers it owns first, as
+// planned moves: the new owner takes the leaving node's last calls from it,
+// as the node isn't removed until the container has started on its new
+// node.
+func TestRemovingAConnectedOwnerMovesItsSyncedContainerFirst(t *testing.T) {
+	m := newLeavingOwner(t, "hub1", "nuc-office")
+	to := m.others[0]
+	done := m.remove(m.owner, false)
+	moved := time.After(patience)
+	for assignmentOf(t, m.core, "db").Nodes[0] != to {
+		select {
+		case err := <-done:
+			t.Fatalf("the removal returned %v before db moved", err)
+		case <-moved:
+			t.Fatal("db never moved off the node being removed")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	r := syncedOf(t, m.core, "db")
+	if want := (records.Synced{Name: "db", Owner: to, Generation: 2, Previous: m.owner}); r != want {
+		t.Fatalf("the synced record is %+v, want %+v", r, want)
+	}
+	mounted := m.core.folders.storageSynced([]string{"/data"}, syncedContainer{record: r, nodes: m.nodes})
+	if mounted.GetPrevious().GetNodeId() != m.owner.String() || mounted.GetPreviousGone() {
+		t.Fatalf("db's new owner mounts it as %v, want it to take the leaving node's calls", mounted)
+	}
+	runs := func(state workload.State) {
+		m.core.Table().Observe(membership.Heartbeat{From: to, Wall: m.fake.Now(), Report: membership.Report{
+			Tier:      3,
+			Workloads: []workload.Status{{Name: "db", State: state, RunningSince: m.fake.Now()}},
+		}})
+	}
+	for range 3 {
+		m.fake.Advance(membership.Interval)
+		hearCopies(m.core, m.fake, m.owner)
+		runs(workload.StateStarting)
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("the removal returned %v while db was starting on its new node", err)
+	default:
+	}
+	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_APPROVED {
+		t.Fatalf("the leaving node is %v before db started on its new node, want APPROVED", got)
+	}
+	runs(workload.StateRunning)
+	if err := m.wait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_REMOVED {
+		t.Errorf("the node is %v once db started on its new node, want REMOVED", got)
+	}
+}
+
+// A connected node whose Synced container no other node can take, as the
+// other node of its list is offline, isn't removed, unless by force: the
+// removal says which container didn't move.
+func TestRemovalFailsWhileASyncedContainerCantMove(t *testing.T) {
+	m := newLeavingOwner(t, "hub1", "nuc-office")
+	m.fake.Advance(membership.DownAfter + time.Second)
+	hear(m.core, m.fake, m.owner)
+	err := m.wait(t, m.remove(m.owner, false))
+	if !errors.Is(err, join.ErrNotMoved) || !strings.Contains(err.Error(), "db didn't move") {
+		t.Fatalf("the removal = %v, want join.ErrNotMoved, naming db", err)
+	}
+	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_APPROVED {
+		t.Fatalf("the node is %v after its removal failed, want APPROVED", got)
+	}
+	if err := m.wait(t, m.remove(m.owner, true)); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_REMOVED {
+		t.Errorf("the node is %v after its removal by force, want REMOVED", got)
+	}
+}
+
+// A connected node whose Synced container doesn't start on its new node
+// within RemovalMoveTimeout isn't removed: the removal says so.
+func TestRemovalFailsWhileAMovedContainerDoesntStart(t *testing.T) {
+	m := newLeavingOwner(t, "hub1", "nuc-office")
+	err := m.wait(t, m.remove(m.owner, false))
+	if want := "db didn't start on " + m.core.nodeLabel(m.others[0]); !errors.Is(err, join.ErrNotMoved) || !strings.Contains(err.Error(), want) {
+		t.Fatalf("the removal = %v, want join.ErrNotMoved, saying %q", err, want)
+	}
+	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_APPROVED {
+		t.Errorf("the node is %v after its removal failed, want APPROVED", got)
+	}
+}
+
+// A removal the cluster refuses, as of the last leader-eligible node, is
+// refused before its Synced containers move: nothing moves.
+func TestARefusedRemovalMovesNothing(t *testing.T) {
+	m := newLeavingOwner(t, "hub1", "nuc-office")
+	self := m.core.id.ID
+	writeAssignment(t, m.core, "db", self)
+	writeSynced(t, m.core, records.Synced{Name: "db", Owner: self, Generation: 2, Previous: m.owner})
+	if err := m.wait(t, m.remove(self, false)); !errors.Is(err, ErrLastEligible) {
+		t.Fatalf("the removal of the last leader-eligible node = %v, want ErrLastEligible", err)
+	}
+	if got := assignmentOf(t, m.core, "db").Nodes; !slices.Equal(got, []uuid.UUID{self}) {
+		t.Errorf("db is assigned to %v after the refused removal, want it left on the node", got)
+	}
+}
+
+// A node that isn't connected is removed at once: its Synced container
+// moves after, as from any node gone.
+func TestRemovingADisconnectedOwnerDoesntWait(t *testing.T) {
+	m := newLeavingOwner(t, "hub1", "nuc-office")
+	m.fake.Advance(membership.DownAfter + time.Second)
+	for _, id := range m.others {
+		hear(m.core, m.fake, id)
+	}
+	select {
+	case err := <-m.remove(m.owner, false):
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(patience):
+		t.Fatal("the removal of a disconnected node waited")
+	}
+	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_REMOVED {
+		t.Errorf("the node is %v, want REMOVED", got)
+	}
+	if got := assignmentOf(t, m.core, "db").Nodes; !slices.Equal(got, []uuid.UUID{m.owner}) {
+		t.Errorf("db is assigned to %v by the removal, want it left to placement", got)
+	}
 }

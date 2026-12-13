@@ -737,13 +737,18 @@ type NodesServiceClient interface {
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
 	// Remove takes an APPROVED node out of the cluster for good (spec §12,
 	// "Leaving and removal"). A PENDING node is rejected, not removed.
-	// Removing the leader hands off first (spec §12, "Role changes"). Access:
-	// write.
+	// Unless force is set, each Synced container a connected node owns first
+	// moves off it, and starts on its new node, within two minutes: nothing
+	// it wrote is lost. Removing the leader then hands off (spec §12, "Role
+	// changes"). Access: write.
 	//
 	//   Outcome                                               Code
 	//   removed                                               OK, confirmed true
 	//   the leader's removal is written, not yet confirmed    OK, confirmed false
 	//   the hand-off timed out: nothing changed; may retry    Aborted
+	//   a Synced container didn't move off the node first:    Aborted
+	//     nothing removed; the message names it, as "not
+	//     removed: web didn't move"; force removes anyway
 	//   the node is the last leader-eligible node             FailedPrecondition
 	//   no APPROVED node has the id                           NotFound
 	//   the id is not a canonical UUID                        InvalidArgument
@@ -881,13 +886,18 @@ type NodesServiceHandler interface {
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
 	// Remove takes an APPROVED node out of the cluster for good (spec §12,
 	// "Leaving and removal"). A PENDING node is rejected, not removed.
-	// Removing the leader hands off first (spec §12, "Role changes"). Access:
-	// write.
+	// Unless force is set, each Synced container a connected node owns first
+	// moves off it, and starts on its new node, within two minutes: nothing
+	// it wrote is lost. Removing the leader then hands off (spec §12, "Role
+	// changes"). Access: write.
 	//
 	//   Outcome                                               Code
 	//   removed                                               OK, confirmed true
 	//   the leader's removal is written, not yet confirmed    OK, confirmed false
 	//   the hand-off timed out: nothing changed; may retry    Aborted
+	//   a Synced container didn't move off the node first:    Aborted
+	//     nothing removed; the message names it, as "not
+	//     removed: web didn't move"; force removes anyway
 	//   the node is the last leader-eligible node             FailedPrecondition
 	//   no APPROVED node has the id                           NotFound
 	//   the id is not a canonical UUID                        InvalidArgument

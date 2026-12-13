@@ -705,6 +705,7 @@ func (x *MirrorServiceApplyResponse) GetApplied() uint64 {
 
 type LeaveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	Force         bool                   `protobuf:"varint,1,opt,name=force,proto3" json:"force,omitempty"` // remove the caller at once, as Remove's force does
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -737,6 +738,13 @@ func (x *LeaveRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use LeaveRequest.ProtoReflect.Descriptor instead.
 func (*LeaveRequest) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *LeaveRequest) GetForce() bool {
+	if x != nil {
+		return x.Force
+	}
+	return false
 }
 
 type LeaveResponse struct {
@@ -2541,8 +2549,9 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x18MirrorServiceLogResponse\x12(\n" +
 	"\x03ops\x18\x01 \x03(\v2\x16.homestead.v1.MirrorOpR\x03ops\"6\n" +
 	"\x1aMirrorServiceApplyResponse\x12\x18\n" +
-	"\aapplied\x18\x01 \x01(\x04R\aapplied\"\x0e\n" +
-	"\fLeaveRequest\"\x0f\n" +
+	"\aapplied\x18\x01 \x01(\x04R\aapplied\"$\n" +
+	"\fLeaveRequest\x12\x14\n" +
+	"\x05force\x18\x01 \x01(\bR\x05force\"\x0f\n" +
 	"\rLeaveResponse\"\x17\n" +
 	"\x15IssueSetupCodeRequest\"7\n" +
 	"\x16IssueSetupCodeResponse\x12\x1d\n" +

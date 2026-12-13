@@ -112,6 +112,7 @@ func codes(errs Errors) []struct {
 		{records.ErrSecretSize, connect.CodeInvalidArgument},
 		{join.ErrNotPending, connect.CodeNotFound},
 		{join.ErrInvalidPriority, connect.CodeInvalidArgument},
+		{join.ErrNotMoved, connect.CodeAborted},
 		{errs.NoLeader, connect.CodeUnavailable},
 		{errs.NotLeader, connect.CodeUnavailable},
 		{errs.InvalidChange, connect.CodeInvalidArgument},

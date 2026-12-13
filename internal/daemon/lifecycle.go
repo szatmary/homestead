@@ -153,18 +153,24 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 // errors.Is(err, join.ErrRemovedAlready), as join.Server.Leave needs; one
 // the store holds no record of; and a PENDING one, which is not a member:
 // its join is rejected instead (join.Server.Reject).
-func (c *Core) RemoveNode(id uuid.UUID) error {
+//
+// Unless force is set, a connected node's Synced containers first move off
+// it as planned moves (moveSyncedOff), which may fail the removal with
+// join.ErrNotMoved; with force, the node is removed at once, and they move
+// after as from a node gone.
+func (c *Core) RemoveNode(id uuid.UUID, force bool) error {
 	c.requireMember("RemoveNode")
-	return c.removeNode(context.Background(), id)
+	return c.removeNode(context.Background(), id, force)
 }
 
-// removeNode is RemoveNode, whose hand-off, if this node removes itself, ends
-// when ctx does.
-func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
+// removeNode is RemoveNode, whose planned moves, and hand-off, if this node
+// removes itself, end when ctx does. A removal that would be refused is
+// refused before anything moves.
+func (c *Core) removeNode(ctx context.Context, id uuid.UUID, force bool) error {
 	// Once, so that a hand-off, which looks at the change before it writes
 	// it (changeDue), writes the record it looked at.
 	at := c.cfg.Clock.Now()
-	return c.endEligibility(ctx, id, func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
+	removal := func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
 		if current == nil {
 			return nil, fmt.Errorf("%w: remove node %s: the store holds no record of it", errNotApproved, id)
 		}
@@ -177,7 +183,16 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID) error {
 			return nil, fmt.Errorf("%w: remove node %s: it is PENDING, not a member: reject its join instead", errNotApproved, id)
 		}
 		return nil, fmt.Errorf("daemon: remove node %s: its record is %v", id, current.GetState())
-	})
+	}
+	if !force {
+		if _, _, err := c.changeDue(id, removal); err != nil {
+			return err
+		}
+		if err := c.moveSyncedOff(ctx, id); err != nil {
+			return err
+		}
+	}
+	return c.endEligibility(ctx, id, removal)
 }
 
 // trimOldRemoved trims each REMOVED record of s written before removal
@@ -428,7 +443,11 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // again, such a node, which no longer leads, its own record being REMOVED,
 // asks the leader as any other does; if none can be reached, it returns
 // ErrHandoffUnconfirmed again, as its removal is still written and not
-// confirmed (removalWritten).
+// confirmed (removalWritten). Without force, the removal first moves each
+// Synced container this node owns off it (removeNode, join.Server.Leave):
+// one that doesn't move changes nothing, and Leave returns an error that
+// satisfies errors.Is(err, join.ErrNotMoved); with force, it doesn't wait
+// for them.
 //
 // If no leader answers, Leave returns an error that satisfies errors.Is(err,
 // ErrNoLeaderAnswered), and the node keeps its files. Whether
@@ -468,7 +487,7 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 	c.depart()
 	if c.IsLeader() {
 		// The role watch deletes the files once a peer confirms the removal.
-		err = c.removeNode(ctx, c.id.ID)
+		err = c.removeNode(ctx, c.id.ID, force)
 		unreachable := errors.Is(err, ErrHandoffTimeout) || errors.Is(err, ErrHandoffUnconfirmed)
 		if !force || !unreachable {
 			if err != nil && !errors.Is(err, ErrHandoffUnconfirmed) {
@@ -477,11 +496,14 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 			return false, err
 		}
 	} else {
-		err = join.Leave(ctx, c.id.ID, c.leaderFirst(), c.peerClient)
+		err = join.Leave(ctx, c.id.ID, force, c.leaderFirst(), c.peerClient)
 		switch {
 		case err == nil, errors.Is(err, transport.ErrRemoved):
 			c.leave(fmt.Errorf("%w: the leader recorded it as REMOVED", errLeft))
 			return false, nil
+		case errors.Is(err, join.ErrNotMoved):
+			c.stay()
+			return false, err
 		case !force && c.removalWritten():
 			return false, fmt.Errorf("%w: this node's removal is written in its store, and no peer could be reached to confirm it: %w", ErrHandoffUnconfirmed, err)
 		case !force:

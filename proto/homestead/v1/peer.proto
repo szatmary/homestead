@@ -72,7 +72,9 @@ service PeerService {
   // the leader answers, and the call is never relayed, since the caller's
   // identity, from its certificate, is what it asks about: any other node
   // refuses it with FailedPrecondition and a NotLeader detail. A caller
-  // already removed is refused as removed.
+  // already removed is refused as removed. Unless force is set, the leader
+  // first moves each Synced container the caller owns off it, as Remove
+  // does: one that doesn't move is Aborted, naming it, and the caller stays.
   rpc Leave(LeaveRequest) returns (LeaveResponse);
 
   // IssueSetupCode issues a new setup code, replacing any earlier one, with
@@ -266,7 +268,9 @@ message MirrorServiceApplyResponse {
   uint64 applied = 1; // the sequence of the last call the copy has applied of the log; 0 for none
 }
 
-message LeaveRequest {}
+message LeaveRequest {
+  bool force = 1; // remove the caller at once, as Remove's force does
+}
 
 message LeaveResponse {}
 

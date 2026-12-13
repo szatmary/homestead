@@ -344,7 +344,7 @@ func TestJoinRefusesRemovedKey(t *testing.T) {
 	core, _ := newLeader(t)
 	gone := newJoiner(t)
 	putNode(t, core, recordstest.NodeOf(t, gone.id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))
-	if err := core.RemoveNode(gone.id.ID); err != nil {
+	if err := core.RemoveNode(gone.id.ID, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -372,7 +372,7 @@ func TestJoinRefusesRemovedKey(t *testing.T) {
 		if _, err := core.Joins().JoinStart(t.Context(), j.startRequest()); err != nil {
 			t.Fatal(err)
 		}
-		if err := core.RemoveNode(member.id.ID); err != nil {
+		if err := core.RemoveNode(member.id.ID, false); err != nil {
 			t.Fatal(err)
 		}
 		_, err := core.Joins().JoinReveal(t.Context(), j.revealRequest())

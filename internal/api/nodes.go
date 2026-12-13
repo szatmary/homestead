@@ -102,7 +102,7 @@ func (s nodesService) Remove(_ context.Context, req *pb.NodesServiceRemoveReques
 	if err != nil {
 		return nil, err
 	}
-	confirmed, err := s.handedOff(s.node.RemoveNode(id))
+	confirmed, err := s.handedOff(s.node.RemoveNode(id, req.GetForce()))
 	if err != nil {
 		return nil, err
 	}

@@ -85,14 +85,16 @@ const (
 // node record is written, refuses a node that does not lead, naming the
 // leader (daemon.ErrNotLeader, daemon.ErrNoLeader), before it reads anything.
 // RemoveNode refuses a node whose record is REMOVED already with an error
-// that satisfies errors.Is(err, ErrRemovedAlready).
+// that satisfies errors.Is(err, ErrRemovedAlready), and, unless force is
+// set, one whose Synced containers didn't move off it first with one that
+// satisfies errors.Is(err, ErrNotMoved).
 type Deps interface {
 	IsLeader() bool
 	LeaderAddr() (leader uuid.UUID, addr string, ok bool)
 	LeaderClient() (client *http.Client, baseURL string, ok bool)
 	Store() *store.Store
 	UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error
-	RemoveNode(id uuid.UUID) error
+	RemoveNode(id uuid.UUID, force bool) error
 	IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error)
 	IssueSetupCode(ctx context.Context) (string, error)
 	Clock() clock.Clock

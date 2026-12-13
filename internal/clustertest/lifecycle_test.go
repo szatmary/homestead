@@ -339,7 +339,7 @@ func TestRemovingEligibleNodeDeletesItsWrap(t *testing.T) {
 		c.Eventually(holds(t, other, wrap), "the member's wrap does not reach the other member")
 		cert := nodeCertificate(t, member) // before the member deletes it
 
-		if err := leader.Core.RemoveNode(member.Core.ID()); err != nil {
+		if err := leader.Core.RemoveNode(member.Core.ID(), false); err != nil {
 			t.Fatal(err)
 		}
 		for _, n := range []*Node{leader, other} {
@@ -383,7 +383,7 @@ func TestRemovedOnOneSideStaysRemovedAfterHeal(t *testing.T) {
 		c.Eventually(leads(a, a), "the NORMAL node does not lead its side of the split")
 		c.Eventually(leads(b, b, x), "the PREFER node does not lead its side of the split")
 
-		if err := a.Core.RemoveNode(x.Core.ID()); err != nil {
+		if err := a.Core.RemoveNode(x.Core.ID(), false); err != nil {
 			t.Fatal(err)
 		}
 		c.Advance(time.Second)
@@ -585,7 +585,7 @@ func TestDemoteLastEligibleRefused(t *testing.T) {
 }
 
 func TestRemoveLastEligibleRefused(t *testing.T) {
-	testLastEligibleRefused(t, func(n *Node) error { return n.Core.RemoveNode(n.Core.ID()) })
+	testLastEligibleRefused(t, func(n *Node) error { return n.Core.RemoveNode(n.Core.ID(), false) })
 }
 
 // testLastEligibleRefused checks that change, of the last leader-eligible
@@ -767,7 +767,7 @@ func TestUnconfirmedHandoffKeepsFiles(t *testing.T) {
 			func(c *Cluster, n *Node) {
 				c.Eventually(isWorker(c.t, n), "the old leader does not delete its store once the peer confirms its demotion")
 			}},
-		{"removal", func(n *Node) error { return n.Core.RemoveNode(n.Core.ID()) }, pb.NodeState_NODE_STATE_REMOVED,
+		{"removal", func(n *Node) error { return n.Core.RemoveNode(n.Core.ID(), false) }, pb.NodeState_NODE_STATE_REMOVED,
 			func(c *Cluster, n *Node) {
 				if err := c.stoppedOnItsOwn(n); !errors.Is(err, daemon.ErrNodeRemoved) {
 					c.t.Fatalf("the old leader stopped with %v once the peer confirmed its removal, want daemon.ErrNodeRemoved", err)
@@ -1108,7 +1108,7 @@ func TestRemovedWhileOffRemovesItsContainersFirst(t *testing.T) {
 		c.Eventually(func() bool { return worker.engine.Unit("hello").Active == "active" }, "the worker does not run hello")
 
 		c.Stop(worker)
-		if err := leader.Core.RemoveNode(worker.Core.ID()); err != nil {
+		if err := leader.Core.RemoveNode(worker.Core.ID(), false); err != nil {
 			t.Fatal(err)
 		}
 		worker.engine.Take()
@@ -1217,7 +1217,7 @@ func TestRemovedNodeWipesItself(t *testing.T) {
 		c.Eventually(leads(leader, leader, member, worker), "the first node does not lead")
 
 		for _, n := range []*Node{member, worker} {
-			if err := leader.Core.RemoveNode(n.Core.ID()); err != nil {
+			if err := leader.Core.RemoveNode(n.Core.ID(), false); err != nil {
 				t.Fatal(err)
 			}
 			c.Advance(oneRound)

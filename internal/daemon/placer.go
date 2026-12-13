@@ -131,7 +131,7 @@ func (c *Core) MoveCopy(_ context.Context, name string, from uuid.UUID) error {
 	if err := c.checkMove(in, name, from); err != nil {
 		return err
 	}
-	decisions, err := c.placeAll(in, moveOff{name: name, from: from})
+	decisions, err := c.placeAll(in, moveOff{names: []string{name}, from: from})
 	if err != nil {
 		return err
 	}
@@ -362,11 +362,12 @@ func blockedBy(checks []doctor.Check) string {
 	return ""
 }
 
-// moveOff is the copy that Move takes off its node: the container's name, and
-// the node. The zero moveOff is none.
+// moveOff is the copies a pass takes off a node, as Move takes one, and a
+// removal those of the Synced containers the node owns: the containers'
+// names, and the node. The zero moveOff is none.
 type moveOff struct {
-	name string
-	from uuid.UUID
+	names []string
+	from  uuid.UUID
 }
 
 // placeAll is one pass, from in (spec §5.2–§5.5). It places every container
@@ -421,7 +422,7 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 			r, ok := in.synced[w.Name]
 			containers[i].PreviousGone = !ok || r.Previous == uuid.Nil || c.gone(r.Previous)
 		}
-		if w.Name == move.name {
+		if slices.Contains(move.names, w.Name) {
 			containers[i].Exclude = move.from
 		}
 	}
