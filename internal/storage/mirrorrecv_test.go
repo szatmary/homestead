@@ -266,6 +266,15 @@ func TestMirrorCopyMatchesAfterEveryChangingCall(t *testing.T) {
 	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: "dir", NewPath: "moved"})
 	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: "moved"})
 	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SETATTR, Path: "b", Setattr: &pb.FileSetattr{Mode: proto.Uint32(0o600)}})
+	// A rename over a file that is there, and over a name of a file linked
+	// under another: the link count of moved/a drops as b goes.
+	over := m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "new", Flags: writable, Mode: 0o600}).GetHandle()
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: over, Data: []byte("replaces")})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: over})
+	old := m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "old", Flags: writable, Mode: 0o644}).GetHandle()
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: old})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: "new", NewPath: "old"})
+	m.must(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: "old", NewPath: "b"})
 	// A call that fails is never logged.
 	if resp := m.do(t, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "moved", Mode: 0o700}); resp.GetErrno() != uint32(syscall.EEXIST) {
 		t.Fatalf("MKDIR of a folder that is there: %v", syscall.Errno(resp.GetErrno()))
