@@ -1,13 +1,15 @@
 <!-- Adds a share, or edits one (public.proto, SharesService.Save): a name,
      a node, and a folder on that node, which the node checks before the
-     cluster saves the share. A new share starts on the first node. An edit
-     of a share whose node is no longer a member shows that node, greyed. -->
+     cluster saves the share. A new share starts with no node chosen, and an
+     edit of a share whose node is no longer a member shows that node,
+     greyed: either way Save waits for a member node. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { untrack } from "svelte";
   import type { Share, SharesService } from "../gen/homestead/v1/public_pb";
   import { Call } from "../lib/call.svelte";
   import { SHARE_SAVE } from "../lib/outcomes";
+  import { shareNode } from "../lib/shares";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
 
@@ -31,12 +33,13 @@
   let fields = $state(
     untrack(() => ({
       name: share?.name ?? "",
-      nodeId: share?.nodeId ?? approved[0]?.id ?? "",
+      nodeId: share?.nodeId ?? "",
       path: share?.path ?? "",
     })),
   );
   // The share the dialog edits, if its node is not a member.
   const gone = $derived(share !== null && !approved.some((n) => n.id === share.nodeId) ? share : null);
+  const onMember = $derived(approved.some((n) => n.id === fields.nodeId));
 
   function submit(event: SubmitEvent): void {
     event.preventDefault();
@@ -57,8 +60,9 @@
     <input id="{uid}-name" bind:value={fields.name} placeholder="Media" disabled={call.running} />
     <label for="{uid}-node">Node</label>
     <select id="{uid}-node" bind:value={fields.nodeId} disabled={call.running}>
+      {#if share === null}<option value="" disabled>Choose a node</option>{/if}
       {#each approved as n (n.id)}<option value={n.id}>{n.name}</option>{/each}
-      {#if gone}<option value={gone.nodeId} disabled>{gone.nodeName || "Unknown node"}</option>{/if}
+      {#if gone}<option value={gone.nodeId} disabled>{shareNode(gone)}</option>{/if}
     </select>
     <label for="{uid}-path">Folder on that node</label>
     <input
@@ -73,7 +77,7 @@
 
   {#snippet actions()}
     <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>
-    <button type="submit" form="{uid}-form" class="primary" disabled={call.running}>
+    <button type="submit" form="{uid}-form" class="primary" disabled={call.running || !onMember}>
       {call.running ? "Checking…" : "Save"}
     </button>
   {/snippet}

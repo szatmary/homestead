@@ -8,6 +8,7 @@
   import RemoveShareDialog from "../components/RemoveShareDialog.svelte";
   import ShareDialog from "../components/ShareDialog.svelte";
   import type { Share, SharesService } from "../gen/homestead/v1/public_pb";
+  import { shareNode } from "../lib/shares";
   import type { ClusterStore } from "../lib/state.svelte";
   import type { HeldView } from "../lib/workloads.svelte";
 
@@ -51,7 +52,7 @@
       {#each view.shares as s, i (s.id)}
         <tr>
           <td><bdi>{s.name}</bdi></td>
-          <td>{#if s.nodeName}<bdi>{s.nodeName}</bdi>{:else}Unknown node{/if}</td>
+          <td><bdi>{shareNode(s)}</bdi></td>
           <td><bdi>{s.path}</bdi></td>
           <td id="{uid}-users-{i}"><bdi>{s.usedBy.join(", ")}</bdi></td>
           <td class="actions">
