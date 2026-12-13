@@ -254,7 +254,9 @@ func CheckFolder(node, dir string, ownDirs []string) error {
 // CheckRemoteFolder has node id, called node, at addr, host:port, check that
 // dir, a folder there, can be a share's, over h, a NodeH3Client, within
 // ctx, and returns why not in a few words for the page, wrapping the cause;
-// nil if it can.
+// nil if it can. A node that doesn't answer before ctx's deadline, as one
+// whose disk spins up, didn't answer; one that is away fails its QUIC
+// handshake sooner, and is offline (unreached).
 func CheckRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node, addr, dir string) error {
 	_, err := NewShareClient(h, "https://"+addr).Check(transport.WithPeer(ctx, id), &pb.ShareServiceCheckRequest{Path: dir})
 	if err == nil {
@@ -262,6 +264,9 @@ func CheckRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node, 
 	}
 	if refused := refusedFolder(err); refused != nil {
 		return folderProblem(node, refused, "can't check the folder")
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return &shareProblem{words: node + " didn't answer", cause: err}
 	}
 	if !nodeRefused(err) {
 		return unreached(node, err)

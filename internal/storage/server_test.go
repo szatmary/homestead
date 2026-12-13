@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -391,5 +392,25 @@ func TestFolderCheckWords(t *testing.T) {
 	s.port.stop()
 	if err := CheckRemoteFolder(t.Context(), h, s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 is offline" {
 		t.Errorf("CheckRemoteFolder with the node away = %v, want \"hub1 is offline\"", err)
+	}
+}
+
+// A check that the node takes too long over, as one of a disk spun down,
+// says the node didn't answer: it is there, not offline.
+func TestFolderCheckOfASlowNode(t *testing.T) {
+	s := newShareTest(t)
+	s.port.stop()
+	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if req.URL.Path == pbconnect.ShareServiceCheckProcedure {
+				<-req.Context().Done()
+			}
+			next.ServeHTTP(w, req)
+		})
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer cancel()
+	if err := CheckRemoteFolder(ctx, s.b.h3Client(), s.hub.id, "hub1", s.port.addr, s.folder); err == nil || err.Error() != "hub1 didn't answer" {
+		t.Errorf("CheckRemoteFolder of a node that takes too long = %v, want \"hub1 didn't answer\"", err)
 	}
 }
