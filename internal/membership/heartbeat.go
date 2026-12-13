@@ -124,20 +124,36 @@ type MirrorPosition struct {
 	Differs bool
 }
 
-// Compare orders p and q, two copies of one Synced folder, by how far each
-// has come: by generation, then by log number, then by applied, as a new
-// log's sequence begins again at 1; and a copy that differs below every
-// copy that doesn't. It returns -1 if p is behind q, 1 if it is ahead, and
-// 0 if the two are level: a copy is in sync with its owner's when they are.
-// It is the one order of copies, for placement and for the page.
+// Compare orders p and q, two copies of one Synced folder, by what each
+// holds: a copy that holds no call, of no log, below every copy that holds
+// any; then by generation, then by log number, then by applied, as a new
+// log's sequence begins again at 1. A copy that differs, which still holds
+// the owner's calls up to its applied, as after a restart lost the owner's
+// open files, or past it in part, as after a crash, ranks below one that
+// doesn't only at the same three. It returns -1 if p is behind q, 1 if it
+// is ahead, and 0 if the two are level: a copy is in sync with its owner's,
+// which never differs, when they are. It ignores Owner: two owners of one
+// generation, as two leaders writing at once could give, are placement's to
+// refuse. It is the one order of copies, for placement and for the page.
 func (p MirrorPosition) Compare(q MirrorPosition) int {
-	if p.Differs != q.Differs {
-		if p.Differs {
-			return -1
-		}
+	return cmp.Or(
+		compareBools(p.LogNumber != 0, q.LogNumber != 0),
+		cmp.Compare(p.Generation, q.Generation),
+		cmp.Compare(p.LogNumber, q.LogNumber),
+		cmp.Compare(p.Applied, q.Applied),
+		compareBools(!p.Differs, !q.Differs),
+	)
+}
+
+// compareBools orders false below true.
+func compareBools(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
 		return 1
 	}
-	return cmp.Or(cmp.Compare(p.Generation, q.Generation), cmp.Compare(p.LogNumber, q.LogNumber), cmp.Compare(p.Applied, q.Applied))
+	return -1
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,

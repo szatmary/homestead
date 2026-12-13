@@ -1346,7 +1346,8 @@ func (x *Heartbeat) GetMirrors() []*HeartbeatMirror {
 // HeartbeatMirror is how far the sender's copy of a Synced folder has come:
 // on its owner, the folder's log; on any other node of its list, the calls
 // it has applied. Copies order by generation, then log number, then
-// applied, and a copy that differs ranks below every copy that doesn't
+// applied, with a copy that holds no call below every copy that holds any,
+// and a copy that differs below one that doesn't only at the same three
 // (membership.MirrorPosition.Compare).
 type HeartbeatMirror struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`

@@ -219,18 +219,21 @@ func TestHeartbeatCarriesMirrors(t *testing.T) {
 }
 
 // TestMirrorPositionsOrderCopies orders copies of one Synced folder by
-// generation, then log number, then applied, and a copy that differs below
-// every copy that doesn't. A copy is level with its owner's when the three
-// are the same.
+// generation, then log number, then applied, with a copy that holds no call
+// below every copy that holds any, and a copy that differs below one that
+// doesn't only at the same three. A copy is level with its owner's when the
+// three are the same.
 func TestMirrorPositionsOrderCopies(t *testing.T) {
-	differsAhead := MirrorPosition{Owner: b, Generation: 4, LogNumber: 1, Applied: 9, Differs: true}
-	differs := MirrorPosition{Owner: a, Generation: 3, LogNumber: 2, Applied: 30, Differs: true}
+	noneDiffers := MirrorPosition{Differs: true}
 	none := MirrorPosition{}
+	noLog := MirrorPosition{Generation: 4}
+	differs := MirrorPosition{Owner: a, Generation: 3, LogNumber: 1, Applied: 10, Differs: true}
 	stale := MirrorPosition{Owner: a, Generation: 3, LogNumber: 1, Applied: 5000}
+	caughtUpDiffers := MirrorPosition{Owner: a, Generation: 3, LogNumber: 2, Applied: 30, Differs: true}
 	caughtUp := MirrorPosition{Owner: a, Generation: 3, LogNumber: 2, Applied: 30}
 	ahead := MirrorPosition{Owner: a, Generation: 3, LogNumber: 2, Applied: 31}
 	newer := MirrorPosition{Owner: b, Generation: 4, LogNumber: 1}
-	ordered := []MirrorPosition{differs, differsAhead, none, stale, caughtUp, ahead, newer}
+	ordered := []MirrorPosition{noneDiffers, none, noLog, differs, stale, caughtUpDiffers, caughtUp, ahead, newer}
 	for i, p := range ordered {
 		for j, q := range ordered {
 			if got, want := p.Compare(q), cmp.Compare(i, j); got != want {
