@@ -54,7 +54,7 @@ describe("Doctor", () => {
     expect(names).toEqual(["pi-garage", "nuc-office", "pi-attic"]);
     const garage = screen.getByRole("region", { name: "pi-garage" });
     expect(within(garage).getByText("not installed")).toBeTruthy();
-    expect(within(garage).getByText("sudo apt install podman").tagName).toBe("CODE");
+    expect(within(garage).getByText("install Podman 4.9 or later").closest("code")).toBeNull();
     expect(within(garage).getByRole("img", { name: "failed" })).toBeTruthy();
     const leader = screen.getByRole("region", { name: "nuc-office" });
     expect(within(leader).getAllByRole("img", { name: "passed" })).toHaveLength(2);
@@ -67,7 +67,7 @@ describe("Doctor", () => {
     const attic = screen.getByRole("region", { name: "pi-attic" });
     expect(within(attic).getByText(/^offline since /)).toBeTruthy();
     expect(within(attic).queryByText("Podman")).toBeNull();
-    expect(within(attic).queryByText("sudo apt install podman")).toBeNull();
+    expect(within(attic).queryByText("install Podman 4.9 or later")).toBeNull();
   });
 
   it("shows a note as a note, with what it says as plain text, not as a pass or a failure", async () => {
@@ -184,7 +184,7 @@ describe("Doctor, a fix to type at the node", () => {
     expect(within(garage()).getByText("sudo homestead fix").tagName).toBe("CODE");
     expect(within(garage()).getByRole("button", { name: "Copy the Share folders fix for pi-garage" })).toBeTruthy();
     const leader = screen.getByRole("region", { name: "nuc-office" });
-    expect(within(leader).getByText("System Settings › Privacy & Security › Full Disk Access: add homestead")).toBeTruthy();
+    expect(within(leader).getByText("System Settings › Privacy & Security › Full Disk Access: add homestead").closest("code")).toBeNull();
     expect(within(leader).queryByRole("button")).toBeNull();
   });
 
