@@ -25,6 +25,7 @@ import (
 	"github.com/szatmary/homestead/examples"
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
@@ -934,24 +935,43 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 			}
 		}
 		spin("the leave's hand-off to write the leader's removal", closed(written), nil)
-		spin("the peer to hold the leader's REMOVED record", func() bool {
-			return recordOf(t, peer, leader.Core.ID()).GetState() == pb.NodeState_NODE_STATE_REMOVED
-		}, nil)
+		// The peer may hold the record already: the leader streams each
+		// record it writes to the peer, but its stream ends as it stops
+		// leading (replication.Server's send), which its own member view
+		// taking in the record brings about, and that may come first. A
+		// leader that leaves makes no merge as its lead ends (replicate), so
+		// the record would then reach the peer only through the hand-off's
+		// confirmation, which waits for proceed. So the test applies the
+		// record to the peer's store, as the stream does; a record the store
+		// holds already changes nothing.
+		removal := held(t, leader, nodeKey(leader.Core.ID()))
+		latest, err := peer.Core.Store().Latest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := peer.Core.Store().ApplyBatch(hlc.New(peer.Core.ID(), peer.clock, latest), []store.Record{removal}); err != nil {
+			t.Fatal(err)
+		}
 		// The peer refuses the leader's calls as removed once its member
-		// view, which its peer checks read, holds the REMOVED record. Its
-		// store holds it first: the view takes it in after, in a goroutine
-		// of its own (watchStore), and the calls that come in between are
-		// refused, but not as removed. So this moves the clock a second each
-		// realTick, so that the leader calls again, until a refusal as
-		// removed ends its run, whose end then waits for the leave: at most
-		// moveLimit, well within the hand-off's timeout, which the leave
-		// still runs under.
+		// view, which its peer checks read, holds the REMOVED record: the
+		// view takes it in after the store, in a goroutine of its own
+		// (watchStore). The leader calls again once the clock moves, and the
+		// refusal ends its run, whose end waits, for the shutdown limit, for
+		// the calls its port serves, and then for the role. So this moves
+		// the clock a second at a time, each once the nodes have settled,
+		// so that each move follows what the nodes did with the last, and
+		// not the passing of real time: at most moveLimit, well within the
+		// hand-off's timeout, which the leave still runs under.
 		var moved time.Duration
 		spin("the end of the leader's run to wait for the role in daemon.Core.release, as releaseWaits finds it in the goroutines' stacks", releaseWaits, func() {
-			if moved < moveLimit {
-				c.clock.Advance(time.Second)
-				moved += time.Second
+			if !settled() || releaseWaits() {
+				return
 			}
+			if moved >= moveLimit {
+				t.Fatalf("the leader's run did not end within %v of the clock, its peer holding its REMOVED record", moveLimit)
+			}
+			c.clock.Advance(time.Second)
+			moved += time.Second
 		})
 		if !hasStoreFile(t, leader) {
 			t.Fatal("the leader deleted its files while its leave was handing off")
@@ -977,7 +997,8 @@ const spinLimit = time.Minute
 
 // moveLimit is how far TestLeaderLeaveHoldsItsRoleThroughTheHandoff moves
 // the clock while it spins: ten rounds of heartbeats, two thirds of the
-// hand-off's timeout.
+// hand-off's timeout, and more than a round and the shutdown limit, which
+// the end of the leader's run needs.
 const moveLimit = 10 * oneRound
 
 // realTick is the period of realTicks.
@@ -993,22 +1014,69 @@ var realTicks = time.Tick(realTick)
 // Nothing the package exports shows it, so this reads it from the stacks of
 // every goroutine.
 func releaseWaits() bool {
-	buf := make([]byte, 1<<16)
-	for {
-		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			buf = buf[:n]
-			break
-		}
-		buf = make([]byte, 2*len(buf))
-	}
-	for g := range strings.SplitSeq(string(buf), "\n\n") {
+	for _, g := range goroutines()[1:] {
 		header, _, _ := strings.Cut(g, "\n")
 		if strings.Contains(header, "[sync.RWMutex.Lock") && strings.Contains(g, "daemon.(*Core).release(") {
 			return true
 		}
 	}
 	return false
+}
+
+// settled reports whether every other goroutine of the caller's synctest
+// bubble is blocked: durably, as synctest.Wait counts it, or on a mutex,
+// which synctest.Wait does not count, and so waits for for ever. Nothing
+// in the bubble then moves until its clock does, or a mutex's holder lets
+// go. It reads the goroutines' stacks, whose headers say how each waits.
+func settled() bool {
+	gs := goroutines()
+	self, ok := waitOf(gs[0])
+	if !ok {
+		panic("clustertest: settled is called outside a synctest bubble")
+	}
+	for _, g := range gs[1:] {
+		w, ok := waitOf(g)
+		if !ok || w.bubble != self.bubble {
+			continue
+		}
+		durable := strings.HasSuffix(w.reason, " (durable)")
+		onMutex := w.reason == "sync.Mutex.Lock" || w.reason == "sync.RWMutex.Lock" || w.reason == "sync.RWMutex.RLock"
+		if !durable && !onMutex {
+			return false
+		}
+	}
+	return true
+}
+
+// goroutineWait is how a goroutine of a synctest bubble waits, as its
+// stack's header says: "goroutine 7 [select (durable), synctest bubble 1]:",
+// whose reason is "select (durable)", and whose bubble is "synctest bubble 1".
+type goroutineWait struct{ reason, bubble string }
+
+// waitOf returns how the goroutine whose stack is g waits; ok is false if it
+// is in no synctest bubble.
+func waitOf(g string) (w goroutineWait, ok bool) {
+	header, _, _ := strings.Cut(g, "\n")
+	_, inside, _ := strings.Cut(header, "[")
+	inside, _, _ = strings.Cut(inside, "]")
+	fields := strings.Split(inside, ", ")
+	last := fields[len(fields)-1]
+	if !strings.HasPrefix(last, "synctest bubble ") {
+		return goroutineWait{}, false
+	}
+	return goroutineWait{reason: fields[0], bubble: last}, true
+}
+
+// goroutines returns the stack of every goroutine, the caller's first.
+func goroutines() []string {
+	buf := make([]byte, 1<<16)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return strings.Split(string(buf[:n]), "\n\n")
+		}
+		buf = make([]byte, 2*len(buf))
+	}
 }
 
 // closed returns a condition that holds once ch is closed.
