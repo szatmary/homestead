@@ -75,7 +75,10 @@ var _ fileServer = (*mirroredFolder)(nil)
 // openMirroredFolder serves files, this node's copy of the Synced folder at
 // path in container, as synced, the mount of the node that owns it, has it:
 // its position, held, and its log, both in logDir, and its mirrors, to which
-// it streams through h until calls ends or it is closed. The log is
+// it streams through h until calls ends or it is closed. A copy that holds
+// no calls of this node's at the generation first takes, from the previous
+// owner synced names, what that node's copy has past it (takeOver):
+// errPreviousInUse while that node's copy is still in use there. The log is
 // continued if the position shows the copy as that log left it at a clean
 // close, of the same owner and generation (continuedLog), and begun anew
 // otherwise, numbered after the copy's log if that was of the same owner and
@@ -89,6 +92,11 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 	place, pos, err := openPositionFile(logDir)
 	if err != nil {
 		return nil, err
+	}
+	if previous := synced.GetPrevious(); previous != nil && (pos.owner != owner || pos.generation != generation) {
+		if pos, err = takeOver(calls, h, files, place, pos, mirrorKey{container: container, folder: path}, previous, logger); err != nil {
+			return nil, errors.Join(err, place.close())
+		}
 	}
 	l, why := continuedLog(logDir, pos, owner, generation)
 	if l == nil {

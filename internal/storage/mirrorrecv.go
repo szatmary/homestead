@@ -360,6 +360,7 @@ type mirrorCopy struct {
 	owner      uuid.UUID
 	generation uint64
 	created    time.Time
+	logDir     string // of its position, and of the log this node kept as the folder's owner, if it was
 	log        *slog.Logger
 
 	// shown is pos as Positions reports it, set after each call: read
@@ -369,13 +370,11 @@ type mirrorCopy struct {
 	// catchingUp is catching, read without mu.
 	catchingUp atomic.Bool
 
-	mu      sync.Mutex
-	folder  *folder
-	place   *positionFile
-	pos     copyPosition
-	handles map[uint64]uint64 // the files the owner has open to write: its handles, to the copy's
-	epoch   uint32            // of the owner's handles in handles
-	closed  bool
+	mu sync.Mutex
+	copyApplier
+	place  *positionFile
+	pos    copyPosition
+	closed bool
 	// catching is whether a catch-up runs (runCatchUp), which stopCatchUp
 	// ends; caughtUp is closed as it ends. Streams are refused meanwhile.
 	catching    bool
@@ -390,7 +389,8 @@ type mirrorCopy struct {
 // differs: its node stopped before it was synced. One the storage-client
 // has open, as this node's owner's mount still does, is errCopyInUse.
 func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSource, log *slog.Logger) (*mirrorCopy, error) {
-	place, pos, err := openPositionFile(nodefiles.SyncedLog(dir, key.container, key.folder))
+	logDir := nodefiles.SyncedLog(dir, key.container, key.folder)
+	place, pos, err := openPositionFile(logDir)
 	if err != nil {
 		return nil, err
 	}
@@ -403,9 +403,9 @@ func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSo
 		return nil, errors.Join(err, place.close())
 	}
 	c := &mirrorCopy{
-		key: key, owner: mc.Owner, generation: mc.Generation, created: mc.Created,
-		log:    log.With("container", key.container, "folder", key.folder),
-		folder: f, place: place, pos: pos, handles: map[uint64]uint64{},
+		key: key, owner: mc.Owner, generation: mc.Generation, created: mc.Created, logDir: logDir,
+		log:         log.With("container", key.container, "folder", key.folder),
+		copyApplier: newCopyApplier(f), place: place, pos: pos,
 	}
 	c.shown.Store(&pos)
 	if pos.state == copyDirty {
@@ -540,9 +540,21 @@ func (c *mirrorCopy) apply(h mirrorHello, op *pb.MirrorOp) (synced bool, err err
 	return synced, nil
 }
 
+// copyApplier runs an owner's logged calls on a copy, under the copy's own
+// handles for the files the owner has open to write.
+type copyApplier struct {
+	folder  *folder
+	handles map[uint64]uint64 // the owner's handles, to the copy's
+	epoch   uint32            // of the owner's handles in handles
+}
+
+func newCopyApplier(f *folder) copyApplier {
+	return copyApplier{folder: f, handles: map[uint64]uint64{}}
+}
+
 // run runs call on the copy, under the copy's handles. A FSYNC or FSYNCDIR
 // syncs the copy's whole file system, which its position needs.
-func (c *mirrorCopy) run(call *pb.FileCallRequest) error {
+func (c *copyApplier) run(call *pb.FileCallRequest) error {
 	req := proto.CloneOf(call)
 	switch call.GetOp() {
 	case pb.FileOp_FILE_OP_FSYNC, pb.FileOp_FILE_OP_FSYNCDIR:
@@ -594,7 +606,7 @@ func (c *mirrorCopy) run(call *pb.FileCallRequest) error {
 }
 
 // releaseAll releases every file the owner has open on the copy.
-func (c *mirrorCopy) releaseAll() error {
+func (c *copyApplier) releaseAll() error {
 	var errs []error
 	for owner, own := range c.handles {
 		if errno := c.folder.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: own}).GetErrno(); errno != 0 {

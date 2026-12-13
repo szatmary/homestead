@@ -195,7 +195,8 @@ func TestPlacerMovesASyncedContainerToItsFurthestCopy(t *testing.T) {
 
 // A container's Synced folders are mounted on their owner, from its copies,
 // claimed for its creation, with the other nodes of its list as mirrors, at
-// their addresses; on any other node, the container waits. The logs'
+// their addresses, and the one that owned them before, if one of them, as
+// the previous owner; on any other node, the container waits. The logs'
 // positions, as the storage-client gives them, go into the node's
 // heartbeats.
 func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
@@ -212,7 +213,7 @@ func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
 	serveStorageClient(t, dir, f)
 	nodes := []uuid.UUID{core.ID(), worker.ID()}
 	core.folders.setSynced(map[string]syncedContainer{
-		"db":  {record: records.Synced{Name: "db", Owner: core.ID(), Generation: 2}, nodes: nodes},
+		"db":  {record: records.Synced{Name: "db", Owner: core.ID(), Generation: 2, Previous: worker.ID()}, nodes: nodes},
 		"web": {record: records.Synced{Name: "web", Owner: worker.ID(), Generation: 1}, nodes: nodes},
 	}, nil)
 	spec := func(name string) workload.Spec {
@@ -225,11 +226,16 @@ func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
 	if !got["db"].Ready || got["web"].Detail != waitsOwner {
 		t.Errorf("states %+v, want db ready, web waiting to own its folders", got)
 	}
+	mirror := &pb.StorageMirror{NodeId: worker.ID().String(), Address: "worker.local:7443"}
 	want := &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{
-		Paths: []string{"/data"}, Generation: 2, OwnerId: core.ID().String(), Mirrors: []*pb.StorageMirror{{NodeId: worker.ID().String(), Address: "worker.local:7443"}},
+		Paths: []string{"/data"}, Generation: 2, OwnerId: core.ID().String(), Mirrors: []*pb.StorageMirror{mirror}, Previous: mirror,
 	}}
 	if synced := f.synced[len(f.synced)-1]; len(synced) != 1 || !proto.Equal(synced[0], want) {
 		t.Errorf("synced %v, want %v alone", synced, want)
+	}
+	gone := core.folders.storageSynced([]string{"/data"}, syncedContainer{record: records.Synced{Name: "db", Owner: core.ID(), Generation: 3, Previous: uuid.New()}, nodes: nodes})
+	if gone.GetPrevious() != nil {
+		t.Errorf("a previous owner off the list is %v, want none", gone.GetPrevious())
 	}
 	if got := creationIn(t, nodefiles.SyncedDir(dir, "db")); !got.Equal(start) {
 		t.Errorf("db's copies are marked with %v, want %v", got, start)

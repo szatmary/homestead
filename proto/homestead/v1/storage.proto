@@ -373,6 +373,10 @@ message StorageSynced {
   uint64 generation = 2; // as the container's SyncedRecord holds it
   repeated StorageMirror mirrors = 3; // the other nodes of its list
   string owner_id = 4; // this node, their owner, as the SyncedRecord names it: canonical UUID text
+  // previous is the node of the list that owned them at the generation
+  // before, whose calls this node's copy takes as it starts owning them
+  // (MirrorService.Log); unset for none, or when it is this node.
+  StorageMirror previous = 5;
 }
 
 // StorageMirror is a node that keeps a copy of a container's Synced folders,

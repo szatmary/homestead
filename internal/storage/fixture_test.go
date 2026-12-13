@@ -236,7 +236,7 @@ func (c *testCluster) serve(t *testing.T, n *testNode, server *ShareServer) *tes
 // serveAt is serve on addr, as a node serves its port again once it is back.
 func (c *testCluster) serveAt(t *testing.T, addr string, n *testNode, server *ShareServer) *testPort {
 	t.Helper()
-	return c.serveWith(t, addr, n, server, func(h http.Handler) http.Handler { return h })
+	return c.serveWith(t, addr, n, server, identityWrap)
 }
 
 // serveWith is serveAt, with each request passed through wrap's handler
@@ -246,11 +246,14 @@ func (c *testCluster) serveWith(t *testing.T, addr string, n *testNode, server *
 	return c.serveServices(t, addr, n, func(rpc *connect.Server) { pbconnect.RegisterShareServiceHandler(rpc, server) }, wrap)
 }
 
+// identityWrap is a wrap for serveServices that adds nothing.
+func identityWrap(h http.Handler) http.Handler { return h }
+
 // serveMirror runs server as node n's MirrorService, as serve runs a
 // ShareService.
 func (c *testCluster) serveMirror(t *testing.T, n *testNode, server *MirrorServer) *testPort {
 	t.Helper()
-	return c.serveServices(t, "127.0.0.1:0", n, func(rpc *connect.Server) { pbconnect.RegisterMirrorServiceHandler(rpc, server) }, func(h http.Handler) http.Handler { return h })
+	return c.serveServices(t, "127.0.0.1:0", n, func(rpc *connect.Server) { pbconnect.RegisterMirrorServiceHandler(rpc, server) }, identityWrap)
 }
 
 // serveServices serves the services register registers as node n's, as a

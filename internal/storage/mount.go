@@ -357,7 +357,8 @@ func (m *mount) failed(f *failure) {
 // folder, this node's copy, logged and mirrored (openMirroredFolder). If it
 // can't, it returns why; or waiting, while the copy is open elsewhere on
 // this node, as the daemon's MirrorServer keeps it until it lets go after
-// this node became the folder's owner.
+// this node became the folder's owner, or while the previous owner's copy
+// is still in use there.
 func (m *mount) mountPath(w wantedFolder) (waiting bool, f *failure) {
 	dir := nodefiles.LocalFolder(m.c.dir, m.container, w.path)
 	if w.synced != nil {
@@ -376,7 +377,7 @@ func (m *mount) mountPath(w wantedFolder) (waiting bool, f *failure) {
 		logDir := nodefiles.SyncedLog(m.c.dir, m.container, w.path)
 		if mirrored, err = openMirroredFolder(local, logDir, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.log, m.poke); err != nil {
 			closeErr := local.close()
-			if errors.Is(err, errCopyInUse) && closeErr == nil {
+			if (errors.Is(err, errCopyInUse) || errors.Is(err, errPreviousInUse)) && closeErr == nil {
 				return true, nil
 			}
 			return false, &failure{detail: "can't open the log of " + w.path, err: errors.Join(err, closeErr)}

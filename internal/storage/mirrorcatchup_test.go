@@ -5,7 +5,6 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -33,7 +32,7 @@ type catchUpTest struct {
 	folder        *mirroredFolder // the owner's
 	server        *MirrorServer   // the owner's
 	port          *testPort
-	reads         atomic.Int64 // the Read calls the owner's server has answered
+	calls         mirrorCalls // that the owner's server has answered
 	copyDir       string
 	copy          *os.Root // copyDir
 }
@@ -45,8 +44,8 @@ func newCatchUpTest(t *testing.T) *catchUpTest {
 	m.folder, _ = ownedFolder(t, m.owner, m.owner.dir, slog.New(slog.DiscardHandler))
 	m.server = m.ownerServer(t, m.folder)
 	m.port = c.serveServices(t, "127.0.0.1:0", m.owner, func(rpc *connect.Server) {
-		pbconnect.RegisterMirrorServiceHandler(rpc, countingMirror{MirrorServer: m.server, reads: &m.reads})
-	}, func(h http.Handler) http.Handler { return h })
+		pbconnect.RegisterMirrorServiceHandler(rpc, countingMirror{MirrorServer: m.server, calls: &m.calls})
+	}, identityWrap)
 	m.copyDir = t.TempDir()
 	root, err := os.OpenRoot(m.copyDir)
 	if err != nil {
@@ -79,24 +78,56 @@ func noAddresses(uuid.UUID) (string, bool) { return "", false }
 // MirrorServer calls it to hold f's changing calls.
 func holdingClient(t *testing.T, f *mirroredFolder) pbconnect.StorageClientServiceClient {
 	t.Helper()
-	c := newClient(t.TempDir(), failingDialer{}, slog.New(slog.DiscardHandler))
-	m := c.newMount(wantedMount{container: mirroredContainer})
-	m.synced[mirroredPath] = f
-	c.mounts[mirroredContainer] = m
-	rpc := connect.NewServer()
-	pbconnect.RegisterStorageClientServiceHandler(rpc, c)
-	return pbconnect.NewStorageClientServiceClient(connect.NewClient(connectinprocess.New(rpc)))
+	c, client := storageClientOf(t)
+	mountSynced(c, f)
+	return client
 }
 
-// countingMirror is a MirrorServer that counts the Read calls it answers.
+// storageClientOf returns a storage-client that mounts nothing, and a
+// client of it, as the daemon's MirrorServer calls it.
+func storageClientOf(t *testing.T) (*client, pbconnect.StorageClientServiceClient) {
+	t.Helper()
+	c := newClient(t.TempDir(), failingDialer{}, slog.New(slog.DiscardHandler))
+	rpc := connect.NewServer()
+	pbconnect.RegisterStorageClientServiceHandler(rpc, c)
+	return c, pbconnect.NewStorageClientServiceClient(connect.NewClient(connectinprocess.New(rpc)))
+}
+
+// mountSynced gives c a mount of mirroredContainer whose one folder is f,
+// the Synced folder at mirroredPath; nil for none.
+func mountSynced(c *client, f *mirroredFolder) {
+	m := c.newMount(wantedMount{container: mirroredContainer})
+	if f != nil {
+		m.synced[mirroredPath] = f
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.mounts[mirroredContainer] = m
+}
+
+// mirrorCalls counts the calls of the kinds a test watches that a
+// MirrorServer answers.
+type mirrorCalls struct{ reads, listings, logs atomic.Int64 }
+
+// countingMirror is a MirrorServer that counts the calls it answers.
 type countingMirror struct {
 	*MirrorServer
-	reads *atomic.Int64
+	calls *mirrorCalls
 }
 
 func (c countingMirror) Read(ctx context.Context, req *pb.MirrorServiceReadRequest) (*pb.MirrorServiceReadResponse, error) {
-	c.reads.Add(1)
+	c.calls.reads.Add(1)
 	return c.MirrorServer.Read(ctx, req)
+}
+
+func (c countingMirror) Listing(ctx context.Context, req *pb.MirrorServiceListingRequest, stream pbconnect.MirrorServiceListingServerStream) error {
+	c.calls.listings.Add(1)
+	return c.MirrorServer.Listing(ctx, req, stream)
+}
+
+func (c countingMirror) Log(ctx context.Context, req *pb.MirrorServiceLogRequest, stream pbconnect.MirrorServiceLogServerStream) error {
+	c.calls.logs.Add(1)
+	return c.MirrorServer.Log(ctx, req, stream)
 }
 
 // from is node behind's client of the owner's MirrorService, and the
@@ -143,7 +174,7 @@ func TestCatchUpCopiesOnlyDifferingBlocks(t *testing.T) {
 	changed[2<<20+100] ^= 0xff
 	writeFile(t, filepath.Join(m.copyDir, "db"), changed, 0o600)
 	held := m.catchUp(t)
-	if got := m.reads.Load(); got != 1 {
+	if got := m.calls.reads.Load(); got != 1 {
 		t.Fatalf("the catch-up read %d blocks, want 1", got)
 	}
 	wantSameTree(t, m.ownerDir(), m.copyDir)
@@ -152,7 +183,7 @@ func TestCatchUpCopiesOnlyDifferingBlocks(t *testing.T) {
 		t.Errorf("the copy caught up to %v, want the owner's log at its last call, %d", held, m.folder.log.last())
 	}
 	m.catchUp(t)
-	if got := m.reads.Load(); got != 1 {
+	if got := m.calls.reads.Load(); got != 1 {
 		t.Errorf("a second catch-up read %d blocks more, want none", got-1)
 	}
 }

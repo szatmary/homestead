@@ -171,6 +171,24 @@ service MirrorService {
   // responder keeps for another node changes only by that node's stream:
   // Hold answers with its position, holds nothing, and ends.
   rpc Hold(MirrorServiceHoldRequest) returns (stream MirrorServiceHoldResponse);
+
+  // Log streams the calls of the responder's log of one Synced folder after
+  // `after`, the position of the caller's copy, which holds that log's
+  // calls up to there: as a new owner takes them from the folder's owner
+  // before it, the responder, before it starts. The log is the responder's
+  // own, read once its storage-client has let go of the folder, and only of
+  // a copy saved clean at the log's last call.
+  //
+  //   Refusal                                                Code
+  //   the caller is no node of the container's list          PermissionDenied
+  //   this node keeps no copy of that Synced folder          NotFound
+  //   the copy holds no log of this node's, or another log   FailedPrecondition
+  //     than `after` names, or wasn't saved clean; the log
+  //     no longer keeps the call after `after`: the caller
+  //     compares
+  //   the copy is still in use on this node, or this node    Unavailable
+  //     is stopping: the caller waits
+  rpc Log(MirrorServiceLogRequest) returns (stream MirrorServiceLogResponse);
 }
 
 message MirrorServiceApplyRequest {
@@ -222,6 +240,16 @@ message MirrorServiceHoldRequest {
 
 message MirrorServiceHoldResponse {
   MirrorHold held = 1;
+}
+
+message MirrorServiceLogRequest {
+  string container = 1;
+  string folder = 2;
+  MirrorHold after = 3; // the caller's position; its handles are unset
+}
+
+message MirrorServiceLogResponse {
+  repeated MirrorOp ops = 1; // the next calls, in order
 }
 
 message MirrorServiceApplyResponse {

@@ -112,26 +112,38 @@ func openPositionFile(dir string) (*positionFile, copyPosition, error) {
 }
 
 // readPosition returns the position in the position file in dir, of a copy
-// not open in this process: none if there is no file. It holds the file's
-// lock, shared, as it reads, so it never reads a save half made. One
-// another process has open is errCopyInUse.
+// not open here (withPosition).
 func readPosition(dir string) (copyPosition, error) {
+	var pos copyPosition
+	err := withPosition(dir, func(p copyPosition) error {
+		pos = p
+		return nil
+	})
+	return pos, err
+}
+
+// withPosition calls read with the position in the position file in dir,
+// of a copy not open here: none if there is no file. It holds the file's
+// lock, shared, until read returns, so it never reads a save half made, and
+// the copy isn't opened meanwhile. One open, by this process or another, is
+// errCopyInUse.
+func withPosition(dir string, read func(copyPosition) error) error {
 	f, err := os.Open(filepath.Join(dir, copyPositionFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return copyPosition{}, nil
+		return read(copyPosition{})
 	}
 	if err != nil {
-		return copyPosition{}, err
+		return err
 	}
 	err = lockPositionFile(f, unix.LOCK_SH)
 	var pos copyPosition
 	if err == nil {
 		pos, err = readLockedPosition(f, dir)
 	}
-	if err := errors.Join(err, f.Close()); err != nil {
-		return copyPosition{}, err
+	if err == nil {
+		err = read(pos)
 	}
-	return pos, nil
+	return errors.Join(err, f.Close())
 }
 
 // lockPositionFile takes the lock of f, a position file, as how says,

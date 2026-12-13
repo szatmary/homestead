@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -80,19 +81,9 @@ func mirroredTest(t *testing.T, owner *testNode, mirrors ...*pb.StorageMirror) *
 // to log. It is closed as the test ends, unless close closed it first.
 func ownedFolder(t *testing.T, owner *testNode, dir string, log *slog.Logger, mirrors ...*pb.StorageMirror) (f *mirroredFolder, close func() error) {
 	t.Helper()
-	at := nodefiles.SyncedFolder(dir, mirroredContainer, mirroredPath)
-	if err := os.MkdirAll(at, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	files, err := openFolder(at, newHandleSource())
+	f, err := openOwned(owner, dir, log, &pb.StorageSynced{Generation: 1, Mirrors: mirrors})
 	if err != nil {
 		t.Fatal(err)
-	}
-	synced := &pb.StorageSynced{Paths: []string{mirroredPath}, Generation: 1, Mirrors: mirrors, OwnerId: owner.id.String()}
-	f, err = openMirroredFolder(files, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath), mirroredContainer, mirroredPath, synced,
-		owner.h3Client(), context.Background(), log, func() {})
-	if err != nil {
-		t.Fatal(errors.Join(err, files.close()))
 	}
 	close = sync.OnceValue(f.close)
 	t.Cleanup(func() {
@@ -101,6 +92,28 @@ func ownedFolder(t *testing.T, owner *testNode, dir string, log *slog.Logger, mi
 		}
 	})
 	return f, close
+}
+
+// openOwned opens node owner's copy of the Synced folder at mirroredPath of
+// mirroredContainer, in its data directory dir, as its mount does with
+// synced, which names neither owner nor path: owner owns it.
+func openOwned(owner *testNode, dir string, log *slog.Logger, synced *pb.StorageSynced) (*mirroredFolder, error) {
+	at := nodefiles.SyncedFolder(dir, mirroredContainer, mirroredPath)
+	if err := os.MkdirAll(at, 0o700); err != nil {
+		return nil, err
+	}
+	files, err := openFolder(at, newHandleSource())
+	if err != nil {
+		return nil, err
+	}
+	synced = proto.CloneOf(synced)
+	synced.Paths, synced.OwnerId = []string{mirroredPath}, owner.id.String()
+	f, err := openMirroredFolder(files, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath), mirroredContainer, mirroredPath, synced,
+		owner.h3Client(), context.Background(), log, func() {})
+	if err != nil {
+		return nil, errors.Join(err, files.close())
+	}
+	return f, nil
 }
 
 // syncedFile creates a file in f and writes to it, and returns its handle.

@@ -1987,11 +1987,15 @@ func (x *StorageMount) GetSynced() *StorageSynced {
 // those nodes has applied everything up to it, or, while none is connected,
 // once this node's copy alone is synced.
 type StorageSynced struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Paths         []string               `protobuf:"bytes,1,rep,name=paths,proto3" json:"paths,omitempty"`                    // in the container
-	Generation    uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`         // as the container's SyncedRecord holds it
-	Mirrors       []*StorageMirror       `protobuf:"bytes,3,rep,name=mirrors,proto3" json:"mirrors,omitempty"`                // the other nodes of its list
-	OwnerId       string                 `protobuf:"bytes,4,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"` // this node, their owner, as the SyncedRecord names it: canonical UUID text
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Paths      []string               `protobuf:"bytes,1,rep,name=paths,proto3" json:"paths,omitempty"`                    // in the container
+	Generation uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`         // as the container's SyncedRecord holds it
+	Mirrors    []*StorageMirror       `protobuf:"bytes,3,rep,name=mirrors,proto3" json:"mirrors,omitempty"`                // the other nodes of its list
+	OwnerId    string                 `protobuf:"bytes,4,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"` // this node, their owner, as the SyncedRecord names it: canonical UUID text
+	// previous is the node of the list that owned them at the generation
+	// before, whose calls this node's copy takes as it starts owning them
+	// (MirrorService.Log); unset for none, or when it is this node.
+	Previous      *StorageMirror `protobuf:"bytes,5,opt,name=previous,proto3" json:"previous,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2052,6 +2056,13 @@ func (x *StorageSynced) GetOwnerId() string {
 		return x.OwnerId
 	}
 	return ""
+}
+
+func (x *StorageSynced) GetPrevious() *StorageMirror {
+	if x != nil {
+		return x.Previous
+	}
+	return nil
 }
 
 // StorageMirror is a node that keeps a copy of a container's Synced folders,
@@ -2521,14 +2532,15 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
 	"\x05local\x18\x02 \x03(\tR\x05local\x123\n" +
 	"\x06remote\x18\x03 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06remote\x123\n" +
-	"\x06synced\x18\x04 \x01(\v2\x1b.homestead.v1.StorageSyncedR\x06synced\"\x97\x01\n" +
+	"\x06synced\x18\x04 \x01(\v2\x1b.homestead.v1.StorageSyncedR\x06synced\"\xd0\x01\n" +
 	"\rStorageSynced\x12\x14\n" +
 	"\x05paths\x18\x01 \x03(\tR\x05paths\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\x04R\n" +
 	"generation\x125\n" +
 	"\amirrors\x18\x03 \x03(\v2\x1b.homestead.v1.StorageMirrorR\amirrors\x12\x19\n" +
-	"\bowner_id\x18\x04 \x01(\tR\aownerId\"B\n" +
+	"\bowner_id\x18\x04 \x01(\tR\aownerId\x127\n" +
+	"\bprevious\x18\x05 \x01(\v2\x1b.homestead.v1.StorageMirrorR\bprevious\"B\n" +
 	"\rStorageMirror\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\"\x9d\x01\n" +
@@ -2672,28 +2684,29 @@ var file_homestead_v1_storage_proto_depIdxs = []int32{
 	32, // 14: homestead.v1.StorageMount.remote:type_name -> homestead.v1.StorageRemote
 	29, // 15: homestead.v1.StorageMount.synced:type_name -> homestead.v1.StorageSynced
 	30, // 16: homestead.v1.StorageSynced.mirrors:type_name -> homestead.v1.StorageMirror
-	20, // 17: homestead.v1.StorageRemote.share:type_name -> homestead.v1.StorageShare
-	2,  // 18: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
-	35, // 19: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
-	33, // 20: homestead.v1.StorageMountStatus.shares:type_name -> homestead.v1.StorageShareProblem
-	31, // 21: homestead.v1.StorageMountStatus.synced:type_name -> homestead.v1.StorageSyncedPosition
-	12, // 22: homestead.v1.ShareService.Open:input_type -> homestead.v1.ShareServiceOpenRequest
-	14, // 23: homestead.v1.ShareService.Call:input_type -> homestead.v1.ShareServiceCallRequest
-	18, // 24: homestead.v1.ShareService.Check:input_type -> homestead.v1.ShareServiceCheckRequest
-	16, // 25: homestead.v1.ShareService.Close:input_type -> homestead.v1.ShareServiceCloseRequest
-	26, // 26: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
-	21, // 27: homestead.v1.StorageClientService.Hold:input_type -> homestead.v1.StorageClientServiceHoldRequest
-	13, // 28: homestead.v1.ShareService.Open:output_type -> homestead.v1.ShareServiceOpenResponse
-	15, // 29: homestead.v1.ShareService.Call:output_type -> homestead.v1.ShareServiceCallResponse
-	19, // 30: homestead.v1.ShareService.Check:output_type -> homestead.v1.ShareServiceCheckResponse
-	17, // 31: homestead.v1.ShareService.Close:output_type -> homestead.v1.ShareServiceCloseResponse
-	27, // 32: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
-	22, // 33: homestead.v1.StorageClientService.Hold:output_type -> homestead.v1.StorageClientServiceHoldResponse
-	28, // [28:34] is the sub-list for method output_type
-	22, // [22:28] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	30, // 17: homestead.v1.StorageSynced.previous:type_name -> homestead.v1.StorageMirror
+	20, // 18: homestead.v1.StorageRemote.share:type_name -> homestead.v1.StorageShare
+	2,  // 19: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
+	35, // 20: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
+	33, // 21: homestead.v1.StorageMountStatus.shares:type_name -> homestead.v1.StorageShareProblem
+	31, // 22: homestead.v1.StorageMountStatus.synced:type_name -> homestead.v1.StorageSyncedPosition
+	12, // 23: homestead.v1.ShareService.Open:input_type -> homestead.v1.ShareServiceOpenRequest
+	14, // 24: homestead.v1.ShareService.Call:input_type -> homestead.v1.ShareServiceCallRequest
+	18, // 25: homestead.v1.ShareService.Check:input_type -> homestead.v1.ShareServiceCheckRequest
+	16, // 26: homestead.v1.ShareService.Close:input_type -> homestead.v1.ShareServiceCloseRequest
+	26, // 27: homestead.v1.StorageClientService.Sync:input_type -> homestead.v1.StorageClientServiceSyncRequest
+	21, // 28: homestead.v1.StorageClientService.Hold:input_type -> homestead.v1.StorageClientServiceHoldRequest
+	13, // 29: homestead.v1.ShareService.Open:output_type -> homestead.v1.ShareServiceOpenResponse
+	15, // 30: homestead.v1.ShareService.Call:output_type -> homestead.v1.ShareServiceCallResponse
+	19, // 31: homestead.v1.ShareService.Check:output_type -> homestead.v1.ShareServiceCheckResponse
+	17, // 32: homestead.v1.ShareService.Close:output_type -> homestead.v1.ShareServiceCloseResponse
+	27, // 33: homestead.v1.StorageClientService.Sync:output_type -> homestead.v1.StorageClientServiceSyncResponse
+	22, // 34: homestead.v1.StorageClientService.Hold:output_type -> homestead.v1.StorageClientServiceHoldResponse
+	29, // [29:35] is the sub-list for method output_type
+	23, // [23:29] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_storage_proto_init() }

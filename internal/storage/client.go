@@ -489,7 +489,8 @@ func checkRemote(r *pb.StorageRemote) error {
 // checkSynced returns why s is no container's Synced folders, or nil: it
 // needs a path, a generation, from 1, its owner's canonical ID, and mirrors
 // each named by another node's canonical ID, once, with an address, if any,
-// that transport.ParseNodeAddr reads.
+// that transport.ParseNodeAddr reads; its previous owner, if any, is one of
+// the mirrors.
 func checkSynced(s *pb.StorageSynced) error {
 	if len(s.GetPaths()) == 0 {
 		return errors.New("they name no path")
@@ -513,6 +514,16 @@ func checkSynced(s *pb.StorageSynced) error {
 		}
 		seen[m.GetNodeId()] = true
 		if addr := m.GetAddress(); addr != "" {
+			if _, err := transport.ParseNodeAddr(addr); err != nil {
+				return err
+			}
+		}
+	}
+	if p := s.GetPrevious(); p != nil {
+		if !seen[p.GetNodeId()] {
+			return fmt.Errorf("their previous owner %q is no mirror", p.GetNodeId())
+		}
+		if addr := p.GetAddress(); addr != "" {
 			if _, err := transport.ParseNodeAddr(addr); err != nil {
 				return err
 			}

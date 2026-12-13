@@ -52,6 +52,8 @@ const (
 	MirrorServiceReadProcedure = "/homestead.v1.MirrorService/Read"
 	// MirrorServiceHoldProcedure is the procedure name of the MirrorService's Hold RPC.
 	MirrorServiceHoldProcedure = "/homestead.v1.MirrorService/Hold"
+	// MirrorServiceLogProcedure is the procedure name of the MirrorService's Log RPC.
+	MirrorServiceLogProcedure = "/homestead.v1.MirrorService/Log"
 )
 
 var (
@@ -570,6 +572,13 @@ var (
 			Procedure:  MirrorServiceHoldProcedure,
 		}
 	})
+	mirrorServiceLogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("MirrorService").Methods().ByName("Log"),
+			Procedure:  MirrorServiceLogProcedure,
+		}
+	})
 )
 
 // MirrorServiceClient is a client for the homestead.v1.MirrorService service.
@@ -647,6 +656,23 @@ type MirrorServiceClient interface {
 	// responder keeps for another node changes only by that node's stream:
 	// Hold answers with its position, holds nothing, and ends.
 	Hold(context.Context, *v1.MirrorServiceHoldRequest) (MirrorServiceHoldClientStream, error)
+	// Log streams the calls of the responder's log of one Synced folder after
+	// `after`, the position of the caller's copy, which holds that log's
+	// calls up to there: as a new owner takes them from the folder's owner
+	// before it, the responder, before it starts. The log is the responder's
+	// own, read once its storage-client has let go of the folder, and only of
+	// a copy saved clean at the log's last call.
+	//
+	//   Refusal                                                Code
+	//   the caller is no node of the container's list          PermissionDenied
+	//   this node keeps no copy of that Synced folder          NotFound
+	//   the copy holds no log of this node's, or another log   FailedPrecondition
+	//     than `after` names, or wasn't saved clean; the log
+	//     no longer keeps the call after `after`: the caller
+	//     compares
+	//   the copy is still in use on this node, or this node    Unavailable
+	//     is stopping: the caller waits
+	Log(context.Context, *v1.MirrorServiceLogRequest) (MirrorServiceLogClientStream, error)
 }
 
 // NewMirrorServiceClient constructs a client for the homestead.v1.MirrorService service. Multiple
@@ -751,6 +777,26 @@ func (s MirrorServiceHoldClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// MirrorServiceLogClientStream is the client stream for the MirrorService's Log RPC.
+type MirrorServiceLogClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s MirrorServiceLogClientStream) Receive() (*v1.MirrorServiceLogResponse, error) {
+	var res v1.MirrorServiceLogResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s MirrorServiceLogClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // MirrorServiceHandler is an implementation of the homestead.v1.MirrorService service.
 type MirrorServiceHandler interface {
 	// Apply streams the changing calls of one Synced folder's log, in order,
@@ -826,6 +872,23 @@ type MirrorServiceHandler interface {
 	// responder keeps for another node changes only by that node's stream:
 	// Hold answers with its position, holds nothing, and ends.
 	Hold(context.Context, *v1.MirrorServiceHoldRequest, MirrorServiceHoldServerStream) error
+	// Log streams the calls of the responder's log of one Synced folder after
+	// `after`, the position of the caller's copy, which holds that log's
+	// calls up to there: as a new owner takes them from the folder's owner
+	// before it, the responder, before it starts. The log is the responder's
+	// own, read once its storage-client has let go of the folder, and only of
+	// a copy saved clean at the log's last call.
+	//
+	//   Refusal                                                Code
+	//   the caller is no node of the container's list          PermissionDenied
+	//   this node keeps no copy of that Synced folder          NotFound
+	//   the copy holds no log of this node's, or another log   FailedPrecondition
+	//     than `after` names, or wasn't saved clean; the log
+	//     no longer keeps the call after `after`: the caller
+	//     compares
+	//   the copy is still in use on this node, or this node    Unavailable
+	//     is stopping: the caller waits
+	Log(context.Context, *v1.MirrorServiceLogRequest, MirrorServiceLogServerStream) error
 }
 
 // RegisterMirrorServiceHandler registers svc as the homestead.v1.MirrorService implementation on
@@ -838,6 +901,7 @@ func RegisterMirrorServiceHandler(server *connect.Server, svc MirrorServiceHandl
 		connect.Method{Spec: mirrorServiceBlocksSpec(), Handler: adapter.blocks},
 		connect.Method{Spec: mirrorServiceReadSpec(), Handler: adapter.read},
 		connect.Method{Spec: mirrorServiceHoldSpec(), Handler: adapter.hold},
+		connect.Method{Spec: mirrorServiceLogSpec(), Handler: adapter.log},
 	)
 }
 
@@ -910,6 +974,21 @@ func (s MirrorServiceHoldServerStream) Send(res *v1.MirrorServiceHoldResponse) e
 	return s.stream.Send(res)
 }
 
+// MirrorServiceLogServerStream is the server stream for the MirrorService's Log RPC.
+type MirrorServiceLogServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s MirrorServiceLogServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s MirrorServiceLogServerStream) Send(res *v1.MirrorServiceLogResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedMirrorServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedMirrorServiceHandler struct{}
 
@@ -931,6 +1010,10 @@ func (UnimplementedMirrorServiceHandler) Read(context.Context, *v1.MirrorService
 
 func (UnimplementedMirrorServiceHandler) Hold(context.Context, *v1.MirrorServiceHoldRequest, MirrorServiceHoldServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.MirrorService.Hold is not implemented")
+}
+
+func (UnimplementedMirrorServiceHandler) Log(context.Context, *v1.MirrorServiceLogRequest, MirrorServiceLogServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.MirrorService.Log is not implemented")
 }
 
 type mirrorServiceClient struct {
@@ -977,6 +1060,14 @@ func (c *mirrorServiceClient) Hold(ctx context.Context, req *v1.MirrorServiceHol
 	return MirrorServiceHoldClientStream{stream: stream}, nil
 }
 
+func (c *mirrorServiceClient) Log(ctx context.Context, req *v1.MirrorServiceLogRequest) (MirrorServiceLogClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, mirrorServiceLogSpec(), req)
+	if err != nil {
+		return MirrorServiceLogClientStream{}, err
+	}
+	return MirrorServiceLogClientStream{stream: stream}, nil
+}
+
 type mirrorServiceHandler struct{ svc MirrorServiceHandler }
 
 func (h mirrorServiceHandler) apply(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -1017,4 +1108,12 @@ func (h mirrorServiceHandler) hold(ctx context.Context, _ connect.Spec, stream c
 		return err
 	}
 	return h.svc.Hold(ctx, &req, MirrorServiceHoldServerStream{stream: stream})
+}
+
+func (h mirrorServiceHandler) log(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MirrorServiceLogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Log(ctx, &req, MirrorServiceLogServerStream{stream: stream})
 }

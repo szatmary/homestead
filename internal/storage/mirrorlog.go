@@ -113,22 +113,30 @@ func newMirrorLog(dir string, number uint64, fromEmpty bool) (*mirrorLog, error)
 	return l, nil
 }
 
+// removeMirrorLog removes the log in dir, if any: its file and segments.
+func removeMirrorLog(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() == mirrorLogFile || strings.HasPrefix(e.Name(), mirrorSegmentPrefix) {
+			if err := os.Remove(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // begin removes the log in l.dir, if any, and writes l's file, synced, and
 // its first segment.
 func (l *mirrorLog) begin() error {
 	if err := os.MkdirAll(l.dir, 0o700); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(l.dir)
-	if err != nil {
+	if err := removeMirrorLog(l.dir); err != nil {
 		return err
-	}
-	for _, e := range entries {
-		if e.Name() == mirrorLogFile || strings.HasPrefix(e.Name(), mirrorSegmentPrefix) {
-			if err := os.Remove(filepath.Join(l.dir, e.Name())); err != nil {
-				return err
-			}
-		}
 	}
 	file, err := os.OpenFile(filepath.Join(l.dir, mirrorLogFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {

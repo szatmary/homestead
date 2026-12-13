@@ -856,8 +856,9 @@ func (c *mirrorCopy) catchUpFailed(err error) {
 // catchUp makes the copy the same as its owner's, which from serves
 // (catchUp), and gives it the position the owner's then held, clean, with
 // the files the owner's container had open to write opened on it, under
-// the owner's handles. The copy differs until then: one whose node stops
-// midway catches up again.
+// the owner's handles. The log this node kept as the folder's owner, if it
+// was, goes: it is of no use now. The copy differs until then: one whose
+// node stops midway catches up again.
 func (c *mirrorCopy) catchUp(ctx context.Context, from pbconnect.MirrorServiceClient) error {
 	c.mu.Lock()
 	err := c.releaseAll()
@@ -880,6 +881,9 @@ func (c *mirrorCopy) catchUp(ctx context.Context, from pbconnect.MirrorServiceCl
 		return fmt.Errorf("storage: the owner's copy holds node %s's calls of generation %d, not node %s's of generation %d", pos.owner, pos.generation, c.owner, c.generation)
 	}
 	if err := syncFolder(c.folder); err != nil {
+		return err
+	}
+	if err := removeMirrorLog(c.logDir); err != nil {
 		return err
 	}
 	c.mu.Lock()
