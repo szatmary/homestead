@@ -541,7 +541,8 @@ func sameNames(names []string, ino uint64, theirs map[string]*pb.MirrorEntry) bo
 // found. A file of the owner's under several names is linked under each
 // but the first, names[e.ino]. A file that changed meanwhile counts as a
 // difference, and keeps its own mode and time: the next round compares it
-// again.
+// again. It is in the copy all the same (file), so its other names link to
+// it.
 func (c *comparison) make(e *pb.MirrorEntry, ours map[string]copyEntry, names map[uint64]string) (int, error) {
 	p := e.GetPath()
 	o, ok := ours[p]

@@ -647,6 +647,34 @@ func TestCatchUpPassesOverAFileRenamedAwayMidway(t *testing.T) {
 	}
 }
 
+// A file under several names whose first name the owner's container
+// renames away between the owner's listing and its Read is passed over
+// under each of its names in that round.
+func TestCatchUpPassesOverAFileUnderSeveralNamesRenamedAwayMidway(t *testing.T) {
+	m := newCatchUpTest(t)
+	db := filepath.Join(m.ownerDir(), "db")
+	writeFile(t, db, []byte("the database"), 0o600)
+	if err := os.Link(db, filepath.Join(m.ownerDir(), "db-link")); err != nil {
+		t.Fatal(err)
+	}
+	var renamed atomic.Bool
+	m.calls.setOnRead(func(_ context.Context, req *pb.MirrorServiceReadRequest) error {
+		if req.GetPath() == "db" && renamed.CompareAndSwap(false, true) {
+			return os.Rename(db, filepath.Join(m.ownerDir(), "db-done"))
+		}
+		return nil
+	})
+	from, ctx := m.from(t)
+	if _, _, err := m.comparison(ctx, from).round(); err != nil {
+		t.Fatal(err)
+	}
+	if !renamed.Load() {
+		t.Fatal("the round never read db")
+	}
+	m.catchUp(t)
+	wantSameTree(t, m.ownerDir(), m.copyDir)
+}
+
 // A file whose folder the owner's container replaces with a file between
 // the owner's listing and its Read is passed over in that round too.
 func TestCatchUpPassesOverAFileWhoseFolderBecameAFile(t *testing.T) {
