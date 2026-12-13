@@ -27,8 +27,8 @@ import (
 const shareCheckTimeout = 10 * time.Second
 
 // servedShares returns what node self serves of shares: each share on self,
-// its folder, and the nodes that as assigns a container of ws whose Remote
-// folders use it.
+// its folder, whether it is read only, and the nodes that as assigns a
+// container of ws whose Remote folders use it.
 func servedShares(self uuid.UUID, ws []records.Workload, as []records.Assignment, shares []records.Share) storage.ShareView {
 	view := storage.ShareView{}
 	for _, sh := range shares {
@@ -51,31 +51,32 @@ func servedShares(self uuid.UUID, ws []records.Workload, as []records.Assignment
 				}
 			}
 		}
-		view[sh.ID] = storage.ServedShare{Folder: sh.GetPath(), Callers: callers}
+		view[sh.ID] = storage.ServedShare{Folder: sh.GetPath(), ReadOnly: sh.GetReadOnly(), Callers: callers}
 	}
 	return view
 }
 
 // checkShareFolder is api.Config.CheckShareFolder: node checks that path, a
-// folder there, can be a share's, over its port unless it is this node
-// (storage.CheckFolder, storage.CheckRemoteFolder). Each failure is a few
-// words for the page, which may name the node; its cause is logged.
-func (c *Core) checkShareFolder(ctx context.Context, node uuid.UUID, path string) error {
-	err := c.folderCheck(ctx, node, path)
+// folder there, can be a share's, read only or not, over its port unless it
+// is this node (storage.CheckFolder, storage.CheckRemoteFolder). Each
+// failure is a few words for the page, which may name the node; its cause
+// is logged.
+func (c *Core) checkShareFolder(ctx context.Context, node uuid.UUID, path string, readOnly bool) error {
+	err := c.folderCheck(ctx, node, path, readOnly)
 	if err != nil {
-		c.cfg.Log.Warn("daemon: a share's folder didn't pass its check", "node", node, "folder", path, "err", err)
+		c.cfg.Log.Warn("daemon: a share's folder didn't pass its check", "node", node, "folder", path, "read_only", readOnly, "err", err)
 	}
 	return err
 }
 
 // folderCheck is checkShareFolder, unlogged.
-func (c *Core) folderCheck(ctx context.Context, node uuid.UUID, path string) error {
+func (c *Core) folderCheck(ctx context.Context, node uuid.UUID, path string, readOnly bool) error {
 	_, err := askNode(ctx, c, node,
 		func(_ context.Context, name string) (struct{}, error) {
-			return struct{}{}, storage.CheckFolder(name, path, nodefiles.OwnDirs(c.cfg.DataDir))
+			return struct{}{}, storage.CheckFolder(name, path, nodefiles.OwnDirs(c.cfg.DataDir), readOnly)
 		},
 		func(ctx context.Context, name, addr string) (struct{}, error) {
-			return struct{}{}, storage.CheckRemoteFolder(ctx, c.h3.Client, node, name, addr, path)
+			return struct{}{}, storage.CheckRemoteFolder(ctx, c.h3.Client, node, name, addr, path, readOnly)
 		})
 	return err
 }

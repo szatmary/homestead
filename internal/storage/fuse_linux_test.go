@@ -47,7 +47,7 @@ func mountAs(t *testing.T, files fileServer, shared bool) string {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	server, err := mountFUSE(dir, files, shared, slog.New(slog.DiscardHandler))
+	server, err := mountFUSE(dir, files, mountOptions{shared: shared}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

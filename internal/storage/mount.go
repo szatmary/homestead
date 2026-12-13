@@ -317,7 +317,7 @@ func (m *mount) mountPath(w wantedFolder) *failure {
 		return &failure{detail: "can't open the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
 	}
 	point := nodefiles.MountPoint(m.c.dir, m.container, w.path)
-	server, err := mountAt(point, files, false, m.c.log)
+	server, err := mountAt(point, files, mountOptions{}, m.c.log)
 	if err != nil {
 		return &failure{detail: "can't set up the folder for " + w.path, err: errors.Join(err, files.close())}
 	}

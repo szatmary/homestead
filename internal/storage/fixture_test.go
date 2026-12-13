@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -87,6 +88,14 @@ func remoteFolder(path, sub string) *pb.StorageRemote {
 	return &pb.StorageRemote{Path: path, Subfolder: sub, Share: &pb.StorageShare{
 		Id: mediaID, Name: "Media", NodeId: hubID, NodeName: "hub1", At: &pb.StorageShare_Address{Address: "hub1.local:7443"},
 	}}
+}
+
+// wantInFolder fails the test unless the file name in folder holds want.
+func wantInFolder(t *testing.T, folder, name, want string) {
+	t.Helper()
+	if data, err := os.ReadFile(filepath.Join(folder, name)); err != nil || string(data) != want {
+		t.Errorf("the share's folder holds %s as %q, %v; want %q", name, data, err, want)
+	}
 }
 
 // testCluster is a test cluster CA, and the member list of the nodes made

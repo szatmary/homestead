@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // As it starts, the storage-client removes each mount point an earlier one
@@ -51,7 +53,7 @@ func TestClearDeadMountsRemovesLeftoverPoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server, err := mountFUSE(mounted, folder, false, slog.New(slog.DiscardHandler))
+	server, err := mountFUSE(mounted, folder, mountOptions{}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,14 +206,6 @@ func waitAll(t *testing.T, client pbconnect.StorageClientServiceClient, state pb
 		return len(got) == len(mounts) && !slices.ContainsFunc(got, func(st *pb.StorageMountStatus) bool { return st.GetState() != state })
 	})
 	return got
-}
-
-// wantInFolder fails the test unless the file name in folder holds want.
-func wantInFolder(t *testing.T, folder, name, want string) {
-	t.Helper()
-	if data, err := os.ReadFile(filepath.Join(folder, name)); err != nil || string(data) != want {
-		t.Errorf("the share's folder holds %s as %q, %v; want %q", name, data, err, want)
-	}
 }
 
 // Two containers on subfolders of a share on another node use one mount of
@@ -408,4 +402,51 @@ func TestShareOnThisNodeIsItsFolder(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// A read-only share is mounted read only, from another node and on its own:
+// a write fails at once, read-only file system, and a read is served.
+func TestReadOnlyShareIsMountedReadOnly(t *testing.T) {
+	needFUSE(t)
+	s := newShareTest(t)
+	if err := os.WriteFile(filepath.Join(s.folder, "file"), []byte("kept"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s.server.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}, ReadOnly: true}})
+	fromHub := s.onMedia("web", "")
+	fromHub.Remote[0].Share.ReadOnly = true
+	onItsNode := remoteFolder("/media", "")
+	onItsNode.Share.At, onItsNode.Share.ReadOnly = &pb.StorageShare_Folder{Folder: s.folder}, true
+	for what, tc := range map[string]struct {
+		dir   string
+		dial  transport.Dialer
+		mount *pb.StorageMount
+	}{
+		"from another node": {s.a.dir, &net.Dialer{}, fromHub},
+		"on its own node":   {shortDir(t), failingDialer{}, &pb.StorageMount{Container: "web", Remote: []*pb.StorageRemote{onItsNode}}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			client := runClient(t, tc.dir, tc.dial)
+			waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, tc.mount)
+			point := nodefiles.ShareMountPoint(tc.dir, mediaID)
+			var st unix.Statfs_t
+			if err := unix.Statfs(point, &st); err != nil || st.Flags&unix.ST_RDONLY == 0 {
+				t.Errorf("the share's mount has flags %#x, %v; want it read only", st.Flags, err)
+			}
+			if data, err := os.ReadFile(filepath.Join(point, "file")); err != nil || string(data) != "kept" {
+				t.Errorf("a read of the read-only share = %q, %v; want \"kept\"", data, err)
+			}
+			if err := os.WriteFile(filepath.Join(point, "new"), []byte("x"), 0o644); !errors.Is(err, syscall.EROFS) {
+				t.Errorf("a new file in the read-only share = %v; want EROFS", err)
+			}
+			if _, err := os.OpenFile(filepath.Join(point, "file"), os.O_WRONLY, 0); !errors.Is(err, syscall.EROFS) {
+				t.Errorf("a file of the read-only share opened to write = %v; want EROFS", err)
+			}
+			wantInFolder(t, s.folder, "file", "kept")
+			if _, err := os.Lstat(filepath.Join(s.folder, "new")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the share's folder holds the new file: %v", err)
+			}
+			eventually(t, "the mount is let go", func() bool { return len(syncMounts(t, client)) == 0 })
+		})
+	}
 }

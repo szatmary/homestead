@@ -244,6 +244,7 @@ message ShareRecord {
   string name = 1; // what the page shows; no other share has it, in any case
   string node_id = 7; // the node the folder is on, a canonical UUID
   string path = 8; // the folder, absolute and clean, as on that node
+  bool read_only = 9; // containers only read the folder: its node refuses every change
 }
 
 // Platform is one build of an image: an operating system and architecture,

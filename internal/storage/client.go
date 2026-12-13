@@ -454,13 +454,13 @@ func shareFailure(sh *pb.StorageShare, err error) *failure {
 	}
 }
 
-// mountAt makes the mount point, 0700, and mounts files there, shared if
-// other nodes change them too.
-func mountAt(point string, files fileServer, shared bool, log *slog.Logger) (*fuse.Server, error) {
+// mountAt makes the mount point, 0700, and mounts files there, as opts
+// says.
+func mountAt(point string, files fileServer, opts mountOptions, log *slog.Logger) (*fuse.Server, error) {
 	if err := os.MkdirAll(point, 0o700); err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
-	server, err := mountFUSE(point, files, shared, log)
+	server, err := mountFUSE(point, files, opts, log)
 	if err != nil {
 		return nil, errors.Join(err, os.Remove(point))
 	}

@@ -1597,9 +1597,10 @@ func (x *EraseRecord) GetCreated() *timestamppb.Timestamp {
 // stored under its ID, a canonical UUID: renaming it changes no container.
 type ShareRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                   // what the page shows; no other share has it, in any case
-	NodeId        string                 `protobuf:"bytes,7,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the node the folder is on, a canonical UUID
-	Path          string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                   // the folder, absolute and clean, as on that node
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                          // what the page shows; no other share has it, in any case
+	NodeId        string                 `protobuf:"bytes,7,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`        // the node the folder is on, a canonical UUID
+	Path          string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                          // the folder, absolute and clean, as on that node
+	ReadOnly      bool                   `protobuf:"varint,9,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // containers only read the folder: its node refuses every change
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1653,6 +1654,13 @@ func (x *ShareRecord) GetPath() string {
 		return x.Path
 	}
 	return ""
+}
+
+func (x *ShareRecord) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
 }
 
 // Platform is one build of an image: an operating system and architecture,
@@ -1877,11 +1885,12 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x04path\x18\a \x01(\tR\x04path\x12\x12\n" +
 	"\x04many\x18\b \x01(\bR\x04many\"C\n" +
 	"\vEraseRecord\x124\n" +
-	"\acreated\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\x81\x01\n" +
+	"\acreated\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\x9e\x01\n" +
 	"\vShareRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
 	"\anode_id\x18\a \x01(\tR\x06nodeId\x12\x12\n" +
-	"\x04path\x18\b \x01(\tR\x04pathJ\x04\b\x02\x10\aR\amachineR\x05shareR\x04userR\bpasswordR\vdata_key_id\"H\n" +
+	"\x04path\x18\b \x01(\tR\x04path\x12\x1b\n" +
+	"\tread_only\x18\t \x01(\bR\breadOnlyJ\x04\b\x02\x10\aR\amachineR\x05shareR\x04userR\bpasswordR\vdata_key_id\"H\n" +
 	"\bPlatform\x12\x0e\n" +
 	"\x02os\x18\x01 \x01(\tR\x02os\x12\x12\n" +
 	"\x04arch\x18\x02 \x01(\tR\x04arch\x12\x18\n" +

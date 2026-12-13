@@ -624,7 +624,13 @@ func TestContainerMadeAgainTakesKeptFolders(t *testing.T) {
 // path on node.
 func writeShare(t *testing.T, core *Core, id, name string, node uuid.UUID, path string) {
 	t.Helper()
-	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: &pb.ShareRecord{Name: name, NodeId: node.String(), Path: path}})
+	putShare(t, core, id, &pb.ShareRecord{Name: name, NodeId: node.String(), Path: path})
+}
+
+// putShare has core, which leads, store rec as the share of ID id.
+func putShare(t *testing.T, core *Core, id string, rec *pb.ShareRecord) {
+	t.Helper()
+	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: rec})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -717,15 +723,15 @@ func remoteFile(share string) []byte {
 	return []byte("[Homestead]\nRemote=" + share + "/movies:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")
 }
 
-// A worker takes the shares of its member list: one on the worker is its
-// folder, and one on another node is at that node's address. It serves its
-// own shares to the nodes whose containers use them.
+// A worker takes the shares of its member list, read only or not: one on
+// the worker is its folder, and one on another node is at that node's
+// address. It serves its own shares to the nodes whose containers use them.
 func TestWorkerTakesItsListsShares(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
 	writeShare(t, first, mediaID, "Media", first.ID(), "/srv/media")
-	writeShare(t, first, filmsID, "Films", worker.ID(), "/srv/films")
+	putShare(t, first, filmsID, &pb.ShareRecord{Name: "Films", NodeId: worker.ID().String(), Path: "/srv/films", ReadOnly: true})
 	if err := worker.takeMembers(memberListOf(t, first)); err != nil {
 		t.Fatal(err)
 	}
@@ -734,7 +740,7 @@ func TestWorkerTakesItsListsShares(t *testing.T) {
 		want *pb.StorageShare
 	}{
 		{remoteSpec("media", mediaID), &pb.StorageShare{Id: mediaID, Name: "Media", NodeId: first.ID().String(), NodeName: "first", At: &pb.StorageShare_Address{Address: firstAddr}}},
-		{remoteSpec("films", filmsID), &pb.StorageShare{Id: filmsID, Name: "Films", NodeId: worker.ID().String(), NodeName: "worker", At: &pb.StorageShare_Folder{Folder: "/srv/films"}}},
+		{remoteSpec("films", filmsID), &pb.StorageShare{Id: filmsID, Name: "Films", NodeId: worker.ID().String(), NodeName: "worker", At: &pb.StorageShare_Folder{Folder: "/srv/films"}, ReadOnly: true}},
 	} {
 		m, wait := worker.folders.mountOf(tc.spec)
 		if want := onShare(tc.spec.Name, tc.want); wait != "" || !proto.Equal(m, want) {
@@ -743,12 +749,12 @@ func TestWorkerTakesItsListsShares(t *testing.T) {
 	}
 }
 
-// A node serves each share on it to the nodes assigned a container that
-// uses it, each once, and no share on another node.
+// A node serves each share on it, read only or not, to the nodes assigned
+// a container that uses it, each once, and no share on another node.
 func TestServedShares(t *testing.T) {
 	self, a, b := uuid.New(), uuid.New(), uuid.New()
 	share := func(id string, node uuid.UUID, path string) records.Share {
-		return records.Share{ID: id, ShareRecord: &pb.ShareRecord{NodeId: node.String(), Path: path}}
+		return records.Share{ID: id, ShareRecord: &pb.ShareRecord{NodeId: node.String(), Path: path, ReadOnly: path == "/srv/idle"}}
 	}
 	uses := func(name, share string) records.Workload {
 		return records.Workload{Name: name, Remote: []quadlet.Remote{{Share: share, Path: "/media"}}}
@@ -761,7 +767,7 @@ func TestServedShares(t *testing.T) {
 	)
 	want := storage.ShareView{
 		mediaID: {Folder: "/srv/media", Callers: []uuid.UUID{a, b}},
-		idleID:  {Folder: "/srv/idle"},
+		idleID:  {Folder: "/srv/idle", ReadOnly: true},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("servedShares = %+v, want %+v", got, want)
@@ -776,12 +782,15 @@ func TestCheckShareFolder(t *testing.T) {
 	core, _ := folderCore(t, fake)
 	worker, _ := newWorker(t, core, fake)
 	folder := t.TempDir()
-	if err := core.checkShareFolder(t.Context(), core.ID(), folder); err != nil {
+	if err := core.checkShareFolder(t.Context(), core.ID(), folder, false); err != nil {
 		t.Errorf("checkShareFolder of a folder here = %v", err)
 	}
 	locked := filepath.Join(folder, "locked")
 	if err := os.Mkdir(locked, 0o500); err != nil {
 		t.Fatal(err)
+	}
+	if err := core.checkShareFolder(t.Context(), core.ID(), locked, true); err != nil {
+		t.Errorf("checkShareFolder of a folder here Homestead can only read, read only = %v", err)
 	}
 	cases := map[string]struct {
 		node uuid.UUID
@@ -798,7 +807,7 @@ func TestCheckShareFolder(t *testing.T) {
 		}{core.ID(), locked}
 	}
 	for want, tc := range cases {
-		if err := core.checkShareFolder(t.Context(), tc.node, tc.path); err == nil || err.Error() != want {
+		if err := core.checkShareFolder(t.Context(), tc.node, tc.path, false); err == nil || err.Error() != want {
 			t.Errorf("checkShareFolder(%s) = %v, want %q", tc.path, err, want)
 		}
 	}
@@ -816,7 +825,7 @@ func TestCheckShareFolderOnAnotherNode(t *testing.T) {
 	id := joiner.member(t).ID()
 	folder := t.TempDir()
 	leader.await(t, "the joiner checks a folder for the leader", func() bool {
-		return core.checkShareFolder(t.Context(), id, folder) == nil
+		return core.checkShareFolder(t.Context(), id, folder, false) == nil
 	})
 	file := filepath.Join(folder, "file")
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
@@ -835,16 +844,19 @@ func TestCheckShareFolderOnAnotherNode(t *testing.T) {
 		}
 		cases[unreadable] = "Homestead can't read there"
 		cases[locked] = "Homestead can't write there"
+		if err := core.checkShareFolder(t.Context(), id, locked, true); err != nil {
+			t.Errorf("checkShareFolder on the joiner of a folder Homestead can only read, read only = %v", err)
+		}
 	}
 	for path, want := range cases {
-		if err := core.checkShareFolder(t.Context(), id, path); err == nil || err.Error() != want {
+		if err := core.checkShareFolder(t.Context(), id, path, false); err == nil || err.Error() != want {
 			t.Errorf("checkShareFolder(%s) on the joiner = %v, want %q", path, err, want)
 		}
 	}
 	if err := joiner.shutdown(); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.checkShareFolder(t.Context(), id, folder); err == nil || err.Error() != "joiner is offline" {
+	if err := core.checkShareFolder(t.Context(), id, folder, false); err == nil || err.Error() != "joiner is offline" {
 		t.Errorf("checkShareFolder with the joiner stopped = %v, want \"joiner is offline\"", err)
 	}
 }
@@ -876,7 +888,7 @@ func TestBrowseShareFolderOnAnotherNode(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(home, "locked"), 0o500); err != nil {
 			t.Fatal(err)
 		}
-		want = append(want, "locked: Homestead can't write there")
+		want = append(want, "locked, read only")
 	}
 	var got []string
 	leader.await(t, "the joiner lists a folder for the leader", func() bool {
@@ -911,6 +923,9 @@ func browsedRows(resp *pb.SharesServiceBrowseResponse) []string {
 		row := f.GetName()
 		if f.GetProblem() != "" {
 			row += ": " + f.GetProblem()
+		}
+		if f.GetReadOnly() {
+			row += ", read only"
 		}
 		if !f.GetCanOpen() {
 			row += ", closed"

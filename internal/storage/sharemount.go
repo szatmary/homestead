@@ -18,7 +18,9 @@ import (
 // locks hold among this node's containers. The share is mounted as the
 // first container wants it, and unmounted once none does. A session that
 // breaks is unmounted at once: the containers that use the share wait, are
-// stopped, and let go of it, and it is mounted afresh then.
+// stopped, and let go of it, and it is mounted afresh then. A read-only
+// share is mounted read only: the kernel refuses every change at once,
+// before the share's folder does.
 type shareMount struct {
 	c     *client
 	id    string
@@ -80,13 +82,13 @@ func (s *shareMount) poke() {
 
 // want reports whether the mount serves sh, its share as it is now: it
 // isn't leaving, and sh is on the same node, in the same folder if that is
-// this one. If it does, its next mount is of sh, with its name and address:
-// a folder that changes on another node ends the session there, which
-// breaks it.
+// this one, read only or not as before. If it does, its next mount is of
+// sh, with its name and address: a folder that changes on another node ends
+// the session there, which breaks it.
 func (s *shareMount) want(sh *pb.StorageShare) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.leaving || sh.GetNodeId() != s.share.GetNodeId() || sh.GetFolder() != s.share.GetFolder() {
+	if s.leaving || sh.GetNodeId() != s.share.GetNodeId() || sh.GetFolder() != s.share.GetFolder() || sh.GetReadOnly() != s.share.GetReadOnly() {
 		return false
 	}
 	s.share = sh
@@ -193,7 +195,7 @@ func (s *shareMount) step() (done, again bool) {
 		s.failed(gen, shareFailure(share, err))
 		return false, true
 	}
-	server, err := mountAt(s.point, files, true, s.c.log)
+	server, err := mountAt(s.point, files, mountOptions{shared: true, readOnly: share.GetReadOnly()}, s.c.log)
 	if err != nil {
 		s.failed(gen, &failure{detail: "can't set up " + share.GetName(), err: errors.Join(err, files.close())})
 		return false, true
@@ -209,15 +211,15 @@ func (s *shareMount) step() (done, again bool) {
 	return false, false
 }
 
-// open opens sh: its folder, on this node, or a session of it at its node,
-// which pokes run as it breaks. A failure is a few words for the page,
-// wrapping its cause.
+// open opens sh: its folder, on this node, read only if sh is, or a session
+// of it at its node, which pokes run as it breaks. A failure is a few words
+// for the page, wrapping its cause.
 func (s *shareMount) open(sh *pb.StorageShare) (fileServer, error) {
 	dir := sh.GetFolder()
 	if dir == "" {
 		return openRemoteShare(s.c.calls, s.c.h3, sh, s.c.log, s.poke)
 	}
-	f, err := openShareFolder(dir, nodefiles.OwnDirs(s.c.dir), s.c.handles)
+	f, err := openShareFolder(dir, nodefiles.OwnDirs(s.c.dir), s.c.handles, sh.GetReadOnly())
 	if err != nil {
 		return nil, folderProblem(sh.GetNodeName(), err, "can't open the folder")
 	}
