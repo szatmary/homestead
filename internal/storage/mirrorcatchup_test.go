@@ -19,6 +19,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -64,7 +65,7 @@ func (m *catchUpTest) ownerServer(t *testing.T, f *mirroredFolder) *MirrorServer
 	t.Helper()
 	s := NewMirrorServer(MirrorConfig{
 		Dir: m.owner.dir, Self: m.owner.id, Claim: func(string, time.Time) error { return nil },
-		Local: holdingClient(t, f), H3: m.owner.h3Client(), AddressOf: noAddresses, Log: slog.New(slog.DiscardHandler),
+		Local: holdingClient(t, f), H3: m.owner.h3Client(), AddressOf: noAddresses, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
 	})
 	t.Cleanup(s.Close)
 	s.SetView(MirrorView{mirroredContainer: {Owner: m.owner.id, Generation: 1, Folders: []string{mirroredPath}, Nodes: []uuid.UUID{m.owner.id, m.behind.id}}})
@@ -96,7 +97,7 @@ func storageClientOf(t *testing.T) (*client, pbconnect.StorageClientServiceClien
 // it is nil, and a client of it, as the daemon's MirrorServer calls it.
 func storageClientAt(t *testing.T, dir string, h3 *http.Client) (*client, pbconnect.StorageClientServiceClient) {
 	t.Helper()
-	c := newClient(dir, failingDialer{}, slog.New(slog.DiscardHandler))
+	c := newClient(dir, failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
 	if h3 != nil {
 		c.h3 = h3
 	}
@@ -125,6 +126,8 @@ type mirrorCalls struct {
 	// onRead, if set, is called with each Read before it is answered: an
 	// error it returns is the answer.
 	onRead atomic.Pointer[func(context.Context, *pb.MirrorServiceReadRequest) error]
+	// onHold, if set, answers each Hold in the server's place.
+	onHold atomic.Pointer[func(pbconnect.MirrorServiceHoldServerStream) error]
 }
 
 // setOnRead sets onRead; nil for none.
@@ -152,6 +155,13 @@ func (c countingMirror) Read(ctx context.Context, req *pb.MirrorServiceReadReque
 	return c.MirrorServer.Read(ctx, req)
 }
 
+func (c countingMirror) Hold(ctx context.Context, req *pb.MirrorServiceHoldRequest, stream pbconnect.MirrorServiceHoldServerStream) error {
+	if f := c.calls.onHold.Load(); f != nil {
+		return (*f)(stream)
+	}
+	return c.MirrorServer.Hold(ctx, req, stream)
+}
+
 func (c countingMirror) Listing(ctx context.Context, req *pb.MirrorServiceListingRequest, stream pbconnect.MirrorServiceListingServerStream) error {
 	c.calls.listings.Add(1)
 	return c.MirrorServer.Listing(ctx, req, stream)
@@ -175,7 +185,7 @@ func (m *catchUpTest) ownerDir() string { return m.folder.folder.root.Name() }
 // through from, at generation 1, the owner's.
 func (m *catchUpTest) comparison(ctx context.Context, from pbconnect.MirrorServiceClient) *comparison {
 	return &comparison{ctx: ctx, from: from, key: mirrorKey{container: mirroredContainer, folder: mirroredPath}, generation: 1, root: m.copy,
-		begin: func() error { return nil }}
+		clock: clock.Real(), log: slog.New(slog.DiscardHandler), begin: func() error { return nil }}
 }
 
 // catchUp catches node behind's copy up, and fails the test unless it
@@ -387,15 +397,15 @@ func TestFinalPassRepeatsOnceItsHoldRunsOut(t *testing.T) {
 // of the folder.
 func (m *catchUpTest) keepCopy(t *testing.T) (*MirrorServer, string) {
 	t.Helper()
-	s := m.behindServer(t)
+	s := m.behindServer(t, clock.Real())
 	m.stream(t, s)
 	return s, nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath)
 }
 
 // behindServer starts node behind's MirrorServer, which keeps a copy of
 // the folder for the owner, and knows the owner's address, as its daemon
-// runs it: after another, as after a restart.
-func (m *catchUpTest) behindServer(t *testing.T) *MirrorServer {
+// runs it: after another, as after a restart. It keeps time by clk.
+func (m *catchUpTest) behindServer(t *testing.T, clk clock.Clock) *MirrorServer {
 	t.Helper()
 	s := NewMirrorServer(MirrorConfig{
 		Dir: m.behind.dir, Self: m.behind.id,
@@ -404,6 +414,7 @@ func (m *catchUpTest) behindServer(t *testing.T) *MirrorServer {
 		},
 		H3:        m.behind.h3Client(),
 		AddressOf: func(id uuid.UUID) (string, bool) { return m.port.addr, id == m.owner.id },
+		Clock:     clk,
 		Log:       slog.New(slog.DiscardHandler),
 	})
 	t.Cleanup(s.Close)
@@ -484,7 +495,7 @@ func TestInterruptedCatchUpStaysIncomplete(t *testing.T) {
 		t.Fatalf("the copy is at %+v (%v) after its catch-up failed midway, want it partial", pos, err)
 	}
 
-	again := m.behindServer(t)
+	again := m.behindServer(t, clock.Real())
 	if ps := again.Positions(); len(ps) != 1 || !ps[0].CatchingUp || !ps[0].Differs {
 		t.Fatalf("after a restart, the copy is at %+v, want it catching up, and differing", ps)
 	}
@@ -503,4 +514,79 @@ func TestInterruptedCatchUpStaysIncomplete(t *testing.T) {
 		return len(ps) == 1 && !ps[0].Differs && !ps[0].CatchingUp && ps[0].Applied == m.folder.log.last()
 	})
 	wantSameTree(t, m.ownerDir(), nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath))
+}
+
+// Final passes whose hold runs out three times in a row, as the owner's
+// container goes on writing what a pass takes longer than its hold to copy,
+// rest for a minute, with no hold of the owner's calls, before the next:
+// the copy is catching up throughout.
+func TestFinalPassRestsAfterRunningOutOfTime(t *testing.T) {
+	m := newCatchUpTest(t)
+	var holds atomic.Uint64
+	moving := func(stream pbconnect.MirrorServiceHoldServerStream) error {
+		return stream.Send(&pb.MirrorServiceHoldResponse{Held: &pb.MirrorHold{
+			OwnerId: m.owner.id.String(), Generation: 1, LogId: m.folder.log.id[:], LogNumber: m.folder.log.number, Seq: holds.Add(1),
+		}})
+	}
+	m.calls.onHold.Store(&moving)
+	writeFile(t, filepath.Join(nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath), "stray"), []byte("never the owner's"), 0o600)
+	fake := clock.NewFake(time.Now())
+	s := m.behindServer(t, fake)
+	m.stream(t, s)
+
+	eventually(t, "three final passes run out of time", func() bool { return holds.Load() >= 2*finalPassTries })
+	time.Sleep(100 * time.Millisecond) // the catch-up reaches its rest
+	var rested time.Duration
+	for holds.Load() == 2*finalPassTries {
+		if rested > finalPassRest+2*time.Second {
+			t.Fatalf("the catch-up still rests after %v, want %v", rested, finalPassRest)
+		}
+		if ps := s.Positions(); len(ps) != 1 || !ps[0].CatchingUp {
+			t.Fatalf("as the catch-up rests, the copy is at %+v, want it catching up", ps)
+		}
+		fake.Advance(time.Second)
+		rested += time.Second
+		time.Sleep(10 * time.Millisecond)
+	}
+	if rested < finalPassRest {
+		t.Fatalf("the catch-up held the owner's calls again after a rest of %v, want %v", rested, finalPassRest)
+	}
+
+	m.calls.onHold.Store(nil)
+	for !caughtUp(s, m.folder.log.last()) {
+		fake.Advance(time.Second)
+		time.Sleep(10 * time.Millisecond)
+		if rested += time.Second; rested > 3*finalPassRest {
+			t.Fatal("the copy didn't catch up once the owner's holds held")
+		}
+	}
+}
+
+// caughtUp reports whether the one copy s keeps is the owner's at applied,
+// and no longer catching up.
+func caughtUp(s *MirrorServer, applied uint64) bool {
+	ps := s.Positions()
+	return len(ps) == 1 && !ps[0].Differs && !ps[0].CatchingUp && ps[0].Applied == applied
+}
+
+// A Hold of the owner's calls lets go of them maxHold after it holds them,
+// however long its answer takes to go out.
+func TestHoldEndsMaxHoldAfterItHolds(t *testing.T) {
+	m := newCatchUpTest(t)
+	fake := clock.NewFake(time.Now())
+	done := make(chan error, 1)
+	go func() {
+		done <- holdFor(t.Context(), m.folder, fake, func(*pb.MirrorHold) error {
+			fake.Advance(maxHold)
+			return nil
+		})
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(patience):
+		t.Fatalf("a hold whose answer took %v to go out still holds", maxHold)
+	}
 }

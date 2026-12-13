@@ -18,6 +18,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -311,7 +312,7 @@ func TestWantIsPendingUntilANewFolderIsMounted(t *testing.T) {
 // A share's mount serves the share as it changes name or address, but not
 // once it is on another node, or in another folder on this one.
 func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
-	c := newClient(shortDir(t), failingDialer{}, slog.New(slog.DiscardHandler))
+	c := newClient(shortDir(t), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
 	local := func(folder string) *pb.StorageShare {
 		sh := remoteFolder("/media", "").GetShare()
 		sh.At = &pb.StorageShare_Folder{Folder: folder}
@@ -361,7 +362,7 @@ func TestReadyWaitsForFoldersWantedSinceTheStep(t *testing.T) {
 // A share's mount that has been left isn't set by what step found before:
 // a session opened meanwhile isn't given to the containers.
 func TestShareLeftKeepsNoSessionOpenedBefore(t *testing.T) {
-	c := newClient(shortDir(t), failingDialer{}, slog.New(slog.DiscardHandler))
+	c := newClient(shortDir(t), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
 	s := c.newShareMount(remoteFolder("/media", "movies").GetShare())
 	gen := s.status().gen
 	s.leave()

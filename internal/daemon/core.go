@@ -641,7 +641,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.h3 = transport.NodeH3Client(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.mirrors = storage.NewMirrorServer(storage.MirrorConfig{
 		Dir: c.cfg.DataDir, Self: id.ID, Claim: c.folders.claimSynced, Local: c.folders.client,
-		H3: c.h3.Client, AddressOf: c.addressOf, Log: c.cfg.Log,
+		H3: c.h3.Client, AddressOf: c.addressOf, Clock: c.cfg.Clock, Log: c.cfg.Log,
 	})
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
 	c.joins = join.NewServer(c, c.cfg.Log)

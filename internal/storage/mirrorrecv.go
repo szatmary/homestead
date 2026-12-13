@@ -23,6 +23,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -74,6 +75,7 @@ type MirrorConfig struct {
 	// of them: a copy catches up from its owner through them.
 	H3        *http.Client
 	AddressOf func(uuid.UUID) (string, bool)
+	Clock     clock.Clock
 	Log       *slog.Logger
 }
 
@@ -313,7 +315,7 @@ func (s *MirrorServer) copyFor(node uuid.UUID, key mirrorKey) (*mirrorCopy, erro
 	if err := s.cfg.Claim(key.container, mc.Created); err != nil {
 		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copies of %s can't be kept yet: %v", key.container, err)
 	}
-	opened, err := openCopy(s.cfg.Dir, key, mc, s.handles, s.cfg.Log)
+	opened, err := openCopy(s.cfg.Dir, key, mc, s.handles, s.cfg.Clock, s.cfg.Log)
 	if errors.Is(err, errCopyInUse) {
 		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is still in use on this node", key.folder, key.container)
 	}
@@ -364,6 +366,7 @@ type mirrorCopy struct {
 	generation uint64
 	created    time.Time
 	logDir     string // of its position, and of the log this node kept as the folder's owner, if it was
+	clock      clock.Clock
 	log        *slog.Logger
 
 	// shown is pos as Positions reports it, set after each call: read
@@ -390,8 +393,9 @@ type mirrorCopy struct {
 // position, held: the folder of the container's copies is claimed, and the
 // copy's own folder in it is made if it isn't there. A copy found dirty
 // differs: its node stopped before it was synced. One the storage-client
-// has open, as this node's owner's mount still does, is errCopyInUse.
-func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSource, log *slog.Logger) (*mirrorCopy, error) {
+// has open, as this node's owner's mount still does, is errCopyInUse. Its
+// catch-ups keep time by clk.
+func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSource, clk clock.Clock, log *slog.Logger) (*mirrorCopy, error) {
 	logDir := nodefiles.SyncedLog(dir, key.container, key.folder)
 	place, pos, err := openPositionFile(logDir)
 	if err != nil {
@@ -406,7 +410,7 @@ func openCopy(dir string, key mirrorKey, mc MirroredContainer, handles *handleSo
 		return nil, errors.Join(err, place.close())
 	}
 	c := &mirrorCopy{
-		key: key, owner: mc.Owner, generation: mc.Generation, created: mc.Created, logDir: logDir,
+		key: key, owner: mc.Owner, generation: mc.Generation, created: mc.Created, logDir: logDir, clock: clk,
 		log:         log.With("container", key.container, "folder", key.folder),
 		copyApplier: newCopyApplier(f), place: place, pos: pos,
 	}

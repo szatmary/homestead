@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -86,8 +87,9 @@ var _ fileServer = (*mirroredFolder)(nil)
 // generation, and 1 if not; which is logged unless the copy held no log's
 // calls before.
 // broke is called once a call can't be logged, which breaks the folder
-// (problem). files is closed with the folder, but not on an error.
-func openMirroredFolder(files *folder, logDir, container, path string, synced *pb.StorageSynced, h *http.Client, calls context.Context, logger *slog.Logger, broke func()) (*mirroredFolder, error) {
+// (problem). A takeover keeps time by clk. files is closed with the folder,
+// but not on an error.
+func openMirroredFolder(files *folder, logDir, container, path string, synced *pb.StorageSynced, h *http.Client, calls context.Context, clk clock.Clock, logger *slog.Logger, broke func()) (*mirroredFolder, error) {
 	logger = logger.With("container", container, "folder", path)
 	owner, generation := uuid.MustParse(synced.GetOwnerId()), synced.GetGeneration()
 	place, pos, err := openPositionFile(logDir)
@@ -95,7 +97,7 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 		return nil, err
 	}
 	if synced.GetPrevious() != nil && (pos.owner != owner || pos.generation != generation) {
-		if pos, err = takeOver(calls, h, files, place, pos, mirrorKey{container: container, folder: path}, synced, logger); err != nil {
+		if pos, err = takeOver(calls, h, files, place, pos, mirrorKey{container: container, folder: path}, synced, clk, logger); err != nil {
 			return nil, errors.Join(err, place.close())
 		}
 	}

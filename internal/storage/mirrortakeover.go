@@ -13,6 +13,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -53,9 +54,9 @@ var errNotApplied = errors.New("storage: the copy can't take the previous owner'
 
 // takeOver brings this node's copy of the Synced folder key, which files
 // serves, and whose position place holds as pos, up to the copy of the
-// previous owner synced names, through h, until ctx ends (see above). It
-// returns the copy's position then.
-func takeOver(ctx context.Context, h *http.Client, files *folder, place *positionFile, pos copyPosition, key mirrorKey, synced *pb.StorageSynced, logger *slog.Logger) (copyPosition, error) {
+// previous owner synced names, through h, until ctx ends (see above),
+// keeping time by clk. It returns the copy's position then.
+func takeOver(ctx context.Context, h *http.Client, files *folder, place *positionFile, pos copyPosition, key mirrorKey, synced *pb.StorageSynced, clk clock.Clock, logger *slog.Logger) (copyPosition, error) {
 	previous := synced.GetPrevious()
 	node, name := uuid.MustParse(previous.GetNodeId()), previous.GetNodeName()
 	if synced.GetPreviousGone() {
@@ -81,7 +82,7 @@ func takeOver(ctx context.Context, h *http.Client, files *folder, place *positio
 		logger.Info("storage: a Synced folder's copy compares itself with its previous owner's, whose log can't bring it up to date", "node", node, "why", err)
 		pos = next
 	}
-	next, err := compareWith(ctx, from, files, place, pos, key, synced.GetGeneration())
+	next, err := compareWith(ctx, from, files, place, pos, key, synced.GetGeneration(), clk, logger)
 	if err != nil {
 		return next, previousFailed(node, name, err)
 	}
@@ -168,11 +169,11 @@ func takeLog(ctx context.Context, from pbconnect.MirrorServiceClient, files *fol
 }
 
 // compareWith makes the copy that files serves, at pos, the same as
-// from's (comparison), as of generation, the new owner's, and returns the
-// position from's held then, saved clean. The copy is partial from before
-// the comparison's first change until then.
-func compareWith(ctx context.Context, from pbconnect.MirrorServiceClient, files *folder, place *positionFile, pos copyPosition, key mirrorKey, generation uint64) (copyPosition, error) {
-	compare := &comparison{ctx: ctx, from: from, key: key, generation: generation, root: files.root, begin: func() error {
+// from's (comparison), as of generation, the new owner's, keeping time by
+// clk, and returns the position from's held then, saved clean. The copy is
+// partial from before the comparison's first change until then.
+func compareWith(ctx context.Context, from pbconnect.MirrorServiceClient, files *folder, place *positionFile, pos copyPosition, key mirrorKey, generation uint64, clk clock.Clock, logger *slog.Logger) (copyPosition, error) {
+	compare := &comparison{ctx: ctx, from: from, key: key, generation: generation, root: files.root, clock: clk, log: logger, begin: func() error {
 		pos.state = copyPartial
 		return place.save(pos)
 	}}

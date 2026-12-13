@@ -19,6 +19,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
@@ -109,7 +110,7 @@ func openOwned(owner *testNode, dir string, log *slog.Logger, synced *pb.Storage
 	synced = proto.CloneOf(synced)
 	synced.Paths, synced.OwnerId = []string{mirroredPath}, owner.id.String()
 	f, err := openMirroredFolder(files, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath), mirroredContainer, mirroredPath, synced,
-		owner.h3Client(), context.Background(), log, func() {})
+		owner.h3Client(), context.Background(), clock.Real(), log, func() {})
 	if err != nil {
 		return nil, errors.Join(err, files.close())
 	}

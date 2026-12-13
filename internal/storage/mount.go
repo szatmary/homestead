@@ -387,7 +387,7 @@ func (m *mount) mountPath(w wantedFolder) (wait *waitError, f *failure) {
 	var mirrored *mirroredFolder
 	if w.synced != nil {
 		logDir := nodefiles.SyncedLog(m.c.dir, m.container, w.path)
-		if mirrored, err = openMirroredFolder(local, logDir, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.log, m.poke); err != nil {
+		if mirrored, err = openMirroredFolder(local, logDir, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.clock, m.c.log, m.poke); err != nil {
 			closeErr := local.close()
 			if wait, ok := errors.AsType[*waitError](err); ok && closeErr == nil {
 				return wait, nil

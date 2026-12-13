@@ -16,6 +16,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
@@ -34,7 +35,8 @@ type moveNode struct {
 	name   string  // as the page names it
 	client *client // its storage-client
 	server *MirrorServer
-	port   *testPort
+	addr   string      // where its server is served, as long as the test runs
+	port   *testPort   // that serves it now
 	calls  mirrorCalls // that its server has answered
 }
 
@@ -47,7 +49,7 @@ func newMoveTest(t *testing.T) *moveTest {
 		if !ok {
 			return "", false
 		}
-		return n.port.addr, true
+		return n.addr, true
 	}
 	for name, at := range map[string]**moveNode{"hub1": &m.a, "nuc-office": &m.b} {
 		n := &moveNode{testNode: m.cluster.node(t), name: name}
@@ -58,23 +60,29 @@ func newMoveTest(t *testing.T) *moveTest {
 			Claim: func(container string, _ time.Time) error {
 				return os.MkdirAll(nodefiles.SyncedDir(n.dir, container), 0o700)
 			},
-			Local: local, H3: n.h3Client(), AddressOf: addressOf, Log: slog.New(slog.DiscardHandler),
+			Local: local, H3: n.h3Client(), AddressOf: addressOf, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
 		})
 		t.Cleanup(n.server.Close)
-		m.serve(t, n, "127.0.0.1:0")
+		m.serve(t, n)
 		nodes[n.id] = n
 		*at = n
 	}
 	return m
 }
 
-// serve serves n's MirrorServer on addr, as its daemon does, counting the
-// calls it answers: on its old address, as once it is back.
-func (m *moveTest) serve(t *testing.T, n *moveNode, addr string) {
+// serve serves n's MirrorServer, as its daemon does, counting the calls it
+// answers: on a loopback port at first, and on that port again after, as
+// once the node is back.
+func (m *moveTest) serve(t *testing.T, n *moveNode) {
 	t.Helper()
+	addr := n.addr
+	if addr == "" {
+		addr = "127.0.0.1:0"
+	}
 	n.port = m.cluster.serveServices(t, addr, n.testNode, func(rpc *connect.Server) {
 		pbconnect.RegisterMirrorServiceHandler(rpc, countingMirror{MirrorServer: n.server, calls: &n.calls})
 	}, identityWrap)
+	n.addr = n.port.addr
 }
 
 // other is the node of the list that n isn't.
@@ -105,7 +113,7 @@ const (
 // previous says.
 func (m *moveTest) synced(n *moveNode, generation uint64, previous previousOwner) *pb.StorageSynced {
 	o := m.other(n)
-	mirror := &pb.StorageMirror{NodeId: o.id.String(), Address: o.port.addr, NodeName: o.name}
+	mirror := &pb.StorageMirror{NodeId: o.id.String(), Address: o.addr, NodeName: o.name}
 	s := &pb.StorageSynced{Paths: []string{mirroredPath}, Generation: generation, OwnerId: n.id.String(), Mirrors: []*pb.StorageMirror{mirror}}
 	switch previous {
 	case otherPrevious:
@@ -361,7 +369,7 @@ func TestNewOwnerRetriesAPreviousOwnerItCantReach(t *testing.T) {
 	if pos := m.positionOn(t, m.b); pos.owner == m.b.id {
 		t.Fatalf("b's copy is at %+v, as its own, with its previous owner not reached", pos)
 	}
-	m.serve(t, m.a, m.a.port.addr)
+	m.serve(t, m.a)
 	m.mustOpen(t, m.b, 2, otherPrevious)
 	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
 	if logs, listings := m.a.calls.logs.Load(), m.a.calls.listings.Load(); logs != 1 || listings != 0 {
@@ -372,8 +380,9 @@ func TestNewOwnerRetriesAPreviousOwnerItCantReach(t *testing.T) {
 // cutMidway has n's server answer no Read once one comes: its port stops as
 // it does, as when the node goes away midway through a comparison.
 func (m *moveTest) cutMidway(n *moveNode) {
+	stop := n.port.stop
 	n.calls.setOnRead(func(ctx context.Context, _ *pb.MirrorServiceReadRequest) error {
-		go n.port.stop()
+		go stop()
 		select {
 		case <-ctx.Done():
 		case <-time.After(patience):
@@ -406,7 +415,7 @@ func TestTakeoverCutOffMidwayLeavesItsCopyIncomplete(t *testing.T) {
 	}
 
 	m.a.calls.setOnRead(nil)
-	m.serve(t, m.a, m.a.port.addr)
+	m.serve(t, m.a)
 	m.mustOpen(t, m.b, 2, otherPrevious)
 	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
 }

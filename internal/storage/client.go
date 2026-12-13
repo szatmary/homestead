@@ -25,6 +25,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/shares"
@@ -69,7 +70,7 @@ func RunClient(ctx context.Context, dataDir string, dial transport.Dialer, log *
 	if _, err := daemon.SdNotify(false, daemon.SdNotifyReady); err != nil {
 		return errors.Join(fmt.Errorf("storage: tell systemd the storage-client is ready: %w", err), ln.Close())
 	}
-	c := newClient(dataDir, dial, log)
+	c := newClient(dataDir, dial, clock.Real(), log)
 	rpc := connect.NewServer()
 	pbconnect.RegisterStorageClientServiceHandler(rpc, c)
 	mux := http.NewServeMux()
@@ -164,6 +165,7 @@ func readDirIfAny(dir string) ([]string, error) {
 type client struct {
 	dir     string
 	h3      *http.Client // calls the nodes of shares, and of Synced folders' copies (transport.NodeH3Client)
+	clock   clock.Clock
 	log     *slog.Logger
 	handles *handleSource // of the files open in the folders
 
@@ -184,13 +186,13 @@ var _ pbconnect.StorageClientServiceHandler = (*client)(nil)
 
 // newClient returns the client of the node whose data directory is dir,
 // which calls the nodes of shares with the node certificate there, dialing
-// them with dial. Its QUIC client is never closed: the storage-client's
-// process ends as RunClient returns.
-func newClient(dir string, dial transport.Dialer, log *slog.Logger) *client {
+// them with dial, and keeps time by clk. Its QUIC client is never closed:
+// the storage-client's process ends as RunClient returns.
+func newClient(dir string, dial transport.Dialer, clk clock.Clock, log *slog.Logger) *client {
 	creds := &credentials{dir: dir}
 	calls, endCalls := context.WithCancel(context.Background())
 	return &client{
-		dir: dir, h3: transport.NodeH3Client(dial, creds.certificate, creds.verifier).Client, log: log, handles: newHandleSource(),
+		dir: dir, h3: transport.NodeH3Client(dial, creds.certificate, creds.verifier).Client, clock: clk, log: log, handles: newHandleSource(),
 		calls: calls, endCalls: endCalls,
 		mounts: map[string]*mount{}, shares: map[string]*shareMount{},
 	}
@@ -271,19 +273,28 @@ func (c *client) Hold(ctx context.Context, req *pb.StorageClientServiceHoldReque
 	if f == nil {
 		return connect.Errorf(connect.CodeNotFound, "storage: no Synced folder %s of %s is mounted here", req.GetPath(), req.GetContainer())
 	}
+	return holdFor(ctx, f, c.clock, func(held *pb.MirrorHold) error {
+		return stream.Send(&pb.StorageClientServiceHoldResponse{Held: held})
+	})
+}
+
+// holdFor holds f's changing calls (hold), sends the folder as they find
+// it, and lets them go once ctx ends, or maxHold after they were held, by
+// clk, however long the send took. A folder that broke is
+// FailedPrecondition.
+func holdFor(ctx context.Context, f *mirroredFolder, clk clock.Clock, send func(*pb.MirrorHold) error) error {
 	held, release, err := f.hold()
 	if err != nil {
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
 	}
 	defer release()
-	if err := stream.Send(&pb.StorageClientServiceHoldResponse{Held: held}); err != nil {
+	expired := clk.After(maxHold)
+	if err := send(held); err != nil {
 		return err
 	}
-	timer := time.NewTimer(maxHold)
-	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-	case <-timer.C:
+	case <-expired:
 	}
 	return nil
 }

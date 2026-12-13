@@ -20,6 +20,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -72,7 +73,7 @@ func (m *mirrorTest) startServer(t *testing.T) {
 	}
 	m.server = NewMirrorServer(MirrorConfig{
 		Dir: m.mirror.dir, Self: m.mirror.id, Claim: claim,
-		H3: m.mirror.h3Client(), AddressOf: noAddresses, Log: slog.New(slog.DiscardHandler),
+		H3: m.mirror.h3Client(), AddressOf: noAddresses, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
 	})
 	t.Cleanup(m.server.Close)
 	m.setOwner(m.owner)

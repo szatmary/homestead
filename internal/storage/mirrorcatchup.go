@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"slices"
@@ -20,6 +21,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -42,7 +44,8 @@ import (
 // copy. Then the final pass holds the owner's changing calls (Hold), takes
 // a last round, and holds them again, to find that the owner's position
 // didn't move: if it did, as when the hold of maxHold ran out before the
-// round was done, the final pass is taken again.
+// round was done, the final pass is taken again, and after finalPassTries
+// in a row, again after a rest of finalPassRest that holds nothing.
 
 const (
 	// catchUpBlockBytes is the size of the blocks of a file that are
@@ -56,6 +59,11 @@ const (
 	// maxHold is the longest the owner holds its changing calls for a
 	// final pass.
 	maxHold = 2 * time.Second
+	// finalPassTries is how many final passes in a row may run out of
+	// time before the catch-up rests for finalPassRest, holding nothing:
+	// the owner's calls are then held at most about 6 s a minute.
+	finalPassTries = 3
+	finalPassRest  = time.Minute
 	// listingBatch and blocksBatch are how many entries, or blocks'
 	// hashes, each response of a Listing or Blocks stream holds at most.
 	listingBatch = 1024
@@ -175,15 +183,17 @@ func readBlock(f *os.File, block uint64) ([]byte, error) {
 
 // comparison compares the copy in root with the copy of the Synced folder
 // key that from serves, as of generation, which the node that catches up
-// holds as current, and copies what differs. begin is called once, before
-// its first change to the copy: a comparison that stops midway leaves the
-// copy of several moments.
+// holds as current, and copies what differs, keeping time by clock. begin
+// is called once, before its first change to the copy: a comparison that
+// stops midway leaves the copy of several moments.
 type comparison struct {
 	ctx        context.Context
 	from       pbconnect.MirrorServiceClient
 	key        mirrorKey
 	generation uint64
 	root       *os.Root
+	clock      clock.Clock
+	log        *slog.Logger
 	begin      func() error
 	began      bool
 }
@@ -202,11 +212,22 @@ func (c *comparison) catchUp() (*pb.MirrorHold, map[uint64]string, error) {
 			break
 		}
 	}
-	for {
+	for ranOut := 1; ; ranOut++ {
 		held, open, err := c.finalPass()
 		if err != nil || held != nil {
 			return held, open, err
 		}
+		if ranOut < finalPassTries {
+			continue
+		}
+		c.log.Info("storage: a Synced folder's catch-up rests: its final pass ran out of time, holding the owner's calls, several times in a row",
+			"passes", ranOut, "rest", finalPassRest)
+		select {
+		case <-c.ctx.Done():
+			return nil, nil, c.ctx.Err()
+		case <-c.clock.After(finalPassRest):
+		}
+		ranOut = 0
 	}
 }
 
@@ -904,7 +925,7 @@ func (c *mirrorCopy) catchUp(ctx context.Context, from pbconnect.MirrorServiceCl
 	if err != nil {
 		return err
 	}
-	compare := &comparison{ctx: ctx, from: from, key: c.key, generation: c.generation, root: c.folder.root, begin: c.setPartial}
+	compare := &comparison{ctx: ctx, from: from, key: c.key, generation: c.generation, root: c.folder.root, clock: c.clock, log: c.log, begin: c.setPartial}
 	held, open, err := compare.catchUp()
 	if err != nil {
 		return err
