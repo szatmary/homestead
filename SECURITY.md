@@ -171,8 +171,9 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   checks a share's folder when the share is saved and each time a session
   opens, and the session serves the folder it checked. It never makes a
   file in a share setuid or setgid. Browse, beside a share's folder, shows
-  anyone who can save a share the names of the folders the `homestead`
-  account can read on that machine; it reads no file.
+  anyone who can save a share the names of the folders, and links to
+  folders, in any folder the `homestead` account can read on that machine,
+  and whether it can read and write each; it reads no file.
 - **A `Volume=` source can change after its check.** Each machine checks
   the sources of `Volume=` and `Mount=` by the same rule on each pass,
   every 10 seconds, but Podman binds the source by its path later. A
