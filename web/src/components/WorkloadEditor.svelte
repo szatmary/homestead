@@ -18,6 +18,7 @@
   import { CREATE_WORKLOAD, UPDATE_WORKLOAD } from "../lib/outcomes";
   import { workloadHref } from "../lib/route";
   import type { HeldNode } from "../lib/state.svelte";
+  import { syncedCannot } from "../lib/workload";
   import type { HeldWorkload } from "../lib/workloads.svelte";
   import DefinitionTabs from "./DefinitionTabs.svelte";
   import WorkloadForm from "./WorkloadForm.svelte";
@@ -59,6 +60,13 @@
     const warn = (event: BeforeUnloadEvent): void => event.preventDefault();
     addEventListener("beforeunload", warn);
     return () => removeEventListener("beforeunload", warn);
+  });
+
+  // The form's problems, as the server gives them, but the one the form
+  // says under its folders.
+  const formProblems = $derived.by(() => {
+    const said = syncedCannot(draft.form, approved);
+    return draft.formProblems.filter((p) => p.message !== said);
   });
 
   // The suffix of a container's file name: hello.container is the container
@@ -260,7 +268,7 @@
         <p class="error">Fix the file first:</p>
         {@render problemList(draft.fileProblems)}
       {:else}
-        {@render problemList(draft.formProblems)}
+        {@render problemList(formProblems)}
         {@render noteList(`${uid}-left-out`, "Left out", draft.leftOut.map((entry) => entry.message))}
         {@render ignoredList()}
         <WorkloadForm

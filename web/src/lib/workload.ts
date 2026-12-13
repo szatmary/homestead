@@ -4,7 +4,7 @@
 
 import type { Node, SyncedCopy, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
-import type { FormFields } from "./draft.svelte";
+import { SYNCED, type FormFields } from "./draft.svelte";
 import { removedNode, unknownNode } from "./format";
 import type { HeldNode } from "./state.svelte";
 import type { HeldWorkload } from "./workloads.svelte";
@@ -87,12 +87,29 @@ export function whyCannotRun(node: Pick<HeldNode, "facts" | "devices">, devices:
 }
 
 // Why a container can't keep a folder Synced as its fields stand, in the
-// page's few words, as Check words it; empty when it can: it runs one copy,
-// and its list names two nodes or more, each of which keeps a copy.
-export function whyNotSynced(fields: Pick<FormFields, "allNodes" | "copies" | "nodes">): string {
+// page's few words, as the server words it; empty when it can: it runs one
+// copy, and its list names two nodes or more, each of which keeps a copy and
+// is Linux. approved gives the nodes' facts; a listed node it lacks the
+// server refuses on its own.
+export function whyNotSynced(
+  fields: Pick<FormFields, "allNodes" | "copies" | "nodes">,
+  approved: readonly Pick<HeldNode, "id" | "facts">[],
+): string {
   if (fields.allNodes || fields.copies !== 1) return "Synced needs one copy";
   if (new Set(fields.nodes).size < 2) return "Synced needs two or more nodes";
+  if (approved.some((n) => fields.nodes.includes(n.id) && n.facts.os !== "linux")) return "Synced needs Linux nodes";
   return "";
+}
+
+// What the form says under its folders while one is Synced and can't be
+// kept as the fields stand (whyNotSynced); empty otherwise. The server's
+// answer gives the same words as a problem of the fields, which the editor
+// leaves to the form, so as not to say it twice.
+export function syncedCannot(
+  fields: Pick<FormFields, "allNodes" | "copies" | "nodes" | "folders">,
+  approved: readonly Pick<HeldNode, "id" | "facts">[],
+): string {
+  return fields.folders.some((f) => f.keptOn === SYNCED) ? whyNotSynced(fields, approved) : "";
 }
 
 // One Synced folder of a container, and each node's copy of it.

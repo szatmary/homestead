@@ -15,7 +15,7 @@
   import { isRemote, LOCAL, SYNCED, type FormFields } from "../lib/draft.svelte";
   import { nodePlatform } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
-  import { hasDevice, listedUnnamed, unnamedNode, whyCannotRun, whyNotSynced } from "../lib/workload";
+  import { hasDevice, listedUnnamed, syncedCannot, unnamedNode, whyCannotRun, whyNotSynced } from "../lib/workload";
 
   let {
     fields = $bindable(),
@@ -100,9 +100,10 @@
   );
 
   // Why no folder can be Synced as the form stands, in a few words; empty
-  // when one can. A folder Synced already stays so until changed.
-  const notSynced = $derived(whyNotSynced(fields));
-  const anySynced = $derived(fields.folders.some((f) => f.keptOn === SYNCED));
+  // when one can. A folder Synced already stays so until changed, and the
+  // form says why it can't be kept (cannotKeep).
+  const notSynced = $derived(whyNotSynced(fields, approved));
+  const cannotKeep = $derived(syncedCannot(fields, approved));
 
   function addFolder(): void {
     fields.folders.push({ path: "", keptOn: LOCAL, subfolder: "" });
@@ -348,9 +349,9 @@
     <button type="button" onclick={addFolder}>Add a folder</button>
     <p class="hint">Local: on this node only</p>
     {#if notSynced === ""}
-      <p class="hint">Synced: a copy on every node listed</p>
-    {:else if anySynced}
-      <p class="cannot">{notSynced}</p>
+      <p class="hint">Synced: kept on every node listed</p>
+    {:else if cannotKeep !== ""}
+      <p class="cannot">{cannotKeep}</p>
     {:else if fields.folders.length > 0}
       <p class="hint">{notSynced}</p>
     {/if}
