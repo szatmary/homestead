@@ -282,6 +282,7 @@ describe("Storage", () => {
       ["srv", "", true],
       ["var", "Homestead's own folder", true],
     ]);
+    expect(within(picker()).getByText("3 folders")).toBeTruthy();
     await fireEvent.click(pickerButton(/^srv/));
     await vi.waitFor(() => expect(shownFolder()).toBe("/srv"));
     expect(pickerRows()).toEqual([
