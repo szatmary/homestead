@@ -65,7 +65,10 @@ func mirroredBy(self uuid.UUID, containers map[string]syncedContainer) storage.M
 func (c *Core) mirrorPositions() []membership.MirrorPosition {
 	out := c.folders.syncedPositions()
 	for _, p := range c.mirrors.Positions() {
-		out = append(out, membership.MirrorPosition{Container: p.Container, Folder: p.Folder, Owner: p.Owner, Generation: p.Generation, Applied: p.Applied, Differs: p.Differs})
+		out = append(out, membership.MirrorPosition{
+			Container: p.Container, Folder: p.Folder, Owner: p.Owner, Generation: p.Generation, LogNumber: p.LogNumber, Applied: p.Applied,
+			Differs: p.Differs,
+		})
 	}
 	slices.SortFunc(out, func(a, b membership.MirrorPosition) int {
 		return cmp.Or(cmp.Compare(a.Container, b.Container), cmp.Compare(a.Folder, b.Folder))

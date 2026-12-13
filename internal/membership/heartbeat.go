@@ -13,6 +13,7 @@
 package membership
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -110,13 +111,33 @@ type MirrorPosition struct {
 	Container, Folder string    // the folder is its path in the container
 	Owner             uuid.UUID // the node whose calls the copy holds; uuid.Nil for none
 	Generation        uint64    // of those calls
-	Applied           uint64    // the sequence of the last call; 0 for none
+	// LogNumber is of the owner's log the calls are of: 1 for its first of
+	// the generation, and one more for each it begins after, as after it
+	// stopped unsynced; 0 for none.
+	LogNumber uint64
+	Applied   uint64 // the sequence of the last call, in that log; 0 for none
 	// NotSynced is the owner's alone: no other node of the list is
 	// connected, and a sync returns once its own copy alone is synced.
 	NotSynced bool
 	// Differs is the other nodes' alone: the copy differs from its
 	// owner's, and waits for a catch-up.
 	Differs bool
+}
+
+// Compare orders p and q, two copies of one Synced folder, by how far each
+// has come: by generation, then by log number, then by applied, as a new
+// log's sequence begins again at 1; and a copy that differs below every
+// copy that doesn't. It returns -1 if p is behind q, 1 if it is ahead, and
+// 0 if the two are level: a copy is in sync with its owner's when they are.
+// It is the one order of copies, for placement and for the page.
+func (p MirrorPosition) Compare(q MirrorPosition) int {
+	if p.Differs != q.Differs {
+		if p.Differs {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Or(cmp.Compare(p.Generation, q.Generation), cmp.Compare(p.LogNumber, q.LogNumber), cmp.Compare(p.Applied, q.Applied))
 }
 
 // Status is this node's own status: its Report, which its heartbeats carry,
@@ -218,7 +239,10 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		m.Shares = append(m.Shares, &pb.HeartbeatShare{ShareId: sh.Share, Problem: sh.Problem})
 	}
 	for _, p := range hb.Mirrors {
-		mp := &pb.HeartbeatMirror{Container: p.Container, Folder: p.Folder, Generation: p.Generation, Applied: p.Applied, NotSynced: p.NotSynced, Differs: p.Differs}
+		mp := &pb.HeartbeatMirror{
+			Container: p.Container, Folder: p.Folder, Generation: p.Generation, LogNumber: p.LogNumber, Applied: p.Applied,
+			NotSynced: p.NotSynced, Differs: p.Differs,
+		}
 		if p.Owner != uuid.Nil {
 			mp.OwnerId = p.Owner.String()
 		}
@@ -407,8 +431,8 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 			}
 		}
 		hb.Mirrors = append(hb.Mirrors, MirrorPosition{
-			Container: p.GetContainer(), Folder: p.GetFolder(), Owner: owner, Generation: p.GetGeneration(), Applied: p.GetApplied(),
-			NotSynced: p.GetNotSynced(), Differs: p.GetDiffers(),
+			Container: p.GetContainer(), Folder: p.GetFolder(), Owner: owner, Generation: p.GetGeneration(), LogNumber: p.GetLogNumber(),
+			Applied: p.GetApplied(), NotSynced: p.GetNotSynced(), Differs: p.GetDiffers(),
 		})
 	}
 	if err := hb.check(); err != nil {

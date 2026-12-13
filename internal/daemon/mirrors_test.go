@@ -166,7 +166,7 @@ func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
 	if err := core.table.Hint(membership.PeerAddr{ID: worker.ID(), Addr: "worker.local:7443"}); err != nil {
 		t.Fatal(err)
 	}
-	position := &pb.StorageSyncedPosition{Path: "/data", Generation: 2, Last: 7, NotSynced: true}
+	position := &pb.StorageSyncedPosition{Path: "/data", Generation: 2, LogNumber: 4, Last: 7, NotSynced: true}
 	f := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
 		"db": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, ReadySince: timestamppb.New(start), Synced: []*pb.StorageSyncedPosition{position}},
 	}}
@@ -195,7 +195,7 @@ func TestMountGivesSyncedFoldersToTheirOwner(t *testing.T) {
 	if got := creationIn(t, nodefiles.SyncedDir(dir, "db")); !got.Equal(start) {
 		t.Errorf("db's copies are marked with %v, want %v", got, start)
 	}
-	wantMirrors := []membership.MirrorPosition{{Container: "db", Folder: "/data", Owner: core.ID(), Generation: 2, Applied: 7, NotSynced: true}}
+	wantMirrors := []membership.MirrorPosition{{Container: "db", Folder: "/data", Owner: core.ID(), Generation: 2, LogNumber: 4, Applied: 7, NotSynced: true}}
 	if got := core.SelfReport().Mirrors; !slices.Equal(got, wantMirrors) {
 		t.Errorf("the report's mirrors %+v, want %+v", got, wantMirrors)
 	}

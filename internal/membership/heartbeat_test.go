@@ -1,6 +1,7 @@
 package membership
 
 import (
+	"cmp"
 	"reflect"
 	"slices"
 	"strconv"
@@ -183,8 +184,8 @@ func TestHeartbeatCarriesShares(t *testing.T) {
 func TestHeartbeatCarriesMirrors(t *testing.T) {
 	r := idle
 	r.Mirrors = []MirrorPosition{
-		{Container: "db", Folder: "/config", Owner: b, Generation: 3, Applied: 42, Differs: true},
-		{Container: "db", Folder: "/data", Owner: a, Generation: 3, Applied: 7, NotSynced: true},
+		{Container: "db", Folder: "/config", Owner: b, Generation: 3, LogNumber: 2, Applied: 42, Differs: true},
+		{Container: "db", Folder: "/data", Owner: a, Generation: 3, LogNumber: 5, Applied: 7, NotSynced: true},
 		{Container: "db", Folder: "/media"},
 	}
 	hb := heartbeat(a, r, start)
@@ -214,6 +215,32 @@ func TestHeartbeatCarriesMirrors(t *testing.T) {
 	p.Mirrors[0].Applied = 0
 	if again, _ := tb.Peer(a); again.Mirrors[0].Applied != 42 {
 		t.Fatalf("changing a returned Peer's mirrors changed the table: %+v", again.Mirrors)
+	}
+}
+
+// TestMirrorPositionsOrderCopies orders copies of one Synced folder by
+// generation, then log number, then applied, and a copy that differs below
+// every copy that doesn't. A copy is level with its owner's when the three
+// are the same.
+func TestMirrorPositionsOrderCopies(t *testing.T) {
+	differsAhead := MirrorPosition{Owner: b, Generation: 4, LogNumber: 1, Applied: 9, Differs: true}
+	differs := MirrorPosition{Owner: a, Generation: 3, LogNumber: 2, Applied: 30, Differs: true}
+	none := MirrorPosition{}
+	stale := MirrorPosition{Owner: a, Generation: 3, LogNumber: 1, Applied: 5000}
+	caughtUp := MirrorPosition{Owner: a, Generation: 3, LogNumber: 2, Applied: 30}
+	ahead := MirrorPosition{Owner: a, Generation: 3, LogNumber: 2, Applied: 31}
+	newer := MirrorPosition{Owner: b, Generation: 4, LogNumber: 1}
+	ordered := []MirrorPosition{differs, differsAhead, none, stale, caughtUp, ahead, newer}
+	for i, p := range ordered {
+		for j, q := range ordered {
+			if got, want := p.Compare(q), cmp.Compare(i, j); got != want {
+				t.Errorf("%+v.Compare(%+v) = %d, want %d", p, q, got, want)
+			}
+		}
+	}
+	owners := MirrorPosition{Container: "db", Folder: "/data", Owner: a, Generation: 3, LogNumber: 2, Applied: 30, NotSynced: true}
+	if got := caughtUp.Compare(owners); got != 0 {
+		t.Errorf("a copy at its owner's position compares %d with it, want 0", got)
 	}
 }
 

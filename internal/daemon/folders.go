@@ -438,7 +438,8 @@ func positionsOf(self uuid.UUID, mounts []*pb.StorageMountStatus) []membership.M
 	for _, st := range mounts {
 		for _, p := range st.GetSynced() {
 			out = append(out, membership.MirrorPosition{
-				Container: st.GetContainer(), Folder: p.GetPath(), Owner: self, Generation: p.GetGeneration(), Applied: p.GetLast(), NotSynced: p.GetNotSynced(),
+				Container: st.GetContainer(), Folder: p.GetPath(), Owner: self, Generation: p.GetGeneration(), LogNumber: p.GetLogNumber(),
+				Applied: p.GetLast(), NotSynced: p.GetNotSynced(),
 			})
 		}
 	}

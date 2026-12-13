@@ -1345,16 +1345,19 @@ func (x *Heartbeat) GetMirrors() []*HeartbeatMirror {
 
 // HeartbeatMirror is how far the sender's copy of a Synced folder has come:
 // on its owner, the folder's log; on any other node of its list, the calls
-// it has applied.
+// it has applied. Copies order by generation, then log number, then
+// applied, and a copy that differs ranks below every copy that doesn't
+// (membership.MirrorPosition.Compare).
 type HeartbeatMirror struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`                   // never empty
 	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`                         // the path in the container; never empty
 	Generation    uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`                // of the calls the copy holds
-	Applied       uint64                 `protobuf:"varint,4,opt,name=applied,proto3" json:"applied,omitempty"`                      // the sequence of the last call; 0 for none
+	Applied       uint64                 `protobuf:"varint,4,opt,name=applied,proto3" json:"applied,omitempty"`                      // the sequence of the last call, in the log log_number names; 0 for none
 	NotSynced     bool                   `protobuf:"varint,5,opt,name=not_synced,json=notSynced,proto3" json:"not_synced,omitempty"` // on the owner: no other node of the list is connected, and a sync returns once its own copy alone is synced
 	OwnerId       string                 `protobuf:"bytes,6,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`        // the node whose calls the copy holds, canonical UUID text; empty for none
 	Differs       bool                   `protobuf:"varint,7,opt,name=differs,proto3" json:"differs,omitempty"`                      // the copy differs from its owner's: it waits for a catch-up
+	LogNumber     uint64                 `protobuf:"varint,8,opt,name=log_number,json=logNumber,proto3" json:"log_number,omitempty"` // of the owner's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1436,6 +1439,13 @@ func (x *HeartbeatMirror) GetDiffers() bool {
 		return x.Differs
 	}
 	return false
+}
+
+func (x *HeartbeatMirror) GetLogNumber() uint64 {
+	if x != nil {
+		return x.LogNumber
+	}
+	return 0
 }
 
 // HeartbeatShare is why the sender can't use a share now.
@@ -2015,7 +2025,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x16disk_encryption_reason\x18\x0f \x01(\tR\x14diskEncryptionReason\x12.\n" +
 	"\adevices\x18\x10 \x03(\v2\x14.homestead.v1.DeviceR\adevices\x124\n" +
 	"\x06shares\x18\x11 \x03(\v2\x1c.homestead.v1.HeartbeatShareR\x06shares\x127\n" +
-	"\amirrors\x18\x12 \x03(\v2\x1d.homestead.v1.HeartbeatMirrorR\amirrors\"\xd5\x01\n" +
+	"\amirrors\x18\x12 \x03(\v2\x1d.homestead.v1.HeartbeatMirrorR\amirrors\"\xf4\x01\n" +
 	"\x0fHeartbeatMirror\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x1e\n" +
@@ -2026,7 +2036,9 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\n" +
 	"not_synced\x18\x05 \x01(\bR\tnotSynced\x12\x19\n" +
 	"\bowner_id\x18\x06 \x01(\tR\aownerId\x12\x18\n" +
-	"\adiffers\x18\a \x01(\bR\adiffers\"E\n" +
+	"\adiffers\x18\a \x01(\bR\adiffers\x12\x1d\n" +
+	"\n" +
+	"log_number\x18\b \x01(\x04R\tlogNumber\"E\n" +
 	"\x0eHeartbeatShare\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x18\n" +
 	"\aproblem\x18\x02 \x01(\tR\aproblem\"\x9b\x01\n" +

@@ -281,15 +281,18 @@ message Heartbeat {
 
 // HeartbeatMirror is how far the sender's copy of a Synced folder has come:
 // on its owner, the folder's log; on any other node of its list, the calls
-// it has applied.
+// it has applied. Copies order by generation, then log number, then
+// applied, and a copy that differs ranks below every copy that doesn't
+// (membership.MirrorPosition.Compare).
 message HeartbeatMirror {
   string container = 1; // never empty
   string folder = 2; // the path in the container; never empty
   uint64 generation = 3; // of the calls the copy holds
-  uint64 applied = 4; // the sequence of the last call; 0 for none
+  uint64 applied = 4; // the sequence of the last call, in the log log_number names; 0 for none
   bool not_synced = 5; // on the owner: no other node of the list is connected, and a sync returns once its own copy alone is synced
   string owner_id = 6; // the node whose calls the copy holds, canonical UUID text; empty for none
   bool differs = 7; // the copy differs from its owner's: it waits for a catch-up
+  uint64 log_number = 8; // of the owner's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
 }
 
 // HeartbeatShare is why the sender can't use a share now.
