@@ -325,6 +325,42 @@ func checkHelperCleared(t *testing.T, root string) {
 	}
 }
 
+// An update takes the setuid bit off the helper it replaces, through the
+// file it opens without following a link, before the rename: a hard link
+// to the old file, which on a Mac any user may make, keeps no setuid copy
+// of it.
+func TestInstallHelperClearsTheOldOne(t *testing.T) {
+	root := t.TempDir()
+	h := Host{Root: root, Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if ok, err := runHelperCommand(root, name, args); ok {
+			return nil, err
+		}
+		return nil, fmt.Errorf("the test runs no %s", name)
+	}}
+	path := h.path(HelperPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old helper\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, os.ModeSetuid|0o750); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(filepath.Dir(path), "kept")
+	if err := os.Link(path, kept); err != nil {
+		t.Fatal(err)
+	}
+	binary := binaryIn(t)
+	if err := h.installHelper(context.Background(), "homestead", helperOf(binary)); err != nil {
+		t.Fatal(err)
+	}
+	checkHelperInstalled(t, root, binary)
+	if info, err := os.Lstat(kept); err != nil || info.Mode() != clearedMode {
+		t.Errorf("a hard link to the old helper: %v (%v), want mode %v, no setuid bit", info.Mode(), err, fs.FileMode(clearedMode))
+	}
+}
+
 // Uninstall takes the setuid bit off the helper it leaves, through the
 // file it opens without following a symbolic link: a link there is an
 // error that names the path, and its target keeps its mode. No helper is

@@ -59,8 +59,9 @@ copy of `homestead-fix`, owned by root, in the account's group, mode 4750
 `/usr/local/libexec/homestead-fix`, macOS
 `/Library/PrivilegedHelperTools/homestead-fix`. It makes that folder,
 mode 0755, if it is missing, and refuses to run if group or others may
-add to it or to a folder above it, naming the folder. The copy beside the
-binary stays a plain binary. Run again, it restarts the service:
+add to it or to a folder above it, naming the folder. The copy it
+replaces loses its setuid bit first, and the copy beside the binary stays
+a plain binary. Run again, it restarts the service:
 that is how a node takes a new binary. The service runs the binary at the
 path it was run from, symlinks resolved, so put the binary where it will
 stay, for example `/usr/local/bin/homestead`.

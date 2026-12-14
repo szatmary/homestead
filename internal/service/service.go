@@ -169,10 +169,17 @@ func (h Host) prepareHelperFolder(euid int) error {
 // helperBeside checked, to HelperPath, owned by root, in group, with
 // helperMode, on every install: install(1) writes it beside HelperPath,
 // and a rename puts it there, in place of whatever was there, which it
-// never follows. The source stays as it is, a plain binary.
+// never follows. The helper it replaces loses its setuid bit first
+// (clearSetuid): a hard link to it, which on a Mac any user may make to a
+// file they don't own, keeps no setuid copy of an old helper. A link at
+// HelperPath has nothing to clear: the rename replaces the link itself.
+// The source stays as it is, a plain binary.
 func (h Host) installHelper(ctx context.Context, group, source string) error {
 	next := filepath.Join(filepath.Dir(HelperPath), "."+helperName+".new")
 	if err := h.run(ctx, "install", "-o", "root", "-g", group, "-m", helperMode, source, next); err != nil {
+		return err
+	}
+	if err := h.clearSetuid(); err != nil && !errors.Is(err, errHelperLink) {
 		return err
 	}
 	if err := os.Rename(h.path(next), h.path(HelperPath)); err != nil {
@@ -188,16 +195,30 @@ func (h Host) installHelper(ctx context.Context, group, source string) error {
 func Uninstall(ctx context.Context, h Host) error { return uninstall(ctx, h) }
 
 // clearHelper takes the setuid bit off the fix helper at HelperPath, which
-// Uninstall leaves, as it leaves the binaries: it gives it clearedMode,
-// through the file it opens without following a symbolic link. A link
-// there is an error, and is left as it is; no helper is nothing to clear.
-func (h Host) clearHelper() (err error) {
+// Uninstall leaves, as it leaves the binaries (clearSetuid). A link there
+// is an error, and is left as it is; no helper is nothing to clear.
+func (h Host) clearHelper() error {
+	err := h.clearSetuid()
+	if errors.Is(err, errHelperLink) {
+		return fmt.Errorf("service: %s is a symbolic link, which uninstall doesn't follow: remove it", HelperPath)
+	}
+	return err
+}
+
+// errHelperLink is clearSetuid's error for a symbolic link at HelperPath.
+var errHelperLink = errors.New("a symbolic link")
+
+// clearSetuid gives the fix helper at HelperPath clearedMode, no setuid
+// bit, through the file it opens without following a symbolic link. A link
+// there is errHelperLink, and is left as it is; no helper is nothing to
+// clear.
+func (h Host) clearSetuid() (err error) {
 	f, err := os.OpenFile(h.path(HelperPath), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case errors.Is(err, syscall.ELOOP):
-		return fmt.Errorf("service: %s is a symbolic link, which uninstall doesn't follow: remove it", HelperPath)
+		return errHelperLink
 	case err != nil:
 		return fmt.Errorf("service: open %s: %w", HelperPath, err)
 	}
