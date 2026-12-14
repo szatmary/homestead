@@ -33,6 +33,11 @@ func (p *fakeProcess) BecomeRoot() error {
 	return nil
 }
 
+func (p *fakeProcess) DropInherited() error {
+	p.calls = append(p.calls, "drop what the caller passed on")
+	return nil
+}
+
 func (p *fakeProcess) SetEnviron(env []string) error {
 	p.calls = append(p.calls, "environ "+strings.Join(env, " "))
 	return nil
@@ -60,6 +65,7 @@ const (
 // run the helper.
 var startsRoot = []string{
 	"become root",
+	"drop what the caller passed on",
 	"environ PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C",
 	"chdir /",
 	"umask 022",
@@ -106,8 +112,9 @@ func TestStartNamesAnAccountItCantFind(t *testing.T) {
 }
 
 // The daemon's account, and root, may run the helper: start makes the
-// process full root, in the fixed environment, at /, with the umask 022
-// and stdin from /dev/null, in that order.
+// process full root, drops what its caller passed on, and puts it in the
+// fixed environment, at /, with the umask 022 and stdin from /dev/null, in
+// that order.
 func TestStartMakesTheProcessRoot(t *testing.T) {
 	for _, tc := range []struct {
 		name string

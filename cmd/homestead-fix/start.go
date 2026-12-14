@@ -29,6 +29,10 @@ type process interface {
 	// BecomeRoot sets the real, effective and saved group IDs, and then
 	// user IDs, to 0.
 	BecomeRoot() error
+	// DropInherited drops what the caller passed on to the process that
+	// the commands it runs would inherit in turn: its groups, session and
+	// terminal, resource limits, OOM score and open descriptors.
+	DropInherited() error
 	// SetEnviron replaces the whole environment with env, each KEY=value.
 	SetEnviron(env []string) error
 	Chdir(dir string) error
@@ -45,6 +49,8 @@ type process interface {
 //     second check;
 //   - it sets the real, effective and saved group and user IDs to 0, so
 //     that the commands it runs are full root;
+//   - it drops what its caller passed on to the process, beyond the
+//     environment, folder, umask and stdin that follow (inherited.go);
 //   - it replaces the environment with environ, so that nothing of its
 //     caller's, as LD_PRELOAD, PATH or GODEBUG, changes what it runs;
 //   - it moves to /, sets the umask to 022, and points stdin at /dev/null;
@@ -64,6 +70,9 @@ func start(args []string, p process) error {
 	}
 	if err := p.BecomeRoot(); err != nil {
 		return fmt.Errorf("become root: %w", err)
+	}
+	if err := p.DropInherited(); err != nil {
+		return err
 	}
 	if err := p.SetEnviron(environ); err != nil {
 		return fmt.Errorf("set the environment: %w", err)

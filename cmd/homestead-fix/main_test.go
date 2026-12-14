@@ -17,6 +17,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv(asHelper) == "1" {
 		main()
 	}
+	if mode := os.Getenv(inheritedMode); mode != "" {
+		os.Exit(inheritedChild(mode))
+	}
 	os.Exit(m.Run())
 }
 
