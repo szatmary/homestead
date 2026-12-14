@@ -39,8 +39,11 @@ import (
 // each the same way, and revokes through it, keeping the folders still
 // wanted, and all in them, and search on the folders down to them. A
 // folder that is gone, or that lies in one still wanted, has nothing taken
-// back. Each run that ends records the folders wanted then, and those
-// whose revoke failed, which the next run tries again.
+// back. Each run that ends records the folders the fix has given access
+// to that are still wanted, those granted before and those granted then,
+// and those whose revoke failed, which the next run tries again. A folder
+// Homestead could write in already, or whose grant was refused or failed,
+// is never recorded: its revoke would take access the fix never gave.
 
 // mountinfoPath is the file that says what is mounted where, which the fix
 // reads on Linux to find a folder's ZFS dataset.
@@ -66,8 +69,8 @@ type folderRevoke struct {
 // fixShareFolders is the fix of the share folders that the homestead
 // account can't write in, and of those in the record that no writable
 // share has any more: it shows each grant and revoke, and runs them once
-// the user agrees, or at once with --yes, then records the folders wanted
-// now, and has the daemon check the granted ones again. It says what it
+// the user agrees, or at once with --yes, then records the folders it has
+// given access to, and has the daemon check the granted ones again. It says what it
 // can't fix: a folder macOS keeps from Homestead until it has Full Disk
 // Access, which no command gives, and one it refuses. It reports whether
 // it found anything to say.
@@ -93,15 +96,17 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			said = true
 		}
 	}
-	var unwanted []string
+	var given, unwanted []string // the folders recorded still wanted, and the rest
 	for _, path := range recorded {
-		if !slices.Contains(wanted, path) {
+		if slices.Contains(wanted, path) {
+			given = append(given, path)
+		} else {
 			unwanted = append(unwanted, path)
 		}
 	}
 	slices.Sort(unwanted)
-	if len(cantWrite) == 0 && len(unwanted) == 0 {
-		return said, c.record(wanted, nil)
+	if len(cantWrite) == 0 && len(unwanted) == 0 { // the record stays as it is
+		return said, nil
 	}
 	account, err := c.env.Account(d.socket)
 	if err != nil {
@@ -150,7 +155,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 	}
 	said = said || len(failed) > 0
 	if len(grants) == 0 && len(revokes) == 0 {
-		return said, errors.Join(append(failed, c.record(wanted, retry))...)
+		return said, errors.Join(append(failed, c.record(given, retry))...)
 	}
 	for _, g := range grants {
 		fmt.Fprintf(c.out, "%s: Homestead can't write %s\n", doctor.ShareFoldersCheck, g.path)
@@ -189,8 +194,11 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 		if words != "" {
 			fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, g.path, words)
 		}
-		if left.Failed > 0 {
+		switch {
+		case left.Failed > 0:
 			failed = append(failed, folderFailed(g.path, words))
+		case !slices.Contains(given, g.path):
+			given = append(given, g.path)
 		}
 	}
 	for _, r := range revokes {
@@ -206,18 +214,18 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			fmt.Fprintf(c.out, "%s: %s: access taken back\n", doctor.ShareFoldersCheck, r.path)
 		}
 	}
-	failed = append(failed, c.record(wanted, retry))
+	failed = append(failed, c.record(given, retry))
 	if len(grants) > 0 {
 		failed = append(failed, c.checkAgain(d, grants))
 	}
 	return true, errors.Join(failed...)
 }
 
-// record makes wanted, the folders of the writable shares now, and retry,
-// those whose revoke failed, root's record of the share folders given
-// access.
-func (c *invocation) record(wanted, retry []string) error {
-	if err := c.env.WriteRecord(append(slices.Clone(wanted), retry...)); err != nil {
+// record makes given, the folders the fix has given access to that are
+// still wanted, and retry, those whose revoke failed, root's record of the
+// share folders given access.
+func (c *invocation) record(given, retry []string) error {
+	if err := c.env.WriteRecord(append(slices.Clone(given), retry...)); err != nil {
 		return fmt.Errorf("record the share folders given access: %w", err)
 	}
 	return nil
