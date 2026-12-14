@@ -39,7 +39,8 @@ import (
 // each the same way, and revokes through it, keeping the folders still
 // wanted, and all in them. A folder that is gone, or that lies in one
 // still wanted, has nothing taken back. Each run that ends records the
-// folders wanted then.
+// folders wanted then, and those whose revoke failed, which the next run
+// tries again.
 
 // mountinfoPath is the file that says what is mounted where, which the fix
 // reads on Linux to find a folder's ZFS dataset.
@@ -100,7 +101,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 	}
 	slices.Sort(unwanted)
 	if len(cantWrite) == 0 && len(unwanted) == 0 {
-		return said, c.record(wanted)
+		return said, c.record(wanted, nil)
 	}
 	account, err := c.env.Account(d.socket)
 	if err != nil {
@@ -117,6 +118,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 		}
 	}()
 	var failed []error       // what failed, folder by folder, which the fix has said
+	var retry []string       // the folders whose revoke failed, which the record keeps
 	zfs := map[string]bool{} // the datasets with ACLs off, which the first grant on each turns on
 	for _, path := range cantWrite {
 		g, why, err := c.grantFor(d, path, account, zfs)
@@ -138,6 +140,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 		if why != "" {
 			fmt.Fprintf(c.out, "%s: %s: %s; its access is left as it is\n", doctor.ShareFoldersCheck, path, why)
 			failed = append(failed, folderFailed(path, why))
+			retry = append(retry, path)
 			continue
 		}
 		if r.folder != nil {
@@ -147,7 +150,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 	}
 	said = said || len(failed) > 0
 	if len(grants) == 0 && len(revokes) == 0 {
-		return said, errors.Join(append(failed, c.record(wanted))...)
+		return said, errors.Join(append(failed, c.record(wanted, retry))...)
 	}
 	for _, g := range grants {
 		fmt.Fprintf(c.out, "%s: Homestead can't write %s\n", doctor.ShareFoldersCheck, g.path)
@@ -196,23 +199,25 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 		case left.Failed > 0:
 			fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, r.path, words)
 			failed = append(failed, folderFailed(r.path, words))
+			retry = append(retry, r.path)
 		case words != "":
 			fmt.Fprintf(c.out, "%s: %s: access taken back; %s\n", doctor.ShareFoldersCheck, r.path, words)
 		default:
 			fmt.Fprintf(c.out, "%s: %s: access taken back\n", doctor.ShareFoldersCheck, r.path)
 		}
 	}
-	failed = append(failed, c.record(wanted))
+	failed = append(failed, c.record(wanted, retry))
 	if len(grants) > 0 {
 		failed = append(failed, c.checkAgain(d, grants))
 	}
 	return true, errors.Join(failed...)
 }
 
-// record makes wanted, the folders of the writable shares now, root's
-// record of the share folders given access.
-func (c *invocation) record(wanted []string) error {
-	if err := c.env.WriteRecord(wanted); err != nil {
+// record makes wanted, the folders of the writable shares now, and retry,
+// those whose revoke failed, root's record of the share folders given
+// access.
+func (c *invocation) record(wanted, retry []string) error {
+	if err := c.env.WriteRecord(append(slices.Clone(wanted), retry...)); err != nil {
 		return fmt.Errorf("record the share folders given access: %w", err)
 	}
 	return nil

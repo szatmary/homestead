@@ -730,7 +730,8 @@ func TestFixShareFoldersRevokesAroundWantedFolders(t *testing.T) {
 }
 
 // A recorded folder the fix refuses to open, or whose revoke fails on
-// anything, is said, and fails the fix.
+// anything, is said, and fails the fix, and stays in the record, beside
+// the folders wanted, for the next run to try again.
 func TestFixShareFoldersSaysWhatTheRevokeLeft(t *testing.T) {
 	m := noLongerHere()
 	m.record = append(m.record, "/srv/lib")
@@ -743,6 +744,9 @@ func TestFixShareFoldersSaysWhatTheRevokeLeft(t *testing.T) {
 	)
 	if r.code != 1 || strings.Contains(r.stdout, "access taken back") {
 		t.Errorf("homestead fix = %v, want exit 1, no access said taken back", r)
+	}
+	if want := []string{"/srv/films", "/srv/media", "/srv/lib", "/srv/old"}; !slices.Equal(m.recorded, want) {
+		t.Errorf("recorded %q, want %q: the folders wanted, and those to try again", m.recorded, want)
 	}
 	wantClosed(t, m)
 }
