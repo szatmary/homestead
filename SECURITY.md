@@ -153,17 +153,20 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   run a few fixed jobs.** It runs as the `homestead` account (`_homestead`
   on macOS). An attacker who takes it over gets that account's files and
   containers, and the cluster's data and secrets on machines with Store CA
-  on. Through `homestead-fix` (below), root will also do these jobs for them:
-  - install Podman, uidmap and acl;
-  - lower the port limit;
-  - give containers the devices Homestead can share;
-  - give the account write access to any folder outside the system's
-    own, users' home folders included.
+  on. Through `homestead-fix` (below), root will also do its jobs for
+  them. One of those jobs gives the account write access to any folder
+  outside the system's own, users' home folders included.
 
-  From a user's home folder they can reach that user's account, for
-  example through `~/.ssh`, and with it anything that user may do with
-  sudo. They can't have root run any other command, or write the system's
-  own folders.
+  **Treat a daemon that has been taken over as root on most machines.**
+  These are its ways up:
+  - a user's home folder, through `~/.ssh` for example, gives that
+    user's account, and with it whatever that user may do with sudo.
+    Raspberry Pi OS's first user has sudo without a password;
+  - `/srv`, `/home`, a second disk, or any other folder outside the
+    system's own may hold programs or settings that root runs.
+
+  What it can't do is have root run a command that isn't one of the
+  helper's own jobs, or write the system's own folders directly.
 - **A container definition gets a user namespace, not root.** Each
   container runs in a user namespace of its own, with neither root nor the
   account's files. Homestead refuses the container settings that would
@@ -209,6 +212,12 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   cluster's own CA, so your browser warns you the first time.
 - **Some fixes need root, and Homestead runs them itself.** Each machine
   has `homestead-fix`, a small program that runs as root (setuid).
+  - **Where it lives:** `/usr/local/libexec/homestead-fix` on Linux, and
+    `/Library/PrivilegedHelperTools/homestead-fix` on macOS.
+    - Install refuses to put it there unless root alone can change that
+      folder and every folder above it.
+    - Install writes a fresh copy each time.
+    - Uninstall takes away its setuid bit.
   - **Who can start it:** only root and the `homestead` account. Install
     makes it owned by root, with group `homestead` (on macOS, the
     `_homestead` account's group) and mode 4750.
@@ -218,18 +227,28 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   - **Its jobs, and only these:**
     - installing Podman, uidmap and acl;
     - lowering the port limit;
-    - the rules that give containers their devices;
-    - write access to the folders of the machine's writable shares.
+    - giving containers their devices:
+      - udev rules that give the device group access;
+      - NVIDIA's CDI spec in `/etc/cdi`;
+      - turning on SELinux's container device booleans, which hold for
+        every container on the machine;
+    - write access to the folders of the machine's writable shares;
+    - on ZFS, setting the dataset's `acltype` to POSIX ACLs. This holds for
+      the whole dataset, not just the share's folder.
   - **How it starts:** it builds every command in its own code. It takes no
-    arguments, and it replaces its environment before it does anything.
+    arguments.
+    - It replaces its environment before it does anything.
+    - It drops the caller's groups and terminal.
+    - It resets the limits the caller could have lowered.
+    - It keeps the caller's open files from the commands it runs.
   - **The daemon's data is checked first:**
     - port numbers only if each is a whole number from 1 to 1023;
     - devices only if Homestead can share them;
     - folders only once it has opened and checked each itself. It never
-      opens up one of the system's folders (such as /etc, /usr, /var or a
-      Mac's /private), a folder inside one, or one that holds one. Nor does
-      it open Homestead's own folder or /dev. Each is told by what it is on
-      disk, not by its path.
+      opens up one of the system's folders (such as /etc, /usr, /var,
+      /opt, or a Mac's /Library and /private), a folder inside one, or one
+      that holds one. Nor does it open Homestead's own folder or /dev.
+      Each is told by what it is on disk, not by its path.
   - **How it grants:** through the open folder, never by path:
     - each folder and file in it is opened in the one above it;
     - a symbolic link is never followed;
