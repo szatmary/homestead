@@ -33,12 +33,14 @@ type runner struct {
 	group int        // the process group of the command running; 0 for none
 	over  bool       // limit has passed
 
-	out sync.Mutex // held by each write
+	out    sync.Mutex // held by each write
+	outErr error      // the first write that failed, under mu
 }
 
-// within runs fix, and returns its error; or, once limit has passed, ends
-// the run, and returns errTooLong at once, without waiting for fix, which
-// may wait on what never ends.
+// within runs fix, and returns its error, with that of the first write of
+// its output that failed; or, once limit has passed, ends the run, and
+// returns errTooLong at once, without waiting for fix, which may wait on
+// what never ends.
 func (r *runner) within(fix func() error) error {
 	done := make(chan error, 1)
 	go func() { done <- fix() }()
@@ -46,6 +48,11 @@ func (r *runner) within(fix func() error) error {
 	defer timer.Stop()
 	select {
 	case err := <-done:
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.outErr != nil {
+			return errors.Join(err, fmt.Errorf("write its output: %w", r.outErr))
+		}
 		return err
 	case <-timer.C:
 		return errors.Join(errTooLong, r.end())
@@ -96,7 +103,10 @@ func (r *runner) command(ctx context.Context, args []string, out io.Writer) erro
 }
 
 // writer returns w, written to one write at a time, until the run ends:
-// then each write fails with errTooLong, and writes nothing.
+// then each write fails with errTooLong, and writes nothing. A write to w
+// that fails, as one to a pipe its reader closed, is noted, for within to
+// return, and seems to succeed: the fix, and the command whose output it
+// is, go on to their end.
 func (r *runner) writer(w io.Writer) io.Writer { return lockedWriter{r, w} }
 
 type lockedWriter struct {
@@ -110,7 +120,14 @@ func (l lockedWriter) Write(p []byte) (int, error) {
 	if l.r.ended() {
 		return 0, errTooLong
 	}
-	return l.w.Write(p)
+	if _, err := l.w.Write(p); err != nil {
+		l.r.mu.Lock()
+		if l.r.outErr == nil {
+			l.r.outErr = err
+		}
+		l.r.mu.Unlock()
+	}
+	return len(p), nil
 }
 
 // ended reports whether the run has ended.

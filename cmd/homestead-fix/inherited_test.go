@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -100,6 +102,44 @@ func inheritedChild(mode string) int {
 		} else {
 			fmt.Printf("not /dev/null: mode %o, device %d\n", in.Mode, in.Rdev)
 		}
+		return 0
+	case "signals":
+		// The helper as its caller signals it: then a command it runs.
+		dropCallerSignals()
+		for _, sig := range callerSignals {
+			if err := syscall.Kill(os.Getpid(), sig.(syscall.Signal)); err != nil {
+				fmt.Println(err)
+				return 1
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+		cmd := exec.Command(os.Args[0])
+		cmd.Env = append(os.Environ(), inheritedMode+"=ignored")
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Println(err)
+		}
+		fmt.Println("alive")
+		return 0
+	case "ignored":
+		var ignored []string
+		for _, sig := range callerSignals {
+			if signal.Ignored(sig) {
+				ignored = append(ignored, sig.String())
+			}
+		}
+		fmt.Printf("ignored: %q\n", ignored)
+		return 0
+	case "pipe":
+		// The helper as its caller closes the pipe its output goes to.
+		dropCallerSignals()
+		r := &runner{}
+		w := r.writer(os.Stdout)
+		err := r.within(func() error {
+			_, err := fmt.Fprintln(w, "the fix's output")
+			return err
+		})
+		fmt.Fprintf(os.Stderr, "went on: %v\n", err)
 		return 0
 	case "shell":
 		// A shell, that leads a session with a terminal, and starts the

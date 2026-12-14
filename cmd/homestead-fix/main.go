@@ -25,6 +25,7 @@ import (
 )
 
 func main() {
+	dropCallerSignals()
 	if err := start(os.Args[1:], system{}); err != nil {
 		fmt.Fprintf(os.Stderr, "homestead-fix: %v\n", err)
 		os.Exit(1)
