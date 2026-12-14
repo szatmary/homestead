@@ -129,6 +129,14 @@ func (s *shareFolders) set(shares []records.Share) {
 	s.shares, s.listed = mine, true
 }
 
+// list returns the shares on this node, and whether it has its list of
+// them yet.
+func (s *shareFolders) list() ([]records.Share, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.shares), s.listed
+}
+
 // run checks the folders once a heartbeat (checkAll), until ctx ends.
 func (s *shareFolders) run(ctx context.Context) error {
 	tick := s.c.cfg.Clock.NewTicker(membership.Interval)

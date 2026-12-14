@@ -15,6 +15,11 @@ import (
 // unitPath is where launchd reads the service's plist from, at boot.
 const unitPath = "/Library/LaunchDaemons/" + label + ".plist"
 
+// HelperPath is where Install puts the fix helper, and where the daemon
+// runs it from: the Mac's folder for privileged helpers, which only root
+// may change.
+const HelperPath = "/Library/PrivilegedHelperTools/" + helperName
+
 // notLoaded is launchctl bootout's exit status for a service that launchd
 // has not loaded: 3, "No such process".
 const notLoaded = 3
@@ -38,15 +43,19 @@ type exitError interface {
 	ExitCode() int
 }
 
-// install sets up the _homestead account and its directories, boots the
-// daemon out of launchd's system domain, writes the plist, and loads it
-// again, which starts the daemon (RunAtLoad): so every install restarts it.
-// launchd loads it at every boot.
-func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
+// install sets up the _homestead account and its directories, and the fix
+// helper from helper, in the account's group, _homestead, its primary
+// group, boots the daemon out of launchd's system domain, writes the plist,
+// and loads it again, which starts the daemon (RunAtLoad): so every install
+// restarts it. launchd loads it at every boot.
+func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) error {
 	if err := ensureAccount(ctx, h, dataDir); err != nil {
 		return err
 	}
 	if err := h.makeDirs(ctx, macAccount, dataDir, logDir); err != nil {
+		return err
+	}
+	if err := h.installHelper(ctx, macAccount, helper); err != nil {
 		return err
 	}
 	// A daemon that is not loaded, as at the first install, has nothing to
@@ -94,9 +103,10 @@ func awaitUnloaded(ctx context.Context, h Host) error {
 }
 
 // uninstall stops the daemon, unloads it from launchd, removes its plist,
-// and says what it left: the account, its home, which is the data
-// directory, and the logs. With no account to read the home of, it still
-// removes the service, and then says it can't tell where the data is.
+// takes the setuid bit off the fix helper, and says what it left: the
+// account, its home, which is the data directory, and the logs. With no
+// account to read the home of, it still removes the service, and then says
+// it can't tell where the data is.
 func uninstall(ctx context.Context, h Host) error {
 	switch _, err := os.Stat(h.path(unitPath)); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -108,6 +118,9 @@ func uninstall(ctx context.Context, h Host) error {
 		return fmt.Errorf("service: launchd did not unload the service: if it is not loaded, as launchctl print system/%s tells, remove %s by hand: %w", label, unitPath, err)
 	}
 	if err := removeFile(h.path(unitPath)); err != nil {
+		return err
+	}
+	if err := h.clearHelper(); err != nil {
 		return err
 	}
 	home, err := h.readAccount(ctx, "NFSHomeDirectory")

@@ -85,8 +85,12 @@ func (l localService) ResetPassword(ctx context.Context, _ *pb.LocalServiceReset
 }
 
 func (l localService) Ports(context.Context, *pb.LocalServicePortsRequest) (*pb.LocalServicePortsResponse, error) {
+	list, listed := l.d.ports()
+	if !listed {
+		return nil, connect.NewError(connect.CodeUnavailable, "no list of containers yet")
+	}
 	var ports []uint32
-	for _, p := range l.d.ports() {
+	for _, p := range list {
 		ports = append(ports, uint32(p))
 	}
 	return &pb.LocalServicePortsResponse{Ports: ports}, nil

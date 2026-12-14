@@ -3,7 +3,8 @@
 // on Linux, and a launchd daemon on macOS. The service runs the daemon as the
 // account that Install sets up, homestead on Linux and _homestead on macOS,
 // from boot, once the network is up, and starts it again whenever it stops.
-// Install and Uninstall are the only code of Homestead that runs as root.
+// Install also puts the fix helper, homestead-fix, in place, setuid root,
+// for the daemon to run. Install and Uninstall run as root.
 //
 // The files split it by system: this one holds what both share, and the
 // text of the files each system's service needs, which every system's tests
@@ -41,6 +42,24 @@ const fileMode = 0o644
 // writtenBy heads each file Install writes, for whoever opens it.
 const writtenBy = "Written by homestead install. homestead uninstall removes it."
 
+// The fix helper, homestead-fix (cmd/homestead-fix), which does root's jobs
+// for the daemon. Install copies it from the folder of the homestead binary
+// to HelperPath, in a folder only root may change, owned by root, in the
+// account's group, with helperMode: it runs as root, and only root and the
+// account may start it.
+const (
+	helperName = "homestead-fix"
+	helperMode = "4750"
+)
+
+// helperFolderMode is the mode of the fix helper's folder when Install
+// makes it: root's, and every user may read it.
+const helperFolderMode = 0o755
+
+// clearedMode is the mode Uninstall leaves the fix helper with: a plain
+// binary's, which runs as whoever starts it.
+const clearedMode = 0o755
+
 // logDir is the directory of the daemon's logs on macOS, which the
 // _homestead account owns.
 const logDir = "/Library/Logs/Homestead"
@@ -73,13 +92,15 @@ type Host struct {
 }
 
 // Install sets up the account that runs the daemon, the daemon's data
-// directory, and the service, which runs the daemon at binaryPath with the
-// data directory dataDir, and restarts the service, so that a node takes a
-// new binary by running Install again (see service_linux.go and
-// service_darwin.go for each system). Both paths must be absolute, the
-// binary one that group and others can neither change nor replace
-// (checkBinary), and the data directory one whose parents only root may add
-// to (checkDataDirParents). The caller must be root.
+// directory, the fix helper, and the service, which runs the daemon at
+// binaryPath with the data directory dataDir, and restarts the service, so
+// that a node takes a new binary by running Install again (see
+// service_linux.go and service_darwin.go for each system). Both paths must
+// be absolute, the binary one that group and others can neither change nor
+// replace (checkBinary), with the helper beside it that they can't either
+// (helperBeside), and the data directory one whose parents only root may
+// add to (checkRootsOnly), as the fix helper's folder must be
+// (prepareHelperFolder). The caller must be root.
 func Install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 	if err := checkPath("the homestead binary", binaryPath); err != nil {
 		return err
@@ -87,19 +108,132 @@ func Install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 	if err := checkPath("the data directory", dataDir); err != nil {
 		return err
 	}
-	if err := checkBinary(binaryPath); err != nil {
+	if err := checkBinary("homestead", binaryPath); err != nil {
 		return err
 	}
-	if err := h.checkDataDirParents(dataDir, os.Geteuid()); err != nil {
+	helper, err := helperBeside(binaryPath)
+	if err != nil {
 		return err
 	}
-	return install(ctx, h, binaryPath, dataDir)
+	if err := h.checkRootsOnly("the data directory", dataDir, os.Geteuid()); err != nil {
+		return err
+	}
+	if err := h.prepareHelperFolder(os.Geteuid()); err != nil {
+		return err
+	}
+	return install(ctx, h, binaryPath, helper, dataDir)
+}
+
+// helperBeside returns the path of the fix helper in the folder of the
+// homestead binary at binaryPath, symlinks resolved, once checkBinary
+// passes it: Install makes a copy of it setuid root. One that is missing is
+// an error that names its path.
+func helperBeside(binaryPath string) (string, error) {
+	path := filepath.Join(filepath.Dir(binaryPath), helperName)
+	resolved, err := filepath.EvalSymlinks(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", fmt.Errorf("service: %s is missing: install takes %s from the homestead binary's folder", path, helperName)
+	case err != nil:
+		return "", fmt.Errorf("service: find %s: %w", path, err)
+	}
+	if err := checkBinary(helperName, resolved); err != nil {
+		return "", err
+	}
+	return resolved, nil
+}
+
+// prepareHelperFolder makes the fix helper's folder, helperFolderMode, if
+// it is missing, once checkRootsOnly passes it and every folder above it
+// for euid, the user install runs as, root: another user who could change
+// one could put their own program where the daemon runs the helper.
+func (h Host) prepareHelperFolder(euid int) error {
+	if err := h.checkRootsOnly("the fix helper", HelperPath, euid); err != nil {
+		return err
+	}
+	dir := filepath.Dir(HelperPath)
+	switch err := os.Mkdir(h.path(dir), helperFolderMode); {
+	case errors.Is(err, fs.ErrExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("service: make %s: %w", dir, err)
+	}
+	// The umask may have taken bits off the mode Mkdir gave it.
+	if err := os.Chmod(h.path(dir), helperFolderMode); err != nil {
+		return fmt.Errorf("service: set the mode of %s: %w", dir, err)
+	}
+	return nil
+}
+
+// installHelper writes a fresh copy of the fix helper at source, which
+// helperBeside checked, to HelperPath, owned by root, in group, with
+// helperMode, on every install: install(1) writes it beside HelperPath,
+// and a rename puts it there, in place of whatever was there, which it
+// never follows. The helper it replaces loses its setuid bit first
+// (clearSetuid): a hard link to it, which on a Mac any user may make to a
+// file they don't own, keeps no setuid copy of an old helper. A link at
+// HelperPath has nothing to clear: the rename replaces the link itself.
+// The source stays as it is, a plain binary.
+func (h Host) installHelper(ctx context.Context, group, source string) error {
+	next := filepath.Join(filepath.Dir(HelperPath), "."+helperName+".new")
+	if err := h.run(ctx, "install", "-o", "root", "-g", group, "-m", helperMode, source, next); err != nil {
+		return err
+	}
+	if err := h.clearSetuid(); err != nil && !errors.Is(err, errHelperLink) {
+		return err
+	}
+	if err := os.Rename(h.path(next), h.path(HelperPath)); err != nil {
+		return fmt.Errorf("service: put %s in place: %w", HelperPath, err)
+	}
+	return nil
 }
 
 // Uninstall stops the service, and removes its unit. It leaves the account,
 // its home, the data directory, and everything in it, and says how to remove
-// them. The caller must be root.
+// them; and the fix helper, which it no longer lets run as root
+// (clearHelper). The caller must be root.
 func Uninstall(ctx context.Context, h Host) error { return uninstall(ctx, h) }
+
+// clearHelper takes the setuid bit off the fix helper at HelperPath, which
+// Uninstall leaves, as it leaves the binaries (clearSetuid). A link there
+// is an error, and is left as it is; no helper is nothing to clear.
+func (h Host) clearHelper() error {
+	err := h.clearSetuid()
+	if errors.Is(err, errHelperLink) {
+		return fmt.Errorf("service: %s is a symbolic link, which uninstall doesn't follow: remove it", HelperPath)
+	}
+	return err
+}
+
+// errHelperLink is clearSetuid's error for a symbolic link at HelperPath.
+var errHelperLink = errors.New("a symbolic link")
+
+// clearSetuid gives the fix helper at HelperPath clearedMode, no setuid
+// bit, through the file it opens without following a symbolic link. A link
+// there is errHelperLink, and is left as it is; no helper is nothing to
+// clear.
+func (h Host) clearSetuid() (err error) {
+	f, err := os.OpenFile(h.path(HelperPath), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case errors.Is(err, syscall.ELOOP):
+		return errHelperLink
+	case err != nil:
+		return fmt.Errorf("service: open %s: %w", HelperPath, err)
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	switch info, err := f.Stat(); {
+	case err != nil:
+		return fmt.Errorf("service: check %s: %w", HelperPath, err)
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("service: %s is not a file: remove it", HelperPath)
+	}
+	if err := f.Chmod(clearedMode); err != nil {
+		return fmt.Errorf("service: take the setuid bit off %s: %w", HelperPath, err)
+	}
+	return nil
+}
 
 // checkHome refuses an existing account whose home is not dataDir: Install
 // made it for another data directory (spec §7.2).
@@ -128,7 +262,7 @@ func (h Host) run(ctx context.Context, name string, args ...string) error {
 // it, is left as it is: the account owns it, so root acts on no path in it.
 // The caller must pass dirs whose parents are root's, so that no one else can
 // put anything at a path between the check and the command: Install checks
-// the data directory's (checkDataDirParents), and every other dir is a fixed
+// the data directory's (checkRootsOnly), and every other dir is a fixed
 // system path.
 func (h Host) makeDirs(ctx context.Context, account string, dirs ...string) error {
 	var missing []string
@@ -185,30 +319,30 @@ func checkPath(what, path string) error {
 // or add, rename and remove a directory's entries.
 const groupOrOtherWrite = 0o022
 
-// checkBinary refuses the homestead binary at path, which homestead install
-// and homestead fix run as root, unless it is a file that only its owner may
+// checkBinary refuses the binary name at path, homestead or homestead-fix,
+// both of which run as root, unless it is a file that only its owner may
 // write, and no directory on its path lets group or others put another file
 // in its place (writable by them, and not sticky: in a sticky directory, as
 // /tmp, they cannot rename or remove what they do not own). Each refusal
 // names the path, as key files others may read are refused.
-func checkBinary(path string) error {
+func checkBinary(name, path string) error {
 	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("service: the homestead binary: %w", err)
+		return fmt.Errorf("service: the %s binary: %w", name, err)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("service: the homestead binary, %s, is not a file", path)
+		return fmt.Errorf("service: the %s binary, %s, is not a file", name, path)
 	}
 	if mode := info.Mode(); mode.Perm()&groupOrOtherWrite != 0 {
-		return fmt.Errorf("service: the homestead binary %s, which homestead install and homestead fix run as root, may be written by group or others (mode %04o): run chmod go-w on it", path, mode.Perm())
+		return fmt.Errorf("service: the %s binary %s, which runs as root, may be written by group or others (mode %04o): run chmod go-w on it", name, path, mode.Perm())
 	}
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		info, err := os.Stat(dir)
 		if err != nil {
-			return fmt.Errorf("service: a directory on the homestead binary's path: %w", err)
+			return fmt.Errorf("service: a directory on the %s binary's path: %w", name, err)
 		}
 		if mode := info.Mode(); mode.Perm()&groupOrOtherWrite != 0 && mode&fs.ModeSticky == 0 {
-			return fmt.Errorf("service: the directory %s (mode %04o), on the path of the homestead binary, which homestead install and homestead fix run as root, lets group or others put another binary in its place: run chmod go-w on it, or install a binary kept elsewhere", dir, mode.Perm())
+			return fmt.Errorf("service: the directory %s (mode %04o), on the path of the %s binary, which runs as root, lets group or others put another binary in its place: run chmod go-w on it, or install a binary kept elsewhere", dir, mode.Perm(), name)
 		}
 		if dir == filepath.Dir(dir) {
 			return nil
@@ -216,25 +350,25 @@ func checkBinary(path string) error {
 	}
 }
 
-// checkDataDirParents refuses dataDir unless each of its parents that exists
-// is a directory that only euid, the user install runs as, root, may add to:
-// owned by it, and writable by neither group nor others, sticky or not. Root
-// makes dataDir if it is missing, and acts on it by name, so no one else may
-// put anything at its path between the check and the command (makeDirs). A
-// missing parent is no risk: install -d makes it, root's.
-func (h Host) checkDataDirParents(dataDir string, euid int) error {
-	for dir := filepath.Dir(dataDir); ; dir = filepath.Dir(dir) {
+// checkRootsOnly refuses path, of what, unless each of its parents that
+// exists is a directory that only euid, the user install runs as, root, may
+// add to: owned by it, and writable by neither group nor others, sticky or
+// not. Root makes what is at path, and acts on it by name, so no one else
+// may put anything there between the check and the command (makeDirs,
+// installHelper). A missing parent is no risk: install makes it, root's.
+func (h Host) checkRootsOnly(what, path string, euid int) error {
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		info, err := os.Stat(h.path(dir))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
-			return fmt.Errorf("service: a directory on the data directory's path: %w", err)
+			return fmt.Errorf("service: a directory on the path of %s: %w", what, err)
 		case !info.IsDir():
-			return fmt.Errorf("service: %s, on the data directory's path, is not a directory", dir)
+			return fmt.Errorf("service: %s, on the path of %s, is not a directory", dir, what)
 		case info.Mode().Perm()&groupOrOtherWrite != 0:
-			return fmt.Errorf("service: the directory %s (mode %04o), on the path of the data directory, which homestead install makes as root, lets group or others add to it: run chmod go-w on it, or choose a data directory elsewhere", dir, info.Mode().Perm())
+			return fmt.Errorf("service: the directory %s (mode %04o), on the path of %s, which homestead install writes as root, lets group or others add to it: run chmod go-w on it", dir, info.Mode().Perm(), what)
 		case int(info.Sys().(*syscall.Stat_t).Uid) != euid:
-			return fmt.Errorf("service: the directory %s (owner %d), on the path of the data directory, which homestead install makes as root, isn't root's, and its owner may add to it: choose a data directory whose parents are root's", dir, info.Sys().(*syscall.Stat_t).Uid)
+			return fmt.Errorf("service: the directory %s (owner %d), on the path of %s, which homestead install writes as root, isn't root's, and its owner may add to it: make root its owner", dir, info.Sys().(*syscall.Stat_t).Uid, what)
 		}
 		if dir == filepath.Dir(dir) {
 			return nil

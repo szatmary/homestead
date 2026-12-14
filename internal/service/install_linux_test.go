@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -33,7 +34,7 @@ func newFakeHost(t *testing.T, passwd string) *fakeHost {
 	if err := os.Chmod(f.Root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"etc/systemd/system", "usr/sbin", "var/lib"} {
+	for _, dir := range []string{"etc/systemd/system", "usr/sbin", "usr/local", "var/lib"} {
 		if err := os.MkdirAll(f.path(dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -72,10 +73,14 @@ func (f *fakeHost) read(path string) string {
 
 // run is the fake Run: useradd adds the account to /etc/passwd, groupadd
 // the group to /etc/group, with the ID 990, usermod --add-subgids the
-// account's line to /etc/subgid, install -d makes the directories, and
+// account's line to /etc/subgid, install -d makes the directories, the
+// commands that install the fix helper do (runHelperCommand), and
 // systemctl answers is-active.
 func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	f.commands = append(f.commands, strings.Join(append([]string{name}, args...), " "))
+	if ok, err := runHelperCommand(f.Root, name, args); ok {
+		return nil, err
+	}
 	switch {
 	case name == "useradd":
 		shell, home := args[slices.Index(args, "--shell")+1], args[slices.Index(args, "--home-dir")+1]
@@ -145,6 +150,7 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 		"groupadd --system homestead-devices",
 		"usermod --add-subgids 990-990 homestead",
 		"install -d -m 0700 -o homestead -g homestead /var/lib/homestead",
+		helperCommand("homestead", helperOf(binary)),
 		"loginctl enable-linger homestead",
 		"systemctl is-active user@999.service",
 		"systemctl is-active user@999.service",
@@ -156,6 +162,7 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 	if !slices.Equal(f.commands, want) {
 		t.Errorf("the commands were\n%s\nwant\n%s", strings.Join(f.commands, "\n"), strings.Join(want, "\n"))
 	}
+	checkHelperInstalled(t, f.Root, binary)
 	golden, err := os.ReadFile("testdata/homestead.service")
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +175,8 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 }
 
 // Running install again is how a node takes a new binary: it makes nothing
-// again, reloads systemd only if the unit changed, and always restarts.
+// again, copies the fix helper again, with its owner, group and mode,
+// reloads systemd only if the unit changed, and always restarts.
 func TestInstallTwice(t *testing.T) {
 	f := newFakeHost(t, "")
 	binary := binaryIn(t)
@@ -179,6 +187,7 @@ func TestInstallTwice(t *testing.T) {
 		}
 	}
 	want := []string{
+		helperCommand("homestead", helperOf(binary)),
 		"loginctl enable-linger homestead",
 		"systemctl is-active user@999.service",
 		"systemctl enable homestead.service",
@@ -186,6 +195,27 @@ func TestInstallTwice(t *testing.T) {
 	}
 	if !slices.Equal(f.commands, want) {
 		t.Errorf("the second install ran\n%s\nwant\n%s", strings.Join(f.commands, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A symbolic link where the helper goes is replaced by the helper, and
+// what it leads to is left as it is: install never follows it.
+func TestInstallReplacesALinkAtTheHelpersPath(t *testing.T) {
+	f := newFakeHost(t, "")
+	target := f.path("/srv/media/tool")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(target), 0o755), os.WriteFile(target, []byte("tool\n"), 0o644), os.Mkdir(f.path(filepath.Dir(HelperPath)), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, f.path(HelperPath)); err != nil {
+		t.Fatal(err)
+	}
+	binary := binaryIn(t)
+	if err := Install(context.Background(), f.Host, binary, dataDir); err != nil {
+		t.Fatal(err)
+	}
+	checkHelperInstalled(t, f.Root, binary)
+	if text, err := os.ReadFile(target); err != nil || string(text) != "tool\n" {
+		t.Errorf("the link's target holds %q (%v), want it as it was", text, err)
 	}
 }
 
@@ -320,6 +350,7 @@ func TestUninstallSaysWhatItLeaves(t *testing.T) {
 	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the unit after uninstall: %v, want it gone", err)
 	}
+	checkHelperCleared(t, f.Root)
 	for _, line := range []string{
 		"sudo loginctl disable-linger homestead\n",
 		"sudo userdel homestead\n",

@@ -6,6 +6,7 @@
 // the exit status of an error. Its files:
 //   - cli.go: Run, the commands' table, the usage, how a command line is
 //     parsed, and how a command's error makes the exit status;
+//   - process.go: ProcessEnv, the Env of a process on this machine;
 //   - input.go: what a command reads from standard input;
 //   - answer.go: how a command reads the error of a call it made;
 //   - local.go: the local commands, which call this machine's daemon on its
@@ -145,6 +146,13 @@ type Env struct {
 	// owner, through the folder it opened.
 	OpenShareFolder func(path string, ownDirs []string) (ShareFolder, error)
 	Account         func(path string) (rootfix.Account, error)
+	// ReadRecord reads root's record of the share folders the fix gave the
+	// account access to (rootfix.Record), and UpdateRecord adds folders to
+	// it and drops folders from it, as it is then (rootfix.Record.Update):
+	// a later fix takes the access back from each that no writable share
+	// has.
+	ReadRecord   func() ([]string, error)
+	UpdateRecord func(add, drop []string) error
 	// WriteFile writes a file whole, with exactly the mode it is given,
 	// which an earlier file's mode doesn't change: homestead fix writes the
 	// files its fixes hold by it.
@@ -153,10 +161,18 @@ type Env struct {
 
 // Run runs the tool's command that args name, with stdin as its standard
 // input, and returns the exit status, as Exit makes it from the command's
-// error: a command line that names no command of the tool is a usage error.
+// error (Command).
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) int {
+	return Exit(Command(args, stdin, stdout, env), stderr)
+}
+
+// Command runs the tool's command that args name, with stdin as its
+// standard input, and returns its error, whose text says what failed: a
+// command line that names no command of the tool is a usage error, and an
+// error marked ErrReported the command has printed already.
+func Command(args []string, stdin io.Reader, stdout io.Writer, env Env) error {
 	c := &invocation{stdin: stdin, in: bufio.NewReader(stdin), out: stdout, env: env}
-	return Exit(c.run(args), stderr)
+	return c.run(args)
 }
 
 // Exit returns the exit status of a command of the homestead binary whose
@@ -183,22 +199,39 @@ func Exit(err error, stderr io.Writer) int {
 }
 
 // ShareFolder is a share's folder that homestead fix opened and checked,
-// held open until it has given the homestead account write access to it
-// (rootfix.ShareFolder).
+// held open until it has given the homestead account write access to it,
+// or taken the access back (rootfix.ShareFolder).
 type ShareFolder interface {
 	Path() string    // with no symbolic links on it
 	MountID() uint64 // on Linux, its mount's ID, as /proc/self/mountinfo has it
 	KeepsACLs() (bool, error)
 	Describe(account rootfix.Account) ([]string, error) // the grant, in lines
 	Grant(account rootfix.Account) rootfix.Left
+	// Within reports whether it is one of the folders at wanted, or in
+	// one: a folder whose access is still needed.
+	Within(wanted []string) (bool, error)
+	DescribeRevoke(account rootfix.Account) []string // the revoke, in lines
+	// Revoke takes the account's access back, but from the folders at
+	// wanted, and all in them; it returns what it left as it was, and the
+	// folders of wanted it met in the folder, which keep their access.
+	Revoke(account rootfix.Account, wanted []string) (rootfix.Left, []string)
 	Close() error
 }
 
 // ErrReported marks the error of a command that has reported it already, as
 // the daemon does to its log file: Exit returns 1 for it, and does not print
-// it again. A command marks its error err with
-// fmt.Errorf("%w: %w", ErrReported, err).
+// it again. A command marks its error with Reported.
 var ErrReported = errors.New("the error is reported already")
+
+// Reported returns err marked ErrReported, with err's own text, which says
+// what failed.
+func Reported(err error) error { return reportedError{err} }
+
+// reportedError is an error marked ErrReported.
+type reportedError struct{ err error }
+
+func (e reportedError) Error() string   { return e.err.Error() }
+func (e reportedError) Unwrap() []error { return []error{ErrReported, e.err} }
 
 // invocation is one run of the tool: its standard streams, and its Env.
 type invocation struct {

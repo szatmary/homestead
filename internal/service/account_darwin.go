@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// Account is the account that runs the daemon: with root, the one account
+// that may run homestead-fix.
+const Account = macAccount
+
 const (
 	// First and last of the user and group IDs that Install picks the
 	// account's from: below those of the people's accounts, 501 and up, and

@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	// accountName is the account that runs the daemon and its containers.
-	accountName = "homestead"
+	// Account is the account that runs the daemon and its containers: with
+	// root, the one account that may run homestead-fix.
+	Account = "homestead"
 	// subIDCount is the number of sub-user IDs, and of sub-group IDs, that
 	// its containers' user namespaces need.
 	subIDCount = 4194304
@@ -34,7 +35,7 @@ type passwdEntry struct {
 	home, shell string
 }
 
-// lookup reads the account named accountName from /etc/passwd under the
+// lookup reads the account named Account from /etc/passwd under the
 // host's root: false if there is none.
 func (h Host) lookup() (passwdEntry, bool, error) {
 	text, err := os.ReadFile(h.path("/etc/passwd"))
@@ -43,12 +44,12 @@ func (h Host) lookup() (passwdEntry, bool, error) {
 	}
 	for line := range strings.SplitSeq(string(text), "\n") {
 		f := strings.Split(line, ":")
-		if len(f) != 7 || f[0] != accountName {
+		if len(f) != 7 || f[0] != Account {
 			continue
 		}
 		uid, err := strconv.Atoi(f[2])
 		if err != nil {
-			return passwdEntry{}, false, fmt.Errorf("service: the user ID of %s in /etc/passwd is %q, not a number", accountName, f[2])
+			return passwdEntry{}, false, fmt.Errorf("service: the user ID of %s in /etc/passwd is %q, not a number", Account, f[2])
 		}
 		return passwdEntry{uid: uid, home: f[5], shell: f[6]}, true, nil
 	}
@@ -67,9 +68,9 @@ func ensureAccount(ctx context.Context, h Host, dataDir string) (int, error) {
 	}
 	if found {
 		if base := path.Base(entry.shell); entry.uid >= systemUIDLimit || (base != "nologin" && base != "false") {
-			return 0, fmt.Errorf("service: an account named %s exists that homestead install didn't make (UID %d, shell %s): remove or rename it", accountName, entry.uid, entry.shell)
+			return 0, fmt.Errorf("service: an account named %s exists that homestead install didn't make (UID %d, shell %s): remove or rename it", Account, entry.uid, entry.shell)
 		}
-		return entry.uid, checkHome(accountName, entry.home, dataDir)
+		return entry.uid, checkHome(Account, entry.home, dataDir)
 	}
 	nologin := ""
 	for _, p := range nologins {
@@ -85,11 +86,11 @@ func ensureAccount(ctx context.Context, h Host, dataDir string) (int, error) {
 	}
 	if err := h.run(ctx, "useradd", "--system", "--add-subids-for-system",
 		"-K", "SUB_UID_COUNT="+strconv.Itoa(subIDCount), "-K", "SUB_GID_COUNT="+strconv.Itoa(subIDCount),
-		"--user-group", "--no-create-home", "--home-dir", dataDir, "--shell", nologin, accountName); err != nil {
+		"--user-group", "--no-create-home", "--home-dir", dataDir, "--shell", nologin, Account); err != nil {
 		return 0, err
 	}
 	if entry, found, err = h.lookup(); err != nil || !found {
-		return 0, errors.Join(fmt.Errorf("service: useradd made no account named %s", accountName), err)
+		return 0, errors.Join(fmt.Errorf("service: useradd made no account named %s", Account), err)
 	}
 	return entry.uid, nil
 }
@@ -118,11 +119,11 @@ func ensureDeviceGroup(ctx context.Context, h Host, uid int) error {
 	}
 	id := strconv.FormatUint(uint64(gid), 10)
 	for line := range strings.Lines(string(subgid)) {
-		if l := strings.TrimSpace(line); l == accountName+":"+id+":1" || l == strconv.Itoa(uid)+":"+id+":1" {
+		if l := strings.TrimSpace(line); l == Account+":"+id+":1" || l == strconv.Itoa(uid)+":"+id+":1" {
 			return nil
 		}
 	}
-	return h.run(ctx, "usermod", "--add-subgids", id+"-"+id, accountName)
+	return h.run(ctx, "usermod", "--add-subgids", id+"-"+id, Account)
 }
 
 // deviceGroup reads devices.Group's ID from /etc/group under the host's

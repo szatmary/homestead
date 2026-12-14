@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -157,15 +159,20 @@ func tree(t *testing.T, dir string) map[string]string {
 	return entries
 }
 
-// binaryIn makes a homestead binary in a directory of its own inside a
-// fresh temporary directory, and returns its path. It sets the mode of each
-// path the test made, 0755, whatever the umask made it (0775 under the
-// umask 002 of the Pi's user): the binary, its directory, and the
-// directories from t.TempDir() up to os.TempDir(), which the testing package
-// made for the test. os.TempDir() and the directories above it, which the
-// test does not own, are left as they are: on Linux, /tmp, which is sticky,
-// and on macOS, $TMPDIR, which only its user may write, under directories
-// that only root may.
+// helperText is what the fix helper beside the binary that binaryIn makes
+// holds.
+const helperText = "#!/bin/sh\n# homestead-fix\n"
+
+// binaryIn makes a homestead binary, and the fix helper beside it, in a
+// directory of its own inside a fresh temporary directory, and returns the
+// binary's path, its symbolic links resolved, as install is given it. It
+// sets the mode of each path the test made, 0755, whatever the umask made
+// it (0775 under the umask 002 of the Pi's user): the binaries, their
+// directory, and the directories from t.TempDir() up to os.TempDir(), which
+// the testing package made for the test. os.TempDir() and the directories
+// above it, which the test does not own, are left as they are: on Linux,
+// /tmp, which is sticky, and on macOS, $TMPDIR, which only its user may
+// write, under directories that only root may.
 func binaryIn(t *testing.T) string {
 	t.Helper()
 	tmp := t.TempDir()
@@ -173,11 +180,14 @@ func binaryIn(t *testing.T) string {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "homestead")
+	path, helper := filepath.Join(dir, "homestead"), filepath.Join(dir, helperName)
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	made := []string{path, dir}
+	if err := os.WriteFile(helper, []byte(helperText), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	made := []string{path, helper, dir}
 	for d := tmp; d != filepath.Clean(os.TempDir()); d = filepath.Dir(d) {
 		if d == filepath.Dir(d) {
 			t.Fatalf("t.TempDir(), %s, is not inside os.TempDir(), %s", tmp, os.TempDir())
@@ -189,7 +199,249 @@ func binaryIn(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	return path
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+// helperOf is the path of the fix helper that binaryIn made beside binary.
+func helperOf(binary string) string {
+	return filepath.Join(filepath.Dir(binary), helperName)
+}
+
+// runHelperCommand is what a fake host's Run does for install -o root -g
+// GROUP -m 4750 SOURCE PATH, which writes the fix helper: it copies the
+// file, under root, and gives it the mode; the owner and group it leaves,
+// as a test is not root. It reports whether name and args were that
+// command.
+func runHelperCommand(root, name string, args []string) (bool, error) {
+	if name != "install" || args[0] != "-o" {
+		return false, nil
+	}
+	if args[5] != "4750" {
+		return true, fmt.Errorf("the fake install gives the mode 4750, not %s", args[5])
+	}
+	text, err := os.ReadFile(args[6])
+	if err != nil {
+		return true, err
+	}
+	to := filepath.Join(root, args[7])
+	if err := os.WriteFile(to, text, 0o600); err != nil {
+		return true, err
+	}
+	return true, os.Chmod(to, os.ModeSetuid|0o750)
+}
+
+// helperCommand is the command install runs to write the fix helper from
+// source, in group.
+func helperCommand(group, source string) string {
+	return "install -o root -g " + group + " -m 4750 " + source + " " + filepath.Join(filepath.Dir(HelperPath), "."+helperName+".new")
+}
+
+// helperFolderParent makes the folder that holds the fix helper's folder,
+// and the folders above it, under root, each 0755, as a system has them:
+// install makes the helper's folder itself.
+func helperFolderParent(t *testing.T, root string) {
+	t.Helper()
+	parent := filepath.Dir(filepath.Dir(HelperPath))
+	if err := os.MkdirAll(filepath.Join(root, parent), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dir := parent; dir != "/"; dir = filepath.Dir(dir) {
+		if err := os.Chmod(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// checkHelperInstalled fails t unless the fix helper at HelperPath under
+// root is a file that holds what binaryIn's does, with the mode 4750, in
+// a folder of mode 0755, and the helper beside binary, its source, is as
+// it was: plain, mode 0755.
+func checkHelperInstalled(t *testing.T, root, binary string) {
+	t.Helper()
+	path := filepath.Join(root, HelperPath)
+	text, err := os.ReadFile(path)
+	if err != nil || string(text) != helperText {
+		t.Errorf("%s holds %q (%v), want %q", HelperPath, text, err, helperText)
+	}
+	if info, err := os.Lstat(path); err != nil || info.Mode() != os.ModeSetuid|0o750 {
+		t.Errorf("%s: %v (%v), want a file, setuid 0750", HelperPath, info.Mode(), err)
+	}
+	if info, err := os.Stat(filepath.Dir(path)); err != nil || info.Mode() != fs.ModeDir|0o755 {
+		t.Errorf("the folder of %s: %v (%v), want 0755", HelperPath, info.Mode(), err)
+	}
+	if info, err := os.Stat(helperOf(binary)); err != nil || info.Mode() != 0o755 {
+		t.Errorf("the helper beside the binary: %v (%v), want it plain, 0755, as it was", info.Mode(), err)
+	}
+}
+
+// Install refuses, before it runs anything, a folder of the fix helper, or
+// one above it, that group or others may change: they could put another
+// program where the daemon runs the helper. The refusal names the folder.
+func TestInstallRefusesAHelperFolderOthersMayChange(t *testing.T) {
+	dir := filepath.Dir(HelperPath)
+	for _, tc := range []struct {
+		folder string
+		mode   fs.FileMode
+	}{
+		{dir, 0o775},
+		{dir, 0o777 | fs.ModeSticky},
+		{filepath.Dir(dir), 0o757},
+	} {
+		h := Host{Root: t.TempDir(), Run: func(context.Context, string, ...string) ([]byte, error) {
+			t.Errorf("the refused Install ran a command")
+			return nil, nil
+		}}
+		if err := os.Chmod(h.Root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		helperFolderParent(t, h.Root)
+		if err := os.MkdirAll(h.path(dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(h.path(tc.folder), tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		err := Install(context.Background(), h, binaryIn(t), "/srv/homestead")
+		if err == nil || !strings.Contains(err.Error(), "directory "+tc.folder+" ") {
+			t.Errorf("Install with %s of mode %v = %v, want it refused, naming the folder", tc.folder, tc.mode, err)
+		}
+		if _, err := os.Lstat(h.path(HelperPath)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the refused Install left %s: %v", HelperPath, err)
+		}
+	}
+}
+
+// checkHelperCleared fails t unless the fix helper at HelperPath under root
+// is still there, as uninstall leaves it, with the mode 0755: no setuid
+// bit.
+func checkHelperCleared(t *testing.T, root string) {
+	t.Helper()
+	if info, err := os.Lstat(filepath.Join(root, HelperPath)); err != nil || info.Mode() != 0o755 {
+		t.Errorf("%s after uninstall: %v (%v), want a file of mode 0755", HelperPath, info.Mode(), err)
+	}
+}
+
+// An update takes the setuid bit off the helper it replaces, through the
+// file it opens without following a link, before the rename: a hard link
+// to the old file, which on a Mac any user may make, keeps no setuid copy
+// of it.
+func TestInstallHelperClearsTheOldOne(t *testing.T) {
+	root := t.TempDir()
+	h := Host{Root: root, Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		if ok, err := runHelperCommand(root, name, args); ok {
+			return nil, err
+		}
+		return nil, fmt.Errorf("the test runs no %s", name)
+	}}
+	path := h.path(HelperPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old helper\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, os.ModeSetuid|0o750); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(filepath.Dir(path), "kept")
+	if err := os.Link(path, kept); err != nil {
+		t.Fatal(err)
+	}
+	binary := binaryIn(t)
+	if err := h.installHelper(context.Background(), "homestead", helperOf(binary)); err != nil {
+		t.Fatal(err)
+	}
+	checkHelperInstalled(t, root, binary)
+	if info, err := os.Lstat(kept); err != nil || info.Mode() != clearedMode {
+		t.Errorf("a hard link to the old helper: %v (%v), want mode %v, no setuid bit", info.Mode(), err, fs.FileMode(clearedMode))
+	}
+}
+
+// Uninstall takes the setuid bit off the helper it leaves, through the
+// file it opens without following a symbolic link: a link there is an
+// error that names the path, and its target keeps its mode. No helper is
+// nothing to clear.
+func TestClearHelper(t *testing.T) {
+	h := Host{Root: t.TempDir()}
+	path := h.path(HelperPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.clearHelper(); err != nil {
+		t.Errorf("clearHelper with no helper = %v, want nil", err)
+	}
+	if err := os.WriteFile(path, []byte(helperText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, os.ModeSetuid|0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.clearHelper(); err != nil {
+		t.Fatal(err)
+	}
+	checkHelperCleared(t, h.Root)
+
+	target := h.path("/srv/media/tool")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, os.ModeSetuid|0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.clearHelper(); err == nil || !strings.Contains(err.Error(), HelperPath+" is a symbolic link") {
+		t.Errorf("clearHelper on a symbolic link = %v, want an error naming %s", err, HelperPath)
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode() != os.ModeSetuid|0o750 {
+		t.Errorf("the link's target: %v (%v), want it as it was, setuid 0750", info.Mode(), err)
+	}
+}
+
+// Install fails, before it runs anything, when the fix helper is not beside
+// the homestead binary: the error names the path it looked at.
+func TestInstallRefusesAMissingHelper(t *testing.T) {
+	binary := binaryIn(t)
+	if err := os.Remove(helperOf(binary)); err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	h := Host{Root: t.TempDir(), Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		ran = append(ran, name)
+		return nil, nil
+	}}
+	err := Install(context.Background(), h, binary, "/srv/homestead")
+	if want := "service: " + helperOf(binary) + " is missing: "; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("Install with no helper = %v, want an error starting %q", err, want)
+	}
+	if len(ran) != 0 {
+		t.Errorf("the refused Install ran %q, want nothing", ran)
+	}
+}
+
+// Install makes a copy of the helper setuid root, so it refuses one that
+// group or others may write, as it does the binary.
+func TestInstallRefusesAWritableHelper(t *testing.T) {
+	binary := binaryIn(t)
+	if err := os.Chmod(helperOf(binary), 0o775); err != nil {
+		t.Fatal(err)
+	}
+	h := Host{Root: t.TempDir(), Run: func(context.Context, string, ...string) ([]byte, error) {
+		t.Error("the refused Install ran a command")
+		return nil, nil
+	}}
+	err := Install(context.Background(), h, binary, "/srv/homestead")
+	if err == nil || !strings.Contains(err.Error(), "the homestead-fix binary "+helperOf(binary)+",") {
+		t.Errorf("Install with a helper of mode 0775 = %v, want it refused, naming the helper", err)
+	}
 }
 
 // Install and fix run the binary as root, so Install refuses one that group or others
@@ -197,7 +449,7 @@ func binaryIn(t *testing.T) string {
 // put another in its place: the error names the path. The checks are made
 // on the binary alone (checkBinary).
 func TestInstallRefusesAWritableBinary(t *testing.T) {
-	if err := checkBinary(binaryIn(t)); err != nil {
+	if err := checkBinary("homestead", binaryIn(t)); err != nil {
 		t.Fatalf("a binary only its owner may write, in such a directory, is refused: %v", err)
 	}
 	for _, mode := range []os.FileMode{0o775, 0o757} {
@@ -205,7 +457,7 @@ func TestInstallRefusesAWritableBinary(t *testing.T) {
 		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkBinary(path); err == nil || !strings.Contains(err.Error(), path) {
+		if err := checkBinary("homestead", path); err == nil || !strings.Contains(err.Error(), path) {
 			t.Errorf("a binary of mode %04o = %v, want it refused, naming %s", mode, err, path)
 		}
 	}
@@ -225,7 +477,7 @@ func TestDataDirParentsMustBeRoots(t *testing.T) {
 	}
 	root := os.Geteuid() // what install runs as: in a test, the owner of every directory
 	for _, dataDir := range []string{"/srv/data/homestead", "/srv/missing/homestead"} {
-		if err := h.checkDataDirParents(dataDir, root); err != nil {
+		if err := h.checkRootsOnly("the data directory", dataDir, root); err != nil {
 			t.Errorf("the data directory %s, whose parents only their owner may change, is refused: %v", dataDir, err)
 		}
 	}
@@ -234,7 +486,7 @@ func TestDataDirParentsMustBeRoots(t *testing.T) {
 			if err := os.Chmod(h.path(dir), mode); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.checkDataDirParents("/srv/data/homestead", root); err == nil || !strings.Contains(err.Error(), "directory "+dir+" ") {
+			if err := h.checkRootsOnly("the data directory", "/srv/data/homestead", root); err == nil || !strings.Contains(err.Error(), "directory "+dir+" ") {
 				t.Errorf("the data directory in %s, of mode %v, = %v; want it refused, naming the directory", dir, mode, err)
 			}
 			if err := os.Chmod(h.path(dir), 0o755); err != nil {
@@ -242,7 +494,7 @@ func TestDataDirParentsMustBeRoots(t *testing.T) {
 			}
 		}
 	}
-	if err := h.checkDataDirParents("/srv/data/homestead", root+1); err == nil || !strings.Contains(err.Error(), "directory /srv/data ") {
+	if err := h.checkRootsOnly("the data directory", "/srv/data/homestead", root+1); err == nil || !strings.Contains(err.Error(), "directory /srv/data ") {
 		t.Errorf("a data directory whose parent another user owns = %v; want it refused, naming the directory", err)
 	}
 }
@@ -260,7 +512,7 @@ func TestInstallRefusesABinaryInAWritableDirectory(t *testing.T) {
 			if err := os.Chmod(dir, tc.mode); err != nil {
 				t.Fatal(err)
 			}
-			err := checkBinary(path)
+			err := checkBinary("homestead", path)
 			if refused := err != nil; refused != tc.refused || refused && !strings.Contains(err.Error(), dir+" ") {
 				t.Errorf("a binary in %s, of mode %04o, = %v; want it refused %v, naming the directory", dir, tc.mode, err, tc.refused)
 			}

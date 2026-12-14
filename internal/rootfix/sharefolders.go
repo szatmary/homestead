@@ -40,10 +40,12 @@ import (
 
 // systemFolders are the system's own folders, which the fix never opens up,
 // nor a folder in one or one that holds one, on Linux and on a Mac: those
-// that aren't there are left out. listSystemFolders adds /lib*.
+// that aren't there are left out. listSystemFolders adds /lib*. /opt holds
+// installed software, which root runs; a Mac's /Library holds its
+// launchd jobs, privileged helpers and system-wide settings.
 var systemFolders = []string{
-	"/bin", "/boot", "/etc", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var",
-	"/Applications", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/PrivilegedHelperTools", "/System", "/private",
+	"/bin", "/boot", "/etc", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var",
+	"/Applications", "/Library", "/System", "/private",
 }
 
 // listSystemFolders returns the system's own folders, which the fix never
@@ -209,15 +211,124 @@ type entry struct {
 
 func (e entry) typ() uint32 { return e.mode & unix.S_IFMT }
 
+// fileID is what a file is on disk: its device and inode.
+type fileID struct{ dev, ino uint64 }
+
+func (e entry) id() fileID { return fileID{e.dev, e.ino} }
+
+// kept is what a revoke keeps of the account's access: the share folders
+// that still need it, which it leaves as they are, and all in them, each
+// with the paths of wanted that lead to it; and the folders above them,
+// which keep search alone, by which the account still reaches them. Each
+// is what it is on disk.
+type kept struct {
+	folders map[fileID][]string
+	above   map[fileID]bool
+}
+
+// keptFolders returns what a revoke keeps for the folders at paths,
+// through their links: each, and each folder above it, to /, as its ".."
+// leads. A path that leads nowhere is left out.
+func keptFolders(paths []string) (kept, error) {
+	k := kept{folders: map[fileID][]string{}, above: map[fileID]bool{}}
+	for _, path := range paths {
+		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
+		switch {
+		case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+			continue
+		case err != nil:
+			return kept{}, &os.PathError{Op: "open", Path: path, Err: err}
+		}
+		e, err := entryOf(fd)
+		if err == nil {
+			k.folders[e.id()] = append(k.folders[e.id()], path)
+			err = climb(fd, func(up entry) bool {
+				k.above[up.id()] = true
+				return true
+			})
+		}
+		unix.Close(fd)
+		if err != nil {
+			return kept{}, fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	return k, nil
+}
+
+// climb opens each folder above the one open as fd in turn, through "..",
+// never by path, and gives what each is to up, to /, which is its own
+// "..", or until up returns false.
+func climb(fd int, up func(e entry) bool) error {
+	here, err := entryOf(fd)
+	if err != nil {
+		return err
+	}
+	fd, err = unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { unix.Close(fd) }()
+	for {
+		parent, err := unix.Openat(fd, "..", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return fmt.Errorf("the folder above: %w", err)
+		}
+		unix.Close(fd)
+		fd = parent
+		e, err := entryOf(fd)
+		if err != nil {
+			return fmt.Errorf("the folder above: %w", err)
+		}
+		if e.id() == here.id() || !up(e) {
+			return nil
+		}
+		here = e
+	}
+}
+
+// Within reports whether the folder is one of the folders at wanted,
+// through their links, or inside one on its filesystem and mount: a folder
+// whose access is still needed, as a grant of that one reached it, which
+// no revoke is for. It looks from the folder it holds up through each
+// "..", never by path (climb), and stops at a change of device or mount,
+// which the grant's walk never crosses.
+func (f *ShareFolder) Within(wanted []string) (bool, error) {
+	k, err := keptFolders(wanted)
+	if err != nil {
+		return false, err
+	}
+	_, within := k.folders[f.top.id()]
+	if within {
+		return true, nil
+	}
+	if err := climb(int(f.dir.Fd()), func(up entry) bool {
+		if up.dev != f.top.dev || up.mnt != f.top.mnt {
+			return false
+		}
+		_, within = k.folders[up.id()]
+		return !within
+	}); err != nil {
+		return false, fmt.Errorf("%s: %w", f.path, err)
+	}
+	return within, nil
+}
+
 // walker walks a share's folder from its descriptor (run), and visits each
 // folder in it, and each file with one link if files is set, through a
-// descriptor of its own, opened in the folder above it. What it doesn't
-// visit, and what visit fails on, it counts in left.
+// descriptor of its own, opened in the folder above it. With visitFiles
+// set, it visits the files by name instead: once it has walked a folder,
+// it gives visitFiles the folder's descriptor and the names of the files
+// in it with one link. It never enters a folder in keep, which keeps all
+// in it as it is, and notes the paths keep gives it in kept. What it
+// doesn't visit, and what a visit fails on, it counts in left.
 type walker struct {
-	top   entry
-	files bool
-	visit func(fd int, e entry) error
-	left  Left
+	top        entry
+	files      bool
+	keep       map[fileID][]string
+	visit      func(fd int, e entry) error
+	visitFiles func(dir int, names []string) error
+	left       Left
+	kept       []string
 }
 
 // run walks the folder open as dir, at path.
@@ -242,50 +353,66 @@ func (w *walker) enter(fd int, e entry, path string) {
 		w.fail(path, err)
 		return
 	}
+	var files []string // for visitFiles
 	for _, name := range names {
-		w.child(fd, name, path+"/"+name)
+		if w.child(fd, name, path+"/"+name) {
+			files = append(files, name)
+		}
+	}
+	if len(files) > 0 {
+		if err := w.visitFiles(fd, files); err != nil {
+			w.fail(path, err)
+		}
 	}
 }
 
 // child visits name, in the folder open as parent, at path, unless the
 // look at it, which goes into a mount at name, shows it is of another
 // filesystem or mount (elsewhere): a folder, and what is in it; a file
-// with one link, if files is set. Something gone since it was listed is
-// passed over.
-func (w *walker) child(parent int, name, path string) {
+// with one link, if files is set; with visitFiles set, it reports such a
+// file, by returning true, for enter to give visitFiles instead. Something
+// gone since it was listed is passed over.
+func (w *walker) child(parent int, name, path string) bool {
 	e, err := entryAt(parent, name)
 	switch {
 	case errors.Is(err, unix.ENOENT):
-		return
+		return false
 	case err != nil:
 		w.fail(path, err)
-		return
+		return false
 	}
 	if w.elsewhere(e) {
 		w.left.Filesystems++
-		return
+		return false
 	}
 	switch e.typ() {
 	case unix.S_IFLNK:
 		w.left.Links++
 	case unix.S_IFDIR:
+		if paths, ok := w.keep[e.id()]; ok {
+			w.kept = append(w.kept, paths...)
+			return false
+		}
 		fd, e, ok := w.open(parent, name, path, e, unix.O_DIRECTORY)
 		if !ok {
-			return
+			return false
 		}
 		w.enter(fd, e, path)
 		unix.Close(fd)
 	case unix.S_IFREG:
 		if !w.files {
-			return
+			return false
 		}
 		if e.nlink != 1 {
 			w.left.Linked++
-			return
+			return false
+		}
+		if w.visitFiles != nil {
+			return true
 		}
 		fd, e, ok := w.open(parent, name, path, e, 0)
 		if !ok {
-			return
+			return false
 		}
 		if err := w.visit(fd, e); err != nil {
 			w.fail(path, err)
@@ -294,6 +421,7 @@ func (w *walker) child(parent int, name, path string) {
 	default:
 		w.left.Others++
 	}
+	return false
 }
 
 // elsewhere reports whether e, in the share's folder, is of another

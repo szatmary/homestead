@@ -375,13 +375,14 @@ func (d *Daemon) reconciler() *workload.Reconciler {
 	return d.core.reconciler
 }
 
-// ports is LocalService.Ports: the host ports of a member's containers
-// (Reconciler.Ports); a node that is not a member runs none.
-func (d *Daemon) ports() []uint16 {
+// ports is LocalService.Ports: the host ports of a member's containers,
+// and whether the member has its list of them yet (Reconciler.Ports); a
+// node that is not a member runs none.
+func (d *Daemon) ports() ([]uint16, bool) {
 	if r := d.reconciler(); r != nil {
 		return r.Ports()
 	}
-	return nil
+	return nil, true
 }
 
 // shares is LocalService.Devices: the shares a member's containers name, and

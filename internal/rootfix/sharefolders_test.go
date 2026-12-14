@@ -22,10 +22,10 @@ import (
 // disk: a path in another case, on a Mac, whose volumes ignore case, is
 // refused too.
 func TestOpenShareFolderRefusesSystemFolders(t *testing.T) {
-	paths := []string{"/", "/etc", "/usr/bin", "/var"}
+	paths := []string{"/", "/etc", "/usr/bin", "/var", "/opt"}
 	switch runtime.GOOS {
 	case "darwin":
-		paths = append(paths, "/private", "/PRIVATE/etc", "/Private/var/log", "/USR/bin", "/SYSTEM/Volumes/Data/private/etc", "/Library", "/System/Volumes/Data", "/Applications")
+		paths = append(paths, "/private", "/PRIVATE/etc", "/Private/var/log", "/USR/bin", "/SYSTEM/Volumes/Data/private/etc", "/Library", "/Library/Fonts", "/System/Volumes/Data", "/Applications")
 	case "linux":
 		paths = append(paths, "/run", "/proc/self", "/sys", "/boot")
 	}
@@ -56,7 +56,7 @@ func TestListSystemFolders(t *testing.T) {
 			t.Errorf("listSystemFolders = %q, without /%s", got, n.Name())
 		}
 	}
-	for _, want := range []string{"/etc", "/run", "/private", "/Library/LaunchDaemons", "/Applications"} {
+	for _, want := range []string{"/etc", "/run", "/opt", "/private", "/Library", "/Applications"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("listSystemFolders = %q, without %s", got, want)
 		}
@@ -314,5 +314,34 @@ func TestZFSACLState(t *testing.T) {
 	}
 	if got := strings.Join(ZFSACLTypeCommand("tank/media"), " "); got != "zfs get -H -o value acltype tank/media" {
 		t.Errorf("ZFSACLTypeCommand = %q", got)
+	}
+}
+
+// A share's folder is within the folders that still need access when it
+// is one of them, or inside one, by what each is on disk, through links;
+// one beside them, or above them, is not.
+func TestWithin(t *testing.T) {
+	folder, _ := treeOf(t)
+	films := filepath.Join(folder, "films")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(films, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		open   string
+		wanted []string
+		within bool
+	}{
+		{films, []string{folder}, true},
+		{filepath.Join(films, "old"), []string{link}, true},
+		{films, []string{films}, true},
+		{folder, []string{films}, false},
+		{films, []string{filepath.Join(folder, "notes"), "/srv/media/gone"}, false},
+		{films, nil, false},
+	} {
+		within, err := openTree(t, tc.open).Within(tc.wanted)
+		if err != nil || within != tc.within {
+			t.Errorf("%s within %q = %v, %v; want %v", tc.open, tc.wanted, within, err, tc.within)
+		}
 	}
 }

@@ -45,7 +45,7 @@ func (c *invocation) fix(args []string) error {
 		return errors.New("homestead fix needs root: run " + doctor.FixCommand)
 	}
 	var said bool
-	var reported error // a step's ErrReported: the next step runs all the same
+	var reported error // a step's Reported error: the next step runs all the same
 	if c.env.Linux {
 		if said, err = c.fixSystem(d, yes); err != nil && !errors.Is(err, ErrReported) {
 			return err
@@ -65,16 +65,19 @@ func (c *invocation) fix(args []string) error {
 // fixSystem is the fix of what Linux needs: packages, low ports and
 // devices. It reports whether it found anything to say.
 func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
-	var ports []uint32
-	resp, err := d.local.Ports(context.Background(), &pb.LocalServicePortsRequest{})
-	if err == nil {
-		ports = resp.GetPorts()
-	} else {
-		fmt.Fprintf(c.out, "This machine's daemon didn't list its containers' ports (%s), so they aren't checked.\n", daemonError(err))
-	}
-	fixes, err := c.fixes(ports)
+	fixes, err := c.packageFixes()
 	if err != nil {
 		return false, err
+	}
+	ports, err := d.local.Ports(context.Background(), &pb.LocalServicePortsRequest{})
+	if err == nil {
+		more, err := c.portFixes(ports.GetPorts())
+		if err != nil {
+			return false, err
+		}
+		fixes = append(fixes, more...)
+	} else {
+		fmt.Fprintf(c.out, "This machine's daemon didn't list its containers' ports (%s), so they aren't checked.\n", daemonError(err))
 	}
 	shares, err := d.local.Devices(context.Background(), &pb.LocalServiceDevicesRequest{})
 	if err == nil {
@@ -89,12 +92,13 @@ func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
 	if len(fixes) == 0 {
 		return false, nil
 	}
-	runnable, byHand := false, false
+	runnable := false
+	var byHand []error // what a person does, by check
 	for _, f := range fixes {
 		fmt.Fprintf(c.out, "%s: %s\n", f.Check, f.Found)
 		if f.ByHand != "" {
 			fmt.Fprintf(c.out, "  %s\n", f.ByHand)
-			byHand = true
+			byHand = append(byHand, fmt.Errorf("%s: %s", f.Check, f.ByHand))
 		}
 		for _, file := range f.Files {
 			fmt.Fprintf(c.out, "  write %s\n", file.Path)
@@ -106,8 +110,8 @@ func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
 		}
 	}
 	switch {
-	case !runnable && byHand:
-		return true, ErrReported
+	case !runnable && len(byHand) > 0:
+		return true, Reported(errors.Join(byHand...))
 	case !runnable: // what was found is all there is to say
 		return true, nil
 	}
@@ -128,15 +132,16 @@ func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
 }
 
 // agree asks question, and reports whether the user agrees: at once, with
-// --yes, and never with no terminal to ask on, which it says, as
-// ErrReported. An answer that isn't yes runs nothing, which it says.
+// --yes, and never with no terminal to ask on, which it says, and returns
+// as a Reported error. An answer that isn't yes runs nothing, which it
+// says.
 func (c *invocation) agree(question string, yes bool) (bool, error) {
 	if yes {
 		return true, nil
 	}
 	if !c.env.IsTerminal {
 		fmt.Fprintln(c.out, "No terminal to confirm on, so nothing was run.")
-		return false, ErrReported
+		return false, Reported(errors.New("no terminal to confirm on, so nothing was run"))
 	}
 	fmt.Fprint(c.out, question+" [y/N] ")
 	reply, err := c.readLine("the answer to whether to run the commands")
@@ -170,17 +175,10 @@ func daemonError(err error) string {
 	return strconv.Quote(err.Error())
 }
 
-// fixes returns what is wrong on this machine that root can set right: Podman
-// or newuidmap missing, and the lowest of ports, the host ports that the
-// daemon says the containers publish, below the lowest port a process
-// without root may listen on. A missing package on a system that rootfix has
-// no command for, as one without /etc/os-release, and a port above
-// rootfix.LastPrivilegedPort, are fixed by hand.
-func (c *invocation) fixes(ports []uint32) ([]rootfix.Fix, error) {
-	low, err := lowestPort(ports)
-	if err != nil {
-		return nil, err
-	}
+// packageFixes returns the packages missing on this machine that root
+// can install: Podman and newuidmap. One on a system that rootfix has no
+// command for, as one without /etc/os-release, is installed by hand.
+func (c *invocation) packageFixes() ([]rootfix.Fix, error) {
 	var fixes []rootfix.Fix
 	for _, p := range []struct {
 		program string
@@ -203,6 +201,29 @@ func (c *invocation) fixes(ports []uint32) ([]rootfix.Fix, error) {
 			fix.ByHand = "no command for this system: install it yourself"
 		}
 		fixes = append(fixes, fix)
+	}
+	return fixes, nil
+}
+
+// portFixes returns the fix of the lowest of ports, the host ports that the
+// daemon says the containers publish, below the lowest port a process
+// without root may listen on; or, with none below 1024, the limit an
+// earlier fix lowered, which goes back to the system's (portReset). A port
+// above rootfix.LastPrivilegedPort is fixed by hand.
+func (c *invocation) portFixes(ports []uint32) ([]rootfix.Fix, error) {
+	low, err := lowestPort(ports)
+	if err != nil {
+		return nil, err
+	}
+	var fixes []rootfix.Fix
+	if low == 0 || low > rootfix.LastPrivilegedPort {
+		reset, err := c.portReset()
+		if err != nil {
+			return nil, err
+		}
+		if reset != nil {
+			fixes = append(fixes, *reset)
+		}
 	}
 	if low == 0 {
 		return fixes, nil
@@ -228,6 +249,22 @@ func (c *invocation) fixes(ports []uint32) ([]rootfix.Fix, error) {
 		return nil, err
 	}
 	return append(fixes, fix), nil
+}
+
+// portReset returns the fix that takes away the limit an earlier fix
+// lowered, which no container needs now, if its file is there; nil if not.
+func (c *invocation) portReset() (*rootfix.Fix, error) {
+	switch _, err := fs.Stat(c.env.FS, strings.TrimPrefix(rootfix.PortFile, "/")); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("check %s: %w", rootfix.PortFile, err)
+	}
+	return &rootfix.Fix{
+		Check:    "Low ports",
+		Found:    "no container needs a port below 1024 now; the limit goes back to the system's",
+		Commands: rootfix.PortResetCommands(),
+	}, nil
 }
 
 // deviceFixes returns what root does to give this machine's containers the

@@ -68,6 +68,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Engine:        workloadtest.New(c),
 		Registry:      newFakeRegistry(),
 		StorageClient: storage.NewLocalClient(dir),
+		FixHelper:     noFixHelper,
 		Log:           slog.New(slog.DiscardHandler),
 	}
 }

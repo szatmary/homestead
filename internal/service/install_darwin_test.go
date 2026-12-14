@@ -57,6 +57,9 @@ func newFakeMac(t *testing.T) *fakeMac {
 
 func (f *fakeMac) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	f.commands = append(f.commands, strings.Join(append([]string{name}, args...), " "))
+	if ok, err := runHelperCommand(f.Root, name, args); ok {
+		return nil, err
+	}
 	switch {
 	case name == "dscl" && args[1] == "-list" && args[2] == "/Users":
 		var out string
@@ -134,12 +137,32 @@ func TestInstallCreatesTheMacAccount(t *testing.T) {
 		"dscl . -create /Users/_homestead IsHidden 1",
 		"dscl . -create /Users/_homestead Password *",
 		"install -d -m 0700 -o _homestead -g _homestead /Library/Application Support/Homestead /Library/Logs/Homestead",
+		helperCommand("_homestead", helperOf(f.binary)),
 		"launchctl bootout system/org.homestead.daemon",
 		"launchctl bootstrap system /Library/LaunchDaemons/org.homestead.daemon.plist",
 	}
 	// The first command reads whether the account exists.
 	if got := f.commands[1:]; !slices.Equal(got, want) {
 		t.Errorf("the commands were\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	checkHelperInstalled(t, f.Root, f.binary)
+}
+
+// A symbolic link where the helper goes is replaced by the helper, and
+// what it leads to is left as it is: install never follows it.
+func TestInstallOnAMacReplacesALinkAtTheHelpersPath(t *testing.T) {
+	f := newFakeMac(t)
+	target := f.path("/Users/Shared/tool")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(target), 0o755), os.WriteFile(target, []byte("tool\n"), 0o644), os.Mkdir(f.path(filepath.Dir(HelperPath)), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, f.path(HelperPath)); err != nil {
+		t.Fatal(err)
+	}
+	f.install(t)
+	checkHelperInstalled(t, f.Root, f.binary)
+	if text, err := os.ReadFile(target); err != nil || string(text) != "tool\n" {
+		t.Errorf("the link's target holds %q (%v), want it as it was", text, err)
 	}
 }
 
@@ -163,6 +186,7 @@ func TestInstallOnAMacThatHasTheAccount(t *testing.T) {
 		"dscl . -read /Users/_homestead UniqueID",
 		"dscl . -read /Users/_homestead UserShell",
 		"dscl . -read /Users/_homestead NFSHomeDirectory",
+		helperCommand("_homestead", helperOf(f.binary)),
 		"launchctl bootout system/org.homestead.daemon",
 		"launchctl print system/org.homestead.daemon",
 		"launchctl bootstrap system /Library/LaunchDaemons/org.homestead.daemon.plist",
@@ -365,6 +389,7 @@ func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
 	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the plist after uninstall: %v, want it gone", err)
 	}
+	checkHelperCleared(t, f.Root)
 	for _, line := range []string{
 		"sudo dscl . -delete /Users/_homestead\n",
 		"sudo dscl . -delete /Groups/_homestead\n",

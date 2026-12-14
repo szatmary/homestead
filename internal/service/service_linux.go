@@ -18,6 +18,11 @@ const (
 	unitPath = "/etc/systemd/system/" + unitName
 )
 
+// HelperPath is where Install puts the fix helper, and where the daemon
+// runs it from: a folder for programs that other programs run, which only
+// root may change.
+const HelperPath = "/usr/local/libexec/" + helperName
+
 // fuseConfPath is FUSE's configuration, which lets a user who is not root
 // mount for other users only with a line user_allow_other: the account's
 // storage-client mounts the containers' folders, which their own users
@@ -32,10 +37,10 @@ const (
 )
 
 // install sets up the homestead account, the device group, the account's
-// data directory and its linger, lets the account mount FUSE for other users,
-// writes the unit, and restarts the service, as the steps of Install on
-// Linux.
-func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
+// data directory, the fix helper from helper, in the account's group, and the
+// account's linger, lets the account mount FUSE for other users, writes the
+// unit, and restarts the service, as the steps of Install on Linux.
+func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) error {
 	uid, err := ensureAccount(ctx, h, dataDir)
 	if err != nil {
 		return err
@@ -43,10 +48,13 @@ func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 	if err := ensureDeviceGroup(ctx, h, uid); err != nil {
 		return err
 	}
-	if err := h.makeDirs(ctx, accountName, dataDir); err != nil {
+	if err := h.makeDirs(ctx, Account, dataDir); err != nil {
 		return err
 	}
-	if err := h.run(ctx, "loginctl", "enable-linger", accountName); err != nil {
+	if err := h.installHelper(ctx, Account, helper); err != nil {
+		return err
+	}
+	if err := h.run(ctx, "loginctl", "enable-linger", Account); err != nil {
 		return err
 	}
 	if err := awaitManager(ctx, h, uid); err != nil {
@@ -117,9 +125,10 @@ func awaitManager(ctx context.Context, h Host, uid int) error {
 }
 
 // uninstall stops the service, keeps systemd from starting it at boot,
-// removes its unit, has systemd read its units again, and says what it left,
-// by the account's entry in /etc/passwd. With no entry, it still removes the
-// service, and then says it can't tell where the data is.
+// removes its unit, has systemd read its units again, takes the setuid bit
+// off the fix helper, and says what it left, by the account's entry in
+// /etc/passwd. With no entry, it still removes the service, and then says
+// it can't tell where the data is.
 func uninstall(ctx context.Context, h Host) error {
 	switch _, err := os.Stat(h.path(unitPath)); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -136,15 +145,18 @@ func uninstall(ctx context.Context, h Host) error {
 	if err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
 	}
+	if err := h.clearHelper(); err != nil {
+		return err
+	}
 	entry, found, err := h.lookup()
 	if err != nil {
 		return fmt.Errorf("service: stopped Homestead and removed its unit, but can't tell where its data is: %w", err)
 	}
 	if !found {
-		return fmt.Errorf("service: stopped Homestead and removed its unit, but can't tell where its data is: %s is not in /etc/passwd", accountName)
+		return fmt.Errorf("service: stopped Homestead and removed its unit, but can't tell where its data is: %s is not in /etc/passwd", Account)
 	}
-	fmt.Fprintf(h.Out, "Stopped Homestead and removed its unit. It left the %s account and its data. To remove them:\n", accountName)
-	fmt.Fprintf(h.Out, "  sudo loginctl disable-linger %s\n  sudo userdel %s\n  %s\n", accountName, accountName, doctor.CommandLine([]string{"sudo", "rm", "-rf", "--one-file-system", entry.home}))
+	fmt.Fprintf(h.Out, "Stopped Homestead and removed its unit. It left the %s account and its data. To remove them:\n", Account)
+	fmt.Fprintf(h.Out, "  sudo loginctl disable-linger %s\n  sudo userdel %s\n  %s\n", Account, Account, doctor.CommandLine([]string{"sudo", "rm", "-rf", "--one-file-system", entry.home}))
 	fmt.Fprintf(h.Out, "Podman may also leave /dev/shm/libpod_rootless_lock_%d and /var/tmp/intermediate-mountpoint-%d.0.\n", entry.uid, entry.uid)
 	return nil
 }

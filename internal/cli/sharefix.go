@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +32,25 @@ import (
 // left as it is; on ZFS with ACLs off, the dataset's are turned on first.
 // Afterwards the daemon checks each folder again, which its heartbeats
 // carry to the page.
+//
+// The fix also takes access back from each folder in root's record of the
+// folders it gave access to (Env.ReadRecord) that no writable share has
+// any more: a share deleted, made read-only, or moved. It opens and checks
+// each the same way, and revokes through it, keeping the folders still
+// wanted, and all in them, and search on the folders down to them. A
+// folder that is gone, or that lies in one still wanted, has nothing taken
+// back. A run changes the record by what it did alone, to the record as
+// it is at each change (Env.UpdateRecord), so that two runs at once, as
+// the daemon's and one by hand, each keep what the other recorded. It
+// adds each folder a grant ran on, whatever the grant left, before the
+// first grant runs, so that a run cut short still knows it, and again
+// once the grants have run; and each folder still wanted that a revoke
+// kept, which keeps the access the fix gave it. It drops each folder whose
+// revoke succeeded, and each that is gone. A folder whose revoke failed or
+// was refused stays, for the next run to try again, as does one inside a
+// folder still wanted. A folder Homestead could write in already, or whose
+// grant was refused, is never recorded: its revoke would take access the
+// fix never gave.
 
 // mountinfoPath is the file that says what is mounted where, which the fix
 // reads on Linux to find a folder's ZFS dataset.
@@ -45,20 +65,37 @@ type folderGrant struct {
 	lines   []string    // what the grant does
 }
 
+// folderRevoke is a folder in the record that no writable share has any
+// more, whose access the fix takes back, opened and checked.
+type folderRevoke struct {
+	path   string      // the folder, as the record has it
+	folder ShareFolder // open since it was checked
+	lines  []string    // what the revoke does
+	gone   bool        // whether the folder is gone, which the record drops
+}
+
 // fixShareFolders is the fix of the share folders that the homestead
-// account can't write in, which it shows, and gives write access to once
-// the user agrees, or at once with --yes, before it has the daemon check
-// them again. It says what it can't fix: a folder macOS keeps from
+// account can't write in, and of those in the record that no writable
+// share has any more: it shows each grant and revoke, and runs them once
+// the user agrees, or at once with --yes, then records the folders it has
+// given access to, by the rule above, and has the daemon check the granted
+// ones again. It says what it can't fix: a folder macOS keeps from
 // Homestead until it has Full Disk Access, which no command gives, and one
 // it refuses. It reports whether it found anything to say.
 func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err error) {
 	folders, err := c.shareFolders(d)
 	if err != nil {
-		fmt.Fprintf(c.out, "This machine's daemon didn't list its share folders (%s), so none are fixed.\n", daemonError(err))
-		return true, ErrReported
+		why := daemonError(err)
+		fmt.Fprintf(c.out, "This machine's daemon didn't list its share folders (%s), so none are fixed.\n", why)
+		return true, Reported(fmt.Errorf("the daemon didn't list its share folders (%s)", why))
 	}
-	var cantWrite []string
+	recorded, err := c.env.ReadRecord()
+	if err != nil {
+		return true, fmt.Errorf("read the record of the share folders given access: %w", err)
+	}
+	var wanted, cantWrite []string
 	for _, f := range folders {
+		wanted = append(wanted, f.GetPath())
 		switch f.GetProblem() {
 		case pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE:
 			cantWrite = append(cantWrite, f.GetPath())
@@ -67,7 +104,14 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			said = true
 		}
 	}
-	if len(cantWrite) == 0 {
+	var unwanted []string // the folders recorded that no writable share has
+	for _, path := range recorded {
+		if !slices.Contains(wanted, path) {
+			unwanted = append(unwanted, path)
+		}
+	}
+	slices.Sort(unwanted)
+	if len(cantWrite) == 0 && len(unwanted) == 0 { // the record stays as it is
 		return said, nil
 	}
 	account, err := c.env.Account(d.socket)
@@ -75,13 +119,18 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 		return true, fmt.Errorf("find the account this machine's daemon runs as, by its socket: %w", err)
 	}
 	var grants []folderGrant
+	var revokes []folderRevoke
 	defer func() {
 		for _, g := range grants {
 			err = errors.Join(err, g.folder.Close())
 		}
+		for _, r := range revokes {
+			err = errors.Join(err, r.folder.Close())
+		}
 	}()
-	var refused error
+	var failed []error       // what failed, folder by folder, which the fix has said
 	zfs := map[string]bool{} // the datasets with ACLs off, which the first grant on each turns on
+	var gone []string        // the folders recorded that are gone
 	for _, path := range cantWrite {
 		g, why, err := c.grantFor(d, path, account, zfs)
 		if err != nil {
@@ -89,13 +138,30 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 		}
 		if why != "" {
 			fmt.Fprintf(c.out, "%s: %s: %s; left as it is\n", doctor.ShareFoldersCheck, path, why)
-			refused = ErrReported
+			failed = append(failed, folderFailed(path, why))
 			continue
 		}
 		grants = append(grants, g)
 	}
-	if len(grants) == 0 {
-		return true, refused
+	for _, path := range unwanted {
+		r, why, err := c.revokeFor(d, path, wanted)
+		if err != nil {
+			return true, err
+		}
+		switch {
+		case why != "":
+			fmt.Fprintf(c.out, "%s: %s: %s; its access is left as it is\n", doctor.ShareFoldersCheck, path, why)
+			failed = append(failed, folderFailed(path, why))
+		case r.gone:
+			gone = append(gone, path)
+		case r.folder != nil:
+			r.lines = r.folder.DescribeRevoke(account)
+			revokes = append(revokes, r)
+		}
+	}
+	said = said || len(failed) > 0
+	if len(grants) == 0 && len(revokes) == 0 {
+		return said, errors.Join(append(failed, c.record(nil, gone))...)
 	}
 	for _, g := range grants {
 		fmt.Fprintf(c.out, "%s: Homestead can't write %s\n", doctor.ShareFoldersCheck, g.path)
@@ -106,10 +172,31 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			fmt.Fprintf(c.out, "  %s\n", line)
 		}
 	}
-	if agreed, err := c.agree("Give Homestead write access to these?", yes); !agreed || err != nil {
-		return true, errors.Join(refused, err)
+	for _, r := range revokes {
+		fmt.Fprintf(c.out, "%s: Homestead no longer needs %s\n", doctor.ShareFoldersCheck, r.path)
+		for _, line := range r.lines {
+			fmt.Fprintf(c.out, "  %s\n", line)
+		}
 	}
-	failed := refused
+	question := "Change Homestead's access to these?"
+	switch {
+	case len(revokes) == 0:
+		question = "Give Homestead write access to these?"
+	case len(grants) == 0:
+		question = "Take Homestead's access off these?"
+	}
+	if agreed, err := c.agree(question, yes); !agreed || err != nil {
+		return true, errors.Join(append(failed, err)...)
+	}
+	var granted []string
+	for _, g := range grants {
+		granted = append(granted, g.path)
+	}
+	// Recorded first: a run cut short in a grant, as at the helper's time
+	// limit or on Ctrl-C, still knows what it gave.
+	if err := c.record(granted, nil); err != nil {
+		return true, errors.Join(append(failed, err)...)
+	}
 	for _, g := range grants {
 		if g.dataset != "" {
 			if err := c.runCommands([][]string{rootfix.ZFSACLCommand(g.dataset)}); err != nil {
@@ -118,14 +205,54 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			fmt.Fprintf(c.out, "%s: ACLs are on for %s now\n", doctor.ShareFoldersCheck, g.dataset)
 		}
 		left := g.folder.Grant(account)
-		if words := left.Words(); words != "" {
+		words := left.Words()
+		if words != "" {
 			fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, g.path, words)
 		}
 		if left.Failed > 0 {
-			failed = ErrReported
+			failed = append(failed, folderFailed(g.path, words))
 		}
 	}
-	return true, errors.Join(failed, c.checkAgain(d, grants))
+	add, drop := granted, gone
+	for _, r := range revokes {
+		left, kept := r.folder.Revoke(account, wanted)
+		add = append(add, kept...)
+		switch words := left.Words(); {
+		case left.Failed > 0:
+			fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, r.path, words)
+			failed = append(failed, folderFailed(r.path, words))
+		case words != "":
+			drop = append(drop, r.path)
+			fmt.Fprintf(c.out, "%s: %s: access taken back; %s\n", doctor.ShareFoldersCheck, r.path, words)
+		default:
+			drop = append(drop, r.path)
+			fmt.Fprintf(c.out, "%s: %s: access taken back\n", doctor.ShareFoldersCheck, r.path)
+		}
+	}
+	failed = append(failed, c.record(add, drop))
+	if len(grants) > 0 {
+		failed = append(failed, c.checkAgain(d, grants))
+	}
+	return true, errors.Join(failed...)
+}
+
+// record adds the folders of add to root's record of the share folders
+// given access, and drops those of drop, as it is now; it leaves it alone
+// if there are none.
+func (c *invocation) record(add, drop []string) error {
+	if len(add) == 0 && len(drop) == 0 {
+		return nil
+	}
+	if err := c.env.UpdateRecord(add, drop); err != nil {
+		return fmt.Errorf("record the share folders given access: %w", err)
+	}
+	return nil
+}
+
+// folderFailed is what failed for the share folder at path, in words, which
+// the fix has said: a Reported error.
+func folderFailed(path, words string) error {
+	return Reported(fmt.Errorf("%s: %s: %s", doctor.ShareFoldersCheck, path, words))
 }
 
 // shareFolders returns the folders of the writable shares on this node, as
@@ -207,6 +334,45 @@ func (c *invocation) grantFor(d *daemonClient, path string, account rootfix.Acco
 	return g, "", nil
 }
 
+// revokeFor opens path, a folder in the record that no writable share has
+// any more, and checks it, by the rule grantFor opens a share's folder by,
+// and returns the revoke of the account's access through it; or why the
+// fix leaves it as it is, in a few words: the rule refuses it. A folder
+// that is gone, that is one of wanted or lies in one, or whose filesystem
+// keeps no ACLs, has nothing to take back: the revoke returned has no
+// folder, and says whether the folder is gone.
+func (c *invocation) revokeFor(d *daemonClient, path string, wanted []string) (r folderRevoke, why string, err error) {
+	f, err := c.env.OpenShareFolder(path, nodefiles.OwnDirs(d.dir))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return folderRevoke{path: path, gone: true}, "", nil
+	case err != nil:
+		return folderRevoke{}, ruleWords(err), nil
+	}
+	nothing := true
+	defer func() {
+		if nothing || err != nil {
+			err = errors.Join(err, f.Close())
+		}
+	}()
+	within, err := f.Within(wanted)
+	if err != nil {
+		return folderRevoke{}, "", fmt.Errorf("find whether %s lies in a share folder: %w", f.Path(), err)
+	}
+	if within {
+		return folderRevoke{}, "", nil
+	}
+	keeps, err := f.KeepsACLs()
+	if err != nil {
+		return folderRevoke{}, "", fmt.Errorf("find whether the filesystem of %s keeps ACLs: %w", f.Path(), err)
+	}
+	if !keeps {
+		return folderRevoke{}, "", nil
+	}
+	nothing = false
+	return folderRevoke{path: path, folder: f}, "", nil
+}
+
 // zfsACLType returns the acltype of dataset, a ZFS dataset, as zfs gets
 // it.
 func (c *invocation) zfsACLType(dataset string) (string, error) {
@@ -239,17 +405,18 @@ func ruleWords(err error) string {
 }
 
 // checkAgain has the daemon check the folders of grants again, once they
-// have run, and says how each stands: ErrReported if one still can't be
-// written in.
+// have run, and says how each stands: each that still can't be written in
+// is in its Reported error.
 func (c *invocation) checkAgain(d *daemonClient, grants []folderGrant) error {
 	after, err := c.shareFolders(d)
 	if err != nil {
-		fmt.Fprintf(c.out, "This machine's daemon didn't check its share folders again (%s).\n", daemonError(err))
-		return ErrReported
+		why := daemonError(err)
+		fmt.Fprintf(c.out, "This machine's daemon didn't check its share folders again (%s).\n", why)
+		return Reported(fmt.Errorf("the daemon didn't check its share folders again (%s)", why))
 	}
-	var still error
+	var still []error
 	for _, g := range grants {
-		words := "no longer a writable share's here"
+		words, ok := "no longer a writable share's here", true
 		for _, f := range after {
 			if f.GetPath() != g.path {
 				continue
@@ -258,12 +425,15 @@ func (c *invocation) checkAgain(d *daemonClient, grants []folderGrant) error {
 			case pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED:
 				words = "Homestead can write there now"
 			case pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE:
-				words, still = "Homestead still can't write there", ErrReported
+				words, ok = "Homestead still can't write there", false
 			default:
-				words, still = "still can't be used: "+plain(p), ErrReported
+				words, ok = "still can't be used: "+plain(p), false
 			}
 		}
 		fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, g.path, words)
+		if !ok {
+			still = append(still, folderFailed(g.path, words))
+		}
 	}
-	return still
+	return errors.Join(still...)
 }

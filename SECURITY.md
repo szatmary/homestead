@@ -19,8 +19,9 @@ bug bounty.
 
 **A new cluster is open.** Until you set the admin password, anyone who can
 reach port 7443 on any of your machines can manage the cluster. Today that
-also means running containers on every machine in it (see "What
-Homestead does not protect against yet").
+also means running containers on every machine in it, and opening any
+folder outside the system's own to Homestead (see "What Homestead does
+not protect against yet").
 
 Set the password as soon as your first machine is up. The page shows a red
 banner until you do.
@@ -148,12 +149,24 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
 
 ## What Homestead does not protect against yet
 
-- **The daemon is not root, but it holds the cluster.** It runs as the
-  `homestead` account (`_homestead` on macOS). An attacker who takes it
-  over gets that account's files and containers, and the cluster's data
-  and secrets on machines with Store CA on. They don't get root, other
-  accounts' files beyond what those let anyone read, or the power to
-  install software or change system files.
+- **The daemon is not root, but it holds the cluster, and it can have root
+  run a few fixed jobs.** It runs as the `homestead` account (`_homestead`
+  on macOS). An attacker who takes it over gets that account's files and
+  containers, and the cluster's data and secrets on machines with Store CA
+  on. Through `homestead-fix` (below), root will also do its jobs for
+  them. One of those jobs gives the account write access to any folder
+  outside the system's own, users' home folders included.
+
+  **Treat a daemon that has been taken over as root on most machines.**
+  These are its ways up:
+  - a user's home folder, through `~/.ssh` for example, gives that
+    user's account, and with it whatever that user may do with sudo.
+    Raspberry Pi OS's first user has sudo without a password;
+  - `/srv`, `/home`, a second disk, or any other folder outside the
+    system's own may hold programs or settings that root runs.
+
+  What it can't do is have root run a command that isn't one of the
+  helper's own jobs, or write the system's own folders directly.
 - **A container definition gets a user namespace, not root.** Each
   container runs in a user namespace of its own, with neither root nor the
   account's files. Homestead refuses the container settings that would
@@ -197,29 +210,90 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   containers it runs, `Environment=` values included, readable on its disk.
 - **Browsers don't trust the page's certificate.** It comes from the
   cluster's own CA, so your browser warns you the first time.
-- **Some fixes need root, and a person runs them.** The page has no
-  button that runs a fix as root. A fix that needs root shows as `sudo
-  homestead fix`, to copy and type at that machine. `homestead fix` builds
-  its commands in its own code, not from anything the daemon sends. The
-  data it takes from the daemon is port numbers, which it uses only if
-  each is a whole number from 1 to 1023, devices, and the folders of the
-  machine's writable shares, which it gives the `homestead` account write
-  access to, with ACLs, once it has opened and checked each itself: never
-  one of the system's folders, such as /etc, /usr, /var or a Mac's
-  /private, one inside one or one that holds one, nor Homestead's own
-  folder or /dev, each told by what it is on disk, not by its path. It
-  lists the folders and asks first, holding each open meanwhile, and
-  grants through that open folder, never by path: each folder and file in
-  it is opened in the one above it, a symbolic link is never followed, a
-  file with more than one link is left alone, and another filesystem or
-  mount inside is never entered. So anyone who can save a share can have
-  any other folder on a machine opened to the `homestead` account, once a
-  person agrees there. Running it after a daemon was taken over is the one
-  way up to root that the attacker doesn't have by themselves.
+- **Some fixes need root, and Homestead runs them itself.** Each machine
+  has `homestead-fix`, a small program that runs as root (setuid).
+  - **Where it lives:** `/usr/local/libexec/homestead-fix` on Linux, and
+    `/Library/PrivilegedHelperTools/homestead-fix` on macOS.
+    - Install refuses to put it there unless root alone can change that
+      folder and every folder above it.
+    - Install writes a fresh copy each time.
+    - Uninstall takes away its setuid bit.
+  - **Who can start it:** only root and the `homestead` account. Install
+    makes it owned by root, with group `homestead` (on macOS, the
+    `_homestead` account's group) and mode 4750.
+  - **When it runs:** when a machine's Doctor shows a fix that needs root,
+    that machine's daemon runs it once. It runs again only when the
+    problems change, or the daemon restarts.
+  - **Its jobs, and only these:**
+    - installing Podman, uidmap and acl;
+    - lowering the port limit;
+    - giving containers their devices:
+      - udev rules that give the device group access;
+      - NVIDIA's CDI spec in `/etc/cdi`;
+      - turning on SELinux's container device booleans, which hold for
+        every container on the machine;
+    - write access to the folders of the machine's writable shares;
+    - on ZFS, setting the dataset's `acltype` to POSIX ACLs. This holds for
+      the whole dataset, not just the share's folder.
+  - **How it starts:** it builds every command in its own code. It takes no
+    arguments.
+    - It replaces its environment before it does anything.
+    - It drops the caller's groups and terminal.
+    - It resets the limits the caller could have lowered.
+    - It keeps the caller's open files from the commands it runs.
+  - **The daemon's data is checked first:**
+    - port numbers only if each is a whole number from 1 to 1023;
+    - devices only if Homestead can share them;
+    - folders only once it has opened and checked each itself. It never
+      opens up one of the system's folders (such as /etc, /usr, /var,
+      /opt, or a Mac's /Library and /private), a folder inside one, or one
+      that holds one. Nor does it open Homestead's own folder or /dev.
+      Each is told by what it is on disk, not by its path.
+  - **How it grants:** through the open folder, never by path:
+    - each folder and file in it is opened in the one above it;
+    - a symbolic link is never followed;
+    - a file with more than one link is left alone;
+    - another filesystem or mount inside is never entered.
+  - **A grant can widen another account's access.** On Linux, granting
+    raises a file's ACL mask. Another account's named entry that the mask
+    held back then gets its full rights.
+  - **So** anyone who can save a share can have any other folder on a
+    machine opened to the `homestead` account, users' home folders
+    included.
+  - **It takes back what nothing needs any more.**
+    - **Share access:** when a share is deleted, made read-only or moved,
+      its folder loses the `homestead` account's ACL entries, through the
+      same safe walk. Other accounts' access to the files there neither
+      grows nor shrinks.
+      - On Linux, the revoke also removes the default entries the grant
+        gave the folder's owner and group, including any set the same by
+        hand. When no other account's or group's default entry is left,
+        new files there go back to following the umask.
+    - **The port limit:** when no container needs a port below 1024, the
+      limit goes back to 1024, or to the value another sysctl.d file
+      sets.
+    - **The record:** root keeps the list of folders it opened up, in a
+      folder only root can read: `/var/lib/homestead-fix`, or
+      `/var/db/homestead-fix` on macOS.
+      - A folder goes on the list before it is opened up, so a run that
+        is cut short still leaves it there.
+      - A daemon taken over can't hide a grant from it.
+      - A folder leaves the list only once its access is taken back, or
+        it no longer exists.
+    - **What stays:**
+      - installed packages, and a ZFS dataset's `acltype`;
+      - on the folders above a share still in use inside a removed one,
+        the account's right to pass through;
+      - inside a removed share's folder, the account's entries on files
+        with more than one link and in mounts inside the folder, which
+        the walk leaves alone both ways.
+  - **By hand:** `sudo homestead fix` runs the same jobs, showing each
+    command and asking first.
 - **A container that asks for a port below the machine's limit waits.** It
-  waits until a person runs `sudo homestead fix` at that machine, which
-  lowers the limit (`net.ipv4.ip_unprivileged_port_start` on Linux). The
-  machine's other containers keep running.
+  waits until `homestead-fix` lowers the limit
+  (`net.ipv4.ip_unprivileged_port_start` on Linux), which the machine's
+  daemon has it do on its own. The machine's other containers keep
+  running meanwhile.
 - **Finding machines on the network is open.** Homestead announces itself
   on your local network, so anyone there can see that it runs.
 
@@ -230,6 +304,8 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
 - Turn Store CA off for machines that could be stolen, or that you trust
   less.
 - Encrypt the disks of the machines with Store CA on, where you can.
-- Guard the admin password as you would a login to every machine in the
-  cluster: whoever has it can run software on each, as the `homestead`
-  account.
+- Guard the admin password as you would root on every machine in the
+  cluster. Whoever has it can run software on each machine as the
+  `homestead` account, and open any folder outside the system's own to
+  that account. That includes users' home folders, and through them those
+  users' sudo. Raspberry Pi OS's first user has sudo without a password.
