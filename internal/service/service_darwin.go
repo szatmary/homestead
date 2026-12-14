@@ -15,6 +15,11 @@ import (
 // unitPath is where launchd reads the service's plist from, at boot.
 const unitPath = "/Library/LaunchDaemons/" + label + ".plist"
 
+// HelperPath is where Install puts the fix helper, and where the daemon
+// runs it from: the Mac's folder for privileged helpers, which only root
+// may change.
+const HelperPath = "/Library/PrivilegedHelperTools/" + helperName
+
 // notLoaded is launchctl bootout's exit status for a service that launchd
 // has not loaded: 3, "No such process".
 const notLoaded = 3

@@ -18,6 +18,11 @@ const (
 	unitPath = "/etc/systemd/system/" + unitName
 )
 
+// HelperPath is where Install puts the fix helper, and where the daemon
+// runs it from: a folder for programs that other programs run, which only
+// root may change.
+const HelperPath = "/usr/local/libexec/" + helperName
+
 // fuseConfPath is FUSE's configuration, which lets a user who is not root
 // mount for other users only with a line user_allow_other: the account's
 // storage-client mounts the containers' folders, which their own users

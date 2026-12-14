@@ -1,8 +1,9 @@
 // Command homestead-fix does root's jobs on a node for its daemon, which
 // runs it: what `sudo homestead fix --yes` does, by the same code (package
-// cli), with no prompt. homestead install puts it in /usr/local/bin, owned
-// by root, in the daemon account's group, mode 4750: it runs as root, and
-// only root and that account can start it. Before anything else it makes
+// cli), with no prompt. homestead install puts it at service.HelperPath,
+// in a folder only root may change, owned by root, in the daemon account's
+// group, mode 4750: it runs as root, and only root and that account can
+// start it. Before anything else it makes
 // itself full root, in a fixed environment, or refuses (start.go). It takes
 // no argument, and fixes the node of the default data directory, through
 // its socket.

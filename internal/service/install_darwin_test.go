@@ -47,7 +47,7 @@ func newFakeMac(t *testing.T) *fakeMac {
 	if err := os.Chmod(f.Root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"Library/LaunchDaemons", "Library/Logs", "Library/Application Support", "usr/local/bin"} {
+	for _, dir := range []string{"Library/LaunchDaemons", "Library/Logs", "Library/Application Support"} {
 		if err := os.MkdirAll(f.path(dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +137,7 @@ func TestInstallCreatesTheMacAccount(t *testing.T) {
 		"dscl . -create /Users/_homestead IsHidden 1",
 		"dscl . -create /Users/_homestead Password *",
 		"install -d -m 0700 -o _homestead -g _homestead /Library/Application Support/Homestead /Library/Logs/Homestead",
-		"install -o root -g _homestead -m 4750 " + helperOf(f.binary) + " /usr/local/bin/homestead-fix",
+		helperCommand("_homestead", helperOf(f.binary)),
 		"launchctl bootout system/org.homestead.daemon",
 		"launchctl bootstrap system /Library/LaunchDaemons/org.homestead.daemon.plist",
 	}
@@ -145,38 +145,25 @@ func TestInstallCreatesTheMacAccount(t *testing.T) {
 	if got := f.commands[1:]; !slices.Equal(got, want) {
 		t.Errorf("the commands were\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	checkHelperInstalled(t, f.Root)
+	checkHelperInstalled(t, f.Root, f.binary)
 }
 
-// A binary that runs from where install puts the helper, as one installed
-// in /usr/local/bin does, has the helper there already: install gives it
-// its owner and the account's group, and then its mode, as chown clears
-// the setuid bit.
-func TestInstallOnAMacFromTheHelpersFolder(t *testing.T) {
+// A symbolic link where the helper goes is replaced by the helper, and
+// what it leads to is left as it is: install never follows it.
+func TestInstallOnAMacReplacesALinkAtTheHelpersPath(t *testing.T) {
 	f := newFakeMac(t)
-	f.users[macAccount] = macAccountLine
-	f.binary = filepath.Join(f.path("/usr/local/bin"), "homestead")
-	for path, text := range map[string]string{f.binary: "#!/bin/sh\n", helperOf(f.binary): helperText} {
-		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	target := f.path("/Users/Shared/tool")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(target), 0o755), os.WriteFile(target, []byte("tool\n"), 0o644), os.Mkdir(f.path(filepath.Dir(HelperPath)), 0o755)); err != nil {
+		t.Fatal(err)
 	}
-	for _, dir := range []string{"/usr/local/bin", "/usr/local", "/usr"} {
-		if err := os.Chmod(f.path(dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Symlink(target, f.path(HelperPath)); err != nil {
+		t.Fatal(err)
 	}
 	f.install(t)
-	var got []string
-	for _, c := range f.commands {
-		if strings.Contains(c, helperName) {
-			got = append(got, c)
-		}
+	checkHelperInstalled(t, f.Root, f.binary)
+	if text, err := os.ReadFile(target); err != nil || string(text) != "tool\n" {
+		t.Errorf("the link's target holds %q (%v), want it as it was", text, err)
 	}
-	if want := []string{"chown root:_homestead /usr/local/bin/homestead-fix", "chmod 4750 /usr/local/bin/homestead-fix"}; !slices.Equal(got, want) {
-		t.Errorf("the helper's commands were %q, want %q", got, want)
-	}
-	checkHelperInstalled(t, f.Root)
 }
 
 // macAccountLine is the _homestead account as Install makes it.
@@ -199,7 +186,7 @@ func TestInstallOnAMacThatHasTheAccount(t *testing.T) {
 		"dscl . -read /Users/_homestead UniqueID",
 		"dscl . -read /Users/_homestead UserShell",
 		"dscl . -read /Users/_homestead NFSHomeDirectory",
-		"install -o root -g _homestead -m 4750 " + helperOf(f.binary) + " /usr/local/bin/homestead-fix",
+		helperCommand("_homestead", helperOf(f.binary)),
 		"launchctl bootout system/org.homestead.daemon",
 		"launchctl print system/org.homestead.daemon",
 		"launchctl bootstrap system /Library/LaunchDaemons/org.homestead.daemon.plist",

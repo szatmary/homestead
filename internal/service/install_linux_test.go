@@ -34,7 +34,7 @@ func newFakeHost(t *testing.T, passwd string) *fakeHost {
 	if err := os.Chmod(f.Root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"etc/systemd/system", "usr/sbin", "usr/local/bin", "var/lib"} {
+	for _, dir := range []string{"etc/systemd/system", "usr/sbin", "usr/local", "var/lib"} {
 		if err := os.MkdirAll(f.path(dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -150,7 +150,7 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 		"groupadd --system homestead-devices",
 		"usermod --add-subgids 990-990 homestead",
 		"install -d -m 0700 -o homestead -g homestead /var/lib/homestead",
-		"install -o root -g homestead -m 4750 " + helperOf(binary) + " /usr/local/bin/homestead-fix",
+		helperCommand("homestead", helperOf(binary)),
 		"loginctl enable-linger homestead",
 		"systemctl is-active user@999.service",
 		"systemctl is-active user@999.service",
@@ -162,7 +162,7 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 	if !slices.Equal(f.commands, want) {
 		t.Errorf("the commands were\n%s\nwant\n%s", strings.Join(f.commands, "\n"), strings.Join(want, "\n"))
 	}
-	checkHelperInstalled(t, f.Root)
+	checkHelperInstalled(t, f.Root, binary)
 	golden, err := os.ReadFile("testdata/homestead.service")
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestInstallTwice(t *testing.T) {
 		}
 	}
 	want := []string{
-		"install -o root -g homestead -m 4750 " + helperOf(binary) + " /usr/local/bin/homestead-fix",
+		helperCommand("homestead", helperOf(binary)),
 		"loginctl enable-linger homestead",
 		"systemctl is-active user@999.service",
 		"systemctl enable homestead.service",
@@ -198,35 +198,25 @@ func TestInstallTwice(t *testing.T) {
 	}
 }
 
-// A binary that runs from where install puts the helper, as one installed
-// in /usr/local/bin does, has the helper there already: install gives it
-// its owner and group, and then its mode, as chown clears the setuid bit.
-func TestInstallFromTheHelpersFolder(t *testing.T) {
-	f := newFakeHost(t, "homestead:x:999:999::/var/lib/homestead:/usr/sbin/nologin\n")
-	binary := filepath.Join(f.path("/usr/local/bin"), "homestead")
-	for path, text := range map[string]string{binary: "#!/bin/sh\n", helperOf(binary): helperText} {
-		if err := os.WriteFile(path, []byte(text), 0o755); err != nil {
-			t.Fatal(err)
-		}
+// A symbolic link where the helper goes is replaced by the helper, and
+// what it leads to is left as it is: install never follows it.
+func TestInstallReplacesALinkAtTheHelpersPath(t *testing.T) {
+	f := newFakeHost(t, "")
+	target := f.path("/srv/media/tool")
+	if err := errors.Join(os.MkdirAll(filepath.Dir(target), 0o755), os.WriteFile(target, []byte("tool\n"), 0o644), os.Mkdir(f.path(filepath.Dir(HelperPath)), 0o755)); err != nil {
+		t.Fatal(err)
 	}
-	for _, dir := range []string{"/usr/local/bin", "/usr/local", "/usr"} {
-		if err := os.Chmod(f.path(dir), 0o755); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.Symlink(target, f.path(HelperPath)); err != nil {
+		t.Fatal(err)
 	}
+	binary := binaryIn(t)
 	if err := Install(context.Background(), f.Host, binary, dataDir); err != nil {
 		t.Fatal(err)
 	}
-	var got []string
-	for _, c := range f.commands {
-		if strings.Contains(c, helperName) {
-			got = append(got, c)
-		}
+	checkHelperInstalled(t, f.Root, binary)
+	if text, err := os.ReadFile(target); err != nil || string(text) != "tool\n" {
+		t.Errorf("the link's target holds %q (%v), want it as it was", text, err)
 	}
-	if want := []string{"chown root:homestead /usr/local/bin/homestead-fix", "chmod 4750 /usr/local/bin/homestead-fix"}; !slices.Equal(got, want) {
-		t.Errorf("the helper's commands were %q, want %q", got, want)
-	}
-	checkHelperInstalled(t, f.Root)
 }
 
 // Install makes the device group unless /etc/group has it, and gives the

@@ -53,9 +53,14 @@ it made before. It refuses an account of that name with another home, or
 one that can log in. It refuses to run unless it is root, the binary and
 `homestead-fix` beside it are regular files only their owner may write, and
 no directory on their path lets group or others put another file in their
-place (`/tmp` is sticky, so it passes). It copies `homestead-fix` to
-`/usr/local/bin/homestead-fix`, owned by root, in the account's group, mode
-4750 (setuid root), on every run. Run again, it restarts the service:
+place (`/tmp` is sticky, so it passes). On every run it writes a fresh
+copy of `homestead-fix`, owned by root, in the account's group, mode 4750
+(setuid root), to a folder only root may change: Linux
+`/usr/local/libexec/homestead-fix`, macOS
+`/Library/PrivilegedHelperTools/homestead-fix`. It makes that folder,
+mode 0755, if it is missing, and refuses to run if group or others may
+add to it or to a folder above it, naming the folder. The copy beside the
+binary stays a plain binary. Run again, it restarts the service:
 that is how a node takes a new binary. The service runs the binary at the
 path it was run from, symlinks resolved, so put the binary where it will
 stay, for example `/usr/local/bin/homestead`.
@@ -85,7 +90,8 @@ again. It leaves behind:
   private keys, its certificates, `peers.json`, the member list, and the
   store. A node that was a member is still a member of its cluster when the
   service is installed again with the same data directory.
-- **The binaries**, where they were, and `/usr/local/bin/homestead-fix`,
+- **The binaries**, where they were, and the installed `homestead-fix`
+  (Linux `/usr/local/libexec`, macOS `/Library/PrivilegedHelperTools`),
   set to mode 0755, so no longer setuid root. Uninstall doesn't follow a
   symbolic link there: it fails, naming the path.
 - **macOS: both log files**, in `/Library/Logs/Homestead`.
