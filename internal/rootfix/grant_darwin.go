@@ -9,6 +9,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// RecordDir is the folder of root's Record, where a Mac keeps a system program's state.
+const RecordDir = "/var/db/homestead-fix"
+
 // pcExtendedSecurity is _PC_EXTENDED_SECURITY_NP, the pathconf name of
 // whether a filesystem keeps ACLs, from the Mac's sys/unistd.h.
 const pcExtendedSecurity = 13
