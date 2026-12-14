@@ -9,7 +9,8 @@
 //
 // It exits 0 when everything was fixed, or there was nothing to fix; any
 // other result exits 1, with its reason on the last line of its output,
-// on stderr.
+// on stderr. A fix that runs past limit, 10 minutes, it ends itself,
+// killing the command it runs (limit.go).
 package main
 
 import (
@@ -28,7 +29,12 @@ func main() {
 		os.Exit(1)
 	}
 	// The daemon's socket is a path, which a plain net.Dialer dials.
-	err := cli.Command([]string{"fix", "--yes"}, os.Stdin, os.Stdout, cli.ProcessEnv(&net.Dialer{}))
+	env := cli.ProcessEnv(&net.Dialer{})
+	r := &runner{}
+	env.Run = r.command
+	err := r.within(func() error {
+		return cli.Command([]string{"fix", "--yes"}, os.Stdin, r.writer(os.Stdout), env)
+	})
 	os.Exit(finish(err, os.Stderr))
 }
 
