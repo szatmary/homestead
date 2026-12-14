@@ -2,6 +2,7 @@ package rootfix
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -69,13 +70,32 @@ func TestGrantOnAMac(t *testing.T) {
 	}
 }
 
+// lsACLs is the ACLs of what is in dir, as ls -le shows them.
+func lsACLs(t *testing.T, dir string) string {
+	t.Helper()
+	out, err := exec.Command("/bin/ls", "-le", dir).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ls -le %s: %v: %s", dir, err, out)
+	}
+	return string(out)
+}
+
+// hasEntry reports whether the file at path has an entry for account,
+// inherited or not.
+func hasEntry(t *testing.T, path string, account Account) bool {
+	t.Helper()
+	return strings.Contains(aclOf(t, path), "user:"+account.Name+" ")
+}
+
 // On a Mac, a revoke takes the account's entry off the folder and each
-// folder in it, by chmod -a run in each, as the grant adds it: the entry
-// each folder made after the grant inherited too. A folder that still
-// needs access keeps its entry, and a folder with no entry is no failure.
+// folder and file in it, by chmod -a run in each folder, as the grant
+// adds it: the entry each folder and file made after the grant inherited
+// too. A folder that still needs access keeps its entry, and all in it
+// theirs; a file with other links keeps its entry, and what a link leads
+// to is left as it is. A folder or file with no entry is no failure.
 func TestRevokeOnAMac(t *testing.T) {
 	account := testAccount(t)
-	folder, _ := treeOf(t)
+	folder, outside := treeOf(t)
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +112,43 @@ func TestRevokeOnAMac(t *testing.T) {
 		t.Fatal(err)
 	}
 	films := filepath.Join(folder, "films")
+	madeFiles := []string{filepath.Join(folder, "made.txt"), filepath.Join(made, "inside.txt"), filepath.Join(folder, "-n")}
+	twice, kept := filepath.Join(folder, "twice"), filepath.Join(films, "new.mkv")
+	for _, path := range append(madeFiles, twice, kept) {
+		if err := os.WriteFile(path, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(twice, filepath.Join(folder, "twice2")); err != nil {
+		t.Fatal(err)
+	}
+	bare := filepath.Join(folder, "bare.txt") // no ACL, in the same chmod as files with one
+	if err := os.WriteFile(bare, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("/bin/chmod", "-N", bare).Run(); err != nil {
+		t.Fatal(err)
+	}
+	many := filepath.Join(folder, "many") // more files than one chmod gets
+	if err := os.Mkdir(many, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range chmodBatch + 2 {
+		if err := os.WriteFile(filepath.Join(many, fmt.Sprintf("f%03d", i)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !strings.Contains(lsACLs(t, many), "user:"+account.Name+" ") {
+		t.Fatalf("the files in %s have no inherited entry: %q", many, lsACLs(t, many))
+	}
+	if err := exec.Command("/bin/chmod", "+a", account.Name+" allow read", outside).Run(); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range append(madeFiles, twice, kept) {
+		if !hasEntry(t, path, account) {
+			t.Fatalf("%s, made after the grant, has no inherited entry: %q", path, aclOf(t, path))
+		}
+	}
 	if left := f.Revoke(account, []string{films}); left.Failed != 0 {
 		t.Errorf("Revoke left %+v, want no failure", left)
 	}
@@ -105,7 +162,38 @@ func TestRevokeOnAMac(t *testing.T) {
 			t.Errorf("%s, which still needs access, lost its entry: %q", dir, aclOf(t, dir))
 		}
 	}
+	for _, path := range madeFiles {
+		if hasEntry(t, path, account) {
+			t.Errorf("the ACL of %s = %q, want no entry for %s", path, aclOf(t, path), account.Name)
+		}
+	}
+	if strings.Contains(lsACLs(t, many), "user:"+account.Name+" ") {
+		t.Errorf("files in %s kept their entry: %q", many, lsACLs(t, many))
+	}
+	for _, path := range []string{twice, kept, outside} {
+		if !hasEntry(t, path, account) {
+			t.Errorf("%s, a file with other links, in a folder still wanted, or behind a link, lost its entry: %q", path, aclOf(t, path))
+		}
+	}
 	if now, err := os.Getwd(); err != nil || now != cwd {
 		t.Errorf("the folder after the revoke = %s, %v; want %s", now, err, cwd)
+	}
+}
+
+func TestOtherFailure(t *testing.T) {
+	for _, c := range []struct {
+		out   string
+		line  string
+		found bool
+	}{
+		{"chmod: No ACL present './a'\nchmod: Entry not found when attempting delete './b'\nchmod: Failed to set ACL on file './c': No such file or directory\n", "", false},
+		{"chmod: No ACL present './a'\nchmod: Failed to set ACL on file './b': Operation not permitted\nchmod: Unable to translate 'x'\n", "chmod: Failed to set ACL on file './b': Operation not permitted", true},
+		{"", "no output", true},
+		{" \n", "no output", true},
+	} {
+		line, found := otherFailure([]byte(c.out))
+		if line != c.line || found != c.found {
+			t.Errorf("otherFailure(%q) = %q, %v, want %q, %v", c.out, line, found, c.line, c.found)
+		}
 	}
 }

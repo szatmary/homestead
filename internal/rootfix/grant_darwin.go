@@ -80,38 +80,47 @@ func (f *ShareFolder) Describe(account Account) ([]string, error) {
 // returns to its own folder afterwards. It returns what it left as it
 // was.
 func (f *ShareFolder) Grant(account Account) Left {
-	return f.chmodEach("+a", account, nil)
+	return f.walkIn(&walker{
+		top:   f.top,
+		visit: func(fd int, _ entry) error { return chmodIn(fd, "+a", account.Name, ".") },
+	})
 }
 
 // DescribeRevoke is what Revoke does for account, in lines.
 func (f *ShareFolder) DescribeRevoke(account Account) []string {
-	return []string{"remove the ACL entry " + account.Name + " allow " + macRights + " from " + f.path + " and each folder in it, but the share folders in it"}
+	return []string{"remove the ACL entry " + account.Name + " allow " + macRights + " from " + f.path + " and all in it, but the share folders in it"}
 }
 
-// Revoke takes the account's entry off the folder and each folder in it,
-// by chmod -a, run in each folder, as Grant adds it: the entry a folder
-// made since inherited too. The folders of wanted, the share folders that
-// still need access, and all in them, keep theirs. Files made since the
-// grant keep the entry they inherited: chmod would reach them by name. It
-// returns what it left as it was.
+// Revoke takes the account's entry, its grant's or one inherited from it,
+// off the folder, each folder in it and each file in those with one link,
+// by chmod -a, run in each folder, which it enters by its descriptor
+// (walker), as Grant does. A file chmod reaches by its name in that
+// folder, and does not follow if it is a link (-h): a name swapped for
+// something else since the walker looked at it can only lose the
+// account's entry. The folders of wanted, the share folders that still
+// need access, and all in them, keep theirs. The process returns to its
+// own folder afterwards. It returns what it left as it was.
 func (f *ShareFolder) Revoke(account Account, wanted []string) Left {
 	keep, err := keptFolders(wanted)
 	if err != nil {
 		return Left{Failed: 1, Failure: err}
 	}
-	return f.chmodEach("-a", account, keep)
+	return f.walkIn(&walker{
+		top:        f.top,
+		files:      true,
+		keep:       keep,
+		visit:      func(fd int, _ entry) error { return chmodIn(fd, "-a", account.Name, ".") },
+		visitFiles: func(dir int, names []string) error { return chmodIn(dir, "-a", account.Name, names...) },
+	})
 }
 
-// chmodEach runs chmod with op, +a or -a, and the entry of a grant for
-// account, in the folder and each folder in it but those in keep, each of
-// which it enters by its descriptor (walker): chmod looks up no name. The
-// process returns to its own folder afterwards.
-func (f *ShareFolder) chmodEach(op string, account Account, keep map[fileID]bool) Left {
+// walkIn runs w on the folder, and returns the process to its own folder,
+// which w's visits leave.
+func (f *ShareFolder) walkIn(w *walker) Left {
 	cwd, err := unix.Open(".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return Left{Failed: 1, Failure: fmt.Errorf("open this process's folder: %w", err)}
 	}
-	w := &walker{top: f.top, keep: keep, visit: func(fd int, _ entry) error { return chmodHere(fd, op, account.Name) }}
 	w.run(f.dir, f.path)
 	if err := errors.Join(unix.Fchdir(cwd), unix.Close(cwd)); err != nil {
 		w.fail(".", fmt.Errorf("return to this process's folder: %w", err))
@@ -119,20 +128,60 @@ func (f *ShareFolder) chmodEach(op string, account Account, keep map[fileID]bool
 	return w.left
 }
 
-// chmodHere runs chmod with op, +a or -a, and the entry of a grant for
-// account, in the folder open as fd. A folder with no such entry to take
-// off, which chmod -a says by "No ACL present" or "Entry not found", is
-// left as it is: macOS has no call to read an ACL without cgo.
-func chmodHere(fd int, op, account string) error {
+// chmodBatch is how many names one chmod gets, well inside the Mac's
+// limit on a command's arguments.
+const chmodBatch = 256
+
+// chmodIn runs chmod with op, +a or -a, and the entry of a grant for
+// account, on names in the folder open as fd, after entering it, not
+// following a name that is a link (-h). Each name goes as ./name, so none
+// reads as an option. For -a, a name with no such entry to take off, which
+// chmod says by "No ACL present" or "Entry not found", or gone since it
+// was listed, is left as it is: macOS has no call to read an ACL without
+// cgo.
+func chmodIn(fd int, op, account string, names ...string) error {
 	if err := unix.Fchdir(fd); err != nil {
 		return err
 	}
-	out, err := exec.Command("/bin/chmod", op, account+" allow "+macRights, ".").CombinedOutput()
-	if err != nil && op == "-a" && (bytes.Contains(out, []byte("No ACL present")) || bytes.Contains(out, []byte("Entry not found"))) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("chmod %s: %w: %s", op, err, bytes.TrimSpace(out))
+	for len(names) > 0 {
+		n := min(len(names), chmodBatch)
+		args := []string{"-h", op, account + " allow " + macRights}
+		for _, name := range names[:n] {
+			args = append(args, "./"+name)
+		}
+		names = names[n:]
+		out, err := exec.Command("/bin/chmod", args...).CombinedOutput()
+		if err == nil {
+			continue
+		}
+		detail := string(bytes.TrimSpace(out))
+		if op == "-a" {
+			line, found := otherFailure(out)
+			if !found {
+				continue
+			}
+			detail = line
+		}
+		return fmt.Errorf("chmod %s: %w: %s", op, err, detail)
 	}
 	return nil
+}
+
+// otherFailure is the first line of the output of a chmod -a that failed
+// that is not about a name with no entry to take off, or gone since it was
+// listed; found is false if there is none. No output at all is such a
+// failure.
+func otherFailure(out []byte) (line string, found bool) {
+	out = bytes.TrimSpace(out)
+	if len(out) == 0 {
+		return "no output", true
+	}
+	for _, l := range bytes.Split(out, []byte("\n")) {
+		if !bytes.Contains(l, []byte("No ACL present")) &&
+			!bytes.Contains(l, []byte("Entry not found")) &&
+			!bytes.Contains(l, []byte("No such file or directory")) {
+			return string(l), true
+		}
+	}
+	return "", false
 }

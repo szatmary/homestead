@@ -269,15 +269,19 @@ func (f *ShareFolder) Within(wanted []string) (bool, error) {
 
 // walker walks a share's folder from its descriptor (run), and visits each
 // folder in it, and each file with one link if files is set, through a
-// descriptor of its own, opened in the folder above it. It never enters a
-// folder in keep, which keeps all in it as it is. What it doesn't visit,
-// and what visit fails on, it counts in left.
+// descriptor of its own, opened in the folder above it. With visitFiles
+// set, it visits the files by name instead: once it has walked a folder,
+// it gives visitFiles the folder's descriptor and the names of the files
+// in it with one link. It never enters a folder in keep, which keeps all
+// in it as it is. What it doesn't visit, and what a visit fails on, it
+// counts in left.
 type walker struct {
-	top   entry
-	files bool
-	keep  map[fileID]bool
-	visit func(fd int, e entry) error
-	left  Left
+	top        entry
+	files      bool
+	keep       map[fileID]bool
+	visit      func(fd int, e entry) error
+	visitFiles func(dir int, names []string) error
+	left       Left
 }
 
 // run walks the folder open as dir, at path.
@@ -302,53 +306,65 @@ func (w *walker) enter(fd int, e entry, path string) {
 		w.fail(path, err)
 		return
 	}
+	var files []string // for visitFiles
 	for _, name := range names {
-		w.child(fd, name, path+"/"+name)
+		if w.child(fd, name, path+"/"+name) {
+			files = append(files, name)
+		}
+	}
+	if len(files) > 0 {
+		if err := w.visitFiles(fd, files); err != nil {
+			w.fail(path, err)
+		}
 	}
 }
 
 // child visits name, in the folder open as parent, at path, unless the
 // look at it, which goes into a mount at name, shows it is of another
 // filesystem or mount (elsewhere): a folder, and what is in it; a file
-// with one link, if files is set. Something gone since it was listed is
-// passed over.
-func (w *walker) child(parent int, name, path string) {
+// with one link, if files is set; with visitFiles set, it reports such a
+// file, by returning true, for enter to give visitFiles instead. Something
+// gone since it was listed is passed over.
+func (w *walker) child(parent int, name, path string) bool {
 	e, err := entryAt(parent, name)
 	switch {
 	case errors.Is(err, unix.ENOENT):
-		return
+		return false
 	case err != nil:
 		w.fail(path, err)
-		return
+		return false
 	}
 	if w.elsewhere(e) {
 		w.left.Filesystems++
-		return
+		return false
 	}
 	switch e.typ() {
 	case unix.S_IFLNK:
 		w.left.Links++
 	case unix.S_IFDIR:
 		if w.keep[e.id()] {
-			return
+			return false
 		}
 		fd, e, ok := w.open(parent, name, path, e, unix.O_DIRECTORY)
 		if !ok {
-			return
+			return false
 		}
 		w.enter(fd, e, path)
 		unix.Close(fd)
 	case unix.S_IFREG:
 		if !w.files {
-			return
+			return false
 		}
 		if e.nlink != 1 {
 			w.left.Linked++
-			return
+			return false
+		}
+		if w.visitFiles != nil {
+			return true
 		}
 		fd, e, ok := w.open(parent, name, path, e, 0)
 		if !ok {
-			return
+			return false
 		}
 		if err := w.visit(fd, e); err != nil {
 			w.fail(path, err)
@@ -357,6 +373,7 @@ func (w *walker) child(parent int, name, path string) {
 	default:
 		w.left.Others++
 	}
+	return false
 }
 
 // elsewhere reports whether e, in the share's folder, is of another
