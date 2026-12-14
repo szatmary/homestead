@@ -77,7 +77,16 @@ func (n *fsNode) keptListing() *listing {
 func (n *fsNode) current(l *listing) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.changed <= l.changes && n.m.kept(l.at)
+	return !n.changedSince(l.changes) && n.m.kept(l.at)
+}
+
+// listedAs reports whether a, the attributes a listing sent when the mount
+// had made sent changes gives n's name, are n's: of its file (describes),
+// and read after n last changed through the mount, as by a write.
+func (n *fsNode) listedAs(a *pb.FileAttr, sent uint64) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return describes(a, n.EmbeddedInode()) && !n.changedSince(sent)
 }
 
 // keepListing keeps l, n's listing, for m.shared, if the folder is shared,
@@ -174,9 +183,10 @@ func (d *fsDir) Seekdir(_ context.Context, off uint64) syscall.Errno {
 //
 // It declines, with an errno, an entry the listing has no attributes for,
 // and every entry once the listing isn't current, or where the kernel
-// holds another file under the name, as one it looked up since the listing
-// was read: go-fuse then gives the entry alone, and the kernel keeps what
-// it holds, and looks the name up itself when it needs it.
+// holds under the name another file, as one it looked up since the listing
+// was read, or one changed through the mount since, as by a write: go-fuse
+// then gives the entry alone, and the kernel keeps what it holds, and
+// looks the name up itself when it needs it.
 func (d *fsDir) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
 	e, ok := d.listing.byName[name]
 	if !ok {
@@ -188,7 +198,7 @@ func (d *fsDir) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*f
 	if !d.n.current(d.listing) {
 		return nil, syscall.ESTALE
 	}
-	if child := d.n.GetChild(name); child != nil && !describes(e.GetAttr(), child) {
+	if child := d.n.GetChild(name); child != nil && !child.Operations().(*fsNode).listedAs(e.GetAttr(), d.listing.changes) {
 		return nil, syscall.ESTALE
 	}
 	if shared := d.n.m.shared; shared != 0 {

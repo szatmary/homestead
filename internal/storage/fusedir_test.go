@@ -114,6 +114,16 @@ func (m *rawMount) create(dir uint64, name, data string) {
 	m.fs.Release(m.cancel, &fuse.ReleaseIn{InHeader: m.header(out.NodeId), Fh: out.Fh})
 }
 
+// write adds data to the end of the file node.
+func (m *rawMount) write(node uint64, data string) {
+	m.t.Helper()
+	var open fuse.OpenOut
+	m.check("OPEN", m.fs.Open(m.cancel, &fuse.OpenIn{InHeader: m.header(node), Flags: uint32(os.O_WRONLY | os.O_APPEND)}, &open))
+	defer m.fs.Release(m.cancel, &fuse.ReleaseIn{InHeader: m.header(node), Fh: open.Fh})
+	_, st := m.fs.Write(m.cancel, &fuse.WriteIn{InHeader: m.header(node), Fh: open.Fh}, []byte(data))
+	m.check("WRITE", st)
+}
+
 // read returns what the file node holds.
 func (m *rawMount) read(node uint64) string {
 	m.t.Helper()
@@ -268,11 +278,7 @@ func TestRewoundFolderShowsWhatChanged(t *testing.T) {
 			folder, dir := testFolder(t, 1)
 			writeFiles(t, dir, "a")
 			m := newRawMount(t, folder, c.shared)
-			h, _, errno := m.root.OpendirHandle(context.Background(), 0)
-			if errno != 0 {
-				t.Fatal(errno)
-			}
-			d := h.(*fsDir)
+			d := opendir(t, m.root)
 			readNames(t, d)
 			m.create(rootNode, "b", "")
 			if errno := d.Seekdir(context.Background(), 0); errno != 0 {
@@ -340,5 +346,47 @@ func TestListingKeepsANameLookedUpSince(t *testing.T) {
 
 	if child := m.root.GetChild(victim); child == nil || child.StableAttr().Ino != inoOf(t, filepath.Join(dir, victim)) {
 		t.Errorf("%s is %v, want the file the kernel looked it up as", victim, child)
+	}
+}
+
+// opendir opens the folder dir as the kernel's lookups of its entries see
+// it.
+func opendir(t *testing.T, dir *fsNode) *fsDir {
+	t.Helper()
+	h, _, errno := dir.OpendirHandle(context.Background(), 0)
+	if errno != 0 {
+		t.Fatal(errno)
+	}
+	return h.(*fsDir)
+}
+
+// A file written through the mount after its folder was listed isn't
+// given its size from before by the listing: not by the folder open as it
+// was written, nor by a listing kept.
+func TestWriteAfterAListingShowsInItsEntry(t *testing.T) {
+	for _, c := range sharing {
+		t.Run(c.name, func(t *testing.T) {
+			folder, dir := testFolder(t, 1)
+			writeFiles(t, dir, "a", "b")
+			m := newRawMount(t, folder, c.shared)
+			node := m.lookup(rootNode, "b")
+			open := opendir(t, m.root)
+			readNames(t, open)
+			m.write(node, " and more")
+			again := opendir(t, m.root)
+			readNames(t, again)
+
+			want := uint64(len("old b and more"))
+			ctx := fuse.NewContext(context.Background(), &fuse.Caller{Owner: fuse.Owner{Uid: 1000, Gid: 1000}})
+			for _, d := range []struct {
+				name string
+				*fsDir
+			}{{"the folder open", open}, {"a listing after", again}} {
+				var out fuse.EntryOut
+				if _, errno := d.Lookup(ctx, "b", &out); errno == 0 && out.Size != want {
+					t.Errorf("%s gives b %d bytes, want %d", d.name, out.Size, want)
+				}
+			}
+		})
 	}
 }

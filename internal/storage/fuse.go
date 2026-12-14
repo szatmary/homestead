@@ -226,11 +226,16 @@ var (
 func (n *fsNode) remember(a *pb.FileAttr, at time.Time, sent uint64) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.changed > sent {
+	if n.changedSince(sent) {
 		return
 	}
 	n.cached, n.readAt = a, at
 }
+
+// changedSince reports whether n has changed through the mount since a
+// call was sent when the mount had made sent changes (fsMount.changes):
+// what the call read of n may be from before the change. n.mu is held.
+func (n *fsNode) changedSince(sent uint64) bool { return n.changed > sent }
 
 // recall returns n's attributes, if they are kept still (fsMount.kept).
 func (n *fsNode) recall() *pb.FileAttr {
