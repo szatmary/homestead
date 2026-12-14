@@ -167,8 +167,9 @@ func (r *Reconciler) SetChecks(checks []doctor.Check) {
 }
 
 // Ports returns the host ports the current list publishes, sorted, each
-// once.
-func (r *Reconciler) Ports() []uint16 {
+// once; and whether there is a list, which there is not until SetList is
+// first called.
+func (r *Reconciler) Ports() ([]uint16, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var ports []uint16
@@ -178,7 +179,7 @@ func (r *Reconciler) Ports() []uint16 {
 		}
 	}
 	slices.Sort(ports)
-	return slices.Compact(ports)
+	return slices.Compact(ports), r.listed
 }
 
 // Shares returns the shares the current list names, sorted by name, each

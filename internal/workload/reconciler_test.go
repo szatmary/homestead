@@ -1178,8 +1178,8 @@ func TestALowPortBlocksOnlyItsContainer(t *testing.T) {
 			running("api", t0, 0),
 			workload.Status{Name: "web", State: workload.StateBlocked, Detail: "port 80 below 1024: sudo homestead fix"},
 		)
-		if got, want := x.r.Ports(), []uint16{80, 443, 8080}; !slices.Equal(got, want) {
-			t.Errorf("Ports = %v, want %v", got, want)
+		if got, listed := x.r.Ports(); !slices.Equal(got, []uint16{80, 443, 8080}) || !listed {
+			t.Errorf("Ports = %v, %v; want [80 443 8080], true", got, listed)
 		}
 
 		x.engine.SetPortStart(80)

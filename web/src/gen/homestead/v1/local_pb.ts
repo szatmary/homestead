@@ -803,7 +803,9 @@ export const LocalService: GenService<{
    * Ports lists the host ports that the node's containers publish, for
    * `homestead fix` to lower the node's lowest unprivileged port to. It
    * answers in every state: a node that is not a member runs no container,
-   * and lists none.
+   * and lists none. Unavailable on a member that has no list of its
+   * containers yet, as just after the daemon starts: an empty list then
+   * would have the fix put back the limit the containers need.
    *
    * @generated from rpc homestead.v1.LocalService.Ports
    */

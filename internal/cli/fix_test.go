@@ -437,6 +437,23 @@ func TestFixSetsThePortLimitBack(t *testing.T) {
 	}
 }
 
+// A daemon that didn't list its containers' ports, as one with no list
+// yet, leaves the limit an earlier fix lowered as it is: the ports the
+// containers need aren't known.
+func TestFixKeepsThePortLimitWhenThePortsArentKnown(t *testing.T) {
+	const portConf = "/etc/sysctl.d/60-homestead.conf"
+	m := everythingHere()
+	m.files[portStart] = "80\n"
+	m.files[portConf] = "net.ipv4.ip_unprivileged_port_start = 80\n"
+	u := userOn(t, stubDaemon(t, stubLocal{portsErr: connect.NewError(connect.CodeUnavailable, "no list of containers yet")}))
+	m.setUp(u, true, true)
+	r := u.run("y\n", "fix")
+	want := "This machine's daemon didn't list its containers' ports (unavailable), so they aren't checked.\n" + nothingToFix + "\n"
+	if r.code != 0 || r.stdout != want || len(m.ran) != 0 {
+		t.Errorf("homestead fix = %v, ran %q; want exit 0 printing %q, nothing run", r, m.ran, want)
+	}
+}
+
 func TestFixRefusesAPortThatIsNoPort(t *testing.T) {
 	for _, port := range []uint32{0, 65536, 70000, 65616} {
 		m := everythingHere()

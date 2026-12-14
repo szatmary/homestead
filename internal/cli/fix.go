@@ -65,16 +65,19 @@ func (c *invocation) fix(args []string) error {
 // fixSystem is the fix of what Linux needs: packages, low ports and
 // devices. It reports whether it found anything to say.
 func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
-	var ports []uint32
-	resp, err := d.local.Ports(context.Background(), &pb.LocalServicePortsRequest{})
-	if err == nil {
-		ports = resp.GetPorts()
-	} else {
-		fmt.Fprintf(c.out, "This machine's daemon didn't list its containers' ports (%s), so they aren't checked.\n", daemonError(err))
-	}
-	fixes, err := c.fixes(ports)
+	fixes, err := c.packageFixes()
 	if err != nil {
 		return false, err
+	}
+	ports, err := d.local.Ports(context.Background(), &pb.LocalServicePortsRequest{})
+	if err == nil {
+		more, err := c.portFixes(ports.GetPorts())
+		if err != nil {
+			return false, err
+		}
+		fixes = append(fixes, more...)
+	} else {
+		fmt.Fprintf(c.out, "This machine's daemon didn't list its containers' ports (%s), so they aren't checked.\n", daemonError(err))
 	}
 	shares, err := d.local.Devices(context.Background(), &pb.LocalServiceDevicesRequest{})
 	if err == nil {
@@ -172,19 +175,10 @@ func daemonError(err error) string {
 	return strconv.Quote(err.Error())
 }
 
-// fixes returns what is wrong on this machine that root can set right: Podman
-// or newuidmap missing, and the lowest of ports, the host ports that the
-// daemon says the containers publish, below the lowest port a process
-// without root may listen on; or, with none below 1024, the limit an
-// earlier fix lowered, which goes back to the system's (portReset). A
-// missing package on a system that rootfix has no command for, as one
-// without /etc/os-release, and a port above rootfix.LastPrivilegedPort, are
-// fixed by hand.
-func (c *invocation) fixes(ports []uint32) ([]rootfix.Fix, error) {
-	low, err := lowestPort(ports)
-	if err != nil {
-		return nil, err
-	}
+// packageFixes returns the packages missing on this machine that root
+// can install: Podman and newuidmap. One on a system that rootfix has no
+// command for, as one without /etc/os-release, is installed by hand.
+func (c *invocation) packageFixes() ([]rootfix.Fix, error) {
 	var fixes []rootfix.Fix
 	for _, p := range []struct {
 		program string
@@ -208,6 +202,20 @@ func (c *invocation) fixes(ports []uint32) ([]rootfix.Fix, error) {
 		}
 		fixes = append(fixes, fix)
 	}
+	return fixes, nil
+}
+
+// portFixes returns the fix of the lowest of ports, the host ports that the
+// daemon says the containers publish, below the lowest port a process
+// without root may listen on; or, with none below 1024, the limit an
+// earlier fix lowered, which goes back to the system's (portReset). A port
+// above rootfix.LastPrivilegedPort is fixed by hand.
+func (c *invocation) portFixes(ports []uint32) ([]rootfix.Fix, error) {
+	low, err := lowestPort(ports)
+	if err != nil {
+		return nil, err
+	}
+	var fixes []rootfix.Fix
 	if low == 0 || low > rootfix.LastPrivilegedPort {
 		reset, err := c.portReset()
 		if err != nil {

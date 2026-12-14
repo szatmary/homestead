@@ -696,6 +696,22 @@ func TestLocalDevicesWaitsForTheList(t *testing.T) {
 	}
 }
 
+// A member that has no list of its containers yet answers Ports with
+// Unavailable, as Devices: an empty list would have the fix take back the
+// port limit the containers need. Once it has a list, an empty one
+// included, it answers.
+func TestLocalPortsWaitsForTheList(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(time.Now()))
+	l := localService{&Daemon{state: Member, core: core}}
+	if _, err := l.Ports(t.Context(), &pb.LocalServicePortsRequest{}); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Errorf("Ports before the list = %v, want Unavailable", err)
+	}
+	core.reconciler.SetList(nil)
+	if resp, err := l.Ports(t.Context(), &pb.LocalServicePortsRequest{}); err != nil || len(resp.GetPorts()) != 0 {
+		t.Errorf("Ports after an empty list = %v, %v; want no ports", resp, err)
+	}
+}
+
 // The Doctor's checks include Devices when the list names a share, and not
 // when it names none.
 func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
