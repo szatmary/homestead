@@ -138,12 +138,13 @@ func newRootFixes(run func() ([]byte, error), log *slog.Logger) *rootFixes {
 // or whose inputs aren't the last run's. Once the run ends, it calls
 // after. It returns a channel that closes once after returns; nil if no
 // run started. First, if the last run failed for failures none of which
-// is in state, it lets go of what that run failed with.
+// is in state, it lets go of what that run failed with, and of the
+// failures it was for, which start a run again if they come back.
 func (f *rootFixes) start(state fixState, after func()) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.failed) > 0 && !slices.ContainsFunc(f.failed, func(c failure) bool { return slices.Contains(state.failures, c) }) {
-		f.failed, f.words = nil, ""
+		f.failed, f.words, f.last.failures = nil, "", nil
 	}
 	due := !f.ran || !state.equal(f.last) && (len(state.failures) > 0 || state.inputs != f.last.inputs)
 	if f.running || !due {

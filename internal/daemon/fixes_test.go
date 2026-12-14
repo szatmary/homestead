@@ -234,7 +234,8 @@ func TestFixesFailedRunWithNoRowShowsOne(t *testing.T) {
 
 // A failed run's words go once none of the failures it was for still
 // fails, as when a person ran sudo homestead fix meanwhile: no row is left
-// with them, and the same failure coming back later shows none.
+// with them, and the same failure coming back later shows none, and starts
+// a run.
 func TestFixesForgetAFailedRunOnceItsFailuresClear(t *testing.T) {
 	h := &fakeHelper{}
 	f := newTestFixes(h)
@@ -253,6 +254,9 @@ func TestFixesForgetAFailedRunOnceItsFailuresClear(t *testing.T) {
 	}
 	if got := f.annotate([]doctor.Check{systemdOK, noPodman}); got[1].Found != noPodman.Found {
 		t.Errorf("the failure back = %q, want %q: the old run's words gone", got[1].Found, noPodman.Found)
+	}
+	if !started(f, fixStateOf([]doctor.Check{systemdOK, noPodman}, shares, nil, nil)) || h.count() != 3 {
+		t.Errorf("the failure back started no run (%d runs), want one", h.count())
 	}
 }
 
