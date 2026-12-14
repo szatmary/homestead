@@ -60,10 +60,10 @@ func TestACLWith(t *testing.T) {
 	}
 }
 
-// A revoke takes the account's entry out of an ACL and keeps every other:
-// the mask narrows to the union of the named entries left and the owning
-// group's; with none left, there is no mask, and the ACL is what mode bits
-// say.
+// A revoke takes the account's entry out of an ACL, or leaves it search
+// alone, and keeps every other: the mask narrows to the union of the named
+// entries left and the owning group's; with none left, there is no mask,
+// and the ACL is what mode bits say.
 func TestACLWithout(t *testing.T) {
 	acl := posixACL{
 		{tag: tagUserObj, perm: 7, id: undefinedID},
@@ -74,11 +74,15 @@ func TestACLWithout(t *testing.T) {
 		{tag: tagOther, perm: 4, id: undefinedID},
 	}
 	want := posixACL{acl[0], acl[2], acl[3], {tag: tagMask, perm: 4, id: undefinedID}, acl[5]}
-	if got := acl.without(999); !slices.Equal(got, want) {
-		t.Errorf("without = %v, want %v", got, want)
+	if got := acl.limited(999, 0); !slices.Equal(got, want) {
+		t.Errorf("limited(999, 0) = %v, want %v", got, want)
 	}
-	if got, want := want.without(1500), (posixACL{acl[0], acl[3], acl[5]}); !slices.Equal(got, want) {
-		t.Errorf("without the last named entry = %v, want %v", got, want)
+	if got, want := want.limited(1500, 0), (posixACL{acl[0], acl[3], acl[5]}); !slices.Equal(got, want) {
+		t.Errorf("limited to 0, the last named entry = %v, want %v", got, want)
+	}
+	search := posixACL{acl[0], {tag: tagUser, perm: 1, id: 999}, acl[2], acl[3], {tag: tagMask, perm: 5, id: undefinedID}, acl[5]}
+	if got := acl.limited(999, 1); !slices.Equal(got, search) {
+		t.Errorf("limited(999, 1) = %v, want %v: search alone, the mask narrowed to it", got, search)
 	}
 }
 
@@ -143,8 +147,8 @@ func TestACLWithoutNeverWidens(t *testing.T) {
 			},
 		},
 	} {
-		if got := c.acl.without(account); !slices.Equal(got, c.want) {
-			t.Errorf("%s: without = %v, want %v", c.name, got, c.want)
+		if got := c.acl.limited(account, 0); !slices.Equal(got, c.want) {
+			t.Errorf("%s: limited(account, 0) = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

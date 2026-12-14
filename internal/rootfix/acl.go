@@ -125,22 +125,29 @@ func (a posixACL) with(entries ...aclEntry) posixACL {
 	return out.masked()
 }
 
-// without returns a without the entry for the account whose number is
-// uid, and every other entry kept, and no one's access widened: the mask,
-// which a chmod since the grant may have narrowed, never grows, as
-// setfacl -x's can, but narrows to what the named entries and the owning
-// group's left name; with no named entry left, it goes, and the owning group's
-// entry, which the group bits then are, keeps only what the mask let it
-// have. An ACL with no mask has no named entry either (parseACL), and
-// nothing to take out.
-func (a posixACL) without(uid uint32) posixACL {
+// limited returns a with the entry for the account whose number is uid
+// given no more of its rights than perm, or taken out for perm 0, and
+// every other entry kept, and no one's access widened: the mask, which a
+// chmod since the grant may have narrowed, never grows, as setfacl -x's
+// can, but narrows to what the named entries and the owning group's left
+// name; with no named entry left, it goes, and the owning group's entry,
+// which the group bits then are, keeps only what the mask let it have. An
+// ACL with no mask has no named entry either (parseACL), and nothing to
+// limit.
+func (a posixACL) limited(uid uint32, perm uint16) posixACL {
 	i := slices.IndexFunc(a, isMask)
 	if i < 0 {
 		return slices.Clone(a)
 	}
 	mask := a[i].perm
-	out := slices.DeleteFunc(slices.Clone(a), func(e aclEntry) bool {
-		return e.tag == tagUser && e.id == uid || e.tag == tagMask
+	out := slices.Clone(a)
+	for j := range out {
+		if out[j].tag == tagUser && out[j].id == uid {
+			out[j].perm &= perm
+		}
+	}
+	out = slices.DeleteFunc(out, func(e aclEntry) bool {
+		return e.tag == tagUser && e.id == uid && perm == 0 || e.tag == tagMask
 	})
 	union, named := out.named()
 	if !named {

@@ -195,10 +195,16 @@ func TestRevokeKeepsAChmodSinceTheGrant(t *testing.T) {
 }
 
 // A revoke of a folder that holds one that still needs access leaves that
-// one, and all in it, as they are; a folder inside one that still needs
-// access is within it, and Revoke isn't run on it.
+// one, and all in it, as they are, and the folders on the way down to it
+// search alone in their access ACLs, by which the account still reaches
+// it; all else in the folder loses the account's entries. A folder inside
+// one that still needs access is within it, and Revoke isn't run on it.
 func TestRevokeKeepsWantedFolders(t *testing.T) {
 	folder, _ := treeOf(t)
+	films, old := filepath.Join(folder, "films"), filepath.Join(folder, "films", "old")
+	if err := os.WriteFile(filepath.Join(old, "b.mkv"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	f := openTree(t, folder)
 	if keeps, err := f.KeepsACLs(); err != nil || !keeps {
 		t.Skipf("the test's filesystem keeps no ACLs: %v, %v", keeps, err)
@@ -207,19 +213,27 @@ func TestRevokeKeepsWantedFolders(t *testing.T) {
 	if left := f.Grant(account); left.Failed != 0 {
 		t.Fatalf("Grant failed: %+v", left)
 	}
-	films := filepath.Join(folder, "films")
-	if left := f.Revoke(account, []string{films, "/srv/media/gone"}); left.Failed != 0 {
+	if left := f.Revoke(account, []string{old, "/srv/media/gone"}); left.Failed != 0 {
 		t.Fatalf("Revoke failed: %+v", left)
 	}
-	if granted(t, folder, account) {
-		t.Error("the folder revoked keeps the account's entry")
-	}
-	for _, path := range []string{films, filepath.Join(films, "old")} {
-		if !granted(t, path, account) {
-			t.Errorf("%s, which still needs access, lost the account's entry", path)
+	isAccount := func(e aclEntry) bool { return e.tag == tagUser && e.id == account.UID }
+	for _, path := range []string{folder, films} {
+		if acl := aclAt(t, path, accessACL); !hasEntry(acl, userEntry(account.UID, 1)) {
+			t.Errorf("the access ACL of %s, on the way to a folder still wanted, = %v, want the account's entry search alone", path, acl)
+		}
+		if acl := aclAt(t, path, defaultACL); slices.ContainsFunc(acl, isAccount) {
+			t.Errorf("the default ACL of %s = %v, want no entry for the account", path, acl)
 		}
 	}
-	if acl := aclAt(t, filepath.Join(films, "a.mkv"), accessACL); !hasEntry(acl, userEntry(account.UID, 6)) {
+	for _, path := range []string{filepath.Join(folder, "notes"), filepath.Join(films, "a.mkv")} {
+		if acl := aclAt(t, path, accessACL); slices.ContainsFunc(acl, isAccount) {
+			t.Errorf("the access ACL of %s = %v, want no entry for the account", path, acl)
+		}
+	}
+	if !granted(t, old, account) || !hasEntry(aclAt(t, old, defaultACL), userEntry(account.UID, 7)) {
+		t.Errorf("%s, which still needs access, lost the account's entries: %v, %v", old, aclAt(t, old, accessACL), aclAt(t, old, defaultACL))
+	}
+	if acl := aclAt(t, filepath.Join(old, "b.mkv"), accessACL); !hasEntry(acl, userEntry(account.UID, 6)) {
 		t.Errorf("the ACL of a file in the folder still wanted = %v, want the account's entry", acl)
 	}
 }

@@ -91,8 +91,10 @@ func hasEntry(t *testing.T, path string, account Account) bool {
 // folder and file in it, by chmod -a run in each folder, as the grant
 // adds it: the entry each folder and file made after the grant inherited
 // too. A folder that still needs access keeps its entry, and all in it
-// theirs; a file with other links keeps its entry, and what a link leads
-// to is left as it is. A folder or file with no entry is no failure.
+// theirs, and the folder above it keeps search alone, by which the
+// account still reaches it; a file with other links keeps its entry, and
+// what a link leads to is left as it is. A folder or file with no entry
+// is no failure.
 func TestRevokeOnAMac(t *testing.T) {
 	account := testAccount(t)
 	folder, outside := treeOf(t)
@@ -152,10 +154,13 @@ func TestRevokeOnAMac(t *testing.T) {
 	if left := f.Revoke(account, []string{films}); left.Failed != 0 {
 		t.Errorf("Revoke left %+v, want no failure", left)
 	}
-	for _, dir := range []string{folder, made, filepath.Join(folder, "bare")} {
-		if granted(t, dir, account) || strings.Contains(aclOf(t, dir), "user:"+account.Name+" inherited allow") {
+	for _, dir := range []string{made, filepath.Join(folder, "bare")} {
+		if hasEntry(t, dir, account) {
 			t.Errorf("the ACL of %s = %q, want no entry for %s", dir, aclOf(t, dir), account.Name)
 		}
+	}
+	if got, want := aclOf(t, folder), " 0: user:"+account.Name+" allow search\n"; got != want {
+		t.Errorf("the ACL of the folder above one still wanted = %q, want %q: search alone", got, want)
 	}
 	for _, dir := range []string{films, filepath.Join(films, "old")} {
 		if !granted(t, dir, account) {

@@ -67,7 +67,7 @@ func (f *ShareFolder) KeepsACLs() (bool, error) {
 // Describe is what Grant does for account, in lines.
 func (f *ShareFolder) Describe(account Account) ([]string, error) {
 	return []string{
-		"ACL entry " + account.Name + " allow " + macRights + " on " + f.path + " and each folder in it",
+		"ACL entry " + grantEntry(account) + " on " + f.path + " and each folder in it",
 		"files there now keep their access; new ones get it",
 	}, nil
 }
@@ -82,13 +82,16 @@ func (f *ShareFolder) Describe(account Account) ([]string, error) {
 func (f *ShareFolder) Grant(account Account) Left {
 	return f.walkIn(&walker{
 		top:   f.top,
-		visit: func(fd int, _ entry) error { return chmodIn(fd, "+a", account.Name, ".") },
+		visit: func(fd int, _ entry) error { return chmodIn(fd, "+a", grantEntry(account), ".") },
 	})
 }
 
+// grantEntry is the ACL entry of a grant for account, as chmod takes it.
+func grantEntry(account Account) string { return account.Name + " allow " + macRights }
+
 // DescribeRevoke is what Revoke does for account, in lines.
 func (f *ShareFolder) DescribeRevoke(account Account) []string {
-	return []string{"remove the ACL entry " + account.Name + " allow " + macRights + " from " + f.path + " and all in it, but the share folders in it"}
+	return []string{"remove the ACL entry " + grantEntry(account) + " from " + f.path + " and all in it, but the share folders in it, and search on the folders down to them"}
 }
 
 // Revoke takes the account's entry, its grant's or one inherited from it,
@@ -98,19 +101,27 @@ func (f *ShareFolder) DescribeRevoke(account Account) []string {
 // folder, and does not follow if it is a link (-h): a name swapped for
 // something else since the walker looked at it can only lose the
 // account's entry. The folders of wanted, the share folders that still
-// need access, and all in them, keep theirs. The process returns to its
-// own folder afterwards. It returns what it left as it was.
+// need access, and all in them, keep theirs, and the folders on the way
+// down to them get an entry for search alone (kept), which stays after
+// those share folders go: no record says which folders above them have
+// it. The process returns to its own folder afterwards. It returns what
+// it left as it was.
 func (f *ShareFolder) Revoke(account Account, wanted []string) Left {
-	keep, err := keptFolders(wanted)
+	k, err := keptFolders(wanted)
 	if err != nil {
 		return Left{Failed: 1, Failure: err}
 	}
 	return f.walkIn(&walker{
-		top:        f.top,
-		files:      true,
-		keep:       keep,
-		visit:      func(fd int, _ entry) error { return chmodIn(fd, "-a", account.Name, ".") },
-		visitFiles: func(dir int, names []string) error { return chmodIn(dir, "-a", account.Name, names...) },
+		top:   f.top,
+		files: true,
+		keep:  k.folders,
+		visit: func(fd int, e entry) error {
+			if err := chmodIn(fd, "-a", grantEntry(account), "."); err != nil || !k.above[e.id()] {
+				return err
+			}
+			return chmodIn(fd, "+a", account.Name+" allow search", ".")
+		},
+		visitFiles: func(dir int, names []string) error { return chmodIn(dir, "-a", grantEntry(account), names...) },
 	})
 }
 
@@ -132,20 +143,20 @@ func (f *ShareFolder) walkIn(w *walker) Left {
 // limit on a command's arguments.
 const chmodBatch = 256
 
-// chmodIn runs chmod with op, +a or -a, and the entry of a grant for
-// account, on names in the folder open as fd, after entering it, not
-// following a name that is a link (-h). Each name goes as ./name, so none
-// reads as an option. For -a, a name with no such entry to take off, which
-// chmod says by "No ACL present" or "Entry not found", or gone since it
-// was listed, is left as it is: macOS has no call to read an ACL without
-// cgo.
-func chmodIn(fd int, op, account string, names ...string) error {
+// chmodIn runs chmod with op, +a or -a, and ace, an ACL entry, on names in
+// the folder open as fd, after entering it, not following a name that is
+// a link (-h). Each name goes as ./name, so none reads as an option. For
+// -a, a name with no such entry to take off, which chmod says by "No ACL
+// present" or "Entry not found", or gone since it was listed, is left as
+// it is: macOS has no call to read an ACL without cgo. chmod +a adds no
+// entry a file has already.
+func chmodIn(fd int, op, ace string, names ...string) error {
 	if err := unix.Fchdir(fd); err != nil {
 		return err
 	}
 	for len(names) > 0 {
 		n := min(len(names), chmodBatch)
-		args := []string{"-h", op, account + " allow " + macRights}
+		args := []string{"-h", op, ace}
 		for _, name := range names[:n] {
 			args = append(args, "./"+name)
 		}

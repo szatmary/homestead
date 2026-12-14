@@ -37,10 +37,10 @@ import (
 // folders it gave access to (Env.ReadRecord) that no writable share has
 // any more: a share deleted, made read-only, or moved. It opens and checks
 // each the same way, and revokes through it, keeping the folders still
-// wanted, and all in them. A folder that is gone, or that lies in one
-// still wanted, has nothing taken back. Each run that ends records the
-// folders wanted then, and those whose revoke failed, which the next run
-// tries again.
+// wanted, and all in them, and search on the folders down to them. A
+// folder that is gone, or that lies in one still wanted, has nothing taken
+// back. Each run that ends records the folders wanted then, and those
+// whose revoke failed, which the next run tries again.
 
 // mountinfoPath is the file that says what is mounted where, which the fix
 // reads on Linux to find a folder's ZFS dataset.

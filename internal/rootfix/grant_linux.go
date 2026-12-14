@@ -123,21 +123,24 @@ func grantACLs(fd int, e entry, account, owner, group uint32) error {
 
 // DescribeRevoke is what Revoke does for account, in lines.
 func (f *ShareFolder) DescribeRevoke(account Account) []string {
-	return []string{"remove the ACL entries of " + account.Name + ", access and default, from " + f.path + " and all in it, but the share folders in it"}
+	return []string{"remove the ACL entries of " + account.Name + ", access and default, from " + f.path + " and all in it, but the share folders in it, and search on the folders down to them"}
 }
 
 // Revoke takes the entries for account, access and default, out of the
 // ACLs of the folder and all in it, as Grant walks, through descriptors
 // alone: but for the folders of wanted, the share folders that still need
-// access, and all in them, which keep theirs. Every other entry stays. It
-// returns what it left as it was.
+// access, and all in them, which keep theirs, and the folders on the way
+// down to them, whose access entry keeps search alone (kept). Every other
+// entry stays. The search stays after those share folders go: no record
+// says which folders above them have it. It returns what it left as it
+// was.
 func (f *ShareFolder) Revoke(account Account, wanted []string) Left {
-	keep, err := keptFolders(wanted)
+	k, err := keptFolders(wanted)
 	if err != nil {
 		return Left{Failed: 1, Failure: err}
 	}
-	w := &walker{top: f.top, files: true, keep: keep, visit: func(fd int, e entry) error {
-		return revokeACLs(fd, e, account.UID)
+	w := &walker{top: f.top, files: true, keep: k.folders, visit: func(fd int, e entry) error {
+		return revokeACLs(fd, e, account.UID, k.above[e.id()])
 	}}
 	w.run(f.dir, f.path)
 	return w.left
@@ -145,23 +148,29 @@ func (f *ShareFolder) Revoke(account Account, wanted []string) Left {
 
 // revokeACLs takes the entries for account out of the ACLs of the file
 // open as fd, which is e: its access ACL, and, on a folder, its default
-// ACL.
-func revokeACLs(fd int, e entry, account uint32) error {
-	if err := dropEntry(fd, accessACL, account); err != nil || e.typ() != unix.S_IFDIR {
+// ACL; on a folder above one still wanted (above), its access entry keeps
+// search.
+func revokeACLs(fd int, e entry, account uint32, above bool) error {
+	var search uint16
+	if above {
+		search = 1
+	}
+	if err := limitEntry(fd, accessACL, account, search); err != nil || e.typ() != unix.S_IFDIR {
 		return err
 	}
-	return dropEntry(fd, defaultACL, account)
+	return limitEntry(fd, defaultACL, account, 0)
 }
 
-// dropEntry takes the entry for account out of the ACL of the file open as
-// fd that the extended attribute name keeps, if it has one (without). An
-// access ACL left with no named entry the kernel keeps as mode bits.
-func dropEntry(fd int, name string, account uint32) error {
+// limitEntry gives the entry for account, in the ACL of the file open as
+// fd that the extended attribute name keeps, if it has one, no more than
+// perm; none takes it out (limited). An access ACL left with no named
+// entry the kernel keeps as mode bits.
+func limitEntry(fd int, name string, account uint32, perm uint16) error {
 	acl, err := readACL(fd, name)
 	if err != nil || !slices.ContainsFunc(acl, func(e aclEntry) bool { return e.tag == tagUser && e.id == account }) {
 		return err
 	}
-	return unix.Fsetxattr(fd, name, acl.without(account).encode(), 0)
+	return unix.Fsetxattr(fd, name, acl.limited(account, perm).encode(), 0)
 }
 
 // mergeACL merges entries into the ACL of the file open as fd that the

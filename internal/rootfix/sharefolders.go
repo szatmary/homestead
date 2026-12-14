@@ -216,55 +216,95 @@ type fileID struct{ dev, ino uint64 }
 
 func (e entry) id() fileID { return fileID{e.dev, e.ino} }
 
-// keptFolders returns what the folders at paths are on disk, through their
-// links: the share folders that still need access, which a revoke leaves
-// as they are. A path that leads nowhere is left out.
-func keptFolders(paths []string) (map[fileID]bool, error) {
-	keep := map[fileID]bool{}
+// kept is what a revoke keeps of the account's access: the share folders
+// that still need it, which it leaves as they are, and all in them; and
+// the folders above them, which keep search alone, by which the account
+// still reaches them. Each is what it is on disk.
+type kept struct {
+	folders map[fileID]bool
+	above   map[fileID]bool
+}
+
+// keptFolders returns what a revoke keeps for the folders at paths,
+// through their links: each, and each folder above it, to /, as its ".."
+// leads. A path that leads nowhere is left out.
+func keptFolders(paths []string) (kept, error) {
+	k := kept{folders: map[fileID]bool{}, above: map[fileID]bool{}}
 	for _, path := range paths {
-		e, err := entryOfPath(path)
+		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 		switch {
 		case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
 			continue
 		case err != nil:
-			return nil, &os.PathError{Op: "stat", Path: path, Err: err}
+			return kept{}, &os.PathError{Op: "open", Path: path, Err: err}
 		}
-		keep[e.id()] = true
+		e, err := entryOf(fd)
+		if err == nil {
+			k.folders[e.id()] = true
+			err = climb(fd, func(up entry) bool {
+				k.above[up.id()] = true
+				return true
+			})
+		}
+		unix.Close(fd)
+		if err != nil {
+			return kept{}, fmt.Errorf("%s: %w", path, err)
+		}
 	}
-	return keep, nil
+	return k, nil
+}
+
+// climb opens each folder above the one open as fd in turn, through "..",
+// never by path, and gives what each is to up, to /, which is its own
+// "..", or until up returns false.
+func climb(fd int, up func(e entry) bool) error {
+	here, err := entryOf(fd)
+	if err != nil {
+		return err
+	}
+	fd, err = unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { unix.Close(fd) }()
+	for {
+		parent, err := unix.Openat(fd, "..", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return fmt.Errorf("the folder above: %w", err)
+		}
+		unix.Close(fd)
+		fd = parent
+		e, err := entryOf(fd)
+		if err != nil {
+			return fmt.Errorf("the folder above: %w", err)
+		}
+		if e.id() == here.id() || !up(e) {
+			return nil
+		}
+		here = e
+	}
 }
 
 // Within reports whether the folder is one of the folders at wanted,
 // through their links, or inside one: a folder whose access is still
 // needed, which no revoke is for. It looks from the folder it holds up
-// through each "..", to /, never by path.
+// through each "..", to /, never by path (climb).
 func (f *ShareFolder) Within(wanted []string) (bool, error) {
-	keep, err := keptFolders(wanted)
+	k, err := keptFolders(wanted)
 	if err != nil {
 		return false, err
 	}
-	fd, err := unix.Openat(int(f.dir.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
+	within := k.folders[f.top.id()]
+	if within {
+		return true, nil
+	}
+	if err := climb(int(f.dir.Fd()), func(up entry) bool {
+		within = k.folders[up.id()]
+		return !within
+	}); err != nil {
 		return false, fmt.Errorf("%s: %w", f.path, err)
 	}
-	defer func() { unix.Close(fd) }()
-	for here := f.top; !keep[here.id()]; {
-		parent, err := unix.Openat(fd, "..", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-		if err != nil {
-			return false, fmt.Errorf("the folder above one on %s: %w", f.path, err)
-		}
-		unix.Close(fd)
-		fd = parent
-		up, err := entryOf(fd)
-		if err != nil {
-			return false, fmt.Errorf("the folder above one on %s: %w", f.path, err)
-		}
-		if up.id() == here.id() { // / is its own ".."
-			return false, nil
-		}
-		here = up
-	}
-	return true, nil
+	return within, nil
 }
 
 // walker walks a share's folder from its descriptor (run), and visits each
