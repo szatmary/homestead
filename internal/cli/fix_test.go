@@ -546,12 +546,14 @@ const (
 
 // fakeFolder is a share's folder on the test's machine, as the fix opens
 // it: where it leads, its mount's ID, whether its filesystem keeps ACLs,
-// what its grant leaves out, and what its revoke leaves out.
+// what its grant leaves out, whether its grant is cut short, and what its
+// revoke leaves out.
 type fakeFolder struct {
 	path       string
 	mount      uint64
 	noACLs     bool
 	left       rootfix.Left
+	cutShort   bool
 	revokeLeft rootfix.Left
 
 	m    *machine
@@ -572,8 +574,15 @@ func (f *fakeFolder) Grant(a rootfix.Account) rootfix.Left {
 		f.m.ran = append(f.m.ran, "grant through a closed folder")
 	}
 	f.m.ran = append(f.m.ran, "grant "+f.path+" for "+a.Name)
+	if f.cutShort {
+		panic(errGrantCutShort)
+	}
 	return f.left
 }
+
+// errGrantCutShort is what a grant that is cut short panics with: the run
+// ends there, as at the helper's time limit, or on Ctrl-C.
+var errGrantCutShort = errors.New("the grant was cut short")
 
 // Within reports whether the folder is one of wanted, or inside one, by
 // its path.
@@ -935,6 +944,28 @@ func TestFixShareFoldersRecordsWhatItGranted(t *testing.T) {
 		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 1, %q", r, m.recorded, m.wroteRecord, want)
 	}
 	wantClosed(t, m)
+}
+
+// A run cut short in a grant, as at the helper's time limit or on Ctrl-C,
+// has recorded the folders it was to grant before the first grant ran:
+// what that grant gave stays known, for a revoke to take it back.
+func TestFixShareFoldersRecordsAGrantBeforeItRuns(t *testing.T) {
+	m := sharesHere()
+	m.record = []string{"/srv/old"}
+	m.shareFolders["/srv/old"] = &fakeFolder{path: "/srv/old", mount: 22}
+	m.shareFolders["/srv/media"].cutShort = true
+	u := fixUser(t, m, nil, true, false)
+	func() {
+		defer func() {
+			if p := recover(); p != errGrantCutShort {
+				t.Fatalf("the run ended with %v, want the grant cut short", p)
+			}
+		}()
+		u.run("", "fix", "--yes")
+	}()
+	if want := []string{"/srv/old", "/srv/media"}; !m.wroteRecord || !slices.Equal(m.recorded, want) {
+		t.Errorf("recorded %q (written: %v), want %q: the record as it was, and the folder to grant", m.recorded, m.wroteRecord, want)
+	}
 }
 
 // A grant that fails on one file in a folder gave access to all else in

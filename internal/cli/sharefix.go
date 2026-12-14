@@ -40,13 +40,14 @@ import (
 // wanted, and all in them, and search on the folders down to them. A
 // folder that is gone, or that lies in one still wanted, has nothing taken
 // back. The record each run leaves is the one it read, with each folder
-// a grant ran on, whatever the grant left, and each folder still wanted
-// that a revoke kept, which keeps the access the fix gave it; less each
-// folder whose revoke succeeded, and each that is gone. A folder whose
-// revoke failed or was refused stays, for the next run to try again, as
-// does one inside a folder still wanted. A folder Homestead could write in
-// already, or whose grant was refused, is never recorded: its revoke would
-// take access the fix never gave.
+// a grant ran on, whatever the grant left, which is recorded before the
+// first grant runs, so that a run cut short still knows it; and each
+// folder still wanted that a revoke kept, which keeps the access the fix
+// gave it; less each folder whose revoke succeeded, and each that is
+// gone. A folder whose revoke failed or was refused stays, for the next
+// run to try again, as does one inside a folder still wanted. A folder
+// Homestead could write in already, or whose grant was refused, is never
+// recorded: its revoke would take access the fix never gave.
 
 // mountinfoPath is the file that says what is mounted where, which the fix
 // reads on Linux to find a folder's ZFS dataset.
@@ -192,6 +193,16 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 	if agreed, err := c.agree(question, yes); !agreed || err != nil {
 		return true, errors.Join(append(failed, err)...)
 	}
+	if len(grants) > 0 {
+		// Recorded first: a run cut short in a grant, as at the helper's
+		// time limit or on Ctrl-C, still knows what it gave.
+		for _, g := range grants {
+			add(g.path)
+		}
+		if err := c.record(record); err != nil {
+			return true, errors.Join(append(failed, err)...)
+		}
+	}
 	for _, g := range grants {
 		if g.dataset != "" {
 			if err := c.runCommands([][]string{rootfix.ZFSACLCommand(g.dataset)}); err != nil {
@@ -200,7 +211,6 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			fmt.Fprintf(c.out, "%s: ACLs are on for %s now\n", doctor.ShareFoldersCheck, g.dataset)
 		}
 		left := g.folder.Grant(account)
-		add(g.path)
 		words := left.Words()
 		if words != "" {
 			fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, g.path, words)
