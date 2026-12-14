@@ -36,3 +36,24 @@ func TestHelperRefusesWithoutSetuidRoot(t *testing.T) {
 		t.Errorf("the helper = %v, stdout %q, stderr %q; want exit 1, and on stderr only %q", err, stdout.String(), stderr.String(), "homestead-fix: not setuid root\n")
 	}
 }
+
+// The helper's exit status is the fix's: 0, with nothing more said, when
+// it did all it had to; otherwise 1, with what failed on the last line, on
+// one line however many things failed.
+func TestFinishSaysWhatFailedLast(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code int
+		line string
+	}{
+		{nil, 0, ""},
+		{errors.New("apt-get update failed: exit status 100"), 1, "homestead-fix: apt-get update failed: exit status 100\n"},
+		{errors.Join(errors.New("Share folders: /srv/media: a system folder"), errors.New("Share folders: /srv/films: no such folder")), 1,
+			"homestead-fix: Share folders: /srv/media: a system folder; Share folders: /srv/films: no such folder\n"},
+	} {
+		var out bytes.Buffer
+		if code := finish(tc.err, &out); code != tc.code || out.String() != tc.line {
+			t.Errorf("finish(%v) = %d, printing %q; want %d, printing %q", tc.err, code, out.String(), tc.code, tc.line)
+		}
+	}
+}

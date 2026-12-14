@@ -54,8 +54,9 @@ type folderGrant struct {
 func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err error) {
 	folders, err := c.shareFolders(d)
 	if err != nil {
-		fmt.Fprintf(c.out, "This machine's daemon didn't list its share folders (%s), so none are fixed.\n", daemonError(err))
-		return true, ErrReported
+		why := daemonError(err)
+		fmt.Fprintf(c.out, "This machine's daemon didn't list its share folders (%s), so none are fixed.\n", why)
+		return true, Reported(fmt.Errorf("the daemon didn't list its share folders (%s)", why))
 	}
 	var cantWrite []string
 	for _, f := range folders {
@@ -80,7 +81,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			err = errors.Join(err, g.folder.Close())
 		}
 	}()
-	var refused error
+	var failed []error       // what failed, folder by folder, which the fix has said
 	zfs := map[string]bool{} // the datasets with ACLs off, which the first grant on each turns on
 	for _, path := range cantWrite {
 		g, why, err := c.grantFor(d, path, account, zfs)
@@ -89,13 +90,13 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 		}
 		if why != "" {
 			fmt.Fprintf(c.out, "%s: %s: %s; left as it is\n", doctor.ShareFoldersCheck, path, why)
-			refused = ErrReported
+			failed = append(failed, folderFailed(path, why))
 			continue
 		}
 		grants = append(grants, g)
 	}
 	if len(grants) == 0 {
-		return true, refused
+		return true, errors.Join(failed...)
 	}
 	for _, g := range grants {
 		fmt.Fprintf(c.out, "%s: Homestead can't write %s\n", doctor.ShareFoldersCheck, g.path)
@@ -107,9 +108,8 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 		}
 	}
 	if agreed, err := c.agree("Give Homestead write access to these?", yes); !agreed || err != nil {
-		return true, errors.Join(refused, err)
+		return true, errors.Join(append(failed, err)...)
 	}
-	failed := refused
 	for _, g := range grants {
 		if g.dataset != "" {
 			if err := c.runCommands([][]string{rootfix.ZFSACLCommand(g.dataset)}); err != nil {
@@ -118,14 +118,21 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			fmt.Fprintf(c.out, "%s: ACLs are on for %s now\n", doctor.ShareFoldersCheck, g.dataset)
 		}
 		left := g.folder.Grant(account)
-		if words := left.Words(); words != "" {
+		words := left.Words()
+		if words != "" {
 			fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, g.path, words)
 		}
 		if left.Failed > 0 {
-			failed = ErrReported
+			failed = append(failed, folderFailed(g.path, words))
 		}
 	}
-	return true, errors.Join(failed, c.checkAgain(d, grants))
+	return true, errors.Join(append(failed, c.checkAgain(d, grants))...)
+}
+
+// folderFailed is what failed for the share folder at path, in words, which
+// the fix has said: a Reported error.
+func folderFailed(path, words string) error {
+	return Reported(fmt.Errorf("%s: %s: %s", doctor.ShareFoldersCheck, path, words))
 }
 
 // shareFolders returns the folders of the writable shares on this node, as
@@ -239,17 +246,18 @@ func ruleWords(err error) string {
 }
 
 // checkAgain has the daemon check the folders of grants again, once they
-// have run, and says how each stands: ErrReported if one still can't be
-// written in.
+// have run, and says how each stands: each that still can't be written in
+// is in its Reported error.
 func (c *invocation) checkAgain(d *daemonClient, grants []folderGrant) error {
 	after, err := c.shareFolders(d)
 	if err != nil {
-		fmt.Fprintf(c.out, "This machine's daemon didn't check its share folders again (%s).\n", daemonError(err))
-		return ErrReported
+		why := daemonError(err)
+		fmt.Fprintf(c.out, "This machine's daemon didn't check its share folders again (%s).\n", why)
+		return Reported(fmt.Errorf("the daemon didn't check its share folders again (%s)", why))
 	}
-	var still error
+	var still []error
 	for _, g := range grants {
-		words := "no longer a writable share's here"
+		words, ok := "no longer a writable share's here", true
 		for _, f := range after {
 			if f.GetPath() != g.path {
 				continue
@@ -258,12 +266,15 @@ func (c *invocation) checkAgain(d *daemonClient, grants []folderGrant) error {
 			case pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_UNSPECIFIED:
 				words = "Homestead can write there now"
 			case pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE:
-				words, still = "Homestead still can't write there", ErrReported
+				words, ok = "Homestead still can't write there", false
 			default:
-				words, still = "still can't be used: "+plain(p), ErrReported
+				words, ok = "still can't be used: "+plain(p), false
 			}
 		}
 		fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, g.path, words)
+		if !ok {
+			still = append(still, folderFailed(g.path, words))
+		}
 	}
-	return still
+	return errors.Join(still...)
 }

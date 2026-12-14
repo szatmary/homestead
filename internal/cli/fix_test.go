@@ -737,3 +737,41 @@ func TestFixShareFoldersOnAMac(t *testing.T) {
 	}
 	wantClosed(t, m)
 }
+
+// The error of a fix that fails says what failed, each thing on a line of
+// its own, for homestead-fix to print last; the fix has printed it
+// already, so homestead fix doesn't print it again (ErrReported). A folder
+// granted in the same run leaves its refused neighbour's reason the error.
+func TestFixErrorSaysWhatFailed(t *testing.T) {
+	refusedAndGranted := sharesHere()
+	refusedAndGranted.refused = map[string]error{"/srv/lib": &hostfolder.SystemFolderError{Dir: "/var"}}
+	refusedAndGranted.folders = [][]*pb.LocalShareFolder{
+		{{Path: "/srv/lib", Problem: cantWrite}, {Path: "/srv/media", Problem: cantWrite}},
+		{{Path: "/srv/lib", Problem: cantWrite}, {Path: "/srv/media"}},
+	}
+	grantFailed := sharesHere()
+	grantFailed.shareFolders["/srv/media"].left = rootfix.Left{Failed: 1, Failure: errors.New(`"/srv/media/a": operation not permitted`)}
+	stillCantWrite := sharesHere()
+	stillCantWrite.folders[1] = []*pb.LocalShareFolder{{Path: "/srv/media", Problem: cantWrite}}
+	noList := everythingHere()
+	noList.foldersErr = connect.NewError(connect.CodeUnavailable, "no list of shares yet")
+	for _, tc := range []struct {
+		name string
+		m    *machine
+		want string
+	}{
+		{"a fix by hand", &machine{files: map[string]string{osRelease: debian12}, programs: []string{"newuidmap"}}, "Podman: no command for this system: install it yourself"},
+		{"a refused folder", refusedAndGranted, "Share folders: /srv/lib: a system folder"},
+		{"a grant that failed", grantFailed, `Share folders: /srv/media: 1 failed, the first "/srv/media/a": operation not permitted`},
+		{"a folder still not writable", stillCantWrite, "Share folders: /srv/media: Homestead still can't write there"},
+		{"no list of folders", noList, "the daemon didn't list its share folders (unavailable)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := fixUser(t, tc.m, nil, true, false)
+			err := Command([]string{"fix", "--yes"}, strings.NewReader(""), io.Discard, u.env)
+			if err == nil || err.Error() != tc.want || !errors.Is(err, ErrReported) {
+				t.Errorf("homestead fix --yes = %v, want %q, marked ErrReported", err, tc.want)
+			}
+		})
+	}
+}

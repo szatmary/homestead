@@ -154,10 +154,18 @@ type Env struct {
 
 // Run runs the tool's command that args name, with stdin as its standard
 // input, and returns the exit status, as Exit makes it from the command's
-// error: a command line that names no command of the tool is a usage error.
+// error (Command).
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer, env Env) int {
+	return Exit(Command(args, stdin, stdout, env), stderr)
+}
+
+// Command runs the tool's command that args name, with stdin as its
+// standard input, and returns its error, whose text says what failed: a
+// command line that names no command of the tool is a usage error, and an
+// error marked ErrReported the command has printed already.
+func Command(args []string, stdin io.Reader, stdout io.Writer, env Env) error {
 	c := &invocation{stdin: stdin, in: bufio.NewReader(stdin), out: stdout, env: env}
-	return Exit(c.run(args), stderr)
+	return c.run(args)
 }
 
 // Exit returns the exit status of a command of the homestead binary whose
@@ -197,9 +205,18 @@ type ShareFolder interface {
 
 // ErrReported marks the error of a command that has reported it already, as
 // the daemon does to its log file: Exit returns 1 for it, and does not print
-// it again. A command marks its error err with
-// fmt.Errorf("%w: %w", ErrReported, err).
+// it again. A command marks its error with Reported.
 var ErrReported = errors.New("the error is reported already")
+
+// Reported returns err marked ErrReported, with err's own text, which says
+// what failed.
+func Reported(err error) error { return reportedError{err} }
+
+// reportedError is an error marked ErrReported.
+type reportedError struct{ err error }
+
+func (e reportedError) Error() string   { return e.err.Error() }
+func (e reportedError) Unwrap() []error { return []error{ErrReported, e.err} }
 
 // invocation is one run of the tool: its standard streams, and its Env.
 type invocation struct {

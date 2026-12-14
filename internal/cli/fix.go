@@ -45,7 +45,7 @@ func (c *invocation) fix(args []string) error {
 		return errors.New("homestead fix needs root: run " + doctor.FixCommand)
 	}
 	var said bool
-	var reported error // a step's ErrReported: the next step runs all the same
+	var reported error // a step's Reported error: the next step runs all the same
 	if c.env.Linux {
 		if said, err = c.fixSystem(d, yes); err != nil && !errors.Is(err, ErrReported) {
 			return err
@@ -89,12 +89,13 @@ func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
 	if len(fixes) == 0 {
 		return false, nil
 	}
-	runnable, byHand := false, false
+	runnable := false
+	var byHand []error // what a person does, by check
 	for _, f := range fixes {
 		fmt.Fprintf(c.out, "%s: %s\n", f.Check, f.Found)
 		if f.ByHand != "" {
 			fmt.Fprintf(c.out, "  %s\n", f.ByHand)
-			byHand = true
+			byHand = append(byHand, fmt.Errorf("%s: %s", f.Check, f.ByHand))
 		}
 		for _, file := range f.Files {
 			fmt.Fprintf(c.out, "  write %s\n", file.Path)
@@ -106,8 +107,8 @@ func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
 		}
 	}
 	switch {
-	case !runnable && byHand:
-		return true, ErrReported
+	case !runnable && len(byHand) > 0:
+		return true, Reported(errors.Join(byHand...))
 	case !runnable: // what was found is all there is to say
 		return true, nil
 	}
@@ -128,15 +129,16 @@ func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
 }
 
 // agree asks question, and reports whether the user agrees: at once, with
-// --yes, and never with no terminal to ask on, which it says, as
-// ErrReported. An answer that isn't yes runs nothing, which it says.
+// --yes, and never with no terminal to ask on, which it says, and returns
+// as a Reported error. An answer that isn't yes runs nothing, which it
+// says.
 func (c *invocation) agree(question string, yes bool) (bool, error) {
 	if yes {
 		return true, nil
 	}
 	if !c.env.IsTerminal {
 		fmt.Fprintln(c.out, "No terminal to confirm on, so nothing was run.")
-		return false, ErrReported
+		return false, Reported(errors.New("no terminal to confirm on, so nothing was run"))
 	}
 	fmt.Fprint(c.out, question+" [y/N] ")
 	reply, err := c.readLine("the answer to whether to run the commands")

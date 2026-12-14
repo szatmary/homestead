@@ -118,7 +118,7 @@ func runDaemon(args []string) (err error) {
 				err = errors.Join(err, failed)
 				return
 			}
-			err = fmt.Errorf("%w: %w", cli.ErrReported, err)
+			err = cli.Reported(err)
 		}()
 	}
 	version, err := versionFrom(debug.ReadBuildInfo())

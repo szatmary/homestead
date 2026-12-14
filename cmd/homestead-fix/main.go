@@ -8,14 +8,16 @@
 // its socket.
 //
 // It exits 0 when everything was fixed, or there was nothing to fix; any
-// other result exits non-zero, with its reason on the last line of its
-// output.
+// other result exits 1, with its reason on the last line of its output,
+// on stderr.
 package main
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"strings"
 
 	"github.com/szatmary/homestead/internal/cli"
 )
@@ -26,5 +28,18 @@ func main() {
 		os.Exit(1)
 	}
 	// The daemon's socket is a path, which a plain net.Dialer dials.
-	os.Exit(cli.Run([]string{"fix", "--yes"}, os.Stdin, os.Stdout, os.Stderr, cli.ProcessEnv(&net.Dialer{})))
+	err := cli.Command([]string{"fix", "--yes"}, os.Stdin, os.Stdout, cli.ProcessEnv(&net.Dialer{}))
+	os.Exit(finish(err, os.Stderr))
+}
+
+// finish returns the exit status of a fix whose error is err: 0 for none;
+// otherwise 1, once it has printed what failed on stderr, on one line,
+// which is the last the helper prints. The fix has printed what failed
+// already, as it went, but other lines may have followed it.
+func finish(err error, stderr io.Writer) int {
+	if err == nil {
+		return 0
+	}
+	fmt.Fprintf(stderr, "homestead-fix: %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
+	return 1
 }
