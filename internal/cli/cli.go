@@ -210,8 +210,9 @@ type ShareFolder interface {
 	Within(wanted []string) (bool, error)
 	DescribeRevoke(account rootfix.Account) []string // the revoke, in lines
 	// Revoke takes the account's access back, but from the folders at
-	// wanted, and all in them.
-	Revoke(account rootfix.Account, wanted []string) rootfix.Left
+	// wanted, and all in them; it returns what it left as it was, and the
+	// folders of wanted it met in the folder, which keep their access.
+	Revoke(account rootfix.Account, wanted []string) (rootfix.Left, []string)
 	Close() error
 }
 

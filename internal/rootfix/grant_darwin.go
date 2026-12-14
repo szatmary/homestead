@@ -80,10 +80,9 @@ func (f *ShareFolder) Describe(account Account) ([]string, error) {
 // returns to its own folder afterwards. It returns what it left as it
 // was.
 func (f *ShareFolder) Grant(account Account) Left {
-	return f.walkIn(&walker{
-		top:   f.top,
-		visit: func(fd int, _ entry) error { return chmodIn(fd, "+a", grantEntry(account), ".") },
-	})
+	w := &walker{top: f.top, visit: func(fd int, _ entry) error { return chmodIn(fd, "+a", grantEntry(account), ".") }}
+	f.walkIn(w)
+	return w.left
 }
 
 // grantEntry is the ACL entry of a grant for account, as chmod takes it.
@@ -104,14 +103,16 @@ func (f *ShareFolder) DescribeRevoke(account Account) []string {
 // need access, and all in them, keep theirs, and the folders on the way
 // down to them get an entry for search alone (kept), which stays after
 // those share folders go: no record says which folders above them have
-// it. The process returns to its own folder afterwards. It returns what
-// it left as it was.
-func (f *ShareFolder) Revoke(account Account, wanted []string) Left {
+// it. The process returns to
+// its own folder afterwards. It returns what it left as it was, and the
+// folders of wanted it met in the folder, by their paths in wanted, which
+// keep the access the grant gave them.
+func (f *ShareFolder) Revoke(account Account, wanted []string) (Left, []string) {
 	k, err := keptFolders(wanted)
 	if err != nil {
-		return Left{Failed: 1, Failure: err}
+		return Left{Failed: 1, Failure: err}, nil
 	}
-	return f.walkIn(&walker{
+	w := &walker{
 		top:   f.top,
 		files: true,
 		keep:  k.folders,
@@ -122,21 +123,23 @@ func (f *ShareFolder) Revoke(account Account, wanted []string) Left {
 			return chmodIn(fd, "+a", account.Name+" allow search", ".")
 		},
 		visitFiles: func(dir int, names []string) error { return chmodIn(dir, "-a", grantEntry(account), names...) },
-	})
+	}
+	f.walkIn(w)
+	return w.left, w.kept
 }
 
 // walkIn runs w on the folder, and returns the process to its own folder,
 // which w's visits leave.
-func (f *ShareFolder) walkIn(w *walker) Left {
+func (f *ShareFolder) walkIn(w *walker) {
 	cwd, err := unix.Open(".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return Left{Failed: 1, Failure: fmt.Errorf("open this process's folder: %w", err)}
+		w.fail(".", fmt.Errorf("open this process's folder: %w", err))
+		return
 	}
 	w.run(f.dir, f.path)
 	if err := errors.Join(unix.Fchdir(cwd), unix.Close(cwd)); err != nil {
 		w.fail(".", fmt.Errorf("return to this process's folder: %w", err))
 	}
-	return w.left
 }
 
 // chmodBatch is how many names one chmod gets, well inside the Mac's

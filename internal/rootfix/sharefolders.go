@@ -217,11 +217,12 @@ type fileID struct{ dev, ino uint64 }
 func (e entry) id() fileID { return fileID{e.dev, e.ino} }
 
 // kept is what a revoke keeps of the account's access: the share folders
-// that still need it, which it leaves as they are, and all in them; and
-// the folders above them, which keep search alone, by which the account
-// still reaches them. Each is what it is on disk.
+// that still need it, which it leaves as they are, and all in them, each
+// with the paths of wanted that lead to it; and the folders above them,
+// which keep search alone, by which the account still reaches them. Each
+// is what it is on disk.
 type kept struct {
-	folders map[fileID]bool
+	folders map[fileID][]string
 	above   map[fileID]bool
 }
 
@@ -229,7 +230,7 @@ type kept struct {
 // through their links: each, and each folder above it, to /, as its ".."
 // leads. A path that leads nowhere is left out.
 func keptFolders(paths []string) (kept, error) {
-	k := kept{folders: map[fileID]bool{}, above: map[fileID]bool{}}
+	k := kept{folders: map[fileID][]string{}, above: map[fileID]bool{}}
 	for _, path := range paths {
 		fd, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC, 0)
 		switch {
@@ -240,7 +241,7 @@ func keptFolders(paths []string) (kept, error) {
 		}
 		e, err := entryOf(fd)
 		if err == nil {
-			k.folders[e.id()] = true
+			k.folders[e.id()] = append(k.folders[e.id()], path)
 			err = climb(fd, func(up entry) bool {
 				k.above[up.id()] = true
 				return true
@@ -296,7 +297,7 @@ func (f *ShareFolder) Within(wanted []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	within := k.folders[f.top.id()]
+	_, within := k.folders[f.top.id()]
 	if within {
 		return true, nil
 	}
@@ -304,7 +305,7 @@ func (f *ShareFolder) Within(wanted []string) (bool, error) {
 		if up.dev != f.top.dev || up.mnt != f.top.mnt {
 			return false
 		}
-		within = k.folders[up.id()]
+		_, within = k.folders[up.id()]
 		return !within
 	}); err != nil {
 		return false, fmt.Errorf("%s: %w", f.path, err)
@@ -318,15 +319,16 @@ func (f *ShareFolder) Within(wanted []string) (bool, error) {
 // set, it visits the files by name instead: once it has walked a folder,
 // it gives visitFiles the folder's descriptor and the names of the files
 // in it with one link. It never enters a folder in keep, which keeps all
-// in it as it is. What it doesn't visit, and what a visit fails on, it
-// counts in left.
+// in it as it is, and notes the paths keep gives it in kept. What it
+// doesn't visit, and what a visit fails on, it counts in left.
 type walker struct {
 	top        entry
 	files      bool
-	keep       map[fileID]bool
+	keep       map[fileID][]string
 	visit      func(fd int, e entry) error
 	visitFiles func(dir int, names []string) error
 	left       Left
+	kept       []string
 }
 
 // run walks the folder open as dir, at path.
@@ -387,7 +389,8 @@ func (w *walker) child(parent int, name, path string) bool {
 	case unix.S_IFLNK:
 		w.left.Links++
 	case unix.S_IFDIR:
-		if w.keep[e.id()] {
+		if paths, ok := w.keep[e.id()]; ok {
+			w.kept = append(w.kept, paths...)
 			return false
 		}
 		fd, e, ok := w.open(parent, name, path, e, unix.O_DIRECTORY)

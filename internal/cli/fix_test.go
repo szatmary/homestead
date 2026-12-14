@@ -585,12 +585,20 @@ func (f *fakeFolder) DescribeRevoke(a rootfix.Account) []string {
 	return []string{"ACL entries for " + a.Name + " off " + f.path}
 }
 
-func (f *fakeFolder) Revoke(a rootfix.Account, wanted []string) rootfix.Left {
+// Revoke returns what the test set it to leave, and the folders of wanted
+// inside the folder, by their paths.
+func (f *fakeFolder) Revoke(a rootfix.Account, wanted []string) (rootfix.Left, []string) {
 	if !f.open {
 		f.m.ran = append(f.m.ran, "revoke through a closed folder")
 	}
 	f.m.ran = append(f.m.ran, "revoke "+f.path+" for "+a.Name+", keeping "+strings.Join(wanted, " "))
-	return f.revokeLeft
+	var kept []string
+	for _, w := range wanted {
+		if strings.HasPrefix(w, f.path+"/") {
+			kept = append(kept, w)
+		}
+	}
+	return f.revokeLeft, kept
 }
 
 func (f *fakeFolder) Close() error {
@@ -726,7 +734,8 @@ func TestFixShareFoldersGrantsAndRevokes(t *testing.T) {
 // Revoking a folder that holds one still wanted keeps that one's access,
 // which the revoke is given; a folder inside one still wanted has nothing
 // taken back. A recorded folder that is gone is dropped from the record,
-// with nothing said.
+// with nothing said; the one revoked is dropped, and the folder it kept,
+// and the one inside a folder still wanted, are recorded.
 func TestFixShareFoldersRevokesAroundWantedFolders(t *testing.T) {
 	m := everythingHere()
 	m.files[mountinfoPath] = mountinfo
@@ -744,15 +753,15 @@ func TestFixShareFoldersRevokesAroundWantedFolders(t *testing.T) {
 	if strings.Contains(r.stdout, "/srv/media/movies/old") || strings.Contains(r.stdout, "/srv/gone") {
 		t.Errorf("homestead fix said %q; want nothing of the folder inside one wanted, or the one gone", r.stdout)
 	}
-	if !m.wroteRecord || len(m.recorded) != 0 {
-		t.Errorf("recorded %q (written: %v), want nothing: the fix never gave /srv/media/movies access", m.recorded, m.wroteRecord)
+	if want := []string{"/srv/media/movies/old", "/srv/media/movies"}; !m.wroteRecord || !slices.Equal(m.recorded, want) {
+		t.Errorf("recorded %q (written: %v), want %q", m.recorded, m.wroteRecord, want)
 	}
 	wantClosed(t, m)
 }
 
 // A recorded folder the fix refuses to open, or whose revoke fails on
-// anything, is said, and fails the fix, and stays in the record, beside
-// the folders given access still wanted, for the next run to try again.
+// anything, is said, and fails the fix, and stays in the record, for the
+// next run to try again.
 func TestFixShareFoldersSaysWhatTheRevokeLeft(t *testing.T) {
 	m := noLongerHere()
 	m.record = append(m.record, "/srv/lib")
@@ -766,8 +775,8 @@ func TestFixShareFoldersSaysWhatTheRevokeLeft(t *testing.T) {
 	if r.code != 1 || strings.Contains(r.stdout, "access taken back") {
 		t.Errorf("homestead fix = %v, want exit 1, no access said taken back", r)
 	}
-	if want := []string{"/srv/media", "/srv/lib", "/srv/old"}; !slices.Equal(m.recorded, want) {
-		t.Errorf("recorded %q, want %q: the folders given access still wanted, and those to try again", m.recorded, want)
+	if want := []string{"/srv/media", "/srv/old", "/srv/lib"}; !slices.Equal(m.recorded, want) {
+		t.Errorf("recorded %q, want %q: the record as it was, with those to try again", m.recorded, want)
 	}
 	wantClosed(t, m)
 }
@@ -907,9 +916,10 @@ func TestFixShareFoldersSaysWhatTheGrantLeft(t *testing.T) {
 }
 
 // The record holds the folders the fix gave access to: those it granted
-// now, and those it granted before that are still wanted; never a folder
-// Homestead could write in already, nor one whose grant was refused or
-// failed, whose access a revoke would take though the fix never gave it.
+// before, and each it ran a grant on now, though the grant failed on
+// something in it; never a folder Homestead could write in already, nor
+// one whose grant was refused, whose access a revoke would take though
+// the fix never gave it.
 func TestFixShareFoldersRecordsWhatItGranted(t *testing.T) {
 	m := sharesHere()
 	m.record = []string{"/srv/films"}
@@ -921,8 +931,50 @@ func TestFixShareFoldersRecordsWhatItGranted(t *testing.T) {
 		{{Path: "/srv/films"}, {Path: "/srv/lib", Problem: cantWrite}, {Path: "/srv/media", Problem: cantWrite}, {Path: "/srv/new"}, {Path: "/srv/open"}},
 	}
 	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
-	if want := []string{"/srv/films", "/srv/new"}; r.code != 1 || !m.wroteRecord || !slices.Equal(m.recorded, want) {
+	if want := []string{"/srv/films", "/srv/media", "/srv/new"}; r.code != 1 || !m.wroteRecord || !slices.Equal(m.recorded, want) {
 		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 1, %q", r, m.recorded, m.wroteRecord, want)
+	}
+	wantClosed(t, m)
+}
+
+// A grant that fails on one file in a folder gave access to all else in
+// it: the folder is recorded, for a revoke to take it back.
+func TestFixShareFoldersRecordsAGrantThatFailedOnAFile(t *testing.T) {
+	m := sharesHere()
+	m.shareFolders["/srv/media"].left = rootfix.Left{Failed: 1, Failure: errors.New(`"/srv/media/a": operation not permitted`)}
+	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
+	if want := []string{"/srv/media"}; r.code != 1 || !m.wroteRecord || !slices.Equal(m.recorded, want) {
+		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 1, %q", r, m.recorded, m.wroteRecord, want)
+	}
+}
+
+// A recorded folder inside one still wanted has nothing taken back, and
+// stays recorded: once that one goes, its access is taken back.
+func TestFixShareFoldersKeepsRecordingAFolderInsideAWantedOne(t *testing.T) {
+	m := everythingHere()
+	m.files[mountinfoPath] = mountinfo
+	m.record = []string{"/srv/media/movies/old"}
+	m.shareFolders = map[string]*fakeFolder{"/srv/media/movies/old": {path: "/srv/media/movies/old", mount: 22}}
+	m.folders = [][]*pb.LocalShareFolder{{{Path: "/srv/media/movies"}}}
+	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
+	if want := []string{"/srv/media/movies/old"}; r.code != 0 || len(m.ran) != 0 || (m.wroteRecord && !slices.Equal(m.recorded, want)) {
+		t.Errorf("homestead fix = %v, ran %q, recorded %q (written: %v); want exit 0, nothing run, the record kept as %q", r, m.ran, m.recorded, m.wroteRecord, want)
+	}
+	wantClosed(t, m)
+}
+
+// A folder still wanted that a revoke keeps, inside the folder revoked,
+// keeps the access the fix gave that folder: it is recorded, for a revoke
+// to take it back once it goes.
+func TestFixShareFoldersRecordsTheFoldersARevokeKept(t *testing.T) {
+	m := everythingHere()
+	m.files[mountinfoPath] = mountinfo
+	m.record = []string{"/srv/media"}
+	m.shareFolders = map[string]*fakeFolder{"/srv/media": {path: "/srv/media", mount: 22}}
+	m.folders = [][]*pb.LocalShareFolder{{{Path: "/srv/films"}, {Path: "/srv/media/movies"}}}
+	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
+	if want := []string{"/srv/media/movies"}; r.code != 0 || !m.wroteRecord || !slices.Equal(m.recorded, want) {
+		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 0, %q", r, m.recorded, m.wroteRecord, want)
 	}
 	wantClosed(t, m)
 }

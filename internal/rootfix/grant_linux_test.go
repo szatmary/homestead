@@ -132,7 +132,10 @@ func TestRevokeOnLinux(t *testing.T) {
 	if err := setACL(outside, accessACL, minimalACL(0o644).with(userEntry(account, 6))); err != nil {
 		t.Fatal(err)
 	}
-	left := f.Revoke(Account{UID: account, Name: "homestead"}, nil)
+	left, kept := f.Revoke(Account{UID: account, Name: "homestead"}, nil)
+	if len(kept) != 0 {
+		t.Errorf("Revoke kept %q, with no folder wanted", kept)
+	}
 	if want := (Left{Links: 2, Linked: 1, Others: 1}); left != want {
 		t.Errorf("Revoke left %+v, want %+v", left, want)
 	}
@@ -203,7 +206,7 @@ func TestRevokeKeepsAChmodSinceTheGrant(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if left := f.Revoke(Account{UID: account, Name: "homestead"}, nil); left.Failed != 0 {
+	if left, _ := f.Revoke(Account{UID: account, Name: "homestead"}, nil); left.Failed != 0 {
 		t.Fatalf("Revoke failed: %+v", left)
 	}
 	for path, want := range map[string]uint32{films: 0o750, notes: 0o600} {
@@ -236,8 +239,12 @@ func TestRevokeKeepsWantedFolders(t *testing.T) {
 	if left := f.Grant(account); left.Failed != 0 {
 		t.Fatalf("Grant failed: %+v", left)
 	}
-	if left := f.Revoke(account, []string{old, "/srv/media/gone"}); left.Failed != 0 {
+	left, kept := f.Revoke(account, []string{old, "/srv/media/gone"})
+	if left.Failed != 0 {
 		t.Fatalf("Revoke failed: %+v", left)
+	}
+	if !slices.Equal(kept, []string{old}) {
+		t.Errorf("Revoke kept %q, want %q, the folder still wanted it met", kept, []string{old})
 	}
 	isAccount := func(e aclEntry) bool { return e.tag == tagUser && e.id == account.UID }
 	for _, path := range []string{folder, films} {

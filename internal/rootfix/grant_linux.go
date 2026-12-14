@@ -136,17 +136,19 @@ func (f *ShareFolder) DescribeRevoke(account Account) []string {
 // all in them, which keep theirs, and the folders on the way down to
 // them, whose access entry keeps search alone (kept). Every other entry
 // stays. The search stays after those share folders go: no record says
-// which folders above them have it. It returns what it left as it was.
-func (f *ShareFolder) Revoke(account Account, wanted []string) Left {
+// which folders above them have it. It returns what it left as it was,
+// and the folders of wanted it met in the folder, by their paths in
+// wanted, which keep the access the grant gave them.
+func (f *ShareFolder) Revoke(account Account, wanted []string) (Left, []string) {
 	k, err := keptFolders(wanted)
 	if err != nil {
-		return Left{Failed: 1, Failure: err}
+		return Left{Failed: 1, Failure: err}, nil
 	}
 	w := &walker{top: f.top, files: true, keep: k.folders, visit: func(fd int, e entry) error {
 		return revokeACLs(fd, e, account.UID, f.top.uid, f.top.gid, k.above[e.id()])
 	}}
 	w.run(f.dir, f.path)
-	return w.left
+	return w.left, w.kept
 }
 
 // revokeACLs takes the entry for account out of the access ACL of the

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -151,8 +152,12 @@ func TestRevokeOnAMac(t *testing.T) {
 			t.Fatalf("%s, made after the grant, has no inherited entry: %q", path, aclOf(t, path))
 		}
 	}
-	if left := f.Revoke(account, []string{films}); left.Failed != 0 {
+	left, met := f.Revoke(account, []string{films})
+	if left.Failed != 0 {
 		t.Errorf("Revoke left %+v, want no failure", left)
+	}
+	if !slices.Equal(met, []string{films}) {
+		t.Errorf("Revoke kept %q, want %q, the folder still wanted it met", met, []string{films})
 	}
 	for _, dir := range []string{made, filepath.Join(folder, "bare")} {
 		if hasEntry(t, dir, account) {
