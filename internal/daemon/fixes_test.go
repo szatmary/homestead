@@ -232,6 +232,30 @@ func TestFixesFailedRunWithNoRowShowsOne(t *testing.T) {
 	}
 }
 
+// A failed run's words go once none of the failures it was for still
+// fails, as when a person ran sudo homestead fix meanwhile: no row is left
+// with them, and the same failure coming back later shows none.
+func TestFixesForgetAFailedRunOnceItsFailuresClear(t *testing.T) {
+	h := &fakeHelper{}
+	f := newTestFixes(h)
+	shares := []records.Share{mediaShare}
+	calm := fixStateOf([]doctor.Check{systemdOK}, shares, nil, nil)
+	started(f, calm)
+	h.fails("apt-get install -y podman\nhomestead-fix: E: Failed to fetch podman\n")
+	if !started(f, fixStateOf([]doctor.Check{systemdOK, noPodman}, shares, nil, nil)) {
+		t.Fatal("the failure started no run")
+	}
+	if started(f, calm) {
+		t.Fatal("the failure gone, with the same inputs, started a run")
+	}
+	if got := f.annotate([]doctor.Check{systemdOK, byHand}); !slices.EqualFunc(got, []doctor.Check{systemdOK, byHand}, doctor.Check.Equal) {
+		t.Errorf("the checks once the failure cleared = %+v, want no row of the failed run", got)
+	}
+	if got := f.annotate([]doctor.Check{systemdOK, noPodman}); got[1].Found != noPodman.Found {
+		t.Errorf("the failure back = %q, want %q: the old run's words gone", got[1].Found, noPodman.Found)
+	}
+}
+
 // A run the helper ends at its time limit says so on its rows; a last line
 // too long for a row is cut, and holds no control character.
 func TestFixesSayWhatTheHelperEndedWith(t *testing.T) {

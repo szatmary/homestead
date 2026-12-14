@@ -47,10 +47,11 @@ import (
 // can't signal one that is root, and the helper ends itself at its own
 // time limit, 10 minutes. A run that fails puts a few words from the
 // helper's last line after what each failure it was for found (annotate),
-// whose row still offers `sudo homestead fix`; or, if no row shows them,
-// as for a run that only took back what a deleted share had, on a row of
-// their own, rootFixesCheck. The last fixOutputLimit bytes of its output
-// go to the daemon's log.
+// whose row still offers `sudo homestead fix`; or, for a run that was for
+// no failure, as one that only took back what a deleted share had, on a
+// row of their own, rootFixesCheck. The words go once none of the
+// failures the run was for fails any more, or the next run ends. The last
+// fixOutputLimit bytes of its output go to the daemon's log.
 
 // fixOutputLimit is how much of a run's output the log gets: its last
 // bytes, which end with why it failed.
@@ -60,8 +61,7 @@ const fixOutputLimit = 64 << 10
 // gets.
 const fixWordsLimit = 80
 
-// rootFixesCheck is the row of a failed run whose words no failing row
-// shows.
+// rootFixesCheck is the row of a failed run that was for no failure.
 const rootFixesCheck = "Root fixes"
 
 // The failures of a run with no helper to run, which the rows show.
@@ -126,7 +126,7 @@ type rootFixes struct {
 	ran     bool      // a run started since the daemon did
 	last    fixState  // what the last run was for
 	failed  []failure // the failures the last run was for, if it failed
-	words   string    // what it failed with, in a few words
+	words   string    // what it failed with, in a few words, until none of failed fails, if it was for some
 }
 
 func newRootFixes(run func() ([]byte, error), log *slog.Logger) *rootFixes {
@@ -137,10 +137,14 @@ func newRootFixes(run func() ([]byte, error), log *slog.Logger) *rootFixes {
 // first state, a state whose failures aren't the last run's and are some,
 // or whose inputs aren't the last run's. Once the run ends, it calls
 // after. It returns a channel that closes once after returns; nil if no
-// run started.
+// run started. First, if the last run failed for failures none of which
+// is in state, it lets go of what that run failed with.
 func (f *rootFixes) start(state fixState, after func()) <-chan struct{} {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(f.failed) > 0 && !slices.ContainsFunc(f.failed, func(c failure) bool { return slices.Contains(state.failures, c) }) {
+		f.failed, f.words = nil, ""
+	}
 	due := !f.ran || !state.equal(f.last) && (len(state.failures) > 0 || state.inputs != f.last.inputs)
 	if f.running || !due {
 		return nil
@@ -178,9 +182,9 @@ func (f *rootFixes) finish(state fixState, out []byte, err error) {
 }
 
 // annotate returns checks with what the last run failed with, if it did,
-// after what each failure it was for found; or, if checks hold none of
-// them, on a row of its own, rootFixesCheck, which offers
-// doctor.FixCommand, and holds back no container.
+// after what each failure it was for found; or, if it was for none, on a
+// row of its own, rootFixesCheck, which offers doctor.FixCommand, and
+// holds back no container.
 func (f *rootFixes) annotate(checks []doctor.Check) []doctor.Check {
 	f.mu.Lock()
 	failed, words := f.failed, f.words
@@ -189,15 +193,13 @@ func (f *rootFixes) annotate(checks []doctor.Check) []doctor.Check {
 		return checks
 	}
 	out := slices.Clone(checks)
-	shown := false
+	if len(failed) == 0 {
+		return append(out, doctor.Check{Name: rootFixesCheck, Found: words, Fix: doctor.FixCommand, Contained: true})
+	}
 	for i, c := range out {
 		if !c.OK && !c.Note && c.Fix == doctor.FixCommand && slices.Contains(failed, failure{c.Name, c.Found}) {
 			out[i].Found += ": " + words
-			shown = true
 		}
-	}
-	if !shown {
-		out = append(out, doctor.Check{Name: rootFixesCheck, Found: words, Fix: doctor.FixCommand, Contained: true})
 	}
 	return out
 }
