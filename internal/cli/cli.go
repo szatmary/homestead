@@ -6,6 +6,7 @@
 // the exit status of an error. Its files:
 //   - cli.go: Run, the commands' table, the usage, how a command line is
 //     parsed, and how a command's error makes the exit status;
+//   - process.go: ProcessEnv, the Env of a process on this machine;
 //   - input.go: what a command reads from standard input;
 //   - answer.go: how a command reads the error of a call it made;
 //   - local.go: the local commands, which call this machine's daemon on its
