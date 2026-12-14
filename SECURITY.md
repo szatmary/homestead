@@ -265,8 +265,9 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
       its folder loses the `homestead` account's ACL entries, through the
       same safe walk. Other accounts' access to the files there neither
       grows nor shrinks.
-      - The revoke also removes the default entries the grant gave the
-        folder's owner and group, including any set the same by hand, so
+      - On Linux, the revoke also removes the default entries the grant
+        gave the folder's owner and group, including any set the same by
+        hand. When no other account's or group's default entry is left,
         new files there go back to following the umask.
     - **The port limit:** when no container needs a port below 1024, the
       limit goes back to 1024, or to the value another sysctl.d file
