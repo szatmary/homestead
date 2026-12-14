@@ -117,6 +117,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		Engine:        workloadtest.New(c),
 		Registry:      noRegistry{},
 		StorageClient: storage.NewLocalClient(dir),
+		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
 		Log:           slog.New(slog.DiscardHandler),
 	}
 }

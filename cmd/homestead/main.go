@@ -163,6 +163,7 @@ func runDaemon(args []string) (err error) {
 		Engine:        engine,
 		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
 		StorageClient: storage.NewLocalClient(dataDir),
+		FixHelper:     daemon.RunFixHelper,
 		Log:           log,
 	})
 	if err != nil {

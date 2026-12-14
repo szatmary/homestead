@@ -96,6 +96,7 @@ func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake
 		Engine:        workloadtest.New(fake),
 		Registry:      noRegistry{},
 		StorageClient: storage.NewLocalClient(dir),
+		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
 		Log:           slog.New(log),
 	})
 	if err != nil {

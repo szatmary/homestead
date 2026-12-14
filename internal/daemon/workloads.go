@@ -46,9 +46,9 @@ const doctorInterval = 60 * time.Second
 const removeWorkloadsTimeout = 30 * time.Second
 
 // runDoctor runs the Doctor's checks on this node (workload.Engine.Checks) at
-// once, and then every doctorInterval, until ctx ends, and takes in the
-// results of each run (takeChecks). A run that ctx ends is not taken in: what
-// it found is the end of ctx, not the node.
+// once, and then every doctorInterval, and as doctorDue wakes it, until ctx
+// ends, and takes in the results of each run (takeChecks). A run that ctx
+// ends is not taken in: what it found is the end of ctx, not the node.
 func (c *Core) runDoctor(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(doctorInterval)
 	defer tick.Stop()
@@ -70,6 +70,7 @@ func (c *Core) runDoctor(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C():
+		case <-c.doctorDue:
 		}
 	}
 }

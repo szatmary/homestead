@@ -345,6 +345,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Engine:        n.engine,
 		Registry:      everyImage{},
 		StorageClient: n.storage.client(),
+		FixHelper:     func() ([]byte, error) { return nil, nil }, // a test node has no root's jobs
 		Log:           n.logger(),
 	}
 }

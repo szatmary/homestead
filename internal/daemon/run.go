@@ -160,6 +160,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("discovery", func() error { return c.findPeers(ctx) })
 	tasks.start("the doctor", func() error { return c.runDoctor(ctx) })
 	tasks.start("share folders", func() error { return c.shareFolders.run(ctx) })
+	tasks.start("root's jobs", func() error { return c.runFixes(ctx) })
 	tasks.start("the storage-client's shares", func() error { return c.folders.watchShares(ctx) })
 	tasks.start("workloads", func() error { return c.runWorkloads(ctx) })
 	tasks.start("leaving", func() error {
@@ -501,7 +502,8 @@ func (c *Core) SelfReport() membership.Report {
 
 // selfStatus is this node's Status as its heartbeats carry it, but for its
 // usage: the status of leader choice, with the leader it chooses; the
-// Doctor's latest checks, with the Share folders check, the state of each
+// Doctor's latest checks, with the Share folders check, and what the last
+// run of the fix helper failed with, if it did (fixes.go), the state of each
 // of its containers (workloads.go), the shares they can't use
 // (folders.go), or whose folders here can't be used (sharefolders.go), and
 // how far its copies of Synced folders have come (mirrorPositions); its
@@ -519,6 +521,7 @@ func (c *Core) selfStatus() membership.Status {
 	if check, shown := c.shareFolders.doctorCheck(); shown {
 		s.Checks = append(s.Checks, check)
 	}
+	s.Checks = c.fixes.annotate(s.Checks)
 	s.Workloads = c.reconciler.Statuses()
 	s.Version = c.cfg.Version
 	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)

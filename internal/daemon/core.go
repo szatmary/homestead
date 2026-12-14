@@ -156,7 +156,11 @@ type Config struct {
 	// storage.NewLocalClient's, on its socket in DataDir; tests pass their
 	// own.
 	StorageClient pbconnect.StorageClientServiceClient
-	Log           *slog.Logger
+	// FixHelper runs the fix helper, which does root's jobs on the node
+	// (fixes.go), and returns the last of its output, and its failure.
+	// The daemon passes RunFixHelper; tests pass their own.
+	FixHelper func() ([]byte, error)
+	Log       *slog.Logger
 }
 
 // check returns the IP and the port that ListenAddr names (listenAddrOf);
@@ -182,6 +186,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"Engine", cfg.Engine == nil},
 		{"Registry", cfg.Registry == nil},
 		{"StorageClient", cfg.StorageClient == nil},
+		{"FixHelper", cfg.FixHelper == nil},
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {
@@ -428,6 +433,11 @@ type Core struct {
 	checksMu sync.Mutex
 	checks   []doctor.Check
 	checked  bool
+	// doctorDue wakes the Doctor for a run before its next tick: once a
+	// run of the fix helper ends (checkAgain).
+	doctorDue chan struct{}
+	// fixes runs the fix helper, root's jobs on this node (fixes.go).
+	fixes *rootFixes
 	// deviceList is this node's devices, as the latest read that worked
 	// found them, which the heartbeats carry: none before the first
 	// (readDevices). deviceReads logs the reads that fail.
@@ -486,6 +496,8 @@ func NewCore(cfg Config) (*Core, error) {
 	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), func(node uuid.UUID) bool { return c.view.ranked(node) }, cfg.Log)
 	c.shareFolders = newShareFolders(c)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, cfg.Clock, cfg.Log)
+	c.doctorDue = make(chan struct{}, 1)
+	c.fixes = newRootFixes(cfg.FixHelper, cfg.Log)
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
 		return c, nil
