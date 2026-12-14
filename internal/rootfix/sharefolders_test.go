@@ -22,10 +22,10 @@ import (
 // disk: a path in another case, on a Mac, whose volumes ignore case, is
 // refused too.
 func TestOpenShareFolderRefusesSystemFolders(t *testing.T) {
-	paths := []string{"/", "/etc", "/usr/bin", "/var"}
+	paths := []string{"/", "/etc", "/usr/bin", "/var", "/opt"}
 	switch runtime.GOOS {
 	case "darwin":
-		paths = append(paths, "/private", "/PRIVATE/etc", "/Private/var/log", "/USR/bin", "/SYSTEM/Volumes/Data/private/etc", "/Library", "/System/Volumes/Data", "/Applications")
+		paths = append(paths, "/private", "/PRIVATE/etc", "/Private/var/log", "/USR/bin", "/SYSTEM/Volumes/Data/private/etc", "/Library", "/Library/Fonts", "/System/Volumes/Data", "/Applications")
 	case "linux":
 		paths = append(paths, "/run", "/proc/self", "/sys", "/boot")
 	}
@@ -56,7 +56,7 @@ func TestListSystemFolders(t *testing.T) {
 			t.Errorf("listSystemFolders = %q, without /%s", got, n.Name())
 		}
 	}
-	for _, want := range []string{"/etc", "/run", "/private", "/Library/LaunchDaemons", "/Applications"} {
+	for _, want := range []string{"/etc", "/run", "/opt", "/private", "/Library", "/Applications"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("listSystemFolders = %q, without %s", got, want)
 		}

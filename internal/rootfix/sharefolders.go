@@ -40,10 +40,12 @@ import (
 
 // systemFolders are the system's own folders, which the fix never opens up,
 // nor a folder in one or one that holds one, on Linux and on a Mac: those
-// that aren't there are left out. listSystemFolders adds /lib*.
+// that aren't there are left out. listSystemFolders adds /lib*. /opt holds
+// installed software, which root runs; a Mac's /Library holds its
+// launchd jobs, privileged helpers and system-wide settings.
 var systemFolders = []string{
-	"/bin", "/boot", "/etc", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var",
-	"/Applications", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/PrivilegedHelperTools", "/System", "/private",
+	"/bin", "/boot", "/etc", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/usr", "/var",
+	"/Applications", "/Library", "/System", "/private",
 }
 
 // listSystemFolders returns the system's own folders, which the fix never
