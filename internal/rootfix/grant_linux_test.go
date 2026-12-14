@@ -107,8 +107,11 @@ func TestGrantOnLinux(t *testing.T) {
 // On Linux, a revoke takes the account's entries, access and default, off
 // the folder and all in it, through descriptors, as the grant walks: a
 // file whose ACL is left with no named entry is what its mode bits say
-// again, and every other entry stays. What links lead to, and a file with
-// other links, are never reached.
+// again, and every other entry stays. The default entries the grant added
+// for the folder's owner and group go too, and a default ACL left with no
+// named entry goes, so that what is made there gets its mode from the
+// umask again. What links lead to, and a file with other links, are never
+// reached.
 func TestRevokeOnLinux(t *testing.T) {
 	folder, outside := treeOf(t)
 	f := openTree(t, folder)
@@ -121,6 +124,9 @@ func TestRevokeOnLinux(t *testing.T) {
 	}
 	films := filepath.Join(folder, "films")
 	if err := setACL(films, accessACL, aclAt(t, films, accessACL).with(userEntry(other, 5))); err != nil {
+		t.Fatal(err)
+	}
+	if err := setACL(films, defaultACL, aclAt(t, films, defaultACL).with(userEntry(other, 5))); err != nil {
 		t.Fatal(err)
 	}
 	if err := setACL(outside, accessACL, minimalACL(0o644).with(userEntry(account, 6))); err != nil {
@@ -147,8 +153,25 @@ func TestRevokeOnLinux(t *testing.T) {
 	if acl := aclAt(t, films, accessACL); !hasEntry(acl, userEntry(other, 5)) || !hasEntry(acl, aclEntry{tag: tagMask, perm: 5, id: undefinedID}) {
 		t.Errorf("the access ACL of films = %v, want the other account's entry kept, its mask r-x", acl)
 	}
-	if acl := aclAt(t, folder, defaultACL); !hasEntry(acl, userEntry(f.top.uid, 7)) || !hasEntry(acl, groupEntry(f.top.gid, 7)) {
-		t.Errorf("the default ACL of the folder = %v, want its owner's and group's entries kept", acl)
+	for _, dir := range []string{folder, filepath.Join(folder, "films", "old")} {
+		if acl := aclAt(t, dir, defaultACL); acl != nil {
+			t.Errorf("the default ACL of %s = %v, want none: the grant's entries were all it had", dir, acl)
+		}
+	}
+	if acl := aclAt(t, films, defaultACL); !hasEntry(acl, userEntry(other, 5)) || slices.ContainsFunc(acl, func(e aclEntry) bool {
+		return e.tag == tagUser && (e.id == f.top.uid || e.id == account) || e.tag == tagGroup && e.id == f.top.gid
+	}) {
+		t.Errorf("the default ACL of films = %v, want the other account's entry kept, and none of the grant's", acl)
+	}
+	old := unix.Umask(0o022)
+	made := filepath.Join(folder, "made")
+	err := os.WriteFile(made, nil, 0o666)
+	unix.Umask(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(made, &st); err != nil || st.Mode&0o777 != 0o644 || aclAt(t, made, accessACL) != nil {
+		t.Errorf("a file made with umask 022 after the revoke has mode %o (%v), ACL %v; want 0644 and none", st.Mode&0o777, err, aclAt(t, made, accessACL))
 	}
 	if acl := aclAt(t, outside, accessACL); !hasEntry(acl, userEntry(account, 6)) {
 		t.Errorf("the ACL of the file outside = %v, want the account's entry kept: no link leads the revoke there", acl)

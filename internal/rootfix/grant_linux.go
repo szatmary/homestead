@@ -123,54 +123,74 @@ func grantACLs(fd int, e entry, account, owner, group uint32) error {
 
 // DescribeRevoke is what Revoke does for account, in lines.
 func (f *ShareFolder) DescribeRevoke(account Account) []string {
-	return []string{"remove the ACL entries of " + account.Name + ", access and default, from " + f.path + " and all in it, but the share folders in it, and search on the folders down to them"}
+	return []string{
+		"remove the ACL entries of " + account.Name + " from " + f.path + " and all in it, but the share folders in it, and search on the folders down to them",
+		"remove the grant's default entries from its folders, and a default ACL left with no named entry",
+	}
 }
 
 // Revoke takes the entries for account, access and default, out of the
-// ACLs of the folder and all in it, as Grant walks, through descriptors
-// alone: but for the folders of wanted, the share folders that still need
-// access, and all in them, which keep theirs, and the folders on the way
-// down to them, whose access entry keeps search alone (kept). Every other
-// entry stays. The search stays after those share folders go: no record
-// says which folders above them have it. It returns what it left as it
-// was.
+// ACLs of the folder and all in it, and the other default entries Grant
+// adds (dropDefaults), as Grant walks, through descriptors alone: but for
+// the folders of wanted, the share folders that still need access, and
+// all in them, which keep theirs, and the folders on the way down to
+// them, whose access entry keeps search alone (kept). Every other entry
+// stays. The search stays after those share folders go: no record says
+// which folders above them have it. It returns what it left as it was.
 func (f *ShareFolder) Revoke(account Account, wanted []string) Left {
 	k, err := keptFolders(wanted)
 	if err != nil {
 		return Left{Failed: 1, Failure: err}
 	}
 	w := &walker{top: f.top, files: true, keep: k.folders, visit: func(fd int, e entry) error {
-		return revokeACLs(fd, e, account.UID, k.above[e.id()])
+		return revokeACLs(fd, e, account.UID, f.top.uid, f.top.gid, k.above[e.id()])
 	}}
 	w.run(f.dir, f.path)
 	return w.left
 }
 
-// revokeACLs takes the entries for account out of the ACLs of the file
-// open as fd, which is e: its access ACL, and, on a folder, its default
-// ACL; on a folder above one still wanted (above), its access entry keeps
-// search.
-func revokeACLs(fd int, e entry, account uint32, above bool) error {
+// revokeACLs takes the entry for account out of the access ACL of the
+// file open as fd, which is e, and, on a folder, the default entries a
+// grant adds (dropDefaults); on a folder above one still wanted (above),
+// the access entry keeps search. An access ACL left with no named entry
+// the kernel keeps as mode bits.
+func revokeACLs(fd int, e entry, account, owner, group uint32, above bool) error {
 	var search uint16
 	if above {
 		search = 1
 	}
-	if err := limitEntry(fd, accessACL, account, search); err != nil || e.typ() != unix.S_IFDIR {
+	acl, err := readACL(fd, accessACL)
+	if err == nil && hasAccount(acl, account) {
+		err = unix.Fsetxattr(fd, accessACL, acl.limited(userEntry(account, search)).encode(), 0)
+	}
+	if err != nil || e.typ() != unix.S_IFDIR {
 		return err
 	}
-	return limitEntry(fd, defaultACL, account, 0)
+	return dropDefaults(fd, account, owner, group)
 }
 
-// limitEntry gives the entry for account, in the ACL of the file open as
-// fd that the extended attribute name keeps, if it has one, no more than
-// perm; none takes it out (limited). An access ACL left with no named
-// entry the kernel keeps as mode bits.
-func limitEntry(fd int, name string, account uint32, perm uint16) error {
-	acl, err := readACL(fd, name)
-	if err != nil || !slices.ContainsFunc(acl, func(e aclEntry) bool { return e.tag == tagUser && e.id == account }) {
+// dropDefaults takes the default entries a grant adds, for account, and
+// for owner and group, the share folder's, out of the default ACL of the
+// folder open as fd, if it has the account's; and the default ACL itself,
+// if that leaves it no named entry, so that what is made there gets its
+// mode from the umask again, as before the grant. The cost: an entry for
+// the owner or group set by hand goes too, and a default ACL set by hand
+// with no named entry, which no record tells from the grant's.
+func dropDefaults(fd int, account, owner, group uint32) error {
+	acl, err := readACL(fd, defaultACL)
+	if err != nil || !hasAccount(acl, account) {
 		return err
 	}
-	return unix.Fsetxattr(fd, name, acl.limited(account, perm).encode(), 0)
+	acl = acl.limited(userEntry(account, 0), userEntry(owner, 0), groupEntry(group, 0))
+	if _, named := acl.named(); !named {
+		return unix.Fremovexattr(fd, defaultACL)
+	}
+	return unix.Fsetxattr(fd, defaultACL, acl.encode(), 0)
+}
+
+// hasAccount reports whether acl has an entry for account.
+func hasAccount(acl posixACL, account uint32) bool {
+	return slices.ContainsFunc(acl, func(e aclEntry) bool { return e.tag == tagUser && e.id == account })
 }
 
 // mergeACL merges entries into the ACL of the file open as fd that the

@@ -74,15 +74,15 @@ func TestACLWithout(t *testing.T) {
 		{tag: tagOther, perm: 4, id: undefinedID},
 	}
 	want := posixACL{acl[0], acl[2], acl[3], {tag: tagMask, perm: 4, id: undefinedID}, acl[5]}
-	if got := acl.limited(999, 0); !slices.Equal(got, want) {
-		t.Errorf("limited(999, 0) = %v, want %v", got, want)
+	if got := acl.limited(userEntry(999, 0)); !slices.Equal(got, want) {
+		t.Errorf("limited to none = %v, want %v", got, want)
 	}
-	if got, want := want.limited(1500, 0), (posixACL{acl[0], acl[3], acl[5]}); !slices.Equal(got, want) {
+	if got, want := want.limited(userEntry(1500, 0)), (posixACL{acl[0], acl[3], acl[5]}); !slices.Equal(got, want) {
 		t.Errorf("limited to 0, the last named entry = %v, want %v", got, want)
 	}
 	search := posixACL{acl[0], {tag: tagUser, perm: 1, id: 999}, acl[2], acl[3], {tag: tagMask, perm: 5, id: undefinedID}, acl[5]}
-	if got := acl.limited(999, 1); !slices.Equal(got, search) {
-		t.Errorf("limited(999, 1) = %v, want %v: search alone, the mask narrowed to it", got, search)
+	if got := acl.limited(userEntry(999, 1)); !slices.Equal(got, search) {
+		t.Errorf("limited to search = %v, want %v: search alone, the mask narrowed to it", got, search)
 	}
 }
 
@@ -147,8 +147,8 @@ func TestACLWithoutNeverWidens(t *testing.T) {
 			},
 		},
 	} {
-		if got := c.acl.limited(account, 0); !slices.Equal(got, c.want) {
-			t.Errorf("%s: limited(account, 0) = %v, want %v", c.name, got, c.want)
+		if got := c.acl.limited(userEntry(account, 0)); !slices.Equal(got, c.want) {
+			t.Errorf("%s: limited to none = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
