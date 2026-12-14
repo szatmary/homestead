@@ -28,6 +28,11 @@ func entryOf(fd int) (entry, error) {
 	return statx(fd, "", unix.AT_EMPTY_PATH)
 }
 
+// entryOfPath is what the file at path is, through its links.
+func entryOfPath(path string) (entry, error) {
+	return statx(unix.AT_FDCWD, path, 0)
+}
+
 func statx(dirfd int, name string, flags int) (entry, error) {
 	var st unix.Statx_t
 	if err := unix.Statx(dirfd, name, flags|unix.AT_STATX_SYNC_AS_STAT, statxMask, &st); err != nil {
@@ -111,6 +116,49 @@ func grantACLs(fd int, e entry, account, owner, group uint32) error {
 	}
 	_, err = mergeACL(fd, defaultACL, access.base(), userEntry(account, 7), userEntry(owner, 7), groupEntry(group, 7))
 	return err
+}
+
+// DescribeRevoke is what Revoke does for account, in lines.
+func (f *ShareFolder) DescribeRevoke(account Account) []string {
+	return []string{"remove the ACL entries of " + account.Name + ", access and default, from " + f.path + " and all in it, but the share folders in it"}
+}
+
+// Revoke takes the entries for account, access and default, out of the
+// ACLs of the folder and all in it, as Grant walks, through descriptors
+// alone: but for the folders of wanted, the share folders that still need
+// access, and all in them, which keep theirs. Every other entry stays. It
+// returns what it left as it was.
+func (f *ShareFolder) Revoke(account Account, wanted []string) Left {
+	keep, err := keptFolders(wanted)
+	if err != nil {
+		return Left{Failed: 1, Failure: err}
+	}
+	w := &walker{top: f.top, files: true, keep: keep, visit: func(fd int, e entry) error {
+		return revokeACLs(fd, e, account.UID)
+	}}
+	w.run(f.dir, f.path)
+	return w.left
+}
+
+// revokeACLs takes the entries for account out of the ACLs of the file
+// open as fd, which is e: its access ACL, and, on a folder, its default
+// ACL.
+func revokeACLs(fd int, e entry, account uint32) error {
+	if err := dropEntry(fd, accessACL, account); err != nil || e.typ() != unix.S_IFDIR {
+		return err
+	}
+	return dropEntry(fd, defaultACL, account)
+}
+
+// dropEntry takes the entry for account out of the ACL of the file open as
+// fd that the extended attribute name keeps, if it has one (without). An
+// access ACL left with no named entry the kernel keeps as mode bits.
+func dropEntry(fd int, name string, account uint32) error {
+	acl, err := readACL(fd, name)
+	if err != nil || !slices.ContainsFunc(acl, func(e aclEntry) bool { return e.tag == tagUser && e.id == account }) {
+		return err
+	}
+	return unix.Fsetxattr(fd, name, acl.without(account).encode(), 0)
 }
 
 // mergeACL merges entries into the ACL of the file open as fd that the

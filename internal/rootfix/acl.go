@@ -108,8 +108,8 @@ func (a posixACL) base() posixACL {
 
 // with returns a with entries, named accounts' and groups', each in place
 // of the entry for the same account or group, if a has one, and the rest
-// of a kept; and its mask the union of the named entries and the owning
-// group's, so that each named entry gets all it names, as setfacl sets it.
+// of a kept; masked, so that each named entry gets all it names, as
+// setfacl sets it.
 func (a posixACL) with(entries ...aclEntry) posixACL {
 	out := slices.Clone(a)
 	for _, e := range entries {
@@ -119,14 +119,34 @@ func (a posixACL) with(entries ...aclEntry) posixACL {
 			out = append(out, e)
 		}
 	}
-	out = slices.DeleteFunc(out, func(e aclEntry) bool { return e.tag == tagMask })
+	return out.masked()
+}
+
+// without returns a without the entry for the account whose number is
+// uid, and every other entry kept; masked, as setfacl -x leaves it.
+func (a posixACL) without(uid uint32) posixACL {
+	return slices.DeleteFunc(slices.Clone(a), func(e aclEntry) bool { return e.tag == tagUser && e.id == uid }).masked()
+}
+
+// masked returns a with its mask the union of the named entries and the
+// owning group's; or with no mask, if it has no named entry, as an ACL
+// that mode bits alone say, whose group bits are the owning group's.
+func (a posixACL) masked() posixACL {
+	out := slices.DeleteFunc(slices.Clone(a), func(e aclEntry) bool { return e.tag == tagMask })
 	var mask uint16
+	named := false
 	for _, e := range out {
-		if e.tag == tagUser || e.tag == tagGroupObj || e.tag == tagGroup {
+		switch e.tag {
+		case tagUser, tagGroup:
+			named = true
+			mask |= e.perm
+		case tagGroupObj:
 			mask |= e.perm
 		}
 	}
-	out = append(out, aclEntry{tag: tagMask, perm: mask, id: undefinedID})
+	if named {
+		out = append(out, aclEntry{tag: tagMask, perm: mask, id: undefinedID})
+	}
 	slices.SortFunc(out, compareEntries)
 	return out
 }

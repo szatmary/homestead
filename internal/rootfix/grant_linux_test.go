@@ -103,3 +103,89 @@ func TestGrantOnLinux(t *testing.T) {
 		t.Errorf("the ACL after a second grant = %v, want it as it was, %v", after, before)
 	}
 }
+
+// On Linux, a revoke takes the account's entries, access and default, off
+// the folder and all in it, through descriptors, as the grant walks: a
+// file whose ACL is left with no named entry is what its mode bits say
+// again, and every other entry stays. What links lead to, and a file with
+// other links, are never reached.
+func TestRevokeOnLinux(t *testing.T) {
+	folder, outside := treeOf(t)
+	f := openTree(t, folder)
+	if keeps, err := f.KeepsACLs(); err != nil || !keeps {
+		t.Skipf("the test's filesystem keeps no ACLs: %v, %v", keeps, err)
+	}
+	const account, other = 54321, 54322
+	if left := f.Grant(Account{UID: account, Name: "homestead"}); left.Failed != 0 {
+		t.Fatalf("Grant failed: %+v", left)
+	}
+	films := filepath.Join(folder, "films")
+	if err := setACL(films, accessACL, aclAt(t, films, accessACL).with(userEntry(other, 5))); err != nil {
+		t.Fatal(err)
+	}
+	if err := setACL(outside, accessACL, minimalACL(0o644).with(userEntry(account, 6))); err != nil {
+		t.Fatal(err)
+	}
+	left := f.Revoke(Account{UID: account, Name: "homestead"}, nil)
+	if want := (Left{Links: 2, Linked: 1, Others: 1}); left != want {
+		t.Errorf("Revoke left %+v, want %+v", left, want)
+	}
+	for _, path := range []string{folder, films, filepath.Join(folder, "notes"), filepath.Join(folder, "films", "old"), filepath.Join(folder, "films", "a.mkv")} {
+		for _, name := range []string{accessACL, defaultACL} {
+			if acl := aclAt(t, path, name); slices.ContainsFunc(acl, func(e aclEntry) bool { return e.tag == tagUser && e.id == account }) {
+				t.Errorf("%s of %s = %v, want no entry for the account", name, path, acl)
+			}
+		}
+	}
+	if acl := aclAt(t, filepath.Join(folder, "notes"), accessACL); acl != nil {
+		t.Errorf("the access ACL of notes = %v, want none: its mode bits again", acl)
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(filepath.Join(folder, "notes"), &st); err != nil || st.Mode&0o777 != 0o644 {
+		t.Errorf("the mode of notes = %o (%v), want 0644, as before the grant", st.Mode&0o777, err)
+	}
+	if acl := aclAt(t, films, accessACL); !hasEntry(acl, userEntry(other, 5)) || !hasEntry(acl, aclEntry{tag: tagMask, perm: 5, id: undefinedID}) {
+		t.Errorf("the access ACL of films = %v, want the other account's entry kept, its mask r-x", acl)
+	}
+	if acl := aclAt(t, folder, defaultACL); !hasEntry(acl, userEntry(f.top.uid, 7)) || !hasEntry(acl, groupEntry(f.top.gid, 7)) {
+		t.Errorf("the default ACL of the folder = %v, want its owner's and group's entries kept", acl)
+	}
+	if acl := aclAt(t, outside, accessACL); !hasEntry(acl, userEntry(account, 6)) {
+		t.Errorf("the ACL of the file outside = %v, want the account's entry kept: no link leads the revoke there", acl)
+	}
+}
+
+// A revoke of a folder that holds one that still needs access leaves that
+// one, and all in it, as they are; a folder inside one that still needs
+// access is within it, and Revoke isn't run on it.
+func TestRevokeKeepsWantedFolders(t *testing.T) {
+	folder, _ := treeOf(t)
+	f := openTree(t, folder)
+	if keeps, err := f.KeepsACLs(); err != nil || !keeps {
+		t.Skipf("the test's filesystem keeps no ACLs: %v, %v", keeps, err)
+	}
+	account := Account{UID: 54321, Name: "homestead"}
+	if left := f.Grant(account); left.Failed != 0 {
+		t.Fatalf("Grant failed: %+v", left)
+	}
+	films := filepath.Join(folder, "films")
+	if left := f.Revoke(account, []string{films, "/srv/media/gone"}); left.Failed != 0 {
+		t.Fatalf("Revoke failed: %+v", left)
+	}
+	if granted(t, folder, account) {
+		t.Error("the folder revoked keeps the account's entry")
+	}
+	for _, path := range []string{films, filepath.Join(films, "old")} {
+		if !granted(t, path, account) {
+			t.Errorf("%s, which still needs access, lost the account's entry", path)
+		}
+	}
+	if acl := aclAt(t, filepath.Join(films, "a.mkv"), accessACL); !hasEntry(acl, userEntry(account.UID, 6)) {
+		t.Errorf("the ACL of a file in the folder still wanted = %v, want the account's entry", acl)
+	}
+}
+
+// setACL writes acl into the extended attribute name of the file at path.
+func setACL(path, name string, acl posixACL) error {
+	return unix.Setxattr(path, name, acl.encode(), 0)
+}

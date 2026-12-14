@@ -60,6 +60,27 @@ func TestACLWith(t *testing.T) {
 	}
 }
 
+// A revoke takes the account's entry out of an ACL and keeps every other:
+// the mask is the union of the named entries left and the owning group's;
+// with none left, there is no mask, and the ACL is what mode bits say.
+func TestACLWithout(t *testing.T) {
+	acl := posixACL{
+		{tag: tagUserObj, perm: 7, id: undefinedID},
+		{tag: tagUser, perm: 7, id: 999},
+		{tag: tagUser, perm: 4, id: 1500},
+		{tag: tagGroupObj, perm: 4, id: undefinedID},
+		{tag: tagMask, perm: 7, id: undefinedID},
+		{tag: tagOther, perm: 4, id: undefinedID},
+	}
+	want := posixACL{acl[0], acl[2], acl[3], {tag: tagMask, perm: 4, id: undefinedID}, acl[5]}
+	if got := acl.without(999); !slices.Equal(got, want) {
+		t.Errorf("without = %v, want %v", got, want)
+	}
+	if got, want := want.without(1500), (posixACL{acl[0], acl[3], acl[5]}); !slices.Equal(got, want) {
+		t.Errorf("without the last named entry = %v, want %v", got, want)
+	}
+}
+
 // What isn't an ACL Linux writes is an error, not a guess.
 func TestParseACLRefusesBadBytes(t *testing.T) {
 	good := minimalACL(0o755).encode()

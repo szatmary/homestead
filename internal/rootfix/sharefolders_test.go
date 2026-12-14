@@ -316,3 +316,32 @@ func TestZFSACLState(t *testing.T) {
 		t.Errorf("ZFSACLTypeCommand = %q", got)
 	}
 }
+
+// A share's folder is within the folders that still need access when it
+// is one of them, or inside one, by what each is on disk, through links;
+// one beside them, or above them, is not.
+func TestWithin(t *testing.T) {
+	folder, _ := treeOf(t)
+	films := filepath.Join(folder, "films")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(films, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		open   string
+		wanted []string
+		within bool
+	}{
+		{films, []string{folder}, true},
+		{filepath.Join(films, "old"), []string{link}, true},
+		{films, []string{films}, true},
+		{folder, []string{films}, false},
+		{films, []string{filepath.Join(folder, "notes"), "/srv/media/gone"}, false},
+		{films, nil, false},
+	} {
+		within, err := openTree(t, tc.open).Within(tc.wanted)
+		if err != nil || within != tc.within {
+			t.Errorf("%s within %q = %v, %v; want %v", tc.open, tc.wanted, within, err, tc.within)
+		}
+	}
+}

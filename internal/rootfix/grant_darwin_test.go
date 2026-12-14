@@ -1,6 +1,7 @@
 package rootfix
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -65,5 +66,46 @@ func TestGrantOnAMac(t *testing.T) {
 	}
 	if now, err := os.Getwd(); err != nil || now != cwd {
 		t.Errorf("the folder after the grant = %s, %v; want %s", now, err, cwd)
+	}
+}
+
+// On a Mac, a revoke takes the account's entry off the folder and each
+// folder in it, by chmod -a run in each, as the grant adds it: the entry
+// each folder made after the grant inherited too. A folder that still
+// needs access keeps its entry, and a folder with no entry is no failure.
+func TestRevokeOnAMac(t *testing.T) {
+	account := testAccount(t)
+	folder, _ := treeOf(t)
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := openTree(t, folder)
+	if left := f.Grant(account); left.Failed != 0 {
+		t.Fatalf("Grant failed: %+v", left)
+	}
+	made := filepath.Join(folder, "made")
+	if err := errors.Join(os.Mkdir(made, 0o755), os.Mkdir(filepath.Join(folder, "bare"), 0o755)); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("/bin/chmod", "-a", account.Name+" allow "+macRights, filepath.Join(folder, "bare")).Run(); err != nil {
+		t.Fatal(err)
+	}
+	films := filepath.Join(folder, "films")
+	if left := f.Revoke(account, []string{films}); left.Failed != 0 {
+		t.Errorf("Revoke left %+v, want no failure", left)
+	}
+	for _, dir := range []string{folder, made, filepath.Join(folder, "bare")} {
+		if granted(t, dir, account) || strings.Contains(aclOf(t, dir), "user:"+account.Name+" inherited allow") {
+			t.Errorf("the ACL of %s = %q, want no entry for %s", dir, aclOf(t, dir), account.Name)
+		}
+	}
+	for _, dir := range []string{films, filepath.Join(films, "old")} {
+		if !granted(t, dir, account) {
+			t.Errorf("%s, which still needs access, lost its entry: %q", dir, aclOf(t, dir))
+		}
+	}
+	if now, err := os.Getwd(); err != nil || now != cwd {
+		t.Errorf("the folder after the revoke = %s, %v; want %s", now, err, cwd)
 	}
 }

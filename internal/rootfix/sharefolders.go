@@ -209,13 +209,71 @@ type entry struct {
 
 func (e entry) typ() uint32 { return e.mode & unix.S_IFMT }
 
+// fileID is what a file is on disk: its device and inode.
+type fileID struct{ dev, ino uint64 }
+
+func (e entry) id() fileID { return fileID{e.dev, e.ino} }
+
+// keptFolders returns what the folders at paths are on disk, through their
+// links: the share folders that still need access, which a revoke leaves
+// as they are. A path that leads nowhere is left out.
+func keptFolders(paths []string) (map[fileID]bool, error) {
+	keep := map[fileID]bool{}
+	for _, path := range paths {
+		e, err := entryOfPath(path)
+		switch {
+		case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+			continue
+		case err != nil:
+			return nil, &os.PathError{Op: "stat", Path: path, Err: err}
+		}
+		keep[e.id()] = true
+	}
+	return keep, nil
+}
+
+// Within reports whether the folder is one of the folders at wanted,
+// through their links, or inside one: a folder whose access is still
+// needed, which no revoke is for. It looks from the folder it holds up
+// through each "..", to /, never by path.
+func (f *ShareFolder) Within(wanted []string) (bool, error) {
+	keep, err := keptFolders(wanted)
+	if err != nil {
+		return false, err
+	}
+	fd, err := unix.Openat(int(f.dir.Fd()), ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", f.path, err)
+	}
+	defer func() { unix.Close(fd) }()
+	for here := f.top; !keep[here.id()]; {
+		parent, err := unix.Openat(fd, "..", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return false, fmt.Errorf("the folder above one on %s: %w", f.path, err)
+		}
+		unix.Close(fd)
+		fd = parent
+		up, err := entryOf(fd)
+		if err != nil {
+			return false, fmt.Errorf("the folder above one on %s: %w", f.path, err)
+		}
+		if up.id() == here.id() { // / is its own ".."
+			return false, nil
+		}
+		here = up
+	}
+	return true, nil
+}
+
 // walker walks a share's folder from its descriptor (run), and visits each
 // folder in it, and each file with one link if files is set, through a
-// descriptor of its own, opened in the folder above it. What it doesn't
-// visit, and what visit fails on, it counts in left.
+// descriptor of its own, opened in the folder above it. It never enters a
+// folder in keep, which keeps all in it as it is. What it doesn't visit,
+// and what visit fails on, it counts in left.
 type walker struct {
 	top   entry
 	files bool
+	keep  map[fileID]bool
 	visit func(fd int, e entry) error
 	left  Left
 }
@@ -269,6 +327,9 @@ func (w *walker) child(parent int, name, path string) {
 	case unix.S_IFLNK:
 		w.left.Links++
 	case unix.S_IFDIR:
+		if w.keep[e.id()] {
+			return
+		}
 		fd, e, ok := w.open(parent, name, path, e, unix.O_DIRECTORY)
 		if !ok {
 			return
