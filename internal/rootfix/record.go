@@ -11,8 +11,12 @@ import (
 	"syscall"
 )
 
-// recordName is the record's file, in its folder.
-const recordName = "share-folders.json"
+// recordName is the record's file, in its folder, and lockName the file
+// in its folder that each update of the record locks.
+const (
+	recordName = "share-folders.json"
+	lockName   = "share-folders.lock"
+)
 
 // Record is root's record of the share folders that the fix gave the
 // homestead account access to: a later fix takes the access back from
@@ -20,7 +24,11 @@ const recordName = "share-folders.json"
 // Dir's, which only Owner, root, may open, so a daemon taken over can't
 // choose what root revokes. A record, or a folder, that another user owns,
 // that group or others may open, or that is a symbolic link, is an error,
-// and is neither read nor written.
+// and is neither read nor written; as is such a lock file.
+//
+// Two runs of the fix may go at once, as the daemon's and one by hand:
+// each changes the record by what it did alone (Update), under a lock, so
+// each keeps what the other recorded.
 type Record struct {
 	Dir   string // RecordDir, on a machine
 	Owner uint32 // root, 0, on a machine
@@ -59,16 +67,65 @@ func (r Record) Read() (folders []string, err error) {
 	return folders, nil
 }
 
-// Write makes folders the record, each once, in order: it makes the
-// record's folder if it is missing, and writes the record beside the one
-// there, which it then replaces.
-func (r Record) Write(folders []string) (err error) {
-	if err := os.Mkdir(r.Dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("make the record's folder: %w", err)
-	}
-	if err := r.checkDir(); err != nil {
+// Update adds the folders of add to the record, and takes those of drop
+// out of it, as it is at the update: it reads it, changes it, and writes
+// it, holding an exclusive lock on the lock file, which every update
+// holds, and only for that. It makes the record's folder if it is
+// missing.
+func (r Record) Update(add, drop []string) (err error) {
+	unlock, err := r.lock()
+	if err != nil {
 		return err
 	}
+	defer func() { err = errors.Join(err, unlock()) }()
+	folders, err := r.Read()
+	if err != nil {
+		return err
+	}
+	folders = slices.DeleteFunc(append(folders, add...), func(path string) bool { return slices.Contains(drop, path) })
+	return r.write(folders)
+}
+
+// lock makes the record's folder if it is missing, and locks its lock
+// file, exclusively, until unlock. It waits for the lock as long as
+// another update holds it.
+func (r Record) lock() (unlock func() error, err error) {
+	if err := os.Mkdir(r.Dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("make the record's folder: %w", err)
+	}
+	if err := r.checkDir(); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(r.Dir, lockName)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	switch {
+	case errors.Is(err, syscall.ELOOP):
+		return nil, fmt.Errorf("the record's %s is a symbolic link", path)
+	case err != nil:
+		return nil, fmt.Errorf("lock the record: %w", err)
+	}
+	locked := func() error {
+		info, err := f.Stat()
+		if err != nil {
+			return fmt.Errorf("lock the record: %w", err)
+		}
+		if err := r.check(path, info, false); err != nil {
+			return err
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+			return fmt.Errorf("lock the record with %s: %w", path, err)
+		}
+		return nil
+	}
+	if err := locked(); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f.Close, nil // which lets go of the lock
+}
+
+// write makes folders the record, each once, in order, beside the one
+// there, which it then replaces: under the lock (Update).
+func (r Record) write(folders []string) (err error) {
 	path := filepath.Join(r.Dir, recordName)
 	if info, err := os.Lstat(path); err == nil {
 		if err := r.check(path, info, false); err != nil {

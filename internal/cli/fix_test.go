@@ -47,12 +47,11 @@ type machine struct {
 	zfsACLs      map[string]string
 	account      string
 	opened       map[string]int
-	// record is root's record of the share folders given access, as the
-	// fix reads it, and recordErr what reading it fails with; recorded is
-	// what the fix wrote to it, if it wrote, which wroteRecord says.
+	// record is root's record of the share folders given access, which the
+	// fix reads and updates, and recordErr what reading it fails with;
+	// wroteRecord says whether the fix updated it.
 	record      []string
 	recordErr   error
-	recorded    []string
 	wroteRecord bool
 	fsys        fstest.MapFS // its root: files and links, as setUp makes it, and the files fix writes
 	ran         []string     // the files written, as "write PATH", the commands run, as shown, and the grants, in order
@@ -108,8 +107,14 @@ func (m *machine) setUp(u *user, root, terminal bool) {
 		return rootfix.Account{UID: 990, Name: cmp.Or(m.account, "homestead")}, nil
 	}
 	u.env.ReadRecord = func() ([]string, error) { return m.record, m.recordErr }
-	u.env.WriteRecord = func(folders []string) error {
-		m.recorded, m.wroteRecord = slices.Clone(folders), true
+	u.env.UpdateRecord = func(add, drop []string) error {
+		record := slices.Clone(m.record)
+		for _, path := range add {
+			if !slices.Contains(record, path) {
+				record = append(record, path)
+			}
+		}
+		m.record, m.wroteRecord = slices.DeleteFunc(record, func(path string) bool { return slices.Contains(drop, path) }), true
 		return nil
 	}
 	u.env.Run = func(_ context.Context, args []string, out io.Writer) error {
@@ -554,6 +559,7 @@ type fakeFolder struct {
 	noACLs     bool
 	left       rootfix.Left
 	cutShort   bool
+	granting   func() // runs as the grant starts, if set
 	revokeLeft rootfix.Left
 
 	m    *machine
@@ -574,6 +580,9 @@ func (f *fakeFolder) Grant(a rootfix.Account) rootfix.Left {
 		f.m.ran = append(f.m.ran, "grant through a closed folder")
 	}
 	f.m.ran = append(f.m.ran, "grant "+f.path+" for "+a.Name)
+	if f.granting != nil {
+		f.granting()
+	}
 	if f.cutShort {
 		panic(errGrantCutShort)
 	}
@@ -668,8 +677,8 @@ func TestFixShareFolders(t *testing.T) {
 	if want := []string{"grant /srv/media for homestead"}; !slices.Equal(m.ran, want) || m.opened["/srv/media"] != 1 {
 		t.Errorf("ran %q, opened %v; want %q, the folder opened once", m.ran, m.opened, want)
 	}
-	if want := []string{"/srv/media"}; !m.wroteRecord || !slices.Equal(m.recorded, want) {
-		t.Errorf("recorded %q (written: %v), want %q", m.recorded, m.wroteRecord, want)
+	if want := []string{"/srv/media"}; !m.wroteRecord || !slices.Equal(m.record, want) {
+		t.Errorf("recorded %q (written: %v), want %q", m.record, m.wroteRecord, want)
 	}
 	wantClosed(t, m)
 }
@@ -705,8 +714,8 @@ func TestFixShareFoldersRevokes(t *testing.T) {
 	if want := []string{"revoke /srv/old for homestead, keeping /srv/films /srv/media"}; !slices.Equal(m.ran, want) {
 		t.Errorf("ran %q, want %q", m.ran, want)
 	}
-	if want := []string{"/srv/media"}; !m.wroteRecord || !slices.Equal(m.recorded, want) {
-		t.Errorf("recorded %q (written: %v), want %q", m.recorded, m.wroteRecord, want)
+	if want := []string{"/srv/media"}; !m.wroteRecord || !slices.Equal(m.record, want) {
+		t.Errorf("recorded %q (written: %v), want %q", m.record, m.wroteRecord, want)
 	}
 	wantClosed(t, m)
 
@@ -762,8 +771,8 @@ func TestFixShareFoldersRevokesAroundWantedFolders(t *testing.T) {
 	if strings.Contains(r.stdout, "/srv/media/movies/old") || strings.Contains(r.stdout, "/srv/gone") {
 		t.Errorf("homestead fix said %q; want nothing of the folder inside one wanted, or the one gone", r.stdout)
 	}
-	if want := []string{"/srv/media/movies/old", "/srv/media/movies"}; !m.wroteRecord || !slices.Equal(m.recorded, want) {
-		t.Errorf("recorded %q (written: %v), want %q", m.recorded, m.wroteRecord, want)
+	if want := []string{"/srv/media/movies/old", "/srv/media/movies"}; !m.wroteRecord || !slices.Equal(m.record, want) {
+		t.Errorf("recorded %q (written: %v), want %q", m.record, m.wroteRecord, want)
 	}
 	wantClosed(t, m)
 }
@@ -784,8 +793,8 @@ func TestFixShareFoldersSaysWhatTheRevokeLeft(t *testing.T) {
 	if r.code != 1 || strings.Contains(r.stdout, "access taken back") {
 		t.Errorf("homestead fix = %v, want exit 1, no access said taken back", r)
 	}
-	if want := []string{"/srv/media", "/srv/old", "/srv/lib"}; !slices.Equal(m.recorded, want) {
-		t.Errorf("recorded %q, want %q: the record as it was, with those to try again", m.recorded, want)
+	if want := []string{"/srv/media", "/srv/old", "/srv/lib"}; !slices.Equal(m.record, want) {
+		t.Errorf("recorded %q, want %q: the record as it was, with those to try again", m.record, want)
 	}
 	wantClosed(t, m)
 }
@@ -940,8 +949,8 @@ func TestFixShareFoldersRecordsWhatItGranted(t *testing.T) {
 		{{Path: "/srv/films"}, {Path: "/srv/lib", Problem: cantWrite}, {Path: "/srv/media", Problem: cantWrite}, {Path: "/srv/new"}, {Path: "/srv/open"}},
 	}
 	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
-	if want := []string{"/srv/films", "/srv/media", "/srv/new"}; r.code != 1 || !m.wroteRecord || !slices.Equal(m.recorded, want) {
-		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 1, %q", r, m.recorded, m.wroteRecord, want)
+	if want := []string{"/srv/films", "/srv/media", "/srv/new"}; r.code != 1 || !m.wroteRecord || !slices.Equal(m.record, want) {
+		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 1, %q", r, m.record, m.wroteRecord, want)
 	}
 	wantClosed(t, m)
 }
@@ -963,8 +972,8 @@ func TestFixShareFoldersRecordsAGrantBeforeItRuns(t *testing.T) {
 		}()
 		u.run("", "fix", "--yes")
 	}()
-	if want := []string{"/srv/old", "/srv/media"}; !m.wroteRecord || !slices.Equal(m.recorded, want) {
-		t.Errorf("recorded %q (written: %v), want %q: the record as it was, and the folder to grant", m.recorded, m.wroteRecord, want)
+	if want := []string{"/srv/old", "/srv/media"}; !m.wroteRecord || !slices.Equal(m.record, want) {
+		t.Errorf("recorded %q (written: %v), want %q: the record as it was, and the folder to grant", m.record, m.wroteRecord, want)
 	}
 }
 
@@ -974,8 +983,8 @@ func TestFixShareFoldersRecordsAGrantThatFailedOnAFile(t *testing.T) {
 	m := sharesHere()
 	m.shareFolders["/srv/media"].left = rootfix.Left{Failed: 1, Failure: errors.New(`"/srv/media/a": operation not permitted`)}
 	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
-	if want := []string{"/srv/media"}; r.code != 1 || !m.wroteRecord || !slices.Equal(m.recorded, want) {
-		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 1, %q", r, m.recorded, m.wroteRecord, want)
+	if want := []string{"/srv/media"}; r.code != 1 || !m.wroteRecord || !slices.Equal(m.record, want) {
+		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 1, %q", r, m.record, m.wroteRecord, want)
 	}
 }
 
@@ -988,8 +997,8 @@ func TestFixShareFoldersKeepsRecordingAFolderInsideAWantedOne(t *testing.T) {
 	m.shareFolders = map[string]*fakeFolder{"/srv/media/movies/old": {path: "/srv/media/movies/old", mount: 22}}
 	m.folders = [][]*pb.LocalShareFolder{{{Path: "/srv/media/movies"}}}
 	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
-	if want := []string{"/srv/media/movies/old"}; r.code != 0 || len(m.ran) != 0 || (m.wroteRecord && !slices.Equal(m.recorded, want)) {
-		t.Errorf("homestead fix = %v, ran %q, recorded %q (written: %v); want exit 0, nothing run, the record kept as %q", r, m.ran, m.recorded, m.wroteRecord, want)
+	if want := []string{"/srv/media/movies/old"}; r.code != 0 || len(m.ran) != 0 || !slices.Equal(m.record, want) {
+		t.Errorf("homestead fix = %v, ran %q, recorded %q; want exit 0, nothing run, the record kept as %q", r, m.ran, m.record, want)
 	}
 	wantClosed(t, m)
 }
@@ -1004,10 +1013,66 @@ func TestFixShareFoldersRecordsTheFoldersARevokeKept(t *testing.T) {
 	m.shareFolders = map[string]*fakeFolder{"/srv/media": {path: "/srv/media", mount: 22}}
 	m.folders = [][]*pb.LocalShareFolder{{{Path: "/srv/films"}, {Path: "/srv/media/movies"}}}
 	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
-	if want := []string{"/srv/media/movies"}; r.code != 0 || !m.wroteRecord || !slices.Equal(m.recorded, want) {
-		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 0, %q", r, m.recorded, m.wroteRecord, want)
+	if want := []string{"/srv/media/movies"}; r.code != 0 || !m.wroteRecord || !slices.Equal(m.record, want) {
+		t.Errorf("homestead fix = %v, recorded %q (written: %v); want exit 0, %q", r, m.record, m.wroteRecord, want)
 	}
 	wantClosed(t, m)
+}
+
+// Two runs at once, the daemon's and one by hand, keep each other's
+// record: each write of the record changes the record as it is then by
+// what its own run did. The daemon's run may go while a person is asked,
+// and a person's while the daemon's grants. The run by hand grants
+// /srv/media, and the daemon's /srv/films; the daemon lists both.
+func TestFixShareFoldersRunsAtOnceKeepEachOthersRecord(t *testing.T) {
+	setUp := func() (byHand, daemons *user, films *fakeFolder, record func() []string) {
+		person, daemon := everythingHere(), everythingHere()
+		person.files[mountinfoPath], daemon.files[mountinfoPath] = mountinfo, mountinfo
+		person.shareFolders = map[string]*fakeFolder{"/srv/media": {path: "/srv/media", mount: 22}}
+		person.folders = [][]*pb.LocalShareFolder{
+			{{Path: "/srv/films"}, {Path: "/srv/media", Problem: cantWrite}},
+			{{Path: "/srv/films"}, {Path: "/srv/media"}},
+		}
+		films = &fakeFolder{path: "/srv/films", mount: 22}
+		daemon.shareFolders = map[string]*fakeFolder{"/srv/films": films}
+		daemon.folders = [][]*pb.LocalShareFolder{
+			{{Path: "/srv/films", Problem: cantWrite}, {Path: "/srv/media"}},
+			{{Path: "/srv/films"}, {Path: "/srv/media"}},
+		}
+		byHand, daemons = fixUser(t, person, nil, true, true), fixUser(t, daemon, nil, true, false)
+		daemons.env.ReadRecord, daemons.env.UpdateRecord = byHand.env.ReadRecord, byHand.env.UpdateRecord // one machine's record
+		return byHand, daemons, films, func() []string { return slices.Sorted(slices.Values(person.record)) }
+	}
+	want := []string{"/srv/films", "/srv/media"}
+
+	byHand, daemons, _, record := setUp()
+	var inner result
+	asked := &readHook{r: strings.NewReader("y\n"), first: func() { inner = daemons.run("", "fix", "--yes") }}
+	if r := byHand.runFrom(asked, "fix"); r.code != 0 || inner.code != 0 || !slices.Equal(record(), want) {
+		t.Errorf("the daemon's run while a person is asked: by hand %v, the daemon's %v, recorded %q; want both exit 0, %q", r, inner, record(), want)
+	}
+
+	byHand, daemons, films, record := setUp()
+	films.granting = func() { inner = byHand.run("y\n", "fix") }
+	if r := daemons.run("", "fix", "--yes"); r.code != 0 || inner.code != 0 || !slices.Equal(record(), want) {
+		t.Errorf("a run by hand while the daemon's grants: the daemon's %v, by hand %v, recorded %q; want both exit 0, %q", r, inner, record(), want)
+	}
+}
+
+// readHook is standard input that runs first as the run first reads it:
+// as it asks.
+type readHook struct {
+	r     io.Reader
+	first func()
+}
+
+func (h *readHook) Read(p []byte) (int, error) {
+	if h.first != nil {
+		first := h.first
+		h.first = nil
+		first()
+	}
+	return h.r.Read(p)
 }
 
 // A daemon that doesn't list its share folders fixes none, which the fix

@@ -40,7 +40,7 @@ func ProcessEnv(dialer transport.Dialer) Env {
 		OpenShareFolder: openShareFolder,
 		Account:         rootfix.AccountOf,
 		ReadRecord:      record.Read,
-		WriteRecord:     record.Write,
+		UpdateRecord:    record.Update,
 		WriteFile:       writeFile,
 	}
 }

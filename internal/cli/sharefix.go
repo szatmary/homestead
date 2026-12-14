@@ -39,15 +39,18 @@ import (
 // each the same way, and revokes through it, keeping the folders still
 // wanted, and all in them, and search on the folders down to them. A
 // folder that is gone, or that lies in one still wanted, has nothing taken
-// back. The record each run leaves is the one it read, with each folder
-// a grant ran on, whatever the grant left, which is recorded before the
-// first grant runs, so that a run cut short still knows it; and each
-// folder still wanted that a revoke kept, which keeps the access the fix
-// gave it; less each folder whose revoke succeeded, and each that is
-// gone. A folder whose revoke failed or was refused stays, for the next
-// run to try again, as does one inside a folder still wanted. A folder
-// Homestead could write in already, or whose grant was refused, is never
-// recorded: its revoke would take access the fix never gave.
+// back. A run changes the record by what it did alone, to the record as
+// it is at each change (Env.UpdateRecord), so that two runs at once, as
+// the daemon's and one by hand, each keep what the other recorded. It
+// adds each folder a grant ran on, whatever the grant left, before the
+// first grant runs, so that a run cut short still knows it, and again
+// once the grants have run; and each folder still wanted that a revoke
+// kept, which keeps the access the fix gave it. It drops each folder whose
+// revoke succeeded, and each that is gone. A folder whose revoke failed or
+// was refused stays, for the next run to try again, as does one inside a
+// folder still wanted. A folder Homestead could write in already, or whose
+// grant was refused, is never recorded: its revoke would take access the
+// fix never gave.
 
 // mountinfoPath is the file that says what is mounted where, which the fix
 // reads on Linux to find a folder's ZFS dataset.
@@ -125,17 +128,9 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			err = errors.Join(err, r.folder.Close())
 		}
 	}()
-	var failed []error               // what failed, folder by folder, which the fix has said
-	zfs := map[string]bool{}         // the datasets with ACLs off, which the first grant on each turns on
-	record := slices.Clone(recorded) // the record this run leaves
-	add := func(path string) {
-		if !slices.Contains(record, path) {
-			record = append(record, path)
-		}
-	}
-	drop := func(path string) {
-		record = slices.DeleteFunc(record, func(p string) bool { return p == path })
-	}
+	var failed []error       // what failed, folder by folder, which the fix has said
+	zfs := map[string]bool{} // the datasets with ACLs off, which the first grant on each turns on
+	var gone []string        // the folders recorded that are gone
 	for _, path := range cantWrite {
 		g, why, err := c.grantFor(d, path, account, zfs)
 		if err != nil {
@@ -158,7 +153,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			fmt.Fprintf(c.out, "%s: %s: %s; its access is left as it is\n", doctor.ShareFoldersCheck, path, why)
 			failed = append(failed, folderFailed(path, why))
 		case r.gone:
-			drop(path)
+			gone = append(gone, path)
 		case r.folder != nil:
 			r.lines = r.folder.DescribeRevoke(account)
 			revokes = append(revokes, r)
@@ -166,7 +161,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 	}
 	said = said || len(failed) > 0
 	if len(grants) == 0 && len(revokes) == 0 {
-		return said, errors.Join(append(failed, c.record(record))...)
+		return said, errors.Join(append(failed, c.record(nil, gone))...)
 	}
 	for _, g := range grants {
 		fmt.Fprintf(c.out, "%s: Homestead can't write %s\n", doctor.ShareFoldersCheck, g.path)
@@ -193,15 +188,14 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 	if agreed, err := c.agree(question, yes); !agreed || err != nil {
 		return true, errors.Join(append(failed, err)...)
 	}
-	if len(grants) > 0 {
-		// Recorded first: a run cut short in a grant, as at the helper's
-		// time limit or on Ctrl-C, still knows what it gave.
-		for _, g := range grants {
-			add(g.path)
-		}
-		if err := c.record(record); err != nil {
-			return true, errors.Join(append(failed, err)...)
-		}
+	var granted []string
+	for _, g := range grants {
+		granted = append(granted, g.path)
+	}
+	// Recorded first: a run cut short in a grant, as at the helper's time
+	// limit or on Ctrl-C, still knows what it gave.
+	if err := c.record(granted, nil); err != nil {
+		return true, errors.Join(append(failed, err)...)
 	}
 	for _, g := range grants {
 		if g.dataset != "" {
@@ -219,33 +213,37 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			failed = append(failed, folderFailed(g.path, words))
 		}
 	}
+	add, drop := granted, gone
 	for _, r := range revokes {
 		left, kept := r.folder.Revoke(account, wanted)
-		for _, path := range kept {
-			add(path)
-		}
+		add = append(add, kept...)
 		switch words := left.Words(); {
 		case left.Failed > 0:
 			fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, r.path, words)
 			failed = append(failed, folderFailed(r.path, words))
 		case words != "":
-			drop(r.path)
+			drop = append(drop, r.path)
 			fmt.Fprintf(c.out, "%s: %s: access taken back; %s\n", doctor.ShareFoldersCheck, r.path, words)
 		default:
-			drop(r.path)
+			drop = append(drop, r.path)
 			fmt.Fprintf(c.out, "%s: %s: access taken back\n", doctor.ShareFoldersCheck, r.path)
 		}
 	}
-	failed = append(failed, c.record(record))
+	failed = append(failed, c.record(add, drop))
 	if len(grants) > 0 {
 		failed = append(failed, c.checkAgain(d, grants))
 	}
 	return true, errors.Join(failed...)
 }
 
-// record makes folders root's record of the share folders given access.
-func (c *invocation) record(folders []string) error {
-	if err := c.env.WriteRecord(folders); err != nil {
+// record adds the folders of add to root's record of the share folders
+// given access, and drops those of drop, as it is now; it leaves it alone
+// if there are none.
+func (c *invocation) record(add, drop []string) error {
+	if len(add) == 0 && len(drop) == 0 {
+		return nil
+	}
+	if err := c.env.UpdateRecord(add, drop); err != nil {
 		return fmt.Errorf("record the share folders given access: %w", err)
 	}
 	return nil

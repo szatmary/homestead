@@ -303,8 +303,14 @@ func (r result) String() string {
 
 // run runs the tool as u, with args, and stdin as its standard input.
 func (u *user) run(stdin string, args ...string) result {
+	return u.runFrom(strings.NewReader(stdin), args...)
+}
+
+// runFrom runs the tool as u, with args, reading its standard input from
+// stdin.
+func (u *user) runFrom(stdin io.Reader, args ...string) result {
 	var stdout, stderr bytes.Buffer
-	code := Run(args, strings.NewReader(stdin), &stdout, &stderr, u.env)
+	code := Run(args, stdin, &stdout, &stderr, u.env)
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}
 }
 

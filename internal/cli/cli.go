@@ -146,11 +146,13 @@ type Env struct {
 	// owner, through the folder it opened.
 	OpenShareFolder func(path string, ownDirs []string) (ShareFolder, error)
 	Account         func(path string) (rootfix.Account, error)
-	// ReadRecord and WriteRecord read and write root's record of the share
-	// folders the fix gave the account access to (rootfix.Record): a later
-	// fix takes the access back from each that no writable share has.
-	ReadRecord  func() ([]string, error)
-	WriteRecord func(folders []string) error
+	// ReadRecord reads root's record of the share folders the fix gave the
+	// account access to (rootfix.Record), and UpdateRecord adds folders to
+	// it and drops folders from it, as it is then (rootfix.Record.Update):
+	// a later fix takes the access back from each that no writable share
+	// has.
+	ReadRecord   func() ([]string, error)
+	UpdateRecord func(add, drop []string) error
 	// WriteFile writes a file whole, with exactly the mode it is given,
 	// which an earlier file's mode doesn't change: homestead fix writes the
 	// files its fixes hold by it.
