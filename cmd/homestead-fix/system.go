@@ -42,16 +42,14 @@ func (system) Chdir(dir string) error { return os.Chdir(dir) }
 
 func (system) Umask(mask int) { unix.Umask(mask) }
 
-// NullStdin opens /dev/null on standard input's descriptor, 0. A helper
-// started with standard input closed opens /dev/null on 0 at once; the Go
-// runtime does that itself for a setuid run.
+// NullStdin opens /dev/null on standard input's descriptor, 0, in place of
+// what the caller gave it there. The open never returns 0 itself: as any
+// Go program starts, the runtime opens /dev/null on each of 0, 1 and 2
+// that is closed.
 func (system) NullStdin() error {
-	fd, err := unix.Open(os.DevNull, unix.O_RDONLY, 0)
+	fd, err := unix.Open(os.DevNull, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return &os.PathError{Op: "open", Path: os.DevNull, Err: err}
-	}
-	if fd == 0 {
-		return nil
 	}
 	return errors.Join(unix.Dup2(fd, 0), unix.Close(fd))
 }

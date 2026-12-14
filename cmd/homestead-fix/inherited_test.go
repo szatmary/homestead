@@ -85,6 +85,22 @@ func inheritedChild(mode string) int {
 		}
 		fmt.Println(terminalState())
 		return 0
+	case "stdin":
+		if err := (system{}).NullStdin(); err != nil {
+			fmt.Println(err)
+			return 0
+		}
+		var in, null unix.Stat_t
+		if err := errors.Join(unix.Fstat(0, &in), unix.Stat(os.DevNull, &null)); err != nil {
+			fmt.Println(err)
+			return 0
+		}
+		if in.Rdev == null.Rdev && in.Mode&unix.S_IFMT == unix.S_IFCHR {
+			fmt.Println("/dev/null")
+		} else {
+			fmt.Printf("not /dev/null: mode %o, device %d\n", in.Mode, in.Rdev)
+		}
+		return 0
 	case "shell":
 		// A shell, that leads a session with a terminal, and starts the
 		// helper as a job: a process group's leader in its session.
@@ -309,4 +325,15 @@ func shellOnATerminal(t *testing.T, mode string) string {
 		t.Fatalf("the child: %v: %s", err, out.String())
 	}
 	return out.String()
+}
+
+// The helper's stdin is /dev/null, whatever its caller gave it.
+func TestNullStdin(t *testing.T) {
+	cmd := exec.Command(os.Args[0])
+	cmd.Env = append(os.Environ(), inheritedMode+"=stdin")
+	cmd.Stdin = strings.NewReader("input from the caller\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "/dev/null\n" {
+		t.Errorf("the child: %v, printed %q; want %q", err, out, "/dev/null\n")
+	}
 }
