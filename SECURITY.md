@@ -254,28 +254,38 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
     - a symbolic link is never followed;
     - a file with more than one link is left alone;
     - another filesystem or mount inside is never entered.
-  - **A grant can widen another account's access.** Granting raises a
-    file's ACL mask. Another account's named entry that the mask held back
-    then gets its full rights.
+  - **A grant can widen another account's access.** On Linux, granting
+    raises a file's ACL mask. Another account's named entry that the mask
+    held back then gets its full rights.
   - **So** anyone who can save a share can have any other folder on a
     machine opened to the `homestead` account, users' home folders
     included.
   - **It takes back what nothing needs any more.**
     - **Share access:** when a share is deleted, made read-only or moved,
       its folder loses the `homestead` account's ACL entries, through the
-      same safe walk. Other accounts' effective access neither grows nor
-      shrinks.
+      same safe walk. Other accounts' access to the files there neither
+      grows nor shrinks.
+      - The revoke also removes the default entries the grant gave the
+        folder's owner and group, including any set the same by hand, so
+        new files there go back to following the umask.
     - **The port limit:** when no container needs a port below 1024, the
-      limit goes back to 1024.
+      limit goes back to 1024, or to the value another sysctl.d file
+      sets.
     - **The record:** root keeps the list of folders it opened up, in a
       folder only root can read: `/var/lib/homestead-fix`, or
-      `/var/db/homestead-fix` on macOS. A daemon taken over can't hide a
-      grant from it. A folder leaves the list only once its access is
-      taken back, or it no longer exists.
+      `/var/db/homestead-fix` on macOS.
+      - A folder goes on the list before it is opened up, so a run that
+        is cut short still leaves it there.
+      - A daemon taken over can't hide a grant from it.
+      - A folder leaves the list only once its access is taken back, or
+        it no longer exists.
     - **What stays:**
       - installed packages, and a ZFS dataset's `acltype`;
       - on the folders above a share still in use inside a removed one,
-        the account's right to pass through.
+        the account's right to pass through;
+      - inside a removed share's folder, the account's entries on files
+        with more than one link and in mounts inside the folder, which
+        the walk leaves alone both ways.
   - **By hand:** `sudo homestead fix` runs the same jobs, showing each
     command and asking first.
 - **A container that asks for a port below the machine's limit waits.** It
