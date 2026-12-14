@@ -47,8 +47,10 @@ import (
 // can't signal one that is root, and the helper ends itself at its own
 // time limit, 10 minutes. A run that fails puts a few words from the
 // helper's last line after what each failure it was for found (annotate),
-// whose row still offers `sudo homestead fix`. The last fixOutputLimit
-// bytes of its output go to the daemon's log.
+// whose row still offers `sudo homestead fix`; or, if no row shows them,
+// as for a run that only took back what a deleted share had, on a row of
+// their own, rootFixesCheck. The last fixOutputLimit bytes of its output
+// go to the daemon's log.
 
 // fixOutputLimit is how much of a run's output the log gets: its last
 // bytes, which end with why it failed.
@@ -57,6 +59,10 @@ const fixOutputLimit = 64 << 10
 // fixWordsLimit is how many characters of the helper's last line a row
 // gets.
 const fixWordsLimit = 80
+
+// rootFixesCheck is the row of a failed run whose words no failing row
+// shows.
+const rootFixesCheck = "Root fixes"
 
 // The failures of a run with no helper to run, which the rows show.
 var (
@@ -172,7 +178,9 @@ func (f *rootFixes) finish(state fixState, out []byte, err error) {
 }
 
 // annotate returns checks with what the last run failed with, if it did,
-// after what each failure it was for found.
+// after what each failure it was for found; or, if checks hold none of
+// them, on a row of its own, rootFixesCheck, which offers
+// doctor.FixCommand, and holds back no container.
 func (f *rootFixes) annotate(checks []doctor.Check) []doctor.Check {
 	f.mu.Lock()
 	failed, words := f.failed, f.words
@@ -181,10 +189,15 @@ func (f *rootFixes) annotate(checks []doctor.Check) []doctor.Check {
 		return checks
 	}
 	out := slices.Clone(checks)
+	shown := false
 	for i, c := range out {
 		if !c.OK && !c.Note && c.Fix == doctor.FixCommand && slices.Contains(failed, failure{c.Name, c.Found}) {
 			out[i].Found += ": " + words
+			shown = true
 		}
+	}
+	if !shown {
+		out = append(out, doctor.Check{Name: rootFixesCheck, Found: words, Fix: doctor.FixCommand, Contained: true})
 	}
 	return out
 }

@@ -184,6 +184,54 @@ func TestFixesFailedRunSaysWhy(t *testing.T) {
 	}
 }
 
+// A failed run that no failing row was for, as one that only takes back
+// what a deleted share had, or a helper missing while nothing fails,
+// shows its words on a row of its own, which offers sudo homestead fix
+// and holds back no container. The next run that doesn't fail takes it
+// away.
+func TestFixesFailedRunWithNoRowShowsOne(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		fail func(h *fakeHelper)
+		want string
+	}{
+		{"a revoke that failed", func(h *fakeHelper) {
+			h.fails("Share folders: Homestead no longer needs /srv/media\nhomestead-fix: Share folders: /srv/media: 1 failed\n")
+		}, "Share folders: /srv/media: 1 failed"},
+		{"a helper missing", func(h *fakeHelper) {
+			h.mu.Lock()
+			h.out, h.err = "", errHelperMissing
+			h.mu.Unlock()
+		}, "homestead-fix missing: sudo homestead install"},
+	} {
+		h := &fakeHelper{}
+		f := newTestFixes(h)
+		started(f, fixStateOf([]doctor.Check{systemdOK}, []records.Share{mediaShare}, nil, nil))
+		c.fail(h)
+		if !started(f, fixStateOf([]doctor.Check{systemdOK}, nil, nil, nil)) {
+			t.Fatalf("%s: the share deleted started no run", c.what)
+		}
+		got := f.annotate([]doctor.Check{systemdOK, byHand})
+		want := []doctor.Check{systemdOK, byHand, {Name: rootFixesCheck, Found: c.want, Fix: doctor.FixCommand, Contained: true}}
+		if !slices.EqualFunc(got, want, doctor.Check.Equal) {
+			t.Errorf("%s: the checks after the failed run = %+v, want %+v", c.what, got, want)
+		}
+		if blocking, ok := doctor.Blocking(got[2:]); ok {
+			t.Errorf("%s: the row holds back every container: %+v", c.what, blocking)
+		}
+
+		h.mu.Lock()
+		h.out, h.err = "", nil
+		h.mu.Unlock()
+		if !started(f, fixStateOf([]doctor.Check{systemdOK}, []records.Share{filmsShare}, nil, nil)) {
+			t.Fatalf("%s: a share added started no run", c.what)
+		}
+		if got := f.annotate([]doctor.Check{systemdOK, byHand}); !slices.EqualFunc(got, []doctor.Check{systemdOK, byHand}, doctor.Check.Equal) {
+			t.Errorf("%s: the checks after a run that didn't fail = %+v, want the row gone", c.what, got)
+		}
+	}
+}
+
 // A run the helper ends at its time limit says so on its rows; a last line
 // too long for a row is cut, and holds no control character.
 func TestFixesSayWhatTheHelperEndedWith(t *testing.T) {
