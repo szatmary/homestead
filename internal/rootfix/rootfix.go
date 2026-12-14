@@ -110,6 +110,10 @@ func newEnough(id, versionID string) bool {
 // to.
 const LastPrivilegedPort = 1023
 
+// PortFile is the sysctl file that keeps the limit PortCommands lowers
+// across a reboot.
+const PortFile = "/etc/sysctl.d/60-homestead.conf"
+
 // PortCommands returns the commands that lower the first port that a process
 // without root may listen on to port, and keep it so across a reboot. It
 // refuses a port that is not from 1 to LastPrivilegedPort.
@@ -118,7 +122,18 @@ func PortCommands(port uint16) ([][]string, error) {
 		return nil, fmt.Errorf("port %d is not a privileged port, from 1 to %d", port, LastPrivilegedPort)
 	}
 	return [][]string{
-		{"sh", "-c", fmt.Sprintf("printf 'net.ipv4.ip_unprivileged_port_start = %d\\n' > /etc/sysctl.d/60-homestead.conf", port)},
+		{"sh", "-c", fmt.Sprintf("printf 'net.ipv4.ip_unprivileged_port_start = %d\\n' > %s", port, PortFile)},
 		{"sysctl", "-w", fmt.Sprintf("net.ipv4.ip_unprivileged_port_start=%d", port)},
 	}, nil
+}
+
+// PortResetCommands returns the commands that undo PortCommands: they
+// remove PortFile, set the limit back to Linux's own, 1024, and then have
+// sysctl apply every file of its again, as another may set the limit too.
+func PortResetCommands() [][]string {
+	return [][]string{
+		{"rm", PortFile},
+		{"sysctl", "-w", fmt.Sprintf("net.ipv4.ip_unprivileged_port_start=%d", LastPrivilegedPort+1)},
+		{"sysctl", "--system"},
+	}
 }

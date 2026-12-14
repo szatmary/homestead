@@ -175,9 +175,11 @@ func daemonError(err error) string {
 // fixes returns what is wrong on this machine that root can set right: Podman
 // or newuidmap missing, and the lowest of ports, the host ports that the
 // daemon says the containers publish, below the lowest port a process
-// without root may listen on. A missing package on a system that rootfix has
-// no command for, as one without /etc/os-release, and a port above
-// rootfix.LastPrivilegedPort, are fixed by hand.
+// without root may listen on; or, with none below 1024, the limit an
+// earlier fix lowered, which goes back to the system's (portReset). A
+// missing package on a system that rootfix has no command for, as one
+// without /etc/os-release, and a port above rootfix.LastPrivilegedPort, are
+// fixed by hand.
 func (c *invocation) fixes(ports []uint32) ([]rootfix.Fix, error) {
 	low, err := lowestPort(ports)
 	if err != nil {
@@ -206,6 +208,15 @@ func (c *invocation) fixes(ports []uint32) ([]rootfix.Fix, error) {
 		}
 		fixes = append(fixes, fix)
 	}
+	if low == 0 || low > rootfix.LastPrivilegedPort {
+		reset, err := c.portReset()
+		if err != nil {
+			return nil, err
+		}
+		if reset != nil {
+			fixes = append(fixes, *reset)
+		}
+	}
 	if low == 0 {
 		return fixes, nil
 	}
@@ -230,6 +241,22 @@ func (c *invocation) fixes(ports []uint32) ([]rootfix.Fix, error) {
 		return nil, err
 	}
 	return append(fixes, fix), nil
+}
+
+// portReset returns the fix that takes away the limit an earlier fix
+// lowered, which no container needs now, if its file is there; nil if not.
+func (c *invocation) portReset() (*rootfix.Fix, error) {
+	switch _, err := fs.Stat(c.env.FS, strings.TrimPrefix(rootfix.PortFile, "/")); {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("check %s: %w", rootfix.PortFile, err)
+	}
+	return &rootfix.Fix{
+		Check:    "Low ports",
+		Found:    "no container needs a port below 1024 now; the limit goes back to the system's",
+		Commands: rootfix.PortResetCommands(),
+	}, nil
 }
 
 // deviceFixes returns what root does to give this machine's containers the
