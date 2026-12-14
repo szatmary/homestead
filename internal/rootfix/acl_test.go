@@ -61,8 +61,9 @@ func TestACLWith(t *testing.T) {
 }
 
 // A revoke takes the account's entry out of an ACL and keeps every other:
-// the mask is the union of the named entries left and the owning group's;
-// with none left, there is no mask, and the ACL is what mode bits say.
+// the mask narrows to the union of the named entries left and the owning
+// group's; with none left, there is no mask, and the ACL is what mode bits
+// say.
 func TestACLWithout(t *testing.T) {
 	acl := posixACL{
 		{tag: tagUserObj, perm: 7, id: undefinedID},
@@ -81,17 +82,86 @@ func TestACLWithout(t *testing.T) {
 	}
 }
 
+// A revoke never widens anyone's access: the mask, which a chmod since the
+// grant may have narrowed, only narrows; with no named entry left, the
+// owning group keeps no more than the mask let it have.
+func TestACLWithoutNeverWidens(t *testing.T) {
+	const account, other = 999, 1500
+	for _, c := range []struct {
+		name      string
+		acl, want posixACL
+	}{
+		{
+			name: "a file made 0600 since the grant, with another account's entry",
+			acl: posixACL{
+				{tag: tagUserObj, perm: 6, id: undefinedID},
+				{tag: tagUser, perm: 6, id: account},
+				{tag: tagUser, perm: 7, id: other},
+				{tag: tagGroupObj, perm: 0, id: undefinedID},
+				{tag: tagMask, perm: 0, id: undefinedID},
+				{tag: tagOther, perm: 0, id: undefinedID},
+			},
+			want: posixACL{
+				{tag: tagUserObj, perm: 6, id: undefinedID},
+				{tag: tagUser, perm: 7, id: other},
+				{tag: tagGroupObj, perm: 0, id: undefinedID},
+				{tag: tagMask, perm: 0, id: undefinedID},
+				{tag: tagOther, perm: 0, id: undefinedID},
+			},
+		},
+		{
+			name: "a folder made 0750 since the grant",
+			acl: posixACL{
+				{tag: tagUserObj, perm: 7, id: undefinedID},
+				{tag: tagUser, perm: 7, id: account},
+				{tag: tagGroupObj, perm: 7, id: undefinedID},
+				{tag: tagMask, perm: 5, id: undefinedID},
+				{tag: tagOther, perm: 0, id: undefinedID},
+			},
+			want: posixACL{
+				{tag: tagUserObj, perm: 7, id: undefinedID},
+				{tag: tagGroupObj, perm: 5, id: undefinedID},
+				{tag: tagOther, perm: 0, id: undefinedID},
+			},
+		},
+		{
+			name: "a file whose mask keeps another account's entry from all it names",
+			acl: posixACL{
+				{tag: tagUserObj, perm: 6, id: undefinedID},
+				{tag: tagUser, perm: 6, id: account},
+				{tag: tagUser, perm: 7, id: other},
+				{tag: tagGroupObj, perm: 4, id: undefinedID},
+				{tag: tagMask, perm: 6, id: undefinedID},
+				{tag: tagOther, perm: 0, id: undefinedID},
+			},
+			want: posixACL{
+				{tag: tagUserObj, perm: 6, id: undefinedID},
+				{tag: tagUser, perm: 7, id: other},
+				{tag: tagGroupObj, perm: 4, id: undefinedID},
+				{tag: tagMask, perm: 6, id: undefinedID},
+				{tag: tagOther, perm: 0, id: undefinedID},
+			},
+		},
+	} {
+		if got := c.acl.without(account); !slices.Equal(got, c.want) {
+			t.Errorf("%s: without = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
 // What isn't an ACL Linux writes is an error, not a guess.
 func TestParseACLRefusesBadBytes(t *testing.T) {
 	good := minimalACL(0o755).encode()
 	outOfOrder := posixACL{{tag: tagOther, id: undefinedID}, {tag: tagUserObj, id: undefinedID}}.encode()
 	badTag := append(slices.Clone(good), 0x40, 0, 0, 0, 0, 0, 0, 0)
+	noMask := posixACL{minimalACL(0o755)[0], userEntry(1001, 7), minimalACL(0o755)[1], minimalACL(0o755)[2]}.encode()
 	for name, b := range map[string][]byte{
 		"empty":        nil,
 		"cut":          good[:len(good)-3],
 		"version 1":    append([]byte{1, 0, 0, 0}, good[4:]...),
 		"out of order": outOfOrder,
 		"unknown tag":  badTag,
+		"no mask":      noMask,
 	} {
 		if acl, err := parseACL(b); err == nil {
 			t.Errorf("parseACL(%s) = %v, want an error", name, acl)

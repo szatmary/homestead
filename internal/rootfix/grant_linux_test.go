@@ -155,6 +155,45 @@ func TestRevokeOnLinux(t *testing.T) {
 	}
 }
 
+// On Linux, a revoke never widens anyone's access past what a chmod since
+// the grant left: a folder made 0750 stays 0750, and a file made 0600
+// keeps another account's entry masked off.
+func TestRevokeKeepsAChmodSinceTheGrant(t *testing.T) {
+	folder, _ := treeOf(t)
+	films, notes := filepath.Join(folder, "films"), filepath.Join(folder, "notes")
+	if err := os.Chmod(films, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	f := openTree(t, folder)
+	if keeps, err := f.KeepsACLs(); err != nil || !keeps {
+		t.Skipf("the test's filesystem keeps no ACLs: %v, %v", keeps, err)
+	}
+	const account, other = 54321, 54322
+	if left := f.Grant(Account{UID: account, Name: "homestead"}); left.Failed != 0 {
+		t.Fatalf("Grant failed: %+v", left)
+	}
+	if err := setACL(notes, accessACL, aclAt(t, notes, accessACL).with(userEntry(other, 7))); err != nil {
+		t.Fatal(err)
+	}
+	for path, mode := range map[string]os.FileMode{films: 0o750, notes: 0o600} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if left := f.Revoke(Account{UID: account, Name: "homestead"}, nil); left.Failed != 0 {
+		t.Fatalf("Revoke failed: %+v", left)
+	}
+	for path, want := range map[string]uint32{films: 0o750, notes: 0o600} {
+		var st unix.Stat_t
+		if err := unix.Stat(path, &st); err != nil || st.Mode&0o777 != want {
+			t.Errorf("the mode of %s after the revoke = %o (%v), want %o, as the chmod left it", path, st.Mode&0o777, err, want)
+		}
+	}
+	if acl := aclAt(t, notes, accessACL); !hasEntry(acl, userEntry(other, 7)) || !hasEntry(acl, aclEntry{tag: tagMask, perm: 0, id: undefinedID}) {
+		t.Errorf("the access ACL of notes = %v, want the other account's entry kept, masked off", acl)
+	}
+}
+
 // A revoke of a folder that holds one that still needs access leaves that
 // one, and all in it, as they are; a folder inside one that still needs
 // access is within it, and Revoke isn't run on it.

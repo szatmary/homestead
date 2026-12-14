@@ -85,6 +85,9 @@ func parseACL(b []byte) (posixACL, error) {
 	if !slices.IsSortedFunc(acl, compareEntries) {
 		return nil, errors.New("an ACL out of order")
 	}
+	if _, named := acl.named(); named && !slices.ContainsFunc(acl, isMask) {
+		return nil, errors.New("an ACL with named entries and no mask")
+	}
 	return acl, nil
 }
 
@@ -123,33 +126,65 @@ func (a posixACL) with(entries ...aclEntry) posixACL {
 }
 
 // without returns a without the entry for the account whose number is
-// uid, and every other entry kept; masked, as setfacl -x leaves it.
+// uid, and every other entry kept, and no one's access widened: the mask,
+// which a chmod since the grant may have narrowed, never grows, as
+// setfacl -x's can, but narrows to what the named entries and the owning
+// group's left name; with no named entry left, it goes, and the owning group's
+// entry, which the group bits then are, keeps only what the mask let it
+// have. An ACL with no mask has no named entry either (parseACL), and
+// nothing to take out.
 func (a posixACL) without(uid uint32) posixACL {
-	return slices.DeleteFunc(slices.Clone(a), func(e aclEntry) bool { return e.tag == tagUser && e.id == uid }).masked()
+	i := slices.IndexFunc(a, isMask)
+	if i < 0 {
+		return slices.Clone(a)
+	}
+	mask := a[i].perm
+	out := slices.DeleteFunc(slices.Clone(a), func(e aclEntry) bool {
+		return e.tag == tagUser && e.id == uid || e.tag == tagMask
+	})
+	union, named := out.named()
+	if !named {
+		for j := range out {
+			if out[j].tag == tagGroupObj {
+				out[j].perm &= mask
+			}
+		}
+		return out
+	}
+	out = append(out, aclEntry{tag: tagMask, perm: mask & union, id: undefinedID})
+	slices.SortFunc(out, compareEntries)
+	return out
 }
 
 // masked returns a with its mask the union of the named entries and the
 // owning group's; or with no mask, if it has no named entry, as an ACL
 // that mode bits alone say, whose group bits are the owning group's.
 func (a posixACL) masked() posixACL {
-	out := slices.DeleteFunc(slices.Clone(a), func(e aclEntry) bool { return e.tag == tagMask })
-	var mask uint16
-	named := false
-	for _, e := range out {
-		switch e.tag {
-		case tagUser, tagGroup:
-			named = true
-			mask |= e.perm
-		case tagGroupObj:
-			mask |= e.perm
-		}
-	}
-	if named {
-		out = append(out, aclEntry{tag: tagMask, perm: mask, id: undefinedID})
+	out := slices.DeleteFunc(slices.Clone(a), isMask)
+	if union, named := out.named(); named {
+		out = append(out, aclEntry{tag: tagMask, perm: union, id: undefinedID})
 	}
 	slices.SortFunc(out, compareEntries)
 	return out
 }
+
+// named returns the union of the rights of a's named entries and its
+// owning group's, which a mask lets them all have, and whether a has a
+// named entry, which needs a mask.
+func (a posixACL) named() (union uint16, named bool) {
+	for _, e := range a {
+		switch e.tag {
+		case tagUser, tagGroup:
+			named = true
+			union |= e.perm
+		case tagGroupObj:
+			union |= e.perm
+		}
+	}
+	return union, named
+}
+
+func isMask(e aclEntry) bool { return e.tag == tagMask }
 
 // compareEntries orders ACL entries as the kernel takes them: by tag, then
 // by number.
