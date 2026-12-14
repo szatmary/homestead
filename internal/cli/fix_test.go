@@ -546,14 +546,12 @@ const (
 
 // fakeFolder is a share's folder on the test's machine, as the fix opens
 // it: where it leads, its mount's ID, whether its filesystem keeps ACLs,
-// what its grant leaves out, whether it is inside a folder that is still
-// wanted, and what its revoke leaves out.
+// what its grant leaves out, and what its revoke leaves out.
 type fakeFolder struct {
 	path       string
 	mount      uint64
 	noACLs     bool
 	left       rootfix.Left
-	within     bool
 	revokeLeft rootfix.Left
 
 	m    *machine
@@ -577,7 +575,11 @@ func (f *fakeFolder) Grant(a rootfix.Account) rootfix.Left {
 	return f.left
 }
 
-func (f *fakeFolder) Within(wanted []string) (bool, error) { return f.within, nil }
+// Within reports whether the folder is one of wanted, or inside one, by
+// its path.
+func (f *fakeFolder) Within(wanted []string) (bool, error) {
+	return slices.ContainsFunc(wanted, func(w string) bool { return f.path == w || strings.HasPrefix(f.path, w+"/") }), nil
+}
 
 func (f *fakeFolder) DescribeRevoke(a rootfix.Account) []string {
 	return []string{"ACL entries for " + a.Name + " off " + f.path}
@@ -732,7 +734,7 @@ func TestFixShareFoldersRevokesAroundWantedFolders(t *testing.T) {
 	m.refused = map[string]error{"/srv/gone": fmt.Errorf("lstat /srv/gone: %w", fs.ErrNotExist)}
 	m.shareFolders = map[string]*fakeFolder{
 		"/srv/media":            {path: "/srv/media", mount: 22},
-		"/srv/media/movies/old": {path: "/srv/media/movies/old", mount: 22, within: true},
+		"/srv/media/movies/old": {path: "/srv/media/movies/old", mount: 22},
 	}
 	m.folders = [][]*pb.LocalShareFolder{{{Path: "/srv/media/movies"}}}
 	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
