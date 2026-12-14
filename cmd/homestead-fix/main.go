@@ -36,7 +36,7 @@ func main() {
 	err := r.within(func() error {
 		return cli.Command([]string{"fix", "--yes"}, os.Stdin, r.writer(os.Stdout), env)
 	})
-	os.Exit(finish(err, os.Stderr))
+	os.Exit(r.finish(err, os.Stderr))
 }
 
 // finish returns the exit status of a fix whose error is err: 0 for none;

@@ -23,13 +23,17 @@ var errTooLong = errors.New("took longer than 10 minutes")
 
 // runner is one run of the helper's fix, held to limit (within). It runs
 // the fix's commands, each in a process group of its own (command), and
-// writes the fix's output (writer), under one lock: once limit has passed,
-// it kills the group of the command running, starts no other, and writes
-// nothing more, so that the helper's last line is the one it prints then.
+// writes the fix's output (writer), one write at a time: once limit has
+// passed, it kills the group of the command running, starts no other, and
+// writes nothing more, so that the helper's last line is the one it
+// prints then (finish). No write holds mu, so output that blocks never
+// holds the kill up.
 type runner struct {
-	mu    sync.Mutex
-	group int  // the process group of the command running; 0 for none
-	over  bool // limit has passed
+	mu    sync.Mutex // guards group and over
+	group int        // the process group of the command running; 0 for none
+	over  bool       // limit has passed
+
+	out sync.Mutex // held by each write
 }
 
 // within runs fix, and returns its error; or, once limit has passed, ends
@@ -91,8 +95,8 @@ func (r *runner) command(ctx context.Context, args []string, out io.Writer) erro
 	return err
 }
 
-// writer returns w, written to under r's lock, until the run ends: then
-// each write fails with errTooLong, and writes nothing.
+// writer returns w, written to one write at a time, until the run ends:
+// then each write fails with errTooLong, and writes nothing.
 func (r *runner) writer(w io.Writer) io.Writer { return lockedWriter{r, w} }
 
 type lockedWriter struct {
@@ -101,10 +105,42 @@ type lockedWriter struct {
 }
 
 func (l lockedWriter) Write(p []byte) (int, error) {
-	l.r.mu.Lock()
-	defer l.r.mu.Unlock()
-	if l.r.over {
+	l.r.out.Lock()
+	defer l.r.out.Unlock()
+	if l.r.ended() {
 		return 0, errTooLong
 	}
 	return l.w.Write(p)
+}
+
+// ended reports whether the run has ended.
+func (r *runner) ended() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.over
+}
+
+// lastWait is how long the helper waits, at most, to print its last words
+// (finish): output whose reader has stopped reading would keep it from
+// ending at all. A package value, which tests shorten.
+var lastWait = 5 * time.Second
+
+// finish is the package's finish of the run's error err, once the write
+// in progress, if any, has ended, so that what finish prints is last: or,
+// after lastWait, its exit status alone, unprinted.
+func (r *runner) finish(err error, stderr io.Writer) int {
+	code := make(chan int, 1)
+	go func() {
+		r.out.Lock() // never unlocked: nothing is written after the last words
+		code <- finish(err, stderr)
+	}()
+	select {
+	case c := <-code:
+		return c
+	case <-time.After(lastWait):
+		if err == nil {
+			return 0
+		}
+		return 1
+	}
 }
