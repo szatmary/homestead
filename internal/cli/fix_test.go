@@ -412,9 +412,10 @@ func TestFixLeavesPortsAboveTheStartAlone(t *testing.T) {
 }
 
 // With no container that needs a port below 1024, the fix takes its own
-// limit away: it removes its sysctl file, sets the start back to 1024, and
-// has sysctl read every file again, which may set it otherwise. With no
-// file of its, or a port still below 1024, it leaves the limit as it is.
+// limit away: it sets the start back to 1024, removes its sysctl file, and
+// has sysctl read that setting alone from its files again, which may set
+// it otherwise. With no file of its, or a port still below 1024, it leaves
+// the limit as it is.
 func TestFixSetsThePortLimitBack(t *testing.T) {
 	const portConf = "/etc/sysctl.d/60-homestead.conf"
 	for _, ports := range [][]uint32{nil, {8088, 1024}} {
@@ -422,11 +423,11 @@ func TestFixSetsThePortLimitBack(t *testing.T) {
 		m.files[portStart] = "80\n"
 		m.files[portConf] = "net.ipv4.ip_unprivileged_port_start = 80\n"
 		r := fixUser(t, m, ports, true, true).run("y\n", "fix")
-		want := []string{"rm " + portConf, "sysctl -w net.ipv4.ip_unprivileged_port_start=1024", "sysctl --system"}
+		want := []string{"sysctl -w net.ipv4.ip_unprivileged_port_start=1024", "rm " + portConf, `sysctl --pattern ^-?net\.ipv4\.ip_unprivileged_port_start([[:space:]=]|$) --system`}
 		if r.code != 0 || !slices.Equal(m.ran, want) {
 			t.Errorf("ports %v: homestead fix = %v, ran %q; want exit 0, %q", ports, r, m.ran, want)
 		}
-		wantIn(t, "the output", r.stdout, "Low ports: no container needs a port below 1024 now; the limit goes back to the system's\n  rm "+portConf+"\n")
+		wantIn(t, "the output", r.stdout, "Low ports: no container needs a port below 1024 now; the limit goes back to the system's\n  sysctl -w net.ipv4.ip_unprivileged_port_start=1024\n  rm "+portConf+"\n")
 	}
 
 	m := everythingHere()

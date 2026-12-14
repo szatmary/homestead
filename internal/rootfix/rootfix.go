@@ -114,6 +114,10 @@ const LastPrivilegedPort = 1023
 // across a reboot.
 const PortFile = "/etc/sysctl.d/60-homestead.conf"
 
+// portSetting is the sysctl setting of the first port that a process
+// without root may listen on.
+const portSetting = "net.ipv4.ip_unprivileged_port_start"
+
 // PortCommands returns the commands that lower the first port that a process
 // without root may listen on to port, and keep it so across a reboot. It
 // refuses a port that is not from 1 to LastPrivilegedPort.
@@ -122,18 +126,29 @@ func PortCommands(port uint16) ([][]string, error) {
 		return nil, fmt.Errorf("port %d is not a privileged port, from 1 to %d", port, LastPrivilegedPort)
 	}
 	return [][]string{
-		{"sh", "-c", fmt.Sprintf("printf 'net.ipv4.ip_unprivileged_port_start = %d\\n' > %s", port, PortFile)},
-		{"sysctl", "-w", fmt.Sprintf("net.ipv4.ip_unprivileged_port_start=%d", port)},
+		{"sh", "-c", fmt.Sprintf("printf '%s = %d\\n' > %s", portSetting, port, PortFile)},
+		{"sysctl", "-w", fmt.Sprintf("%s=%d", portSetting, port)},
 	}, nil
 }
 
-// PortResetCommands returns the commands that undo PortCommands: they
-// remove PortFile, set the limit back to Linux's own, 1024, and then have
-// sysctl apply every file of its again, as another may set the limit too.
+// PortResetCommands returns the commands that undo PortCommands: they set
+// the limit back to Linux's own, 1024, first, so that a failure after
+// leaves no port opened up, then remove PortFile, and then have sysctl
+// apply the limit from its files again, as another may set it too; that
+// setting alone (portLine), not every other one of theirs, which another
+// program may have changed since the boot. sysctl runs --system as it
+// reads it, so --pattern goes first. A sysctl with no --pattern fails,
+// which the fix says.
 func PortResetCommands() [][]string {
 	return [][]string{
+		{"sysctl", "-w", fmt.Sprintf("%s=%d", portSetting, LastPrivilegedPort+1)},
 		{"rm", PortFile},
-		{"sysctl", "-w", fmt.Sprintf("net.ipv4.ip_unprivileged_port_start=%d", LastPrivilegedPort+1)},
-		{"sysctl", "--system"},
+		{"sysctl", "--pattern", portLine, "--system"},
 	}
 }
+
+// portLine is the pattern of a line of a sysctl file that sets
+// portSetting, which sysctl matches against the whole line, its value
+// included: the setting's name, after a "-" that has sysctl go on if it
+// fails, then a space, "=" or the line's end.
+var portLine = `^-?` + strings.ReplaceAll(portSetting, ".", `\.`) + `([[:space:]=]|$)`
