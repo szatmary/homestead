@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
@@ -163,13 +165,18 @@ func newFolder(root *os.Root, handles *handleSource, readOnly bool) (*folder, er
 	return &folder{root: root, dev: deviceOf(info), readOnly: readOnly, files: newOpenFiles[*openFile](handles)}, nil
 }
 
-// attrOf is the attributes of info, a file in the folder. A file on a file
-// system other than the folder's own, as under a mount point in a share's
-// folder, is given no inode number: the number may be one the folder's own
-// file system gives another file, which the FUSE layer would take it for.
+// attrOf is the attributes of info, a file in the folder (numbered).
 func (f *folder) attrOf(info os.FileInfo) *pb.FileAttr {
-	a := attrOf(info)
-	if deviceOf(info) != f.dev {
+	return f.numbered(attrOf(info), deviceOf(info))
+}
+
+// numbered is a, the attributes of a file in the folder on the device dev.
+// A file on a file system other than the folder's own, as under a mount
+// point in a share's folder, is given no inode number: the number may be
+// one the folder's own file system gives another file, which the FUSE
+// layer would take it for.
+func (f *folder) numbered(a *pb.FileAttr, dev uint64) *pb.FileAttr {
+	if dev != f.dev {
 		a.Ino = 0
 	}
 	return a
@@ -294,40 +301,54 @@ func (f *folder) fstat(fh uint64) (*pb.FileAttr, error) {
 	return f.attrOf(info), nil
 }
 
+// readdir returns the entries of the folder at path, each with its
+// attributes, as lstat gives them: each is read with fstatat on the folder
+// open, never following a link. An entry gone by the time it is read is
+// left out; one whose attributes can't be read, as in a folder that can be
+// read but not searched, has the error's errno instead, as ls shows it.
 func (f *folder) readdir(path string) ([]*pb.FileDirEntry, error) {
 	dir, err := f.root.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
-	entries, err := dir.ReadDir(-1)
+	names, err := dir.Readdirnames(-1)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*pb.FileDirEntry, len(entries))
-	for i, e := range entries {
-		out[i] = &pb.FileDirEntry{Name: e.Name(), Mode: typeBits(e.Type())}
+	out := make([]*pb.FileDirEntry, 0, len(names))
+	for _, name := range names {
+		a, err := f.lstatAt(dir, name)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
+			out = append(out, &pb.FileDirEntry{Name: name, Errno: uint32(errnoOf(err))})
+		default:
+			out = append(out, &pb.FileDirEntry{Name: name, Attr: a})
+		}
 	}
 	return out, nil
 }
 
-// typeBits returns the file type bits of mode.
-func typeBits(mode os.FileMode) uint32 {
-	switch {
-	case mode.IsDir():
-		return syscall.S_IFDIR
-	case mode&os.ModeSymlink != 0:
-		return syscall.S_IFLNK
-	case mode&os.ModeNamedPipe != 0:
-		return syscall.S_IFIFO
-	case mode&os.ModeSocket != 0:
-		return syscall.S_IFSOCK
-	case mode&os.ModeCharDevice != 0:
-		return syscall.S_IFCHR
-	case mode&os.ModeDevice != 0:
-		return syscall.S_IFBLK
+// lstatAt is the attributes of the entry called name of dir, a folder open
+// in f, as fstatat gives them, never following a link (numbered). os reads
+// no one entry of a folder open.
+func (f *folder) lstatAt(dir *os.File, name string) (*pb.FileAttr, error) {
+	conn, err := dir.SyscallConn()
+	if err != nil {
+		return nil, err
 	}
-	return syscall.S_IFREG
+	var st unix.Stat_t
+	var statErr error
+	if err := conn.Control(func(fd uintptr) {
+		statErr = unix.Fstatat(int(fd), name, &st, unix.AT_SYMLINK_NOFOLLOW)
+	}); err != nil {
+		return nil, err
+	}
+	if statErr != nil {
+		return nil, &os.PathError{Op: "fstatat", Path: name, Err: statErr}
+	}
+	return f.numbered(unixAttrOf(&st)), nil
 }
 
 // openFlags are the open(2) flags of flags. A file opened to write is opened

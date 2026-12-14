@@ -36,6 +36,22 @@ func attrOf(info os.FileInfo) *pb.FileAttr {
 	}
 }
 
+// unixAttrOf is the attributes, and the device, of st, a file's as
+// x/sys/unix's fstatat gives them: its Stat_t is another type than the
+// syscall.Stat_t of attrOf.
+func unixAttrOf(st *unix.Stat_t) (*pb.FileAttr, uint64) {
+	return &pb.FileAttr{
+		Ino:           st.Ino,
+		Size:          uint64(st.Size),
+		Blocks:        uint64(st.Blocks),
+		Mode:          uint32(st.Mode),
+		Nlink:         uint32(st.Nlink),
+		AtimeUnixNano: st.Atim.Nano(),
+		MtimeUnixNano: st.Mtim.Nano(),
+		CtimeUnixNano: st.Ctim.Nano(),
+	}, uint64(st.Dev)
+}
+
 // statfsOf is the statistics of the file system that holds dir. macOS has no
 // fragment size apart from the block size.
 func statfsOf(dir *os.File) (*pb.FileStatfs, error) {

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -28,11 +29,13 @@ import (
 // real files.
 //
 // The kernel keeps no attributes (its timeout is 0): it keeps them per file,
-// not per caller, so a second user would see the first one's ownership. A
-// Local folder's file system keeps them itself instead, never the owner,
-// which is safe because the storage-client alone changes a Local folder. A
-// shared one, a share's, which other nodes change too, keeps nothing: each
-// stat asks its share.
+// not per caller, so a second user would see the first one's ownership. The
+// file system keeps them itself instead, never the owner, so a stat is
+// answered with no call: a Local folder's until a change through the mount
+// forgets them, which is safe because the storage-client alone changes a
+// Local folder; a shared one's, a share's, which other nodes change too,
+// for sharedEntryTimeout after they were read, as long as the kernel keeps
+// its names. A listing gives each entry's attributes (fusedir.go).
 //
 // The kernel holds back no writes either: it has no write-back cache, so
 // each write reaches the folder before write(2) returns.
@@ -45,30 +48,34 @@ import (
 // errNotLinux is the error of a mount anywhere but Linux.
 var errNotLinux = errors.New("storage: folders mount only on Linux")
 
-// sharedEntryTimeout is how long the kernel keeps a name of a shared
-// folder, or that a name isn't there: what another node makes or removes is
-// seen within it.
+// sharedEntryTimeout is how long a shared folder's names, and that a name
+// isn't there, are kept by the kernel, and its attributes and listings by
+// the file system: what another node makes, removes or changes is seen
+// within it.
 const sharedEntryTimeout = time.Second
 
 // mountOptions are how a folder is mounted.
 type mountOptions struct {
-	shared   bool // other nodes change the folder too
+	// shared is, for a folder other nodes change too, how long its names,
+	// attributes and listings are kept: sharedEntryTimeout, but in tests.
+	// A folder only this node changes has 0.
+	shared   time.Duration
 	readOnly bool // the kernel refuses every change
 }
 
 // mountFUSE mounts files at dir, an empty folder, nosuid and nodev, as opts
 // says, and serves it until it is unmounted. A shared folder, which other
-// nodes change too, has its names kept only for sharedEntryTimeout. A
-// read-only one is mounted ro, which a bind of a folder in it keeps.
-// go-fuse's own complaints go to log.
+// nodes change too, has its names kept only for opts.shared. A read-only
+// one is mounted ro, which a bind of a folder in it keeps. go-fuse's own
+// complaints go to log.
 func mountFUSE(dir string, files fileServer, opts mountOptions, log *slog.Logger) (*fuse.Server, error) {
 	if runtime.GOOS != "linux" {
 		return nil, errNotLinux
 	}
 	logger := slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 	attrTimeout, entryTimeout := time.Duration(0), time.Hour
-	if opts.shared {
-		entryTimeout = sharedEntryTimeout
+	if opts.shared != 0 {
+		entryTimeout = opts.shared
 	}
 	// fusermount3 mounts nosuid and nodev for any account but root; asked
 	// for, a mount is so for root too.
@@ -92,7 +99,7 @@ func mountFUSE(dir string, files fileServer, opts mountOptions, log *slog.Logger
 	}
 	options.MountOptions.ExtraCapabilities = fuse.CAP_DONT_MASK
 	umasks := &umaskFS{}
-	umasks.RawFileSystem = fs.NewNodeFS(&fsNode{files: files, shared: opts.shared, umasks: umasks}, options)
+	umasks.RawFileSystem = fs.NewNodeFS(&fsNode{m: &fsMount{files: files, shared: opts.shared, umasks: umasks}}, options)
 	server, err := fuse.NewServer(umasks, dir, &options.MountOptions)
 	if err != nil {
 		return nil, fmt.Errorf("storage: mount %s: %w", dir, err)
@@ -165,57 +172,96 @@ func fileFlags(flags uint32) *pb.FileOpenFlags {
 	}
 }
 
+// fsMount is what the nodes of a mount share.
+type fsMount struct {
+	files  fileServer
+	shared time.Duration // mountOptions.shared
+	umasks *umaskFS      // the umasks of the creates and mkdirs running
+	// changes counts the changes made through the mount: each call that
+	// changes a node, as it ends (forget).
+	changes atomic.Uint64
+}
+
+// kept reports whether attributes read at at are kept still: a shared
+// folder's for m.shared; another's until a change forgets them.
+func (m *fsMount) kept(at time.Time) bool {
+	return m.shared == 0 || time.Since(at) < m.shared
+}
+
 // fsNode is a file or folder of a mount, and the attributes the file system
-// keeps of it.
+// keeps of it, and, in a shared folder, the listing kept of it.
 type fsNode struct {
 	fs.Inode
-	files  fileServer
-	shared bool     // other nodes change the folder too: no attributes are kept
-	umasks *umaskFS // the umasks of the creates and mkdirs running
+	m *fsMount
 
-	mu     sync.Mutex
-	cached *pb.FileAttr       // never changed: replaced
-	open   map[*fsHandle]bool // the files open on n
+	mu      sync.Mutex
+	cached  *pb.FileAttr       // never changed: replaced
+	readAt  time.Time          // when cached was read
+	changed uint64             // the mount's changes as n last changed through it
+	listed  *listing           // n's listing, kept (keepListing)
+	open    map[*fsHandle]bool // the files open on n
 }
 
 var (
-	_ fs.NodeLookuper   = (*fsNode)(nil)
-	_ fs.NodeGetattrer  = (*fsNode)(nil)
-	_ fs.NodeSetattrer  = (*fsNode)(nil)
-	_ fs.NodeReaddirer  = (*fsNode)(nil)
-	_ fs.NodeOpener     = (*fsNode)(nil)
-	_ fs.NodeCreater    = (*fsNode)(nil)
-	_ fs.NodeMkdirer    = (*fsNode)(nil)
-	_ fs.NodeUnlinker   = (*fsNode)(nil)
-	_ fs.NodeRmdirer    = (*fsNode)(nil)
-	_ fs.NodeRenamer    = (*fsNode)(nil)
-	_ fs.NodeLinker     = (*fsNode)(nil)
-	_ fs.NodeSymlinker  = (*fsNode)(nil)
-	_ fs.NodeReadlinker = (*fsNode)(nil)
-	_ fs.NodeStatfser   = (*fsNode)(nil)
-	_ fs.NodeFsyncer    = (*fsNode)(nil)
+	_ fs.NodeLookuper       = (*fsNode)(nil)
+	_ fs.NodeGetattrer      = (*fsNode)(nil)
+	_ fs.NodeSetattrer      = (*fsNode)(nil)
+	_ fs.NodeOpendirHandler = (*fsNode)(nil)
+	_ fs.NodeOpener         = (*fsNode)(nil)
+	_ fs.NodeCreater        = (*fsNode)(nil)
+	_ fs.NodeMkdirer        = (*fsNode)(nil)
+	_ fs.NodeUnlinker       = (*fsNode)(nil)
+	_ fs.NodeRmdirer        = (*fsNode)(nil)
+	_ fs.NodeRenamer        = (*fsNode)(nil)
+	_ fs.NodeLinker         = (*fsNode)(nil)
+	_ fs.NodeSymlinker      = (*fsNode)(nil)
+	_ fs.NodeReadlinker     = (*fsNode)(nil)
+	_ fs.NodeStatfser       = (*fsNode)(nil)
+	_ fs.NodeFsyncer        = (*fsNode)(nil)
 )
 
-// remember keeps a, unless the folder is shared.
-func (n *fsNode) remember(a *pb.FileAttr) {
-	if n.shared {
-		return
-	}
+// remember keeps a, n's attributes as read at at by a call sent when the
+// mount had made sent changes (fsMount.changes), unless n has changed
+// through the mount since: a may be from before the change.
+func (n *fsNode) remember(a *pb.FileAttr, at time.Time, sent uint64) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.cached = a
+	if n.changedSince(sent) {
+		return
+	}
+	n.cached, n.readAt = a, at
 }
 
+// changedSince reports whether n has changed through the mount since a
+// call was sent when the mount had made sent changes (fsMount.changes):
+// what the call read of n may be from before the change. n.mu is held.
+func (n *fsNode) changedSince(sent uint64) bool { return n.changed > sent }
+
+// recall returns n's attributes, if they are kept still (fsMount.kept).
 func (n *fsNode) recall() *pb.FileAttr {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.cached == nil || !n.m.kept(n.readAt) {
+		return nil
+	}
 	return n.cached
 }
 
-func (n *fsNode) forget() { n.remember(nil) }
+// forget drops n's attributes, as a call through the mount that changed n
+// ends: those read by a call sent before aren't kept (remember).
+func (n *fsNode) forget() { n.changedTo(nil) }
+
+// changedTo keeps a, n's attributes as a call through the mount that
+// changed n left them, as it ends: those read by a call sent before aren't
+// kept (remember).
+func (n *fsNode) changedTo(a *pb.FileAttr) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.cached, n.readAt, n.changed = a, time.Now(), n.m.changes.Add(1)
+}
 
 // forgetChild forgets the attributes of the child called name, whose link
-// count or ctime an operation changes.
+// count or ctime an operation changed.
 func (n *fsNode) forgetChild(name string) {
 	if child := n.GetChild(name); child != nil {
 		child.Operations().(*fsNode).forget()
@@ -294,7 +340,7 @@ func (n *fsNode) target(f fs.FileHandle) (p string, fh uint64, errno syscall.Err
 // do runs req in n's folder, and returns its response, and its errno. The
 // request's context isn't passed on: its interrupt ends no call (fileServer).
 func (n *fsNode) do(req *pb.FileCallRequest) (*pb.FileCallResponse, syscall.Errno) {
-	resp := n.files.call(req)
+	resp := n.m.files.call(req)
 	return resp, syscall.Errno(resp.GetErrno())
 }
 
@@ -318,30 +364,49 @@ func fill(ctx context.Context, a *pb.FileAttr, out *fuse.Attr) {
 }
 
 // newChild returns the inode of n's child called name, whose attributes are
-// a, and remembers a on it. A file the folder numbers is the inode go-fuse
-// holds for its number, if any. One it gives no number, as one on another
-// file system in the folder (folder.attrOf), is the inode n holds under name
-// already, if it is of the same type, so that it keeps its number while the
-// kernel knows it; otherwise a new one, which go-fuse numbers. A name's file is never the inode of
-// another name's, as a number made from the path would be after a rename.
-func (n *fsNode) newChild(ctx context.Context, name string, a *pb.FileAttr) *fs.Inode {
-	typ := a.GetMode() & syscall.S_IFMT
-	if a.GetIno() == 0 {
-		if child := n.GetChild(name); child != nil && child.StableAttr().Mode == typ {
-			child.Operations().(*fsNode).remember(a)
-			return child
-		}
+// a. It is the inode n holds under name already, if that is of the same
+// type and, for a file the folder numbers, of the same number: so a file
+// the folder gives no number, as one on another file system in the folder
+// (folder.attrOf), keeps the number go-fuse gave it while the kernel knows
+// it, and attributes are kept on the inode in use. Otherwise it is a new
+// inode, of the folder's number, or of one go-fuse gives: for a number
+// go-fuse holds an inode of already, as a hard link's under another name,
+// go-fuse uses that one instead, which keeps attributes of its own. A
+// name's file is never the inode of another name's, as a number made from
+// the path would be after a rename.
+func (n *fsNode) newChild(ctx context.Context, name string, a *pb.FileAttr) *fsNode {
+	child := n.GetChild(name)
+	if child == nil || !describes(a, child) {
+		child = n.NewInode(ctx, &fsNode{m: n.m}, fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: a.GetIno()})
 	}
-	child := n.NewInode(ctx, &fsNode{files: n.files, shared: n.shared, umasks: n.umasks}, fs.StableAttr{Mode: typ, Ino: a.GetIno()})
-	child.Operations().(*fsNode).remember(a)
-	return child
+	return child.Operations().(*fsNode)
 }
 
-// entry answers an operation that made or found n's child called name with
-// resp's attributes.
-func (n *fsNode) entry(ctx context.Context, name string, resp *pb.FileCallResponse, out *fuse.EntryOut) *fs.Inode {
+// describes reports whether a, attributes read of a name, are those of in,
+// the inode held under it: of its type, and, for a file the folder
+// numbers, of its number.
+func describes(a *pb.FileAttr, in *fs.Inode) bool {
+	id := in.StableAttr()
+	return id.Mode == a.GetMode()&syscall.S_IFMT && (a.GetIno() == 0 || id.Ino == a.GetIno())
+}
+
+// found answers a lookup of n's child called name with a, its attributes,
+// as read at at by a call sent when the mount had made sent changes, and
+// remembers them on it.
+func (n *fsNode) found(ctx context.Context, name string, a *pb.FileAttr, at time.Time, sent uint64, out *fuse.EntryOut) *fs.Inode {
+	fill(ctx, a, &out.Attr)
+	child := n.newChild(ctx, name, a)
+	child.remember(a, at, sent)
+	return child.EmbeddedInode()
+}
+
+// made answers an operation that made n's child called name, or changed
+// it, with resp's attributes, as it left them.
+func (n *fsNode) made(ctx context.Context, name string, resp *pb.FileCallResponse, out *fuse.EntryOut) *fs.Inode {
 	fill(ctx, resp.GetAttr(), &out.Attr)
-	return n.newChild(ctx, name, resp.GetAttr())
+	child := n.newChild(ctx, name, resp.GetAttr())
+	child.changedTo(resp.GetAttr())
+	return child.EmbeddedInode()
 }
 
 func (n *fsNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
@@ -349,11 +414,12 @@ func (n *fsNode) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*
 	if errno != 0 {
 		return nil, errno
 	}
+	sent := n.m.changes.Load()
 	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: p})
 	if errno != 0 {
 		return nil, errno
 	}
-	return n.entry(ctx, name, resp, out), 0
+	return n.found(ctx, name, resp.GetAttr(), time.Now(), sent, out), 0
 }
 
 func (n *fsNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut) syscall.Errno {
@@ -369,11 +435,12 @@ func (n *fsNode) Getattr(ctx context.Context, f fs.FileHandle, out *fuse.AttrOut
 	if fh != 0 {
 		req = &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSTAT, Handle: fh}
 	}
+	sent := n.m.changes.Load()
 	resp, errno := n.do(req)
 	if errno != 0 {
 		return errno
 	}
-	n.remember(resp.GetAttr())
+	n.remember(resp.GetAttr(), time.Now(), sent)
 	fill(ctx, resp.GetAttr(), &out.Attr)
 	return 0
 }
@@ -399,29 +466,13 @@ func (n *fsNode) Setattr(ctx context.Context, f fs.FileHandle, in *fuse.SetAttrI
 		set.MtimeUnixNano = proto.Int64(mtime.UnixNano())
 	}
 	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SETATTR, Path: p, Handle: fh, Setattr: set})
+	// A call that fails answers no attributes, and those kept are dropped.
+	n.changedTo(resp.GetAttr())
 	if errno != 0 {
-		n.forget()
 		return errno
 	}
-	n.remember(resp.GetAttr())
 	fill(ctx, resp.GetAttr(), &out.Attr)
 	return 0
-}
-
-func (n *fsNode) Readdir(context.Context) (fs.DirStream, syscall.Errno) {
-	p, errno := n.path()
-	if errno != 0 {
-		return nil, errno
-	}
-	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READDIR, Path: p})
-	if errno != 0 {
-		return nil, errno
-	}
-	entries := make([]fuse.DirEntry, len(resp.GetEntries()))
-	for i, e := range resp.GetEntries() {
-		entries[i] = fuse.DirEntry{Name: e.GetName(), Mode: e.GetMode()}
-	}
-	return fs.NewListDirStream(entries), 0
 }
 
 // Open opens n by its path: a file that has left the tree, as one unlinked
@@ -447,16 +498,16 @@ func (n *fsNode) Create(ctx context.Context, name string, flags uint32, mode uin
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
-	umask, errno := n.umasks.umaskOf(ctx)
+	umask, errno := n.m.umasks.umaskOf(ctx)
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
-	n.forget()
 	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: p, Flags: fileFlags(flags), Mode: mode, Umask: umask})
+	n.forget()
 	if errno != 0 {
 		return nil, nil, 0, errno
 	}
-	child := n.entry(ctx, name, resp, out)
+	child := n.made(ctx, name, resp, out)
 	return child, child.Operations().(*fsNode).newHandle(resp.GetHandle()), 0, 0
 }
 
@@ -465,16 +516,16 @@ func (n *fsNode) Mkdir(ctx context.Context, name string, mode uint32, out *fuse.
 	if errno != 0 {
 		return nil, errno
 	}
-	umask, errno := n.umasks.umaskOf(ctx)
+	umask, errno := n.m.umasks.umaskOf(ctx)
 	if errno != 0 {
 		return nil, errno
 	}
-	n.forget()
 	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: p, Mode: mode, Umask: umask})
+	n.forget()
 	if errno != 0 {
 		return nil, errno
 	}
-	return n.entry(ctx, name, resp, out), 0
+	return n.made(ctx, name, resp, out), 0
 }
 
 func (n *fsNode) Unlink(_ context.Context, name string) syscall.Errno {
@@ -482,9 +533,9 @@ func (n *fsNode) Unlink(_ context.Context, name string) syscall.Errno {
 	if errno != 0 {
 		return errno
 	}
+	_, errno = n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_REMOVE, Path: p})
 	n.forget()
 	n.forgetChild(name)
-	_, errno = n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_REMOVE, Path: p})
 	return errno
 }
 
@@ -493,8 +544,8 @@ func (n *fsNode) Rmdir(_ context.Context, name string) syscall.Errno {
 	if errno != 0 {
 		return errno
 	}
-	n.forget()
 	_, errno = n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_REMOVE, Path: p})
+	n.forget()
 	return errno
 }
 
@@ -513,11 +564,11 @@ func (n *fsNode) Rename(_ context.Context, name string, newParent fs.InodeEmbedd
 	if errno != 0 {
 		return errno
 	}
+	_, errno = n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: from, NewPath: dest})
 	n.forget()
 	to.forget()
 	n.forgetChild(name)
 	to.forgetChild(newName)
-	_, errno = n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: from, NewPath: dest})
 	return errno
 }
 
@@ -531,13 +582,13 @@ func (n *fsNode) Link(ctx context.Context, target fs.InodeEmbedder, name string,
 	if errno != 0 {
 		return nil, errno
 	}
+	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LINK, Path: from, NewPath: dest})
 	n.forget()
 	linked.forget()
-	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LINK, Path: from, NewPath: dest})
 	if errno != 0 {
 		return nil, errno
 	}
-	return n.entry(ctx, name, resp, out), 0
+	return n.made(ctx, name, resp, out), 0
 }
 
 func (n *fsNode) Symlink(ctx context.Context, target, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
@@ -545,12 +596,12 @@ func (n *fsNode) Symlink(ctx context.Context, target, name string, out *fuse.Ent
 	if errno != 0 {
 		return nil, errno
 	}
-	n.forget()
 	resp, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SYMLINK, Target: target, Path: p})
+	n.forget()
 	if errno != 0 {
 		return nil, errno
 	}
-	return n.entry(ctx, name, resp, out), 0
+	return n.made(ctx, name, resp, out), 0
 }
 
 func (n *fsNode) Readlink(context.Context) ([]byte, syscall.Errno) {
@@ -578,7 +629,7 @@ func (n *fsNode) Statfs(_ context.Context, out *fuse.StatfsOut) syscall.Errno {
 }
 
 // Fsync returns once the file, or the folder, is on the disk.
-// A folder's fsync comes here too, with go-fuse's own handle for it.
+// A folder's fsync comes here too, with its fsDir.
 func (n *fsNode) Fsync(_ context.Context, f fs.FileHandle, _ uint32) syscall.Errno {
 	if h, ok := f.(*fsHandle); ok {
 		_, errno := n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: h.fh})
@@ -621,9 +672,9 @@ func (h *fsHandle) Read(_ context.Context, dest []byte, off int64) (fuse.ReadRes
 }
 
 func (h *fsHandle) Write(_ context.Context, data []byte, off int64) (uint32, syscall.Errno) {
+	resp, errno := h.n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: h.fh, Offset: off, Data: data})
 	// A write changes the file's size and times, which the next stat reads.
 	h.n.forget()
-	resp, errno := h.n.do(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: h.fh, Offset: off, Data: data})
 	if errno != 0 {
 		return 0, errno
 	}

@@ -195,7 +195,7 @@ func (s *shareMount) step() (done, again bool) {
 		s.failed(gen, shareFailure(share, err))
 		return false, true
 	}
-	server, err := mountAt(s.point, files, mountOptions{shared: true, readOnly: share.GetReadOnly()}, s.c.log)
+	server, err := mountAt(s.point, files, mountOptions{shared: sharedEntryTimeout, readOnly: share.GetReadOnly()}, s.c.log)
 	if err != nil {
 		s.failed(gen, &failure{detail: "can't set up " + share.GetName(), err: errors.Join(err, files.close())})
 		return false, true
