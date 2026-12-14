@@ -286,9 +286,11 @@ func climb(fd int, up func(e entry) bool) error {
 }
 
 // Within reports whether the folder is one of the folders at wanted,
-// through their links, or inside one: a folder whose access is still
-// needed, which no revoke is for. It looks from the folder it holds up
-// through each "..", to /, never by path (climb).
+// through their links, or inside one on its filesystem and mount: a folder
+// whose access is still needed, as a grant of that one reached it, which
+// no revoke is for. It looks from the folder it holds up through each
+// "..", never by path (climb), and stops at a change of device or mount,
+// which the grant's walk never crosses.
 func (f *ShareFolder) Within(wanted []string) (bool, error) {
 	k, err := keptFolders(wanted)
 	if err != nil {
@@ -299,6 +301,9 @@ func (f *ShareFolder) Within(wanted []string) (bool, error) {
 		return true, nil
 	}
 	if err := climb(int(f.dir.Fd()), func(up entry) bool {
+		if up.dev != f.top.dev || up.mnt != f.top.mnt {
+			return false
+		}
 		within = k.folders[up.id()]
 		return !within
 	}); err != nil {

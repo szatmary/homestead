@@ -237,3 +237,25 @@ func TestOpenShareFolderRefusesABindOfEtc(t *testing.T) {
 		t.Errorf("OpenShareFolder of a bind of /etc = %v, %v; want the refusal of /etc", f, err)
 	}
 }
+
+// A folder on a mount in a folder still wanted is not within it: no grant
+// of that folder reached it, as the walk never enters another filesystem
+// or mount. Within stops at a tmpfs, another device, and at a bind, the
+// same device on a mount of its own.
+func TestWithinStopsAtAMount(t *testing.T) {
+	needRoot(t)
+	base := t.TempDir()
+	disk, bound, src := filepath.Join(base, "disk"), filepath.Join(base, "bound"), filepath.Join(base, "src")
+	for _, dir := range []string{disk, bound, src} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mounted(t, disk, "-t", "tmpfs", "tmpfs")
+	mounted(t, bound, "--bind", src)
+	for _, folder := range []string{disk, bound} {
+		if within, err := openTree(t, folder).Within([]string{base}); err != nil || within {
+			t.Errorf("Within(%s) for the mount at %s = %v, %v; want false", base, folder, within, err)
+		}
+	}
+}
