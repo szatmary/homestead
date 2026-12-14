@@ -26,6 +26,7 @@ import (
 // the machine. Both binaries run the tool with it: homestead, and
 // homestead-fix, which runs homestead fix alone.
 func ProcessEnv(dialer transport.Dialer) Env {
+	record := rootfix.Record{Dir: rootfix.RecordDir, Owner: 0}
 	return Env{
 		DataDir:         nodefiles.DefaultDir(),
 		Dialer:          dialer,
@@ -38,6 +39,8 @@ func ProcessEnv(dialer transport.Dialer) Env {
 		LookPath:        exec.LookPath,
 		OpenShareFolder: openShareFolder,
 		Account:         rootfix.AccountOf,
+		ReadRecord:      record.Read,
+		WriteRecord:     record.Write,
 		WriteFile:       writeFile,
 	}
 }

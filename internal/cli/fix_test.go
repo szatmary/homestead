@@ -47,9 +47,16 @@ type machine struct {
 	zfsACLs      map[string]string
 	account      string
 	opened       map[string]int
-	fsys         fstest.MapFS // its root: files and links, as setUp makes it, and the files fix writes
-	ran          []string     // the files written, as "write PATH", the commands run, as shown, and the grants, in order
-	failing      string       // the command, as shown, that fails
+	// record is root's record of the share folders given access, as the
+	// fix reads it, and recordErr what reading it fails with; recorded is
+	// what the fix wrote to it, if it wrote, which wroteRecord says.
+	record      []string
+	recordErr   error
+	recorded    []string
+	wroteRecord bool
+	fsys        fstest.MapFS // its root: files and links, as setUp makes it, and the files fix writes
+	ran         []string     // the files written, as "write PATH", the commands run, as shown, and the grants, in order
+	failing     string       // the command, as shown, that fails
 }
 
 func (m *machine) setUp(u *user, root, terminal bool) {
@@ -99,6 +106,11 @@ func (m *machine) setUp(u *user, root, terminal bool) {
 			return rootfix.Account{}, fmt.Errorf("the account asked for by %s, not the socket", path)
 		}
 		return rootfix.Account{UID: 990, Name: cmp.Or(m.account, "homestead")}, nil
+	}
+	u.env.ReadRecord = func() ([]string, error) { return m.record, m.recordErr }
+	u.env.WriteRecord = func(folders []string) error {
+		m.recorded, m.wroteRecord = slices.Clone(folders), true
+		return nil
 	}
 	u.env.Run = func(_ context.Context, args []string, out io.Writer) error {
 		shown := strings.Join(args, " ")
@@ -516,12 +528,15 @@ const (
 
 // fakeFolder is a share's folder on the test's machine, as the fix opens
 // it: where it leads, its mount's ID, whether its filesystem keeps ACLs,
-// and what its grant leaves out.
+// what its grant leaves out, whether it is inside a folder that is still
+// wanted, and what its revoke leaves out.
 type fakeFolder struct {
-	path   string
-	mount  uint64
-	noACLs bool
-	left   rootfix.Left
+	path       string
+	mount      uint64
+	noACLs     bool
+	left       rootfix.Left
+	within     bool
+	revokeLeft rootfix.Left
 
 	m    *machine
 	open bool
@@ -542,6 +557,20 @@ func (f *fakeFolder) Grant(a rootfix.Account) rootfix.Left {
 	}
 	f.m.ran = append(f.m.ran, "grant "+f.path+" for "+a.Name)
 	return f.left
+}
+
+func (f *fakeFolder) Within(wanted []string) (bool, error) { return f.within, nil }
+
+func (f *fakeFolder) DescribeRevoke(a rootfix.Account) []string {
+	return []string{"ACL entries for " + a.Name + " off " + f.path}
+}
+
+func (f *fakeFolder) Revoke(a rootfix.Account, wanted []string) rootfix.Left {
+	if !f.open {
+		f.m.ran = append(f.m.ran, "revoke through a closed folder")
+	}
+	f.m.ran = append(f.m.ran, "revoke "+f.path+" for "+a.Name+", keeping "+strings.Join(wanted, " "))
+	return f.revokeLeft
 }
 
 func (f *fakeFolder) Close() error {
@@ -602,7 +631,131 @@ func TestFixShareFolders(t *testing.T) {
 	if want := []string{"grant /srv/media for homestead"}; !slices.Equal(m.ran, want) || m.opened["/srv/media"] != 1 {
 		t.Errorf("ran %q, opened %v; want %q, the folder opened once", m.ran, m.opened, want)
 	}
+	if want := []string{"/srv/films", "/srv/media"}; !m.wroteRecord || !slices.Equal(m.recorded, want) {
+		t.Errorf("recorded %q (written: %v), want %q", m.recorded, m.wroteRecord, want)
+	}
 	wantClosed(t, m)
+}
+
+// noLongerHere is a Linux machine with all Homestead needs, whose record
+// holds /srv/old, which its daemon lists no writable share's folder at:
+// the share was deleted, made read-only, or moved. Its folders are
+// /srv/films and /srv/media, which Homestead can write in.
+func noLongerHere() *machine {
+	m := everythingHere()
+	m.files[mountinfoPath] = mountinfo
+	m.record = []string{"/srv/media", "/srv/old"}
+	m.shareFolders = map[string]*fakeFolder{"/srv/old": {path: "/srv/old", mount: 22}}
+	m.folders = [][]*pb.LocalShareFolder{{{Path: "/srv/films"}, {Path: "/srv/media"}}}
+	return m
+}
+
+// A recorded folder that no writable share has any more loses the
+// account's access: the fix opens it and checks it, shows the revoke
+// before it asks, revokes through the folder it opened, keeping the
+// folders still wanted, and records what is wanted now.
+func TestFixShareFoldersRevokes(t *testing.T) {
+	m := noLongerHere()
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	want := "Share folders: Homestead no longer needs /srv/old\n" +
+		"  ACL entries for homestead off /srv/old\n" +
+		"Take Homestead's access off these? [y/N] " +
+		"Share folders: /srv/old: access taken back\n"
+	if r.code != 0 || r.stdout != want {
+		t.Errorf("homestead fix = %v, want exit 0 printing %q", r, want)
+	}
+	if want := []string{"revoke /srv/old for homestead, keeping /srv/films /srv/media"}; !slices.Equal(m.ran, want) {
+		t.Errorf("ran %q, want %q", m.ran, want)
+	}
+	if want := []string{"/srv/films", "/srv/media"}; !m.wroteRecord || !slices.Equal(m.recorded, want) {
+		t.Errorf("recorded %q (written: %v), want %q", m.recorded, m.wroteRecord, want)
+	}
+	wantClosed(t, m)
+
+	m = noLongerHere()
+	r = fixUser(t, m, nil, true, true).run("n\n", "fix")
+	if r.code != 0 || len(m.ran) != 0 || m.wroteRecord {
+		t.Errorf("answered no: homestead fix = %v, ran %q, wrote the record %v; want nothing run or recorded", r, m.ran, m.wroteRecord)
+	}
+	wantClosed(t, m)
+}
+
+// A grant and a revoke in one run are shown together, under one question,
+// and the grant runs first.
+func TestFixShareFoldersGrantsAndRevokes(t *testing.T) {
+	m := noLongerHere()
+	m.shareFolders["/srv/media"] = &fakeFolder{path: "/srv/media", mount: 22}
+	m.folders = [][]*pb.LocalShareFolder{
+		{{Path: "/srv/films"}, {Path: "/srv/media", Problem: cantWrite}},
+		{{Path: "/srv/films"}, {Path: "/srv/media"}},
+	}
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	wantIn(t, "the output", r.stdout,
+		"Share folders: Homestead can't write /srv/media\n  ACL entries for homestead on /srv/media\n"+
+			"Share folders: Homestead no longer needs /srv/old\n  ACL entries for homestead off /srv/old\n"+
+			"Change Homestead's access to these? [y/N] ",
+		"Share folders: /srv/media: Homestead can write there now\n",
+	)
+	if want := []string{"grant /srv/media for homestead", "revoke /srv/old for homestead, keeping /srv/films /srv/media"}; r.code != 0 || !slices.Equal(m.ran, want) {
+		t.Errorf("homestead fix = %v, ran %q; want exit 0, %q", r, m.ran, want)
+	}
+	wantClosed(t, m)
+}
+
+// Revoking a folder that holds one still wanted keeps that one's access,
+// which the revoke is given; a folder inside one still wanted has nothing
+// taken back. A recorded folder that is gone is dropped from the record,
+// with nothing said.
+func TestFixShareFoldersRevokesAroundWantedFolders(t *testing.T) {
+	m := everythingHere()
+	m.files[mountinfoPath] = mountinfo
+	m.record = []string{"/srv/media", "/srv/media/movies/old", "/srv/gone"}
+	m.refused = map[string]error{"/srv/gone": fmt.Errorf("lstat /srv/gone: %w", fs.ErrNotExist)}
+	m.shareFolders = map[string]*fakeFolder{
+		"/srv/media":            {path: "/srv/media", mount: 22},
+		"/srv/media/movies/old": {path: "/srv/media/movies/old", mount: 22, within: true},
+	}
+	m.folders = [][]*pb.LocalShareFolder{{{Path: "/srv/media/movies"}}}
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	if want := []string{"revoke /srv/media for homestead, keeping /srv/media/movies"}; r.code != 0 || !slices.Equal(m.ran, want) {
+		t.Errorf("homestead fix = %v, ran %q; want exit 0, %q", r, m.ran, want)
+	}
+	if strings.Contains(r.stdout, "/srv/media/movies/old") || strings.Contains(r.stdout, "/srv/gone") {
+		t.Errorf("homestead fix said %q; want nothing of the folder inside one wanted, or the one gone", r.stdout)
+	}
+	if want := []string{"/srv/media/movies"}; !slices.Equal(m.recorded, want) {
+		t.Errorf("recorded %q, want %q", m.recorded, want)
+	}
+	wantClosed(t, m)
+}
+
+// A recorded folder the fix refuses to open, or whose revoke fails on
+// anything, is said, and fails the fix.
+func TestFixShareFoldersSaysWhatTheRevokeLeft(t *testing.T) {
+	m := noLongerHere()
+	m.record = append(m.record, "/srv/lib")
+	m.refused = map[string]error{"/srv/lib": &hostfolder.SystemFolderError{Dir: "/var"}}
+	m.shareFolders["/srv/old"].revokeLeft = rootfix.Left{Failed: 1, Failure: errors.New(`"/srv/old/a": operation not permitted`)}
+	r := fixUser(t, m, nil, true, false).run("", "fix", "--yes")
+	wantIn(t, "the output", r.stdout,
+		"Share folders: /srv/lib: a system folder; its access is left as it is\n",
+		"Share folders: /srv/old: 1 failed, the first \"/srv/old/a\": operation not permitted\n",
+	)
+	if r.code != 1 || strings.Contains(r.stdout, "access taken back") {
+		t.Errorf("homestead fix = %v, want exit 1, no access said taken back", r)
+	}
+	wantClosed(t, m)
+}
+
+// A record the fix can't trust stops the share folders' fix: nothing is
+// granted or revoked, and the error says why.
+func TestFixShareFoldersStopsAtABadRecord(t *testing.T) {
+	m := noLongerHere()
+	m.recordErr = errors.New("the record's /var/lib/homestead-fix belongs to user 990, not root")
+	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
+	if r.code != 1 || len(m.ran) != 0 || m.wroteRecord || !strings.Contains(r.stderr, "belongs to user 990, not root") {
+		t.Errorf("homestead fix = %v, ran %q, wrote the record %v; want exit 1 naming the record, nothing run", r, m.ran, m.wroteRecord)
+	}
 }
 
 // --yes gives the access without asking, with no terminal to ask on; the

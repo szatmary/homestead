@@ -146,6 +146,11 @@ type Env struct {
 	// owner, through the folder it opened.
 	OpenShareFolder func(path string, ownDirs []string) (ShareFolder, error)
 	Account         func(path string) (rootfix.Account, error)
+	// ReadRecord and WriteRecord read and write root's record of the share
+	// folders the fix gave the account access to (rootfix.Record): a later
+	// fix takes the access back from each that no writable share has.
+	ReadRecord  func() ([]string, error)
+	WriteRecord func(folders []string) error
 	// WriteFile writes a file whole, with exactly the mode it is given,
 	// which an earlier file's mode doesn't change: homestead fix writes the
 	// files its fixes hold by it.
@@ -192,14 +197,21 @@ func Exit(err error, stderr io.Writer) int {
 }
 
 // ShareFolder is a share's folder that homestead fix opened and checked,
-// held open until it has given the homestead account write access to it
-// (rootfix.ShareFolder).
+// held open until it has given the homestead account write access to it,
+// or taken the access back (rootfix.ShareFolder).
 type ShareFolder interface {
 	Path() string    // with no symbolic links on it
 	MountID() uint64 // on Linux, its mount's ID, as /proc/self/mountinfo has it
 	KeepsACLs() (bool, error)
 	Describe(account rootfix.Account) ([]string, error) // the grant, in lines
 	Grant(account rootfix.Account) rootfix.Left
+	// Within reports whether it is one of the folders at wanted, or in
+	// one: a folder whose access is still needed.
+	Within(wanted []string) (bool, error)
+	DescribeRevoke(account rootfix.Account) []string // the revoke, in lines
+	// Revoke takes the account's access back, but from the folders at
+	// wanted, and all in them.
+	Revoke(account rootfix.Account, wanted []string) rootfix.Left
 	Close() error
 }
 
