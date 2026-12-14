@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"maps"
@@ -157,15 +158,20 @@ func tree(t *testing.T, dir string) map[string]string {
 	return entries
 }
 
-// binaryIn makes a homestead binary in a directory of its own inside a
-// fresh temporary directory, and returns its path. It sets the mode of each
-// path the test made, 0755, whatever the umask made it (0775 under the
-// umask 002 of the Pi's user): the binary, its directory, and the
-// directories from t.TempDir() up to os.TempDir(), which the testing package
-// made for the test. os.TempDir() and the directories above it, which the
-// test does not own, are left as they are: on Linux, /tmp, which is sticky,
-// and on macOS, $TMPDIR, which only its user may write, under directories
-// that only root may.
+// helperText is what the fix helper beside the binary that binaryIn makes
+// holds.
+const helperText = "#!/bin/sh\n# homestead-fix\n"
+
+// binaryIn makes a homestead binary, and the fix helper beside it, in a
+// directory of its own inside a fresh temporary directory, and returns the
+// binary's path, its symbolic links resolved, as install is given it. It
+// sets the mode of each path the test made, 0755, whatever the umask made
+// it (0775 under the umask 002 of the Pi's user): the binaries, their
+// directory, and the directories from t.TempDir() up to os.TempDir(), which
+// the testing package made for the test. os.TempDir() and the directories
+// above it, which the test does not own, are left as they are: on Linux,
+// /tmp, which is sticky, and on macOS, $TMPDIR, which only its user may
+// write, under directories that only root may.
 func binaryIn(t *testing.T) string {
 	t.Helper()
 	tmp := t.TempDir()
@@ -173,11 +179,14 @@ func binaryIn(t *testing.T) string {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "homestead")
+	path, helper := filepath.Join(dir, "homestead"), filepath.Join(dir, helperName)
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	made := []string{path, dir}
+	if err := os.WriteFile(helper, []byte(helperText), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	made := []string{path, helper, dir}
 	for d := tmp; d != filepath.Clean(os.TempDir()); d = filepath.Dir(d) {
 		if d == filepath.Dir(d) {
 			t.Fatalf("t.TempDir(), %s, is not inside os.TempDir(), %s", tmp, os.TempDir())
@@ -189,7 +198,100 @@ func binaryIn(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	return path
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
+// helperOf is the path of the fix helper that binaryIn made beside binary.
+func helperOf(binary string) string {
+	return filepath.Join(filepath.Dir(binary), helperName)
+}
+
+// runHelperCommand is what a fake host's Run does for the commands that
+// install the fix helper, under root: install -o root -g GROUP -m 4750
+// copies the file and gives it the mode, and chmod 4750 gives it the mode;
+// chown changes nothing, as a test is not root. It reports whether name and
+// args are one of those.
+func runHelperCommand(root, name string, args []string) (bool, error) {
+	const setuid750 = os.ModeSetuid | 0o750
+	switch {
+	case name == "install" && args[0] == "-o":
+		if args[5] != "4750" {
+			return true, fmt.Errorf("the fake install gives the mode 4750, not %s", args[5])
+		}
+		text, err := os.ReadFile(args[6])
+		if err != nil {
+			return true, err
+		}
+		to := filepath.Join(root, args[7])
+		if err := os.WriteFile(to, text, 0o600); err != nil {
+			return true, err
+		}
+		return true, os.Chmod(to, setuid750)
+	case name == "chmod":
+		if args[0] != "4750" {
+			return true, fmt.Errorf("the fake chmod gives the mode 4750, not %s", args[0])
+		}
+		return true, os.Chmod(filepath.Join(root, args[1]), setuid750)
+	case name == "chown":
+		return true, nil
+	}
+	return false, nil
+}
+
+// checkHelperInstalled fails t unless the fix helper at helperPath under
+// root holds what binaryIn's does, with the mode 4750.
+func checkHelperInstalled(t *testing.T, root string) {
+	t.Helper()
+	path := filepath.Join(root, helperPath)
+	text, err := os.ReadFile(path)
+	if err != nil || string(text) != helperText {
+		t.Errorf("%s holds %q (%v), want %q", helperPath, text, err, helperText)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode() != os.ModeSetuid|0o750 {
+		t.Errorf("%s: %v (%v), want setuid 0750", helperPath, info.Mode(), err)
+	}
+}
+
+// Install fails, before it runs anything, when the fix helper is not beside
+// the homestead binary: the error names the path it looked at.
+func TestInstallRefusesAMissingHelper(t *testing.T) {
+	binary := binaryIn(t)
+	if err := os.Remove(helperOf(binary)); err != nil {
+		t.Fatal(err)
+	}
+	var ran []string
+	h := Host{Root: t.TempDir(), Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+		ran = append(ran, name)
+		return nil, nil
+	}}
+	err := Install(context.Background(), h, binary, "/srv/homestead")
+	if want := "service: " + helperOf(binary) + " is missing: "; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("Install with no helper = %v, want an error starting %q", err, want)
+	}
+	if len(ran) != 0 {
+		t.Errorf("the refused Install ran %q, want nothing", ran)
+	}
+}
+
+// Install makes a copy of the helper setuid root, so it refuses one that
+// group or others may write, as it does the binary.
+func TestInstallRefusesAWritableHelper(t *testing.T) {
+	binary := binaryIn(t)
+	if err := os.Chmod(helperOf(binary), 0o775); err != nil {
+		t.Fatal(err)
+	}
+	h := Host{Root: t.TempDir(), Run: func(context.Context, string, ...string) ([]byte, error) {
+		t.Error("the refused Install ran a command")
+		return nil, nil
+	}}
+	err := Install(context.Background(), h, binary, "/srv/homestead")
+	if err == nil || !strings.Contains(err.Error(), "the homestead-fix binary "+helperOf(binary)+",") {
+		t.Errorf("Install with a helper of mode 0775 = %v, want it refused, naming the helper", err)
+	}
 }
 
 // Install and fix run the binary as root, so Install refuses one that group or others
@@ -197,7 +299,7 @@ func binaryIn(t *testing.T) string {
 // put another in its place: the error names the path. The checks are made
 // on the binary alone (checkBinary).
 func TestInstallRefusesAWritableBinary(t *testing.T) {
-	if err := checkBinary(binaryIn(t)); err != nil {
+	if err := checkBinary("homestead", binaryIn(t)); err != nil {
 		t.Fatalf("a binary only its owner may write, in such a directory, is refused: %v", err)
 	}
 	for _, mode := range []os.FileMode{0o775, 0o757} {
@@ -205,7 +307,7 @@ func TestInstallRefusesAWritableBinary(t *testing.T) {
 		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)
 		}
-		if err := checkBinary(path); err == nil || !strings.Contains(err.Error(), path) {
+		if err := checkBinary("homestead", path); err == nil || !strings.Contains(err.Error(), path) {
 			t.Errorf("a binary of mode %04o = %v, want it refused, naming %s", mode, err, path)
 		}
 	}
@@ -260,7 +362,7 @@ func TestInstallRefusesABinaryInAWritableDirectory(t *testing.T) {
 			if err := os.Chmod(dir, tc.mode); err != nil {
 				t.Fatal(err)
 			}
-			err := checkBinary(path)
+			err := checkBinary("homestead", path)
 			if refused := err != nil; refused != tc.refused || refused && !strings.Contains(err.Error(), dir+" ") {
 				t.Errorf("a binary in %s, of mode %04o, = %v; want it refused %v, naming the directory", dir, tc.mode, err, tc.refused)
 			}

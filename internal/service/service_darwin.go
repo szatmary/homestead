@@ -38,15 +38,19 @@ type exitError interface {
 	ExitCode() int
 }
 
-// install sets up the _homestead account and its directories, boots the
-// daemon out of launchd's system domain, writes the plist, and loads it
-// again, which starts the daemon (RunAtLoad): so every install restarts it.
-// launchd loads it at every boot.
-func install(ctx context.Context, h Host, binaryPath, dataDir string) error {
+// install sets up the _homestead account and its directories, and the fix
+// helper from helper, in the account's group, _homestead, its primary
+// group, boots the daemon out of launchd's system domain, writes the plist,
+// and loads it again, which starts the daemon (RunAtLoad): so every install
+// restarts it. launchd loads it at every boot.
+func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) error {
 	if err := ensureAccount(ctx, h, dataDir); err != nil {
 		return err
 	}
 	if err := h.makeDirs(ctx, macAccount, dataDir, logDir); err != nil {
+		return err
+	}
+	if err := h.installHelper(ctx, macAccount, helper); err != nil {
 		return err
 	}
 	// A daemon that is not loaded, as at the first install, has nothing to

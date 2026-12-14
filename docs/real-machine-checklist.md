@@ -32,10 +32,9 @@ a real machine, network or user.
   CA, which a browser trusts only if you download it from Settings and add
   it; until then expect the browser's one-time warning.
 - **Binaries.** From a clean checkout, `make cross` builds the page, then
-  three static binaries (`CGO_ENABLED=0`):
-  `bin/homestead-linux-arm64`, `bin/homestead-linux-amd64`,
-  `bin/homestead-darwin-arm64`. Copy the one for each machine to it, and
-  name it `homestead`.
+  two static binaries (`CGO_ENABLED=0`), `homestead` and `homestead-fix`,
+  for each system, in `bin/linux-arm64`, `bin/linux-amd64` and
+  `bin/darwin-arm64`. Copy both of a machine's to the same folder on it.
 - **Root.** `install`, `uninstall` and `fix` run as root: prefix them with
   `sudo`. The other local commands (`init`, `join`, `leave`, `status`,
   `reset-password`) reach the daemon through its local socket, which only
@@ -51,13 +50,15 @@ Read from `internal/service` and `internal/nodefiles`.
 `sudo homestead install [--data-dir DIR]` creates the `homestead` account
 (`_homestead` on macOS), whose home is the data directory, or uses the one
 it made before. It refuses an account of that name with another home, or
-one that can log in. It refuses to run unless it is root, the binary is a
-regular file only its owner may write, and no directory on its path lets
-group or others put another file in its place (`/tmp` is sticky, so it
-passes). Run again, it restarts the service: that is how a node takes a
-new binary. The service runs the binary at the path it was run from,
-symlinks resolved, so put the binary where it will stay, for example
-`/usr/local/bin/homestead`.
+one that can log in. It refuses to run unless it is root, the binary and
+`homestead-fix` beside it are regular files only their owner may write, and
+no directory on their path lets group or others put another file in their
+place (`/tmp` is sticky, so it passes). It copies `homestead-fix` to
+`/usr/local/bin/homestead-fix`, owned by root, in the account's group, mode
+4750 (setuid root), on every run. Run again, it restarts the service:
+that is how a node takes a new binary. The service runs the binary at the
+path it was run from, symlinks resolved, so put the binary where it will
+stay, for example `/usr/local/bin/homestead`.
 
 | | Linux | macOS |
 |---|---|---|
@@ -84,7 +85,7 @@ again. It leaves behind:
   private keys, its certificates, `peers.json`, the member list, and the
   store. A node that was a member is still a member of its cluster when the
   service is installed again with the same data directory.
-- **The binary**, where it was.
+- **The binaries**, where they were, and `/usr/local/bin/homestead-fix`.
 - **macOS: both log files**, in `/Library/Logs/Homestead`.
 - **Linux: the journal's entries**, which journald keeps and expires on its
   own.
@@ -97,9 +98,10 @@ To remove a node for good, run `homestead leave` (step 23) before
 
 ### Install
 
-1. **Build.** `make cross`. Passed when it ends with no error and `ls
-   bin/` lists the three `homestead-*` binaries.
-2. **Install on each machine.** Copy the binary to a root-owned directory,
+1. **Build.** `make cross`. Passed when it ends with no error and each of
+   `bin/linux-arm64`, `bin/linux-amd64` and `bin/darwin-arm64` holds
+   `homestead` and `homestead-fix`.
+2. **Install on each machine.** Copy both binaries to a root-owned directory,
    for example `/usr/local/bin`, then `sudo homestead install`. Passed when
    it prints nothing and exits 0, and:
    - Linux: `systemctl is-active homestead.service` prints `active`, and
