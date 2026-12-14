@@ -74,16 +74,6 @@ func (u unnumbered) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	return resp
 }
 
-// inoOf returns the inode number of the file at path.
-func inoOf(t *testing.T, path string) uint64 {
-	t.Helper()
-	info, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return info.Sys().(*syscall.Stat_t).Ino
-}
-
 // Each write reaches the folder before write(2) returns, with nothing held
 // back for a sync or a close, and the next stat shows its size and time.
 func TestWritesReachTheFolderAtOnce(t *testing.T) {
@@ -242,57 +232,6 @@ func TestUnlinkedOpenFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mnt, "after"), []byte("x"), 0o600); err != nil {
 		t.Errorf("a file made afterwards = %v", err)
 	}
-}
-
-// recordedFiles is a folder that records the operation of each call.
-type recordedFiles struct {
-	*folder
-
-	mu  sync.Mutex
-	ops []pb.FileOp
-}
-
-func (f *recordedFiles) call(req *pb.FileCallRequest) *pb.FileCallResponse {
-	f.mu.Lock()
-	f.ops = append(f.ops, req.GetOp())
-	f.mu.Unlock()
-	return f.folder.call(req)
-}
-
-func (f *recordedFiles) made(op pb.FileOp) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Contains(f.ops, op)
-}
-
-// recorded returns the operations of the calls made so far.
-func (f *recordedFiles) recorded() []pb.FileOp {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.ops)
-}
-
-// madeSince fails the test unless the calls made since the first before
-// were want, in order.
-func (f *recordedFiles) madeSince(t *testing.T, before int, want ...pb.FileOp) {
-	t.Helper()
-	if got := f.recorded()[before:]; !slices.Equal(got, want) {
-		t.Errorf("made %d calls, %v; want %v", len(got), compact(got), want)
-	}
-}
-
-// compact is ops, with each run of one operation as one, and its count.
-func compact(ops []pb.FileOp) []string {
-	var out []string
-	for i := 0; i < len(ops); {
-		j := i
-		for j < len(ops) && ops[j] == ops[i] {
-			j++
-		}
-		out = append(out, fmt.Sprintf("%v x%d", ops[i], j-i))
-		i = j
-	}
-	return out
 }
 
 // fillFolder makes n entries in dir, every other one a folder, and

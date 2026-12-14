@@ -370,12 +370,19 @@ func fill(ctx context.Context, a *pb.FileAttr, out *fuse.Attr) {
 // name's file is never the inode of another name's, as a number made from
 // the path would be after a rename.
 func (n *fsNode) newChild(ctx context.Context, name string, a *pb.FileAttr) *fsNode {
-	id := fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: a.GetIno()}
 	child := n.GetChild(name)
-	if child == nil || child.StableAttr().Mode != id.Mode || (id.Ino != 0 && child.StableAttr().Ino != id.Ino) {
-		child = n.NewInode(ctx, &fsNode{m: n.m}, id)
+	if child == nil || !describes(a, child) {
+		child = n.NewInode(ctx, &fsNode{m: n.m}, fs.StableAttr{Mode: a.GetMode() & syscall.S_IFMT, Ino: a.GetIno()})
 	}
 	return child.Operations().(*fsNode)
+}
+
+// describes reports whether a, attributes read of a name, are those of in,
+// the inode held under it: of its type, and, for a file the folder
+// numbers, of its number.
+func describes(a *pb.FileAttr, in *fs.Inode) bool {
+	id := in.StableAttr()
+	return id.Mode == a.GetMode()&syscall.S_IFMT && (a.GetIno() == 0 || id.Ino == a.GetIno())
 }
 
 // found answers a lookup of n's child called name with a, its attributes,

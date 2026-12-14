@@ -15,21 +15,25 @@ import (
 // reads a folder with READDIRPLUS, which looks up each entry it gives: the
 // entries READDIR answers carry their attributes, so the folder open
 // (fsDir) answers each lookup itself, as the node's Lookup would from a
-// call of its own, and the attributes are kept on each entry's node.
+// call of its own, and the attributes are kept on each entry's node. It
+// does so only while the listing is current (fsNode.current): a folder may
+// change between two reads of its entries, and a listing from before would
+// give a name the file it had. Otherwise the kernel looks the entry up
+// itself, when it needs to.
 //
 // A shared folder's listing is kept too, as long as its attributes, while
-// nothing changes through the mount: a second listing within the time makes
-// no call. Another folder's isn't: that folder is on this node, where a
-// listing costs no trip to another, and it has no time after which a
-// listing kept could be let go.
+// it is current: a second listing within the time makes no call. Another
+// folder's isn't: that folder is on this node, where a listing costs no
+// trip to another, and it has no time after which a listing kept could be
+// let go.
 
 // listing is a folder's entries, each with its attributes, as one READDIR
 // answered them.
 type listing struct {
 	entries []*pb.FileDirEntry
-	attrs   map[string]*pb.FileAttr // each entry's, by name
-	at      time.Time               // when the answer came
-	changes uint64                  // the mount's changes as the call was sent (fsMount.changes)
+	byName  map[string]*pb.FileDirEntry
+	at      time.Time // when the answer came
+	changes uint64    // the mount's changes as the call was sent (fsMount.changes)
 }
 
 // list returns n's listing: the one kept, if it is still (keptListing);
@@ -47,25 +51,33 @@ func (n *fsNode) list() (*listing, syscall.Errno) {
 	if errno != 0 {
 		return nil, errno
 	}
-	l := &listing{entries: resp.GetEntries(), attrs: make(map[string]*pb.FileAttr, len(resp.GetEntries())), at: time.Now(), changes: changes}
+	l := &listing{entries: resp.GetEntries(), byName: make(map[string]*pb.FileDirEntry, len(resp.GetEntries())), at: time.Now(), changes: changes}
 	for _, e := range l.entries {
-		l.attrs[e.GetName()] = e.GetAttr()
+		l.byName[e.GetName()] = e
 	}
 	n.keepListing(l)
 	return l, 0
 }
 
-// keptListing returns n's listing kept, if any, while it is still: for
-// m.shared after it was read, while no call through the mount has changed
-// the folder since it was sent.
+// keptListing returns n's listing kept, if any, while it is current.
 func (n *fsNode) keptListing() *listing {
 	n.mu.Lock()
-	defer n.mu.Unlock()
 	l := n.listed
-	if l == nil || time.Since(l.at) >= n.m.shared || l.changes != n.m.changes.Load() {
+	n.mu.Unlock()
+	if l == nil || !n.current(l) {
 		return nil
 	}
 	return l
+}
+
+// current reports whether l, n's listing, holds n's entries still: no call
+// through the mount has changed n since l's call was sent, and, in a
+// shared folder, l is younger than m.shared, after which what another node
+// changed may be missing from it.
+func (n *fsNode) current(l *listing) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.changed <= l.changes && n.m.kept(l.at)
 }
 
 // keepListing keeps l, n's listing, for m.shared, if the folder is shared,
@@ -121,7 +133,8 @@ func (d *fsDir) read() syscall.Errno {
 }
 
 // Readdirent gives the next entry: its offset is the index of the one
-// after it, which Seekdir goes to.
+// after it, which Seekdir goes to. An entry without attributes has no type
+// either: the reader looks it up to learn it.
 func (d *fsDir) Readdirent(context.Context) (*fuse.DirEntry, syscall.Errno) {
 	if errno := d.read(); errno != 0 {
 		return nil, errno
@@ -134,8 +147,14 @@ func (d *fsDir) Readdirent(context.Context) (*fuse.DirEntry, syscall.Errno) {
 	return &fuse.DirEntry{Name: e.GetName(), Mode: e.GetAttr().GetMode(), Off: uint64(d.next)}, 0
 }
 
-// Seekdir goes to entry off of the listing, as Readdirent numbers them.
+// Seekdir goes to entry off of the listing, as Readdirent numbers them. At
+// 0, where rewinddir(3) goes, the listing is let go: the entries read next
+// are the folder's as it is then.
 func (d *fsDir) Seekdir(_ context.Context, off uint64) syscall.Errno {
+	if off == 0 {
+		d.listing, d.next = nil, 0
+		return 0
+	}
 	if errno := d.read(); errno != 0 {
 		return errno
 	}
@@ -152,14 +171,29 @@ func (d *fsDir) Seekdir(_ context.Context, off uint64) syscall.Errno {
 // read. On a shared folder, the kernel keeps the name only while the
 // listing is kept, which may be a listing read a while ago: what another
 // node changes shows within m.shared of the listing's answer.
+//
+// It declines, with an errno, an entry the listing has no attributes for,
+// and every entry once the listing isn't current, or where the kernel
+// holds another file under the name, as one it looked up since the listing
+// was read: go-fuse then gives the entry alone, and the kernel keeps what
+// it holds, and looks the name up itself when it needs it.
 func (d *fsDir) Lookup(ctx context.Context, name string, out *fuse.EntryOut) (*fs.Inode, syscall.Errno) {
-	a, ok := d.listing.attrs[name]
+	e, ok := d.listing.byName[name]
 	if !ok {
 		panic("storage: the kernel looked up an entry the folder's listing doesn't hold")
+	}
+	if errno := syscall.Errno(e.GetErrno()); errno != 0 {
+		return nil, errno
+	}
+	if !d.n.current(d.listing) {
+		return nil, syscall.ESTALE
+	}
+	if child := d.n.GetChild(name); child != nil && !describes(e.GetAttr(), child) {
+		return nil, syscall.ESTALE
 	}
 	if shared := d.n.m.shared; shared != 0 {
 		// A timeout of 0 would be go-fuse's default, the whole of m.shared.
 		out.SetEntryTimeout(max(shared-time.Since(d.listing.at), time.Nanosecond))
 	}
-	return d.n.found(ctx, name, a, d.listing.at, d.listing.changes, out), 0
+	return d.n.found(ctx, name, e.GetAttr(), d.listing.at, d.listing.changes, out), 0
 }

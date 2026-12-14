@@ -33,7 +33,7 @@ const (
 	FileOp_FILE_OP_LSTAT       FileOp = 1  // path; attr
 	FileOp_FILE_OP_FSTAT       FileOp = 2  // handle; attr
 	FileOp_FILE_OP_SETATTR     FileOp = 3  // handle, or path when handle is 0; setattr; attr
-	FileOp_FILE_OP_READDIR     FileOp = 4  // path; entries, each with its attributes, as LSTAT answers them
+	FileOp_FILE_OP_READDIR     FileOp = 4  // path; entries, each with its attributes, as LSTAT answers them, or its errno
 	FileOp_FILE_OP_OPEN        FileOp = 5  // path, flags; handle
 	FileOp_FILE_OP_CREATE      FileOp = 6  // path, flags, mode, umask; handle, attr
 	FileOp_FILE_OP_READ        FileOp = 7  // handle, offset, size; data
@@ -746,11 +746,13 @@ func (x *FileAttr) GetCtimeUnixNano() int64 {
 }
 
 // FileDirEntry is an entry of a folder that READDIR answers: an entry gone
-// by the time its attributes are read is left out.
+// by the time its attributes are read is left out; one whose attributes
+// can't be read has the error's errno instead.
 type FileDirEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Attr          *FileAttr              `protobuf:"bytes,3,opt,name=attr,proto3" json:"attr,omitempty"`
+	Errno         uint32                 `protobuf:"varint,4,opt,name=errno,proto3" json:"errno,omitempty"` // as Linux numbers it; 0 when attr is the entry's
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -797,6 +799,13 @@ func (x *FileDirEntry) GetAttr() *FileAttr {
 		return x.Attr
 	}
 	return nil
+}
+
+func (x *FileDirEntry) GetErrno() uint32 {
+	if x != nil {
+		return x.Errno
+	}
+	return 0
 }
 
 type FileStatfs struct {
@@ -2103,10 +2112,11 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x05nlink\x18\x05 \x01(\rR\x05nlink\x12&\n" +
 	"\x0fatime_unix_nano\x18\x06 \x01(\x03R\ratimeUnixNano\x12&\n" +
 	"\x0fmtime_unix_nano\x18\a \x01(\x03R\rmtimeUnixNano\x12&\n" +
-	"\x0fctime_unix_nano\x18\b \x01(\x03R\rctimeUnixNano\"Z\n" +
+	"\x0fctime_unix_nano\x18\b \x01(\x03R\rctimeUnixNano\"p\n" +
 	"\fFileDirEntry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12*\n" +
-	"\x04attr\x18\x03 \x01(\v2\x16.homestead.v1.FileAttrR\x04attrJ\x04\b\x02\x10\x03R\x04mode\"\xc7\x01\n" +
+	"\x04attr\x18\x03 \x01(\v2\x16.homestead.v1.FileAttrR\x04attr\x12\x14\n" +
+	"\x05errno\x18\x04 \x01(\rR\x05errnoJ\x04\b\x02\x10\x03R\x04mode\"\xc7\x01\n" +
 	"\n" +
 	"FileStatfs\x12\x16\n" +
 	"\x06blocks\x18\x01 \x01(\x04R\x06blocks\x12\x14\n" +
