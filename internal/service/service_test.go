@@ -256,6 +256,61 @@ func checkHelperInstalled(t *testing.T, root string) {
 	}
 }
 
+// checkHelperCleared fails t unless the fix helper at helperPath under root
+// is still there, as uninstall leaves it, with the mode 0755: no setuid
+// bit.
+func checkHelperCleared(t *testing.T, root string) {
+	t.Helper()
+	if info, err := os.Lstat(filepath.Join(root, helperPath)); err != nil || info.Mode() != 0o755 {
+		t.Errorf("%s after uninstall: %v (%v), want a file of mode 0755", helperPath, info.Mode(), err)
+	}
+}
+
+// Uninstall takes the setuid bit off the helper it leaves, through the
+// file it opens without following a symbolic link: a link there is an
+// error that names the path, and its target keeps its mode. No helper is
+// nothing to clear.
+func TestClearHelper(t *testing.T) {
+	h := Host{Root: t.TempDir()}
+	path := h.path(helperPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.clearHelper(); err != nil {
+		t.Errorf("clearHelper with no helper = %v, want nil", err)
+	}
+	if err := os.WriteFile(path, []byte(helperText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, os.ModeSetuid|0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.clearHelper(); err != nil {
+		t.Fatal(err)
+	}
+	checkHelperCleared(t, h.Root)
+
+	target := h.path("/srv/media/tool")
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, os.ModeSetuid|0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.clearHelper(); err == nil || !strings.Contains(err.Error(), helperPath+" is a symbolic link") {
+		t.Errorf("clearHelper on a symbolic link = %v, want an error naming %s", err, helperPath)
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode() != os.ModeSetuid|0o750 {
+		t.Errorf("the link's target: %v (%v), want it as it was, setuid 0750", info.Mode(), err)
+	}
+}
+
 // Install fails, before it runs anything, when the fix helper is not beside
 // the homestead binary: the error names the path it looked at.
 func TestInstallRefusesAMissingHelper(t *testing.T) {

@@ -120,9 +120,10 @@ func awaitManager(ctx context.Context, h Host, uid int) error {
 }
 
 // uninstall stops the service, keeps systemd from starting it at boot,
-// removes its unit, has systemd read its units again, and says what it left,
-// by the account's entry in /etc/passwd. With no entry, it still removes the
-// service, and then says it can't tell where the data is.
+// removes its unit, has systemd read its units again, takes the setuid bit
+// off the fix helper, and says what it left, by the account's entry in
+// /etc/passwd. With no entry, it still removes the service, and then says
+// it can't tell where the data is.
 func uninstall(ctx context.Context, h Host) error {
 	switch _, err := os.Stat(h.path(unitPath)); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -137,6 +138,9 @@ func uninstall(ctx context.Context, h Host) error {
 		return err
 	}
 	if err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return err
+	}
+	if err := h.clearHelper(); err != nil {
 		return err
 	}
 	entry, found, err := h.lookup()

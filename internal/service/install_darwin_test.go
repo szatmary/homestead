@@ -402,6 +402,7 @@ func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
 	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the plist after uninstall: %v, want it gone", err)
 	}
+	checkHelperCleared(t, f.Root)
 	for _, line := range []string{
 		"sudo dscl . -delete /Users/_homestead\n",
 		"sudo dscl . -delete /Groups/_homestead\n",

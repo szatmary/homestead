@@ -85,7 +85,9 @@ again. It leaves behind:
   private keys, its certificates, `peers.json`, the member list, and the
   store. A node that was a member is still a member of its cluster when the
   service is installed again with the same data directory.
-- **The binaries**, where they were, and `/usr/local/bin/homestead-fix`.
+- **The binaries**, where they were, and `/usr/local/bin/homestead-fix`,
+  set to mode 0755, so no longer setuid root. Uninstall doesn't follow a
+  symbolic link there: it fails, naming the path.
 - **macOS: both log files**, in `/Library/Logs/Homestead`.
 - **Linux: the journal's entries**, which journald keeps and expires on its
   own.

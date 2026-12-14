@@ -52,6 +52,10 @@ const (
 	helperMode = "4750"
 )
 
+// clearedMode is the mode Uninstall leaves the fix helper with: a plain
+// binary's, which runs as whoever starts it.
+const clearedMode = 0o755
+
 // logDir is the directory of the daemon's logs on macOS, which the
 // _homestead account owns.
 const logDir = "/Library/Logs/Homestead"
@@ -155,8 +159,36 @@ func (h Host) installHelper(ctx context.Context, group, source string) error {
 
 // Uninstall stops the service, and removes its unit. It leaves the account,
 // its home, the data directory, and everything in it, and says how to remove
-// them. The caller must be root.
+// them; and the fix helper, which it no longer lets run as root
+// (clearHelper). The caller must be root.
 func Uninstall(ctx context.Context, h Host) error { return uninstall(ctx, h) }
+
+// clearHelper takes the setuid bit off the fix helper at helperPath, which
+// Uninstall leaves, as it leaves the binaries: it gives it clearedMode,
+// through the file it opens without following a symbolic link. A link
+// there is an error, and is left as it is; no helper is nothing to clear.
+func (h Host) clearHelper() (err error) {
+	f, err := os.OpenFile(h.path(helperPath), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case errors.Is(err, syscall.ELOOP):
+		return fmt.Errorf("service: %s is a symbolic link, which uninstall doesn't follow: remove it", helperPath)
+	case err != nil:
+		return fmt.Errorf("service: open %s: %w", helperPath, err)
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	switch info, err := f.Stat(); {
+	case err != nil:
+		return fmt.Errorf("service: check %s: %w", helperPath, err)
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("service: %s is not a file: remove it", helperPath)
+	}
+	if err := f.Chmod(clearedMode); err != nil {
+		return fmt.Errorf("service: take the setuid bit off %s: %w", helperPath, err)
+	}
+	return nil
+}
 
 // checkHome refuses an existing account whose home is not dataDir: Install
 // made it for another data directory (spec §7.2).

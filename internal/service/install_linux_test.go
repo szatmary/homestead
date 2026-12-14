@@ -360,6 +360,7 @@ func TestUninstallSaysWhatItLeaves(t *testing.T) {
 	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the unit after uninstall: %v, want it gone", err)
 	}
+	checkHelperCleared(t, f.Root)
 	for _, line := range []string{
 		"sudo loginctl disable-linger homestead\n",
 		"sudo userdel homestead\n",

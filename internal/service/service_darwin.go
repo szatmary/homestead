@@ -98,9 +98,10 @@ func awaitUnloaded(ctx context.Context, h Host) error {
 }
 
 // uninstall stops the daemon, unloads it from launchd, removes its plist,
-// and says what it left: the account, its home, which is the data
-// directory, and the logs. With no account to read the home of, it still
-// removes the service, and then says it can't tell where the data is.
+// takes the setuid bit off the fix helper, and says what it left: the
+// account, its home, which is the data directory, and the logs. With no
+// account to read the home of, it still removes the service, and then says
+// it can't tell where the data is.
 func uninstall(ctx context.Context, h Host) error {
 	switch _, err := os.Stat(h.path(unitPath)); {
 	case errors.Is(err, fs.ErrNotExist):
@@ -112,6 +113,9 @@ func uninstall(ctx context.Context, h Host) error {
 		return fmt.Errorf("service: launchd did not unload the service: if it is not loaded, as launchctl print system/%s tells, remove %s by hand: %w", label, unitPath, err)
 	}
 	if err := removeFile(h.path(unitPath)); err != nil {
+		return err
+	}
+	if err := h.clearHelper(); err != nil {
 		return err
 	}
 	home, err := h.readAccount(ctx, "NFSHomeDirectory")
