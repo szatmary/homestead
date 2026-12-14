@@ -93,9 +93,9 @@ func hasEntry(t *testing.T, path string, account Account) bool {
 // adds it: the entry each folder and file made after the grant inherited
 // too. A folder that still needs access keeps its entry, and all in it
 // theirs, and the folder above it keeps search alone, by which the
-// account still reaches it; a file with other links keeps its entry, and
-// what a link leads to is left as it is. A folder or file with no entry
-// is no failure.
+// account still reaches it, if it had the entry; a file with other links
+// keeps its entry, and what a link leads to is left as it is. A folder or
+// file with no entry is no failure.
 func TestRevokeOnAMac(t *testing.T) {
 	account := testAccount(t)
 	folder, outside := treeOf(t)
@@ -112,6 +112,10 @@ func TestRevokeOnAMac(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := exec.Command("/bin/chmod", "-a", account.Name+" allow "+macRights, filepath.Join(folder, "bare")).Run(); err != nil {
+		t.Fatal(err)
+	}
+	inner := filepath.Join(folder, "bare", "inner") // still wanted, below a folder with no entry
+	if err := os.Mkdir(inner, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	films := filepath.Join(folder, "films")
@@ -152,12 +156,12 @@ func TestRevokeOnAMac(t *testing.T) {
 			t.Fatalf("%s, made after the grant, has no inherited entry: %q", path, aclOf(t, path))
 		}
 	}
-	left, met := f.Revoke(account, []string{films})
+	left, met := f.Revoke(account, []string{films, inner})
 	if left.Failed != 0 {
 		t.Errorf("Revoke left %+v, want no failure", left)
 	}
-	if !slices.Equal(met, []string{films}) {
-		t.Errorf("Revoke kept %q, want %q, the folder still wanted it met", met, []string{films})
+	if slices.Sort(met); !slices.Equal(met, []string{inner, films}) {
+		t.Errorf("Revoke kept %q, want %q, the folders still wanted it met", met, []string{inner, films})
 	}
 	for _, dir := range []string{made, filepath.Join(folder, "bare")} {
 		if hasEntry(t, dir, account) {

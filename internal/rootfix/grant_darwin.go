@@ -80,7 +80,10 @@ func (f *ShareFolder) Describe(account Account) ([]string, error) {
 // returns to its own folder afterwards. It returns what it left as it
 // was.
 func (f *ShareFolder) Grant(account Account) Left {
-	w := &walker{top: f.top, visit: func(fd int, _ entry) error { return chmodIn(fd, "+a", grantEntry(account), ".") }}
+	w := &walker{top: f.top, visit: func(fd int, _ entry) error {
+		_, err := chmodIn(fd, "+a", grantEntry(account), ".")
+		return err
+	}}
 	f.walkIn(w)
 	return w.left
 }
@@ -100,10 +103,10 @@ func (f *ShareFolder) DescribeRevoke(account Account) []string {
 // folder, and does not follow if it is a link (-h): a name swapped for
 // something else since the walker looked at it can only lose the
 // account's entry. The folders of wanted, the share folders that still
-// need access, and all in them, keep theirs, and the folders on the way
-// down to them get an entry for search alone (kept), which stays after
-// those share folders go: no record says which folders above them have
-// it. The process returns to
+// need access, and all in them, keep theirs, and each folder on the way
+// down to them that had the entry, which chmod -a says, gets one for
+// search alone (kept), which stays after those share folders go: no
+// record says which folders above them have it. The process returns to
 // its own folder afterwards. It returns what it left as it was, and the
 // folders of wanted it met in the folder, by their paths in wanted, which
 // keep the access the grant gave them.
@@ -117,12 +120,17 @@ func (f *ShareFolder) Revoke(account Account, wanted []string) (Left, []string) 
 		files: true,
 		keep:  k.folders,
 		visit: func(fd int, e entry) error {
-			if err := chmodIn(fd, "-a", grantEntry(account), "."); err != nil || !k.above[e.id()] {
+			had, err := chmodIn(fd, "-a", grantEntry(account), ".")
+			if err != nil || !had || !k.above[e.id()] {
 				return err
 			}
-			return chmodIn(fd, "+a", account.Name+" allow search", ".")
+			_, err = chmodIn(fd, "+a", account.Name+" allow search", ".")
+			return err
 		},
-		visitFiles: func(dir int, names []string) error { return chmodIn(dir, "-a", grantEntry(account), names...) },
+		visitFiles: func(dir int, names []string) error {
+			_, err := chmodIn(dir, "-a", grantEntry(account), names...)
+			return err
+		},
 	}
 	f.walkIn(w)
 	return w.left, w.kept
@@ -152,11 +160,13 @@ const chmodBatch = 256
 // -a, a name with no such entry to take off, which chmod says by "No ACL
 // present" or "Entry not found", or gone since it was listed, is left as
 // it is: macOS has no call to read an ACL without cgo. chmod +a adds no
-// entry a file has already.
-func chmodIn(fd int, op, ace string, names ...string) error {
+// entry a file has already. It reports whether chmod changed every name:
+// for -a, whether each had the entry.
+func chmodIn(fd int, op, ace string, names ...string) (all bool, err error) {
 	if err := unix.Fchdir(fd); err != nil {
-		return err
+		return false, err
 	}
+	all = true
 	for len(names) > 0 {
 		n := min(len(names), chmodBatch)
 		args := []string{"-h", op, ace}
@@ -168,6 +178,7 @@ func chmodIn(fd int, op, ace string, names ...string) error {
 		if err == nil {
 			continue
 		}
+		all = false
 		detail := string(bytes.TrimSpace(out))
 		if op == "-a" {
 			line, found := otherFailure(out)
@@ -176,9 +187,9 @@ func chmodIn(fd int, op, ace string, names ...string) error {
 			}
 			detail = line
 		}
-		return fmt.Errorf("chmod %s: %w: %s", op, err, detail)
+		return false, fmt.Errorf("chmod %s: %w: %s", op, err, detail)
 	}
-	return nil
+	return all, nil
 }
 
 // otherFailure is the first line of the output of a chmod -a that failed
