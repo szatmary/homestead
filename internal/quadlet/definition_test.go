@@ -399,6 +399,11 @@ func TestCheckLocal(t *testing.T) {
 		{"[Homestead]\nLocal=/data/../x\n", 2, "Local=/data/../x is not a clean path: write Local=/x"},
 		{"[Homestead]\nLocal=/\n", 2, "Local=/: the path can't be /"},
 		{"[Homestead]\nLocal=/data:x\n", 2, "Local=/data:x has a colon in its path, which Volume= would split"},
+		{"[Homestead]\nLocal=/data:ro\n", 2, "Local=/data:ro: only a Remote folder can be read-only"},
+		{"[Homestead]\nLocal=/my data\n", 2, "Local=/my data has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nLocal=/data\t2\n", 2, "Local=/data\t2 has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nSynced=/it's\n", 2, "Synced=/it's has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nLocal=/data\\x\n", 2, "Local=/data\\x has white space, a quote or a backslash in its path, which Volume= would split"},
 		{"[Homestead]\nLocal=/data/%h\n", 2, "Local=/data/%h has a % or $ in its path, which systemd would expand"},
 		{"[Homestead]\nLocal=/data/${HOME}\n", 2, "Local=/data/${HOME} has a % or $ in its path, which systemd would expand"},
 		{"[Homestead]\nLocal=" + hexLimit + "a\n", 2, "Local=" + hexLimit + "a has too long a path"},
@@ -420,12 +425,13 @@ func TestCheckLocal(t *testing.T) {
 }
 
 // Remote= names a whole share at a path in the container, which no other
-// folder has. A folder in a share is no share: a person adds a share for
-// it.
+// folder has, mounted read-only after :ro, its one option. A folder in a
+// share is no share: a person adds a share for it.
 func TestCheckRemote(t *testing.T) {
 	const share = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
 	ok := map[string][]Remote{
 		"Remote=" + share + ":/media":                    {{Share: share, Path: "/media"}},
+		"Remote=" + share + ":/media:ro":                 {{Share: share, Path: "/media", ReadOnly: true}},
 		"Local=/config\nRemote=" + share + ":/config/tv": {{Share: share, Path: "/config/tv"}},
 	}
 	for in, want := range ok {
@@ -441,6 +447,11 @@ func TestCheckRemote(t *testing.T) {
 		"Remote=" + share + "/Movies:/movies":          `"` + share + `/Movies" is not a share ID`,
 		"Remote=" + share + ":media":                   "Remote=" + share + ":media is not an absolute path",
 		"Remote=" + share + ":/media/":                 "Remote=" + share + ":/media/ is not a clean path: write Remote=" + share + ":/media",
+		"Remote=" + share + ":/media/:ro":              "Remote=" + share + ":/media/:ro is not a clean path: write Remote=" + share + ":/media:ro",
+		"Remote=" + share + ":/media:rw":               "Remote=" + share + ":/media:rw: the only option is ro",
+		"Remote=" + share + ":/media:":                 "Remote=" + share + ":/media:: the only option is ro",
+		"Remote=" + share + ":/media:ro:ro":            "Remote=" + share + ":/media:ro:ro: the only option is ro",
+		"Remote=" + share + ":/media :ro":              "Remote=" + share + ":/media :ro has white space, a quote or a backslash in its path, which Volume= would split",
 		"Local=/media\nRemote=" + share + ":/media":    "/media is a folder twice",
 	} {
 		file := container("[Homestead]\n" + in + "\n")
@@ -464,6 +475,7 @@ func TestCheckSynced(t *testing.T) {
 		t.Errorf("Check = %+v, %v; want Synced /config, /data and Local /cache", def, err)
 	}
 	problemAt(t, container("[Homestead]\n"+twoNodes+"Synced=data\n"), 3, "Synced=data is not an absolute path")
+	problemAt(t, container("[Homestead]\n"+twoNodes+"Synced=/config:ro\n"), 3, "Synced=/config:ro: only a Remote folder can be read-only")
 	problemAt(t, container("[Homestead]\n"+twoNodes+"Local=/data\nSynced=/data\n"), 4, "/data is a folder twice")
 }
 

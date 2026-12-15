@@ -840,6 +840,93 @@ describe("WorkloadEditor", () => {
       });
     });
 
+    describe("Read-only", () => {
+      const PHOTOS_ID = "3c9e1f7a-5b2d-4e8f-a1c6-9d0b2e4f6a81";
+      const PHOTOS = create(ShareSchema, {
+        id: PHOTOS_ID,
+        name: "Photos",
+        nodeId: LEADER_ID,
+        nodeName: "nuc-office",
+        path: "/srv/photos",
+        readOnly: true,
+      });
+      const MUSIC_ID = "8d2a6c4e-1f3b-4a5d-9e7c-0b1d3f5a7c92";
+      const MUSIC = create(ShareSchema, {
+        id: MUSIC_ID,
+        name: "Music",
+        nodeId: LEADER_ID,
+        nodeName: "nuc-office",
+        path: "/srv/music",
+      });
+
+      function where(): HTMLSelectElement {
+        return screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
+      }
+
+      function readOnlyBox(): HTMLInputElement | null {
+        return screen.queryByRole("checkbox", { name: "Folder 1 read-only" }) as HTMLInputElement | null;
+      }
+
+      // A new container's editor with one folder, at /media, Local; the
+      // returned mock answers FileFromFields.
+      async function oneFolder() {
+        const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
+        const view = viewOf();
+        view.shares = [MEDIA, PHOTOS, MUSIC];
+        renderEditor("#/workloads/new", view, { fileFromFields });
+        await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
+        await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+        await fireEvent.input(folderBox(1), { target: { value: "/media" } });
+        return fileFromFields;
+      }
+
+      it("is a box on a Remote folder only", async () => {
+        await oneFolder();
+        expect(readOnlyBox()).toBeNull();
+        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        expect(readOnlyBox()?.checked).toBe(false);
+        expect(readOnlyBox()?.disabled).toBe(false);
+        await fireEvent.change(where(), { target: { value: "local" } });
+        expect(readOnlyBox()).toBeNull();
+      });
+
+      it("ticked, keeps the folder read-only, which the next file carries", async () => {
+        const fileFromFields = await oneFolder();
+        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        await fireEvent.click(readOnlyBox() as HTMLInputElement);
+        await fireEvent.click(tab("File"));
+        await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
+        expect(fileFromFields.mock.calls[0]?.[0].fields?.remote).toMatchObject([
+          { shareId: MEDIA_ID, path: "/media", readOnly: true },
+        ]);
+      });
+
+      it("stays ticked from one writable share to another, and clears off the shares", async () => {
+        await oneFolder();
+        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        await fireEvent.click(readOnlyBox() as HTMLInputElement);
+        await fireEvent.change(where(), { target: { value: MUSIC_ID } });
+        expect(readOnlyBox()?.checked).toBe(true);
+        await fireEvent.change(where(), { target: { value: "local" } });
+        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        expect(readOnlyBox()?.checked).toBe(false);
+      });
+
+      it("is checked and greyed on a read-only share, which adds nothing to the line", async () => {
+        const fileFromFields = await oneFolder();
+        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        await fireEvent.click(readOnlyBox() as HTMLInputElement);
+        await fireEvent.change(where(), { target: { value: PHOTOS_ID } });
+        expect(readOnlyBox()?.checked).toBe(true);
+        expect(readOnlyBox()?.disabled).toBe(true);
+        await fireEvent.click(tab("File"));
+        await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
+        expect(fileFromFields.mock.calls[0]?.[0].fields?.remote).toMatchObject([
+          { shareId: PHOTOS_ID, path: "/media", readOnly: false },
+        ]);
+      });
+    });
+
     describe("Synced", () => {
       const TWO_NODES = "Synced needs two or more nodes";
       const LINUX = "Synced needs Linux nodes";

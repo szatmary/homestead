@@ -93,15 +93,16 @@ func TestRenderKeepsCRLF(t *testing.T) {
 }
 
 // Each Local and Synced folder is bound from its own mount point, and each
-// Remote folder from its share's one mount point. The container's unit is
-// bound to the storage-client's: a client that stops stops the container
-// first, and one that starts is started before it.
+// Remote folder from its share's one mount point, read-only for a read-only
+// folder. The container's unit is bound to the storage-client's: a client
+// that stops stops the container first, and one that starts is started
+// before it.
 func TestRenderFolders(t *testing.T) {
 	const share = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
 	got := render(workload.Spec{
 		Name: "web", Quadlet: []byte("[Container]\nImage=x\nVolume=/srv/cache:/cache\n"),
 		Local:  []string{"/data", "/var/lib/my-app"},
-		Remote: []quadlet.Remote{{Share: share, Path: "/movies"}, {Share: share, Path: "/media"}},
+		Remote: []quadlet.Remote{{Share: share, Path: "/movies"}, {Share: share, Path: "/media", ReadOnly: true}},
 		Synced: []string{"/config"},
 	}, testDataDir, nil, 0)
 	for _, line := range []string{
@@ -109,7 +110,7 @@ func TestRenderFolders(t *testing.T) {
 		"Volume=/var/lib/homestead/mounts/web/2f64617461:/data",
 		"Volume=/var/lib/homestead/mounts/web/2f7661722f6c69622f6d792d617070:/var/lib/my-app",
 		"Volume=/var/lib/homestead/shares/" + share + ":/movies",
-		"Volume=/var/lib/homestead/shares/" + share + ":/media",
+		"Volume=/var/lib/homestead/shares/" + share + ":/media:ro",
 		"Volume=/var/lib/homestead/mounts/web/2f636f6e666967:/config",
 		"BindsTo=homestead_storage.service",
 		"After=homestead_storage.service",

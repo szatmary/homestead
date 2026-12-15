@@ -276,14 +276,16 @@ func checkFields(f Fields) error {
 	}
 	oneLine("the image", f.Image)
 	oneLine("the command", f.Command)
+	// A folder's path is checked as its line is (checkFolderFields), which
+	// refuses white space and backslashes in it; only a newline is left.
 	for _, p := range f.Local {
-		oneLine("a Local path", p)
+		noNewline("a Local path", p)
 	}
 	for _, r := range f.Remote {
-		oneLine("a Remote folder", r.String())
+		noNewline("a Remote folder", r.String())
 	}
 	for _, p := range f.Synced {
-		oneLine("a Synced path", p)
+		noNewline("a Synced path", p)
 	}
 	checkDeviceFields(f, add)
 	checkFolderFields(f, add)
@@ -329,8 +331,12 @@ func checkFolderFields(f Fields, add func(format string, args ...any)) {
 			add("%s", problem.Message)
 		}
 	}
+	// Each Remote folder is checked as it is, not as its line: a path with a
+	// colon would read as another folder's.
 	for _, r := range f.Remote {
-		if problem, bad := p.readRemote(line{value: r.String()}); bad {
+		if message := r.check(); message != "" {
+			add("%s", message)
+		} else if problem, bad := p.addFolder(folderLine{path: r.Path, remote: &r}); bad {
 			add("%s", problem.Message)
 		}
 	}
