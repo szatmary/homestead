@@ -178,13 +178,17 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
   machine. Every container that uses it, on any machine, can read and
   write whatever the `homestead` account can reach in that folder, as that
   account. A read-only share is enforced by the machine that serves it,
-  which refuses every change, not only by the mount. Homestead refuses a
-  share's folder that is, holds, or lies inside the folder where it keeps
-  its own files, or /dev. It compares folders by what they are on disk, so
-  no other path to one gets round this: a symbolic link, another case of
-  the name, or a Mac's firmlink. It checks a share's folder when the share
-  is saved and each time a session opens, and the session serves the
-  folder it checked. It never makes a file in a share setuid or setgid.
+  which refuses every change, not only by the mount. A container can also
+  mount a writable share read-only (`Remote=<share ID>:<path>:ro`): only
+  that mount enforces it, and it holds because Homestead refuses the
+  settings that would let the container remount it, such as
+  `AddCapability=`. Homestead refuses a share's folder that is, holds, or
+  lies inside the folder where it keeps its own files, or /dev. It
+  compares folders by what they are on disk, so no other path to one gets
+  round this: a symbolic link, another case of the name, or a Mac's
+  firmlink. It checks a share's folder when the share is saved and each
+  time a session opens, and the session serves the folder it checked. It
+  never makes a file in a share setuid or setgid.
   Browse, beside a share's folder, shows anyone who can save a share the
   names of the folders, and links to folders, in any folder the
   `homestead` account can read on that machine, and whether it can read
