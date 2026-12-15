@@ -116,10 +116,13 @@
     onedit();
   }
 
-  // A folder kept somewhere else starts writable: on a read-only share, the
-  // box then adds nothing to its line.
+  // A folder that leaves the shares, or goes to a read-only one, where the
+  // box would add nothing to its line, is writable; one that moves from a
+  // writable share to another keeps its box.
   function keptElsewhere(folder: FormFolder): void {
-    folder.readOnly = false;
+    if (!isRemote(folder) || readOnlyShare(folder.keptOn)) {
+      folder.readOnly = false;
+    }
     onedit();
   }
 

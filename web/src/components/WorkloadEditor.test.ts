@@ -850,6 +850,14 @@ describe("WorkloadEditor", () => {
         path: "/srv/photos",
         readOnly: true,
       });
+      const MUSIC_ID = "8d2a6c4e-1f3b-4a5d-9e7c-0b1d3f5a7c92";
+      const MUSIC = create(ShareSchema, {
+        id: MUSIC_ID,
+        name: "Music",
+        nodeId: LEADER_ID,
+        nodeName: "nuc-office",
+        path: "/srv/music",
+      });
 
       function where(): HTMLSelectElement {
         return screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
@@ -864,7 +872,7 @@ describe("WorkloadEditor", () => {
       async function oneFolder() {
         const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
         const view = viewOf();
-        view.shares = [MEDIA, PHOTOS];
+        view.shares = [MEDIA, PHOTOS, MUSIC];
         renderEditor("#/workloads/new", view, { fileFromFields });
         await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
@@ -891,6 +899,17 @@ describe("WorkloadEditor", () => {
         expect(fileFromFields.mock.calls[0]?.[0].fields?.remote).toMatchObject([
           { shareId: MEDIA_ID, path: "/media", readOnly: true },
         ]);
+      });
+
+      it("stays ticked from one writable share to another, and clears off the shares", async () => {
+        await oneFolder();
+        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        await fireEvent.click(readOnlyBox() as HTMLInputElement);
+        await fireEvent.change(where(), { target: { value: MUSIC_ID } });
+        expect(readOnlyBox()?.checked).toBe(true);
+        await fireEvent.change(where(), { target: { value: "local" } });
+        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        expect(readOnlyBox()?.checked).toBe(false);
       });
 
       it("is checked and greyed on a read-only share, which adds nothing to the line", async () => {
