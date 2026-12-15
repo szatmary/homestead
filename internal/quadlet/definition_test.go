@@ -400,6 +400,10 @@ func TestCheckLocal(t *testing.T) {
 		{"[Homestead]\nLocal=/\n", 2, "Local=/: the path can't be /"},
 		{"[Homestead]\nLocal=/data:x\n", 2, "Local=/data:x has a colon in its path, which Volume= would split"},
 		{"[Homestead]\nLocal=/data:ro\n", 2, "Local=/data:ro: only a Remote folder can be read-only"},
+		{"[Homestead]\nLocal=/my data\n", 2, "Local=/my data has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nLocal=/data\t2\n", 2, "Local=/data\t2 has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nSynced=/it's\n", 2, "Synced=/it's has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nLocal=/data\\x\n", 2, "Local=/data\\x has white space, a quote or a backslash in its path, which Volume= would split"},
 		{"[Homestead]\nLocal=/data/%h\n", 2, "Local=/data/%h has a % or $ in its path, which systemd would expand"},
 		{"[Homestead]\nLocal=/data/${HOME}\n", 2, "Local=/data/${HOME} has a % or $ in its path, which systemd would expand"},
 		{"[Homestead]\nLocal=" + hexLimit + "a\n", 2, "Local=" + hexLimit + "a has too long a path"},
@@ -447,6 +451,7 @@ func TestCheckRemote(t *testing.T) {
 		"Remote=" + share + ":/media:rw":               "Remote=" + share + ":/media:rw: the only option is ro",
 		"Remote=" + share + ":/media:":                 "Remote=" + share + ":/media:: the only option is ro",
 		"Remote=" + share + ":/media:ro:ro":            "Remote=" + share + ":/media:ro:ro: the only option is ro",
+		"Remote=" + share + ":/media :ro":              "Remote=" + share + ":/media :ro has white space, a quote or a backslash in its path, which Volume= would split",
 		"Local=/media\nRemote=" + share + ":/media":    "/media is a folder twice",
 	} {
 		file := container("[Homestead]\n" + in + "\n")

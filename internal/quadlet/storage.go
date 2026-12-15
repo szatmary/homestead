@@ -79,7 +79,8 @@ type mount struct {
 // checkFolderPath returns why p, the path in the container of a folder, is
 // no path a folder can be kept for, or "", naming the folder's line, which
 // line writes for a path, as localLine does. The path ends up in the Volume=
-// line that binds the folder, whose fields ':' separates, and in whose value
+// line that binds the folder, whose fields ':' separates, which Quadlet
+// splits on white space and unquotes (quadletSplits), and in whose value
 // systemd expands '%' and '$' (%h, ${HOME}). A Local or Synced folder's path
 // also names two files on a node, each of at most maxNameBytes: its mount
 // point, the path in hex, and its folder, the path escaped as systemd
@@ -96,6 +97,8 @@ func checkFolderPath(p string, line func(string) string) string {
 		return fmt.Sprintf("%s is not a clean path: write %s", assignment, line(path.Clean(p)))
 	case strings.Contains(p, ":"):
 		return assignment + " has a colon in its path, which Volume= would split"
+	case strings.ContainsAny(p, quadletSplits):
+		return assignment + " has white space, a quote or a backslash in its path, which Volume= would split"
 	case strings.ContainsAny(p, "%$"):
 		return assignment + " has a % or $ in its path, which systemd would expand"
 	case 2*len(p) > maxNameBytes || len(unit.UnitNamePathEscape(p)) > maxNameBytes:

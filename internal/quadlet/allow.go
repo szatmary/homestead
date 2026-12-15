@@ -195,15 +195,17 @@ func sortedKeys(m map[string]bool) []string {
 	return keys
 }
 
+// quadletSplits are the characters Quadlet splits a Label=, Mount= or
+// Volume= value on, or unquotes or unescapes, before podman reads it.
+const quadletSplits = " \t\"'\\"
+
 // refuseValue returns why value is not allowed for key of [Container], or
 // "" if it is.
 func refuseValue(key, value string, dataDirs []string) string {
 	switch key {
 	case "Label", "Mount", "Volume":
-		// Quadlet splits these on white space and unquotes and unescapes
-		// them before podman reads them, so what is checked here would not be
-		// what podman gets.
-		if strings.ContainsAny(value, " \t\"'\\") {
+		// What is checked here would not be what podman gets.
+		if strings.ContainsAny(value, quadletSplits) {
 			return "it may not hold white space, quotes or backslashes"
 		}
 	}

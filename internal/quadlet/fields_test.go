@@ -697,11 +697,13 @@ func TestFieldsRemoteRoundTrip(t *testing.T) {
 		t.Errorf("new file %q: Check = %+v, %v", fresh, def, err)
 	}
 	for name, bad := range map[string][]Remote{
-		"no share ID":       {{Share: "media", Path: "/media"}},
-		"a path twice":      {whole, {Share: share, Path: "/media"}},
-		"the path of Local": {{Share: share, Path: "/config"}},
-		"a relative path":   {{Share: share, Path: "media"}},
-		"a path with :ro":   {{Share: share, Path: "/media:ro"}},
+		"no share ID":                   {{Share: "media", Path: "/media"}},
+		"a path twice":                  {whole, {Share: share, Path: "/media"}},
+		"the path of Local":             {{Share: share, Path: "/config"}},
+		"a relative path":               {{Share: share, Path: "media"}},
+		"a path with :ro":               {{Share: share, Path: "/media:ro"}},
+		"read-only, a space at the end": {{Share: share, Path: "/media ", ReadOnly: true}},
+		"a space inside":                {{Share: share, Path: "/my media"}},
 	} {
 		g.Remote = bad
 		if _, err := FileFromFields(g, nil); err == nil {
@@ -769,7 +771,7 @@ func TestCheckFieldsSynced(t *testing.T) {
 	}{
 		{"a relative path", "Synced=data is not an absolute path", func(g *Fields) { g.Synced = []string{"data"} }},
 		{"a Local folder's path", "/data is a folder twice", func(g *Fields) { g.Local, g.Synced = []string{"/data"}, []string{"/data"} }},
-		{"white space", "a Synced path has white space", func(g *Fields) { g.Synced = []string{"/data "} }},
+		{"white space", "Synced=/data  has white space", func(g *Fields) { g.Synced = []string{"/data "} }},
 		{"two copies", "Synced needs one copy", func(g *Fields) { g.Synced, g.Copies = []string{"/data"}, 2 }},
 		{"every node", "Synced needs one copy", func(g *Fields) { g.Synced, g.Copies, g.AllNodes = []string{"/data"}, 0, true }},
 		{"one node", "Synced needs two or more nodes", func(g *Fields) { g.Synced, g.Nodes = []string{"/data"}, g.Nodes[:1] }},
