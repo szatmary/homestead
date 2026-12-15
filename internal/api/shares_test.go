@@ -445,24 +445,32 @@ func TestSaveChecksTheShareWithTheWrite(t *testing.T) {
 	wantCode(t, "Update as its share is removed", err, connect.CodeInvalidArgument, "no share has the ID")
 }
 
+// The fields carry a Remote folder, read-only or not, both ways.
 func TestFieldsCarryRemote(t *testing.T) {
 	_, s, _, hub := sharesFixture(t)
 	id := save(t, s, media(hub))
 	w := newFakeNode(t).service(t)
-	resp, err := w.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: remoteFile(id)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := resp.GetFields().GetRemote()
-	if len(got) != 1 || got[0].GetShareId() != id || got[0].GetPath() != "/media" {
-		t.Fatalf("FieldsFromFile's Remote folders = %v, want the share at /media", got)
-	}
-	made, err := w.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: resp.GetFields()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(made.GetFile(), "Remote="+id+":/media\n") {
-		t.Errorf("FileFromFields = %q, want the Remote line", made.GetFile())
+	for _, readOnly := range []bool{false, true} {
+		line := "Remote=" + id + ":/media"
+		if readOnly {
+			line += ":ro"
+		}
+		file := "[Homestead]\n" + line + "\n\n[Container]\nImage=docker.io/library/busybox:1.37\n"
+		resp, err := w.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: file})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := resp.GetFields().GetRemote()
+		if len(got) != 1 || got[0].GetShareId() != id || got[0].GetPath() != "/media" || got[0].GetReadOnly() != readOnly {
+			t.Fatalf("FieldsFromFile's Remote folders of %s = %v, want the share at /media, read-only %v", line, got, readOnly)
+		}
+		made, err := w.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: resp.GetFields()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(made.GetFile(), line+"\n") {
+			t.Errorf("FileFromFields = %q, want the line %s", made.GetFile(), line)
+		}
 	}
 }
 

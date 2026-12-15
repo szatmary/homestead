@@ -4225,8 +4225,9 @@ func (x *WorkloadFields) GetSynced() []string {
 // gives it.
 type RemoteFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	ShareId       string                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"` // the share's ID
-	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`                      // the path in the container
+	ShareId       string                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`     // the share's ID
+	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`                          // the path in the container
+	ReadOnly      bool                   `protobuf:"varint,4,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // the container only reads the share: its line ends in :ro
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4273,6 +4274,13 @@ func (x *RemoteFolder) GetPath() string {
 		return x.Path
 	}
 	return ""
+}
+
+func (x *RemoteFolder) GetReadOnly() bool {
+	if x != nil {
+		return x.ReadOnly
+	}
+	return false
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form
@@ -6439,10 +6447,11 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x05local\x18\r \x03(\tR\x05local\x122\n" +
 	"\x06remote\x18\x0e \x03(\v2\x1a.homestead.v1.RemoteFolderR\x06remote\x12\x16\n" +
 	"\x06synced\x18\x0f \x03(\tR\x06syncedJ\x04\b\x05\x10\x06J\x04\b\n" +
-	"\x10\vJ\x04\b\v\x10\fR\tplacementR\fpaired_pathsR\vpaired_node\"N\n" +
+	"\x10\vJ\x04\b\v\x10\fR\tplacementR\fpaired_pathsR\vpaired_node\"k\n" +
 	"\fRemoteFolder\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04pathJ\x04\b\x02\x10\x03R\tsubfolder\"g\n" +
+	"\x04path\x18\x03 \x01(\tR\x04path\x12\x1b\n" +
+	"\tread_only\x18\x04 \x01(\bR\breadOnlyJ\x04\b\x02\x10\x03R\tsubfolder\"g\n" +
 	"\x0fWorkloadSetting\x12\x12\n" +
 	"\x04line\x18\x01 \x01(\rR\x04line\x12\x18\n" +
 	"\asection\x18\x02 \x01(\tR\asection\x12\x10\n" +

@@ -908,6 +908,7 @@ message RemoteFolder {
   reserved "subfolder";
   string share_id = 1; // the share's ID
   string path = 3; // the path in the container
+  bool read_only = 4; // the container only reads the share: its line ends in :ro
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form

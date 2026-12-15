@@ -5,14 +5,14 @@
      why it can't, if so, and, for a number of copies, what a copy does when
      its node goes away; its folders: the paths in the container kept on the
      node it runs on, the same on every node of its list, or each a whole
-     share; and, read-only, the settings only in its file. It edits fields
-     in place, and calls onedit after every change, and onimage, if given,
-     once an image is entered. -->
+     share, which it may only read; and, read-only, the settings only in its
+     file. It edits fields in place, and calls onedit after every change, and
+     onimage, if given, once an image is entered. -->
 <script lang="ts">
   import type { Share, WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import { Failover } from "../gen/homestead/v1/records_pb";
   import { ANY_NODE, FIELD } from "../lib/definition";
-  import { isRemote, LOCAL, SYNCED, type FormFields } from "../lib/draft.svelte";
+  import { isRemote, LOCAL, SYNCED, type FormFields, type FormFolder } from "../lib/draft.svelte";
   import { nodePlatform } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
   import { hasDevice, listedUnnamed, syncedCannot, unnamedNode, whyCannotRun, whyNotSynced } from "../lib/workload";
@@ -105,8 +105,21 @@
   const notSynced = $derived(whyNotSynced(fields, approved));
   const cannotKeep = $derived(syncedCannot(fields, approved));
 
+  // Whether the share whose ID is id is read-only: its Remote folders are,
+  // whatever their lines say.
+  function readOnlyShare(id: string): boolean {
+    return shares.some((s) => s.id === id && s.readOnly);
+  }
+
   function addFolder(): void {
-    fields.folders.push({ path: "", keptOn: LOCAL });
+    fields.folders.push({ path: "", keptOn: LOCAL, readOnly: false });
+    onedit();
+  }
+
+  // A folder kept somewhere else starts writable: on a read-only share, the
+  // box then adds nothing to its line.
+  function keptElsewhere(folder: FormFolder): void {
+    folder.readOnly = false;
     onedit();
   }
 
@@ -318,6 +331,7 @@
   <fieldset class="section">
     <legend>{FIELD.folders}</legend>
     {#each fields.folders as folder, i}
+      {@const onReadOnlyShare = readOnlyShare(folder.keptOn)}
       <div class="path">
         <input
           aria-label="Folder {i + 1} in the container"
@@ -327,13 +341,25 @@
           spellcheck="false"
           bind:value={folder.path}
         />
-        <select aria-label="Folder {i + 1} kept on" bind:value={folder.keptOn} onchange={onedit}>
+        <select aria-label="Folder {i + 1} kept on" bind:value={folder.keptOn} onchange={() => keptElsewhere(folder)}>
           <option value={LOCAL}>Local</option>
           <option value={SYNCED} disabled={notSynced !== "" && folder.keptOn !== SYNCED}>Synced</option>
           {#each shares as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
           {#if shares.length === 0}<option value="remote" disabled>Remote</option>{/if}
           {#each unknownShares as id (id)}<option value={id} disabled>Unknown share</option>{/each}
         </select>
+        {#if isRemote(folder)}
+          <label class="read-only">
+            <input
+              type="checkbox"
+              aria-label="Folder {i + 1} read-only"
+              checked={folder.readOnly || onReadOnlyShare}
+              disabled={onReadOnlyShare}
+              onchange={(event) => (folder.readOnly = event.currentTarget.checked)}
+            />
+            Read-only
+          </label>
+        {/if}
         <button type="button" aria-label="Remove folder {i + 1}" onclick={() => removeFolder(i)}>Remove</button>
       </div>
     {/each}
@@ -526,6 +552,15 @@
     align-items: center;
     gap: 0.5rem;
     margin-bottom: 0.5rem;
+  }
+
+  .read-only {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    margin: 0;
+    font-weight: normal;
+    white-space: nowrap;
   }
 
   .port input,

@@ -308,7 +308,7 @@ describe("WorkloadDraft", () => {
       await vi.advanceTimersByTimeAsync(CONVERT_DELAY_MS);
       nth(h.fileCalls, 0).answer.resolve(answer);
       await vi.advanceTimersByTimeAsync(0);
-      expect(h.draft.form.folders).toEqual([{ path: "/data", keptOn: LOCAL }]);
+      expect(h.draft.form.folders).toEqual([{ path: "/data", keptOn: LOCAL, readOnly: false }]);
       expect(h.draft.file).toBe(RAW);
       // The text holds the lines, so saving it would be refused; the ignored
       // lines are the file left's, which the File tab does not hold yet.
@@ -525,21 +525,25 @@ describe("the form's fields", () => {
     expect(fieldsOf(form)).toEqual(fields);
   });
 
-  it("round-trip its Local, Remote and Synced folders", () => {
+  it("round-trip its Local, Remote and Synced folders, a Remote one read-only or not", () => {
     const fields = create(WorkloadFieldsSchema, {
       image: "nginx",
       copies: 1,
       failover: Failover.MOVE,
       local: ["/data", "/data/db"],
-      remote: [{ shareId: SHARE_ID, path: "/media" }],
+      remote: [
+        { shareId: SHARE_ID, path: "/media" },
+        { shareId: SHARE_ID, path: "/photos", readOnly: true },
+      ],
       synced: ["/config"],
     });
     const form = formOf(fields);
     expect(form.folders).toEqual([
-      { path: "/data", keptOn: LOCAL },
-      { path: "/data/db", keptOn: LOCAL },
-      { path: "/media", keptOn: SHARE_ID },
-      { path: "/config", keptOn: SYNCED },
+      { path: "/data", keptOn: LOCAL, readOnly: false },
+      { path: "/data/db", keptOn: LOCAL, readOnly: false },
+      { path: "/media", keptOn: SHARE_ID, readOnly: false },
+      { path: "/photos", keptOn: SHARE_ID, readOnly: true },
+      { path: "/config", keptOn: SYNCED, readOnly: false },
     ]);
     expect(fieldsOf(form)).toEqual(fields);
   });
