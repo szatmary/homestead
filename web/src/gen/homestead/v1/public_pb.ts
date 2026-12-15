@@ -3885,10 +3885,10 @@ export const WorkloadsService: GenService<{
     output: typeof WorkloadsServiceListResponseSchema;
   },
   /**
-   * Watch streams the containers: the first message is the whole view, and
-   * each later one the whole view again, sent only when it differs from the
-   * last one sent. It is checked every few seconds and as a container, a
-   * node, a token or a session is stored. Access: read. Like NodesService's,
+   * Watch streams the containers and the shares: the first message is the whole
+   * view, and each later one the whole view again, sent only when it differs
+   * from the last one sent. It is checked every few seconds and as a container,
+   * a node, a token or a session is stored. Access: read. Like NodesService's,
    * the stream may end at any time, and the caller calls Watch again.
    *
    * @generated from rpc homestead.v1.WorkloadsService.Watch

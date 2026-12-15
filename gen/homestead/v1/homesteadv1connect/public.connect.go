@@ -1693,10 +1693,10 @@ type WorkloadsServiceClient interface {
 	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
 	// List returns every container, ordered by name. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
-	// Watch streams the containers: the first message is the whole view, and
-	// each later one the whole view again, sent only when it differs from the
-	// last one sent. It is checked every few seconds and as a container, a
-	// node, a token or a session is stored. Access: read. Like NodesService's,
+	// Watch streams the containers and the shares: the first message is the whole
+	// view, and each later one the whole view again, sent only when it differs
+	// from the last one sent. It is checked every few seconds and as a container,
+	// a node, a token or a session is stored. Access: read. Like NodesService's,
 	// the stream may end at any time, and the caller calls Watch again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest) (WorkloadsServiceWatchClientStream, error)
 }
@@ -1778,10 +1778,10 @@ type WorkloadsServiceHandler interface {
 	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
 	// List returns every container, ordered by name. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
-	// Watch streams the containers: the first message is the whole view, and
-	// each later one the whole view again, sent only when it differs from the
-	// last one sent. It is checked every few seconds and as a container, a
-	// node, a token or a session is stored. Access: read. Like NodesService's,
+	// Watch streams the containers and the shares: the first message is the whole
+	// view, and each later one the whole view again, sent only when it differs
+	// from the last one sent. It is checked every few seconds and as a container,
+	// a node, a token or a session is stored. Access: read. Like NodesService's,
 	// the stream may end at any time, and the caller calls Watch again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest, WorkloadsServiceWatchServerStream) error
 }

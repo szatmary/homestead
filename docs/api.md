@@ -2,7 +2,7 @@
 
 The web page and the `homestead` command-line tool use one API, and your
 scripts can use it too. Every node serves it on its port, 7443. Any node
-answers; a call that changes the cluster is passed on to the leader.
+answers, passing the call on to the leader when it must.
 
 ## Calling it
 
