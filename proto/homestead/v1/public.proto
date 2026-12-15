@@ -6,12 +6,12 @@ import "google/protobuf/empty.proto";
 import "google/protobuf/timestamp.proto";
 import "homestead/v1/records.proto";
 
-// The public API (spec §15): what browsers, the command-line tool and
-// scripts call. Every node serves it on its one port, as Connect and as JSON
-// over HTTPS. Its messages are its own: it takes only the NodeState,
-// Priority, WorkloadState, Failover, DiskEncryption and DeviceKind enums, and
-// the Device message, which a node reports as it reads it, from
-// records.proto, so that replication can change without changing this API.
+// The public API: what browsers, the command-line tool and scripts call. Every
+// node serves it on its one port, as Connect and as JSON over HTTPS. Its
+// messages are its own: it takes only the NodeState, Priority, WorkloadState,
+// Failover, DiskEncryption and DeviceKind enums, and the Device message, which
+// a node reports as it reads it, from records.proto, so that replication can
+// change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call
 // is allowed with no credential, and the web page says so, and offers to set
@@ -38,19 +38,19 @@ import "homestead/v1/records.proto";
 //     caller's address, or another attempt is being checked; try again later.
 //   - Unavailable: the call must reach the leader, and no leader is known.
 //
-// Forwarding (spec §15) is hidden from the caller. A leader-eligible node
-// answers reads from its own store, which may be slightly behind the
-// leader's, and forwards writes to the leader; a worker forwards every call.
-// No message names the leader for a caller to retry at.
+// Forwarding is hidden from the caller. A leader-eligible node answers reads
+// from its own store, which may be slightly behind the leader's, and forwards
+// writes to the leader; a worker forwards every call. No message names the
+// leader for a caller to retry at.
 //
 // Nothing secret leaves. No response carries a secret's value, a private
 // key, a key wrap, a password or code hash, or a session or token plaintext,
 // with one exception: TokenService.Create returns the new token, once. The
 // session travels only in its HTTP cookie.
 
-// SetupService sets the admin password (spec §15, "Setup and login"): the
-// first one, on a cluster that has none, with no code; and a new one with the
-// setup code that `homestead reset-password` printed.
+// SetupService sets the admin password: the first one, on a cluster that has
+// none, with no code; and a new one with the setup code that `homestead
+// reset-password` printed.
 service SetupService {
   // Status reports whether an admin password is set, and whether the setup
   // form is to be shown. Access: none.
@@ -85,8 +85,7 @@ message SetupServiceCompleteRequest {
 
 message SetupServiceCompleteResponse {}
 
-// AuthService starts and ends browser sessions and changes the admin
-// password (spec §15, "Setup and login").
+// AuthService starts and ends browser sessions and changes the admin password.
 service AuthService {
   // Login checks the admin password and starts a session that lasts 30 days.
   // The session travels only in the cookie that the response's Set-Cookie
@@ -123,8 +122,8 @@ message AuthServiceChangePasswordRequest {
 
 message AuthServiceChangePasswordResponse {}
 
-// TokenService manages API tokens (spec §15): the credentials of scripts and
-// the command-line tool, each with a scope.
+// TokenService manages API tokens: the credentials of scripts and the
+// command-line tool, each with a scope.
 service TokenService {
   // Create makes a token and returns it, the only time it is ever shown.
   // Access: write. InvalidArgument for a malformed name or an UNSPECIFIED
@@ -139,7 +138,7 @@ service TokenService {
   rpc Revoke(TokenServiceRevokeRequest) returns (TokenServiceRevokeResponse);
 }
 
-// TokenScope is what an API token allows (spec §15, "Who can call what").
+// TokenScope is what an API token allows.
 enum TokenScope {
   TOKEN_SCOPE_UNSPECIFIED = 0;
   TOKEN_SCOPE_READ = 1; // the calls whose access is read: list, get, watch and history
@@ -178,8 +177,8 @@ message TokenServiceRevokeRequest {
 
 message TokenServiceRevokeResponse {}
 
-// ClusterService tells a caller which cluster it has reached, before the
-// caller trusts it (spec §5, "How the command-line tool trusts the cluster").
+// ClusterService tells a caller which cluster it has reached, before the caller
+// trusts it.
 service ClusterService {
   // Info reports the cluster's identity. Access: none, so it
   // carries only what anyone may see.
@@ -198,28 +197,27 @@ message ClusterServiceInfoResponse {
   // The cluster CA certificate, PEM: the only CA that the command-line tool
   // trusts, which it saves on `homestead login`.
   string ca_cert_pem = 4;
-  // The web CA certificate, PEM: the CA of the certificates that browsers
-  // see, which a user installs on their devices to see no browser warning
-  // (spec §9). The Settings screen offers it for download.
+  // The web CA certificate, PEM: the CA of the certificates that browsers see,
+  // which a user installs on their devices to see no browser warning. The
+  // Settings screen offers it for download.
   string web_ca_cert_pem = 5;
 }
 
-// NodesService shows and manages the cluster's nodes (spec §15, §16). Its
-// nodes are those whose record is PENDING or APPROVED: a REMOVED node is in
-// none of its answers. An id that is not a canonical UUID is
-// InvalidArgument. Each call that names a node acts on nodes in the states
-// it says; an id that names no node in those states, as one that names a
-// REMOVED node does, is NotFound, and the message says which state the node
-// is in, if any.
+// NodesService shows and manages the cluster's nodes. Its nodes are those whose
+// record is PENDING or APPROVED: a REMOVED node is in none of its answers. An
+// id that is not a canonical UUID is InvalidArgument. Each call that names a
+// node acts on nodes in the states it says; an id that names no node in those
+// states, as one that names a REMOVED node does, is NotFound, and the message
+// says which state the node is in, if any.
 service NodesService {
   // List returns every node, ordered by name, then id. Access: read.
   rpc List(NodesServiceListRequest) returns (NodesServiceListResponse);
   // Get returns one PENDING or APPROVED node. Access: read.
   rpc Get(NodesServiceGetRequest) returns (NodesServiceGetResponse);
-  // Watch streams the nodes and the cluster's health (spec §16). The first
-  // message is a snapshot; each later one is an event that carries the new
-  // value of what changed. A caller can compute everything the web page
-  // shows from the stream alone. Access: read.
+  // Watch streams the nodes and the cluster's health. The first message is a
+  // snapshot; each later one is an event that carries the new value of what
+  // changed. A caller can compute everything the web page shows from the stream
+  // alone. Access: read.
   //
   // Standing travels twice, and each copy has its reader:
   //   - The header status reads the top-level values: leader_id, the skewed
@@ -245,24 +243,23 @@ service NodesService {
   // The stream may end at any time, as when the answering node stops; the
   // caller calls Watch again, and starts over from its new snapshot.
   rpc Watch(NodesServiceWatchRequest) returns (stream NodesServiceWatchResponse);
-  // History returns the usage samples of the last hour that the answering
-  // node holds for a PENDING or APPROVED node (spec §14). Access: read.
+  // History returns the usage samples of the last hour that the answering node
+  // holds for a PENDING or APPROVED node. Access: read.
   rpc History(NodesServiceHistoryRequest) returns (NodesServiceHistoryResponse);
-  // Approve admits a PENDING node with the priority the user chose (spec
-  // §11): the leader signs its certificates and the node becomes a member.
-  // Access: write. InvalidArgument for an UNSPECIFIED priority; NotFound
-  // when no PENDING node has the id.
+  // Approve admits a PENDING node with the priority the user chose: the leader
+  // signs its certificates and the node becomes a member. Access: write.
+  // InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
+  // has the id.
   rpc Approve(NodesServiceApproveRequest) returns (NodesServiceApproveResponse);
-  // Reject refuses a PENDING node (spec §11): its record is deleted, the
-  // joining machine is told, and its id can never join. Access: write.
-  // NotFound when no PENDING node has the id.
+  // Reject refuses a PENDING node: its record is deleted, the joining machine
+  // is told, and its id can never join. Access: write. NotFound when no PENDING
+  // node has the id.
   rpc Reject(NodesServiceRejectRequest) returns (NodesServiceRejectResponse);
-  // Remove takes an APPROVED node out of the cluster for good (spec §12,
-  // "Leaving and removal"). A PENDING node is rejected, not removed.
-  // Unless force is set, each Synced container a connected node owns first
-  // moves off it, and starts on its new node, within two minutes: nothing
-  // it wrote is lost. Removing the leader then hands off (spec §12, "Role
-  // changes"). Access: write.
+  // Remove takes an APPROVED node out of the cluster for good. A PENDING node
+  // is rejected, not removed. Unless force is set, each Synced container a
+  // connected node owns first moves off it, and starts on its new node, within
+  // two minutes: nothing it wrote is lost. Removing the leader then hands off.
+  // Access: write.
   //
   //   Outcome                                               Code
   //   removed                                               OK, confirmed true
@@ -278,10 +275,9 @@ service NodesService {
   //   no valid session or token came with the call          Unauthenticated
   //   the token's scope does not allow the call             PermissionDenied
   rpc Remove(NodesServiceRemoveRequest) returns (NodesServiceRemoveResponse);
-  // Update changes an APPROVED node's display name, its priority, or both,
-  // in one write. A priority change can change the node's role (spec §12,
-  // "Role changes"), and demoting the leader hands off first. Access:
-  // write.
+  // Update changes an APPROVED node's display name, its priority, or both, in
+  // one write. A priority change can change the node's role, and demoting the
+  // leader hands off first. Access: write.
   //
   //   Outcome                                               Code
   //   changed                                               OK, confirmed true
@@ -339,25 +335,24 @@ message Node {
   string id = 1; // the node's UUID, canonical text
   string name = 2; // its display name
   string hostname = 3; // the machine's hostname, one DNS label, which its certificates name
-  // Where the user reaches this node's own web page directly (spec §10):
+  // Where the user reaches this node's own web page directly:
   // https://<hostname>.local:<port>. Empty for a PENDING node, and while the
   // answering node knows no port for it.
   string address = 4;
   NodeState state = 5; // PENDING or APPROVED; never REMOVED or UNSPECIFIED
-  // The priority the user chose (spec §12, "Rank"). UNSPECIFIED for a
-  // PENDING node, which is given one at approval: see default_priority.
+  // The priority the user chose. UNSPECIFIED for a PENDING node, which is given
+  // one at approval: see default_priority.
   Priority priority = 6;
   NodeFacts facts = 7; // its fixed facts, which a PENDING node sent when it asked to join; always set
   // Its latest usage sample. Unset for a PENDING node, and for one the
   // answering node has not heard from since it started.
   NodeUsage usage = 8;
-  // The wall-clock time in the node's latest heartbeat (spec §12, "Clock
-  // skew"); for the answering node, its own clock. Unset for a PENDING node,
-  // and for one the answering node has not heard from since it started.
+  // The wall-clock time in the node's latest heartbeat; for the answering node,
+  // its own clock. Unset for a PENDING node, and for one the answering node has
+  // not heard from since it started.
   google.protobuf.Timestamp reported_time = 9;
-  // Heartbeats pass between the node and the answering node, in at least
-  // one direction (spec §12, "Heartbeats"). Always true for the answering
-  // node; false for a PENDING node.
+  // Heartbeats pass between the node and the answering node, in at least one
+  // direction. Always true for the answering node; false for a PENDING node.
   bool connected = 10;
   // When the answering node last heard from this node, by the answering
   // node's own clock: what the page shows as "offline since" once connected
@@ -365,36 +360,34 @@ message Node {
   // for a node the answering node has not heard from since it started.
   google.protobuf.Timestamp last_heard = 19;
 
-  // Its standing (spec §12). Every flag is false for a PENDING node.
+  // Its standing. Every flag is false for a PENDING node.
 
   bool leader = 11; // the answering node takes it as the leader
   bool ranked = 12; // its priority is not NEVER: it is leader-eligible, holds the store, and may lead; false for a worker
-  bool eligible = 13; // ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false when ranked is false
-  // Ranked, connected, and not yet eligible, though neither skewed nor
-  // missing the data key: it is in its probation period, or completing the
-  // merges it needs before it is eligible (spec §12, "Eligibility and
-  // probation").
+  bool eligible = 13; // ranked, and eligible to lead now; false when ranked is false
+  // Ranked, connected, and not yet eligible, though neither skewed nor missing
+  // the data key: it is in its probation period, or completing the merges it
+  // needs before it is eligible.
   bool in_probation = 14;
   bool skewed = 15; // its clock and another node's are too far apart: it is in one of the skewed pairs
-  // Ranked, and has no wrap of the data key that it can use (spec §8): it
-  // can neither open secrets nor become eligible until it has one.
+  // Ranked, and has no wrap of the data key that it can use: it can neither
+  // open secrets nor become eligible until it has one.
   bool missing_data_key = 16;
 
   // For a PENDING node only: what the Approve dialog shows.
 
-  // The six-digit join code, the one the joining machine shows, for the
-  // user to compare (spec §11). Empty unless PENDING.
+  // The six-digit join code, the one the joining machine shows, for the user to
+  // compare. Empty unless PENDING.
   string join_code = 17;
-  // The priority the Approve dialog offers first (spec §11, "Default
-  // priority"): NEVER for a machine with a battery, otherwise NORMAL.
-  // UNSPECIFIED unless PENDING.
+  // The priority the Approve dialog offers first: NEVER for a machine with a
+  // battery, otherwise NORMAL. UNSPECIFIED unless PENDING.
   Priority default_priority = 18;
 
-  // The node's latest Doctor checks (spec §6.6): what it found of what it
-  // needs to run containers, in the order it reports them. For the
-  // answering node, its own latest; for another, those in its latest
-  // heartbeat. Empty for a PENDING node, for one the answering node has not
-  // heard from since it started, and until the node's Doctor has run.
+  // The node's latest Doctor checks: what it found of what it needs to run
+  // containers, in the order it reports them. For the answering node, its own
+  // latest; for another, those in its latest heartbeat. Empty for a PENDING
+  // node, for one the answering node has not heard from since it started, and
+  // until the node's Doctor has run.
   repeated DoctorCheck checks = 20;
 
   // The Homestead build the node runs, as Go records it in the binary
@@ -406,12 +399,12 @@ message Node {
   // daemon was built before this field.
   string version = 21;
 
-  // Whether the disk that holds the node's data directory is encrypted at
-  // rest (spec §7.4): for a PENDING node, as it said when it asked to join;
-  // for the answering node, as its daemon probed it at start; for another,
-  // as in its latest heartbeat. Never UNSPECIFIED: a node the answering node
-  // has not heard from since it started, and one whose daemon was built
-  // before the field, are UNKNOWN, and the reason says so.
+  // Whether the disk that holds the node's data directory is encrypted at rest:
+  // for a PENDING node, as it said when it asked to join; for the answering
+  // node, as its daemon probed it at start; for another, as in its latest
+  // heartbeat. Never UNSPECIFIED: a node the answering node has not heard from
+  // since it started, and one whose daemon was built before the field, are
+  // UNKNOWN, and the reason says so.
   DiskEncryption disk_encryption = 22;
   string disk_encryption_reason = 23; // why it is UNKNOWN; empty otherwise
 
@@ -448,8 +441,7 @@ message DoctorCheck {
   bool contained = 8; // a failure affects only the containers it names, none if it names none: the node runs the rest
 }
 
-// NodeFacts are a node's fixed facts, read when its daemon starts (spec
-// §14).
+// NodeFacts are a node's fixed facts, read when its daemon starts.
 message NodeFacts {
   string os = 1; // the operating system, as Go names it: "linux" or "darwin"
   string os_version = 2; // its version; empty when the platform reports none
@@ -469,8 +461,7 @@ message NodeDisk {
   uint64 total_bytes = 2; // its size
 }
 
-// NodeUsage is one sample of a node's live usage, taken every 5 seconds
-// (spec §14).
+// NodeUsage is one sample of a node's live usage, taken every 5 seconds.
 message NodeUsage {
   google.protobuf.Timestamp at = 1; // when the node took the sample, by its own clock
   double cpu_percent = 2; // all cores together, 0 to 100
@@ -479,9 +470,8 @@ message NodeUsage {
   GpuUsage gpu = 5; // always set: unavailable is a value of its own
 }
 
-// NodeDiskUsage is the space in use on one of a node's disks, in one
-// sample. "Unavailable" is a value of its own, never a zero reading (spec
-// §14).
+// NodeDiskUsage is the space in use on one of a node's disks, in one sample.
+// "Unavailable" is a value of its own, never a zero reading.
 message NodeDiskUsage {
   reserved 2, 3;
   reserved "used_bytes", "total_bytes";
@@ -500,8 +490,8 @@ message DiskMeasurement {
   uint64 total_bytes = 2; // the filesystem's size
 }
 
-// GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of
-// its own, never a zero reading (spec §14).
+// GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of its
+// own, never a zero reading.
 message GpuUsage {
   oneof reading {
     // The sample has no GPU reading: the node has no GPU it can read, or
@@ -561,8 +551,8 @@ message ClusterSnapshot {
   repeated string missing_data_key_ids = 4; // the UUIDs of the nodes missing the data key; empty when there are none
 }
 
-// SkewedPair is two nodes whose clocks are more than 10 minutes apart (spec
-// §12, "Clock skew"): they share no records until that ends.
+// SkewedPair is two nodes whose clocks are more than 10 minutes apart: they
+// share no records until that ends.
 message SkewedPair {
   string node_a_id = 1; // one node's UUID; it sorts before node_b_id
   string node_b_id = 2; // the other node's UUID
@@ -623,11 +613,11 @@ message NodesServiceRemoveRequest {
 }
 
 message NodesServiceRemoveResponse {
-  // The removal is complete: true, unless the node removed was the leader
-  // and no leader-eligible node confirmed the change within 30 seconds
-  // (spec §12, "Role changes"). False means the change is recorded and
-  // cannot be undone, the old leader keeps its files until a peer confirms
-  // it, and it finishes on its own. Retrying is not needed.
+  // The removal is complete: true, unless the node removed was the leader and
+  // no leader-eligible node confirmed the change within 30 seconds. False means
+  // the change is recorded and cannot be undone, the old leader keeps its files
+  // until a peer confirms it, and it finishes on its own. Retrying is not
+  // needed.
   bool confirmed = 1;
 }
 
@@ -639,10 +629,10 @@ message NodesServiceUpdateRequest {
 
 message NodesServiceUpdateResponse {
   // The change is complete: true, unless it demoted the leader and no
-  // leader-eligible node confirmed the change within 30 seconds (spec §12,
-  // "Role changes"). False means the change is recorded and cannot be
-  // undone, the old leader keeps its store until a peer confirms it, and it
-  // finishes on its own. Retrying is not needed.
+  // leader-eligible node confirmed the change within 30 seconds. False means
+  // the change is recorded and cannot be undone, the old leader keeps its store
+  // until a peer confirms it, and it finishes on its own. Retrying is not
+  // needed.
   bool confirmed = 1;
 }
 
@@ -660,8 +650,8 @@ message NodesServiceUnshareDeviceRequest {
 
 message NodesServiceUnshareDeviceResponse {}
 
-// SecretsService stores secret values (spec §8). Values travel only inward:
-// no call returns one. Its rules:
+// SecretsService stores secret values. Values travel only inward: no call
+// returns one. Its rules:
 //   - A name is 1 to 128 bytes, from a-z, 0-9, ".", "_", "-" and "/". It
 //     neither starts nor ends with "/", and holds no "//".
 //   - Names under "system/" are the cluster's own secrets (the CA keys, the
@@ -784,25 +774,23 @@ message SharesServiceRemoveRequest {
 
 message SharesServiceRemoveResponse {}
 
-// WorkloadsService runs containers on the cluster's nodes (spec §6.6). A
-// container is a Podman container, stored as a Quadlet file whose
-// [Homestead] section says where it runs: its copies, a number or one on
-// every node that can run it (Copies=); the nodes it may run on, any node
-// if none are listed (Nodes=); and whether a copy whose node goes away
-// waits for it or moves (Failover=). The leader places each container: it
-// chooses the nodes that run its copies, and stores them in the
-// container's assignment, which each node runs its copies by. Its name is
-// a DNS label: lowercase letters, digits and "-", 1 to 63 characters,
-// starting and ending with a letter or digit, and not "new". A definition
-// is a file of at most 64 KiB, or the fields of the form, from which the
-// file is made; what is stored is always a file. A definition that breaks
-// a rule, or a name that does, is InvalidArgument, and its message lists
-// each problem as "line N: ..." (a problem of the file as a whole has no
-// line). Create, Update, Remove and Move write to the cluster, and need
-// write access, whatever the credential: while the cluster is open (see
-// above), they are allowed with no credential, and so is anyone on the
-// network who can reach a node to run any container as root on every node
-// that can run one.
+// WorkloadsService runs containers on the cluster's nodes. A container is a
+// Podman container, stored as a Quadlet file whose [Homestead] section says
+// where it runs: its copies, a number or one on every node that can run it
+// (Copies=); the nodes it may run on, any node if none are listed (Nodes=); and
+// whether a copy whose node goes away waits for it or moves (Failover=). The
+// leader places each container: it chooses the nodes that run its copies, and
+// stores them in the container's assignment, which each node runs its copies
+// by. Its name is a DNS label: lowercase letters, digits and "-", 1 to 63
+// characters, starting and ending with a letter or digit, and not "new". A
+// definition is a file of at most 64 KiB, or the fields of the form, from which
+// the file is made; what is stored is always a file. A definition that breaks a
+// rule, or a name that does, is InvalidArgument, and its message lists each
+// problem as "line N: ..." (a problem of the file as a whole has no line).
+// Create, Update, Remove and Move write to the cluster, and need write access,
+// whatever the credential: while the cluster is open (see above), they are
+// allowed with no credential, and so is anyone on the network who can reach a
+// node to run any container as root on every node that can run one.
 service WorkloadsService {
   // Create stores a new container, which the leader then places: the nodes
   // its assignment names run its copies. Access: write. AlreadyExists, "a
@@ -853,10 +841,10 @@ service WorkloadsService {
   rpc ImageFolders(WorkloadsServiceImageFoldersRequest) returns (WorkloadsServiceImageFoldersResponse);
   // List returns every container, ordered by name. Access: read.
   rpc List(WorkloadsServiceListRequest) returns (WorkloadsServiceListResponse);
-  // Watch streams the containers: the first message is the whole view, and
-  // each later one the whole view again, sent only when it differs from the
-  // last one sent. It is checked every few seconds and as a container, a
-  // node, a token or a session is stored. Access: read. Like NodesService's,
+  // Watch streams the containers and the shares: the first message is the whole
+  // view, and each later one the whole view again, sent only when it differs
+  // from the last one sent. It is checked every few seconds and as a container,
+  // a node, a token or a session is stored. Access: read. Like NodesService's,
   // the stream may end at any time, and the caller calls Watch again.
   rpc Watch(WorkloadsServiceWatchRequest) returns (stream WorkloadsServiceWatchResponse);
 }

@@ -390,9 +390,9 @@ export type ClusterServiceInfoResponse = Message<"homestead.v1.ClusterServiceInf
   caCertPem: string;
 
   /**
-   * The web CA certificate, PEM: the CA of the certificates that browsers
-   * see, which a user installs on their devices to see no browser warning
-   * (spec §9). The Settings screen offers it for download.
+   * The web CA certificate, PEM: the CA of the certificates that browsers see,
+   * which a user installs on their devices to see no browser warning. The
+   * Settings screen offers it for download.
    *
    * @generated from field: string web_ca_cert_pem = 5;
    */
@@ -435,7 +435,7 @@ export type Node = Message<"homestead.v1.Node"> & {
   hostname: string;
 
   /**
-   * Where the user reaches this node's own web page directly (spec §10):
+   * Where the user reaches this node's own web page directly:
    * https://<hostname>.local:<port>. Empty for a PENDING node, and while the
    * answering node knows no port for it.
    *
@@ -451,8 +451,8 @@ export type Node = Message<"homestead.v1.Node"> & {
   state: NodeState;
 
   /**
-   * The priority the user chose (spec §12, "Rank"). UNSPECIFIED for a
-   * PENDING node, which is given one at approval: see default_priority.
+   * The priority the user chose. UNSPECIFIED for a PENDING node, which is given
+   * one at approval: see default_priority.
    *
    * @generated from field: homestead.v1.Priority priority = 6;
    */
@@ -474,18 +474,17 @@ export type Node = Message<"homestead.v1.Node"> & {
   usage?: NodeUsage | undefined;
 
   /**
-   * The wall-clock time in the node's latest heartbeat (spec §12, "Clock
-   * skew"); for the answering node, its own clock. Unset for a PENDING node,
-   * and for one the answering node has not heard from since it started.
+   * The wall-clock time in the node's latest heartbeat; for the answering node,
+   * its own clock. Unset for a PENDING node, and for one the answering node has
+   * not heard from since it started.
    *
    * @generated from field: google.protobuf.Timestamp reported_time = 9;
    */
   reportedTime?: Timestamp | undefined;
 
   /**
-   * Heartbeats pass between the node and the answering node, in at least
-   * one direction (spec §12, "Heartbeats"). Always true for the answering
-   * node; false for a PENDING node.
+   * Heartbeats pass between the node and the answering node, in at least one
+   * direction. Always true for the answering node; false for a PENDING node.
    *
    * @generated from field: bool connected = 10;
    */
@@ -516,17 +515,16 @@ export type Node = Message<"homestead.v1.Node"> & {
   ranked: boolean;
 
   /**
-   * ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false when ranked is false
+   * ranked, and eligible to lead now; false when ranked is false
    *
    * @generated from field: bool eligible = 13;
    */
   eligible: boolean;
 
   /**
-   * Ranked, connected, and not yet eligible, though neither skewed nor
-   * missing the data key: it is in its probation period, or completing the
-   * merges it needs before it is eligible (spec §12, "Eligibility and
-   * probation").
+   * Ranked, connected, and not yet eligible, though neither skewed nor missing
+   * the data key: it is in its probation period, or completing the merges it
+   * needs before it is eligible.
    *
    * @generated from field: bool in_probation = 14;
    */
@@ -540,36 +538,35 @@ export type Node = Message<"homestead.v1.Node"> & {
   skewed: boolean;
 
   /**
-   * Ranked, and has no wrap of the data key that it can use (spec §8): it
-   * can neither open secrets nor become eligible until it has one.
+   * Ranked, and has no wrap of the data key that it can use: it can neither
+   * open secrets nor become eligible until it has one.
    *
    * @generated from field: bool missing_data_key = 16;
    */
   missingDataKey: boolean;
 
   /**
-   * The six-digit join code, the one the joining machine shows, for the
-   * user to compare (spec §11). Empty unless PENDING.
+   * The six-digit join code, the one the joining machine shows, for the user to
+   * compare. Empty unless PENDING.
    *
    * @generated from field: string join_code = 17;
    */
   joinCode: string;
 
   /**
-   * The priority the Approve dialog offers first (spec §11, "Default
-   * priority"): NEVER for a machine with a battery, otherwise NORMAL.
-   * UNSPECIFIED unless PENDING.
+   * The priority the Approve dialog offers first: NEVER for a machine with a
+   * battery, otherwise NORMAL. UNSPECIFIED unless PENDING.
    *
    * @generated from field: homestead.v1.Priority default_priority = 18;
    */
   defaultPriority: Priority;
 
   /**
-   * The node's latest Doctor checks (spec §6.6): what it found of what it
-   * needs to run containers, in the order it reports them. For the
-   * answering node, its own latest; for another, those in its latest
-   * heartbeat. Empty for a PENDING node, for one the answering node has not
-   * heard from since it started, and until the node's Doctor has run.
+   * The node's latest Doctor checks: what it found of what it needs to run
+   * containers, in the order it reports them. For the answering node, its own
+   * latest; for another, those in its latest heartbeat. Empty for a PENDING
+   * node, for one the answering node has not heard from since it started, and
+   * until the node's Doctor has run.
    *
    * @generated from field: repeated homestead.v1.DoctorCheck checks = 20;
    */
@@ -589,12 +586,12 @@ export type Node = Message<"homestead.v1.Node"> & {
   version: string;
 
   /**
-   * Whether the disk that holds the node's data directory is encrypted at
-   * rest (spec §7.4): for a PENDING node, as it said when it asked to join;
-   * for the answering node, as its daemon probed it at start; for another,
-   * as in its latest heartbeat. Never UNSPECIFIED: a node the answering node
-   * has not heard from since it started, and one whose daemon was built
-   * before the field, are UNKNOWN, and the reason says so.
+   * Whether the disk that holds the node's data directory is encrypted at rest:
+   * for a PENDING node, as it said when it asked to join; for the answering
+   * node, as its daemon probed it at start; for another, as in its latest
+   * heartbeat. Never UNSPECIFIED: a node the answering node has not heard from
+   * since it started, and one whose daemon was built before the field, are
+   * UNKNOWN, and the reason says so.
    *
    * @generated from field: homestead.v1.DiskEncryption disk_encryption = 22;
    */
@@ -734,8 +731,7 @@ export const DoctorCheckSchema: GenMessage<DoctorCheck> = /*@__PURE__*/
   messageDesc(file_homestead_v1_public, 21);
 
 /**
- * NodeFacts are a node's fixed facts, read when its daemon starts (spec
- * §14).
+ * NodeFacts are a node's fixed facts, read when its daemon starts.
  *
  * @generated from message homestead.v1.NodeFacts
  */
@@ -847,8 +843,7 @@ export const NodeDiskSchema: GenMessage<NodeDisk> = /*@__PURE__*/
   messageDesc(file_homestead_v1_public, 23);
 
 /**
- * NodeUsage is one sample of a node's live usage, taken every 5 seconds
- * (spec §14).
+ * NodeUsage is one sample of a node's live usage, taken every 5 seconds.
  *
  * @generated from message homestead.v1.NodeUsage
  */
@@ -897,9 +892,8 @@ export const NodeUsageSchema: GenMessage<NodeUsage> = /*@__PURE__*/
   messageDesc(file_homestead_v1_public, 24);
 
 /**
- * NodeDiskUsage is the space in use on one of a node's disks, in one
- * sample. "Unavailable" is a value of its own, never a zero reading (spec
- * §14).
+ * NodeDiskUsage is the space in use on one of a node's disks, in one sample.
+ * "Unavailable" is a value of its own, never a zero reading.
  *
  * @generated from message homestead.v1.NodeDiskUsage
  */
@@ -970,8 +964,8 @@ export const DiskMeasurementSchema: GenMessage<DiskMeasurement> = /*@__PURE__*/
   messageDesc(file_homestead_v1_public, 26);
 
 /**
- * GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of
- * its own, never a zero reading (spec §14).
+ * GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of its
+ * own, never a zero reading.
  *
  * @generated from message homestead.v1.GpuUsage
  */
@@ -1240,8 +1234,8 @@ export const ClusterSnapshotSchema: GenMessage<ClusterSnapshot> = /*@__PURE__*/
   messageDesc(file_homestead_v1_public, 35);
 
 /**
- * SkewedPair is two nodes whose clocks are more than 10 minutes apart (spec
- * §12, "Clock skew"): they share no records until that ends.
+ * SkewedPair is two nodes whose clocks are more than 10 minutes apart: they
+ * share no records until that ends.
  *
  * @generated from message homestead.v1.SkewedPair
  */
@@ -1507,11 +1501,11 @@ export const NodesServiceRemoveRequestSchema: GenMessage<NodesServiceRemoveReque
  */
 export type NodesServiceRemoveResponse = Message<"homestead.v1.NodesServiceRemoveResponse"> & {
   /**
-   * The removal is complete: true, unless the node removed was the leader
-   * and no leader-eligible node confirmed the change within 30 seconds
-   * (spec §12, "Role changes"). False means the change is recorded and
-   * cannot be undone, the old leader keeps its files until a peer confirms
-   * it, and it finishes on its own. Retrying is not needed.
+   * The removal is complete: true, unless the node removed was the leader and
+   * no leader-eligible node confirmed the change within 30 seconds. False means
+   * the change is recorded and cannot be undone, the old leader keeps its files
+   * until a peer confirms it, and it finishes on its own. Retrying is not
+   * needed.
    *
    * @generated from field: bool confirmed = 1;
    */
@@ -1564,10 +1558,10 @@ export const NodesServiceUpdateRequestSchema: GenMessage<NodesServiceUpdateReque
 export type NodesServiceUpdateResponse = Message<"homestead.v1.NodesServiceUpdateResponse"> & {
   /**
    * The change is complete: true, unless it demoted the leader and no
-   * leader-eligible node confirmed the change within 30 seconds (spec §12,
-   * "Role changes"). False means the change is recorded and cannot be
-   * undone, the old leader keeps its store until a peer confirms it, and it
-   * finishes on its own. Retrying is not needed.
+   * leader-eligible node confirmed the change within 30 seconds. False means
+   * the change is recorded and cannot be undone, the old leader keeps its store
+   * until a peer confirms it, and it finishes on its own. Retrying is not
+   * needed.
    *
    * @generated from field: bool confirmed = 1;
    */
@@ -3181,7 +3175,7 @@ export const WorkloadsServiceWatchResponseSchema: GenMessage<WorkloadsServiceWat
   messageDesc(file_homestead_v1_public, 102);
 
 /**
- * TokenScope is what an API token allows (spec §15, "Who can call what").
+ * TokenScope is what an API token allows.
  *
  * @generated from enum homestead.v1.TokenScope
  */
@@ -3276,9 +3270,9 @@ export const SyncedStateSchema: GenEnum<SyncedState> = /*@__PURE__*/
   enumDesc(file_homestead_v1_public, 1);
 
 /**
- * SetupService sets the admin password (spec §15, "Setup and login"): the
- * first one, on a cluster that has none, with no code; and a new one with the
- * setup code that `homestead reset-password` printed.
+ * SetupService sets the admin password: the first one, on a cluster that has
+ * none, with no code; and a new one with the setup code that `homestead
+ * reset-password` printed.
  *
  * @generated from service homestead.v1.SetupService
  */
@@ -3316,8 +3310,7 @@ export const SetupService: GenService<{
   serviceDesc(file_homestead_v1_public, 0);
 
 /**
- * AuthService starts and ends browser sessions and changes the admin
- * password (spec §15, "Setup and login").
+ * AuthService starts and ends browser sessions and changes the admin password.
  *
  * @generated from service homestead.v1.AuthService
  */
@@ -3364,8 +3357,8 @@ export const AuthService: GenService<{
   serviceDesc(file_homestead_v1_public, 1);
 
 /**
- * TokenService manages API tokens (spec §15): the credentials of scripts and
- * the command-line tool, each with a scope.
+ * TokenService manages API tokens: the credentials of scripts and the
+ * command-line tool, each with a scope.
  *
  * @generated from service homestead.v1.TokenService
  */
@@ -3409,8 +3402,8 @@ export const TokenService: GenService<{
   serviceDesc(file_homestead_v1_public, 2);
 
 /**
- * ClusterService tells a caller which cluster it has reached, before the
- * caller trusts it (spec §5, "How the command-line tool trusts the cluster").
+ * ClusterService tells a caller which cluster it has reached, before the caller
+ * trusts it.
  *
  * @generated from service homestead.v1.ClusterService
  */
@@ -3430,13 +3423,12 @@ export const ClusterService: GenService<{
   serviceDesc(file_homestead_v1_public, 3);
 
 /**
- * NodesService shows and manages the cluster's nodes (spec §15, §16). Its
- * nodes are those whose record is PENDING or APPROVED: a REMOVED node is in
- * none of its answers. An id that is not a canonical UUID is
- * InvalidArgument. Each call that names a node acts on nodes in the states
- * it says; an id that names no node in those states, as one that names a
- * REMOVED node does, is NotFound, and the message says which state the node
- * is in, if any.
+ * NodesService shows and manages the cluster's nodes. Its nodes are those whose
+ * record is PENDING or APPROVED: a REMOVED node is in none of its answers. An
+ * id that is not a canonical UUID is InvalidArgument. Each call that names a
+ * node acts on nodes in the states it says; an id that names no node in those
+ * states, as one that names a REMOVED node does, is NotFound, and the message
+ * says which state the node is in, if any.
  *
  * @generated from service homestead.v1.NodesService
  */
@@ -3462,10 +3454,10 @@ export const NodesService: GenService<{
     output: typeof NodesServiceGetResponseSchema;
   },
   /**
-   * Watch streams the nodes and the cluster's health (spec §16). The first
-   * message is a snapshot; each later one is an event that carries the new
-   * value of what changed. A caller can compute everything the web page
-   * shows from the stream alone. Access: read.
+   * Watch streams the nodes and the cluster's health. The first message is a
+   * snapshot; each later one is an event that carries the new value of what
+   * changed. A caller can compute everything the web page shows from the stream
+   * alone. Access: read.
    *
    * Standing travels twice, and each copy has its reader:
    *   - The header status reads the top-level values: leader_id, the skewed
@@ -3499,8 +3491,8 @@ export const NodesService: GenService<{
     output: typeof NodesServiceWatchResponseSchema;
   },
   /**
-   * History returns the usage samples of the last hour that the answering
-   * node holds for a PENDING or APPROVED node (spec §14). Access: read.
+   * History returns the usage samples of the last hour that the answering node
+   * holds for a PENDING or APPROVED node. Access: read.
    *
    * @generated from rpc homestead.v1.NodesService.History
    */
@@ -3510,10 +3502,10 @@ export const NodesService: GenService<{
     output: typeof NodesServiceHistoryResponseSchema;
   },
   /**
-   * Approve admits a PENDING node with the priority the user chose (spec
-   * §11): the leader signs its certificates and the node becomes a member.
-   * Access: write. InvalidArgument for an UNSPECIFIED priority; NotFound
-   * when no PENDING node has the id.
+   * Approve admits a PENDING node with the priority the user chose: the leader
+   * signs its certificates and the node becomes a member. Access: write.
+   * InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
+   * has the id.
    *
    * @generated from rpc homestead.v1.NodesService.Approve
    */
@@ -3523,9 +3515,9 @@ export const NodesService: GenService<{
     output: typeof NodesServiceApproveResponseSchema;
   },
   /**
-   * Reject refuses a PENDING node (spec §11): its record is deleted, the
-   * joining machine is told, and its id can never join. Access: write.
-   * NotFound when no PENDING node has the id.
+   * Reject refuses a PENDING node: its record is deleted, the joining machine
+   * is told, and its id can never join. Access: write. NotFound when no PENDING
+   * node has the id.
    *
    * @generated from rpc homestead.v1.NodesService.Reject
    */
@@ -3535,12 +3527,11 @@ export const NodesService: GenService<{
     output: typeof NodesServiceRejectResponseSchema;
   },
   /**
-   * Remove takes an APPROVED node out of the cluster for good (spec §12,
-   * "Leaving and removal"). A PENDING node is rejected, not removed.
-   * Unless force is set, each Synced container a connected node owns first
-   * moves off it, and starts on its new node, within two minutes: nothing
-   * it wrote is lost. Removing the leader then hands off (spec §12, "Role
-   * changes"). Access: write.
+   * Remove takes an APPROVED node out of the cluster for good. A PENDING node
+   * is rejected, not removed. Unless force is set, each Synced container a
+   * connected node owns first moves off it, and starts on its new node, within
+   * two minutes: nothing it wrote is lost. Removing the leader then hands off.
+   * Access: write.
    *
    *   Outcome                                               Code
    *   removed                                               OK, confirmed true
@@ -3564,10 +3555,9 @@ export const NodesService: GenService<{
     output: typeof NodesServiceRemoveResponseSchema;
   },
   /**
-   * Update changes an APPROVED node's display name, its priority, or both,
-   * in one write. A priority change can change the node's role (spec §12,
-   * "Role changes"), and demoting the leader hands off first. Access:
-   * write.
+   * Update changes an APPROVED node's display name, its priority, or both, in
+   * one write. A priority change can change the node's role, and demoting the
+   * leader hands off first. Access: write.
    *
    *   Outcome                                               Code
    *   changed                                               OK, confirmed true
@@ -3644,8 +3634,8 @@ export const NodesService: GenService<{
   serviceDesc(file_homestead_v1_public, 4);
 
 /**
- * SecretsService stores secret values (spec §8). Values travel only inward:
- * no call returns one. Its rules:
+ * SecretsService stores secret values. Values travel only inward: no call
+ * returns one. Its rules:
  *   - A name is 1 to 128 bytes, from a-z, 0-9, ".", "_", "-" and "/". It
  *     neither starts nor ends with "/", and holds no "//".
  *   - Names under "system/" are the cluster's own secrets (the CA keys, the
@@ -3760,25 +3750,23 @@ export const SharesService: GenService<{
   serviceDesc(file_homestead_v1_public, 6);
 
 /**
- * WorkloadsService runs containers on the cluster's nodes (spec §6.6). A
- * container is a Podman container, stored as a Quadlet file whose
- * [Homestead] section says where it runs: its copies, a number or one on
- * every node that can run it (Copies=); the nodes it may run on, any node
- * if none are listed (Nodes=); and whether a copy whose node goes away
- * waits for it or moves (Failover=). The leader places each container: it
- * chooses the nodes that run its copies, and stores them in the
- * container's assignment, which each node runs its copies by. Its name is
- * a DNS label: lowercase letters, digits and "-", 1 to 63 characters,
- * starting and ending with a letter or digit, and not "new". A definition
- * is a file of at most 64 KiB, or the fields of the form, from which the
- * file is made; what is stored is always a file. A definition that breaks
- * a rule, or a name that does, is InvalidArgument, and its message lists
- * each problem as "line N: ..." (a problem of the file as a whole has no
- * line). Create, Update, Remove and Move write to the cluster, and need
- * write access, whatever the credential: while the cluster is open (see
- * above), they are allowed with no credential, and so is anyone on the
- * network who can reach a node to run any container as root on every node
- * that can run one.
+ * WorkloadsService runs containers on the cluster's nodes. A container is a
+ * Podman container, stored as a Quadlet file whose [Homestead] section says
+ * where it runs: its copies, a number or one on every node that can run it
+ * (Copies=); the nodes it may run on, any node if none are listed (Nodes=); and
+ * whether a copy whose node goes away waits for it or moves (Failover=). The
+ * leader places each container: it chooses the nodes that run its copies, and
+ * stores them in the container's assignment, which each node runs its copies
+ * by. Its name is a DNS label: lowercase letters, digits and "-", 1 to 63
+ * characters, starting and ending with a letter or digit, and not "new". A
+ * definition is a file of at most 64 KiB, or the fields of the form, from which
+ * the file is made; what is stored is always a file. A definition that breaks a
+ * rule, or a name that does, is InvalidArgument, and its message lists each
+ * problem as "line N: ..." (a problem of the file as a whole has no line).
+ * Create, Update, Remove and Move write to the cluster, and need write access,
+ * whatever the credential: while the cluster is open (see above), they are
+ * allowed with no credential, and so is anyone on the network who can reach a
+ * node to run any container as root on every node that can run one.
  *
  * @generated from service homestead.v1.WorkloadsService
  */
@@ -3897,10 +3885,10 @@ export const WorkloadsService: GenService<{
     output: typeof WorkloadsServiceListResponseSchema;
   },
   /**
-   * Watch streams the containers: the first message is the whole view, and
-   * each later one the whole view again, sent only when it differs from the
-   * last one sent. It is checked every few seconds and as a container, a
-   * node, a token or a session is stored. Access: read. Like NodesService's,
+   * Watch streams the containers and the shares: the first message is the whole
+   * view, and each later one the whole view again, sent only when it differs
+   * from the last one sent. It is checked every few seconds and as a container,
+   * a node, a token or a session is stored. Access: read. Like NodesService's,
    * the stream may end at any time, and the caller calls Watch again.
    *
    * @generated from rpc homestead.v1.WorkloadsService.Watch

@@ -39,7 +39,7 @@ full web UI.
 
 - **One daemon per machine, one port.** Each machine runs the `homestead`
   daemon. Node-to-node traffic, the API, and the web page all share port
-  7443.
+  7443. Scripts can call the API too: see [docs/api.md](docs/api.md).
 - **A leader without voting.** Each node ranks itself by a priority you set,
   how capable the machine is, and its ID. The best-ranked live node that is
   allowed to lead becomes leader. No majority is needed, so a two-machine

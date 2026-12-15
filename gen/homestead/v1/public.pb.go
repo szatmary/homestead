@@ -23,7 +23,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// TokenScope is what an API token allows (spec §15, "Who can call what").
+// TokenScope is what an API token allows.
 type TokenScope int32
 
 const (
@@ -939,9 +939,9 @@ type ClusterServiceInfoResponse struct {
 	// The cluster CA certificate, PEM: the only CA that the command-line tool
 	// trusts, which it saves on `homestead login`.
 	CaCertPem string `protobuf:"bytes,4,opt,name=ca_cert_pem,json=caCertPem,proto3" json:"ca_cert_pem,omitempty"`
-	// The web CA certificate, PEM: the CA of the certificates that browsers
-	// see, which a user installs on their devices to see no browser warning
-	// (spec §9). The Settings screen offers it for download.
+	// The web CA certificate, PEM: the CA of the certificates that browsers see,
+	// which a user installs on their devices to see no browser warning. The
+	// Settings screen offers it for download.
 	WebCaCertPem  string `protobuf:"bytes,5,opt,name=web_ca_cert_pem,json=webCaCertPem,proto3" json:"web_ca_cert_pem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1005,25 +1005,24 @@ type Node struct {
 	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`             // the node's UUID, canonical text
 	Name     string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`         // its display name
 	Hostname string                 `protobuf:"bytes,3,opt,name=hostname,proto3" json:"hostname,omitempty"` // the machine's hostname, one DNS label, which its certificates name
-	// Where the user reaches this node's own web page directly (spec §10):
+	// Where the user reaches this node's own web page directly:
 	// https://<hostname>.local:<port>. Empty for a PENDING node, and while the
 	// answering node knows no port for it.
 	Address string    `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`
 	State   NodeState `protobuf:"varint,5,opt,name=state,proto3,enum=homestead.v1.NodeState" json:"state,omitempty"` // PENDING or APPROVED; never REMOVED or UNSPECIFIED
-	// The priority the user chose (spec §12, "Rank"). UNSPECIFIED for a
-	// PENDING node, which is given one at approval: see default_priority.
+	// The priority the user chose. UNSPECIFIED for a PENDING node, which is given
+	// one at approval: see default_priority.
 	Priority Priority   `protobuf:"varint,6,opt,name=priority,proto3,enum=homestead.v1.Priority" json:"priority,omitempty"`
 	Facts    *NodeFacts `protobuf:"bytes,7,opt,name=facts,proto3" json:"facts,omitempty"` // its fixed facts, which a PENDING node sent when it asked to join; always set
 	// Its latest usage sample. Unset for a PENDING node, and for one the
 	// answering node has not heard from since it started.
 	Usage *NodeUsage `protobuf:"bytes,8,opt,name=usage,proto3" json:"usage,omitempty"`
-	// The wall-clock time in the node's latest heartbeat (spec §12, "Clock
-	// skew"); for the answering node, its own clock. Unset for a PENDING node,
-	// and for one the answering node has not heard from since it started.
+	// The wall-clock time in the node's latest heartbeat; for the answering node,
+	// its own clock. Unset for a PENDING node, and for one the answering node has
+	// not heard from since it started.
 	ReportedTime *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=reported_time,json=reportedTime,proto3" json:"reported_time,omitempty"`
-	// Heartbeats pass between the node and the answering node, in at least
-	// one direction (spec §12, "Heartbeats"). Always true for the answering
-	// node; false for a PENDING node.
+	// Heartbeats pass between the node and the answering node, in at least one
+	// direction. Always true for the answering node; false for a PENDING node.
 	Connected bool `protobuf:"varint,10,opt,name=connected,proto3" json:"connected,omitempty"`
 	// When the answering node last heard from this node, by the answering
 	// node's own clock: what the page shows as "offline since" once connected
@@ -1032,28 +1031,26 @@ type Node struct {
 	LastHeard *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=last_heard,json=lastHeard,proto3" json:"last_heard,omitempty"`
 	Leader    bool                   `protobuf:"varint,11,opt,name=leader,proto3" json:"leader,omitempty"`     // the answering node takes it as the leader
 	Ranked    bool                   `protobuf:"varint,12,opt,name=ranked,proto3" json:"ranked,omitempty"`     // its priority is not NEVER: it is leader-eligible, holds the store, and may lead; false for a worker
-	Eligible  bool                   `protobuf:"varint,13,opt,name=eligible,proto3" json:"eligible,omitempty"` // ranked, and eligible to lead now (spec §12, "Eligibility and probation"); false when ranked is false
-	// Ranked, connected, and not yet eligible, though neither skewed nor
-	// missing the data key: it is in its probation period, or completing the
-	// merges it needs before it is eligible (spec §12, "Eligibility and
-	// probation").
+	Eligible  bool                   `protobuf:"varint,13,opt,name=eligible,proto3" json:"eligible,omitempty"` // ranked, and eligible to lead now; false when ranked is false
+	// Ranked, connected, and not yet eligible, though neither skewed nor missing
+	// the data key: it is in its probation period, or completing the merges it
+	// needs before it is eligible.
 	InProbation bool `protobuf:"varint,14,opt,name=in_probation,json=inProbation,proto3" json:"in_probation,omitempty"`
 	Skewed      bool `protobuf:"varint,15,opt,name=skewed,proto3" json:"skewed,omitempty"` // its clock and another node's are too far apart: it is in one of the skewed pairs
-	// Ranked, and has no wrap of the data key that it can use (spec §8): it
-	// can neither open secrets nor become eligible until it has one.
+	// Ranked, and has no wrap of the data key that it can use: it can neither
+	// open secrets nor become eligible until it has one.
 	MissingDataKey bool `protobuf:"varint,16,opt,name=missing_data_key,json=missingDataKey,proto3" json:"missing_data_key,omitempty"`
-	// The six-digit join code, the one the joining machine shows, for the
-	// user to compare (spec §11). Empty unless PENDING.
+	// The six-digit join code, the one the joining machine shows, for the user to
+	// compare. Empty unless PENDING.
 	JoinCode string `protobuf:"bytes,17,opt,name=join_code,json=joinCode,proto3" json:"join_code,omitempty"`
-	// The priority the Approve dialog offers first (spec §11, "Default
-	// priority"): NEVER for a machine with a battery, otherwise NORMAL.
-	// UNSPECIFIED unless PENDING.
+	// The priority the Approve dialog offers first: NEVER for a machine with a
+	// battery, otherwise NORMAL. UNSPECIFIED unless PENDING.
 	DefaultPriority Priority `protobuf:"varint,18,opt,name=default_priority,json=defaultPriority,proto3,enum=homestead.v1.Priority" json:"default_priority,omitempty"`
-	// The node's latest Doctor checks (spec §6.6): what it found of what it
-	// needs to run containers, in the order it reports them. For the
-	// answering node, its own latest; for another, those in its latest
-	// heartbeat. Empty for a PENDING node, for one the answering node has not
-	// heard from since it started, and until the node's Doctor has run.
+	// The node's latest Doctor checks: what it found of what it needs to run
+	// containers, in the order it reports them. For the answering node, its own
+	// latest; for another, those in its latest heartbeat. Empty for a PENDING
+	// node, for one the answering node has not heard from since it started, and
+	// until the node's Doctor has run.
 	Checks []*DoctorCheck `protobuf:"bytes,20,rep,name=checks,proto3" json:"checks,omitempty"`
 	// The Homestead build the node runs, as Go records it in the binary
 	// (Main.Version from runtime/debug.ReadBuildInfo), such as
@@ -1063,12 +1060,12 @@ type Node struct {
 	// answering node has not heard from since it started, and for one whose
 	// daemon was built before this field.
 	Version string `protobuf:"bytes,21,opt,name=version,proto3" json:"version,omitempty"`
-	// Whether the disk that holds the node's data directory is encrypted at
-	// rest (spec §7.4): for a PENDING node, as it said when it asked to join;
-	// for the answering node, as its daemon probed it at start; for another,
-	// as in its latest heartbeat. Never UNSPECIFIED: a node the answering node
-	// has not heard from since it started, and one whose daemon was built
-	// before the field, are UNKNOWN, and the reason says so.
+	// Whether the disk that holds the node's data directory is encrypted at rest:
+	// for a PENDING node, as it said when it asked to join; for the answering
+	// node, as its daemon probed it at start; for another, as in its latest
+	// heartbeat. Never UNSPECIFIED: a node the answering node has not heard from
+	// since it started, and one whose daemon was built before the field, are
+	// UNKNOWN, and the reason says so.
 	DiskEncryption       DiskEncryption `protobuf:"varint,22,opt,name=disk_encryption,json=diskEncryption,proto3,enum=homestead.v1.DiskEncryption" json:"disk_encryption,omitempty"`
 	DiskEncryptionReason string         `protobuf:"bytes,23,opt,name=disk_encryption_reason,json=diskEncryptionReason,proto3" json:"disk_encryption_reason,omitempty"` // why it is UNKNOWN; empty otherwise
 	// The node's devices, as its latest report lists them, ordered by path,
@@ -1445,8 +1442,7 @@ func (x *DoctorCheck) GetContained() bool {
 	return false
 }
 
-// NodeFacts are a node's fixed facts, read when its daemon starts (spec
-// §14).
+// NodeFacts are a node's fixed facts, read when its daemon starts.
 type NodeFacts struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Os            string                 `protobuf:"bytes,1,opt,name=os,proto3" json:"os,omitempty"`                                               // the operating system, as Go names it: "linux" or "darwin"
@@ -1616,8 +1612,7 @@ func (x *NodeDisk) GetTotalBytes() uint64 {
 	return 0
 }
 
-// NodeUsage is one sample of a node's live usage, taken every 5 seconds
-// (spec §14).
+// NodeUsage is one sample of a node's live usage, taken every 5 seconds.
 type NodeUsage struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	At            *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=at,proto3" json:"at,omitempty"`                                            // when the node took the sample, by its own clock
@@ -1694,9 +1689,8 @@ func (x *NodeUsage) GetGpu() *GpuUsage {
 	return nil
 }
 
-// NodeDiskUsage is the space in use on one of a node's disks, in one
-// sample. "Unavailable" is a value of its own, never a zero reading (spec
-// §14).
+// NodeDiskUsage is the space in use on one of a node's disks, in one sample.
+// "Unavailable" is a value of its own, never a zero reading.
 type NodeDiskUsage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Mount string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"` // where the filesystem is mounted
@@ -1842,8 +1836,8 @@ func (x *DiskMeasurement) GetTotalBytes() uint64 {
 	return 0
 }
 
-// GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of
-// its own, never a zero reading (spec §14).
+// GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of its
+// own, never a zero reading.
 type GpuUsage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Reading:
@@ -2424,8 +2418,8 @@ func (x *ClusterSnapshot) GetMissingDataKeyIds() []string {
 	return nil
 }
 
-// SkewedPair is two nodes whose clocks are more than 10 minutes apart (spec
-// §12, "Clock skew"): they share no records until that ends.
+// SkewedPair is two nodes whose clocks are more than 10 minutes apart: they
+// share no records until that ends.
 type SkewedPair struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeAId       string                 `protobuf:"bytes,1,opt,name=node_a_id,json=nodeAId,proto3" json:"node_a_id,omitempty"` // one node's UUID; it sorts before node_b_id
@@ -2984,11 +2978,11 @@ func (x *NodesServiceRemoveRequest) GetForce() bool {
 
 type NodesServiceRemoveResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// The removal is complete: true, unless the node removed was the leader
-	// and no leader-eligible node confirmed the change within 30 seconds
-	// (spec §12, "Role changes"). False means the change is recorded and
-	// cannot be undone, the old leader keeps its files until a peer confirms
-	// it, and it finishes on its own. Retrying is not needed.
+	// The removal is complete: true, unless the node removed was the leader and
+	// no leader-eligible node confirmed the change within 30 seconds. False means
+	// the change is recorded and cannot be undone, the old leader keeps its files
+	// until a peer confirms it, and it finishes on its own. Retrying is not
+	// needed.
 	Confirmed     bool `protobuf:"varint,1,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3094,10 +3088,10 @@ func (x *NodesServiceUpdateRequest) GetPriority() Priority {
 type NodesServiceUpdateResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The change is complete: true, unless it demoted the leader and no
-	// leader-eligible node confirmed the change within 30 seconds (spec §12,
-	// "Role changes"). False means the change is recorded and cannot be
-	// undone, the old leader keeps its store until a peer confirms it, and it
-	// finishes on its own. Retrying is not needed.
+	// leader-eligible node confirmed the change within 30 seconds. False means
+	// the change is recorded and cannot be undone, the old leader keeps its store
+	// until a peer confirms it, and it finishes on its own. Retrying is not
+	// needed.
 	Confirmed     bool `protobuf:"varint,1,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

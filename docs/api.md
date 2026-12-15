@@ -1,0 +1,154 @@
+# API
+
+The web page and the `homestead` command-line tool use one API, and your
+scripts can use it too. Every node serves it on its port, 7443. Any node
+answers, passing the call on to the leader when it must.
+
+## Calling it
+
+The API is [Connect](https://connectrpc.com) over HTTPS. Each call is a POST
+of a JSON message to `/homestead.v1.<Service>/<Method>`, and the answer is a
+JSON message:
+
+```sh
+curl --cacert web-ca.crt \
+  -H 'Authorization: Bearer <token>' \
+  -H 'Content-Type: application/json' \
+  -d '{}' \
+  https://hub1.local:7443/homestead.v1.NodesService/List
+```
+
+- The messages are in
+  [`proto/homestead/v1/public.proto`](../proto/homestead/v1/public.proto).
+  It also says, for each method, what it needs and which errors it returns.
+- JSON follows protobuf's mapping: field names are in lowerCamelCase, an enum
+  is its name (`"NODE_STATE_APPROVED"`), and a 64-bit number is a string
+  (`"memTotalBytes": "435253248"`).
+- An error has an HTTP error status, and a body with Connect's code and a
+  message:
+  `{"code":"invalid_argument","message":"api: the node's id: \"nope\" is not a UUID: invalid UUID length: 4"}`.
+- `NodesService/Watch` and `WorkloadsService/Watch` stream their answers, which
+  curl can't read. Use a Connect client made from the proto files, such as
+  `connectrpc.com/connect` for Go or `@connectrpc/connect` for TypeScript.
+
+## TLS
+
+- A node accepts only TLS 1.3 with a hybrid post-quantum key exchange:
+  X25519MLKEM768, SecP256r1MLKEM768 or SecP384r1MLKEM1024. It refuses any
+  other client during the handshake.
+  - curl needs to be built with OpenSSL 3.5 or later. On a Mac, use
+    Homebrew's curl: the curl that comes with macOS can't connect.
+  - Go 1.24 and later offer X25519MLKEM768 by default.
+- The certificate comes from the cluster's web CA. Get that CA from any node:
+  - Linux: `sudo cat /var/lib/homestead/web-ca.crt`.
+  - Mac: `sudo cat "/Library/Application Support/Homestead/web-ca.crt"`.
+  - The web page's Settings also offers it: **Download the web CA
+    certificate**.
+- The certificate names the node, as `hub1` and `hub1.local`, and
+  `homestead.local`. It names no IP address, so call a node by name.
+
+## Tokens
+
+- Make a token on the web page, under Settings, **API tokens**. The page
+  shows the token once.
+  - A **Read** token sees the cluster.
+  - A **Write** token also changes it.
+- Send the token as `Authorization: Bearer <token>`.
+- Revoke a token in the same place. A call that sends a revoked token is
+  refused as `unauthenticated`.
+- `homestead login` makes a Write token for the computer it runs on, and
+  saves it there.
+- **Until an admin password is set, the cluster is open.** Every call works
+  with no token, and no token can be made. Set the password first
+  ([SECURITY.md](../SECURITY.md)).
+
+## Methods
+
+Access is what a call needs:
+
+| Access    | Who may call                                     |
+| --------- | ------------------------------------------------ |
+| `none`    | anyone                                           |
+| `read`    | the web page's session, or a Read or Write token |
+| `write`   | the web page's session, or a Write token         |
+| `session` | the web page's session only, never a token       |
+
+A call without what it needs is refused:
+- `unauthenticated` with no valid session or token;
+- `permission_denied` when the token's scope doesn't allow it.
+
+### SetupService: the admin password
+
+| Method                   | Access | Does                                                                                         |
+| ------------------------ | ------ | -------------------------------------------------------------------------------------------- |
+| `SetupService/Status`    | none   | Says whether an admin password is set.                                                       |
+| `SetupService/Complete`  | none   | Sets the admin password: the first one, or a new one with the code `homestead reset-password` prints. |
+
+### AuthService: the web page's session
+
+| Method                        | Access  | Does                                                              |
+| ----------------------------- | ------- | ----------------------------------------------------------------- |
+| `AuthService/Login`           | none    | Checks the admin password and starts a session of 30 days, in a cookie. |
+| `AuthService/Logout`          | session | Ends the session.                                                 |
+| `AuthService/ChangePassword`  | session | Sets a new admin password.                                        |
+
+### TokenService: API tokens
+
+| Method                 | Access | Does                                               |
+| ---------------------- | ------ | -------------------------------------------------- |
+| `TokenService/Create`  | write  | Makes a token, and returns it: the only time it is shown. |
+| `TokenService/List`    | read   | Lists the tokens, without the tokens themselves.   |
+| `TokenService/Revoke`  | write  | Deletes a token.                                   |
+
+### ClusterService: which cluster this is
+
+| Method                 | Access | Does                                                                         |
+| ---------------------- | ------ | ---------------------------------------------------------------------------- |
+| `ClusterService/Info`  | none   | Returns the cluster CA's fingerprint, the cluster CA and the web CA.         |
+
+### NodesService: the machines
+
+| Method                        | Access | Does                                                                |
+| ----------------------------- | ------ | ------------------------------------------------------------------- |
+| `NodesService/List`           | read   | Returns every node.                                                 |
+| `NodesService/Get`            | read   | Returns one node.                                                   |
+| `NodesService/Watch`          | read   | Streams the nodes and the cluster's health.                         |
+| `NodesService/History`        | read   | Returns a node's usage over the last hour.                          |
+| `NodesService/Approve`        | write  | Admits a node that asked to join.                                   |
+| `NodesService/Reject`         | write  | Refuses a node that asked to join, for good.                        |
+| `NodesService/Remove`         | write  | Takes a node out of the cluster, for good.                          |
+| `NodesService/Update`         | write  | Renames a node, changes its priority, or both.                      |
+| `NodesService/ShareDevice`    | write  | Shares a device on a node with containers, under a name.            |
+| `NodesService/UnshareDevice`  | write  | Ends a device's share.                                              |
+
+### SecretsService: secrets
+
+No call returns a secret's value.
+
+| Method                       | Access | Does                          |
+| ---------------------------- | ------ | ----------------------------- |
+| `SecretsService/Set`         | write  | Stores a secret under a name. |
+| `SecretsService/Delete`      | write  | Deletes a secret.             |
+| `SecretsService/ListNames`   | read   | Lists the secrets' names.     |
+
+### SharesService: folders shared with containers
+
+| Method                   | Access | Does                                                                      |
+| ------------------------ | ------ | ------------------------------------------------------------------------- |
+| `SharesService/Save`     | write  | Adds or changes a share: a folder on a node, for containers on any node.  |
+| `SharesService/Remove`   | write  | Removes a share that no container uses.                                   |
+| `SharesService/Browse`   | write  | Lists the folders in a folder on a node, to pick a share's folder.        |
+
+### WorkloadsService: containers
+
+| Method                              | Access | Does                                                              |
+| ----------------------------------- | ------ | ----------------------------------------------------------------- |
+| `WorkloadsService/List`             | read   | Returns every container, and the shares.                          |
+| `WorkloadsService/Watch`            | read   | Streams the containers and the shares.                            |
+| `WorkloadsService/Create`           | write  | Stores a new container, which the leader places on nodes.         |
+| `WorkloadsService/Update`           | write  | Replaces a container's definition.                                |
+| `WorkloadsService/Remove`           | write  | Removes a container, and its Local folders if asked.              |
+| `WorkloadsService/Move`             | write  | Moves a container's copy off a disconnected node.                 |
+| `WorkloadsService/FieldsFromFile`   | read   | Reads the editor's fields out of a container file.                |
+| `WorkloadsService/FileFromFields`   | read   | Writes the container file for the editor's fields.                |
+| `WorkloadsService/ImageFolders`     | write  | Lists the folders an image names as its volumes.                  |
