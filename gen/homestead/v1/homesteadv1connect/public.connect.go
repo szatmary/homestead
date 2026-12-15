@@ -696,10 +696,10 @@ type NodesServiceClient interface {
 	List(context.Context, *v1.NodesServiceListRequest) (*v1.NodesServiceListResponse, error)
 	// Get returns one PENDING or APPROVED node. Access: read.
 	Get(context.Context, *v1.NodesServiceGetRequest) (*v1.NodesServiceGetResponse, error)
-	// Watch streams the nodes and the cluster's health (spec §16). The first
-	// message is a snapshot; each later one is an event that carries the new
-	// value of what changed. A caller can compute everything the web page
-	// shows from the stream alone. Access: read.
+	// Watch streams the nodes and the cluster's health. The first message is a
+	// snapshot; each later one is an event that carries the new value of what
+	// changed. A caller can compute everything the web page shows from the stream
+	// alone. Access: read.
 	//
 	// Standing travels twice, and each copy has its reader:
 	//   - The header status reads the top-level values: leader_id, the skewed
@@ -725,24 +725,23 @@ type NodesServiceClient interface {
 	// The stream may end at any time, as when the answering node stops; the
 	// caller calls Watch again, and starts over from its new snapshot.
 	Watch(context.Context, *v1.NodesServiceWatchRequest) (NodesServiceWatchClientStream, error)
-	// History returns the usage samples of the last hour that the answering
-	// node holds for a PENDING or APPROVED node (spec §14). Access: read.
+	// History returns the usage samples of the last hour that the answering node
+	// holds for a PENDING or APPROVED node. Access: read.
 	History(context.Context, *v1.NodesServiceHistoryRequest) (*v1.NodesServiceHistoryResponse, error)
-	// Approve admits a PENDING node with the priority the user chose (spec
-	// §11): the leader signs its certificates and the node becomes a member.
-	// Access: write. InvalidArgument for an UNSPECIFIED priority; NotFound
-	// when no PENDING node has the id.
+	// Approve admits a PENDING node with the priority the user chose: the leader
+	// signs its certificates and the node becomes a member. Access: write.
+	// InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
+	// has the id.
 	Approve(context.Context, *v1.NodesServiceApproveRequest) (*v1.NodesServiceApproveResponse, error)
-	// Reject refuses a PENDING node (spec §11): its record is deleted, the
-	// joining machine is told, and its id can never join. Access: write.
-	// NotFound when no PENDING node has the id.
+	// Reject refuses a PENDING node: its record is deleted, the joining machine
+	// is told, and its id can never join. Access: write. NotFound when no PENDING
+	// node has the id.
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
-	// Remove takes an APPROVED node out of the cluster for good (spec §12,
-	// "Leaving and removal"). A PENDING node is rejected, not removed.
-	// Unless force is set, each Synced container a connected node owns first
-	// moves off it, and starts on its new node, within two minutes: nothing
-	// it wrote is lost. Removing the leader then hands off (spec §12, "Role
-	// changes"). Access: write.
+	// Remove takes an APPROVED node out of the cluster for good. A PENDING node
+	// is rejected, not removed. Unless force is set, each Synced container a
+	// connected node owns first moves off it, and starts on its new node, within
+	// two minutes: nothing it wrote is lost. Removing the leader then hands off.
+	// Access: write.
 	//
 	//   Outcome                                               Code
 	//   removed                                               OK, confirmed true
@@ -758,10 +757,9 @@ type NodesServiceClient interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Remove(context.Context, *v1.NodesServiceRemoveRequest) (*v1.NodesServiceRemoveResponse, error)
-	// Update changes an APPROVED node's display name, its priority, or both,
-	// in one write. A priority change can change the node's role (spec §12,
-	// "Role changes"), and demoting the leader hands off first. Access:
-	// write.
+	// Update changes an APPROVED node's display name, its priority, or both, in
+	// one write. A priority change can change the node's role, and demoting the
+	// leader hands off first. Access: write.
 	//
 	//   Outcome                                               Code
 	//   changed                                               OK, confirmed true
@@ -845,10 +843,10 @@ type NodesServiceHandler interface {
 	List(context.Context, *v1.NodesServiceListRequest) (*v1.NodesServiceListResponse, error)
 	// Get returns one PENDING or APPROVED node. Access: read.
 	Get(context.Context, *v1.NodesServiceGetRequest) (*v1.NodesServiceGetResponse, error)
-	// Watch streams the nodes and the cluster's health (spec §16). The first
-	// message is a snapshot; each later one is an event that carries the new
-	// value of what changed. A caller can compute everything the web page
-	// shows from the stream alone. Access: read.
+	// Watch streams the nodes and the cluster's health. The first message is a
+	// snapshot; each later one is an event that carries the new value of what
+	// changed. A caller can compute everything the web page shows from the stream
+	// alone. Access: read.
 	//
 	// Standing travels twice, and each copy has its reader:
 	//   - The header status reads the top-level values: leader_id, the skewed
@@ -874,24 +872,23 @@ type NodesServiceHandler interface {
 	// The stream may end at any time, as when the answering node stops; the
 	// caller calls Watch again, and starts over from its new snapshot.
 	Watch(context.Context, *v1.NodesServiceWatchRequest, NodesServiceWatchServerStream) error
-	// History returns the usage samples of the last hour that the answering
-	// node holds for a PENDING or APPROVED node (spec §14). Access: read.
+	// History returns the usage samples of the last hour that the answering node
+	// holds for a PENDING or APPROVED node. Access: read.
 	History(context.Context, *v1.NodesServiceHistoryRequest) (*v1.NodesServiceHistoryResponse, error)
-	// Approve admits a PENDING node with the priority the user chose (spec
-	// §11): the leader signs its certificates and the node becomes a member.
-	// Access: write. InvalidArgument for an UNSPECIFIED priority; NotFound
-	// when no PENDING node has the id.
+	// Approve admits a PENDING node with the priority the user chose: the leader
+	// signs its certificates and the node becomes a member. Access: write.
+	// InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
+	// has the id.
 	Approve(context.Context, *v1.NodesServiceApproveRequest) (*v1.NodesServiceApproveResponse, error)
-	// Reject refuses a PENDING node (spec §11): its record is deleted, the
-	// joining machine is told, and its id can never join. Access: write.
-	// NotFound when no PENDING node has the id.
+	// Reject refuses a PENDING node: its record is deleted, the joining machine
+	// is told, and its id can never join. Access: write. NotFound when no PENDING
+	// node has the id.
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
-	// Remove takes an APPROVED node out of the cluster for good (spec §12,
-	// "Leaving and removal"). A PENDING node is rejected, not removed.
-	// Unless force is set, each Synced container a connected node owns first
-	// moves off it, and starts on its new node, within two minutes: nothing
-	// it wrote is lost. Removing the leader then hands off (spec §12, "Role
-	// changes"). Access: write.
+	// Remove takes an APPROVED node out of the cluster for good. A PENDING node
+	// is rejected, not removed. Unless force is set, each Synced container a
+	// connected node owns first moves off it, and starts on its new node, within
+	// two minutes: nothing it wrote is lost. Removing the leader then hands off.
+	// Access: write.
 	//
 	//   Outcome                                               Code
 	//   removed                                               OK, confirmed true
@@ -907,10 +904,9 @@ type NodesServiceHandler interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Remove(context.Context, *v1.NodesServiceRemoveRequest) (*v1.NodesServiceRemoveResponse, error)
-	// Update changes an APPROVED node's display name, its priority, or both,
-	// in one write. A priority change can change the node's role (spec §12,
-	// "Role changes"), and demoting the leader hands off first. Access:
-	// write.
+	// Update changes an APPROVED node's display name, its priority, or both, in
+	// one write. A priority change can change the node's role, and demoting the
+	// leader hands off first. Access: write.
 	//
 	//   Outcome                                               Code
 	//   changed                                               OK, confirmed true
