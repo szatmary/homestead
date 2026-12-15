@@ -329,8 +329,12 @@ func checkFolderFields(f Fields, add func(format string, args ...any)) {
 			add("%s", problem.Message)
 		}
 	}
+	// Each Remote folder is checked as it is, not as its line: a path with a
+	// colon would read as another folder's.
 	for _, r := range f.Remote {
-		if problem, bad := p.readRemote(line{value: r.String()}); bad {
+		if message := r.check(); message != "" {
+			add("%s", message)
+		} else if problem, bad := p.addFolder(folderLine{path: r.Path, remote: &r}); bad {
 			add("%s", problem.Message)
 		}
 	}

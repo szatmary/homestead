@@ -14,7 +14,8 @@ import (
 
 // containerKeys are the keys of [Container] that a definition may use: the
 // ones that cannot reach beyond what an unprivileged account may do (spec
-// §7.1).
+// §7.1). AddCapability is not one: with CAP_SYS_ADMIN, a container could
+// remount a read-only Remote folder writable.
 var containerKeys = setOf(
 	"AddHost", "AutoUpdate", "DNS", "DNSOption", "DNSSearch", "DropCapability",
 	"Entrypoint", "Environment", "Exec", "ExposeHostPort", "Group", "HealthCmd",

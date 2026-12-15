@@ -674,6 +674,17 @@ func TestFieldsRemoteRoundTrip(t *testing.T) {
 	if got := edit(movies, whole); got != want {
 		t.Errorf("a folder added: got %q; want %q", got, want)
 	}
+	readOnly := Remote{Share: share, Path: "/movies", ReadOnly: true}
+	if got := readOnly.String(); got != share+":/movies:ro" {
+		t.Errorf("String = %q; want %q", got, share+":/movies:ro")
+	}
+	want = strings.Replace(file, ":/movies", ":/movies:ro", 1)
+	if got := edit(readOnly); got != want {
+		t.Errorf("made read-only: got %q; want %q", got, want)
+	}
+	if back, _, err := FieldsFromFile([]byte(want)); err != nil || !reflect.DeepEqual(back.Remote, []Remote{readOnly}) {
+		t.Errorf("FieldsFromFile(%q) = %+v, %v; want the read-only folder", want, back.Remote, err)
+	}
 	if got := edit(); got != "[Homestead]\nCopies=1\n# keep\n\n[Container]\nImage=r.io/x\n" {
 		t.Errorf("no folders: got %q", got)
 	}
@@ -690,6 +701,7 @@ func TestFieldsRemoteRoundTrip(t *testing.T) {
 		"a path twice":      {whole, {Share: share, Path: "/media"}},
 		"the path of Local": {{Share: share, Path: "/config"}},
 		"a relative path":   {{Share: share, Path: "media"}},
+		"a path with :ro":   {{Share: share, Path: "/media:ro"}},
 	} {
 		g.Remote = bad
 		if _, err := FileFromFields(g, nil); err == nil {

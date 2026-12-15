@@ -122,7 +122,9 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // The storage-client mounts the container's folders: each Local folder is
 // bound from its own mount point (nodefiles.MountPoint), and each Remote
 // folder from its share's mount point (nodefiles.ShareMountPoint), which
-// every container on the node that uses the share binds. A container with folders is bound to the
+// every container on the node that uses the share binds, read-only for a
+// read-only folder: no container may add the capability to remount it
+// writable (quadlet.Allow). A container with folders is bound to the
 // storage-client's unit, and starts after it: a client that stops stops the
 // container first. A restart of the client would restart the container too,
 // so the engine never restarts it (StartStorageClient).
@@ -152,7 +154,11 @@ func render(s workload.Spec, dataDir string, devs []string, h uint32) []byte {
 		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(dataDir, name, p)+":"+p)
 	}
 	for _, r := range s.Remote {
-		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.ShareMountPoint(dataDir, r.Share)+":"+r.Path)
+		volume := nodefiles.ShareMountPoint(dataDir, r.Share) + ":" + r.Path
+		if r.ReadOnly {
+			volume += ":ro"
+		}
+		file = quadlet.WithLine(file, "Container", "Volume", volume)
 	}
 	for _, p := range s.Synced {
 		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(dataDir, name, p)+":"+p)

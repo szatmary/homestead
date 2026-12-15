@@ -96,5 +96,5 @@ func namedVolumePath(l line, r refusal) (path string, ok bool) {
 		return "", false
 	}
 	m, _ := mountOf(l) // every Volume= mounts something
-	return m.destination, checkFolderPath("Local="+m.destination, m.destination) == ""
+	return m.destination, checkFolderPath(m.destination, localLine) == ""
 }
