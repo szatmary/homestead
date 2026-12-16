@@ -116,6 +116,32 @@ func (l localService) ShareFolders(context.Context, *pb.LocalServiceShareFolders
 	return &pb.LocalServiceShareFoldersResponse{Folders: folders}, nil
 }
 
+// SecretValue gives the value of a secret, as this node has it
+// (secretValues), if a container in its list names it
+// (Reconciler.NamesSecret): NotFound when none does, as on a node that is
+// not a member, which runs none; Unavailable on a member with no list yet;
+// FailedPrecondition when this node has no value. No error holds a value.
+func (l localService) SecretValue(_ context.Context, req *pb.LocalServiceSecretValueRequest) (*pb.LocalServiceSecretValueResponse, error) {
+	name := req.GetName()
+	notUsed := connect.NewError(connect.CodeNotFound, "no container on this node uses "+name)
+	core, err := l.d.member("SecretValue")
+	if err != nil {
+		return nil, notUsed
+	}
+	named, listed := core.reconciler.NamesSecret(name)
+	switch {
+	case !listed:
+		return nil, connect.NewError(connect.CodeUnavailable, "no list of containers yet")
+	case !named:
+		return nil, notUsed
+	}
+	value, _, ok := core.secretValues.Value(name)
+	if !ok {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "no value yet for "+name)
+	}
+	return &pb.LocalServiceSecretValueResponse{Value: value}, nil
+}
+
 // localError gives err its Connect code, as local.proto's tables say: the
 // error of a call the daemon's state does not allow, of each refusal of
 // Leave and ResetPassword, and of a Join that finds no cluster to join. A

@@ -104,6 +104,25 @@ func (c *invocation) resetPassword(args []string) error {
 	return nil
 }
 
+// secretValue is `homestead secret-value NAME`, which Podman runs, as the
+// lookup of the shell driver, at each start of a container that names the
+// secret NAME: it writes the value that this machine's daemon gives,
+// exactly, to stdout, which Podman takes as the value, and nothing else. Its
+// error names the secret, never a value.
+func (c *invocation) secretValue(args []string) error {
+	d, name, err := c.localDaemon("secret-value", args, Operand{Name: "NAME"}, noFlags)
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	resp, err := d.local.SecretValue(context.Background(), &pb.LocalServiceSecretValueRequest{Name: name})
+	if err != nil {
+		return fmt.Errorf("the value of %s: %w", name, d.fail(err))
+	}
+	_, err = c.out.Write(resp.GetValue())
+	return err
+}
+
 // status is `homestead status`: it prints this node's state, role, leader and
 // peers, and every problem the daemon reports (status.go); and this node's
 // clock, which is this machine's, where the tool runs beside the daemon.

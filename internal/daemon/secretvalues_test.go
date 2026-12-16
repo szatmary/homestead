@@ -2,10 +2,17 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"errors"
 	"os"
 	"testing"
+	"time"
 
+	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -157,4 +164,93 @@ func TestPromotedWorkerDropsItsValues(t *testing.T) {
 	if listed != nil {
 		t.Errorf("the promoted worker keeps the values %v, want none", listed)
 	}
+}
+
+// secretValuer is what serves the local socket's SecretValue: the daemon's
+// handler, or a client of its socket.
+type secretValuer interface {
+	SecretValue(context.Context, *pb.LocalServiceSecretValueRequest) (*pb.LocalServiceSecretValueResponse, error)
+}
+
+// secretValueOf calls the SecretValue of client for name, and returns the
+// value, or the code and message of its error.
+func secretValueOf(t *testing.T, client secretValuer, name string) (string, connect.Code, string) {
+	t.Helper()
+	resp, err := client.SecretValue(t.Context(), &pb.LocalServiceSecretValueRequest{Name: name})
+	if err != nil {
+		var cerr *connect.Error
+		if !errors.As(err, &cerr) {
+			t.Fatalf("SecretValue(%s) = %v, not a Connect error", name, err)
+		}
+		return "", cerr.Code(), cerr.Message()
+	}
+	return string(resp.GetValue()), 0, ""
+}
+
+// wantSecretValue fails the test unless SecretValue of client for name
+// answers value.
+func wantSecretValue(t *testing.T, client secretValuer, name, value string) {
+	t.Helper()
+	if got, code, msg := secretValueOf(t, client, name); got != value || code != 0 {
+		t.Errorf("SecretValue(%s) = %q, %v %q; want %q", name, got, code, msg, value)
+	}
+}
+
+// wantSecretValueError fails the test unless SecretValue of client for name
+// fails with code and msg.
+func wantSecretValueError(t *testing.T, client secretValuer, name string, code connect.Code, msg string) {
+	t.Helper()
+	if got, c, m := secretValueOf(t, client, name); got != "" || c != code || m != msg {
+		t.Errorf("SecretValue(%s) = %q, %v %q; want %v %q", name, got, c, m, code, msg)
+	}
+}
+
+// The local socket's SecretValue gives no value on a node that is not a
+// member, which runs no container.
+func TestLocalSecretValueOfANodeNotAMember(t *testing.T) {
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	wantSecretValueError(t, r.client, "jellyfin/PLEX_CLAIM", connect.CodeNotFound, "no container on this node uses jellyfin/PLEX_CLAIM")
+}
+
+// A node that holds a store gives the value of a secret that a container in
+// its list names, exactly: of no other, and not of the cluster's own.
+func TestLocalSecretValueOnAStoreNode(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	l := localService{&Daemon{state: Member, core: core}}
+	writeWorkload(t, core, "jellyfin", secretFile("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
+	writeAssignment(t, core, "jellyfin", core.ID())
+	writeSecret(t, core, "jellyfin/PLEX_CLAIM", "claim-4471\n ")
+	writeSecret(t, core, "immich-server/DB_PASSWORD", "db-9902")
+	wantSecretValue(t, l, "jellyfin/PLEX_CLAIM", "claim-4471\n ")
+	wantSecretValueError(t, l, "immich-server/DB_PASSWORD", connect.CodeNotFound, "no container on this node uses immich-server/DB_PASSWORD")
+	wantSecretValueError(t, l, secrets.SecretSetupCode, connect.CodeNotFound, "no container on this node uses "+secrets.SecretSetupCode)
+
+	writeAssignment(t, core, "jellyfin", uuid.New())
+	wantSecretValueError(t, l, "jellyfin/PLEX_CLAIM", connect.CodeNotFound, "no container on this node uses jellyfin/PLEX_CLAIM")
+}
+
+// A member with no list of its containers yet, as just after the daemon
+// starts, can't say which secrets they name; a worker with a list that
+// carries no value for a secret its container names has none to give,
+// until a list carries it.
+func TestLocalSecretValueOnAWorker(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, _ := newWorker(t, first, fake)
+	l := localService{&Daemon{state: Member, core: worker}}
+	wantSecretValueError(t, l, "jellyfin/PLEX_CLAIM", connect.CodeUnavailable, "no list of containers yet")
+
+	writeWorkload(t, first, "jellyfin", secretFile("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
+	writeAssignment(t, first, "jellyfin", worker.ID())
+	list := memberListOf(t, first)
+	if err := worker.takeMembers(list); err != nil {
+		t.Fatal(err)
+	}
+	wantSecretValueError(t, l, "jellyfin/PLEX_CLAIM", connect.CodeFailedPrecondition, "no value yet for jellyfin/PLEX_CLAIM")
+
+	list.SecretValues = map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": {Value: []byte("claim-4471"), Version: "7.0.a"}}
+	if err := worker.takeMembers(list); err != nil {
+		t.Fatal(err)
+	}
+	wantSecretValue(t, l, "jellyfin/PLEX_CLAIM", "claim-4471")
 }

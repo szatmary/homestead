@@ -40,6 +40,8 @@ const (
 	LocalServiceDevicesProcedure = "/homestead.v1.LocalService/Devices"
 	// LocalServiceShareFoldersProcedure is the procedure name of the LocalService's ShareFolders RPC.
 	LocalServiceShareFoldersProcedure = "/homestead.v1.LocalService/ShareFolders"
+	// LocalServiceSecretValueProcedure is the procedure name of the LocalService's SecretValue RPC.
+	LocalServiceSecretValueProcedure = "/homestead.v1.LocalService/SecretValue"
 )
 
 var (
@@ -97,6 +99,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_local_proto.Services().ByName("LocalService").Methods().ByName("ShareFolders"),
 			Procedure:  LocalServiceShareFoldersProcedure,
+		}
+	})
+	localServiceSecretValueSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_local_proto.Services().ByName("LocalService").Methods().ByName("SecretValue"),
+			Procedure:  LocalServiceSecretValueProcedure,
 		}
 	})
 )
@@ -198,6 +207,15 @@ type LocalServiceClient interface {
 	// shares yet, as just after the daemon starts, and when a folder's check
 	// takes over 10 seconds, as on a network filesystem that hangs.
 	ShareFolders(context.Context, *v1.LocalServiceShareFoldersRequest) (*v1.LocalServiceShareFoldersResponse, error)
+	// SecretValue returns the value of a secret that a container in this
+	// node's list names, for `homestead secret-value`, which Podman runs as
+	// each such container starts (its shell secret driver). NotFound when no
+	// container on this node names it, as on a node that is not a member;
+	// FailedPrecondition when this node has no value for it, as a worker that
+	// has not heard from a node that holds a store since it started;
+	// Unavailable on a member that has no list of its containers yet, as just
+	// after the daemon starts.
+	SecretValue(context.Context, *v1.LocalServiceSecretValueRequest) (*v1.LocalServiceSecretValueResponse, error)
 }
 
 // NewLocalServiceClient constructs a client for the homestead.v1.LocalService service. Multiple
@@ -323,6 +341,15 @@ type LocalServiceHandler interface {
 	// shares yet, as just after the daemon starts, and when a folder's check
 	// takes over 10 seconds, as on a network filesystem that hangs.
 	ShareFolders(context.Context, *v1.LocalServiceShareFoldersRequest) (*v1.LocalServiceShareFoldersResponse, error)
+	// SecretValue returns the value of a secret that a container in this
+	// node's list names, for `homestead secret-value`, which Podman runs as
+	// each such container starts (its shell secret driver). NotFound when no
+	// container on this node names it, as on a node that is not a member;
+	// FailedPrecondition when this node has no value for it, as a worker that
+	// has not heard from a node that holds a store since it started;
+	// Unavailable on a member that has no list of its containers yet, as just
+	// after the daemon starts.
+	SecretValue(context.Context, *v1.LocalServiceSecretValueRequest) (*v1.LocalServiceSecretValueResponse, error)
 }
 
 // RegisterLocalServiceHandler registers svc as the homestead.v1.LocalService implementation on
@@ -338,6 +365,7 @@ func RegisterLocalServiceHandler(server *connect.Server, svc LocalServiceHandler
 		connect.Method{Spec: localServicePortsSpec(), Handler: adapter.ports},
 		connect.Method{Spec: localServiceDevicesSpec(), Handler: adapter.devices},
 		connect.Method{Spec: localServiceShareFoldersSpec(), Handler: adapter.shareFolders},
+		connect.Method{Spec: localServiceSecretValueSpec(), Handler: adapter.secretValue},
 	)
 }
 
@@ -389,6 +417,10 @@ func (UnimplementedLocalServiceHandler) Devices(context.Context, *v1.LocalServic
 
 func (UnimplementedLocalServiceHandler) ShareFolders(context.Context, *v1.LocalServiceShareFoldersRequest) (*v1.LocalServiceShareFoldersResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LocalService.ShareFolders is not implemented")
+}
+
+func (UnimplementedLocalServiceHandler) SecretValue(context.Context, *v1.LocalServiceSecretValueRequest) (*v1.LocalServiceSecretValueResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LocalService.SecretValue is not implemented")
 }
 
 type localServiceClient struct {
@@ -454,6 +486,14 @@ func (c *localServiceClient) Devices(ctx context.Context, req *v1.LocalServiceDe
 func (c *localServiceClient) ShareFolders(ctx context.Context, req *v1.LocalServiceShareFoldersRequest) (*v1.LocalServiceShareFoldersResponse, error) {
 	var res v1.LocalServiceShareFoldersResponse
 	if err := c.client.CallUnary(ctx, localServiceShareFoldersSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *localServiceClient) SecretValue(ctx context.Context, req *v1.LocalServiceSecretValueRequest) (*v1.LocalServiceSecretValueResponse, error) {
+	var res v1.LocalServiceSecretValueResponse
+	if err := c.client.CallUnary(ctx, localServiceSecretValueSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -547,6 +587,18 @@ func (h localServiceHandler) shareFolders(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.ShareFolders(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h localServiceHandler) secretValue(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LocalServiceSecretValueRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SecretValue(ctx, &req)
 	if err != nil {
 		return err
 	}

@@ -1630,3 +1630,20 @@ func TestFailedSecretSyncIsRetried(t *testing.T) {
 		x.wantSecretSyncs()
 	})
 }
+
+// NamesSecret says whether a container of the list names a secret: none
+// before the first list, which it says it lacks.
+func TestReconcilerNamesSecret(t *testing.T) {
+	c := clock.NewFake(t0)
+	r := workload.NewReconciler(workloadtest.New(c), workloadtest.NewStorage(), workloadtest.NewValues(), c, slog.New(&logtest.Lines{}))
+	if named, listed := r.NamesSecret("a/TOKEN"); named || listed {
+		t.Errorf("before the first list, NamesSecret = %v, %v; want false, false", named, listed)
+	}
+	r.SetList([]workload.Spec{spec("b", 1), secretSpec("a", "a/TOKEN", "")})
+	if named, listed := r.NamesSecret("a/TOKEN"); !named || !listed {
+		t.Errorf("NamesSecret of a secret a names = %v, %v; want true, true", named, listed)
+	}
+	if named, listed := r.NamesSecret("b/TOKEN"); named || !listed {
+		t.Errorf("NamesSecret of a secret none names = %v, %v; want false, true", named, listed)
+	}
+}

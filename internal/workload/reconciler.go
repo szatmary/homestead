@@ -292,6 +292,19 @@ func (r *Reconciler) Run(ctx context.Context) error {
 	}
 }
 
+// NamesSecret says whether a container of the node's list names the secret
+// name, and whether the node has its list yet.
+func (r *Reconciler) NamesSecret(name string) (named, listed bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.list {
+		if slices.ContainsFunc(s.Secrets, func(use SecretUse) bool { return use.Name == name }) {
+			return true, true
+		}
+	}
+	return false, r.listed
+}
+
 // Statuses returns the status of each container, as the last pass found
 // it, sorted by name. It is a copy, and safe to call from any goroutine.
 func (r *Reconciler) Statuses() []Status {

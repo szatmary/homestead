@@ -9,11 +9,11 @@ import "homestead/v1/records.proto";
 import "homestead/v1/storage.proto";
 
 // LocalService is the daemon's local socket (spec §5, "Local commands"): the
-// calls that `homestead init`, `join`, `leave`, `status`, `reset-password`
-// and `fix` make to the daemon on the same machine. The daemon serves it as
-// plain HTTP on a Unix socket, mode 0600, that only the daemon's account and
-// root can open. Opening the socket is the credential, so no call takes a
-// login.
+// calls that `homestead init`, `join`, `leave`, `status`, `reset-password`,
+// `fix` and `secret-value` make to the daemon on the same machine. The
+// daemon serves it as plain HTTP on a Unix socket, mode 0600, that only the
+// daemon's account and root can open. Opening the socket is the credential,
+// so no call takes a login.
 //
 // Errors are Connect error codes. A call that the daemon's state does not
 // allow is refused with FailedPrecondition, and the message names the state.
@@ -113,6 +113,15 @@ service LocalService {
   // shares yet, as just after the daemon starts, and when a folder's check
   // takes over 10 seconds, as on a network filesystem that hangs.
   rpc ShareFolders(LocalServiceShareFoldersRequest) returns (LocalServiceShareFoldersResponse);
+  // SecretValue returns the value of a secret that a container in this
+  // node's list names, for `homestead secret-value`, which Podman runs as
+  // each such container starts (its shell secret driver). NotFound when no
+  // container on this node names it, as on a node that is not a member;
+  // FailedPrecondition when this node has no value for it, as a worker that
+  // has not heard from a node that holds a store since it started;
+  // Unavailable on a member that has no list of its containers yet, as just
+  // after the daemon starts.
+  rpc SecretValue(LocalServiceSecretValueRequest) returns (LocalServiceSecretValueResponse);
 }
 
 // DaemonState is the daemon's state (spec §5, "Daemon states").
@@ -274,6 +283,14 @@ message LocalServiceShareFoldersRequest {}
 
 message LocalServiceShareFoldersResponse {
   repeated LocalShareFolder folders = 1; // ordered by path, each once
+}
+
+message LocalServiceSecretValueRequest {
+  string name = 1; // the secret's name
+}
+
+message LocalServiceSecretValueResponse {
+  bytes value = 1; // the secret's value
 }
 
 // LocalShareFolder is the folder of a writable share on this node.

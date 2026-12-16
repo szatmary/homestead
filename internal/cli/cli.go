@@ -10,7 +10,8 @@
 //   - input.go: what a command reads from standard input;
 //   - answer.go: how a command reads the error of a call it made;
 //   - local.go: the local commands, which call this machine's daemon on its
-//     local socket: init, join, leave, status, reset-password, fix;
+//     local socket: init, join, leave, status, reset-password, fix, and
+//     secret-value, which Podman runs;
 //   - fix.go: homestead fix, which runs the commands that need root;
 //   - sharefix.go: its step for share folders;
 //   - status.go: how status shows the node;
@@ -43,7 +44,8 @@ import (
 )
 
 // Usage is the usage of the homestead binary: every command it takes, the
-// node's own and the tool's, in one text, which cmd/homestead prints too.
+// node's own and the tool's, in one text, which cmd/homestead prints too;
+// but secret-value, which Podman runs, not people.
 const Usage = `usage:
   homestead daemon [--data-dir DIR] [--listen IP:PORT] [--log-file FILE]
                                        run this machine's node, logging to stderr,
@@ -270,6 +272,7 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"status":         c.status,
 		"reset-password": c.resetPassword,
 		"fix":            c.fix,
+		"secret-value":   c.secretValue,
 
 		"login":           c.login,
 		"nodes":           c.nodes,
