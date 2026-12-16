@@ -11,12 +11,13 @@ import RemoveWorkloadDialog from "./RemoveWorkloadDialog.svelte";
 
 const BOX = "Also delete its folders on every node";
 
-function held(withFolders: boolean): HeldWorkload {
+function held(withFolders: boolean, synced: string[] = []): HeldWorkload {
   const fields = create(WorkloadFieldsSchema, {
     image: "nginx",
     copies: 1,
     failover: Failover.MOVE,
     local: withFolders ? ["/data"] : [],
+    synced,
   });
   return { ...container("web", "nginx", [WorkloadState.RUNNING], { fields }), fields };
 }
@@ -44,6 +45,15 @@ describe("RemoveWorkloadDialog", () => {
 
   it("sends deleteData true once the box is ticked", async () => {
     const p = props(held(true));
+    render(RemoveWorkloadDialog, { props: p });
+    await fireEvent.click(screen.getByRole("checkbox", { name: BOX }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(p.onremoved).toHaveBeenCalled());
+    expect(p.remove.mock.calls[0]?.[0]).toMatchObject({ name: "web", deleteData: true });
+  });
+
+  it("offers the box for a container with Synced folders only, whose copies it deletes", async () => {
+    const p = props(held(false, ["/config"]));
     render(RemoveWorkloadDialog, { props: p });
     await fireEvent.click(screen.getByRole("checkbox", { name: BOX }));
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));

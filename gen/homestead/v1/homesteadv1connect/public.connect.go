@@ -1660,10 +1660,10 @@ type WorkloadsServiceClient interface {
 	// Remove removes a container: each node that runs a copy of it stops and
 	// removes the copy, and the leader deletes its assignment. Access: write.
 	// NotFound when no container has the name. With delete_data, its Local
-	// folders are deleted on every node, as each can, and a container made
-	// again with the name never finds them; Aborted if one is made as it is
-	// removed. Without, they stay, and a container made again with the name
-	// finds them.
+	// folders and its copies of Synced folders are deleted on every node, as
+	// each can, and a container made again with the name never finds them;
+	// Aborted if one is made as it is removed. Without, they stay, and a
+	// container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
@@ -1745,10 +1745,10 @@ type WorkloadsServiceHandler interface {
 	// Remove removes a container: each node that runs a copy of it stops and
 	// removes the copy, and the leader deletes its assignment. Access: write.
 	// NotFound when no container has the name. With delete_data, its Local
-	// folders are deleted on every node, as each can, and a container made
-	// again with the name never finds them; Aborted if one is made as it is
-	// removed. Without, they stay, and a container made again with the name
-	// finds them.
+	// folders and its copies of Synced folders are deleted on every node, as
+	// each can, and a container made again with the name never finds them;
+	// Aborted if one is made as it is removed. Without, they stay, and a
+	// container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
