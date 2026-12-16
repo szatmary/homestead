@@ -149,17 +149,17 @@ No call returns a secret's value.
 
 ### WorkloadsService: containers
 
-| Method                              | Access | Does                                                              |
-| ----------------------------------- | ------ | ----------------------------------------------------------------- |
-| `WorkloadsService/List`             | read   | Returns every container, and the shares.                          |
-| `WorkloadsService/Watch`            | read   | Streams the containers and the shares.                            |
-| `WorkloadsService/Create`           | write  | Stores a new container and its secrets, for the leader to place.  |
-| `WorkloadsService/Update`           | write  | Replaces a container's definition, and the values of its secrets. |
-| `WorkloadsService/Remove`           | write  | Removes a container, and its folders and secrets if asked.        |
-| `WorkloadsService/Move`             | write  | Moves a container's copy off a disconnected node.                 |
-| `WorkloadsService/FieldsFromFile`   | read   | Reads the editor's fields out of a container file.                |
-| `WorkloadsService/FileFromFields`   | read   | Writes the container file for the editor's fields.                |
-| `WorkloadsService/ImageFolders`     | write  | Lists the folders an image names as its volumes.                  |
+| Method                            | Access | Does                                                                                      |
+| --------------------------------- | ------ | ----------------------------------------------------------------------------------------- |
+| `WorkloadsService/List`           | read   | Returns every container, and the shares.                                                  |
+| `WorkloadsService/Watch`          | read   | Streams the containers and the shares.                                                    |
+| `WorkloadsService/Create`         | write  | Stores a new container and its secrets, for the leader to place. At most 256 KiB in all.  |
+| `WorkloadsService/Update`         | write  | Replaces a container's definition, and the values of its secrets. At most 256 KiB in all. |
+| `WorkloadsService/Remove`         | write  | Removes a container, and its folders and secrets if asked.                                |
+| `WorkloadsService/Move`           | write  | Moves a container's copy off a disconnected node.                                         |
+| `WorkloadsService/FieldsFromFile` | read   | Reads the editor's fields out of a container file.                                        |
+| `WorkloadsService/FileFromFields` | read   | Writes the container file for the editor's fields.                                        |
+| `WorkloadsService/ImageFolders`   | write  | Lists the folders an image names as its volumes.                                          |
 
 A container's environment variable can take its value from a secret: the
 file's line `Secret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM`.

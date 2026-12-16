@@ -164,15 +164,16 @@ type Config struct {
 // maxRequestBytes is the most bytes the API reads of a request's message: a
 // larger one is ResourceExhausted, as Connect answers it, and is read no
 // further, which matters most on the calls anyone may make. The largest a
-// caller may send is a WorkloadsService.Create or Update of a file of
-// quadlet.MaxFileBytes, 64 KiB, which fits in JSON, with its quotes and its
-// line ends escaped, with room to spare; a file made of control characters,
-// which JSON escapes to six bytes each, may not. A file over 64 KiB that the
-// limit admits reaches quadlet.Check, which refuses it as InvalidArgument. A
-// SecretsService.Set of a value of records.MaxSecretBytes, 16 KiB, named in
-// up to 128 bytes, is some 22 KiB in JSON, with its base64. A value over
-// 16 KiB that the limit admits reaches Set, which refuses it as
-// InvalidArgument (checkSecretValue).
+// caller may send is a WorkloadsService.Create or Update: a file of
+// quadlet.MaxFileBytes, 64 KiB, some 70 KiB in JSON with its quotes and its
+// line ends escaped (one made of control characters, which JSON escapes to
+// six bytes each, may not fit), and a value of up to records.MaxSecretBytes,
+// 16 KiB, for each secret it names, some 22 KiB in JSON with its base64 and
+// its name. The limit is of the whole request: a file of 64 KiB fits with
+// some eight values of 16 KiB in JSON, twelve in binary. A SecretsService.Set
+// of one such value is some 22 KiB. A file over 64 KiB, or a value over
+// 16 KiB, that the limit admits reaches quadlet.Check, or checkNewValue or
+// checkSecretValue, which refuses it as InvalidArgument.
 const maxRequestBytes = 256 << 10
 
 // Mount serves the public API on mux, each of its services under its path,
