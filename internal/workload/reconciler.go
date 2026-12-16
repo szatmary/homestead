@@ -138,12 +138,15 @@ type container struct {
 	// read once; nil if none was, or its read failed. It lasts as long as the
 	// container is in the list (spec §5.11).
 	failure *failure
+	// secrets are the secrets it names, as the list last gave it; none
+	// before a list, which alone says (redact).
+	secrets []SecretUse
 }
 
 // failure is the log of one run of a container's unit that failed.
 type failure struct {
-	invocation string // the run's invocation ID
-	detail     string // Status.Detail for it
+	invocation string   // the run's invocation ID
+	lines      []string // the last lines it wrote, as FailedRun read them, which a report blanks the secrets' values in (redact)
 }
 
 // NewReconciler returns the Reconciler of e, whose containers' folders s
@@ -450,6 +453,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	mountedSince := map[string]time.Time{}  // of each one with folders
 	for _, s := range list {
 		c := r.container(s.Name)
+		c.secrets = s.Secrets
 		if low := s.lowPorts(start); len(low) > 0 {
 			detail := fmt.Sprintf("port %d below %d: %s", low[0], start, doctor.FixCommand)
 			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
@@ -680,23 +684,64 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 }
 
 // failedDetail says why the container's unit, u, which failed, did: "failed: "
-// and the last lines its run wrote to its logs. The logs are read once per
-// run, which the invocation ID tells apart. A log that cannot be read, or a
-// unit with no run, is said, with systemd's result beside it, and is tried
-// again on the next pass.
+// and the last lines its run wrote to its logs, with the values of its
+// secrets blanked (redact). The logs are read once per run, which the
+// invocation ID tells apart. A log that cannot be read, or a unit with no
+// run, is said, with systemd's result beside it, and is tried again on the
+// next pass.
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
 	if strings.Trim(u.InvocationID, "0") == "" {
 		return unreadable(errors.New("the unit has no invocation ID"), u)
 	}
-	if c.failure != nil && c.failure.invocation == u.InvocationID {
-		return c.failure.detail
+	if c.failure == nil || c.failure.invocation != u.InvocationID {
+		lines, err := r.engine.FailedRun(ctx, name, u.ExitStatus)
+		if err != nil {
+			return unreadable(err, u)
+		}
+		c.failure = &failure{invocation: u.InvocationID, lines: lines}
 	}
-	lines, err := r.engine.FailedRun(ctx, name, u.ExitStatus)
-	if err != nil {
-		return unreadable(err, u)
+	return "failed: " + strings.Join(r.redact(c.secrets, c.failure.lines), "\n")
+}
+
+// secretRedaction stands in a failure report for a secret's value.
+const secretRedaction = "••••"
+
+// redact returns lines with each value of the secrets that uses name, as
+// this node has it now, replaced by secretRedaction, wherever it appears:
+// each line of the value, since a log splits one that spans lines. A line
+// of a value that holds only white space is not blanked, nor is a value
+// printed encoded, as in base64, which is not found; a secret with no value
+// here blanks nothing. It is redone for each report, so that a report made
+// before the node had its list, which alone names the secrets, is blanked
+// once it has.
+func (r *Reconciler) redact(uses []SecretUse, lines []string) []string {
+	var pieces []string
+	for _, use := range uses {
+		value, _, ok := r.values.Value(use.Name)
+		if !ok {
+			continue
+		}
+		for piece := range strings.Lines(string(value)) {
+			if piece = strings.TrimRight(piece, "\r\n"); strings.TrimSpace(piece) != "" {
+				pieces = append(pieces, piece)
+			}
+		}
 	}
-	c.failure = &failure{invocation: u.InvocationID, detail: "failed: " + strings.Join(lines, "\n")}
-	return c.failure.detail
+	if len(pieces) == 0 {
+		return lines
+	}
+	// Where two start at the same place, the longer is replaced.
+	slices.SortFunc(pieces, func(a, b string) int { return len(b) - len(a) })
+	oldNew := make([]string, 0, 2*len(pieces))
+	for _, piece := range pieces {
+		oldNew = append(oldNew, piece, secretRedaction)
+	}
+	blank := strings.NewReplacer(oldNew...)
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		out[i] = blank.Replace(line)
+	}
+	return out
 }
 
 // unreadable is the detail of a failed unit whose run's log cannot be

@@ -1647,3 +1647,74 @@ func TestReconcilerNamesSecret(t *testing.T) {
 		t.Errorf("NamesSecret of a secret none names = %v, %v; want false, true", named, listed)
 	}
 }
+
+// A failed container's report has each value of a secret it names blanked,
+// wherever its lines hold it: twice in a line, inside a longer word, and
+// each line of a value that spans lines. Another container's lines are left
+// as they are, though they hold the value.
+func TestFailedDetailBlanksTheContainersSecretValues(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "s3cr3t", "1")
+		x.values.Set("a/KEY", "key-line-one\r\nkey-line-two\n", "1")
+		a := secretSpec("a", "a/TOKEN", "1")
+		a.Secrets = append(a.Secrets, workload.SecretUse{Name: "a/KEY", Target: "KEY", Version: "1"})
+		b := spec("b", 1)
+		for _, s := range []workload.Spec{a, b} {
+			x.engine.Install(s, failedUnit(run1))
+			x.engine.SetStartsTo(s.Name, "failed")
+		}
+		x.engine.SetFailedRun("a", []string{"token s3cr3t, and s3cr3t again", "Bearer xs3cr3ty", "key-line-one", "key-line-two", "done"})
+		x.engine.SetFailedRun("b", []string{"b printed s3cr3t"})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{a, b})
+		x.start()
+		x.wantStatuses(
+			workload.Status{Name: "a", State: workload.StateFailed, NextStart: t0.Add(workload.StartLimit), Detail: "failed: token ••••, and •••• again\nBearer x••••y\n••••\n••••\ndone"},
+			workload.Status{Name: "b", State: workload.StateFailed, NextStart: t0.Add(workload.StartLimit), Detail: "failed: b printed s3cr3t"},
+		)
+	})
+}
+
+// A secret this node has no value for, as one whose value went while the
+// log was read, blanks nothing.
+func TestFailedDetailWithNoValueBlanksNothing(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "s3cr3t", "1")
+		a := secretSpec("a", "a/TOKEN", "1")
+		x.engine.Install(a, failedUnit(run1))
+		x.engine.SetStartsTo("a", "failed")
+		x.engine.SetFailedRun("a", []string{"token s3cr3t"})
+		x.engine.During("FailedRun a", func(context.Context) error {
+			x.values.Delete("a/TOKEN")
+			return nil
+		})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{a})
+		x.start()
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, NextStart: t0.Add(workload.StartLimit), Detail: "failed: token s3cr3t"})
+	})
+}
+
+// Before the node has its list, which alone names a container's secrets, a
+// report blanks nothing; once the list comes, the next blanks the values.
+func TestFailedDetailBlanksOnceTheListComes(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "s3cr3t", "1")
+		a := secretSpec("a", "a/TOKEN", "1")
+		x.engine.Install(a, failedUnit(run1))
+		x.engine.SetStartsTo("a", "failed")
+		x.engine.SetFailedRun("a", []string{"token s3cr3t"})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		wantDetail := func(want string) {
+			x.t.Helper()
+			if s := x.r.Statuses(); len(s) != 1 || s[0].Detail != want {
+				x.t.Errorf("the statuses are %+v, want a's detail %q", s, want)
+			}
+		}
+		wantDetail("failed: token s3cr3t")
+		x.r.SetList([]workload.Spec{a})
+		x.settle()
+		wantDetail("failed: token ••••")
+	})
+}
