@@ -256,7 +256,7 @@ func TestNodeThatDidNotLeadHandsNothingOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.applied(stored); err != nil {
+	if err := core.applied(stored[0]); err != nil {
 		t.Fatal(err)
 	}
 	r.reconcile()

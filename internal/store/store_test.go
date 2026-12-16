@@ -180,6 +180,65 @@ func TestApplyBatchRefusesFutureStamp(t *testing.T) {
 	}
 }
 
+// WriteBatch stores this node's own records, values and deletion markers,
+// each with a fresh stamp, in one transaction, and announces them in order.
+func TestWriteBatch(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	gone := mustPut(t, s, c, Key{KindSecret, "gone"}, "old", false)
+	ch, cancel := s.Subscribe()
+	defer cancel()
+	before := committedWrites(t, s)
+
+	stored, err := s.WriteBatch(c, []Record{
+		{Key: Key{KindSecret, "new"}, Value: []byte("sealed")},
+		{Key: Key{KindWorkload, "jellyfin"}, Value: []byte("file")},
+		{Key: gone.Key, Deleted: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := committedWrites(t, s) - before; got != 1 {
+		t.Errorf("WriteBatch committed %d write transactions, want 1", got)
+	}
+	if len(stored) != 3 || stored[0].Stamp.Compare(gone.Stamp) <= 0 || stored[1].Stamp.Compare(stored[0].Stamp) <= 0 || stored[2].Stamp.Compare(stored[1].Stamp) <= 0 {
+		t.Fatalf("WriteBatch = %+v, want the three records with fresh stamps, in order", stored)
+	}
+	for i, want := range stored {
+		if got, ok, err := s.Lookup(want.Key); err != nil || !ok || !reflect.DeepEqual(got, want) {
+			t.Errorf("Lookup(%v) = %+v, %v, %v; want %+v", want.Key, got, ok, err, want)
+		}
+		if got := receive(t, ch); !reflect.DeepEqual(got, want) {
+			t.Errorf("announcement %d = %+v, want %+v", i, got, want)
+		}
+	}
+}
+
+// A batch one of whose records loses to the record at its key, as to a
+// sticky one, stores none of them, and announces nothing.
+func TestWriteBatchIsAllOrNothing(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	sticky := mustPut(t, s, c, Key{KindNode, "n"}, "removed", true)
+	ch, cancel := s.Subscribe()
+	defer cancel()
+
+	_, err := s.WriteBatch(c, []Record{
+		{Key: Key{KindSecret, "s"}, Value: []byte("sealed")},
+		{Key: sticky.Key, Value: []byte("back")},
+	})
+	if !errors.Is(err, errSuperseded) {
+		t.Fatalf("WriteBatch over a sticky record = %v, want errSuperseded", err)
+	}
+	if got := state(t, s); !reflect.DeepEqual(got, []Record{sticky}) {
+		t.Errorf("state = %+v, want only the sticky record", got)
+	}
+	sentinel := mustPut(t, s, c, Key{KindSetting, "sentinel"}, "s", false)
+	if got := receive(t, ch); !reflect.DeepEqual(got, sentinel) {
+		t.Errorf("first announcement = %+v, want the sentinel: a record of the refused batch was announced", got)
+	}
+}
+
 func TestApplyBatchStoresAndAnnouncesOnlyWinners(t *testing.T) {
 	s := newStore(t)
 	c := newClock(clock.NewFake(epoch))

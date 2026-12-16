@@ -79,6 +79,12 @@ type Node interface {
 	// DeleteIf deletes as Delete does, only if cond returns nil, as WriteIf
 	// does.
 	DeleteIf(k store.Key, cond func(current store.Record, ok bool) error) error
+	// WriteRecords writes the records next returns, values and deletions, in
+	// one write: all of them or none, each only if it passes records.Check,
+	// and none a node record. next runs under the node's write lock, with
+	// the store, as WriteIf's cond does; its error is returned as it is, and
+	// nothing is written. It returns the stamp of each record, in order.
+	WriteRecords(next func(*store.Store) ([]store.Record, error)) ([]hlc.Stamp, error)
 	// SelfReport is this node's own report, as its heartbeats carry it: its
 	// Doctor's checks, the state of each of its containers, and its devices.
 	SelfReport() membership.Report
