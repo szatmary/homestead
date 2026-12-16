@@ -67,6 +67,12 @@ full web UI.
 Supported platforms: Linux on arm64 and amd64 (Raspberry Pi included), and
 macOS on Apple silicon. Windows is not a goal for now.
 
+## Documentation
+
+- [Storage](docs/storage.md): the folders a container keeps its files in,
+  shares, and Synced folders.
+- [API](docs/api.md): calling the API from scripts.
+
 ## Design documents
 
 - [Architecture](docs/superpowers/specs/2026-12-02-homestead-architecture-design.md):
