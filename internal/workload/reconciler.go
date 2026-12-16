@@ -416,9 +416,9 @@ func (r *Reconciler) waitForList(ctx context.Context, name string, c *container)
 // container in list. The containers that left the list are removed before
 // the folders are mounted, so that their units stop while their folders are
 // still there, and the engine is given the list's secrets before any file is
-// written (syncSecrets). A container that names a secret this node has no value for,
-// or whose folders aren't ready, is stopped, and its file left as it is,
-// until it has, or they are (hold).
+// written (syncSecrets). A container that names a secret this node has no
+// value for, or whose folders aren't ready, is stopped, and its file left as
+// it is, until it has, or they are (hold).
 func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	o := newOutcome()
 	listed := make(map[string]bool, len(list))

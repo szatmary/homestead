@@ -200,13 +200,13 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 // a worker has none of until its first member list since it started (spec
 // §6.4, step 1); its erase records the folders it deletes, and its share
 // records where the shares of their Remote folders are, and which it serves
-// (setWorkloads). A list that
-// ranks this node calls for its promotion to leader-eligible (spec §12, "Role
-// changes"): takeMembers makes ready the files of a node that holds a store
-// (promote), and returns the *roleChange that ends the run, which Run
-// completes. A promotion that fails is an error, wrapping errPromotion,
-// logged at Error: it ends the stream, which followMembers follows again at
-// the next membership.Interval, and so tries the promotion again.
+// (setWorkloads). A list that ranks this node calls for its promotion to
+// leader-eligible (spec §12, "Role changes"): takeMembers makes ready the
+// files of a node that holds a store (promote), and returns the *roleChange
+// that ends the run, which Run completes. A promotion that fails is an
+// error, wrapping errPromotion, logged at Error: it ends the stream, which
+// followMembers follows again at the next membership.Interval, and so tries
+// the promotion again.
 func (c *Core) takeMembers(list join.MemberList) error {
 	l, err := listedWorkloads(list)
 	if err != nil {

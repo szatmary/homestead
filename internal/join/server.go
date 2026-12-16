@@ -83,9 +83,10 @@ const (
 // of the same names describe each. It is declared here because the daemon
 // serves the Server. Store is called only on the leader, and for Members on
 // a node that holds a store: a worker holds none. So is Keyring, with which
-// Members opens the values of the secrets the caller's containers name. UpdateNode, the one way a
-// node record is written, refuses a node that does not lead, naming the
-// leader (daemon.ErrNotLeader, daemon.ErrNoLeader), before it reads anything.
+// Members opens the values of the secrets the caller's containers name.
+// UpdateNode, the one way a node record is written, refuses a node that does
+// not lead, naming the leader (daemon.ErrNotLeader, daemon.ErrNoLeader),
+// before it reads anything.
 // RemoveNode refuses a node whose record is REMOVED already with an error
 // that satisfies errors.Is(err, ErrRemovedAlready), and, unless force is
 // set, one whose Synced containers didn't move off it first with a
