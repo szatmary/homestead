@@ -666,7 +666,8 @@ service SecretsService {
   rpc Set(SecretsServiceSetRequest) returns (SecretsServiceSetResponse);
   // Delete deletes a secret. Access: write. InvalidArgument for a malformed
   // name; PermissionDenied for a name under "system/"; NotFound when no
-  // secret has the name.
+  // secret has the name; FailedPrecondition, "used by X, Y", naming the
+  // containers that name the secret, sorted, when any does.
   rpc Delete(SecretsServiceDeleteRequest) returns (SecretsServiceDeleteResponse);
   // ListNames lists the secrets' names. Access: read.
   rpc ListNames(SecretsServiceListNamesRequest) returns (SecretsServiceListNamesResponse);
@@ -817,8 +818,9 @@ service WorkloadsService {
   // NotFound when no container has the name. With delete_data, its Local
   // folders and its copies of Synced folders are deleted on every node, as
   // each can, and a container made again with the name never finds them;
-  // Aborted if one is made as it is removed. Without, they stay, and a
-  // container made again with the name finds them.
+  // the secrets it names that no other container names are deleted with it,
+  // in the same write; Aborted if one is made as it is removed. Without,
+  // they stay, and a container made again with the name finds them.
   rpc Remove(WorkloadsServiceRemoveRequest) returns (WorkloadsServiceRemoveResponse);
   // Move takes the copy of a container with Failover=stay off a node that
   // is disconnected, and places it on another node, as the placement rule

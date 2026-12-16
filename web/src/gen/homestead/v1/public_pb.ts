@@ -3690,7 +3690,8 @@ export const SecretsService: GenService<{
   /**
    * Delete deletes a secret. Access: write. InvalidArgument for a malformed
    * name; PermissionDenied for a name under "system/"; NotFound when no
-   * secret has the name.
+   * secret has the name; FailedPrecondition, "used by X, Y", naming the
+   * containers that name the secret, sorted, when any does.
    *
    * @generated from rpc homestead.v1.SecretsService.Delete
    */
@@ -3841,8 +3842,9 @@ export const WorkloadsService: GenService<{
    * NotFound when no container has the name. With delete_data, its Local
    * folders and its copies of Synced folders are deleted on every node, as
    * each can, and a container made again with the name never finds them;
-   * Aborted if one is made as it is removed. Without, they stay, and a
-   * container made again with the name finds them.
+   * the secrets it names that no other container names are deleted with it,
+   * in the same write; Aborted if one is made as it is removed. Without,
+   * they stay, and a container made again with the name finds them.
    *
    * @generated from rpc homestead.v1.WorkloadsService.Remove
    */

@@ -309,3 +309,78 @@ func TestFieldsFromFileRefusesASecretFile(t *testing.T) {
 		t.Errorf("FieldsFromFile with Secret=foo = %v, %v; want the problem Secret= takes only type=env, and no fields", read, err)
 	}
 }
+
+// Remove with delete_data deletes the secrets only the container names, in
+// the write that removes it; a secret another container names stays.
+// Without delete_data every secret stays, as the container's folders do.
+func TestRemoveDeletesTheSecretsOnlyItNamed(t *testing.T) {
+	n := newFakeNode(t)
+	n.holdDataKey(t)
+	s := n.service(t)
+	both := claimFile + "Secret=shared,type=env,target=DB_PASSWORD\n"
+	createWith(t, s, "jellyfin", both, map[string][]byte{"jellyfin/PLEX_CLAIM": []byte("a"), "shared": []byte("b")})
+	createWith(t, s, "immich-server", sharedFile, nil)
+	createWith(t, s, "mediaserver", "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=mediaserver/TOKEN,type=env,target=TOKEN\n", map[string][]byte{"mediaserver/TOKEN": []byte("c")})
+
+	if _, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "mediaserver"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := n.secretValue(t, "mediaserver/TOKEN"); !ok {
+		t.Error("Remove without delete_data deleted the secret mediaserver/TOKEN")
+	}
+
+	before := n.writesMade()
+	if _, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "jellyfin", DeleteData: true}); err != nil {
+		t.Fatal(err)
+	}
+	// One write marks the folders for deletion, and one removes the
+	// container with its secret.
+	if got := n.writesMade() - before; got != 2 {
+		t.Errorf("Remove with delete_data made %d writes, want 2", got)
+	}
+	if _, ok := n.secretValue(t, "jellyfin/PLEX_CLAIM"); ok {
+		t.Error("Remove with delete_data kept the secret only jellyfin named")
+	}
+	if value, ok := n.secretValue(t, "shared"); !ok || value != "b" {
+		t.Errorf("the secret shared = %q, %v; want it kept, as immich-server names it", value, ok)
+	}
+}
+
+// SecretsService.Delete refuses a secret a container names, and says which,
+// as it finds them under the write lock: here a container that names it is
+// saved after Delete is called.
+func TestDeleteRefusesASecretInUse(t *testing.T) {
+	n := newFakeNode(t)
+	n.holdDataKey(t)
+	s := n.service(t)
+	createWith(t, s, "immich-server", sharedFile, map[string][]byte{"shared": []byte("v")})
+	createWith(t, s, "immich-db", sharedFile, nil)
+	secretsSvc := secretsService{node: n}
+	_, err := secretsSvc.Delete(t.Context(), &pb.SecretsServiceDeleteRequest{Name: "shared"})
+	wantCode(t, "Delete of a secret two containers name", err, connect.CodeFailedPrecondition, "used by immich-db, immich-server")
+
+	n.setSecret(t, "loose", "v")
+	value, err := records.WorkloadValue("jellyfin", []byte(strings.Replace(sharedFile, "shared", "loose", 1)), start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	racing := &interleavingNode{fakeNode: n, between: func() {
+		if _, err := n.st.Put(n.stamp, store.Key{Kind: store.KindWorkload, ID: "jellyfin"}, value, false); err != nil {
+			t.Error(err)
+		}
+	}}
+	_, err = secretsService{node: racing}.Delete(t.Context(), &pb.SecretsServiceDeleteRequest{Name: "loose"})
+	wantCode(t, "Delete of a secret a container named meanwhile", err, connect.CodeFailedPrecondition, "used by jellyfin")
+	if _, ok := n.secretValue(t, "loose"); !ok {
+		t.Error("the secret loose is gone, though jellyfin names it")
+	}
+
+	if _, err := (workloadsService{node: n}).Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "jellyfin"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretsSvc.Delete(t.Context(), &pb.SecretsServiceDeleteRequest{Name: "loose"}); err != nil {
+		t.Errorf("Delete of a secret no container names = %v", err)
+	}
+	_, err = secretsSvc.Delete(t.Context(), &pb.SecretsServiceDeleteRequest{Name: "loose"})
+	wantCode(t, "Delete of a secret deleted", err, connect.CodeNotFound, "loose")
+}

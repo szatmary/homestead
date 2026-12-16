@@ -375,14 +375,15 @@ func noContainer(name string) error {
 
 // Remove deletes the container's record, only if the container exists: the
 // check and the delete are one step under the node's write lock. Its Local
-// folders stay; with delete_data, they are marked for deletion on every node
-// (an erase record of the container's creation). The mark is written first:
-// no node then sees a container made again under the name without it, and
-// takes the folders it deletes. If the container then can't be deleted, the
-// mark is taken back.
+// folders and its secrets stay; with delete_data, its folders are marked for
+// deletion on every node (an erase record of the container's creation), and
+// the secrets that no other container names are deleted with its record
+// (unusedSecrets). The mark is written first: no node then sees a container
+// made again under the name without it, and takes the folders it deletes.
+// If the container then can't be deleted, the mark is taken back.
 func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
 	name := req.GetName()
-	key := store.Key{Kind: store.KindWorkload, ID: name}
+	key := workloadKey(name)
 	if !req.GetDeleteData() {
 		if err := s.node.DeleteIf(key, func(_ store.Record, ok bool) error {
 			if !ok {
@@ -409,18 +410,21 @@ func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemo
 	if err != nil {
 		return nil, fmt.Errorf("container %s is not removed: its folders can't be marked for deletion: %w", name, err)
 	}
-	err = s.node.DeleteIf(key, func(current store.Record, ok bool) error {
-		if !ok {
-			return noContainer(name)
+	_, err = s.node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
+		now, ok, err := records.WorkloadNamed(st, name)
+		switch {
+		case err != nil:
+			return nil, err
+		case !ok:
+			return nil, noContainer(name)
+		case !now.Created.Equal(w.Created):
+			return nil, errChanged
 		}
-		now, err := records.CheckedWorkload(current)
+		unused, err := unusedSecrets(st, name, now.Secrets, nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if !now.Created.Equal(w.Created) {
-			return errChanged
-		}
-		return nil
+		return append([]store.Record{{Key: key, Deleted: true}}, unused...), nil
 	})
 	if err != nil {
 		if undo := s.node.Delete(mark); undo != nil {

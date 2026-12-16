@@ -1268,7 +1268,8 @@ type SecretsServiceClient interface {
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)
 	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
 	// name; PermissionDenied for a name under "system/"; NotFound when no
-	// secret has the name.
+	// secret has the name; FailedPrecondition, "used by X, Y", naming the
+	// containers that name the secret, sorted, when any does.
 	Delete(context.Context, *v1.SecretsServiceDeleteRequest) (*v1.SecretsServiceDeleteResponse, error)
 	// ListNames lists the secrets' names. Access: read.
 	ListNames(context.Context, *v1.SecretsServiceListNamesRequest) (*v1.SecretsServiceListNamesResponse, error)
@@ -1288,7 +1289,8 @@ type SecretsServiceHandler interface {
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)
 	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
 	// name; PermissionDenied for a name under "system/"; NotFound when no
-	// secret has the name.
+	// secret has the name; FailedPrecondition, "used by X, Y", naming the
+	// containers that name the secret, sorted, when any does.
 	Delete(context.Context, *v1.SecretsServiceDeleteRequest) (*v1.SecretsServiceDeleteResponse, error)
 	// ListNames lists the secrets' names. Access: read.
 	ListNames(context.Context, *v1.SecretsServiceListNamesRequest) (*v1.SecretsServiceListNamesResponse, error)
@@ -1669,8 +1671,9 @@ type WorkloadsServiceClient interface {
 	// NotFound when no container has the name. With delete_data, its Local
 	// folders and its copies of Synced folders are deleted on every node, as
 	// each can, and a container made again with the name never finds them;
-	// Aborted if one is made as it is removed. Without, they stay, and a
-	// container made again with the name finds them.
+	// the secrets it names that no other container names are deleted with it,
+	// in the same write; Aborted if one is made as it is removed. Without,
+	// they stay, and a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
@@ -1761,8 +1764,9 @@ type WorkloadsServiceHandler interface {
 	// NotFound when no container has the name. With delete_data, its Local
 	// folders and its copies of Synced folders are deleted on every node, as
 	// each can, and a container made again with the name never finds them;
-	// Aborted if one is made as it is removed. Without, they stay, and a
-	// container made again with the name finds them.
+	// the secrets it names that no other container names are deleted with it,
+	// in the same write; Aborted if one is made as it is removed. Without,
+	// they stay, and a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule

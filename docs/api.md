@@ -133,11 +133,11 @@ No call returns a secret's value.
   one, and no container names one.
 - A value is at most 16384 bytes.
 
-| Method                       | Access | Does                          |
-| ---------------------------- | ------ | ----------------------------- |
-| `SecretsService/Set`         | write  | Stores a secret under a name. |
-| `SecretsService/Delete`      | write  | Deletes a secret.             |
-| `SecretsService/ListNames`   | read   | Lists the secrets' names.     |
+| Method                       | Access | Does                                      |
+| ---------------------------- | ------ | ----------------------------------------- |
+| `SecretsService/Set`         | write  | Stores a secret under a name.             |
+| `SecretsService/Delete`      | write  | Deletes a secret that no container names. |
+| `SecretsService/ListNames`   | read   | Lists the secrets' names.                 |
 
 ### SharesService: folders shared with containers
 
@@ -155,7 +155,7 @@ No call returns a secret's value.
 | `WorkloadsService/Watch`            | read   | Streams the containers and the shares.                            |
 | `WorkloadsService/Create`           | write  | Stores a new container and its secrets, for the leader to place.  |
 | `WorkloadsService/Update`           | write  | Replaces a container's definition, and the values of its secrets. |
-| `WorkloadsService/Remove`           | write  | Removes a container, and its folders if asked.                    |
+| `WorkloadsService/Remove`           | write  | Removes a container, and its folders and secrets if asked.        |
 | `WorkloadsService/Move`             | write  | Moves a container's copy off a disconnected node.                 |
 | `WorkloadsService/FieldsFromFile`   | read   | Reads the editor's fields out of a container file.                |
 | `WorkloadsService/FileFromFields`   | read   | Writes the container file for the editor's fields.                |
@@ -170,4 +170,5 @@ file's line `Secret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM`.
   name, each 1 to 16384 bytes. They are stored in the same write as the
   container. A secret the file names must exist, or come with a value.
 - Saving a container that no longer names a secret deletes the secret, in
-  the same write, when no other container names it.
+  the same write, when no other container names it. So does removing a
+  container with its data.
