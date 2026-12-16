@@ -671,13 +671,13 @@ describe("Workload", () => {
     confirm.mockRestore();
   });
 
-  it("offers to delete the folders of a container with some in the removal's box", async () => {
+  it("offers to delete the folders and secrets of a container with folders in the removal's box", async () => {
     const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, local: ["/data"] });
     renderPage(viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
     await screen.findByRole("table");
     await fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("checkbox", { name: "Also delete its folders on every node" })).toBeTruthy();
+    expect(within(dialog).getByRole("checkbox", { name: "Also delete its folders and secrets" })).toBeTruthy();
   });
 
   it("shows a failed Remove's error in the dialog and stays", async () => {

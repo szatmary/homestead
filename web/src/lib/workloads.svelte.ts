@@ -93,6 +93,12 @@ function checkedWorkload(w: Workload): HeldWorkload {
   if (!fields.allNodes && fields.copies < 1) {
     throw contractError(`${w.name} runs no copies and is not on all nodes`);
   }
+  // A view never carries a secret's value.
+  for (const e of fields.environment) {
+    if (e.secret !== "" && e.value !== "") {
+      throw contractError(`the variable ${e.key} of ${w.name} names a secret and has a value`);
+    }
+  }
   // A container whose image's platforms are not read yet, or were never read
   // as its first read failed, runs nowhere, no node has a reason, and it has
   // no spares.

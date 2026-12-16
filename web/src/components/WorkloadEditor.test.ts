@@ -1,5 +1,5 @@
-import { create, type MessageInitShape } from "@bufbuild/protobuf";
-import { Code, ConnectError } from "@connectrpc/connect";
+import { create, toJsonString, type MessageInitShape } from "@bufbuild/protobuf";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import HELLO_WORLD from "../../../examples/hello.container?raw";
@@ -43,14 +43,31 @@ const { RUNNING } = WorkloadState;
 
 type FieldsAnswer = MessageInitShape<typeof WorkloadsServiceFieldsFromFileResponseSchema>;
 
+// Every unary call the page made, by the method's name, with its request as
+// JSON. A Watch request is empty.
+let sent: { method: string; json: string }[] = [];
+
+// The transport, unchanged, except that it notes each unary call in sent.
+function noting(inner: Transport): Transport {
+  return {
+    unary(method, signal, timeoutMs, header, input, contextValues) {
+      sent.push({ method: method.name, json: toJsonString(method.input, create(method.input, input)) });
+      return inner.unary(method, signal, timeoutMs, header, input, contextValues);
+    },
+    stream: (method, signal, timeoutMs, header, input, contextValues) =>
+      inner.stream(method, signal, timeoutMs, header, input, contextValues),
+  };
+}
+
 // Shows the editor at hash, with view as the first Watch message (none when
-// undefined) and workloads answering its calls. Returns the Watch feed, for
-// later views.
+// undefined) and workloads and secrets answering its calls. Returns the
+// Watch feed, for later views.
 function renderEditor(
   hash: string,
   view: WorkloadsView | undefined,
   workloads: FixtureOverrides["workloads"] = {},
   nodes: FixtureOverrides["nodes"] = {},
+  secrets: FixtureOverrides["secrets"] = {},
 ): Feed<WorkloadsServiceWatchResponse> {
   location.hash = hash;
   const feed = new Feed<WorkloadsServiceWatchResponse>();
@@ -58,8 +75,9 @@ function renderEditor(
   const transport = fixtureTransport(undefined, {
     nodes,
     workloads: { watch: (_req, ctx) => feed.serve(ctx.signal), ...workloads },
+    secrets,
   });
-  render(App, { props: { clients: createClients(transport) } });
+  render(App, { props: { clients: createClients(noting(transport)) } });
   return feed;
 }
 
@@ -101,6 +119,7 @@ const WHOAMI_FILE = "[Container]\nImage=traefik/whoami\n";
 
 afterEach(() => {
   location.hash = "";
+  sent = [];
 });
 
 describe("WorkloadEditor", () => {
@@ -447,11 +466,254 @@ describe("WorkloadEditor", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("the environment note is shown", async () => {
-    renderEditor("#/workloads/new", viewOf());
-    expect(
-      await screen.findByText("Values here are not secret: anyone who can see this cluster can read them."),
-    ).toBeTruthy();
+  describe("secrets", () => {
+    const IMAGE = "jellyfin/jellyfin";
+    // A value the user types for a secret.
+    const TYPED = "claim-8d2f";
+    const encoded = (value: string) => new TextEncoder().encode(value);
+    // What the page shows in place of a secret's stored value.
+    const DOTS = "••••••••";
+    const JELLYFIN_FILE = `[Container]\nImage=${IMAGE}\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\n`;
+
+    // FileFromFields as the server answers the fields these tests send: the
+    // image, then a line for each variable, a Secret= line for one that names
+    // a secret.
+    function written(req: WorkloadsServiceFileFromFieldsRequest) {
+      const fields = req.fields;
+      if (fields === undefined) throw new Error("FileFromFields was sent no fields");
+      const lines = ["[Container]", `Image=${fields.image}`];
+      for (const e of fields.environment) {
+        lines.push(e.secret === "" ? `Environment=${e.key}=${e.value}` : `Secret=${e.secret},type=env,target=${e.key}`);
+      }
+      return { file: `${lines.join("\n")}\n` };
+    }
+
+    // jellyfin, stored, its variable PLEX_CLAIM taken from the secret
+    // jellyfin/PLEX_CLAIM.
+    function jellyfin() {
+      const fields = create(WorkloadFieldsSchema, {
+        image: IMAGE,
+        allNodes: true,
+        failover: Failover.MOVE,
+        environment: [{ key: "PLEX_CLAIM", secret: "jellyfin/PLEX_CLAIM" }],
+      });
+      return container("jellyfin", IMAGE, [RUNNING], { file: JELLYFIN_FILE, fields });
+    }
+
+    function valueBox(i: number): HTMLInputElement {
+      return screen.getByLabelText(`Variable ${i} value`) as HTMLInputElement;
+    }
+
+    function secretBox(i: number): HTMLInputElement {
+      return screen.getByRole("checkbox", { name: `Variable ${i} secret` }) as HTMLInputElement;
+    }
+
+    function picker(i: number): HTMLSelectElement {
+      return screen.getByLabelText(`Variable ${i} secret's name`) as HTMLSelectElement;
+    }
+
+    function choices(select: HTMLSelectElement): string[] {
+      return Array.from(select.options, (o) => o.text);
+    }
+
+    // On the new container's editor, names it, enters the image, and adds
+    // the variable key, Secret ticked.
+    async function newSecret(name: string, key: string): Promise<void> {
+      await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: name } });
+      await fireEvent.input(imageBox(), { target: { value: IMAGE } });
+      await fireEvent.click(screen.getByRole("button", { name: "Add a variable" }));
+      await fireEvent.input(screen.getByLabelText("Variable 1 name"), { target: { value: key } });
+      await fireEvent.click(secretBox(1));
+    }
+
+    it("says how to hide a value", async () => {
+      renderEditor("#/workloads/new", viewOf());
+      expect(await screen.findByText("Tick Secret to hide a value.")).toBeTruthy();
+    });
+
+    it("turns a variable's value into a password field once Secret is ticked; Create stores the value as the secret the file names", async () => {
+      const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
+      renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall });
+      await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "jellyfin" } });
+      await fireEvent.input(imageBox(), { target: { value: IMAGE } });
+      await fireEvent.click(screen.getByRole("button", { name: "Add a variable" }));
+      await fireEvent.input(screen.getByLabelText("Variable 1 name"), { target: { value: "PLEX_CLAIM" } });
+      expect(secretBox(1).checked).toBe(false);
+      expect(valueBox(1).type).toBe("text");
+      await fireEvent.click(secretBox(1));
+      expect(valueBox(1).type).toBe("password");
+      await fireEvent.input(valueBox(1), { target: { value: TYPED } });
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
+      const req = createCall.mock.calls[0]?.[0];
+      expect(req?.source?.source).toEqual({ case: "file", value: JELLYFIN_FILE });
+      expect(req?.secretValues).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+    });
+
+    it("names a new value's secret after the container's name as it is saved", async () => {
+      const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
+      renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall });
+      await newSecret("jelly", "PLEX_CLAIM");
+      await fireEvent.input(valueBox(1), { target: { value: TYPED } });
+      await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "jellyfin" } });
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
+      const req = createCall.mock.calls[0]?.[0];
+      expect(req?.name).toBe("jellyfin");
+      expect(req?.source?.source).toEqual({ case: "file", value: JELLYFIN_FILE });
+      expect(req?.secretValues).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+    });
+
+    it("sends a value typed in no call but Create, through both tabs", async () => {
+      const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
+      renderEditor("#/workloads/new", viewOf(), {
+        fileFromFields: written,
+        fieldsFromFile: () => ({
+          fields: { image: IMAGE, allNodes: true, failover: Failover.MOVE, environment: [{ key: "PLEX_CLAIM", secret: "jellyfin/PLEX_CLAIM" }] },
+        }),
+        create: createCall,
+      });
+      await newSecret("jellyfin", "PLEX_CLAIM");
+      await fireEvent.input(valueBox(1), { target: { value: TYPED } });
+      await fireEvent.click(tab("File"));
+      await vi.waitFor(() => expect(fileBox().value).toBe(JELLYFIN_FILE));
+      await typeFile(`# jellyfin\n${JELLYFIN_FILE}`);
+      await fireEvent.click(tab("Form"));
+      await vi.waitFor(() => expect(picker(1).value).toBe("jellyfin/PLEX_CLAIM"));
+      expect(valueBox(1).value).toBe(TYPED);
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
+
+      expect(createCall.mock.calls[0]?.[0].secretValues).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+      const others = sent.filter((s) => s.method !== "Create");
+      expect(others.map((s) => s.method)).toContain("FileFromFields");
+      expect(others.map((s) => s.method)).toContain("FieldsFromFile");
+      for (const s of others) expect(s.json).not.toContain(TYPED);
+    });
+
+    it("shows a saved secret as dots over an empty password field; Save keeps its value, and a value typed replaces it", async () => {
+      const update = vi.fn((req: WorkloadsServiceUpdateRequest) => ({ version: req.version === "v1" ? "v2" : "v3" }));
+      renderEditor("#/workloads/jellyfin", viewOf(jellyfin()), { fileFromFields: written, update }, {}, {
+        listNames: () => ({ names: ["immich-server/DB_PASSWORD", "jellyfin/PLEX_CLAIM"] }),
+      });
+      await vi.waitFor(() => expect(valueBox(1).placeholder).toBe(DOTS));
+      expect(secretBox(1).checked).toBe(true);
+      expect(valueBox(1).type).toBe("password");
+      expect(valueBox(1).value).toBe("");
+      expect(picker(1).value).toBe("jellyfin/PLEX_CLAIM");
+
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      expect(update.mock.calls[0]?.[0].source?.source).toEqual({ case: "file", value: JELLYFIN_FILE });
+      expect(update.mock.calls[0]?.[0].secretValues).toEqual({});
+
+      await vi.waitFor(() => expect(saveButton().disabled).toBe(false));
+      await fireEvent.input(valueBox(1), { target: { value: TYPED } });
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(update.mock.calls[1]?.[0].source?.source).toEqual({ case: "file", value: JELLYFIN_FILE });
+      expect(update.mock.calls[1]?.[0].secretValues).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+      await vi.waitFor(() => expect(valueBox(1).value).toBe(""));
+      expect(valueBox(1).placeholder).toBe(DOTS);
+    });
+
+    it("shows a value saved as dots, once the cluster lists its secret", async () => {
+      let names: string[] = [];
+      const plain = container("jellyfin", IMAGE, [RUNNING]);
+      renderEditor("#/workloads/jellyfin", viewOf(plain), { fileFromFields: written, update: () => ({ version: "v2" }) }, {}, {
+        listNames: () => ({ names }),
+      });
+      await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
+      await fireEvent.click(screen.getByRole("button", { name: "Add a variable" }));
+      await fireEvent.input(screen.getByLabelText("Variable 1 name"), { target: { value: "PLEX_CLAIM" } });
+      await fireEvent.click(secretBox(1));
+      await fireEvent.input(valueBox(1), { target: { value: TYPED } });
+      expect(valueBox(1).placeholder).toBe("");
+      names = ["jellyfin/PLEX_CLAIM"];
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(valueBox(1).placeholder).toBe(DOTS));
+      expect(valueBox(1).value).toBe("");
+      expect(picker(1).value).toBe("jellyfin/PLEX_CLAIM");
+    });
+
+    it("shows dots on a new value whose secret exists already", async () => {
+      renderEditor("#/workloads/new", viewOf(), {}, {}, { listNames: () => ({ names: ["db/POSTGRES_PASSWORD"] }) });
+      await newSecret("db", "POSTGRES_PASSWORD");
+      await vi.waitFor(() => expect(valueBox(1).placeholder).toBe(DOTS));
+      expect(picker(1).value).toBe("");
+    });
+
+    it("offers New value, then the cluster's secrets, on a ticked variable; one picked goes in the file, with no value", async () => {
+      const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
+      renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall }, {}, {
+        listNames: () => ({ names: ["immich-server/DB_PASSWORD", "vpn/wireguard-key"] }),
+      });
+      await newSecret("immich-ml", "DB_PASSWORD");
+      await vi.waitFor(() =>
+        expect(choices(picker(1))).toEqual(["New value", "immich-server/DB_PASSWORD", "vpn/wireguard-key"]),
+      );
+      await fireEvent.change(picker(1), { target: { value: "immich-server/DB_PASSWORD" } });
+      await vi.waitFor(() => expect(valueBox(1).placeholder).toBe(DOTS));
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
+      const req = createCall.mock.calls[0]?.[0];
+      expect(req?.source?.source).toEqual({
+        case: "file",
+        value: `[Container]\nImage=${IMAGE}\nSecret=immich-server/DB_PASSWORD,type=env,target=DB_PASSWORD\n`,
+      });
+      expect(req?.secretValues).toEqual({});
+    });
+
+    it("unticked, a saved secret's variable asks for a plain value", async () => {
+      const fileFromFields = vi.fn(written);
+      renderEditor("#/workloads/jellyfin", viewOf(jellyfin()), { fileFromFields });
+      await vi.waitFor(() => expect(secretBox(1).checked).toBe(true));
+      await fireEvent.click(secretBox(1));
+      expect(valueBox(1).type).toBe("text");
+      expect(valueBox(1).value).toBe("");
+      expect(screen.queryByLabelText("Variable 1 secret's name")).toBeNull();
+      await fireEvent.input(valueBox(1), { target: { value: "claim-in-the-clear" } });
+      await fireEvent.click(tab("File"));
+      await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalled());
+      expect(fileFromFields.mock.lastCall?.[0].fields?.environment).toMatchObject([
+        { key: "PLEX_CLAIM", value: "claim-in-the-clear", secret: "" },
+      ]);
+    });
+
+    it("clears a value typed for a secret once Secret is unticked", async () => {
+      renderEditor("#/workloads/new", viewOf());
+      await newSecret("jellyfin", "PLEX_CLAIM");
+      await fireEvent.input(valueBox(1), { target: { value: TYPED } });
+      await fireEvent.click(secretBox(1));
+      expect(valueBox(1).type).toBe("text");
+      expect(valueBox(1).value).toBe("");
+    });
+
+    it("shows a pasted file's secret that does not exist ticked, with an empty password field", async () => {
+      renderEditor("#/workloads/new", viewOf(), {
+        fieldsFromFile: () => ({
+          fields: { image: IMAGE, allNodes: true, failover: Failover.MOVE, environment: [{ key: "VPN_KEY", secret: "vpn/wireguard" }] },
+        }),
+      });
+      await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
+      await typeFile(`[Container]\nImage=${IMAGE}\nSecret=vpn/wireguard,type=env,target=VPN_KEY\n`);
+      await fireEvent.click(tab("Form"));
+      await vi.waitFor(() => expect(choices(picker(1))).toContain("immich-server/DB_PASSWORD"));
+      expect(secretBox(1).checked).toBe(true);
+      expect(picker(1).value).toBe("vpn/wireguard");
+      expect(valueBox(1).type).toBe("password");
+      expect(valueBox(1).value).toBe("");
+      expect(valueBox(1).placeholder).toBe("");
+    });
+
+    it("says why the cluster's secrets could not be listed", async () => {
+      renderEditor("#/workloads/new", viewOf(), {}, {}, {
+        listNames: () => {
+          throw new ConnectError("no leader is known", Code.Unavailable);
+        },
+      });
+      expect(await screen.findByText(/^Can't list the secrets: No leader is known/)).toBeTruthy();
+    });
   });
 
   it("adds and removes ports and variables", async () => {

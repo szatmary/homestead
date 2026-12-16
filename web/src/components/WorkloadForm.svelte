@@ -1,6 +1,8 @@
 <!-- The editor's Form tab (spec §6.2, §6.8, §5.10): a container's image,
      command, ports and environment variables, with add and remove buttons for
-     each port and variable; the devices it uses, each with the nodes that
+     each port and variable, and a Secret box on each variable, which takes
+     its value from a secret: one typed in, never shown once saved, or one the
+     cluster has; the devices it uses, each with the nodes that
      have it; where it runs: its copies, the nodes it may run on, each saying
      why it can't, if so, and, for a number of copies, what a copy does when
      its node goes away; its folders: the paths in the container kept on the
@@ -12,13 +14,25 @@
   import type { Share, WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import { Failover } from "../gen/homestead/v1/records_pb";
   import { ANY_NODE, FIELD } from "../lib/definition";
-  import { isRemote, LOCAL, SYNCED, type FormFields, type FormFolder } from "../lib/draft.svelte";
+  import {
+    isRemote,
+    LOCAL,
+    NEW_VALUE,
+    secretOf,
+    SYNCED,
+    type FormFields,
+    type FormFolder,
+    type FormVariable,
+  } from "../lib/draft.svelte";
   import { nodePlatform } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
   import { hasDevice, listedUnnamed, syncedCannot, unnamedNode, whyCannotRun, whyNotSynced } from "../lib/workload";
 
   let {
     fields = $bindable(),
+    container,
+    secretNames,
+    secretNamesError,
     approved,
     removedNodes,
     fileOnly,
@@ -29,6 +43,12 @@
     imageError,
   }: {
     fields: FormFields;
+    // The container's name, which the secret of a New value takes.
+    container: string;
+    // The names of the cluster's secrets, which a variable may take its
+    // value from; and why they could not be listed, if so.
+    secretNames: readonly string[];
+    secretNamesError: string | null;
     // The nodes a container may be limited to, by name: a pending node is
     // no member yet.
     approved: readonly HeldNode[];
@@ -132,7 +152,32 @@
   }
 
   function addVariable(): void {
-    fields.environment.push({ key: "", value: "" });
+    fields.environment.push({ key: "", value: "", secret: false, secretName: NEW_VALUE });
+    onedit();
+  }
+
+  // What a secret's variable shows while its secret holds a value.
+  const DOTS = "••••••••";
+
+  // The secrets a ticked variable may name: the cluster's, and the one it
+  // names, which the cluster may not have, as a pasted file's.
+  function secretChoices(v: FormVariable): readonly string[] {
+    if (v.secretName === NEW_VALUE || secretNames.includes(v.secretName)) return secretNames;
+    return [...secretNames, v.secretName].sort();
+  }
+
+  // Ticks or unticks the Secret box of v, which starts at New value. Ticked,
+  // a plain value typed becomes the secret's new value; unticked, the row
+  // asks for a plain value, and a value typed for a secret is not shown.
+  function setSecret(v: FormVariable, secret: boolean): void {
+    v.secret = secret;
+    v.secretName = NEW_VALUE;
+    if (!secret) v.value = "";
+  }
+
+  // Another secret was picked: a value typed was the one before's.
+  function pickedSecret(v: FormVariable): void {
+    v.value = "";
     onedit();
   }
 
@@ -191,16 +236,53 @@
 
   <fieldset>
     <legend>{FIELD.environment}</legend>
+    <!-- A secret's variable picks its secret, New value or one the cluster
+         has, and takes a new value for it in a password field, which shows
+         dots while the secret holds a value: typing replaces it. -->
     {#each fields.environment as variable, i}
       <div class="variable">
-        <input aria-label="Variable {i + 1} name" autocomplete="off" spellcheck="false" bind:value={variable.key} />
+        <input
+          class="key"
+          aria-label="Variable {i + 1} name"
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={variable.key}
+        />
         <span aria-hidden="true">=</span>
-        <input aria-label="Variable {i + 1} value" autocomplete="off" spellcheck="false" bind:value={variable.value} />
+        {#if variable.secret}
+          <select
+            aria-label="Variable {i + 1} secret's name"
+            bind:value={variable.secretName}
+            onchange={() => pickedSecret(variable)}
+          >
+            <option value={NEW_VALUE}>New value</option>
+            {#each secretChoices(variable) as name (name)}<option value={name}>{name}</option>{/each}
+          </select>
+          <input
+            type="password"
+            aria-label="Variable {i + 1} value"
+            autocomplete="new-password"
+            placeholder={secretNames.includes(secretOf(variable, container)) ? DOTS : ""}
+            bind:value={variable.value}
+          />
+        {:else}
+          <input aria-label="Variable {i + 1} value" autocomplete="off" spellcheck="false" bind:value={variable.value} />
+        {/if}
+        <label class="tick">
+          <input
+            type="checkbox"
+            aria-label="Variable {i + 1} secret"
+            checked={variable.secret}
+            onchange={(event) => setSecret(variable, event.currentTarget.checked)}
+          />
+          Secret
+        </label>
         <button type="button" aria-label="Remove variable {i + 1}" onclick={() => removeVariable(i)}>Remove</button>
       </div>
     {/each}
     <button type="button" onclick={addVariable}>Add a variable</button>
-    <p class="hint">Values here are not secret: anyone who can see this cluster can read them.</p>
+    <p class="hint">Tick Secret to hide a value.</p>
+    {#if secretNamesError}<p class="error"><bdi>Can't list the secrets: {secretNamesError}</bdi></p>{/if}
   </fieldset>
 
   <fieldset>
@@ -352,7 +434,7 @@
           {#each unknownShares as id (id)}<option value={id} disabled>Unknown share</option>{/each}
         </select>
         {#if isRemote(folder)}
-          <label class="read-only">
+          <label class="tick">
             <input
               type="checkbox"
               aria-label="Folder {i + 1} read-only"
@@ -557,7 +639,9 @@
     margin-bottom: 0.5rem;
   }
 
-  .read-only {
+  /* A box ticked in a row, with its word: a folder's Read-only, a
+     variable's Secret. */
+  .tick {
     display: flex;
     align-items: center;
     gap: 0.3rem;
@@ -585,7 +669,8 @@
     width: auto;
   }
 
-  .variable input:first-child {
+  .variable .key {
+    flex: none;
     width: 12rem;
   }
 

@@ -14,7 +14,12 @@
   import NoContainer from "../components/NoContainer.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
   import WorkloadEditor from "../components/WorkloadEditor.svelte";
-  import { SyncedState, type WorkloadOnNode, type WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import {
+    SyncedState,
+    type SecretsService,
+    type WorkloadOnNode,
+    type WorkloadsService,
+  } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import { dateTime, platformText, secondsUntil, syncedStateName, upFor, workloadStateName } from "../lib/format";
   import type { ClusterStore } from "../lib/state.svelte";
@@ -26,11 +31,13 @@
   let {
     view,
     workloads,
+    secrets,
     store,
     name,
   }: {
     view: HeldView | undefined;
     workloads: Client<typeof WorkloadsService>;
+    secrets: Client<typeof SecretsService>;
     store: ClusterStore;
     name: string;
   } = $props();
@@ -154,7 +161,7 @@
     </section>
   {/if}
 
-  {#if !removed}<WorkloadEditor {workloads} approved={store.approved} shares={view.shares} {workload} />{/if}
+  {#if !removed}<WorkloadEditor {workloads} {secrets} approved={store.approved} shares={view.shares} {workload} />{/if}
 {/if}
 
 {#if moving}

@@ -8,6 +8,7 @@ import {
   AuthService,
   ClusterService,
   NodesService,
+  SecretsService,
   SetupService,
   SharesService,
   TokenService,
@@ -22,6 +23,7 @@ export interface Clients {
   nodes: Client<typeof NodesService>;
   workloads: Client<typeof WorkloadsService>;
   shares: Client<typeof SharesService>;
+  secrets: Client<typeof SecretsService>;
   // Calls listener whenever any call through these clients fails
   // Unauthenticated, the API's one code for "log in" (public.proto). Returns
   // a function that unsubscribes the listener.
@@ -56,6 +58,7 @@ export function createClients(transport: Transport): Clients {
     nodes: createClient(NodesService, watched),
     workloads: createClient(WorkloadsService, watched),
     shares: createClient(SharesService, watched),
+    secrets: createClient(SecretsService, watched),
     onUnauthenticated(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

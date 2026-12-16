@@ -1,7 +1,8 @@
 <!-- Removes a container: every node then stops it and removes it. It names
      the container and the number of nodes running it. A container with
-     Local or Synced folders offers to delete them too, on every node, which
-     keep them otherwise. -->
+     Local or Synced folders, or secrets, offers to delete them too: its
+     folders on every node, and the secrets no other container names. Without
+     the box ticked, they stay. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { WorkloadsService } from "../gen/homestead/v1/public_pb";
@@ -27,6 +28,11 @@
   const running = $derived(runningOn(workload));
   let frame: ReturnType<typeof CallDialog>;
   let deleteData = $state(false);
+  const hasData = $derived(
+    workload.fields.local.length > 0 ||
+      workload.fields.synced.length > 0 ||
+      workload.fields.environment.some((e) => e.secret !== ""),
+  );
 
   function remove(): void {
     void call.run(
@@ -46,10 +52,10 @@
     Every node stops and removes it. It is running on {running}
     {running === 1 ? "node" : "nodes"} now.
   </p>
-  {#if workload.fields.local.length > 0 || workload.fields.synced.length > 0}
+  {#if hasData}
     <label>
       <input type="checkbox" bind:checked={deleteData} disabled={call.running} />
-      Also delete its folders on every node
+      Also delete its folders and secrets
     </label>
   {/if}
 

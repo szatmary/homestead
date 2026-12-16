@@ -13,7 +13,7 @@ import { Failover } from "../gen/homestead/v1/records_pb";
 import { held, type Held } from "../testing/dialog";
 import { fixtureTransport } from "../testing/fixtures";
 import { createClients } from "./api";
-import { blankForm, CONVERT_DELAY_MS, fieldsOf, formOf, LOCAL, SYNCED, WorkloadDraft } from "./draft.svelte";
+import { blankForm, CONVERT_DELAY_MS, fieldsOf, formOf, LOCAL, NEW_VALUE, SYNCED, WorkloadDraft } from "./draft.svelte";
 
 type FieldsAnswer = MessageInitShape<typeof WorkloadsServiceFieldsFromFileResponseSchema>;
 type FileAnswer = MessageInitShape<typeof WorkloadsServiceFileFromFieldsResponseSchema>;
@@ -28,7 +28,8 @@ interface Harness {
 
 let open: WorkloadDraft | null = null;
 
-function harness(): Harness {
+// The draft of the container called name: a new one, unnamed, by default.
+function harness(name = ""): Harness {
   const fileCalls: Harness["fileCalls"] = [];
   const formCalls: Harness["formCalls"] = [];
   const transport = fixtureTransport(undefined, {
@@ -45,7 +46,7 @@ function harness(): Harness {
       },
     },
   });
-  const draft = new WorkloadDraft(createClients(transport).workloads);
+  const draft = new WorkloadDraft(createClients(transport).workloads, name);
   open = draft;
   return { draft, fileCalls, formCalls };
 }
@@ -436,6 +437,142 @@ describe("WorkloadDraft", () => {
   });
 });
 
+describe("a draft's secrets", () => {
+  const TYPED = "claim-8d2f";
+  const encoded = (value: string) => new TextEncoder().encode(value);
+
+  // The fields of jellyfin, its variable PLEX_CLAIM taken from secret.
+  function fieldsNaming(secret: string): FieldsAnswer {
+    return {
+      fields: {
+        image: "jellyfin/jellyfin",
+        allNodes: true,
+        failover: Failover.MOVE,
+        environment: [{ key: "PLEX_CLAIM", secret }],
+      },
+    };
+  }
+
+  // Ticks Secret on a new variable, PLEX_CLAIM, and types its value.
+  function typed(h: Harness): void {
+    h.draft.form.environment.push({ key: "PLEX_CLAIM", value: TYPED, secret: true, secretName: NEW_VALUE });
+    h.draft.formEdited();
+  }
+
+  // Shows the File tab, as the file written for the form.
+  async function fileWritten(h: Harness, i: number): Promise<void> {
+    h.draft.show("file");
+    (await asked(h.formCalls, i)).answer.resolve({ file: `the file ${i}` });
+    await vi.waitFor(() => expect(h.draft.edited).toBeNull());
+  }
+
+  it("gives the values typed by the secret's name, as UTF-8, and none for a secret left alone", () => {
+    const h = harness("jellyfin");
+    h.draft.form.environment.push(
+      { key: "PLEX_CLAIM", value: "claim-ü", secret: true, secretName: NEW_VALUE },
+      { key: "DB_PASSWORD", value: "", secret: true, secretName: "immich-server/DB_PASSWORD" },
+      { key: "TZ", value: "Europe/London", secret: false, secretName: NEW_VALUE },
+    );
+    expect(h.draft.secretValues()).toEqual({ "jellyfin/PLEX_CLAIM": encoded("claim-ü") });
+  });
+
+  it("refuses two different values typed for one secret", () => {
+    const h = harness("jellyfin");
+    h.draft.form.environment.push(
+      { key: "DB_PASSWORD", value: "one", secret: true, secretName: "immich-server/DB_PASSWORD" },
+      { key: "DB_PASS", value: "two", secret: true, secretName: "immich-server/DB_PASSWORD" },
+    );
+    expect(() => h.draft.secretValues()).toThrow("immich-server/DB_PASSWORD is given two different values");
+  });
+
+  it("keeps a value typed when a read of the file replaces the form, while the file names its secret", async () => {
+    const h = harness("jellyfin");
+    typed(h);
+    await fileWritten(h, 0);
+    h.draft.editFile("the file, edited");
+    h.draft.show("form");
+    (await asked(h.fileCalls, 0)).answer.resolve(fieldsNaming("jellyfin/PLEX_CLAIM"));
+    await vi.waitFor(() => expect(h.draft.edited).toBeNull());
+    expect(h.draft.form.environment).toEqual([
+      { key: "PLEX_CLAIM", value: TYPED, secret: true, secretName: "jellyfin/PLEX_CLAIM" },
+    ]);
+
+    h.draft.show("file");
+    h.draft.editFile("the file, naming another secret");
+    h.draft.show("form");
+    (await asked(h.fileCalls, 1)).answer.resolve(fieldsNaming("jellyfin/PLEX_TOKEN"));
+    await vi.waitFor(() => expect(h.draft.edited).toBeNull());
+    expect(h.draft.form.environment[0]?.value).toBe("");
+    expect(h.draft.secretValues()).toEqual({});
+  });
+
+  it("reads the File tab's text before a save while a value is typed, so that a value goes only with a file that names its secret", async () => {
+    const h = harness("jellyfin");
+    typed(h);
+    await fileWritten(h, 0);
+    h.draft.editFile("[Container]\nImage=jellyfin/jellyfin\n");
+    const saved = h.draft.fileToSave();
+    (await asked(h.fileCalls, 0)).answer.resolve(fieldsWith("jellyfin/jellyfin"));
+    expect(await saved).toBe("[Container]\nImage=jellyfin/jellyfin\n");
+    expect(h.draft.secretValues()).toEqual({});
+  });
+
+  it("names a new value's secret after the container's name, and writes the file again when it changes", async () => {
+    const h = harness("jelly");
+    typed(h);
+    h.draft.show("file");
+    expect((await asked(h.formCalls, 0)).req.fields?.environment).toMatchObject([
+      { key: "PLEX_CLAIM", value: "", secret: "jelly/PLEX_CLAIM" },
+    ]);
+    nth(h.formCalls, 0).answer.resolve({ file: "the file for jelly" });
+    await vi.waitFor(() => expect(h.draft.edited).toBeNull());
+    h.draft.rename("jellyfin");
+    expect(h.draft.name).toBe("jellyfin");
+    h.draft.show("file");
+    expect((await asked(h.formCalls, 1)).req.fields?.environment).toMatchObject([
+      { key: "PLEX_CLAIM", value: "", secret: "jellyfin/PLEX_CLAIM" },
+    ]);
+    expect(h.draft.secretValues()).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+  });
+
+  it("writes nothing on a rename while no new value waits for the name, or while the file has problems", async () => {
+    const h = harness("");
+    h.draft.rename("web");
+    expect(h.draft.edited).toBeNull();
+    expect(h.draft.dirty).toBe(false);
+
+    typed(h);
+    await fileWritten(h, 0);
+    h.draft.editFile("broken");
+    h.draft.show("form");
+    (await asked(h.fileCalls, 0)).answer.resolve({ problems: [{ line: 1, message: "not a section" }] });
+    await vi.waitFor(() => expect(h.draft.edited).toBeNull());
+    h.draft.rename("jellyfin");
+    expect(h.draft.edited).toBeNull();
+    expect(h.draft.file).toBe("broken");
+  });
+
+  it("carries no value typed over to a file loaded in place of the definition", async () => {
+    const h = harness("jellyfin");
+    typed(h);
+    h.draft.loadFile("the jellyfin file, dropped");
+    (await asked(h.fileCalls, 0)).answer.resolve(fieldsNaming("jellyfin/PLEX_CLAIM"));
+    await vi.waitFor(() => expect(h.draft.edited).toBeNull());
+    expect(h.draft.form.environment[0]?.value).toBe("");
+    expect(h.draft.secretValues()).toEqual({});
+  });
+
+  it("once saved, forgets the values typed, and names each new value's secret as it was saved", () => {
+    const h = harness("jellyfin");
+    typed(h);
+    h.draft.saved();
+    expect(h.draft.form.environment).toEqual([
+      { key: "PLEX_CLAIM", value: "", secret: true, secretName: "jellyfin/PLEX_CLAIM" },
+    ]);
+    expect(h.draft.secretValues()).toEqual({});
+  });
+});
+
 describe("the form's fields", () => {
   const SHARE_ID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a";
 
@@ -449,7 +586,7 @@ describe("the form's fields", () => {
       nodes: ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"],
       failover: Failover.STAY,
     });
-    expect(fieldsOf(formOf(fields))).toEqual(fields);
+    expect(fieldsOf(formOf(fields), "web")).toEqual(fields);
   });
 
   it("send every node as all nodes with no number of copies, and no failover, which has no meaning there", () => {
@@ -457,9 +594,9 @@ describe("the form's fields", () => {
     form.copies = 3;
     form.failover = Failover.STAY;
     form.allNodes = true;
-    expect(fieldsOf(form)).toMatchObject({ allNodes: true, copies: 0, failover: Failover.UNSPECIFIED });
+    expect(fieldsOf(form, "web")).toMatchObject({ allNodes: true, copies: 0, failover: Failover.UNSPECIFIED });
     form.allNodes = false;
-    expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 3, failover: Failover.STAY });
+    expect(fieldsOf(form, "web")).toMatchObject({ allNodes: false, copies: 3, failover: Failover.STAY });
   });
 
   it("of a container on every node start a number of copies at 1 that moves, should the user choose one", () => {
@@ -467,9 +604,9 @@ describe("the form's fields", () => {
     const fields = create(WorkloadFieldsSchema, { image: "nginx", allNodes: true, failover: Failover.MOVE });
     const form = formOf(fields);
     expect(form).toMatchObject({ allNodes: true, copies: 1, failover: Failover.MOVE });
-    expect(fieldsOf(form)).toEqual(create(WorkloadFieldsSchema, { image: "nginx", allNodes: true }));
+    expect(fieldsOf(form, "web")).toEqual(create(WorkloadFieldsSchema, { image: "nginx", allNodes: true }));
     form.allNodes = false;
-    expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 1, failover: Failover.MOVE });
+    expect(fieldsOf(form, "web")).toMatchObject({ allNodes: false, copies: 1, failover: Failover.MOVE });
   });
 
   it("send a failover the server takes, STAY or MOVE, with every number of copies", () => {
@@ -477,7 +614,7 @@ describe("the form's fields", () => {
       const form = blankForm();
       form.image = "nginx";
       form.failover = failover;
-      expect(fieldsOf(form)).toMatchObject({ allNodes: false, copies: 1, failover });
+      expect(fieldsOf(form, "web")).toMatchObject({ allNodes: false, copies: 1, failover });
     }
     expect(blankForm().failover).toBe(Failover.MOVE);
   });
@@ -487,7 +624,7 @@ describe("the form's fields", () => {
     form.image = "nginx";
     const problems = (copies: number | null) => {
       form.copies = copies;
-      const result = fieldsOf(form);
+      const result = fieldsOf(form, "web");
       return Array.isArray(result) ? result.map((p) => [p.line, p.message]) : [];
     };
     expect(problems(null)).toEqual([[0, "the number of copies is empty"]]);
@@ -495,7 +632,7 @@ describe("the form's fields", () => {
     expect(problems(-1)).toEqual([[0, "-1 is not a number of copies: use a whole number from 1"]]);
     expect(problems(2 ** 32)).toEqual([[0, "4294967296 is not a number of copies: use a whole number from 1"]]);
     form.copies = 0;
-    expect(fieldsOf(form)).toMatchObject({ copies: 0 });
+    expect(fieldsOf(form, "web")).toMatchObject({ copies: 0 });
   });
 
   it("start blank, with one copy on any node", () => {
@@ -522,7 +659,7 @@ describe("the form's fields", () => {
     });
     const form = formOf(fields);
     expect(form.devices).toEqual(["gpu", "zigbee"]);
-    expect(fieldsOf(form)).toEqual(fields);
+    expect(fieldsOf(form, "web")).toEqual(fields);
   });
 
   it("round-trip its Local, Remote and Synced folders, a Remote one read-only or not", () => {
@@ -545,7 +682,7 @@ describe("the form's fields", () => {
       { path: "/photos", keptOn: SHARE_ID, readOnly: true },
       { path: "/config", keptOn: SYNCED, readOnly: false },
     ]);
-    expect(fieldsOf(form)).toEqual(fields);
+    expect(fieldsOf(form, "web")).toEqual(fields);
   });
 
   it("send a port the server can judge, and name one the wire cannot carry", () => {
@@ -555,7 +692,7 @@ describe("the form's fields", () => {
       { host: "", container: "80", protocol: "tcp" },
       { host: "-1", container: "99999999999", protocol: "tcp" },
     ];
-    const result = fieldsOf(form);
+    const result = fieldsOf(form, "web");
     if (!Array.isArray(result)) throw new Error("expected problems");
     expect(result.map((p) => [p.line, p.message])).toEqual([
       [0, "port 2 has no port on the node"],
@@ -563,14 +700,69 @@ describe("the form's fields", () => {
       [0, 'port 3: the port in the container, "99999999999", is not a number'],
     ]);
     form.ports = [{ host: "0", container: "70000", protocol: "udp" }];
-    expect(fieldsOf(form)).toMatchObject({ ports: [{ host: 0, container: 70000, protocol: "udp" }] });
+    expect(fieldsOf(form, "web")).toMatchObject({ ports: [{ host: 0, container: 70000, protocol: "udp" }] });
+  });
+
+  it("round-trip a variable that names a secret, which has no value either way", () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: "jellyfin/jellyfin",
+      copies: 1,
+      failover: Failover.MOVE,
+      environment: [
+        { key: "TZ", value: "Europe/London" },
+        { key: "PLEX_CLAIM", secret: "jellyfin/PLEX_CLAIM" },
+      ],
+    });
+    const form = formOf(fields);
+    expect(form.environment).toEqual([
+      { key: "TZ", value: "Europe/London", secret: false, secretName: NEW_VALUE },
+      { key: "PLEX_CLAIM", value: "", secret: true, secretName: "jellyfin/PLEX_CLAIM" },
+    ]);
+    expect(fieldsOf(form, "jellyfin")).toEqual(fields);
+  });
+
+  it("send the name of a secret and never a value typed for it, naming a new value's secret after the container and the variable", () => {
+    const form = blankForm();
+    form.image = "jellyfin/jellyfin";
+    form.environment = [
+      { key: "PLEX_CLAIM", value: "claim-8d2f", secret: true, secretName: NEW_VALUE },
+      { key: "DB_PASSWORD", value: "hunter2", secret: true, secretName: "immich-server/DB_PASSWORD" },
+    ];
+    expect(fieldsOf(form, "jellyfin")).toMatchObject({
+      environment: [
+        { key: "PLEX_CLAIM", value: "", secret: "jellyfin/PLEX_CLAIM" },
+        { key: "DB_PASSWORD", value: "", secret: "immich-server/DB_PASSWORD" },
+      ],
+    });
+  });
+
+  it("name a new value's secret only once the container has a name", () => {
+    const form = blankForm();
+    form.environment = [{ key: "PLEX_CLAIM", value: "", secret: true, secretName: NEW_VALUE }];
+    const result = fieldsOf(form, "");
+    if (!Array.isArray(result)) throw new Error("expected problems");
+    expect(result.map((p) => [p.line, p.message])).toEqual([[0, "name the container first: new secrets take its name"]]);
+    form.environment = [{ key: "PLEX_CLAIM", value: "", secret: true, secretName: "immich-server/DB_PASSWORD" }];
+    expect(fieldsOf(form, "")).toMatchObject({ environment: [{ secret: "immich-server/DB_PASSWORD" }] });
+  });
+
+  it("break the contract with a variable that names a secret and has a value", () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: "jellyfin/jellyfin",
+      allNodes: true,
+      failover: Failover.MOVE,
+      environment: [{ key: "PLEX_CLAIM", value: "claim-8d2f", secret: "jellyfin/PLEX_CLAIM" }],
+    });
+    expect(() => formOf(fields)).toThrow(
+      "The server broke the API's contract: the variable PLEX_CLAIM names a secret and has a value.",
+    );
   });
 
   it("name the ports' problems and the copies' together", () => {
     const form = blankForm();
     form.ports = [{ host: "", container: "80", protocol: "tcp" }];
     form.copies = null;
-    const result = fieldsOf(form);
+    const result = fieldsOf(form, "web");
     if (!Array.isArray(result)) throw new Error("expected problems");
     expect(result.map((p) => p.message)).toEqual(["port 1 has no port on the node", "the number of copies is empty"]);
   });
