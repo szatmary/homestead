@@ -137,6 +137,23 @@ func TestWorkloadRecordCreated(t *testing.T) {
 	}
 }
 
+// CheckedWorkload gives the secrets the record's file names, in file order.
+func TestWorkloadSecrets(t *testing.T) {
+	file := []byte("[Container]\nImage=docker.io/library/busybox:1.37\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\nSecret=shared,target=DB_PASSWORD,type=env\n")
+	value, err := WorkloadValue("jellyfin", file, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := CheckedWorkload(store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "jellyfin"}, Value: value})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []quadlet.SecretUse{{Name: "jellyfin/PLEX_CLAIM", Target: "PLEX_CLAIM"}, {Name: "shared", Target: "DB_PASSWORD"}}
+	if !reflect.DeepEqual(w.Secrets, want) {
+		t.Errorf("CheckedWorkload = secrets %+v, want %+v", w.Secrets, want)
+	}
+}
+
 // The allowlist is applied as a definition is saved, not by Check: a record
 // stored before it, or arriving from another node, stays valid.
 func TestStoredRefusedDefinitionStillChecks(t *testing.T) {

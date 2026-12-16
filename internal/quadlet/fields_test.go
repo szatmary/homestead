@@ -56,7 +56,7 @@ func TestFieldsFromWhoami(t *testing.T) {
 	want := Fields{
 		Image:       "docker.io/traefik/whoami:latest",
 		Ports:       []Port{{8089, 80, "tcp"}},
-		Environment: []EnvVar{{"TZ", "America/Los_Angeles"}},
+		Environment: []EnvVar{{Key: "TZ", Value: "America/Los_Angeles"}},
 		AllNodes:    true,
 	}
 	if !reflect.DeepEqual(f, want) {
@@ -94,7 +94,7 @@ func TestFieldsFromMultiVariableEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []EnvVar{{"A", "1"}, {"B", "two words"}, {"C", "its"}, {"D", ""}, {"E", `a"b`}, {"F", "50%"}, {"G", "$HOME"}}
+	want := []EnvVar{{Key: "A", Value: "1"}, {Key: "B", Value: "two words"}, {Key: "C", Value: "its"}, {Key: "D", Value: ""}, {Key: "E", Value: `a"b`}, {Key: "F", Value: "50%"}, {Key: "G", Value: "$HOME"}}
 	if !reflect.DeepEqual(f.Environment, want) {
 		t.Errorf("environment = %+v; want %+v", f.Environment, want)
 	}
@@ -109,7 +109,7 @@ func TestFieldsFromContinuations(t *testing.T) {
 	if f.Command != `--port 80  --name "a b"` {
 		t.Errorf("command = %q", f.Command)
 	}
-	if want := []EnvVar{{"A", "1"}, {"B", "2"}}; !reflect.DeepEqual(f.Environment, want) {
+	if want := []EnvVar{{Key: "A", Value: "1"}, {Key: "B", Value: "2"}}; !reflect.DeepEqual(f.Environment, want) {
 		t.Errorf("environment = %+v", f.Environment)
 	}
 }
@@ -150,7 +150,7 @@ func TestEditKeepsCRLF(t *testing.T) {
 	f.Image = "docker.io/library/nginx:latest"
 	f.Command = ""
 	f.Ports = append(f.Ports, Port{53, 53, "udp"})
-	f.Environment = append(f.Environment, EnvVar{"A", "b c"})
+	f.Environment = append(f.Environment, EnvVar{Key: "A", Value: "b c"})
 	got, err := FileFromFields(f, b)
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +216,7 @@ func TestNewItemsGoAfterTheirKeysLastLine(t *testing.T) {
 	b := []byte(hs + "[Container]\nImage=r.io/x\nPublishPort=1:1\nMemory=1m\nEnvironment=A=1\nNetwork=host\n")
 	f, _, _ := FieldsFromFile(b)
 	f.Ports = append(f.Ports, Port{2, 2, "tcp"})
-	f.Environment = append(f.Environment, EnvVar{"B", "2"})
+	f.Environment = append(f.Environment, EnvVar{Key: "B", Value: "2"})
 	got, err := FileFromFields(f, b)
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +232,7 @@ func TestNewFile(t *testing.T) {
 		Image:       "docker.io/traefik/whoami:latest",
 		Command:     "--port 80",
 		Ports:       []Port{{8089, 80, "tcp"}, {53, 53, "udp"}},
-		Environment: []EnvVar{{"TZ", "America/Los_Angeles"}},
+		Environment: []EnvVar{{Key: "TZ", Value: "America/Los_Angeles"}},
 		AllNodes:    true,
 	}
 	got, err := FileFromFields(f, nil)
@@ -253,7 +253,7 @@ func TestEnvironmentValuesSurvive(t *testing.T) {
 	values := []string{`a b"c`, `x\y`, `$HOME`, `50%`, `it's`, "", ` lead`, "tab\there"}
 	var env []EnvVar
 	for i, v := range values {
-		env = append(env, EnvVar{"K" + string(rune('A'+i)), v})
+		env = append(env, EnvVar{Key: "K" + string(rune('A'+i)), Value: v})
 	}
 	f := Fields{Image: "r.io/x", Environment: env, AllNodes: true}
 	file, err := FileFromFields(f, nil)
@@ -277,7 +277,7 @@ func TestEnvironmentValuesSurvive(t *testing.T) {
 func TestRemoveVariableFromSharedLine(t *testing.T) {
 	b := []byte(hs + "[Container]\nImage=r.io/x\nEnvironment=A=1 B=2\n")
 	f, _, _ := FieldsFromFile(b)
-	f.Environment = []EnvVar{{"A", "1"}}
+	f.Environment = []EnvVar{{Key: "A", Value: "1"}}
 	got, err := FileFromFields(f, b)
 	if err != nil {
 		t.Fatal(err)
@@ -362,11 +362,11 @@ func TestFieldRefusals(t *testing.T) {
 		{"newline in image", func(f *Fields) { f.Image = "a\nb" }, "newline"},
 		{"newline in command", func(f *Fields) { f.Command = "a\nb" }, "newline"},
 		{"carriage return in command", func(f *Fields) { f.Command = "a\rb" }, "newline"},
-		{"newline in variable", func(f *Fields) { f.Environment = []EnvVar{{"A", "x\ny"}} }, "newline"},
-		{"newline in key", func(f *Fields) { f.Environment = []EnvVar{{"A\nB", "x"}} }, "newline"},
-		{"key with a dash", func(f *Fields) { f.Environment = []EnvVar{{"A-B", "x"}} }, "A-B"},
-		{"key with a digit first", func(f *Fields) { f.Environment = []EnvVar{{"1A", "x"}} }, "1A"},
-		{"empty key", func(f *Fields) { f.Environment = []EnvVar{{"", "x"}} }, "key"},
+		{"newline in variable", func(f *Fields) { f.Environment = []EnvVar{{Key: "A", Value: "x\ny"}} }, "newline"},
+		{"newline in key", func(f *Fields) { f.Environment = []EnvVar{{Key: "A\nB", Value: "x"}} }, "newline"},
+		{"key with a dash", func(f *Fields) { f.Environment = []EnvVar{{Key: "A-B", Value: "x"}} }, "A-B"},
+		{"key with a digit first", func(f *Fields) { f.Environment = []EnvVar{{Key: "1A", Value: "x"}} }, "1A"},
+		{"empty key", func(f *Fields) { f.Environment = []EnvVar{{Key: "", Value: "x"}} }, "key"},
 		{"host port 0", func(f *Fields) { f.Ports = []Port{{0, 80, "tcp"}} }, "port"},
 		{"container port 0", func(f *Fields) { f.Ports = []Port{{80, 0, "tcp"}} }, "port"},
 		{"protocol sctp", func(f *Fields) { f.Ports = []Port{{80, 80, "sctp"}} }, "sctp"},
@@ -425,7 +425,7 @@ func TestEveryFileWrittenPassesCheck(t *testing.T) {
 		f.Image = "r.io/other"
 		f.Command = "--flag"
 		f.Ports = []Port{{9, 9, "udp"}}
-		f.Environment = []EnvVar{{"N", "a b"}}
+		f.Environment = []EnvVar{{Key: "N", Value: "a b"}}
 		got, err := FileFromFields(f, b)
 		if err != nil {
 			t.Fatal(path, err)
@@ -449,7 +449,7 @@ func newFileOf(t *testing.T, f Fields) []byte {
 }
 
 func TestBackslashesAtTheEndOfACommand(t *testing.T) {
-	f := Fields{Image: "r.io/x", Command: `run \\`, Ports: []Port{{1, 1, "tcp"}}, Environment: []EnvVar{{"A", `1\`}}, AllNodes: true}
+	f := Fields{Image: "r.io/x", Command: `run \\`, Ports: []Port{{1, 1, "tcp"}}, Environment: []EnvVar{{Key: "A", Value: `1\`}}, AllNodes: true}
 	file, err := FileFromFields(f, nil)
 	if err != nil {
 		t.Fatal(err)

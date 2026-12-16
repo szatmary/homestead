@@ -117,11 +117,12 @@ func CheckName(name string) error {
 type Definition struct {
 	Image     string // Image=, fully qualified (registry.CheckReference)
 	Placement Placement
-	Ports     []HostPort // the host ports it takes, in file order, without duplicates
-	Local     []string   // the paths of its Local folders, in file order
-	Remote    []Remote   // its Remote folders, in file order
-	Synced    []string   // the paths of its Synced folders, in file order
-	Devices   []string   // the shares it names in Device=, in file order
+	Ports     []HostPort  // the host ports it takes, in file order, without duplicates
+	Local     []string    // the paths of its Local folders, in file order
+	Remote    []Remote    // its Remote folders, in file order
+	Synced    []string    // the paths of its Synced folders, in file order
+	Devices   []string    // the shares it names in Device=, in file order
+	Secrets   []SecretUse // the secrets it names in Secret=, in file order
 }
 
 // Check checks file as the definition of the container name (spec §6.1)
@@ -130,7 +131,7 @@ func Check(name string, file []byte) (Definition, error) {
 	if err := CheckName(name); err != nil {
 		return Definition{}, err
 	}
-	_, def, problems := checkFile(file)
+	_, def, _, problems := checkFile(file)
 	if len(problems) > 0 {
 		return Definition{}, problems
 	}
@@ -139,13 +140,14 @@ func Check(name string, file []byte) (Definition, error) {
 
 // checkFile applies the rules of spec §6.1 that do not depend on the
 // container's name. It returns the parsed lines even when it also returns
-// problems.
-func checkFile(file []byte) ([]line, Definition, Problems) {
+// problems, and the variables of the [Container] section's Environment= and
+// Secret= lines that it reads, in line order.
+func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 	if len(file) > MaxFileBytes {
-		return nil, Definition{}, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
+		return nil, Definition{}, nil, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
 	}
 	if !utf8.Valid(file) {
-		return nil, Definition{}, Problems{{0, "the file is not valid UTF-8"}}
+		return nil, Definition{}, nil, Problems{{0, "the file is not valid UTF-8"}}
 	}
 	lines, problems := parse(file)
 
@@ -154,8 +156,10 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	var sawImage, sawExec bool
 	var ports []HostPort
 	var mounts []mount
+	var env []modelVar
+	var secrets []SecretUse
 	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
-	for _, l := range lines {
+	for i, l := range lines {
 		if l.kind == kindAssignment && l.section == containerSection {
 			if m, ok := mountOf(l); ok {
 				mounts = append(mounts, m)
@@ -193,7 +197,30 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 				problems = append(problems, Problem{l.number, "Exec= is set twice"})
 			}
 			sawExec = true
+		case l.section == containerSection && l.key == "Environment":
+			vars, err := parseEnvironment(l.value)
+			if err != nil {
+				problems = append(problems, Problem{l.number, fmt.Sprintf("Environment=: %v", err)})
+			}
+			for _, v := range vars {
+				env = append(env, modelVar{i, v})
+			}
+		case l.section == containerSection && l.key == secretKey:
+			use, problem := parseSecret(l.value)
+			if problem != "" {
+				problems = append(problems, Problem{l.number, problem})
+				continue
+			}
+			secrets = append(secrets, use)
+			env = append(env, modelVar{i, EnvVar{Key: use.Target, Secret: use.Name}})
 		}
+	}
+	vars := make([]EnvVar, len(env))
+	for k, v := range env {
+		vars[k] = v.env
+	}
+	for _, k := range setTwice(vars) {
+		problems = append(problems, Problem{lines[env[k].at].number, vars[k].Key + " is set twice"})
 	}
 	if p.placement.All && p.failover != 0 {
 		problems = append(problems, Problem{p.failover, "Failover= has no meaning with Copies=all"})
@@ -208,9 +235,9 @@ func checkFile(file []byte) ([]line, Definition, Problems) {
 	}
 	if len(problems) > 0 {
 		sortProblems(problems)
-		return lines, Definition{}, problems
+		return lines, Definition{}, nil, problems
 	}
-	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Synced: p.syncedPaths(), Devices: p.devices}, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Synced: p.syncedPaths(), Devices: p.devices, Secrets: secrets}, env, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.

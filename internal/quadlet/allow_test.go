@@ -60,7 +60,7 @@ func TestAllowRefusesEachKey(t *testing.T) {
 		"AddCapability", "AddDevice", "Annotation", "CgroupsMode", "ContainerName",
 		"ContainersConfModule", "EnvironmentFile", "EnvironmentHost", "GIDMap",
 		"GlobalArgs", "GroupAdd", "LogDriver", "LogOpt", "Pod", "PodmanArgs",
-		"Rootfs", "SeccompProfile", "Secret", "SecurityLabelDisable",
+		"Rootfs", "SeccompProfile", "SecurityLabelDisable",
 		"SecurityLabelFileType", "SecurityLabelLevel", "SecurityLabelNested",
 		"SecurityLabelType", "StartWithPod", "SubGIDMap", "SubUIDMap", "UIDMap",
 		"Unmask", "UserNS",

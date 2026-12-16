@@ -15,7 +15,8 @@ import (
 // containerKeys are the keys of [Container] that a definition may use: the
 // ones that cannot reach beyond what an unprivileged account may do (spec
 // §7.1). AddCapability is not one: with CAP_SYS_ADMIN, a container could
-// remount a read-only Remote folder writable.
+// remount a read-only Remote folder writable. Secret= is, as Check reads it
+// (parseSecret): a secret of the cluster's as a variable, and nothing else.
 var containerKeys = setOf(
 	"AddHost", "AutoUpdate", "DNS", "DNSOption", "DNSSearch", "DropCapability",
 	"Entrypoint", "Environment", "Exec", "ExposeHostPort", "Group", "HealthCmd",
@@ -25,7 +26,7 @@ var containerKeys = setOf(
 	"HealthStartupSuccess", "HealthStartupTimeout", "HealthTimeout", "HostName",
 	"IP", "IP6", "Image", "Label", "Mask", "Mount", "Network", "NetworkAlias",
 	"NoNewPrivileges", "Notify", "PidsLimit", "PublishPort", "Pull", "ReadOnly",
-	"ReadOnlyTmpfs", "RunInit", "ShmSize", "StopSignal", "StopTimeout", "Sysctl",
+	"ReadOnlyTmpfs", "RunInit", "Secret", "ShmSize", "StopSignal", "StopTimeout", "Sysctl",
 	"Timezone", "Tmpfs", "Ulimit", "User", "Volume", "WorkingDir",
 )
 
