@@ -420,20 +420,23 @@ func TestWriteRendersAndReload(t *testing.T) {
 	}
 }
 
-// The file Write makes for a container with folders reads as having them;
-// one without, as not.
-func TestHasFoldersReadsTheWrittenFile(t *testing.T) {
+// The file Write makes for a container with folders, or secrets, reads as
+// needing them; one without, as not.
+func TestNeedsReadsTheWrittenFile(t *testing.T) {
 	e := testEngine(t, t.TempDir(), &fakeSystemd{})
 	q := []byte("[Container]\nImage=x\n")
+	withSecret := []byte("[Container]\nImage=x\nSecret=" + workload.PodmanSecretName("api/TOKEN", "1") + ",type=env,target=TOKEN\n")
 	for _, s := range []workload.Spec{
 		{Name: "web", Quadlet: q, Local: []string{"/data"}},
 		{Name: "hello", Quadlet: q},
+		{Name: "api", Quadlet: withSecret, Secrets: []workload.SecretUse{{Name: "api/TOKEN", Target: "TOKEN", Version: "1"}}},
 	} {
 		if _, err := e.Write(t.Context(), s); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := e.HasFolders(t.Context(), s.Name); err != nil || got != (len(s.Local) > 0) {
-			t.Errorf("HasFolders(%s) = %v, %v; want %v", s.Name, got, err, len(s.Local) > 0)
+		want := workload.Needs{Folders: len(s.Local) > 0, Secrets: len(s.Secrets) > 0}
+		if got, err := e.Needs(t.Context(), s.Name); err != nil || got != want {
+			t.Errorf("Needs(%s) = %+v, %v; want %+v", s.Name, got, err, want)
 		}
 	}
 }
@@ -645,7 +648,9 @@ func TestChecksWithoutSystemd(t *testing.T) {
 	e.podmanPath = "homestead-no-such-podman"
 	e.euid = 0 // so that the account check fails too
 	e.lookPath = func(string) (string, error) { return "", errors.New("not found") }
-	e.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("exit status 1") }
+	e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		return nil, errors.New("exit status 1")
+	}
 	checks := e.Checks(context.Background())
 	var names []string
 	for _, c := range checks {
@@ -684,7 +689,7 @@ func TestChecksSayWhenTheirCommandOutlivesTheirLimit(t *testing.T) {
 	e = accountEngine(t)
 	e.namespacesLimit = 2 * time.Second
 	writeRoot(t, e.root, "/etc/group", "root:x:0:\nhomestead-devices:x:990:\n")
-	e.run = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+	e.run = func(ctx context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
 		if args[0] == "unshare" {
 			return []byte(gidMap), nil
 		}

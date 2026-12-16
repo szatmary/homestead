@@ -5,7 +5,9 @@
 // fields (FileFromFields) by editing the file the editor holds, so that every
 // line no field names stays as it was. FieldsFromFile reads a file with lines
 // Homestead refuses without them, and gives the file they leave: the Form
-// tab is that file's, so the editor takes it once the Form tab shows.
+// tab is that file's, so the editor takes it once the Form tab shows. A
+// value typed for a secret stays in the form, in the browser, and goes out
+// only with Create or Update (secretValues).
 
 import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Client } from "@connectrpc/connect";
@@ -18,7 +20,7 @@ import {
   type WorkloadsService,
 } from "../gen/homestead/v1/public_pb";
 import { Failover } from "../gen/homestead/v1/records_pb";
-import { required } from "./api";
+import { contractError, required } from "./api";
 import type { Tab } from "./definition";
 import { errorText, IMAGE_FOLDERS } from "./outcomes";
 
@@ -33,9 +35,55 @@ export interface FormPort {
   protocol: string;
 }
 
+// One environment variable of the form: a plain one, with its value, or, with
+// its Secret box ticked, one that takes its value from a secret. Such a row
+// names its secret, and holds the new value typed for it, if any, which only
+// Create and Update send (secretValues): the page never shows a value once
+// saved, nor sends one to the calls that turn the form into a file and back.
 export interface FormVariable {
   key: string;
+  // A plain variable's value; a secret's new value as typed, empty to keep
+  // the value it holds.
   value: string;
+  // The Secret box.
+  secret: boolean;
+  // The secret a ticked row names: one the file names, or one the user
+  // picked; or NEW_VALUE, for one named after the container and the
+  // variable (secretOf).
+  secretName: string;
+}
+
+// The secret a ticked row names when the user types its value in: the
+// container's own, called <container>/<variable>, as the file is written.
+export const NEW_VALUE = "";
+
+// The name of the secret the ticked row v names, in the container called
+// container.
+export function secretOf(v: FormVariable, container: string): string {
+  return v.secretName === NEW_VALUE ? `${container}/${v.key}` : v.secretName;
+}
+
+// The new values typed in form's ticked rows, by the name of the secret each
+// names, in the container called container; and the names of the secrets
+// that two rows give different values, which neither value is kept for: a
+// name holds one value.
+function typedValues(form: FormFields, container: string): { values: Map<string, string>; twice: string[] } {
+  const values = new Map<string, string>();
+  const twice = new Set<string>();
+  for (const v of form.environment) {
+    if (!v.secret || v.value === "") continue;
+    const name = secretOf(v, container);
+    const given = values.get(name);
+    if (given !== undefined && given !== v.value) twice.add(name);
+    values.set(name, v.value);
+  }
+  for (const name of twice) values.delete(name);
+  return { values, twice: [...twice] };
+}
+
+// What the form says of a secret that two rows give different values.
+function givenTwice(name: string): string {
+  return `${name} is given two different values`;
 }
 
 // Where a folder is kept, besides a share's ID: on the node each copy runs
@@ -103,12 +151,18 @@ export function blankForm(): FormFields {
   };
 }
 
+// The form of fields, as the API gives them: a variable that names a secret
+// comes with no value (public.proto, WorkloadEnv).
 export function formOf(fields: WorkloadFields): FormFields {
   return {
     image: fields.image,
     command: fields.command,
     ports: fields.ports.map((p) => ({ host: String(p.host), container: String(p.container), protocol: p.protocol })),
-    environment: fields.environment.map((e) => ({ key: e.key, value: e.value })),
+    environment: fields.environment.map((e) => {
+      if (e.secret === "") return { key: e.key, value: e.value, secret: false, secretName: NEW_VALUE };
+      if (e.value !== "") throw contractError(`the variable ${e.key} names a secret and has a value`);
+      return { key: e.key, value: "", secret: true, secretName: e.secret };
+    }),
     copies: fields.allNodes ? FIRST_COPIES : fields.copies,
     allNodes: fields.allNodes,
     nodes: [...fields.nodes],
@@ -125,10 +179,13 @@ export function formOf(fields: WorkloadFields): FormFields {
 // The largest number a port's or the copies' field (uint32) can carry.
 const MAX_UINT32 = 0xffff_ffff;
 
-// The fields form holds, for the API; or, when a port number or the number
-// of copies is one the API cannot carry, what is wrong with it. Every other
-// rule is the server's, and it judges the numbers it is sent.
-export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
+// The fields form holds, for the API, in the container called container,
+// whose name a new value's secret takes; or, when a port number or the
+// number of copies is one the API cannot carry, or a new value's secret has
+// no container's name to take, what is wrong with it. Every other rule is
+// the server's, and it judges the numbers and the names it is sent. A
+// variable that names a secret goes with its name and never a value.
+export function fieldsOf(form: FormFields, container: string): WorkloadFields | WorkloadProblem[] {
   const problems: WorkloadProblem[] = [];
   const portNumber = (text: string, port: number, which: string): number => {
     if (text === "") problems.push(problem(`port ${port} has no ${which}`));
@@ -153,12 +210,18 @@ export function fieldsOf(form: FormFields): WorkloadFields | WorkloadProblem[] {
       copies = form.copies;
     }
   }
+  if (container === "" && form.environment.some((e) => e.secret && e.secretName === NEW_VALUE)) {
+    problems.push(problem("name the container first: new secrets take its name"));
+  }
+  for (const name of typedValues(form, container).twice) problems.push(problem(givenTwice(name)));
   if (problems.length > 0) return problems;
   return create(WorkloadFieldsSchema, {
     image: form.image,
     command: form.command,
     ports,
-    environment: form.environment.map((e) => ({ key: e.key, value: e.value })),
+    environment: form.environment.map((e) =>
+      e.secret ? { key: e.key, secret: secretOf(e, container) } : { key: e.key, value: e.value },
+    ),
     copies,
     allNodes: form.allNodes,
     nodes: [...form.nodes],
@@ -223,6 +286,9 @@ export class WorkloadDraft {
   dirty = $state(false);
   // Why the folders of the image last entered could not be read.
   imageError = $state<string | null>(null);
+  // The container's name, which the secret of a New value row takes
+  // (secretOf): a stored container's, or a new one's as the user names it.
+  name = $state("");
 
   readonly #client: Client<typeof WorkloadsService>;
   // Each edit, in either tab, and each new definition is a new revision. An
@@ -238,8 +304,11 @@ export class WorkloadDraft {
   // next image entered takes out again while they are as it added them.
   #offered: string[] = [];
 
-  constructor(client: Client<typeof WorkloadsService>) {
+  // The draft of the container called name: empty for a new one, not yet
+  // named.
+  constructor(client: Client<typeof WorkloadsService>, name: string) {
     this.#client = client;
+    this.name = name;
   }
 
   // The tab showing waits for the conversion of the other tab's edits. Until
@@ -274,6 +343,28 @@ export class WorkloadDraft {
   formEdited(): void {
     this.#edited("form");
     this.dirty = true;
+  }
+
+  // Names the new container, as its Name box does. The secret of a New
+  // value row takes the name, so the file is written again while the form
+  // holds one and the file is the form's: not while the File tab's edits
+  // wait to be read, nor while the file has problems, as the form is then of
+  // an older file.
+  rename(name: string): void {
+    this.name = name;
+    const waiting = this.form.environment.some((v) => v.secret && v.secretName === NEW_VALUE);
+    if (waiting && this.edited !== "file" && this.fileProblems.length === 0) this.formEdited();
+  }
+
+  // The new values typed for the form's secrets, by the secret's name, in
+  // UTF-8, as Create and Update take them. Throws if two rows give a secret
+  // different values: the form names that as a problem, which stops a save
+  // from the Form tab, but the File tab saves the last file the form wrote.
+  secretValues(): Record<string, Uint8Array> {
+    const { values, twice } = typedValues(this.form, this.name);
+    if (twice.length > 0) throw new Error(twice.map(givenTwice).join("; "));
+    const encoder = new TextEncoder();
+    return Object.fromEntries(Array.from(values, ([name, value]) => [name, encoder.encode(value)]));
   }
 
   // A new container's image was entered: the folders it names
@@ -343,23 +434,33 @@ export class WorkloadDraft {
     void this.#convert();
   }
 
-  // The cluster stored the definition: leaving now loses nothing.
+  // The cluster stored the definition and the new values typed: leaving now
+  // loses nothing. The form never shows a value once saved, and each New
+  // value row names the secret it was saved as.
   saved(): void {
     this.dirty = false;
+    for (const v of this.form.environment) {
+      if (!v.secret) continue;
+      v.secretName = secretOf(v, this.name);
+      v.value = "";
+    }
   }
 
   // The file Save sends from the tab showing as it is called: the File tab's
   // text, or the file written from the form's latest fields, once that
-  // conversion answers. A switch of tabs meanwhile changes nothing. Null
-  // when the fields have problems or the conversion failed, which the editor
-  // then shows. The editor disables Save while the tab showing is out of
-  // date.
+  // conversion answers. While a value is typed for a secret, the File tab's
+  // latest text is read first, so that the form holds that file's fields:
+  // a value goes only with a file that names its secret (secretValues). A
+  // switch of tabs meanwhile changes nothing. Null when the definition has
+  // problems or the conversion failed, which the editor then shows. The
+  // editor disables Save while the tab showing is out of date.
   async fileToSave(): Promise<string | null> {
     if (this.outOfDate) {
       throw new Error("WorkloadDraft.fileToSave: the tab showing is out of date, so the editor disables Save");
     }
     const from = this.tab;
-    if (from === "form" && this.edited === "form") {
+    const typed = this.form.environment.some((v) => v.secret && v.value !== "");
+    if (this.edited === from && (from === "form" || typed)) {
       await this.#convert();
       if (this.edited !== null) return null;
     }
@@ -405,8 +506,10 @@ export class WorkloadDraft {
   }
 
   // A new definition replaces the editor's: nothing waits to be converted,
-  // and no answer already asked for applies.
+  // no answer already asked for applies, and no value typed for a secret
+  // carries over to it.
   #replaced(): void {
+    for (const v of this.form.environment) if (v.secret) v.value = "";
     clearTimeout(this.#timer);
     this.#revision++;
     this.edited = null;
@@ -465,7 +568,15 @@ export class WorkloadDraft {
       this.ignored = answer.ignored;
     }
     if (answer.problems.length === 0) {
-      this.form = formOf(required(answer.fields, "the fields of a file with no problems"));
+      // A value typed stays with the secret it was typed for, while the file
+      // names that secret.
+      const typed = typedValues(this.form, this.name).values;
+      const form = formOf(required(answer.fields, "the fields of a file with no problems"));
+      for (const v of form.environment) {
+        const value = v.secret ? typed.get(v.secretName) : undefined;
+        if (value !== undefined) v.value = value;
+      }
+      this.form = form;
       this.fileOnly = answer.fileOnly;
     }
     this.edited = null;
@@ -475,7 +586,7 @@ export class WorkloadDraft {
   // Writes the file for the form's fields, by editing the file the editor
   // holds.
   async #writeFile(revision: number): Promise<void> {
-    const fields = fieldsOf(this.form);
+    const fields = fieldsOf(this.form, this.name);
     if (Array.isArray(fields)) {
       this.formProblems = fields;
       this.edited = null;

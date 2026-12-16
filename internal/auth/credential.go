@@ -100,7 +100,7 @@ func (s *Service) whileUnchanged(c credential, checked []byte, write func() erro
 func (s *Service) lookupSecret(name string) (value []byte, ok bool, err error) {
 	err = s.node.WithStore(func(st *store.Store, kr *secrets.Keyring) error {
 		var err error
-		value, ok, err = kr.LookupSecret(st, name)
+		value, _, ok, err = kr.LookupSecret(st, name)
 		return err
 	})
 	return value, ok, err

@@ -18,14 +18,14 @@ import (
 // if it is missing, so nothing is pulled. Its error is Podman's last line.
 func (e *engine) ensureHold(ctx context.Context, h uint32) error {
 	label := strconv.FormatUint(uint64(h), 10)
-	out, err := e.run(ctx, e.podmanPath, "container", "inspect", "--format", `{{index .Config.Labels "`+devices.HoldLabel+`"}}`, devices.Hold)
+	out, err := e.run(ctx, nil, e.podmanPath, "container", "inspect", "--format", `{{index .Config.Labels "`+devices.HoldLabel+`"}}`, devices.Hold)
 	if err == nil && finalLine(out) == label {
 		return nil
 	}
 	if err := e.podman(ctx, "rm", "--force", "--ignore", devices.Hold); err != nil {
 		return err
 	}
-	if _, err := e.run(ctx, e.podmanPath, "image", "exists", devices.HoldImage); err != nil {
+	if _, err := e.run(ctx, nil, e.podmanPath, "image", "exists", devices.HoldImage); err != nil {
 		if err := e.importHoldImage(ctx); err != nil {
 			return err
 		}
@@ -58,7 +58,7 @@ func (e *engine) importHoldImage(ctx context.Context) error {
 // podman runs podman with args; its error is the last line Podman wrote,
 // which says why it failed, or, with none, the run's error.
 func (e *engine) podman(ctx context.Context, args ...string) error {
-	out, err := e.run(ctx, e.podmanPath, args...)
+	out, err := e.run(ctx, nil, e.podmanPath, args...)
 	if err != nil {
 		return errors.New(lastLine(out, err))
 	}

@@ -79,7 +79,8 @@ var errLeft = errors.New("daemon: this node has left its cluster")
 // A step that fails undoes the one before it, and is an error. The
 // roleChange it returns completes the promotion between runs, as NewCore
 // would: the node opens the store and holds it, fills its keyring from it,
-// deletes members.json, and restarts probation
+// drops the secret values it kept as a worker, which it opens from the store
+// from now on, deletes members.json, and restarts probation
 // (membership.Eligibility.Restart). Once it runs again, its replicator
 // merges with its store peers, and the leader's housekeeping writes its wrap
 // of the data key: it is eligible once that wrap unwraps and its probation
@@ -109,6 +110,7 @@ func (c *Core) promote(list join.MemberList, priority pb.Priority) (*roleChange,
 		if err := c.hold(c.id, s, stamps); err != nil {
 			return err
 		}
+		c.secretValues.take(nil)
 		if _, err := removeIfThere(nodefiles.MembersPath(c.cfg.DataDir)); err != nil {
 			return fmt.Errorf("remove the member list of a worker, which this node no longer is: %w", err)
 		}

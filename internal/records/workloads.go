@@ -24,18 +24,20 @@ const maxWorkloadRecordBytes = quadlet.MaxFileBytes + 1024
 
 // Workload is a live workload record, with the name it is stored under, the
 // stamp of its version, and what it says that the proto does not hold
-// parsed: its image and placement, from the file, and when it was created.
+// parsed: its image, placement, folders, devices and secrets, from the file,
+// and when it was created.
 type Workload struct {
 	Name      string
 	Rec       *pb.WorkloadRecord
 	Stamp     hlc.Stamp
 	Image     string // Image= of its file
 	Placement quadlet.Placement
-	Ports     []quadlet.HostPort // the host ports its file takes
-	Local     []string           // the paths in the container of its Local folders, in file order
-	Remote    []quadlet.Remote   // its Remote folders, in file order
-	Synced    []string           // the paths in the container of its Synced folders, in file order
-	Devices   []string           // the shares its file names in Device=
+	Ports     []quadlet.HostPort  // the host ports its file takes
+	Local     []string            // the paths in the container of its Local folders, in file order
+	Remote    []quadlet.Remote    // its Remote folders, in file order
+	Synced    []string            // the paths in the container of its Synced folders, in file order
+	Devices   []string            // the shares its file names in Device=
+	Secrets   []quadlet.SecretUse // the secrets its file names in Secret=, in file order
 	Created   time.Time
 }
 
@@ -46,10 +48,13 @@ func Workloads(s *store.Store) ([]Workload, error) {
 	return checkedList(s, store.KindWorkload, CheckedWorkload)
 }
 
+// WorkloadKey is the store key of the workload called name.
+func WorkloadKey(name string) store.Key { return store.Key{Kind: store.KindWorkload, ID: name} }
+
 // WorkloadNamed returns the live workload record stored under name; ok is
 // false if there is none. A record that Check refuses is an error naming it.
 func WorkloadNamed(s *store.Store, name string) (Workload, bool, error) {
-	return checkedGet(s, store.Key{Kind: store.KindWorkload, ID: name}, CheckedWorkload)
+	return checkedGet(s, WorkloadKey(name), CheckedWorkload)
 }
 
 // CheckedWorkload decodes r, a live workload record, and returns it if it
@@ -66,7 +71,7 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 	if err != nil {
 		return Workload{}, fmt.Errorf("records: workload record %q: %w", r.Key.ID, err)
 	}
-	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Remote: def.Remote, Synced: def.Synced, Devices: def.Devices, Created: w.GetCreated().AsTime()}, nil
+	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Remote: def.Remote, Synced: def.Synced, Devices: def.Devices, Secrets: def.Secrets, Created: w.GetCreated().AsTime()}, nil
 }
 
 // checkWorkload applies Check's rules of workload records to w, stored under

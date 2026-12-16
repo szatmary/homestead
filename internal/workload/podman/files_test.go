@@ -324,28 +324,38 @@ func TestSymlinkIsForeign(t *testing.T) {
 	}
 }
 
-// A container's file says whether it has folders, by the line that
-// binds it to the storage-client's unit (render). A missing file binds
-// nothing; one Homestead did not write isn't read.
-func TestBindsStorage(t *testing.T) {
+// A container's file says what it needs that only a list gives: folders, by
+// the line that binds it to the storage-client's unit (render), and secrets,
+// by a Secret= line. A missing file needs nothing; one Homestead did not
+// write isn't read.
+func TestFileNeeds(t *testing.T) {
 	dir := t.TempDir()
 	q := []byte("[Container]\nImage=x\n")
-	for _, w := range []struct {
-		name    string
-		folders []string
-	}{{"web", []string{"/data"}}, {"hello", nil}} {
-		if _, err := writeFile(dir, w.name, render(workload.Spec{Name: w.name, Quadlet: q, Local: w.folders}, testDataDir, nil, 0)); err != nil {
+	withSecret := []byte("[Container]\nImage=x\nSecret=" + workload.PodmanSecretName("db/PASSWORD", "1") + ",type=env,target=PASSWORD\n")
+	for _, s := range []workload.Spec{
+		{Name: "web", Quadlet: q, Local: []string{"/data"}},
+		{Name: "hello", Quadlet: q},
+		{Name: "db", Quadlet: withSecret, Local: []string{"/data"}},
+		{Name: "api", Quadlet: withSecret},
+	} {
+		if _, err := writeFile(dir, s.Name, render(s, testDataDir, nil, 0)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	put(t, dir, "homestead-x.container", "[Unit]\nBindsTo=homestead_storage.service\n")
-	for name, want := range map[string]bool{"web": true, "hello": false, "gone": false} {
-		if got, err := bindsStorage(dir, name); err != nil || got != want {
-			t.Errorf("bindsStorage(%s) = %v, %v; want %v", name, got, err, want)
+	for name, want := range map[string]workload.Needs{
+		"web":   {Folders: true},
+		"hello": {},
+		"db":    {Folders: true, Secrets: true},
+		"api":   {Secrets: true},
+		"gone":  {},
+	} {
+		if got, err := fileNeeds(dir, name); err != nil || got != want {
+			t.Errorf("fileNeeds(%s) = %+v, %v; want %+v", name, got, err, want)
 		}
 	}
-	if _, err := bindsStorage(dir, "x"); !errors.Is(err, workload.ErrForeignFile) {
-		t.Errorf("bindsStorage of a file Homestead did not write = %v, want ErrForeignFile", err)
+	if _, err := fileNeeds(dir, "x"); !errors.Is(err, workload.ErrForeignFile) {
+		t.Errorf("fileNeeds of a file Homestead did not write = %v, want ErrForeignFile", err)
 	}
 }
 

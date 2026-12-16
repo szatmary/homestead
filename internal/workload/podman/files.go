@@ -180,25 +180,30 @@ func deviceUserNS(h uint32) string {
 	return fmt.Sprintf("auto:gidmapping=%d:%d:1", devices.G, h)
 }
 
-// bindsStorage says whether the file of the container name in dir binds it
-// to the storage-client's unit, as render does for a container with folders.
-// A missing file binds nothing; one Homestead did not write is a
-// foreignFileError, and not read.
-func bindsStorage(dir, name string) (bool, error) {
+// fileNeeds says what the file of the container name in dir needs that
+// only the node's list gives: folders, if it binds the container to the
+// storage-client's unit, as render does for one with folders, and secrets,
+// if it names any. A missing file needs nothing; one Homestead did not
+// write is a foreignFileError, and not read.
+func fileNeeds(dir, name string) (workload.Needs, error) {
 	path := filepath.Join(dir, fileName(name))
 	exists, err := ownFile(path)
 	if err != nil || !exists {
-		return false, err
+		return workload.Needs{}, err
 	}
 	file, err := os.ReadFile(path)
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", fileName(name), err)
+		return workload.Needs{}, fmt.Errorf("read %s: %w", fileName(name), err)
 	}
-	binds, err := quadlet.HasLine(file, "Unit", "BindsTo", storageUnitName)
+	folders, err := quadlet.HasLine(file, "Unit", "BindsTo", storageUnitName)
 	if err != nil {
-		return false, fmt.Errorf("read %s: %w", fileName(name), err)
+		return workload.Needs{}, fmt.Errorf("read %s: %w", fileName(name), err)
 	}
-	return binds, nil
+	secrets, err := quadlet.NamesSecret(file)
+	if err != nil {
+		return workload.Needs{}, fmt.Errorf("read %s: %w", fileName(name), err)
+	}
+	return workload.Needs{Folders: folders, Secrets: secrets}, nil
 }
 
 // installed returns the names of the containers whose files in dir Homestead

@@ -32,7 +32,9 @@ func (engine) Installed(context.Context) ([]string, error) { return nil, nil }
 // Reload returns nil: with no files written, there is no unit to make of them.
 func (engine) Reload(context.Context) error { return nil }
 
-func (engine) HasFolders(context.Context, string) (bool, error)   { return false, errNotLinux }
+func (engine) Needs(context.Context, string) (workload.Needs, error) {
+	return workload.Needs{}, errNotLinux
+}
 func (engine) Write(context.Context, workload.Spec) (bool, error) { return false, errNotLinux }
 func (engine) Remove(context.Context, string) error               { return errNotLinux }
 func (engine) Stop(context.Context, string) error                 { return errNotLinux }
@@ -53,6 +55,9 @@ func (engine) StartStorageClient(context.Context) error            { return errN
 func (engine) State(context.Context, string) (workload.UnitState, error) {
 	return workload.UnitState{}, errNotLinux
 }
+
+// SyncSecrets returns nil: no container runs here to name a secret.
+func (engine) SyncSecrets(context.Context, map[string]string) error { return nil }
 
 // Devices returns none: no container runs here to be given one.
 func (engine) Devices(context.Context) ([]devices.Device, error) { return nil, nil }

@@ -1227,6 +1227,94 @@ func (x *LocalServiceShareFoldersResponse) GetFolders() []*LocalShareFolder {
 	return nil
 }
 
+type LocalServiceSecretValueRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // the secret's name
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LocalServiceSecretValueRequest) Reset() {
+	*x = LocalServiceSecretValueRequest{}
+	mi := &file_homestead_v1_local_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocalServiceSecretValueRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocalServiceSecretValueRequest) ProtoMessage() {}
+
+func (x *LocalServiceSecretValueRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_local_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocalServiceSecretValueRequest.ProtoReflect.Descriptor instead.
+func (*LocalServiceSecretValueRequest) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *LocalServiceSecretValueRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type LocalServiceSecretValueResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Value         []byte                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"` // the secret's value
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LocalServiceSecretValueResponse) Reset() {
+	*x = LocalServiceSecretValueResponse{}
+	mi := &file_homestead_v1_local_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LocalServiceSecretValueResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LocalServiceSecretValueResponse) ProtoMessage() {}
+
+func (x *LocalServiceSecretValueResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_local_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LocalServiceSecretValueResponse.ProtoReflect.Descriptor instead.
+func (*LocalServiceSecretValueResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *LocalServiceSecretValueResponse) GetValue() []byte {
+	if x != nil {
+		return x.Value
+	}
+	return nil
+}
+
 // LocalShareFolder is the folder of a writable share on this node.
 type LocalShareFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1238,7 +1326,7 @@ type LocalShareFolder struct {
 
 func (x *LocalShareFolder) Reset() {
 	*x = LocalShareFolder{}
-	mi := &file_homestead_v1_local_proto_msgTypes[20]
+	mi := &file_homestead_v1_local_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1250,7 +1338,7 @@ func (x *LocalShareFolder) String() string {
 func (*LocalShareFolder) ProtoMessage() {}
 
 func (x *LocalShareFolder) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_local_proto_msgTypes[20]
+	mi := &file_homestead_v1_local_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1263,7 +1351,7 @@ func (x *LocalShareFolder) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalShareFolder.ProtoReflect.Descriptor instead.
 func (*LocalShareFolder) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_local_proto_rawDescGZIP(), []int{20}
+	return file_homestead_v1_local_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *LocalShareFolder) GetPath() string {
@@ -1345,7 +1433,11 @@ const file_homestead_v1_local_proto_rawDesc = "" +
 	"\x06shares\x18\x01 \x03(\v2\x1a.homestead.v1.DeviceRecordR\x06shares\"!\n" +
 	"\x1fLocalServiceShareFoldersRequest\"\\\n" +
 	" LocalServiceShareFoldersResponse\x128\n" +
-	"\afolders\x18\x01 \x03(\v2\x1e.homestead.v1.LocalShareFolderR\afolders\"b\n" +
+	"\afolders\x18\x01 \x03(\v2\x1e.homestead.v1.LocalShareFolderR\afolders\"4\n" +
+	"\x1eLocalServiceSecretValueRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"7\n" +
+	"\x1fLocalServiceSecretValueResponse\x12\x14\n" +
+	"\x05value\x18\x01 \x01(\fR\x05value\"b\n" +
 	"\x10LocalShareFolder\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12:\n" +
 	"\aproblem\x18\x02 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem*~\n" +
@@ -1358,7 +1450,7 @@ const file_homestead_v1_local_proto_rawDesc = "" +
 	"\x15NODE_ROLE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10NODE_ROLE_LEADER\x10\x01\x12\x14\n" +
 	"\x10NODE_ROLE_RANKED\x10\x02\x12\x14\n" +
-	"\x10NODE_ROLE_WORKER\x10\x032\x90\x06\n" +
+	"\x10NODE_ROLE_WORKER\x10\x032\xfc\x06\n" +
 	"\fLocalService\x12U\n" +
 	"\x04Init\x12%.homestead.v1.LocalServiceInitRequest\x1a&.homestead.v1.LocalServiceInitResponse\x12W\n" +
 	"\x04Join\x12%.homestead.v1.LocalServiceJoinRequest\x1a&.homestead.v1.LocalServiceJoinResponse0\x01\x12X\n" +
@@ -1367,7 +1459,8 @@ const file_homestead_v1_local_proto_rawDesc = "" +
 	"\rResetPassword\x12..homestead.v1.LocalServiceResetPasswordRequest\x1a/.homestead.v1.LocalServiceResetPasswordResponse\x12X\n" +
 	"\x05Ports\x12&.homestead.v1.LocalServicePortsRequest\x1a'.homestead.v1.LocalServicePortsResponse\x12^\n" +
 	"\aDevices\x12(.homestead.v1.LocalServiceDevicesRequest\x1a).homestead.v1.LocalServiceDevicesResponse\x12m\n" +
-	"\fShareFolders\x12-.homestead.v1.LocalServiceShareFoldersRequest\x1a..homestead.v1.LocalServiceShareFoldersResponseB\xab\x01\n" +
+	"\fShareFolders\x12-.homestead.v1.LocalServiceShareFoldersRequest\x1a..homestead.v1.LocalServiceShareFoldersResponse\x12j\n" +
+	"\vSecretValue\x12,.homestead.v1.LocalServiceSecretValueRequest\x1a-.homestead.v1.LocalServiceSecretValueResponseB\xab\x01\n" +
 	"\x10com.homestead.v1B\n" +
 	"LocalProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
@@ -1384,7 +1477,7 @@ func file_homestead_v1_local_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_local_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_homestead_v1_local_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_homestead_v1_local_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_homestead_v1_local_proto_goTypes = []any{
 	(DaemonState)(0),                          // 0: homestead.v1.DaemonState
 	(NodeRole)(0),                             // 1: homestead.v1.NodeRole
@@ -1408,26 +1501,28 @@ var file_homestead_v1_local_proto_goTypes = []any{
 	(*LocalServiceDevicesResponse)(nil),       // 19: homestead.v1.LocalServiceDevicesResponse
 	(*LocalServiceShareFoldersRequest)(nil),   // 20: homestead.v1.LocalServiceShareFoldersRequest
 	(*LocalServiceShareFoldersResponse)(nil),  // 21: homestead.v1.LocalServiceShareFoldersResponse
-	(*LocalShareFolder)(nil),                  // 22: homestead.v1.LocalShareFolder
-	(JoinState)(0),                            // 23: homestead.v1.JoinState
-	(*SkewedPair)(nil),                        // 24: homestead.v1.SkewedPair
-	(*timestamppb.Timestamp)(nil),             // 25: google.protobuf.Timestamp
-	(*DeviceRecord)(nil),                      // 26: homestead.v1.DeviceRecord
-	(ShareFolderProblem)(0),                   // 27: homestead.v1.ShareFolderProblem
+	(*LocalServiceSecretValueRequest)(nil),    // 22: homestead.v1.LocalServiceSecretValueRequest
+	(*LocalServiceSecretValueResponse)(nil),   // 23: homestead.v1.LocalServiceSecretValueResponse
+	(*LocalShareFolder)(nil),                  // 24: homestead.v1.LocalShareFolder
+	(JoinState)(0),                            // 25: homestead.v1.JoinState
+	(*SkewedPair)(nil),                        // 26: homestead.v1.SkewedPair
+	(*timestamppb.Timestamp)(nil),             // 27: google.protobuf.Timestamp
+	(*DeviceRecord)(nil),                      // 28: homestead.v1.DeviceRecord
+	(ShareFolderProblem)(0),                   // 29: homestead.v1.ShareFolderProblem
 }
 var file_homestead_v1_local_proto_depIdxs = []int32{
 	6,  // 0: homestead.v1.LocalServiceJoinResponse.clusters_found:type_name -> homestead.v1.ClustersFound
 	8,  // 1: homestead.v1.LocalServiceJoinResponse.outcome:type_name -> homestead.v1.JoinOutcome
 	7,  // 2: homestead.v1.ClustersFound.clusters:type_name -> homestead.v1.FoundCluster
-	23, // 3: homestead.v1.JoinOutcome.state:type_name -> homestead.v1.JoinState
+	25, // 3: homestead.v1.JoinOutcome.state:type_name -> homestead.v1.JoinState
 	0,  // 4: homestead.v1.LocalServiceStatusResponse.state:type_name -> homestead.v1.DaemonState
 	1,  // 5: homestead.v1.LocalServiceStatusResponse.role:type_name -> homestead.v1.NodeRole
 	13, // 6: homestead.v1.LocalServiceStatusResponse.peers:type_name -> homestead.v1.StatusPeer
-	24, // 7: homestead.v1.LocalServiceStatusResponse.skewed_pairs:type_name -> homestead.v1.SkewedPair
-	25, // 8: homestead.v1.StatusPeer.reported_time:type_name -> google.protobuf.Timestamp
-	26, // 9: homestead.v1.LocalServiceDevicesResponse.shares:type_name -> homestead.v1.DeviceRecord
-	22, // 10: homestead.v1.LocalServiceShareFoldersResponse.folders:type_name -> homestead.v1.LocalShareFolder
-	27, // 11: homestead.v1.LocalShareFolder.problem:type_name -> homestead.v1.ShareFolderProblem
+	26, // 7: homestead.v1.LocalServiceStatusResponse.skewed_pairs:type_name -> homestead.v1.SkewedPair
+	27, // 8: homestead.v1.StatusPeer.reported_time:type_name -> google.protobuf.Timestamp
+	28, // 9: homestead.v1.LocalServiceDevicesResponse.shares:type_name -> homestead.v1.DeviceRecord
+	24, // 10: homestead.v1.LocalServiceShareFoldersResponse.folders:type_name -> homestead.v1.LocalShareFolder
+	29, // 11: homestead.v1.LocalShareFolder.problem:type_name -> homestead.v1.ShareFolderProblem
 	2,  // 12: homestead.v1.LocalService.Init:input_type -> homestead.v1.LocalServiceInitRequest
 	4,  // 13: homestead.v1.LocalService.Join:input_type -> homestead.v1.LocalServiceJoinRequest
 	9,  // 14: homestead.v1.LocalService.Leave:input_type -> homestead.v1.LocalServiceLeaveRequest
@@ -1436,16 +1531,18 @@ var file_homestead_v1_local_proto_depIdxs = []int32{
 	16, // 17: homestead.v1.LocalService.Ports:input_type -> homestead.v1.LocalServicePortsRequest
 	18, // 18: homestead.v1.LocalService.Devices:input_type -> homestead.v1.LocalServiceDevicesRequest
 	20, // 19: homestead.v1.LocalService.ShareFolders:input_type -> homestead.v1.LocalServiceShareFoldersRequest
-	3,  // 20: homestead.v1.LocalService.Init:output_type -> homestead.v1.LocalServiceInitResponse
-	5,  // 21: homestead.v1.LocalService.Join:output_type -> homestead.v1.LocalServiceJoinResponse
-	10, // 22: homestead.v1.LocalService.Leave:output_type -> homestead.v1.LocalServiceLeaveResponse
-	12, // 23: homestead.v1.LocalService.Status:output_type -> homestead.v1.LocalServiceStatusResponse
-	15, // 24: homestead.v1.LocalService.ResetPassword:output_type -> homestead.v1.LocalServiceResetPasswordResponse
-	17, // 25: homestead.v1.LocalService.Ports:output_type -> homestead.v1.LocalServicePortsResponse
-	19, // 26: homestead.v1.LocalService.Devices:output_type -> homestead.v1.LocalServiceDevicesResponse
-	21, // 27: homestead.v1.LocalService.ShareFolders:output_type -> homestead.v1.LocalServiceShareFoldersResponse
-	20, // [20:28] is the sub-list for method output_type
-	12, // [12:20] is the sub-list for method input_type
+	22, // 20: homestead.v1.LocalService.SecretValue:input_type -> homestead.v1.LocalServiceSecretValueRequest
+	3,  // 21: homestead.v1.LocalService.Init:output_type -> homestead.v1.LocalServiceInitResponse
+	5,  // 22: homestead.v1.LocalService.Join:output_type -> homestead.v1.LocalServiceJoinResponse
+	10, // 23: homestead.v1.LocalService.Leave:output_type -> homestead.v1.LocalServiceLeaveResponse
+	12, // 24: homestead.v1.LocalService.Status:output_type -> homestead.v1.LocalServiceStatusResponse
+	15, // 25: homestead.v1.LocalService.ResetPassword:output_type -> homestead.v1.LocalServiceResetPasswordResponse
+	17, // 26: homestead.v1.LocalService.Ports:output_type -> homestead.v1.LocalServicePortsResponse
+	19, // 27: homestead.v1.LocalService.Devices:output_type -> homestead.v1.LocalServiceDevicesResponse
+	21, // 28: homestead.v1.LocalService.ShareFolders:output_type -> homestead.v1.LocalServiceShareFoldersResponse
+	23, // 29: homestead.v1.LocalService.SecretValue:output_type -> homestead.v1.LocalServiceSecretValueResponse
+	21, // [21:30] is the sub-list for method output_type
+	12, // [12:21] is the sub-list for method input_type
 	12, // [12:12] is the sub-list for extension type_name
 	12, // [12:12] is the sub-list for extension extendee
 	0,  // [0:12] is the sub-list for field type_name
@@ -1472,7 +1569,7 @@ func file_homestead_v1_local_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_local_proto_rawDesc), len(file_homestead_v1_local_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

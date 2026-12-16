@@ -2,6 +2,7 @@ package podman
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -61,12 +62,18 @@ func failedRun(dir, name string, exitStatus int) ([]string, error) {
 	return append([]string{status}, limit(lines)...), nil
 }
 
+// errNotK8sLine is the error of a line that is not one of a k8s-file log. It
+// never holds the line, which is the container's own output and may hold a
+// secret's value: the error shows unblanked where a failure report shows
+// (lastLines names the line by its number).
+var errNotK8sLine = errors.New("not a k8s-file log line (time, stream, F or P, text)")
+
 // k8sText is the text of a line of a k8s-file log: "<time> <stream> <F|P>
-// <text>". A line that is not one is an error.
+// <text>". A line that is not one is errNotK8sLine.
 func k8sText(line string) (string, bool, error) {
 	f := strings.SplitN(line, " ", 4)
 	if len(f) < 4 || (f[2] != "F" && f[2] != "P") {
-		return "", false, fmt.Errorf("%q is not a k8s-file log line (time, stream, F or P, text)", line)
+		return "", false, errNotK8sLine
 	}
 	return f[3], true, nil
 }

@@ -68,7 +68,10 @@ type fakeNode struct {
 	clk   *clock.Fake
 	table *membership.Table
 
+	keyring *secrets.Keyring // nil until holdDataKey gives it the cluster's data key
+
 	mu       sync.Mutex // the write lock
+	writes   int        // the writes made, each of one record or of several; under mu
 	reportMu sync.Mutex
 	report   membership.Report
 }
@@ -115,24 +118,53 @@ func (n *fakeNode) Write(k store.Key, v []byte) error {
 // writeIf stores r under the write lock, if cond, when there is one, agrees,
 // and returns the stamp of the write.
 func (n *fakeNode) writeIf(r store.Record, cond func(store.Record, bool) error) (hlc.Stamp, error) {
+	stamps, err := n.WriteRecords(func(st *store.Store) ([]store.Record, error) {
+		if cond != nil {
+			current, ok, err := st.Get(r.Key)
+			if err != nil {
+				return nil, err
+			}
+			if err := cond(current, ok); err != nil {
+				return nil, err
+			}
+		}
+		return []store.Record{r}, nil
+	})
+	if err != nil {
+		return hlc.Stamp{}, err
+	}
+	return stamps[0], nil
+}
+
+// WriteRecords stores the records next returns, all or none, under the write
+// lock, and returns the stamp of each.
+func (n *fakeNode) WriteRecords(next func(*store.Store) ([]store.Record, error)) ([]hlc.Stamp, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if cond != nil {
-		current, ok, err := n.st.Get(r.Key)
-		if err != nil {
-			return hlc.Stamp{}, err
-		}
-		if err := cond(current, ok); err != nil {
-			return hlc.Stamp{}, err
-		}
+	recs, err := next(n.st)
+	if err != nil || len(recs) == 0 {
+		return nil, err
 	}
-	if r.Deleted {
-		stored, err := n.st.Delete(n.stamp, r.Key)
-		return stored.Stamp, err
+	stored, err := n.st.WriteBatch(n.stamp, recs)
+	if err != nil {
+		return nil, err
 	}
-	stored, err := n.st.Put(n.stamp, r.Key, r.Value, false)
-	return stored.Stamp, err
+	n.writes++
+	stamps := make([]hlc.Stamp, len(stored))
+	for i, r := range stored {
+		stamps[i] = r.Stamp
+	}
+	return stamps, nil
 }
+
+// writesMade returns how many writes the node has made.
+func (n *fakeNode) writesMade() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.writes
+}
+
+func (n *fakeNode) Keyring() *secrets.Keyring { return n.keyring }
 
 func (n *fakeNode) WriteIf(k store.Key, v []byte, cond func(store.Record, bool) error) (hlc.Stamp, error) {
 	return n.writeIf(store.Record{Key: k, Value: v}, cond)
@@ -265,8 +297,8 @@ func TestCreateFromFile(t *testing.T) {
 	if err != nil || !ok || !bytes.Equal(stored.Rec.GetFile(), examples.Hello()) {
 		t.Fatalf("the stored record = %+v, %v, %v; want the file as given", stored, ok, err)
 	}
-	if versionOf(stored.Stamp) != version {
-		t.Errorf("Create returned version %q, but the record's stamp gives %q", version, versionOf(stored.Stamp))
+	if records.Version(stored.Stamp) != version {
+		t.Errorf("Create returned version %q, but the record's stamp gives %q", version, records.Version(stored.Stamp))
 	}
 }
 
@@ -401,6 +433,17 @@ func (n *interleavingNode) DeleteIf(k store.Key, cond func(store.Record, bool) e
 	return n.fakeNode.DeleteIf(k, cond)
 }
 
+func (n *interleavingNode) WriteRecords(next func(*store.Store) ([]store.Record, error)) ([]hlc.Stamp, error) {
+	if n.between != nil {
+		n.between()
+	}
+	stamps, err := n.fakeNode.WriteRecords(next)
+	if n.after != nil {
+		n.after()
+	}
+	return stamps, err
+}
+
 // The version a call returns is the stamp of its own write, not what the
 // store holds once the call has the lock no more.
 func TestCreateAndUpdateReturnTheirOwnVersion(t *testing.T) {
@@ -440,8 +483,8 @@ func TestCreateAndUpdateReturnTheirOwnVersion(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create, then %s: %v", what, err)
 		}
-		if created.GetVersion() != versionOf(ours) {
-			t.Errorf("Create, then %s, returned version %q, want its own write's %q", what, created.GetVersion(), versionOf(ours))
+		if created.GetVersion() != records.Version(ours) {
+			t.Errorf("Create, then %s, returned version %q, want its own write's %q", what, created.GetVersion(), records.Version(ours))
 		}
 		if what == "a Remove" {
 			continue
@@ -455,8 +498,8 @@ func TestCreateAndUpdateReturnTheirOwnVersion(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Update, then a Remove: %v", err)
 		}
-		if updated.GetVersion() != versionOf(ours) {
-			t.Errorf("Update, then a Remove, returned version %q, want its own write's %q", updated.GetVersion(), versionOf(ours))
+		if updated.GetVersion() != records.Version(ours) {
+			t.Errorf("Update, then a Remove, returned version %q, want its own write's %q", updated.GetVersion(), records.Version(ours))
 		}
 	}
 }
@@ -468,7 +511,7 @@ func versionAt(t *testing.T, n *fakeNode, k store.Key) string {
 	if err != nil || !ok {
 		t.Fatalf("no record at %v: %v", k, err)
 	}
-	return versionOf(rec.Stamp)
+	return records.Version(rec.Stamp)
 }
 
 // Remove's check that the container exists is part of the delete: a Remove

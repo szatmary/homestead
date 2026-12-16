@@ -9,7 +9,10 @@ import (
 // unitPathChars are the characters a path the engine writes into a unit file
 // may hold: the data directory, in quadlet files and the storage-client's
 // unit, and the homestead binary, in that unit. systemd would read a space as
-// the end of a word and a % as the start of a specifier.
+// the end of a word and a % as the start of a specifier. The two paths stand
+// in each Podman secret's lookup too (shellDriverOpts), where a shell would
+// read white space as the end of a word, and Podman a comma as the end of
+// the option.
 var unitPathChars = regexp.MustCompile(`^[A-Za-z0-9/._-]+$`)
 
 // validateDataDir, which only the engine that writes quadlet files needs,

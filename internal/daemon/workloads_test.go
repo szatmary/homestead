@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -22,6 +23,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/quadlet"
@@ -495,13 +497,13 @@ func TestAssignedTo(t *testing.T) {
 		}
 		return out
 	}
-	if got, want := names(assignedTo(me, ws, as)), []string{"a", "d"}; !slices.Equal(got, want) {
+	if got, want := names(assignedTo(me, ws, as, nil)), []string{"a", "d"}; !slices.Equal(got, want) {
 		t.Errorf("a node in the lists of a and d runs %v, want %v", got, want)
 	}
-	if got, want := names(assignedTo(other, ws, as)), []string{"a", "b"}; !slices.Equal(got, want) {
+	if got, want := names(assignedTo(other, ws, as, nil)), []string{"a", "b"}; !slices.Equal(got, want) {
 		t.Errorf("a node in the lists of a and b runs %v, want %v", got, want)
 	}
-	if got := assignedTo(uuid.New(), ws, as); len(got) != 0 {
+	if got := assignedTo(uuid.New(), ws, as, nil); len(got) != 0 {
 		t.Errorf("a node in no list runs %v, want nothing", names(got))
 	}
 }
@@ -511,7 +513,7 @@ func TestAssignedToCarriesPorts(t *testing.T) {
 	me := uuid.New()
 	ports := []quadlet.HostPort{{Port: 80, Proto: "tcp"}, {Port: 53, Proto: "udp"}}
 	ws := []records.Workload{{Name: "web", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Ports: ports}}
-	got := assignedTo(me, ws, []records.Assignment{{Name: "web", Nodes: []uuid.UUID{me}}})
+	got := assignedTo(me, ws, []records.Assignment{{Name: "web", Nodes: []uuid.UUID{me}}}, nil)
 	if len(got) != 1 || !slices.Equal(got[0].Ports, ports) {
 		t.Errorf("assignedTo = %+v, want one spec with ports %v", got, ports)
 	}
@@ -522,7 +524,7 @@ func TestAssignedToCarriesDevices(t *testing.T) {
 	me := uuid.New()
 	gpu := devices.Share{Name: "gpu", Node: me, Path: "pci0000:00/0000:00:02.0", Many: true}
 	ws := []records.Workload{{Name: "jellyfin", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Devices: []string{"gpu"}}}
-	got := assignedTo(me, ws, []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}})
+	got := assignedTo(me, ws, []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}}, nil)
 	if len(got) != 1 || !slices.Equal(got[0].Devices, []devices.Share{gpu}) {
 		t.Errorf("assignedTo = %+v, want one spec with the device %+v", got, gpu)
 	}
@@ -532,10 +534,131 @@ func TestAssignedToCarriesDevices(t *testing.T) {
 func TestAssignedToCarriesLocal(t *testing.T) {
 	me := uuid.New()
 	ws := []records.Workload{{Name: "db", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Local: []string{"/data", "/logs"}}}
-	got := assignedTo(me, ws, []records.Assignment{{Name: "db", Nodes: []uuid.UUID{me}}})
+	got := assignedTo(me, ws, []records.Assignment{{Name: "db", Nodes: []uuid.UUID{me}}}, nil)
 	if len(got) != 1 || !slices.Equal(got[0].Local, []string{"/data", "/logs"}) {
 		t.Errorf("assignedTo = %+v, want one spec with the Local folders /data and /logs", got)
 	}
+}
+
+// secretFile is the file of a container that gets the secret name in the
+// variable target.
+func secretFile(name, target string) []byte {
+	return []byte("[Container]\nImage=docker.io/library/busybox:1.37\nSecret=" + name + ",type=env,target=" + target + "\n")
+}
+
+// A container's spec carries each secret its workload's file names, with the
+// version this node knows of its record, and its file names the Podman
+// secret of that version: a new version is a new file. A secret this node
+// knows no version of has none.
+func TestAssignedToCarriesSecrets(t *testing.T) {
+	me := uuid.New()
+	file := []byte("[Container]\nImage=x\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\nSecret=jellyfin/API_KEY,target=API_KEY,type=env\n")
+	ws := []records.Workload{{Name: "jellyfin", Rec: &pb.WorkloadRecord{File: file}, Secrets: []quadlet.SecretUse{
+		{Name: "jellyfin/PLEX_CLAIM", Target: "PLEX_CLAIM"},
+		{Name: "jellyfin/API_KEY", Target: "API_KEY"},
+	}}}
+	as := []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}}}
+	got := assignedTo(me, ws, as, map[string]string{"jellyfin/PLEX_CLAIM": "7.0.a"})
+	if len(got) != 1 {
+		t.Fatalf("assignedTo = %+v, want one spec", got)
+	}
+	wantSecrets := []workload.SecretUse{
+		{Name: "jellyfin/PLEX_CLAIM", Target: "PLEX_CLAIM", Version: "7.0.a"},
+		{Name: "jellyfin/API_KEY", Target: "API_KEY"},
+	}
+	if !slices.Equal(got[0].Secrets, wantSecrets) {
+		t.Errorf("the spec's secrets are %+v, want %+v", got[0].Secrets, wantSecrets)
+	}
+	want := "[Container]\nImage=x\nSecret=" + workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "7.0.a") + ",type=env,target=PLEX_CLAIM\nSecret=" + workload.PodmanSecretName("jellyfin/API_KEY", "") + ",target=API_KEY,type=env\n"
+	if string(got[0].Quadlet) != want {
+		t.Errorf("the spec's file is %q, want %q", got[0].Quadlet, want)
+	}
+	newer := assignedTo(me, ws, as, map[string]string{"jellyfin/PLEX_CLAIM": "8.0.a"})
+	if bytes.Equal(newer[0].Quadlet, got[0].Quadlet) {
+		t.Errorf("with a new version of its secret, the spec's file is the same: %q", newer[0].Quadlet)
+	}
+}
+
+// A node that holds a store holds a container whose secret it has no value
+// for, as it holds one whose folders aren't ready: its file is not written,
+// and it does not run. Once the secret is stored, the container runs, with a
+// file that names the Podman secret of the record's version; a new value is
+// a new file, and the container starts again.
+func TestStoreNodeRunsAContainerOnceItsSecretIsStored(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		core, _ := bootstrapped(t, clock.NewFake(start))
+		e := engineOf(core)
+		writeWorkload(t, core, "jellyfin", secretFile("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
+		writeAssignment(t, core, "jellyfin", core.ID())
+		runWorkloadTasks(t, core)
+		synctest.Wait()
+		waiting := []workload.Status{{Name: "jellyfin", State: workload.StateBlocked, Detail: "waiting for a secret"}}
+		if got := core.reconciler.Statuses(); !reflect.DeepEqual(got, waiting) {
+			t.Errorf("with no value for its secret, jellyfin is %+v, want %+v", got, waiting)
+		}
+		if _, ok := e.Files()["jellyfin"]; ok {
+			t.Error("with no value for its secret, jellyfin's file is written")
+		}
+
+		wantRunsWith := func(version string) {
+			t.Helper()
+			want := secretFile(workload.PodmanSecretName("jellyfin/PLEX_CLAIM", version), "PLEX_CLAIM")
+			if got := e.Files()["jellyfin"]; !bytes.Equal(got, want) {
+				t.Errorf("jellyfin's file is %q, want %q", got, want)
+			}
+			if u := e.Unit("jellyfin"); u.Active != "active" {
+				t.Errorf("jellyfin is %+v, want running", u)
+			}
+		}
+		writeSecret(t, core, "jellyfin/PLEX_CLAIM", "claim-4471")
+		synctest.Wait()
+		wantRunsWith(secretVersion(t, core, "jellyfin/PLEX_CLAIM"))
+
+		e.Take()
+		writeSecret(t, core, "jellyfin/PLEX_CLAIM", "claim-5582")
+		synctest.Wait()
+		wantRunsWith(secretVersion(t, core, "jellyfin/PLEX_CLAIM"))
+		if calls := e.Take(); !slices.Contains(calls, "Restart jellyfin") {
+			t.Errorf("with a new value, the node called %q, want jellyfin started again", calls)
+		}
+	})
+}
+
+// A worker holds a container whose secret its member list has no value for;
+// once a list carries the value, the container runs, with a file that names
+// the Podman secret of the list's version.
+func TestWorkerRunsAContainerOnceItsListCarriesItsSecret(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		first, _ := bootstrapped(t, fake)
+		worker, _ := newWorker(t, first, fake)
+		e := engineOf(worker)
+		runWorkloadTasks(t, worker)
+		writeWorkload(t, first, "jellyfin", secretFile("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
+		writeAssignment(t, first, "jellyfin", worker.ID())
+		list := memberListOf(t, first)
+		if err := worker.takeMembers(list); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		waiting := []workload.Status{{Name: "jellyfin", State: workload.StateBlocked, Detail: "waiting for a secret"}}
+		if got := worker.reconciler.Statuses(); !reflect.DeepEqual(got, waiting) {
+			t.Errorf("with no value for its secret, jellyfin is %+v, want %+v", got, waiting)
+		}
+
+		list.SecretValues = map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": {Value: []byte("claim-4471"), Version: "7.0.a"}}
+		if err := worker.takeMembers(list); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		want := secretFile(workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "7.0.a"), "PLEX_CLAIM")
+		if got := e.Files()["jellyfin"]; !bytes.Equal(got, want) {
+			t.Errorf("jellyfin's file is %q, want %q", got, want)
+		}
+		if u := e.Unit("jellyfin"); u.Active != "active" {
+			t.Errorf("once its list carries the value, jellyfin is %+v, want running", u)
+		}
+	})
 }
 
 // A failed check that names containers blocks those containers on its node,

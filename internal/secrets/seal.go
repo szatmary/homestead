@@ -16,22 +16,20 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secretname"
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// SystemPrefix begins the name of every secret the cluster itself depends on.
-const SystemPrefix = "system/"
-
-// Names of the system secrets.
+// Names of the system secrets, under secretname.SystemPrefix.
 const (
 	// SecretCAKey is the cluster CA's ML-DSA-65 private key, which signs node
 	// certificates.
-	SecretCAKey = SystemPrefix + "ca-key"
+	SecretCAKey = secretname.SystemPrefix + "ca-key"
 	// SecretWebCAKey is the web CA's ECDSA P-256 private key, which signs the
 	// web certificates that browsers are shown.
-	SecretWebCAKey      = SystemPrefix + "web-ca-key"
-	SecretAdminPassword = SystemPrefix + "admin-password"
-	SecretSetupCode     = SystemPrefix + "setup-code"
+	SecretWebCAKey      = secretname.SystemPrefix + "web-ca-key"
+	SecretAdminPassword = secretname.SystemPrefix + "admin-password"
+	SecretSetupCode     = secretname.SystemPrefix + "setup-code"
 )
 
 // DataKey is a 32-byte XChaCha20-Poly1305 key and the identifier records use
@@ -123,17 +121,17 @@ func Open(dk DataKey, name string, sealed []byte) ([]byte, error) {
 
 // SealRecord seals value under dk as the secret called name, and returns the
 // secret record that holds it: its store key and its encoded value. The
-// record is a system secret if name begins with SystemPrefix.
+// record is a system secret if name begins with secretname.SystemPrefix.
 func SealRecord(dk DataKey, name string, value []byte) (store.Key, []byte, error) {
 	sealed, err := Seal(dk, name, value)
 	if err != nil {
 		return store.Key{}, nil, err
 	}
-	rec, err := proto.Marshal(&pb.SecretRecord{Name: name, Sealed: sealed, DataKeyId: dk.ID, System: strings.HasPrefix(name, SystemPrefix)})
+	rec, err := proto.Marshal(&pb.SecretRecord{Name: name, Sealed: sealed, DataKeyId: dk.ID, System: strings.HasPrefix(name, secretname.SystemPrefix)})
 	if err != nil {
 		return store.Key{}, nil, fmt.Errorf("secrets: encode the record of secret %q: %w", name, err)
 	}
-	return store.Key{Kind: store.KindSecret, ID: name}, rec, nil
+	return records.SecretKey(name), rec, nil
 }
 
 // sealAAD is name + NUL + key id. name must follow the rule of secret names,

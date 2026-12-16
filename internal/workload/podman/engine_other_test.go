@@ -18,6 +18,15 @@ func TestRemoveAllOffLinuxIsNil(t *testing.T) {
 	}
 }
 
+// A node that is not Linux makes no secret: no container runs there to name
+// one, so SyncSecrets returns nil, as a list that names some calls it.
+func TestSyncSecretsOffLinuxIsNil(t *testing.T) {
+	e := mustNew(t)
+	if err := e.SyncSecrets(t.Context(), map[string]string{workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1"): "jellyfin/PLEX_CLAIM"}); err != nil {
+		t.Fatalf("SyncSecrets = %v, want nil", err)
+	}
+}
+
 // Writing a container still refuses off Linux, as the node runs none.
 func TestWriteOffLinuxStillRefuses(t *testing.T) {
 	e := mustNew(t)
@@ -44,9 +53,9 @@ func TestStartStorageClientOffLinuxRefuses(t *testing.T) {
 
 // Reading whether a container's file binds folders refuses off Linux, where
 // no file is written.
-func TestHasFoldersOffLinuxRefuses(t *testing.T) {
-	if _, err := mustNew(t).HasFolders(t.Context(), "web"); !errors.Is(err, errNotLinux) {
-		t.Fatalf("HasFolders = %v, want %v", err, errNotLinux)
+func TestNeedsOffLinuxRefuses(t *testing.T) {
+	if _, err := mustNew(t).Needs(t.Context(), "web"); !errors.Is(err, errNotLinux) {
+		t.Fatalf("Needs = %v, want %v", err, errNotLinux)
 	}
 }
 

@@ -22,7 +22,9 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/secretname"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -354,7 +356,7 @@ func Check(r store.Record) error {
 	case store.KindKeyWrap:
 		_, err = checkedKeyWrap(r)
 	case store.KindSecret:
-		_, err = checkedSecret(r)
+		_, err = CheckedSecret(r)
 	case store.KindToken:
 		_, err = checkedToken(r)
 	case store.KindSession:
@@ -613,9 +615,19 @@ func checkKeyWrap(id string, w *pb.KeyWrapRecord) error {
 	return nil
 }
 
+// Version is the version of the record whose stamp is s, as the API and a
+// worker's member list give it: opaque, and equal for equal stamps, so that
+// a record written again has a new one.
+func Version(s hlc.Stamp) string {
+	return fmt.Sprintf("%d.%d.%s", s.Wall, s.Counter, s.Node)
+}
+
+// SecretKey is the store key of the secret called name.
+func SecretKey(name string) store.Key { return store.Key{Kind: store.KindSecret, ID: name} }
+
 // Secret returns the live secret record called name; ok is false if there is none.
 func Secret(s *store.Store, name string) (*pb.SecretRecord, bool, error) {
-	r, ok, err := s.Get(store.Key{Kind: store.KindSecret, ID: name})
+	r, ok, err := s.Get(SecretKey(name))
 	if err != nil || !ok {
 		return nil, false, err
 	}
@@ -634,9 +646,9 @@ func decodeSecret(r store.Record) (*pb.SecretRecord, error) {
 	return rec, nil
 }
 
-// checkedSecret decodes r, a live secret record, and returns it if it passes
+// CheckedSecret decodes r, a live secret record, and returns it if it passes
 // Check.
-func checkedSecret(r store.Record) (*pb.SecretRecord, error) {
+func CheckedSecret(r store.Record) (*pb.SecretRecord, error) {
 	rec, err := decodeSecret(r)
 	if err != nil {
 		return nil, err
@@ -675,36 +687,12 @@ const sealOverhead = chacha20poly1305.NonceSizeX + chacha20poly1305.Overhead
 // ErrSecretSize means a secret's value is more than MaxSecretBytes.
 var ErrSecretSize = errors.New("records: the secret's value is too large")
 
-// maxSecretNameBytes is the most bytes a secret's name may hold.
-const maxSecretNameBytes = 128
-
 // CheckSecretName returns an error unless name follows the rule of secret
-// names: 1 to maxSecretNameBytes bytes of a-z, 0-9, ".", "_", "-" and "/",
-// with no "/" first or last, and no "//". The cluster's own secrets, under
-// "system/", follow it too. An error wraps ErrInvalidName, and says what is
-// wrong.
+// names (secretname.Check), the cluster's own included. An error wraps
+// ErrInvalidName, and says what is wrong.
 func CheckSecretName(name string) error {
-	switch {
-	case name == "":
-		return fmt.Errorf("%w: it has no name: a secret's name may not be empty", ErrInvalidName)
-	case len(name) > maxSecretNameBytes:
-		return fmt.Errorf("%w: its name is %d bytes, more than the %d a secret's name may hold", ErrInvalidName, len(name), maxSecretNameBytes)
-	case strings.HasPrefix(name, "/"):
-		return fmt.Errorf("%w: its name %q starts with \"/\"", ErrInvalidName, name)
-	case strings.HasSuffix(name, "/"):
-		return fmt.Errorf("%w: its name %q ends with \"/\"", ErrInvalidName, name)
-	case strings.Contains(name, "//"):
-		return fmt.Errorf("%w: its name %q holds \"//\"", ErrInvalidName, name)
-	}
-	for _, c := range name {
-		if !isSecretNameChar(c) {
-			return fmt.Errorf("%w: its name %q holds %q: a secret's name holds only a-z, 0-9, \".\", \"_\", \"-\" and \"/\"", ErrInvalidName, name, c)
-		}
+	if err := secretname.Check(name); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidName, err)
 	}
 	return nil
-}
-
-// isSecretNameChar reports whether c may appear in a secret's name.
-func isSecretNameChar(c rune) bool {
-	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || strings.ContainsRune("._-/", c)
 }

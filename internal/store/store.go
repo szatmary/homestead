@@ -49,8 +49,9 @@ const (
 
 var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindErase, KindDevice, KindShare, KindSynced}
 
-// errSuperseded is returned by Put and Delete when the stored record wins
-// against the new one, because it is sticky or carries a later stamp.
+// errSuperseded is returned by Put, Delete and WriteBatch when the stored
+// record wins against the new one, because it is sticky or carries a later
+// stamp.
 var errSuperseded = errors.New("store: existing record wins")
 
 // ErrClosed is returned by every read and write of a store that has been
@@ -247,23 +248,53 @@ func (s *Store) List(kind Kind) ([]Record, error) {
 // Put writes value at k with a fresh stamp from c. It is an error if the
 // stored record wins, for instance because it is sticky.
 func (s *Store) Put(c *hlc.Clock, k Key, value []byte, sticky bool) (Record, error) {
-	return s.writeLocal(Record{Key: k, Value: value, Stamp: c.Now(), Sticky: sticky})
+	return s.writeOne(c, Record{Key: k, Value: value, Sticky: sticky})
 }
 
 // Delete writes a Deleted marker at k with a fresh stamp from c.
 func (s *Store) Delete(c *hlc.Clock, k Key) (Record, error) {
-	return s.writeLocal(Record{Key: k, Stamp: c.Now(), Deleted: true})
+	return s.writeOne(c, Record{Key: k, Deleted: true})
 }
 
-func (s *Store) writeLocal(r Record) (Record, error) {
-	stored, err := s.write([]Record{r})
+// writeOne is WriteBatch of the one record r.
+func (s *Store) writeOne(c *hlc.Clock, r Record) (Record, error) {
+	stored, err := s.WriteBatch(c, []Record{r})
 	if err != nil {
 		return Record{}, err
 	}
-	if len(stored) == 0 {
-		return Record{}, fmt.Errorf("%w: %s/%s", errSuperseded, r.Key.Kind, r.Key.ID)
+	return stored[0], nil
+}
+
+// WriteBatch writes recs, this node's own writes, in one transaction: each
+// its value, or a deletion marker if it is Deleted, with a fresh stamp from
+// c, in order. Every record is stored, or none is: it is an error, and
+// nothing is stored, if the record at the key of one of them wins against
+// it, for instance because it is sticky (errSuperseded). Once the
+// transaction commits, it announces the records to subscribers, in order. It
+// returns them as stored, with their stamps.
+func (s *Store) WriteBatch(c *hlc.Clock, recs []Record) ([]Record, error) {
+	stamped := make([]Record, len(recs))
+	for i, r := range recs {
+		r.Stamp = c.Now()
+		stamped[i] = r
 	}
-	return r, nil
+	err := s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
+		for _, r := range stamped {
+			won, err := putIfWins(tx, sl, r)
+			if err != nil {
+				return err
+			}
+			if !won {
+				return fmt.Errorf("%w: %s/%s", errSuperseded, r.Key.Kind, r.Key.ID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.announce(stamped)
+	return stamped, nil
 }
 
 // Digest returns an entry for every record, markers included. It reads only

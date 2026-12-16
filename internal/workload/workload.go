@@ -6,9 +6,12 @@ package workload
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,7 +75,8 @@ type Status struct {
 }
 
 // Spec is a container the node is to run. Its Quadlet is the stored file
-// through quadlet.Quadlet.
+// through quadlet.Quadlet, each secret its Secret= lines name renamed to the
+// Podman secret of its version (PodmanSecretName).
 type Spec struct {
 	Name    string
 	Quadlet []byte
@@ -81,7 +85,46 @@ type Spec struct {
 	Local   []string           // the paths in the container of its Local folders, in file order
 	Remote  []quadlet.Remote   // its Remote folders, in file order
 	Synced  []string           // the paths in the container of its Synced folders, in file order
+	Secrets []SecretUse        // the secrets its file names in Secret=, in file order
 	Created time.Time          // when the container was created: its Local folders, and copies of its Synced ones, are this creation's
+}
+
+// SecretUse is a secret a container names: the container gets its value in
+// the environment variable Target. Version is the version of the secret's
+// record that the node knows, which names the Podman secret that the
+// container's file names (PodmanSecretName): a new value is a new file,
+// which starts the container again, with it.
+type SecretUse struct {
+	Name, Target, Version string
+}
+
+// PodmanSecretName is the name of the Podman secret through which a
+// container gets the secret name, at version: "homestead-" and the first 32
+// hex digits of the SHA-256 of name, a NUL and version. Podman's names hold
+// no "/", which a secret's may, and each version is a Podman secret of its
+// own.
+func PodmanSecretName(name, version string) string {
+	sum := sha256.Sum256([]byte(name + "\x00" + version))
+	return podmanSecretPrefix + hex.EncodeToString(sum[:16])
+}
+
+// podmanSecretPrefix begins the name of each Podman secret Homestead makes.
+const podmanSecretPrefix = "homestead-"
+
+// podmanSecretName matches each name PodmanSecretName gives.
+var podmanSecretName = regexp.MustCompile(`^` + podmanSecretPrefix + `[0-9a-f]{32}$`)
+
+// IsPodmanSecretName says whether name is one PodmanSecretName gives: that
+// of a Podman secret Homestead made, which no one else's is.
+func IsPodmanSecretName(name string) bool {
+	return podmanSecretName.MatchString(name)
+}
+
+// SecretValues has the values of the secrets this node's containers name.
+type SecretValues interface {
+	// Value returns the value of the secret name, and the version of its
+	// record; ok is false if this node has none.
+	Value(name string) (value []byte, version string, ok bool)
 }
 
 // Folders returns the paths in the container of every folder s has, Local,
@@ -166,6 +209,18 @@ type UnitState struct {
 	InvocationID string
 }
 
+// Needs is what a container's file needs that only the node's list gives
+// (Engine.Needs). With no list yet, a container whose file needs either is
+// not started.
+type Needs struct {
+	// Folders is whether the file binds folders: only the list says what
+	// to mount at them.
+	Folders bool
+	// Secrets is whether the file names a secret: Podman's lookup gets its
+	// value from the daemon only once the node has its list.
+	Secrets bool
+}
+
 // Refusal is why the engine made no unit of a container's file.
 type Refusal struct {
 	Detail string // why, as the page shows it; never ""
@@ -191,10 +246,10 @@ type Engine interface {
 	// Installed returns the names of the containers whose files Homestead
 	// wrote.
 	Installed(ctx context.Context) ([]string, error)
-	// HasFolders says whether the container's file, as installed, binds
-	// folders: what a pass with no list yet knows of it (Reconciler). A
-	// missing file binds none.
-	HasFolders(ctx context.Context, name string) (bool, error)
+	// Needs says what the container's file, as installed, needs that only
+	// the node's list gives: what a pass with no list yet knows of it
+	// (Reconciler). A missing file needs nothing.
+	Needs(ctx context.Context, name string) (Needs, error)
 	// Write writes the file of s, unless it holds that already: changed
 	// says whether it did. A file that Homestead did not write is not
 	// overwritten: it is an error wrapping ErrForeignFile.
@@ -250,14 +305,22 @@ type Engine interface {
 	// Devices reads the devices of this node's host: none where containers
 	// can't be given them.
 	Devices(ctx context.Context) ([]devices.Device, error)
+	// SyncSecrets makes the engine's secrets those of wanted: by the name
+	// the engine keeps each under (PodmanSecretName), the secret it is for.
+	// It makes each that is missing, which asks this node's daemon for the
+	// secret's value at each start of a container that names it, and
+	// removes each of Homestead's that wanted lacks, leaving any other. The
+	// engine is given no value.
+	SyncSecrets(ctx context.Context, wanted map[string]string) error
 }
 
 // RemoveAll stops and deletes every container whose file Homestead wrote
-// on this node, then reloads the engine: what a node does as it leaves its
-// cluster (spec §6.4, "Leaving"). It removes them all at once, since each
-// removal waits for its unit to stop: a bound on ctx then bounds the slowest
-// stop, not the sum of them. It goes on past a container it cannot remove,
-// and returns every error, joined.
+// on this node, and the engine's secrets, then reloads the engine: what a
+// node does as it leaves its cluster (spec §6.4, "Leaving"). It removes the
+// containers all at once, since each removal waits for its unit to stop: a
+// bound on ctx then bounds the slowest stop, not the sum of them. It goes on
+// past a container, or the secrets, it cannot remove, and returns every
+// error, joined.
 func RemoveAll(ctx context.Context, e Engine) error {
 	names, err := e.Installed(ctx)
 	if err != nil {
@@ -273,6 +336,9 @@ func RemoveAll(ctx context.Context, e Engine) error {
 		})
 	}
 	wg.Wait()
+	if err := e.SyncSecrets(ctx, nil); err != nil {
+		errs = append(errs, fmt.Errorf("workload: remove every container: remove their secrets: %w", err))
+	}
 	if err := e.Reload(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("workload: remove every container: reload the engine: %w", err))
 	}

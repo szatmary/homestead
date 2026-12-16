@@ -3,7 +3,7 @@
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import WorkloadEditor from "../components/WorkloadEditor.svelte";
-  import type { WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import type { SecretsService, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import type { ClusterStore } from "../lib/state.svelte";
   import type { HeldView } from "../lib/workloads.svelte";
 
@@ -12,8 +12,14 @@
   let {
     view,
     workloads,
+    secrets,
     store,
-  }: { view: HeldView | undefined; workloads: Client<typeof WorkloadsService>; store: ClusterStore } = $props();
+  }: {
+    view: HeldView | undefined;
+    workloads: Client<typeof WorkloadsService>;
+    secrets: Client<typeof SecretsService>;
+    store: ClusterStore;
+  } = $props();
 </script>
 
 <p class="back"><a href="#/workloads">← All containers</a></p>
@@ -21,7 +27,7 @@
 {#if view === undefined}
   <p class="hint">Loading…</p>
 {:else}
-  <WorkloadEditor {workloads} approved={store.approved} shares={view.shares} workload={null} />
+  <WorkloadEditor {workloads} {secrets} approved={store.approved} shares={view.shares} workload={null} />
 {/if}
 
 <style>

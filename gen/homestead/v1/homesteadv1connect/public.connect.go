@@ -1263,12 +1263,14 @@ var (
 // SecretsServiceClient is a client for the homestead.v1.SecretsService service.
 type SecretsServiceClient interface {
 	// Set stores a value under a name, replacing the value the name held, if
-	// any. Access: write. InvalidArgument for a malformed name or a value over
-	// 16 KiB; PermissionDenied for a name under "system/".
+	// any. Access: write. InvalidArgument for a malformed name, or for a
+	// value that is empty or over 16 KiB, naming the secret; PermissionDenied
+	// for a name under "system/".
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)
 	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
 	// name; PermissionDenied for a name under "system/"; NotFound when no
-	// secret has the name.
+	// secret has the name; FailedPrecondition, "used by X, Y", naming the
+	// containers that name the secret, sorted, when any does.
 	Delete(context.Context, *v1.SecretsServiceDeleteRequest) (*v1.SecretsServiceDeleteResponse, error)
 	// ListNames lists the secrets' names. Access: read.
 	ListNames(context.Context, *v1.SecretsServiceListNamesRequest) (*v1.SecretsServiceListNamesResponse, error)
@@ -1283,12 +1285,14 @@ func NewSecretsServiceClient(client *connect.Client) SecretsServiceClient {
 // SecretsServiceHandler is an implementation of the homestead.v1.SecretsService service.
 type SecretsServiceHandler interface {
 	// Set stores a value under a name, replacing the value the name held, if
-	// any. Access: write. InvalidArgument for a malformed name or a value over
-	// 16 KiB; PermissionDenied for a name under "system/".
+	// any. Access: write. InvalidArgument for a malformed name, or for a
+	// value that is empty or over 16 KiB, naming the secret; PermissionDenied
+	// for a name under "system/".
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)
 	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
 	// name; PermissionDenied for a name under "system/"; NotFound when no
-	// secret has the name.
+	// secret has the name; FailedPrecondition, "used by X, Y", naming the
+	// containers that name the secret, sorted, when any does.
 	Delete(context.Context, *v1.SecretsServiceDeleteRequest) (*v1.SecretsServiceDeleteResponse, error)
 	// ListNames lists the secrets' names. Access: read.
 	ListNames(context.Context, *v1.SecretsServiceListNamesRequest) (*v1.SecretsServiceListNamesResponse, error)
@@ -1645,25 +1649,33 @@ var (
 // WorkloadsServiceClient is a client for the homestead.v1.WorkloadsService service.
 type WorkloadsServiceClient interface {
 	// Create stores a new container, which the leader then places: the nodes
-	// its assignment names run its copies. Access: write. AlreadyExists, "a
-	// container called X exists", when the name is in use; InvalidArgument,
-	// "no approved node has the ID X", when Nodes= names a node that is no
-	// approved member. Returns the version of what it stored.
+	// its assignment names run its copies, and the new values of its secrets,
+	// in the same write. Access: write. AlreadyExists, "a container called X
+	// exists", when the name is in use; InvalidArgument, "no approved node has
+	// the ID X", when Nodes= names a node that is no approved member, and "no
+	// secret is called X" when the definition names a secret that neither
+	// exists nor comes in secret_values. Returns the version of what it
+	// stored.
 	Create(context.Context, *v1.WorkloadsServiceCreateRequest) (*v1.WorkloadsServiceCreateResponse, error)
 	// Update replaces a container's definition, the fields it shows or the
-	// whole file. A container given as fields keeps every line of its file
-	// that no field names. Access: write. NotFound when no container has the
-	// name; Aborted, "this container changed since you opened it", when
-	// version is not the stored one, so that two people editing one container
-	// cannot silently undo each other. Returns the new version.
+	// whole file, and stores the new values of its secrets, in the same write.
+	// A container given as fields keeps every line of its file that no field
+	// names. A secret the old definition named and the new one does not is
+	// deleted in that write when no other container names it. Access: write.
+	// NotFound when no container has the name; Aborted, "this container
+	// changed since you opened it", when version is not the stored one, so
+	// that two people editing one container cannot silently undo each other,
+	// and nothing is written then; InvalidArgument as Create's. Returns the
+	// new version.
 	Update(context.Context, *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error)
 	// Remove removes a container: each node that runs a copy of it stops and
 	// removes the copy, and the leader deletes its assignment. Access: write.
 	// NotFound when no container has the name. With delete_data, its Local
 	// folders and its copies of Synced folders are deleted on every node, as
 	// each can, and a container made again with the name never finds them;
-	// Aborted if one is made as it is removed. Without, they stay, and a
-	// container made again with the name finds them.
+	// the secrets it names that no other container names are deleted with it,
+	// in the same write; Aborted if one is made as it is removed. Without,
+	// they stay, and a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
@@ -1730,25 +1742,33 @@ func (s WorkloadsServiceWatchClientStream) Close() error {
 // WorkloadsServiceHandler is an implementation of the homestead.v1.WorkloadsService service.
 type WorkloadsServiceHandler interface {
 	// Create stores a new container, which the leader then places: the nodes
-	// its assignment names run its copies. Access: write. AlreadyExists, "a
-	// container called X exists", when the name is in use; InvalidArgument,
-	// "no approved node has the ID X", when Nodes= names a node that is no
-	// approved member. Returns the version of what it stored.
+	// its assignment names run its copies, and the new values of its secrets,
+	// in the same write. Access: write. AlreadyExists, "a container called X
+	// exists", when the name is in use; InvalidArgument, "no approved node has
+	// the ID X", when Nodes= names a node that is no approved member, and "no
+	// secret is called X" when the definition names a secret that neither
+	// exists nor comes in secret_values. Returns the version of what it
+	// stored.
 	Create(context.Context, *v1.WorkloadsServiceCreateRequest) (*v1.WorkloadsServiceCreateResponse, error)
 	// Update replaces a container's definition, the fields it shows or the
-	// whole file. A container given as fields keeps every line of its file
-	// that no field names. Access: write. NotFound when no container has the
-	// name; Aborted, "this container changed since you opened it", when
-	// version is not the stored one, so that two people editing one container
-	// cannot silently undo each other. Returns the new version.
+	// whole file, and stores the new values of its secrets, in the same write.
+	// A container given as fields keeps every line of its file that no field
+	// names. A secret the old definition named and the new one does not is
+	// deleted in that write when no other container names it. Access: write.
+	// NotFound when no container has the name; Aborted, "this container
+	// changed since you opened it", when version is not the stored one, so
+	// that two people editing one container cannot silently undo each other,
+	// and nothing is written then; InvalidArgument as Create's. Returns the
+	// new version.
 	Update(context.Context, *v1.WorkloadsServiceUpdateRequest) (*v1.WorkloadsServiceUpdateResponse, error)
 	// Remove removes a container: each node that runs a copy of it stops and
 	// removes the copy, and the leader deletes its assignment. Access: write.
 	// NotFound when no container has the name. With delete_data, its Local
 	// folders and its copies of Synced folders are deleted on every node, as
 	// each can, and a container made again with the name never finds them;
-	// Aborted if one is made as it is removed. Without, they stay, and a
-	// container made again with the name finds them.
+	// the secrets it names that no other container names are deleted with it,
+	// in the same write; Aborted if one is made as it is removed. Without,
+	// they stay, and a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule

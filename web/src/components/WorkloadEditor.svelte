@@ -1,7 +1,9 @@
 <!-- The container editor (spec §6.8), on a container's page and on the new
      container's: its definition on a Form tab and a File tab, which the draft
      keeps in step (lib/draft.svelte.ts), and Save, which stores the file of
-     the tab showing. A container saved stays in the editor, at the version
+     the tab showing with the new values typed for its secrets. The form is
+     given the names of the cluster's secrets, which a variable may take its
+     value from. A container saved stays in the editor, at the version
      stored; a new one saved opens its page. A new container is named here,
      and starts blank or from the hello world, and the folders its image
      names are added as Local folders as the image is entered; a .container
@@ -10,12 +12,12 @@
   import { Code, type Client } from "@connectrpc/connect";
   import { onDestroy, onMount, untrack } from "svelte";
   import HELLO_WORLD from "../../../examples/hello.container?raw";
-  import type { Share, WorkloadProblem, WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import type { SecretsService, Share, WorkloadProblem, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { Call, staleOn } from "../lib/call.svelte";
   import { WorkloadDraft } from "../lib/draft.svelte";
   import { problemText } from "../lib/format";
   import { getGuardLeaving } from "../lib/leaving";
-  import { CREATE_WORKLOAD, UPDATE_WORKLOAD } from "../lib/outcomes";
+  import { CREATE_WORKLOAD, errorText, UPDATE_WORKLOAD } from "../lib/outcomes";
   import { workloadHref } from "../lib/route";
   import type { HeldNode } from "../lib/state.svelte";
   import { syncedCannot } from "../lib/workload";
@@ -25,11 +27,14 @@
 
   let {
     workloads,
+    secrets,
     approved,
     shares,
     workload,
   }: {
     workloads: Client<typeof WorkloadsService>;
+    // Lists the secrets a variable may take its value from.
+    secrets: Client<typeof SecretsService>;
     // The nodes a container may be limited to, by name.
     approved: readonly HeldNode[];
     // The shares its folders may be kept on.
@@ -45,10 +50,26 @@
 
   const uid = $props.id();
   // The page makes a new editor for each container, so the editor reads its
-  // client, and whether the container is new, once.
-  const draft = untrack(() => new WorkloadDraft(workloads));
+  // clients, and the container's name and whether it is new, once.
+  const draft = untrack(() => new WorkloadDraft(workloads, workload === null ? "" : workload.name));
   onDestroy(() => draft.close());
   const call = untrack(() => new Call(workload === null ? CREATE_WORKLOAD : UPDATE_WORKLOAD));
+
+  // The names of the cluster's secrets (SecretsService.ListNames), which a
+  // variable may take its value from, and which say whether a variable's
+  // secret holds a value: read as the editor opens, and again after each
+  // save, which may add some. Why the last read failed, if it did.
+  let secretNames = $state.raw<readonly string[]>([]);
+  let secretNamesError = $state<string | null>(null);
+  async function listSecrets(): Promise<void> {
+    try {
+      secretNames = (await secrets.listNames({})).names;
+      secretNamesError = null;
+    } catch (err) {
+      secretNamesError = errorText(err);
+    }
+  }
+  onMount(() => void listSecrets());
 
   // While the user's changes are unsaved, leaving asks first: by a link or
   // Back, within the page, the editor asks; leaving the page itself, the
@@ -73,8 +94,6 @@
   // hello.
   const SUFFIX = ".container";
 
-  // A new container's name, as the user types it or a dropped file names it.
-  let newName = $state("");
   // The IDs of its node list that the leader found naming removed nodes, as
   // the view shows it now: none for a new container.
   const removedNodes = $derived(workload === null ? [] : workload.removedNodes);
@@ -130,7 +149,7 @@
   function startHelloWorld(): void {
     dropError = null;
     draft.loadFile(HELLO_WORLD);
-    if (newName === "") newName = "hello";
+    if (draft.name === "") draft.rename("hello");
   }
 
   // What Save did: created the new container; stored the container at a new
@@ -139,9 +158,10 @@
   type Saved = { done: "created" } | { done: "updated"; version: string } | { done: "changed" } | { done: "unsent" };
 
   function save(): void {
-    // The container stays new, or not, for the editor's life.
+    // The container stays new, or not, for the editor's life; its name can't
+    // change while the call is in flight.
     const stored = workload;
-    const saving = stored === null ? newName : stored.name;
+    const saving = draft.name;
     const at = version;
     changed = false;
     void call.run(
@@ -149,11 +169,14 @@
         const file = await draft.fileToSave();
         if (file === null) return { done: "unsent" };
         const source = { source: { case: "file" as const, value: file } };
+        const secretValues = draft.secretValues();
         if (stored === null) {
-          await workloads.create({ name: saving, source });
+          await workloads.create({ name: saving, source, secretValues });
           return { done: "created" };
         }
-        const answer = await staleOn(Code.Aborted, () => workloads.update({ name: saving, version: at, source }));
+        const answer = await staleOn(Code.Aborted, () =>
+          workloads.update({ name: saving, version: at, source, secretValues }),
+        );
         return answer === "stale" ? { done: "changed" } : { done: "updated", version: answer.version };
       },
       (saved) => {
@@ -165,6 +188,7 @@
           case "updated":
             draft.saved();
             version = saved.version;
+            void listSecrets();
             break;
           case "changed":
             changed = true;
@@ -211,7 +235,7 @@
       return;
     }
     draft.loadFile(text);
-    if (workload === null) newName = file.name.slice(0, -SUFFIX.length);
+    if (workload === null) draft.rename(file.name.slice(0, -SUFFIX.length));
   }
 </script>
 
@@ -251,7 +275,13 @@
     <button type="button" disabled={call.running} onclick={startHelloWorld}>Hello world</button>
   </p>
   <label for="{uid}-name">Name</label>
-  <input id="{uid}-name" bind:value={newName} disabled={call.running} autocomplete="off" spellcheck="false" />
+  <input
+    id="{uid}-name"
+    bind:value={() => draft.name, (name) => draft.rename(name)}
+    disabled={call.running}
+    autocomplete="off"
+    spellcheck="false"
+  />
 {/if}
 
 <section class="page-section">
@@ -273,6 +303,9 @@
         {@render ignoredList()}
         <WorkloadForm
           bind:fields={draft.form}
+          container={draft.name}
+          {secretNames}
+          {secretNamesError}
           {approved}
           {removedNodes}
           fileOnly={draft.fileOnly}

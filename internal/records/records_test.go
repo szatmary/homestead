@@ -24,6 +24,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
@@ -145,6 +146,25 @@ func TestSecret(t *testing.T) {
 	f.PutRaw(t, store.Key{Kind: store.KindSecret, ID: "bad"}, []byte{0xff, 0xff, 0xff})
 	if _, _, err := Secret(f.Store, "bad"); err == nil || !strings.Contains(err.Error(), "bad") {
 		t.Fatalf("Secret(bad) = %v; want error naming bad", err)
+	}
+}
+
+// A record's version is equal for equal stamps, and differs for a record
+// written again: by its time, by its counter, or by its node.
+func TestVersion(t *testing.T) {
+	node := uuid.New()
+	s := hlc.Stamp{Wall: 1765900000000, Counter: 3, Node: node}
+	if Version(s) != Version(hlc.Stamp{Wall: 1765900000000, Counter: 3, Node: node}) {
+		t.Errorf("Version differs for equal stamps")
+	}
+	for _, other := range []hlc.Stamp{
+		{Wall: s.Wall + 1, Counter: s.Counter, Node: node},
+		{Wall: s.Wall, Counter: s.Counter + 1, Node: node},
+		{Wall: s.Wall, Counter: s.Counter, Node: uuid.New()},
+	} {
+		if Version(other) == Version(s) {
+			t.Errorf("Version(%+v) = Version(%+v) = %q, want them to differ", other, s, Version(s))
+		}
 	}
 }
 
@@ -566,17 +586,17 @@ func TestCheckSecrets(t *testing.T) {
 		"no data key ID":                {r: secret(withDataKey("")), wantErr: "data key ID"},
 		"a name field not its key":      {r: secret(func(rec *pb.SecretRecord) { rec.Name = "app/other" }), wantErr: "name field"},
 
-		// The name: 1 to 128 bytes of a-z, 0-9, ".", "_", "-" and "/", with
-		// no "/" first or last, and no "//". The cluster's own names, under
-		// "system/", follow the rule too.
+		// The name: 1 to 128 bytes of a-z, A-Z, 0-9, ".", "_", "-" and "/",
+		// with no "-" or "/" first, no "/" last, and no "//". The cluster's
+		// own names, under "system/", follow the rule too.
 		"a system secret":              {r: named("system/ca-key", keep)},
-		"every character a name takes": {r: named("az09._-/x", keep)},
+		"every character a name takes": {r: named("azAZ09._-/x", keep)},
 		"a name of 128 bytes":          {r: named(strings.Repeat("a", 128), keep)},
 		"a name of 129 bytes":          {r: named(strings.Repeat("a", 129), keep), wantErr: "128"},
-		"an upper-case name":           {r: named("App", keep), wantErr: "'A'"},
 		"a name with a space":          {r: named("my secret", keep), wantErr: "' '"},
 		"a name beyond ASCII":          {r: named("café", keep), wantErr: "'é'"},
 		"a name starting with /":       {r: named("/app", keep), wantErr: "starts with"},
+		"a name starting with -":       {r: named("-app", keep), wantErr: `starts with "-"`},
 		"a name ending with /":         {r: named("app/", keep), wantErr: "ends with"},
 		"a name holding //":            {r: named("app//password", keep), wantErr: "//"},
 
@@ -597,7 +617,7 @@ func TestSecretRuleErrors(t *testing.T) {
 	if err := Check(r); !errors.Is(err, ErrSecretSize) {
 		t.Errorf("Check of a secret over the size limit = %v, want ErrSecretSize", err)
 	}
-	for _, name := range []string{"", "Bad", "/a", "a/", "a//b", "a\x00b", strings.Repeat("a", 129)} {
+	for _, name := range []string{"", "a b", "/a", "a/", "a//b", "a\x00b", strings.Repeat("a", 129)} {
 		if err := CheckSecretName(name); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("CheckSecretName(%q) = %v, want ErrInvalidName", name, err)
 		}
@@ -610,6 +630,24 @@ func TestSecretRuleErrors(t *testing.T) {
 		if err := CheckSecretName(name); err != nil {
 			t.Errorf("CheckSecretName(%q) = %v, want nil", name, err)
 		}
+	}
+}
+
+// A secret's name takes capitals, as a variable's name has them: a secret
+// typed in the container form is named <container>/<VARIABLE>. The rest of
+// the rule stands, and its error lists the characters a name takes.
+func TestCheckSecretNameAllowsCapitals(t *testing.T) {
+	if err := CheckSecretName("jellyfin/PLEX_CLAIM"); err != nil {
+		t.Errorf("CheckSecretName(jellyfin/PLEX_CLAIM) = %v, want nil", err)
+	}
+	for _, name := range []string{"a b", "/x", "x//y"} {
+		if err := CheckSecretName(name); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("CheckSecretName(%q) = %v, want ErrInvalidName", name, err)
+		}
+	}
+	const lists = `a-z, A-Z, 0-9, ".", "_", "-" and "/"`
+	if err := CheckSecretName("a b"); err == nil || !strings.Contains(err.Error(), lists) {
+		t.Errorf("CheckSecretName(a b) = %v, want an error that lists %s", err, lists)
 	}
 }
 

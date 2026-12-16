@@ -112,7 +112,7 @@ func TestStartsAtBootCheck(t *testing.T) {
 func TestUserNamespacesCheck(t *testing.T) {
 	var ran []string
 	e := accountEngine(t)
-	e.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+	e.run = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 		ran = append(ran, name)
 		ran = append(ran, args...)
 		return nil, nil
@@ -127,7 +127,7 @@ func TestUserNamespacesCheck(t *testing.T) {
 	// Podman prints warnings before its error, and ends with the error.
 	const found = "Error: cannot clone: Operation not permitted"
 	failing := func(e *engine) {
-		e.run = func(context.Context, string, ...string) ([]byte, error) {
+		e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
 			return []byte("WARN[0000] \"/\" is not a shared mount\n" + found + "\n\n"), errors.New("exit status 125")
 		}
 	}
@@ -164,14 +164,14 @@ func TestUserNamespacesCheck(t *testing.T) {
 			writeRoot(t, e.root, "/proc/sys/user/max_user_namespaces", "31000\n")
 		}, found, "Ubuntu's AppArmor may block Podman: see its podman profile"},
 		{"podman is not installed", func(e *engine) {
-			e.run = func(context.Context, string, ...string) ([]byte, error) {
+			e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
 				return nil, &exec.Error{Name: "podman", Err: exec.ErrNotFound}
 			}
 			e.podmanPath = "homestead-no-such-podman"
 			writeRoot(t, e.root, "/etc/os-release", debian13)
 		}, "needs Podman", "sudo homestead fix"},
 		{"podman is not installed elsewhere", func(e *engine) {
-			e.run = func(context.Context, string, ...string) ([]byte, error) {
+			e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
 				return nil, &exec.Error{Name: "podman", Err: exec.ErrNotFound}
 			}
 			e.podmanPath = "homestead-no-such-podman"
@@ -194,7 +194,9 @@ func TestUserNamespacesCheck(t *testing.T) {
 
 	// Without output, Found is the error.
 	e = accountEngine(t)
-	e.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("exit status 125") }
+	e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		return nil, errors.New("exit status 125")
+	}
 	e.lookPath = hasUidmap
 	if c := e.userNamespacesCheck(context.Background()); c.Found != "exit status 125" {
 		t.Errorf("Found = %q, want the error", c.Found)
@@ -225,7 +227,7 @@ func TestUserNamespacesReadsH(t *testing.T) {
 			e := accountEngine(t)
 			writeRoot(t, e.root, "/etc/group", "root:x:0:\n"+tc.group)
 			var ran []string
-			e.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+			e.run = func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
 				ran = append(ran, strings.Join(append([]string{name}, args...), " "))
 				if args[0] == "unshare" {
 					return []byte(gidMap), nil

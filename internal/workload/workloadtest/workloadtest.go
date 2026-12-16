@@ -1,7 +1,7 @@
 // Package workloadtest gives tests a workload.Engine in memory, which runs
 // nothing on the machine, for the tests of the reconciler, of the daemon, and
-// of what runs daemons; and a workload.Storage in memory, for the
-// reconciler's. Only tests import it.
+// of what runs daemons; and a workload.Storage and workload.SecretValues in
+// memory, for the reconciler's. Only tests import it.
 package workloadtest
 
 import (
@@ -31,8 +31,8 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 // time, as though its job ran at once, with systemd's count of its restarts
 // begun again from zero, as systemd's own start does. Its Checks are CanRun
 // until SetChecks. It records each call but PortStart, DevicesCheck and Devices, which only
-// read. During may make a call do something more. It is safe to use from
-// several goroutines at once.
+// read, and SyncSecrets, which TakeSecretSyncs gives apart. During may make a
+// call do something more. It is safe to use from several goroutines at once.
 type Engine struct {
 	clock clock.Clock
 
@@ -40,6 +40,7 @@ type Engine struct {
 	checks        []doctor.Check
 	files         map[string][]byte             // by container
 	folders       map[string][]string           // the folders each container's file binds
+	namesSecret   map[string]bool               // whether each container's file names a secret: its spec has some
 	units         map[string]workload.UnitState // by container
 	foreign       map[string]bool               // the containers whose files Homestead did not write
 	noUnit        map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
@@ -48,9 +49,12 @@ type Engine struct {
 	portStart     uint16
 	failingShares []string // the shares DevicesCheck fails
 	portErr       error    // what PortStart returns besides
-	calls         []string // since the last Take: "Checks", "Installed", "HasFolders a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
+	calls         []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
 	during        map[string]func(ctx context.Context) error
-	devices       []devices.Device // what Devices returns
+	devices       []devices.Device    // what Devices returns
+	secrets       map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
+	secretSyncs   []map[string]string // since the last TakeSecretSyncs: what each SyncSecrets was given
+	secretsErr    error               // what SyncSecrets returns, making nothing
 }
 
 // failedRun is what a container's logs hold of its last failed run: its
@@ -67,16 +71,17 @@ var _ workload.Engine = (*Engine)(nil)
 // New returns an Engine with no file, whose units start at c's time.
 func New(c clock.Clock) *Engine {
 	return &Engine{
-		clock:    c,
-		checks:   CanRun,
-		files:    map[string][]byte{},
-		folders:  map[string][]string{},
-		units:    map[string]workload.UnitState{},
-		foreign:  map[string]bool{},
-		noUnit:   map[string]workload.Refusal{},
-		startsTo: map[string]string{},
-		failures: map[string]failedRun{},
-		during:   map[string]func(context.Context) error{},
+		clock:       c,
+		checks:      CanRun,
+		files:       map[string][]byte{},
+		folders:     map[string][]string{},
+		namesSecret: map[string]bool{},
+		units:       map[string]workload.UnitState{},
+		foreign:     map[string]bool{},
+		noUnit:      map[string]workload.Refusal{},
+		startsTo:    map[string]string{},
+		failures:    map[string]failedRun{},
+		during:      map[string]func(context.Context) error{},
 	}
 }
 
@@ -111,15 +116,15 @@ func (e *Engine) Installed(ctx context.Context) ([]string, error) {
 	return slices.Sorted(maps.Keys(e.files)), nil
 }
 
-// HasFolders says whether the file of the container name binds folders:
-// whether the spec it was written or installed from has some.
-func (e *Engine) HasFolders(ctx context.Context, name string) (bool, error) {
-	if err := e.call(ctx, "HasFolders "+name); err != nil {
-		return false, err
+// Needs says what the file of the container name needs: folders and
+// secrets, if the spec it was written or installed from has some.
+func (e *Engine) Needs(ctx context.Context, name string) (workload.Needs, error) {
+	if err := e.call(ctx, "Needs "+name); err != nil {
+		return workload.Needs{}, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return len(e.folders[name]) > 0, nil
+	return workload.Needs{Folders: len(e.folders[name]) > 0, Secrets: e.namesSecret[name]}, nil
 }
 
 // Write writes s's file, unless a file Homestead did not write has its name
@@ -136,7 +141,7 @@ func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) && slices.Equal(e.folders[s.Name], s.Folders()) {
 		return false, nil
 	}
-	e.files[s.Name], e.folders[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders())
+	e.files[s.Name], e.folders[s.Name], e.namesSecret[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders()), len(s.Secrets) > 0
 	return true, nil
 }
 
@@ -148,6 +153,7 @@ func (e *Engine) Remove(ctx context.Context, name string) error {
 	defer e.mu.Unlock()
 	delete(e.files, name)
 	delete(e.folders, name)
+	delete(e.namesSecret, name)
 	delete(e.units, name)
 	return nil
 }
@@ -301,6 +307,46 @@ func (e *Engine) StartStorageClient(ctx context.Context) error {
 	return e.call(ctx, "StartStorageClient")
 }
 
+// SyncSecrets makes the engine's secrets those of wanted, unless
+// SetSecretsError set an error, which it returns, making nothing. It is not
+// one of the calls Take returns: TakeSecretSyncs gives what each was given.
+func (e *Engine) SyncSecrets(_ context.Context, wanted map[string]string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.secretSyncs = append(e.secretSyncs, maps.Clone(wanted))
+	if e.secretsErr != nil {
+		return e.secretsErr
+	}
+	e.secrets = maps.Clone(wanted)
+	return nil
+}
+
+// Secrets returns the engine's secrets, as SyncSecrets made them: by Podman
+// name, the secret each is for.
+func (e *Engine) Secrets() map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return maps.Clone(e.secrets)
+}
+
+// TakeSecretSyncs returns what each SyncSecrets since the last
+// TakeSecretSyncs was given, in order.
+func (e *Engine) TakeSecretSyncs() []map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	syncs := e.secretSyncs
+	e.secretSyncs = nil
+	return syncs
+}
+
+// SetSecretsError makes SyncSecrets return err, making nothing, from now on;
+// nil makes it work again.
+func (e *Engine) SetSecretsError(err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.secretsErr = err
+}
+
 // Refusals returns why the generator makes no unit of each file, as SetNoUnit
 // set it when Refusals ran. Asking its answer for a container that SetNoUnit
 // did not set panics: the test met a unit not found that it did not expect.
@@ -335,7 +381,7 @@ func (e *Engine) SetChecks(checks []doctor.Check) {
 func (e *Engine) Install(s workload.Spec, u workload.UnitState) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.files[s.Name], e.folders[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders())
+	e.files[s.Name], e.folders[s.Name], e.namesSecret[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders()), len(s.Secrets) > 0
 	if u != (workload.UnitState{}) {
 		e.units[s.Name] = u
 	}
@@ -550,4 +596,46 @@ func (s *Storage) Take() []string {
 	calls := s.calls
 	s.calls = nil
 	return calls
+}
+
+// Values is a workload.SecretValues in memory: the values Set gives it, by
+// secret. It is safe to use from several goroutines at once.
+type Values struct {
+	mu     sync.Mutex
+	values map[string]value // by secret
+}
+
+// value is a secret's value, and the version of its record.
+type value struct {
+	value   []byte
+	version string
+}
+
+var _ workload.SecretValues = (*Values)(nil)
+
+// NewValues returns a Values that has no value.
+func NewValues() *Values {
+	return &Values{values: map[string]value{}}
+}
+
+// Value returns the value Set gave the secret name, and its version.
+func (v *Values) Value(name string) ([]byte, string, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	got, ok := v.values[name]
+	return slices.Clone(got.value), got.version, ok
+}
+
+// Set gives the secret name the value text, at version, from now on.
+func (v *Values) Set(name, text, version string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.values[name] = value{value: []byte(text), version: version}
+}
+
+// Delete takes the value of the secret name away, from now on.
+func (v *Values) Delete(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.values, name)
 }

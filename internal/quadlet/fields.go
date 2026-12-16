@@ -17,8 +17,10 @@ type Port struct {
 	Protocol        string // "tcp" or "udp"
 }
 
-// EnvVar is one environment variable, with its value unquoted.
-type EnvVar struct{ Key, Value string }
+// EnvVar is one environment variable, with its value unquoted, or the name
+// of the secret it takes its value from: an Environment= variable sets
+// Value, and a Secret= line Secret, with Value empty.
+type EnvVar struct{ Key, Value, Secret string }
 
 // Fields are what the form shows. Everything else in a file is a Setting.
 type Fields struct {
@@ -59,7 +61,7 @@ type model struct {
 	ports     []modelPort
 	portAt    []int // every PublishPort= line in [Container], modelled or not
 	env       []modelVar
-	envAt     []int // every Environment= line in [Container]
+	envAt     []int // every Environment= and Secret= line in [Container]
 	settings  []Setting
 	fields    Fields
 	homestead homesteadLines
@@ -83,23 +85,30 @@ type modelPort struct {
 	port Port
 }
 
+// modelVar is a variable of an Environment= or Secret= line.
 type modelVar struct {
 	at  int // index in lines
 	env EnvVar
 }
 
-// readModel reads file as fields. It applies the file rules of Check, then
-// the rules only the form needs. Its error is Problems.
+// readModel reads file as fields, once it passes the file rules of Check.
+// Its error is Problems.
 func readModel(file []byte) (*model, error) {
-	lines, def, problems := checkFile(file)
+	lines, def, env, problems := checkFile(file)
+	if len(problems) > 0 {
+		return nil, problems
+	}
 	placement := def.Placement
-	m := &model{lines: lines, image: -1, exec: -1, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1}}
+	m := &model{lines: lines, image: -1, exec: -1, env: env, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1}}
 	m.fields.Copies, m.fields.AllNodes, m.fields.Failover = placement.Copies, placement.All, placement.Failover
 	m.fields.Devices = def.Devices
 	for _, id := range placement.Nodes {
 		m.fields.Nodes = append(m.fields.Nodes, id.String())
 	}
 	m.fields.Local, m.fields.Remote, m.fields.Synced = def.Local, def.Remote, def.Synced
+	for _, v := range env {
+		m.fields.Environment = append(m.fields.Environment, v.env)
+	}
 	for i, l := range lines {
 		if l.kind == kindHeader && l.section == homesteadSection && m.homestead.header < 0 {
 			m.homestead.header = i
@@ -146,23 +155,11 @@ func readModel(file []byte) (*model, error) {
 			} else {
 				setting()
 			}
-		case l.key == "Environment":
+		case l.key == "Environment", l.key == secretKey:
 			m.envAt = append(m.envAt, i)
-			vars, err := parseEnvironment(l.value)
-			if err != nil {
-				problems = append(problems, Problem{l.number, fmt.Sprintf("Environment=: %v", err)})
-			}
-			for _, v := range vars {
-				m.env = append(m.env, modelVar{i, v})
-				m.fields.Environment = append(m.fields.Environment, v)
-			}
 		default:
 			setting()
 		}
-	}
-	if len(problems) > 0 {
-		sortProblems(problems)
-		return nil, problems
 	}
 	return m, nil
 }
@@ -217,7 +214,7 @@ func parseEnvironment(value string) ([]EnvVar, error) {
 		case strings.ContainsAny(val, "\r\n"):
 			return nil, fmt.Errorf("the value of %s contains a line break", key)
 		}
-		vars = append(vars, EnvVar{key, val})
+		vars = append(vars, EnvVar{Key: key, Value: val})
 	}
 	return vars, nil
 }
@@ -301,7 +298,20 @@ func checkFields(f Fields) error {
 		if noNewline(fmt.Sprintf("the environment key %q", v.Key), v.Key) && !validEnvKey(v.Key) {
 			add("the environment key %q must be letters, digits and _, not starting with a digit", v.Key)
 		}
-		noNewline(fmt.Sprintf("the value of %s", v.Key), v.Value)
+		if v.Secret == "" {
+			noNewline(fmt.Sprintf("the value of %s", v.Key), v.Value)
+			continue
+		}
+		// The value is never part of a problem: it is a secret's.
+		if v.Value != "" {
+			add("%s: a secret's value goes in secret_values", v.Key)
+		}
+		if problem := secretNameProblem(v.Secret); problem != "" {
+			add("%s", problem)
+		}
+	}
+	for _, i := range setTwice(f.Environment) {
+		add("%s is set twice", f.Environment[i].Key)
 	}
 	if len(problems) > 0 {
 		return problems
@@ -366,6 +376,37 @@ func formatPort(p Port) string {
 
 func formatVar(v EnvVar) string { return v.Key + "=" + quoteWord(v.Value) }
 
+// envLine is the line that sets v alone: a Secret= line for a secret row,
+// and an Environment= line for any other.
+func envLine(v EnvVar) string {
+	if v.Secret != "" {
+		return secretLine(v)
+	}
+	return "Environment=" + formatVar(v)
+}
+
+// envLines returns the lines that set vars, in order: a Secret= line for
+// each secret row, and one Environment= line for each run of the others.
+func envLines(vars []EnvVar) []string {
+	var texts, words []string
+	flush := func() {
+		if len(words) > 0 {
+			texts = append(texts, "Environment="+strings.Join(words, " "))
+			words = nil
+		}
+	}
+	for _, v := range vars {
+		if v.Secret != "" {
+			flush()
+			texts = append(texts, secretLine(v))
+			continue
+		}
+		words = append(words, formatVar(v))
+	}
+	flush()
+	return texts
+}
+
 // FileFromFields returns the file for f. With current nil it writes a new
 // file; otherwise it edits current, changing only the lines of the fields
 // and leaving every other byte as it was. Its error is Problems.
@@ -414,7 +455,7 @@ func newFile(f Fields) []byte {
 		b.WriteString(formatPort(p) + "\n")
 	}
 	for _, v := range f.Environment {
-		b.WriteString("Environment=" + formatVar(v) + "\n")
+		b.WriteString(envLine(v) + "\n")
 	}
 	return []byte(b.String())
 }
@@ -515,7 +556,7 @@ func (m *model) edit(f Fields) []byte {
 	}
 	m.rewriteEnvironment(e, changed)
 	for k := len(gone); k < len(added); k++ {
-		e.add(lastOr(m.envAt, imageAt), "Environment="+formatVar(f.Environment[added[k]]))
+		e.add(lastOr(m.envAt, imageAt), envLine(f.Environment[added[k]]))
 	}
 
 	return e.assemble(len(m.lines) == 0 || m.lines[len(m.lines)-1].eol != nil)
@@ -621,28 +662,34 @@ func (m *model) editLines(e *editor, at []int, want []string, line func(string) 
 	return added
 }
 
-// rewriteEnvironment rewrites every Environment= line that holds a changed
-// variable, from its remaining variables, and deletes it if none remain.
+// rewriteEnvironment rewrites every Environment= or Secret= line that holds
+// a changed variable, from its remaining variables, and deletes it if none
+// remain. A line whose variables now mix secret rows and others becomes the
+// lines envLines writes for them, in their place.
 func (m *model) rewriteEnvironment(e *editor, changed map[int]*EnvVar) {
-	words := map[int][]string{} // line -> its variables after the changes
+	vars := map[int][]EnvVar{} // line -> its variables after the changes
 	touched := map[int]bool{}
 	for i, v := range m.env {
 		c, isChanged := changed[i]
 		switch {
 		case !isChanged:
-			words[v.at] = append(words[v.at], formatVar(v.env))
+			vars[v.at] = append(vars[v.at], v.env)
 		case c != nil:
-			words[v.at] = append(words[v.at], formatVar(*c))
+			vars[v.at] = append(vars[v.at], *c)
 		}
 		if isChanged {
 			touched[v.at] = true
 		}
 	}
 	for at := range touched {
-		if len(words[at]) == 0 {
+		texts := envLines(vars[at])
+		if len(texts) == 0 {
 			e.remove[at] = true
-		} else {
-			e.replace[at] = "Environment=" + strings.Join(words[at], " ")
+			continue
+		}
+		e.replace[at] = texts[0]
+		for _, text := range texts[1:] {
+			e.add(at, text)
 		}
 	}
 }

@@ -608,8 +608,8 @@ func TestSecretSetReadsStdin(t *testing.T) {
 		t.Errorf("secret list = %v, want the name alone", r)
 	}
 
-	r = c.admin.run(value, "secret", "set", "Bad")
-	if r.code != 1 || !strings.Contains(r.stderr, `"Bad"`) || shown(r) {
+	r = c.admin.run(value, "secret", "set", "app/db password")
+	if r.code != 1 || !strings.Contains(r.stderr, `"app/db password"`) || shown(r) {
 		t.Errorf("secret set with a malformed name = %v, want exit 1 with the cluster's message, naming it, and no value", r)
 	}
 	big := strings.Repeat(value, 16384/len(value)+1)

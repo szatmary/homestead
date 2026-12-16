@@ -552,8 +552,8 @@ func stubDaemon(t *testing.T, local stubLocal) string {
 // stubLocal is the LocalService of stubDaemon: its Leave answers as leave
 // says; its Join sends join, and then waits for the caller to go away; and
 // its Status reports states, one a call, and the last of them from then on;
-// its Ports lists ports, or fails with portsErr; and its Devices lists
-// shares, or fails with devicesErr.
+// its Ports lists ports, or fails with portsErr; its Devices lists shares,
+// or fails with devicesErr; and its SecretValue answers as secretValue does.
 type stubLocal struct {
 	pbconnect.UnimplementedLocalServiceHandler
 	leave      func(*pb.LocalServiceLeaveRequest) (*pb.LocalServiceLeaveResponse, error)
@@ -569,6 +569,7 @@ type stubLocal struct {
 	folders      [][]*pb.LocalShareFolder
 	foldersCalls *atomic.Int32
 	foldersErr   error // what ShareFolders fails with, if anything
+	secretValue  func(name string) ([]byte, error)
 }
 
 // sendsCode is what the Join of a stubLocal sends that is waiting for its
@@ -617,6 +618,14 @@ func (s stubLocal) ShareFolders(context.Context, *pb.LocalServiceShareFoldersReq
 	}
 	n := int(s.foldersCalls.Add(1))
 	return &pb.LocalServiceShareFoldersResponse{Folders: s.folders[min(n, len(s.folders))-1]}, nil
+}
+
+func (s stubLocal) SecretValue(_ context.Context, req *pb.LocalServiceSecretValueRequest) (*pb.LocalServiceSecretValueResponse, error) {
+	value, err := s.secretValue(req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	return &pb.LocalServiceSecretValueResponse{Value: value}, nil
 }
 
 // testCA is a cluster CA that a test makes: the CA of a cluster that no daemon

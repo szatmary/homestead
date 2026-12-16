@@ -127,11 +127,17 @@ A call without what it needs is refused:
 
 No call returns a secret's value.
 
-| Method                       | Access | Does                          |
-| ---------------------------- | ------ | ----------------------------- |
-| `SecretsService/Set`         | write  | Stores a secret under a name. |
-| `SecretsService/Delete`      | write  | Deletes a secret.             |
-| `SecretsService/ListNames`   | read   | Lists the secrets' names.     |
+- A name is 1 to 128 bytes of a-z, A-Z, 0-9, `.`, `_`, `-` and `/`. It
+  starts with neither `-` nor `/`, doesn't end with `/`, and holds no `//`.
+- Names under `system/` are the cluster's own. No call sets or deletes
+  one, and no container names one.
+- A value is 1 to 16384 bytes.
+
+| Method                       | Access | Does                                                     |
+| ---------------------------- | ------ | -------------------------------------------------------- |
+| `SecretsService/Set`         | write  | Stores a secret under a name. Refuses an empty value.    |
+| `SecretsService/Delete`      | write  | Deletes a secret that no container names.                |
+| `SecretsService/ListNames`   | read   | Lists the secrets' names.                                |
 
 ### SharesService: folders shared with containers
 
@@ -143,14 +149,26 @@ No call returns a secret's value.
 
 ### WorkloadsService: containers
 
-| Method                              | Access | Does                                                              |
-| ----------------------------------- | ------ | ----------------------------------------------------------------- |
-| `WorkloadsService/List`             | read   | Returns every container, and the shares.                          |
-| `WorkloadsService/Watch`            | read   | Streams the containers and the shares.                            |
-| `WorkloadsService/Create`           | write  | Stores a new container, which the leader places on nodes.         |
-| `WorkloadsService/Update`           | write  | Replaces a container's definition.                                |
-| `WorkloadsService/Remove`           | write  | Removes a container, and its folders if asked.                    |
-| `WorkloadsService/Move`             | write  | Moves a container's copy off a disconnected node.                 |
-| `WorkloadsService/FieldsFromFile`   | read   | Reads the editor's fields out of a container file.                |
-| `WorkloadsService/FileFromFields`   | read   | Writes the container file for the editor's fields.                |
-| `WorkloadsService/ImageFolders`     | write  | Lists the folders an image names as its volumes.                  |
+| Method                            | Access | Does                                                                                      |
+| --------------------------------- | ------ | ----------------------------------------------------------------------------------------- |
+| `WorkloadsService/List`           | read   | Returns every container, and the shares.                                                  |
+| `WorkloadsService/Watch`          | read   | Streams the containers and the shares.                                                    |
+| `WorkloadsService/Create`         | write  | Stores a new container and its secrets, for the leader to place. At most 256 KiB in all.  |
+| `WorkloadsService/Update`         | write  | Replaces a container's definition, and the values of its secrets. At most 256 KiB in all. |
+| `WorkloadsService/Remove`         | write  | Removes a container, and its folders and secrets if asked.                                |
+| `WorkloadsService/Move`           | write  | Moves a container's copy off a disconnected node.                                         |
+| `WorkloadsService/FieldsFromFile` | read   | Reads the editor's fields out of a container file.                                        |
+| `WorkloadsService/FileFromFields` | read   | Writes the container file for the editor's fields.                                        |
+| `WorkloadsService/ImageFolders`   | write  | Lists the folders an image names as its volumes.                                          |
+
+A container's environment variable can take its value from a secret: the
+file's line `Secret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM`.
+
+- In the fields, that variable is a row with `secret` set to the secret's
+  name, and `value` empty. No answer carries a secret's value.
+- Create and Update take new values in `secretValues`, by the secret's
+  name, each 1 to 16384 bytes. They are stored in the same write as the
+  container. A secret the file names must exist, or come with a value.
+- Saving a container that no longer names a secret deletes the secret, in
+  the same write, when no other container names it. So does removing a
+  container with its data.
