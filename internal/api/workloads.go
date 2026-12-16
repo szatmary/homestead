@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -21,6 +23,8 @@ import (
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/secretname"
+	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -39,8 +43,9 @@ type workloadsService struct {
 	imageFolders func(ctx context.Context, image string) ([]string, error)
 }
 
-// Create stores the container's definition, only if no container has the
-// name: the check and the write are one step under the node's write lock.
+// Create stores the container's definition, with the new values of its
+// secrets, only if no container has the name: the check and the write are
+// one step under the node's write lock (save).
 func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
 	name := req.GetName()
 	if err := quadlet.CheckName(name); err != nil {
@@ -50,15 +55,23 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	value, remote, err := s.valueOf(name, file, s.node.Clock().Now())
+	value, def, err := s.valueOf(name, file, s.node.Clock().Now())
 	if err != nil {
 		return nil, err
 	}
-	stamp, err := s.node.WriteIf(store.Key{Kind: store.KindWorkload, ID: name}, value, func(_ store.Record, ok bool) error {
-		if ok {
-			return connect.Errorf(connect.CodeAlreadyExists, "a container called %s exists", name)
+	values, err := s.sealValues(def, req.GetSecretValues())
+	if err != nil {
+		return nil, err
+	}
+	stamp, err := s.save(name, value, def, values, func(st *store.Store) ([]quadlet.SecretUse, error) {
+		_, ok, err := st.Get(workloadKey(name))
+		switch {
+		case err != nil:
+			return nil, err
+		case ok:
+			return nil, connect.Errorf(connect.CodeAlreadyExists, "a container called %s exists", name)
 		}
-		return s.sharesExist(remote)
+		return nil, nil
 	})
 	if err != nil {
 		return nil, err
@@ -66,11 +79,12 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	return &pb.WorkloadsServiceCreateResponse{Version: versionOf(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
-// Update replaces the container's definition, only if the container is
-// still at the version the caller read: the check and the write are one step
-// under the node's write lock. A definition given as fields edits the stored
-// file, which the version names, so that what the fields do not name stays.
-// An Update without a version is refused: it names no read to check.
+// Update replaces the container's definition, and stores the new values of
+// its secrets, only if the container is still at the version the caller
+// read: the check and the write are one step under the node's write lock
+// (save). A definition given as fields edits the stored file, which the
+// version names, so that what the fields do not name stays. An Update
+// without a version is refused: it names no read to check.
 func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpdateRequest) (*pb.WorkloadsServiceUpdateResponse, error) {
 	if req.GetVersion() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "version is required")
@@ -90,18 +104,25 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	value, remote, err := s.valueOf(name, file, w.Created)
+	value, def, err := s.valueOf(name, file, w.Created)
 	if err != nil {
 		return nil, err
 	}
-	stamp, err := s.node.WriteIf(store.Key{Kind: store.KindWorkload, ID: name}, value, func(current store.Record, ok bool) error {
+	values, err := s.sealValues(def, req.GetSecretValues())
+	if err != nil {
+		return nil, err
+	}
+	stamp, err := s.save(name, value, def, values, func(st *store.Store) ([]quadlet.SecretUse, error) {
+		current, ok, err := records.WorkloadNamed(st, name)
 		switch {
+		case err != nil:
+			return nil, err
 		case !ok:
-			return noContainer(name)
+			return nil, noContainer(name)
 		case versionOf(current.Stamp) != req.GetVersion():
-			return errChanged
+			return nil, errChanged
 		}
-		return s.sharesExist(remote)
+		return current.Secrets, nil
 	})
 	if err != nil {
 		return nil, err
@@ -109,9 +130,12 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	return &pb.WorkloadsServiceUpdateResponse{Version: versionOf(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
+// workloadKey is the store key of the container name's record.
+func workloadKey(name string) store.Key { return store.Key{Kind: store.KindWorkload, ID: name} }
+
 // valueOf returns the value of the record of the container name, created at
-// created, whose definition is file, and the definition's Remote folders,
-// whose shares the write checks (sharesExist). A definition that breaks a
+// created, whose definition is file, and what the definition says, whose
+// shares and secrets the write checks (save). A definition that breaks a
 // rule, or whose Nodes= names a node that is no APPROVED member, or one that
 // isn't Linux for a Synced folder, which only the storage-client of a Linux
 // node keeps, or whose Device= names no share, or that uses a key or value
@@ -119,19 +143,20 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 // made here, as the container is saved, and not by records.Check: a node a
 // container names may be removed later, and a device unshared, and the
 // record must still be accepted from the other nodes then.
-func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, []quadlet.Remote, error) {
+func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, quadlet.Definition, error) {
 	def, err := quadlet.Check(name, file)
 	if err != nil {
-		return nil, nil, badDefinition(err)
+		return nil, quadlet.Definition{}, badDefinition(err)
 	}
 	if err := quadlet.Allow(file, s.dataDirs...); err != nil {
-		return nil, nil, badDefinition(err)
+		return nil, quadlet.Definition{}, badDefinition(err)
 	}
-	// The node list is read before WriteIf, so a node removed in that window
-	// passes; that is fine, as a later removal never makes a stored record invalid.
+	// The node list is read before the write, so a node removed in that
+	// window passes; that is fine, as a later removal never makes a stored
+	// record invalid.
 	nodes, err := records.Nodes(s.node.Store())
 	if err != nil {
-		return nil, nil, err
+		return nil, quadlet.Definition{}, err
 	}
 	for _, id := range def.Placement.Nodes {
 		i := slices.IndexFunc(nodes, func(n *pb.NodeRecord) bool {
@@ -139,34 +164,127 @@ func (s workloadsService) valueOf(name string, file []byte, created time.Time) (
 		})
 		switch {
 		case i < 0:
-			return nil, nil, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
+			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
 		case len(def.Synced) > 0 && nodes[i].GetFacts().GetOs() != "linux":
-			return nil, nil, connect.NewError(connect.CodeInvalidArgument, "Synced needs Linux nodes")
+			return nil, quadlet.Definition{}, connect.NewError(connect.CodeInvalidArgument, "Synced needs Linux nodes")
 		}
 	}
 	for _, share := range def.Devices {
 		_, ok, err := s.node.Store().Get(store.Key{Kind: store.KindDevice, ID: share})
 		if err != nil {
-			return nil, nil, err
+			return nil, quadlet.Definition{}, err
 		}
 		if !ok {
-			return nil, nil, connect.Errorf(connect.CodeInvalidArgument, "no device named %s", share)
+			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no device named %s", share)
 		}
 	}
 	value, err := records.WorkloadValue(name, file, created)
 	if err != nil {
-		return nil, nil, badDefinition(err)
+		return nil, quadlet.Definition{}, badDefinition(err)
 	}
-	return value, def.Remote, nil
+	return value, def, nil
 }
 
-// sharesExist returns InvalidArgument if a folder of remote names no share.
-// It is checked with the write, under the node's write lock, as a share's
-// Remove checks that no container uses it: no container is saved naming a
-// share removed meanwhile.
-func (s workloadsService) sharesExist(remote []quadlet.Remote) error {
+// sealValues checks values, the new values of secrets that a request gives
+// by name, against def, the definition it saves, and seals each under the
+// cluster's current data key into the secret record that holds it. It
+// returns the records ordered by name. A name that breaks the rule of secret
+// names, one of the cluster's own, one def does not name, or a value that is
+// empty or over records.MaxSecretBytes, is InvalidArgument, naming the
+// secret: no error shows a value.
+func (s workloadsService) sealValues(def quadlet.Definition, values map[string][]byte) ([]store.Record, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	names := slices.Sorted(maps.Keys(values))
+	for _, name := range names {
+		if err := checkNewValue(def, name, values[name]); err != nil {
+			return nil, err
+		}
+	}
+	dk, err := s.node.Keyring().Current(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
+	recs := make([]store.Record, len(names))
+	for i, name := range names {
+		k, value, err := secrets.SealRecord(dk, name, values[name])
+		if err != nil {
+			return nil, err
+		}
+		recs[i] = store.Record{Key: k, Value: value}
+	}
+	return recs, nil
+}
+
+// checkNewValue returns InvalidArgument, naming the secret, unless value may
+// be the new value of the secret name for a container whose definition is
+// def, as sealValues says.
+func checkNewValue(def quadlet.Definition, name string, value []byte) error {
+	switch err := records.CheckSecretName(name); {
+	case err != nil:
+		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+	case strings.HasPrefix(name, secretname.SystemPrefix):
+		return connect.Errorf(connect.CodeInvalidArgument, "%s is one of the cluster's own secrets", name)
+	case !namesSecret(def.Secrets, name):
+		return connect.Errorf(connect.CodeInvalidArgument, "the container names no secret called %s", name)
+	case len(value) == 0:
+		return connect.Errorf(connect.CodeInvalidArgument, "the value of %s is empty", name)
+	case len(value) > records.MaxSecretBytes:
+		return connect.Errorf(connect.CodeInvalidArgument, "the value of %s is %d bytes, more than the %d a secret may hold", name, len(value), records.MaxSecretBytes)
+	}
+	return nil
+}
+
+// namesSecret reports whether uses names the secret name.
+func namesSecret(uses []quadlet.SecretUse, name string) bool {
+	return slices.ContainsFunc(uses, func(u quadlet.SecretUse) bool { return u.Name == name })
+}
+
+// save writes the record of the container name, value, whose definition is
+// def, with values, the records of the new values of its secrets, in one
+// write under the node's write lock, so that no other write comes between
+// its checks and the write: it writes only if cond, which checks the record
+// at the container's key, returns nil, and def names no share and no secret
+// that is missing (sharesExist, secretsExist). cond returns the secrets that
+// the definition def replaces names, none for a new container: each that def
+// does not name, and no other container names, is deleted in the same write
+// (unusedSecrets). It returns the stamp of the container's record: its
+// version.
+func (s workloadsService) save(name string, value []byte, def quadlet.Definition, values []store.Record, cond func(st *store.Store) (was []quadlet.SecretUse, err error)) (hlc.Stamp, error) {
+	stamps, err := s.node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
+		was, err := cond(st)
+		if err != nil {
+			return nil, err
+		}
+		if err := sharesExist(st, def.Remote); err != nil {
+			return nil, err
+		}
+		if err := secretsExist(st, def.Secrets, values); err != nil {
+			return nil, err
+		}
+		unused, err := unusedSecrets(st, name, was, def.Secrets)
+		if err != nil {
+			return nil, err
+		}
+		// The values come before the container, and the deletions after it:
+		// a node that takes the records in turn never has the container name
+		// a secret it lacks.
+		return slices.Concat(values, []store.Record{{Key: workloadKey(name), Value: value}}, unused), nil
+	})
+	if err != nil {
+		return hlc.Stamp{}, err
+	}
+	return stamps[len(values)], nil
+}
+
+// sharesExist returns InvalidArgument if a folder of remote names no share
+// in st. It is checked with the write, under the node's write lock, as a
+// share's Remove checks that no container uses it: no container is saved
+// naming a share removed meanwhile.
+func sharesExist(st *store.Store, remote []quadlet.Remote) error {
 	for _, r := range remote {
-		_, ok, err := s.node.Store().Get(records.ShareKey(r.Share))
+		_, ok, err := st.Get(records.ShareKey(r.Share))
 		if err != nil {
 			return err
 		}
@@ -175,6 +293,75 @@ func (s workloadsService) sharesExist(remote []quadlet.Remote) error {
 		}
 	}
 	return nil
+}
+
+// secretsExist returns InvalidArgument if a secret of uses is neither in st
+// nor among values, the records of the new values written with it. It is
+// checked with the write, under the node's write lock, as SecretsService's
+// Delete checks that no container names the secret it deletes.
+func secretsExist(st *store.Store, uses []quadlet.SecretUse, values []store.Record) error {
+	for _, u := range uses {
+		k := records.SecretKey(u.Name)
+		if slices.ContainsFunc(values, func(r store.Record) bool { return r.Key == k }) {
+			continue
+		}
+		_, ok, err := st.Get(k)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return connect.Errorf(connect.CodeInvalidArgument, "no secret is called %s", u.Name)
+		}
+	}
+	return nil
+}
+
+// unusedSecrets returns the deletions of the secrets in st that was, the
+// secrets the definition of the container name named, names and now, those
+// of what replaces it, does not, and that no other container names: the
+// clean-up of a secret goes with the write that drops its last use, as a
+// container's folders go with it.
+func unusedSecrets(st *store.Store, name string, was, now []quadlet.SecretUse) ([]store.Record, error) {
+	var dropped []string
+	for _, u := range was {
+		if !namesSecret(now, u.Name) && !slices.Contains(dropped, u.Name) {
+			dropped = append(dropped, u.Name)
+		}
+	}
+	if len(dropped) == 0 {
+		return nil, nil
+	}
+	ws, err := records.Workloads(st)
+	if err != nil {
+		return nil, err
+	}
+	var deletions []store.Record
+	for _, secret := range dropped {
+		if slices.ContainsFunc(secretUsers(ws, secret), func(user string) bool { return user != name }) {
+			continue
+		}
+		k := records.SecretKey(secret)
+		_, ok, err := st.Get(k)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			deletions = append(deletions, store.Record{Key: k, Deleted: true})
+		}
+	}
+	return deletions, nil
+}
+
+// secretUsers returns the names of the containers among ws that name the
+// secret name, in the order of ws.
+func secretUsers(ws []records.Workload, name string) []string {
+	var users []string
+	for _, w := range ws {
+		if namesSecret(w.Secrets, name) {
+			users = append(users, w.Name)
+		}
+	}
+	return users
 }
 
 // errChanged is an Update at a version the container has left.
@@ -685,7 +872,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		fields.Ports = append(fields.Ports, quadlet.Port{Host: uint16(p.GetHost()), Container: uint16(p.GetContainer()), Protocol: p.GetProtocol()})
 	}
 	for _, e := range f.GetEnvironment() {
-		fields.Environment = append(fields.Environment, quadlet.EnvVar{Key: e.GetKey(), Value: e.GetValue()})
+		fields.Environment = append(fields.Environment, quadlet.EnvVar{Key: e.GetKey(), Value: e.GetValue(), Secret: e.GetSecret()})
 	}
 	file, err := quadlet.FileFromFields(fields, current)
 	if len(portProblems) == 0 {
@@ -713,7 +900,7 @@ func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
 		out.Ports = append(out.Ports, &pb.WorkloadPort{Host: uint32(p.Host), Container: uint32(p.Container), Protocol: p.Protocol})
 	}
 	for _, e := range f.Environment {
-		out.Environment = append(out.Environment, &pb.WorkloadEnv{Key: e.Key, Value: e.Value})
+		out.Environment = append(out.Environment, &pb.WorkloadEnv{Key: e.Key, Value: e.Value, Secret: e.Secret})
 	}
 	return out
 }

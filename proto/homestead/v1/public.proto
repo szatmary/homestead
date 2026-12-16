@@ -793,17 +793,24 @@ message SharesServiceRemoveResponse {}
 // node to run any container as root on every node that can run one.
 service WorkloadsService {
   // Create stores a new container, which the leader then places: the nodes
-  // its assignment names run its copies. Access: write. AlreadyExists, "a
-  // container called X exists", when the name is in use; InvalidArgument,
-  // "no approved node has the ID X", when Nodes= names a node that is no
-  // approved member. Returns the version of what it stored.
+  // its assignment names run its copies, and the new values of its secrets,
+  // in the same write. Access: write. AlreadyExists, "a container called X
+  // exists", when the name is in use; InvalidArgument, "no approved node has
+  // the ID X", when Nodes= names a node that is no approved member, and "no
+  // secret is called X" when the definition names a secret that neither
+  // exists nor comes in secret_values. Returns the version of what it
+  // stored.
   rpc Create(WorkloadsServiceCreateRequest) returns (WorkloadsServiceCreateResponse);
   // Update replaces a container's definition, the fields it shows or the
-  // whole file. A container given as fields keeps every line of its file
-  // that no field names. Access: write. NotFound when no container has the
-  // name; Aborted, "this container changed since you opened it", when
-  // version is not the stored one, so that two people editing one container
-  // cannot silently undo each other. Returns the new version.
+  // whole file, and stores the new values of its secrets, in the same write.
+  // A container given as fields keeps every line of its file that no field
+  // names. A secret the old definition named and the new one does not is
+  // deleted in that write when no other container names it. Access: write.
+  // NotFound when no container has the name; Aborted, "this container
+  // changed since you opened it", when version is not the stored one, so
+  // that two people editing one container cannot silently undo each other,
+  // and nothing is written then; InvalidArgument as Create's. Returns the
+  // new version.
   rpc Update(WorkloadsServiceUpdateRequest) returns (WorkloadsServiceUpdateResponse);
   // Remove removes a container: each node that runs a copy of it stops and
   // removes the copy, and the leader deletes its assignment. Access: write.
@@ -856,10 +863,16 @@ message WorkloadPort {
   string protocol = 3; // "tcp" or "udp"
 }
 
-// WorkloadEnv is one environment variable.
+// WorkloadEnv is one environment variable: its value, or the secret it
+// takes its value from.
 message WorkloadEnv {
   string key = 1; // letters, digits and "_", not starting with a digit
-  string value = 2; // as typed: the file's quoting is not part of it
+  string value = 2; // as typed: the file's quoting is not part of it; empty when secret is set, both ways
+  // The name of the secret the variable takes its value from, as the file's
+  // line Secret=<secret>,type=env,target=<key> names it; empty for a value.
+  // A secret's value is never in a WorkloadEnv: a new one goes in Create's
+  // or Update's secret_values.
+  string secret = 3;
 }
 
 // WorkloadFields are what the form shows of a container; every other
@@ -1075,6 +1088,11 @@ message ShareProblem {
 message WorkloadsServiceCreateRequest {
   string name = 1; // the container's name: see WorkloadsService for the rules
   WorkloadSource source = 2; // required
+  // New values of secrets the definition names, by the secret's name: each
+  // 1 to 16384 bytes, stored encrypted, replacing the value a secret of the
+  // name holds. A name the definition does not name, or one under
+  // "system/", is InvalidArgument. No answer or error shows a value.
+  map<string, bytes> secret_values = 3;
 }
 
 message WorkloadsServiceCreateResponse {
@@ -1086,6 +1104,7 @@ message WorkloadsServiceUpdateRequest {
   string name = 1;
   string version = 2; // the version the caller read, from Workload.version or the last Create or Update
   WorkloadSource source = 3; // required
+  map<string, bytes> secret_values = 4; // as Create's
 }
 
 message WorkloadsServiceUpdateResponse {

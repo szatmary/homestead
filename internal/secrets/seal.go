@@ -131,7 +131,7 @@ func SealRecord(dk DataKey, name string, value []byte) (store.Key, []byte, error
 	if err != nil {
 		return store.Key{}, nil, fmt.Errorf("secrets: encode the record of secret %q: %w", name, err)
 	}
-	return store.Key{Kind: store.KindSecret, ID: name}, rec, nil
+	return records.SecretKey(name), rec, nil
 }
 
 // sealAAD is name + NUL + key id. name must follow the rule of secret names,

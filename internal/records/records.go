@@ -614,9 +614,12 @@ func checkKeyWrap(id string, w *pb.KeyWrapRecord) error {
 	return nil
 }
 
+// SecretKey is the store key of the secret called name.
+func SecretKey(name string) store.Key { return store.Key{Kind: store.KindSecret, ID: name} }
+
 // Secret returns the live secret record called name; ok is false if there is none.
 func Secret(s *store.Store, name string) (*pb.SecretRecord, bool, error) {
-	r, ok, err := s.Get(store.Key{Kind: store.KindSecret, ID: name})
+	r, ok, err := s.Get(SecretKey(name))
 	if err != nil || !ok {
 		return nil, false, err
 	}
