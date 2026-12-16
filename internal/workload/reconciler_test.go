@@ -1491,6 +1491,25 @@ func TestNoSecretValueStopsAndBlocks(t *testing.T) {
 	})
 }
 
+// A list that names no version of a secret, made where it had no value,
+// names a Podman secret that is never made: the container waits for a
+// secret, though this node has a value now, until a list names its version.
+func TestNoSecretVersionStopsAndBlocks(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "token-1", "1")
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "")})
+		x.start()
+		x.wantActions("Stop a", "Reload")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waitingForSecret})
+
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
+		x.settle()
+		x.wantActions("Write a", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0, 0))
+	})
+}
+
 // A new value of a secret is a new version, and so a new file, which
 // restarts the container at once: it starts with the new value.
 func TestNewSecretVersionRestarts(t *testing.T) {

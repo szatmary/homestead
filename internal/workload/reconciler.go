@@ -561,9 +561,14 @@ func wantedSecrets(list []Spec) map[string]string {
 }
 
 // hasValues says whether this node has the value of each secret that s
-// names.
+// names, and the list names its version: a list made where the secret had
+// no value names none, and so a Podman secret that is never made
+// (wantedSecrets).
 func (r *Reconciler) hasValues(s Spec) bool {
 	for _, use := range s.Secrets {
+		if use.Version == "" {
+			return false
+		}
 		if _, _, ok := r.values.Value(use.Name); !ok {
 			return false
 		}
