@@ -1520,7 +1520,8 @@ func TestNewSecretVersionRestarts(t *testing.T) {
 		x.start()
 		x.wantActions("Write a", "Reload", "Restart a")
 
-		x.clock.Advance(workload.PassInterval)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a")
 		x.values.Set("a/TOKEN", "token-2", "2")
 		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2")})
 		x.settle()
