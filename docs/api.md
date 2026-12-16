@@ -128,7 +128,7 @@ A call without what it needs is refused:
 No call returns a secret's value.
 
 - A name is 1 to 128 bytes of a-z, A-Z, 0-9, `.`, `_`, `-` and `/`. It
-  neither starts nor ends with `/`, and holds no `//`.
+  starts with neither `-` nor `/`, doesn't end with `/`, and holds no `//`.
 - Names under `system/` are the cluster's own. No call sets or deletes
   one, and no container names one.
 - A value is 1 to 16384 bytes.

@@ -19,9 +19,11 @@ const SystemPrefix = "system/"
 const maxBytes = 128
 
 // Check returns an error unless name follows the rule of secret names: 1 to
-// 128 bytes of a-z, A-Z, 0-9, ".", "_", "-" and "/", with no "/" first or
-// last, and no "//". The cluster's own secrets, under SystemPrefix, follow
-// it too. The error says what is wrong, and names name.
+// 128 bytes of a-z, A-Z, 0-9, ".", "_", "-" and "/", with no "-" or "/"
+// first, no "/" last, and no "//". A command given a name that starts with
+// "-", as the lookup Podman runs or `homestead secret set`, would read it as
+// a flag. The cluster's own secrets, under SystemPrefix, follow the rule
+// too. The error says what is wrong, and names name.
 func Check(name string) error {
 	switch {
 	case name == "":
@@ -30,6 +32,8 @@ func Check(name string) error {
 		return fmt.Errorf("the secret's name is %d bytes, more than the %d a secret's name may hold", len(name), maxBytes)
 	case strings.HasPrefix(name, "/"):
 		return fmt.Errorf("the secret's name %q starts with \"/\"", name)
+	case strings.HasPrefix(name, "-"):
+		return fmt.Errorf("the secret's name %q starts with \"-\"", name)
 	case strings.HasSuffix(name, "/"):
 		return fmt.Errorf("the secret's name %q ends with \"/\"", name)
 	case strings.Contains(name, "//"):

@@ -40,6 +40,7 @@ func TestSecretRefusals(t *testing.T) {
 		"Secret=foo,type=env,type=env,target=X": "type= twice",
 		"Secret=system/ca,type=env,target=X":    "the cluster's own",
 		"Secret=a b,type=env,target=X":          `the secret's name "a b" holds ' '`,
+		"Secret=-x,type=env,target=X":           `the secret's name "-x" starts with "-"`,
 		"Secret=,type=env,target=X":             "may not be empty",
 	} {
 		problemAt(t, containerWith(line), 3, reason)

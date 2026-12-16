@@ -587,8 +587,8 @@ func TestCheckSecrets(t *testing.T) {
 		"a name field not its key":      {r: secret(func(rec *pb.SecretRecord) { rec.Name = "app/other" }), wantErr: "name field"},
 
 		// The name: 1 to 128 bytes of a-z, A-Z, 0-9, ".", "_", "-" and "/",
-		// with no "/" first or last, and no "//". The cluster's own names,
-		// under "system/", follow the rule too.
+		// with no "-" or "/" first, no "/" last, and no "//". The cluster's
+		// own names, under "system/", follow the rule too.
 		"a system secret":              {r: named("system/ca-key", keep)},
 		"every character a name takes": {r: named("azAZ09._-/x", keep)},
 		"a name of 128 bytes":          {r: named(strings.Repeat("a", 128), keep)},
@@ -596,6 +596,7 @@ func TestCheckSecrets(t *testing.T) {
 		"a name with a space":          {r: named("my secret", keep), wantErr: "' '"},
 		"a name beyond ASCII":          {r: named("café", keep), wantErr: "'é'"},
 		"a name starting with /":       {r: named("/app", keep), wantErr: "starts with"},
+		"a name starting with -":       {r: named("-app", keep), wantErr: `starts with "-"`},
 		"a name ending with /":         {r: named("app/", keep), wantErr: "ends with"},
 		"a name holding //":            {r: named("app//password", keep), wantErr: "//"},
 
