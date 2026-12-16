@@ -9,6 +9,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secretname"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -72,7 +73,7 @@ func (s secretsService) ListNames(context.Context, *pb.SecretsServiceListNamesRe
 	}
 	resp := &pb.SecretsServiceListNamesResponse{}
 	for _, r := range recs {
-		if !strings.HasPrefix(r.Key.ID, secrets.SystemPrefix) {
+		if !strings.HasPrefix(r.Key.ID, secretname.SystemPrefix) {
 			resp.Names = append(resp.Names, r.Key.ID)
 		}
 	}
@@ -81,11 +82,11 @@ func (s secretsService) ListNames(context.Context, *pb.SecretsServiceListNamesRe
 }
 
 // callersSecret returns nil unless name is one of the cluster's own
-// secrets, under secrets.SystemPrefix, which no caller may set or delete
+// secrets, under secretname.SystemPrefix, which no caller may set or delete
 // (PermissionDenied).
 func callersSecret(name string) error {
-	if strings.HasPrefix(name, secrets.SystemPrefix) {
-		return connect.Errorf(connect.CodePermissionDenied, "api: %q is one of the cluster's own secrets, under %q, which no caller may set or delete", name, secrets.SystemPrefix)
+	if strings.HasPrefix(name, secretname.SystemPrefix) {
+		return connect.Errorf(connect.CodePermissionDenied, "api: %q is one of the cluster's own secrets, under %q, which no caller may set or delete", name, secretname.SystemPrefix)
 	}
 	return nil
 }

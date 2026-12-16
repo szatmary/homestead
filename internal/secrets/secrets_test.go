@@ -239,7 +239,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 func TestSealRefusesAMalformedName(t *testing.T) {
 	dk := NewDataKey()
 	sealed := mustSeal(t, dk, "a", "x")
-	for _, name := range []string{"a\x00b", "", "Bad", "a//b", "/a"} {
+	for _, name := range []string{"a\x00b", "", "a b", "a//b", "/a"} {
 		if _, err := Seal(dk, name, []byte("x")); !errors.Is(err, records.ErrInvalidName) {
 			t.Errorf("Seal of a secret named %q = %v, want records.ErrInvalidName", name, err)
 		}
@@ -250,7 +250,7 @@ func TestSealRefusesAMalformedName(t *testing.T) {
 			t.Errorf("SealRecord of a secret named %q = %v, want records.ErrInvalidName", name, err)
 		}
 	}
-	for _, name := range []string{SecretCAKey, SecretWebCAKey, SecretAdminPassword, SecretSetupCode, "app/db.password_2-x"} {
+	for _, name := range []string{SecretCAKey, SecretWebCAKey, SecretAdminPassword, SecretSetupCode, "app/db.password_2-x", "jellyfin/PLEX_CLAIM"} {
 		if _, err := Open(dk, name, mustSeal(t, dk, name, "x")); err != nil {
 			t.Errorf("a secret named %q does not seal and open: %v", name, err)
 		}

@@ -566,14 +566,13 @@ func TestCheckSecrets(t *testing.T) {
 		"no data key ID":                {r: secret(withDataKey("")), wantErr: "data key ID"},
 		"a name field not its key":      {r: secret(func(rec *pb.SecretRecord) { rec.Name = "app/other" }), wantErr: "name field"},
 
-		// The name: 1 to 128 bytes of a-z, 0-9, ".", "_", "-" and "/", with
-		// no "/" first or last, and no "//". The cluster's own names, under
-		// "system/", follow the rule too.
+		// The name: 1 to 128 bytes of a-z, A-Z, 0-9, ".", "_", "-" and "/",
+		// with no "/" first or last, and no "//". The cluster's own names,
+		// under "system/", follow the rule too.
 		"a system secret":              {r: named("system/ca-key", keep)},
-		"every character a name takes": {r: named("az09._-/x", keep)},
+		"every character a name takes": {r: named("azAZ09._-/x", keep)},
 		"a name of 128 bytes":          {r: named(strings.Repeat("a", 128), keep)},
 		"a name of 129 bytes":          {r: named(strings.Repeat("a", 129), keep), wantErr: "128"},
-		"an upper-case name":           {r: named("App", keep), wantErr: "'A'"},
 		"a name with a space":          {r: named("my secret", keep), wantErr: "' '"},
 		"a name beyond ASCII":          {r: named("café", keep), wantErr: "'é'"},
 		"a name starting with /":       {r: named("/app", keep), wantErr: "starts with"},
@@ -597,7 +596,7 @@ func TestSecretRuleErrors(t *testing.T) {
 	if err := Check(r); !errors.Is(err, ErrSecretSize) {
 		t.Errorf("Check of a secret over the size limit = %v, want ErrSecretSize", err)
 	}
-	for _, name := range []string{"", "Bad", "/a", "a/", "a//b", "a\x00b", strings.Repeat("a", 129)} {
+	for _, name := range []string{"", "a b", "/a", "a/", "a//b", "a\x00b", strings.Repeat("a", 129)} {
 		if err := CheckSecretName(name); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("CheckSecretName(%q) = %v, want ErrInvalidName", name, err)
 		}
@@ -610,6 +609,24 @@ func TestSecretRuleErrors(t *testing.T) {
 		if err := CheckSecretName(name); err != nil {
 			t.Errorf("CheckSecretName(%q) = %v, want nil", name, err)
 		}
+	}
+}
+
+// A secret's name takes capitals, as a variable's name has them: a secret
+// typed in the container form is named <container>/<VARIABLE>. The rest of
+// the rule stands, and its error lists the characters a name takes.
+func TestCheckSecretNameAllowsCapitals(t *testing.T) {
+	if err := CheckSecretName("jellyfin/PLEX_CLAIM"); err != nil {
+		t.Errorf("CheckSecretName(jellyfin/PLEX_CLAIM) = %v, want nil", err)
+	}
+	for _, name := range []string{"a b", "/x", "x//y"} {
+		if err := CheckSecretName(name); !errors.Is(err, ErrInvalidName) {
+			t.Errorf("CheckSecretName(%q) = %v, want ErrInvalidName", name, err)
+		}
+	}
+	const lists = `a-z, A-Z, 0-9, ".", "_", "-" and "/"`
+	if err := CheckSecretName("a b"); err == nil || !strings.Contains(err.Error(), lists) {
+		t.Errorf("CheckSecretName(a b) = %v, want an error that lists %s", err, lists)
 	}
 }
 

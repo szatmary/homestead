@@ -23,6 +23,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/secretname"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -675,36 +676,12 @@ const sealOverhead = chacha20poly1305.NonceSizeX + chacha20poly1305.Overhead
 // ErrSecretSize means a secret's value is more than MaxSecretBytes.
 var ErrSecretSize = errors.New("records: the secret's value is too large")
 
-// maxSecretNameBytes is the most bytes a secret's name may hold.
-const maxSecretNameBytes = 128
-
 // CheckSecretName returns an error unless name follows the rule of secret
-// names: 1 to maxSecretNameBytes bytes of a-z, 0-9, ".", "_", "-" and "/",
-// with no "/" first or last, and no "//". The cluster's own secrets, under
-// "system/", follow it too. An error wraps ErrInvalidName, and says what is
-// wrong.
+// names (secretname.Check), the cluster's own included. An error wraps
+// ErrInvalidName, and says what is wrong.
 func CheckSecretName(name string) error {
-	switch {
-	case name == "":
-		return fmt.Errorf("%w: it has no name: a secret's name may not be empty", ErrInvalidName)
-	case len(name) > maxSecretNameBytes:
-		return fmt.Errorf("%w: its name is %d bytes, more than the %d a secret's name may hold", ErrInvalidName, len(name), maxSecretNameBytes)
-	case strings.HasPrefix(name, "/"):
-		return fmt.Errorf("%w: its name %q starts with \"/\"", ErrInvalidName, name)
-	case strings.HasSuffix(name, "/"):
-		return fmt.Errorf("%w: its name %q ends with \"/\"", ErrInvalidName, name)
-	case strings.Contains(name, "//"):
-		return fmt.Errorf("%w: its name %q holds \"//\"", ErrInvalidName, name)
-	}
-	for _, c := range name {
-		if !isSecretNameChar(c) {
-			return fmt.Errorf("%w: its name %q holds %q: a secret's name holds only a-z, 0-9, \".\", \"_\", \"-\" and \"/\"", ErrInvalidName, name, c)
-		}
+	if err := secretname.Check(name); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidName, err)
 	}
 	return nil
-}
-
-// isSecretNameChar reports whether c may appear in a secret's name.
-func isSecretNameChar(c rune) bool {
-	return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || strings.ContainsRune("._-/", c)
 }

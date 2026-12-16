@@ -3636,8 +3636,8 @@ export const NodesService: GenService<{
 /**
  * SecretsService stores secret values. Values travel only inward: no call
  * returns one. Its rules:
- *   - A name is 1 to 128 bytes, from a-z, 0-9, ".", "_", "-" and "/". It
- *     neither starts nor ends with "/", and holds no "//".
+ *   - A name is 1 to 128 bytes, from a-z, A-Z, 0-9, ".", "_", "-" and "/".
+ *     It neither starts nor ends with "/", and holds no "//".
  *   - Names under "system/" are the cluster's own secrets (the CA keys, the
  *     admin password hash, the setup code's hash). Set and Delete refuse
  *     them with PermissionDenied, and ListNames leaves them out.
