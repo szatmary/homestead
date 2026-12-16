@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +18,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/join"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
@@ -145,6 +149,61 @@ func TestStoreNodeOpensEachValueAtTheCall(t *testing.T) {
 	}
 	wantNoValue(t, core, "immich-server/DB_PASSWORD")
 	wantNoValue(t, core, "missing")
+}
+
+// A value sealed under a data key this node holds no wrap of yet, as a node
+// just promoted has until its wraps come, is none until the wrap comes. The
+// wait is expected, so it is logged at Info, once, not as a failure; so is
+// its end.
+func TestStoreNodeLogsAValueWaitingForItsKeyAtInfo(t *testing.T) {
+	lines := &logtest.Lines{}
+	cfg := testConfig(t.TempDir(), clock.NewFake(start))
+	cfg.Log = slog.New(lines)
+	core, err := NewCore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	dk := secrets.NewDataKey()
+	k, rec, err := secrets.SealRecord(dk, "immich-server/DB_PASSWORD", []byte("db-9902"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(k, rec); err != nil {
+		t.Fatal(err)
+	}
+	wantSecretLogLines := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, line := range lines.Take() {
+			if strings.Contains(line, "immich-server/DB_PASSWORD") {
+				got = append(got, strings.Fields(line)[0])
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the lines naming the secret are at %q, want %q", got, want)
+		}
+	}
+	wantSecretLogLines()
+
+	wantNoValue(t, core, "immich-server/DB_PASSWORD")
+	wantNoValue(t, core, "immich-server/DB_PASSWORD")
+	wantSecretLogLines("INFO")
+
+	wk, wrap, err := secrets.WrapRecord(dk, core.ClusterFingerprint(), core.ID(), core.id.WrapKey.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(wk, wrap); err != nil {
+		t.Fatal(err)
+	}
+	wantValue(t, core, "immich-server/DB_PASSWORD", "db-9902", secretVersion(t, core, "immich-server/DB_PASSWORD"))
+	wantSecretLogLines("INFO")
+	if err := core.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A worker promoted to leader-eligible drops the values it kept as a
