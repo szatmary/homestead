@@ -224,9 +224,6 @@ func (w withoutCaller) Members(_ context.Context, _ *pb.MembersRequest, stream p
 	return stream.Send(&pb.MembersResponse{Members: []*pb.Record{replication.ToProto(r)}})
 }
 
-// workloadKey is the key of the workload record named name.
-func workloadKey(name string) store.Key { return store.Key{Kind: store.KindWorkload, ID: name} }
-
 // writeWorkload has core write the workload name, defined by the
 // example hello file.
 func writeWorkload(t *testing.T, core *daemon.Core, name string) {
@@ -241,7 +238,7 @@ func writeWorkloadFile(t *testing.T, core *daemon.Core, name string, file []byte
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(workloadKey(name), value); err != nil {
+	if err := core.Write(records.WorkloadKey(name), value); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -263,7 +260,7 @@ func TestMembersSendsWorkloads(t *testing.T) {
 	writeWorkload(t, l.core, "web")
 	writeWorkload(t, l.core, "hello")
 	writeWorkload(t, l.core, "gone")
-	if err := l.core.Delete(workloadKey("gone")); err != nil {
+	if err := l.core.Delete(records.WorkloadKey("gone")); err != nil {
 		t.Fatal(err)
 	}
 	msg, err := l.members(t, t.Context()).Receive()
@@ -305,7 +302,7 @@ func TestMembersResendsOnWorkloadChange(t *testing.T) {
 	if got := receive(); !slices.Equal(got, []string{"hello"}) {
 		t.Fatalf("the list after a write carries the workloads %v, want [hello]", got)
 	}
-	if err := l.core.Delete(workloadKey("hello")); err != nil {
+	if err := l.core.Delete(records.WorkloadKey("hello")); err != nil {
 		t.Fatal(err)
 	}
 	if got := receive(); len(got) != 0 {
@@ -342,7 +339,7 @@ func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream p
 func TestCheckListRefusesWorkloadNamedTwice(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
 	writeWorkload(t, l.core, "hello")
-	good, ok, err := l.core.Store().Lookup(workloadKey("hello"))
+	good, ok, err := l.core.Store().Lookup(records.WorkloadKey("hello"))
 	if err != nil || !ok {
 		t.Fatalf("the leader's workload: %v, %v", ok, err)
 	}
@@ -362,7 +359,7 @@ func TestCheckListRefusesWorkloadNamedTwice(t *testing.T) {
 func TestCheckListRefusesBadWorkload(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
 	writeWorkload(t, l.core, "hello")
-	good, ok, err := l.core.Store().Lookup(workloadKey("hello"))
+	good, ok, err := l.core.Store().Lookup(records.WorkloadKey("hello"))
 	if err != nil || !ok {
 		t.Fatalf("the leader's workload: %v, %v", ok, err)
 	}
@@ -372,7 +369,7 @@ func TestCheckListRefusesBadWorkload(t *testing.T) {
 	}
 	notAWorkload := good
 	notAWorkload.Value = []byte("not a workload record")
-	deleted := store.Record{Key: workloadKey("hello"), Stamp: good.Stamp, Deleted: true}
+	deleted := store.Record{Key: records.WorkloadKey("hello"), Stamp: good.Stamp, Deleted: true}
 	for name, tc := range map[string]struct {
 		rec  store.Record
 		want string
@@ -460,7 +457,7 @@ func TestCheckListRefusesBadAssignment(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("the leader's assignment: %v, %v", ok, err)
 	}
-	workload, ok, err := l.core.Store().Lookup(workloadKey("hello"))
+	workload, ok, err := l.core.Store().Lookup(records.WorkloadKey("hello"))
 	if err != nil || !ok {
 		t.Fatalf("the leader's workload: %v, %v", ok, err)
 	}
