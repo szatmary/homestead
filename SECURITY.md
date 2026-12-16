@@ -111,7 +111,8 @@ In the store:
   (XChaCha20-Poly1305), as a machine writes it to its own copy.
 - **A machine sends its values to the others as plain values**, inside the
   cluster's TLS. Secrets are the exception: they stay encrypted with the
-  data key from end to end.
+  data key from end to end, but for the values a machine with Store CA off
+  gets for its own containers (see "Containers' secrets" below).
 - **Plain values from before are removed from the file.** A store written
   by a version that kept it plain holds plain values, and so does the copy
   of a machine whose Store CA box was just turned on, until its copy of the
@@ -131,6 +132,33 @@ In the store:
 
 Homestead doesn't encrypt disks. If a machine could be stolen or lost, and
 it has Store CA on, encrypt its disk, or turn Store CA off.
+
+## Containers' secrets
+
+A container gets a secret's value, through a `Secret=` line, as an
+environment variable.
+
+- **The value is sealed in the store** with the data key, like every
+  secret.
+- **A machine with Store CA off holds only its own containers' values.** A
+  machine with the store opens them and sends them inside the cluster's
+  TLS. It keeps them in memory, never on its disk, so after a restart it
+  has none until they come again. It never gets the cluster's own secrets.
+- **Podman asks for the value at each start.** The Podman secret Homestead
+  makes holds no value: Podman runs `homestead secret-value`, which asks the
+  machine's daemon on its local socket, which only the `homestead` account
+  and root can open.
+- **In the container, the value is an environment variable**, which the
+  container, and the `homestead` account and root on that machine, can
+  read.
+- **Podman writes the value to disk while the container runs.** The
+  running container's `config.json`, under the account's Podman storage,
+  holds it until the container stops. Podman 4.9's `podman inspect` shows
+  it too; 5.4's doesn't.
+- **Failure reports blank values.** In the lines a failed container wrote,
+  each value of its secrets shows as `••••`, but not a value it printed
+  encoded, as in base64. A report made just after a machine starts, before
+  its list of containers comes, is blanked only once the list does.
 
 ## Removing a machine
 
