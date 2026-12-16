@@ -698,7 +698,8 @@ func TestKeyringOpenSecret(t *testing.T) {
 }
 
 // LookupSecret opens a secret as OpenSecret does, from one read of the store,
-// and reports a missing secret as ok=false, not as an error.
+// with the version of its record, which a new value changes; and reports a
+// missing secret as ok=false, not as an error.
 func TestKeyringLookupSecret(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
@@ -709,13 +710,26 @@ func TestKeyringLookupSecret(t *testing.T) {
 	k := NewKeyring(me, cluster)
 	mustRefresh(t, k, f.Store)
 
-	if got, ok, err := k.LookupSecret(f.Store, SecretAdminPassword); err != nil || !ok || string(got) != "pw" {
-		t.Fatalf("LookupSecret(%s) = %q, %v, %v; want \"pw\"", SecretAdminPassword, got, ok, err)
+	version := func() string {
+		t.Helper()
+		r, ok, err := f.Store.Get(records.SecretKey(SecretAdminPassword))
+		if err != nil || !ok {
+			t.Fatalf("the record of %s: %v, %v", SecretAdminPassword, ok, err)
+		}
+		return records.Version(r.Stamp)
 	}
-	if got, ok, err := k.LookupSecret(f.Store, "missing"); err != nil || ok || got != nil {
-		t.Fatalf("LookupSecret(missing) = %q, %v, %v; want nothing, not ok, no error", got, ok, err)
+	got, first, ok, err := k.LookupSecret(f.Store, SecretAdminPassword)
+	if err != nil || !ok || string(got) != "pw" || first != version() {
+		t.Fatalf("LookupSecret(%s) = %q, %q, %v, %v; want \"pw\" at its record's version %q", SecretAdminPassword, got, first, ok, err, version())
 	}
-	if _, ok, err := k.LookupSecret(f.Store, "unheld"); !errors.Is(err, ErrNoKey) || ok {
+	f.putSecret(t, dk, SecretAdminPassword, "pw2")
+	if got, second, ok, err := k.LookupSecret(f.Store, SecretAdminPassword); err != nil || !ok || string(got) != "pw2" || second == first || second != version() {
+		t.Fatalf("LookupSecret(%s) after a new value = %q, %q, %v, %v; want \"pw2\" at a new version, its record's %q", SecretAdminPassword, got, second, ok, err, version())
+	}
+	if got, version, ok, err := k.LookupSecret(f.Store, "missing"); err != nil || ok || got != nil || version != "" {
+		t.Fatalf("LookupSecret(missing) = %q, %q, %v, %v; want nothing, not ok, no error", got, version, ok, err)
+	}
+	if _, _, ok, err := k.LookupSecret(f.Store, "unheld"); !errors.Is(err, ErrNoKey) || ok {
 		t.Fatalf("LookupSecret of a secret under an unheld key = %v, %v; want ErrNoKey", ok, err)
 	}
 }

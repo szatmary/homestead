@@ -24,6 +24,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
@@ -145,6 +146,25 @@ func TestSecret(t *testing.T) {
 	f.PutRaw(t, store.Key{Kind: store.KindSecret, ID: "bad"}, []byte{0xff, 0xff, 0xff})
 	if _, _, err := Secret(f.Store, "bad"); err == nil || !strings.Contains(err.Error(), "bad") {
 		t.Fatalf("Secret(bad) = %v; want error naming bad", err)
+	}
+}
+
+// A record's version is equal for equal stamps, and differs for a record
+// written again: by its time, by its counter, or by its node.
+func TestVersion(t *testing.T) {
+	node := uuid.New()
+	s := hlc.Stamp{Wall: 1765900000000, Counter: 3, Node: node}
+	if Version(s) != Version(hlc.Stamp{Wall: 1765900000000, Counter: 3, Node: node}) {
+		t.Errorf("Version differs for equal stamps")
+	}
+	for _, other := range []hlc.Stamp{
+		{Wall: s.Wall + 1, Counter: s.Counter, Node: node},
+		{Wall: s.Wall, Counter: s.Counter + 1, Node: node},
+		{Wall: s.Wall, Counter: s.Counter, Node: uuid.New()},
+	} {
+		if Version(other) == Version(s) {
+			t.Errorf("Version(%+v) = Version(%+v) = %q, want them to differ", other, s, Version(s))
+		}
 	}
 }
 

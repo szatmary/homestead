@@ -62,7 +62,7 @@ func (n *fakeNode) holdDataKey(t *testing.T) {
 // one.
 func (n *fakeNode) secretValue(t *testing.T, name string) (string, bool) {
 	t.Helper()
-	value, ok, err := n.keyring.LookupSecret(n.st, name)
+	value, _, ok, err := n.keyring.LookupSecret(n.st, name)
 	if err != nil {
 		t.Fatal(err)
 	}

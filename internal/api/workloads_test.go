@@ -297,8 +297,8 @@ func TestCreateFromFile(t *testing.T) {
 	if err != nil || !ok || !bytes.Equal(stored.Rec.GetFile(), examples.Hello()) {
 		t.Fatalf("the stored record = %+v, %v, %v; want the file as given", stored, ok, err)
 	}
-	if versionOf(stored.Stamp) != version {
-		t.Errorf("Create returned version %q, but the record's stamp gives %q", version, versionOf(stored.Stamp))
+	if records.Version(stored.Stamp) != version {
+		t.Errorf("Create returned version %q, but the record's stamp gives %q", version, records.Version(stored.Stamp))
 	}
 }
 
@@ -483,8 +483,8 @@ func TestCreateAndUpdateReturnTheirOwnVersion(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Create, then %s: %v", what, err)
 		}
-		if created.GetVersion() != versionOf(ours) {
-			t.Errorf("Create, then %s, returned version %q, want its own write's %q", what, created.GetVersion(), versionOf(ours))
+		if created.GetVersion() != records.Version(ours) {
+			t.Errorf("Create, then %s, returned version %q, want its own write's %q", what, created.GetVersion(), records.Version(ours))
 		}
 		if what == "a Remove" {
 			continue
@@ -498,8 +498,8 @@ func TestCreateAndUpdateReturnTheirOwnVersion(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Update, then a Remove: %v", err)
 		}
-		if updated.GetVersion() != versionOf(ours) {
-			t.Errorf("Update, then a Remove, returned version %q, want its own write's %q", updated.GetVersion(), versionOf(ours))
+		if updated.GetVersion() != records.Version(ours) {
+			t.Errorf("Update, then a Remove, returned version %q, want its own write's %q", updated.GetVersion(), records.Version(ours))
 		}
 	}
 }
@@ -511,7 +511,7 @@ func versionAt(t *testing.T, n *fakeNode, k store.Key) string {
 	if err != nil || !ok {
 		t.Fatalf("no record at %v: %v", k, err)
 	}
-	return versionOf(rec.Stamp)
+	return records.Version(rec.Stamp)
 }
 
 // Remove's check that the container exists is part of the delete: a Remove

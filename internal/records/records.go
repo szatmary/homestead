@@ -22,6 +22,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/secretname"
 	"github.com/szatmary/homestead/internal/store"
@@ -355,7 +356,7 @@ func Check(r store.Record) error {
 	case store.KindKeyWrap:
 		_, err = checkedKeyWrap(r)
 	case store.KindSecret:
-		_, err = checkedSecret(r)
+		_, err = CheckedSecret(r)
 	case store.KindToken:
 		_, err = checkedToken(r)
 	case store.KindSession:
@@ -614,6 +615,13 @@ func checkKeyWrap(id string, w *pb.KeyWrapRecord) error {
 	return nil
 }
 
+// Version is the version of the record whose stamp is s, as the API and a
+// worker's member list give it: opaque, and equal for equal stamps, so that
+// a record written again has a new one.
+func Version(s hlc.Stamp) string {
+	return fmt.Sprintf("%d.%d.%s", s.Wall, s.Counter, s.Node)
+}
+
 // SecretKey is the store key of the secret called name.
 func SecretKey(name string) store.Key { return store.Key{Kind: store.KindSecret, ID: name} }
 
@@ -638,9 +646,9 @@ func decodeSecret(r store.Record) (*pb.SecretRecord, error) {
 	return rec, nil
 }
 
-// checkedSecret decodes r, a live secret record, and returns it if it passes
+// CheckedSecret decodes r, a live secret record, and returns it if it passes
 // Check.
-func checkedSecret(r store.Record) (*pb.SecretRecord, error) {
+func CheckedSecret(r store.Record) (*pb.SecretRecord, error) {
 	rec, err := decodeSecret(r)
 	if err != nil {
 		return nil, err

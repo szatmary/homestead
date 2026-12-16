@@ -76,7 +76,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceCreateResponse{Version: versionOf(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
+	return &pb.WorkloadsServiceCreateResponse{Version: records.Version(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
 // Update replaces the container's definition, and stores the new values of
@@ -97,7 +97,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if !ok {
 		return nil, noContainer(name)
 	}
-	if versionOf(w.Stamp) != req.GetVersion() {
+	if records.Version(w.Stamp) != req.GetVersion() {
 		return nil, errChanged
 	}
 	file, err := fileOf(req.GetSource(), w.Rec.GetFile())
@@ -119,7 +119,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 			return nil, err
 		case !ok:
 			return nil, noContainer(name)
-		case versionOf(current.Stamp) != req.GetVersion():
+		case records.Version(current.Stamp) != req.GetVersion():
 			return nil, errChanged
 		}
 		return current.Secrets, nil
@@ -127,7 +127,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	return &pb.WorkloadsServiceUpdateResponse{Version: versionOf(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
+	return &pb.WorkloadsServiceUpdateResponse{Version: records.Version(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
 // workloadKey is the store key of the container name's record.
@@ -707,7 +707,7 @@ func workloadOf(w records.Workload) (*pb.Workload, error) {
 	}
 	return &pb.Workload{
 		Name:      w.Name,
-		Version:   versionOf(w.Stamp),
+		Version:   records.Version(w.Stamp),
 		File:      string(w.Rec.GetFile()),
 		Fields:    fieldsMessage(f),
 		FileOnly:  settingsOf(settings),
@@ -767,12 +767,6 @@ func (r nodeReports) onNode(rec *pb.NodeRecord, name string) (*pb.WorkloadOnNode
 		out.NextStart = timestamppb.New(st.NextStart)
 	}
 	return out, nil
-}
-
-// versionOf returns the version of the container whose record has the stamp
-// s: opaque to callers, and equal for equal stamps.
-func versionOf(s hlc.Stamp) string {
-	return fmt.Sprintf("%d.%d.%s", s.Wall, s.Counter, s.Node)
 }
 
 // fileOf returns the file that source defines: the file as it was given, or
