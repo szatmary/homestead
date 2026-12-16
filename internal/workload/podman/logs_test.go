@@ -111,10 +111,13 @@ func TestFailedRun(t *testing.T) {
 			}
 		}
 	})
-	t.Run("a line that is no record is an error that names its line", func(t *testing.T) {
-		dir := logsIn(t, "", k8s("fine")+"not a record\n")
-		if _, err := failedRun(dir, "a", 3); err == nil || !strings.Contains(err.Error(), "line 2") {
-			t.Errorf("failedRun = %v, want an error naming line 2", err)
+	// The error shows where a report shows, with nothing blanked in it, so it
+	// never holds the line's text, which may hold a secret's value.
+	t.Run("a line that is no record is an error that names its line, not its text", func(t *testing.T) {
+		dir := logsIn(t, "", k8s("fine")+"not a record: token s3cr3t-4471\n")
+		_, err := failedRun(dir, "a", 3)
+		if err == nil || !strings.Contains(err.Error(), "line 2") || strings.Contains(err.Error(), "s3cr3t-4471") {
+			t.Errorf("failedRun = %v, want an error naming line 2, without its text", err)
 		}
 	})
 	t.Run("a log with no lines left gives the exit status alone", func(t *testing.T) {
