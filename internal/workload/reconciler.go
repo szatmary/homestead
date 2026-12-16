@@ -138,13 +138,11 @@ type container struct {
 	// read once; nil if none was, or its read failed. It lasts as long as the
 	// container is in the list (spec §5.11).
 	failure *failure
-	// secretsKnown is whether the secrets it names are known: a list has
-	// named them (secrets), or its file names none. Until they are, a
-	// failed run's log is not read: it may hold a value there is nothing to
-	// blank with (failedDetail).
-	secretsKnown bool
 	// secrets are the secrets it names, as the list last gave it, with the
-	// versions of their values (blanker).
+	// versions of their values (blanker). Before a list there are none: a
+	// pass with no list runs only a container whose file names none, so no
+	// log of a run given a value is read before the list says which
+	// (runInstalled).
 	secrets []SecretUse
 }
 
@@ -386,12 +384,9 @@ func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 	for _, name := range names {
 		c := r.container(name)
 		needs, err := r.engine.Needs(ctx, name)
-		if err != nil {
-			o.add(c.failed(name, err.Error(), time.Time{}), fmt.Errorf("read its file: %w", err))
-			continue
-		}
-		c.secretsKnown, c.secrets = !needs.Secrets, nil
 		switch {
+		case err != nil:
+			o.add(c.failed(name, err.Error(), time.Time{}), fmt.Errorf("read its file: %w", err))
 		case needs.Folders:
 			o.add(r.waitForList(ctx, name, c, noListYet))
 		case needs.Secrets:
@@ -466,7 +461,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	mountedSince := map[string]time.Time{}  // of each one with folders
 	for _, s := range list {
 		c := r.container(s.Name)
-		c.secretsKnown, c.secrets = true, s.Secrets
+		c.secrets = s.Secrets
 		if low := s.lowPorts(start); len(low) > 0 {
 			detail := fmt.Sprintf("port %d below %d: %s", low[0], start, doctor.FixCommand)
 			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
@@ -708,13 +703,10 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 // were then: those the run was given. They are blanked again with the values
 // as they are when shown. A log that cannot be read, or a unit with no run,
 // is said, with systemd's result beside it, and is tried again on the next
-// pass. While the container's secrets are not known, or the node has not
-// the value of one of the version the list names, at either time, systemd's
-// result alone is said (withheld).
+// pass. While the node has not the value of a secret the container names,
+// of the version the list names, at either time, systemd's result alone is
+// said (withheld).
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
-	if !c.secretsKnown {
-		return withheld(u)
-	}
 	if strings.Trim(u.InvocationID, "0") == "" {
 		return unreadable(errors.New("the unit has no invocation ID"), u)
 	}
@@ -737,7 +729,8 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 }
 
 // withheld is the detail of a failed unit whose run's log is not shown: the
-// values of its container's secrets, which the log may hold, are not known.
+// values of its container's secrets, which the log may hold, are not known
+// (blanker).
 func withheld(u UnitState) string {
 	return fmt.Sprintf("failed (%s)", u.Result)
 }
