@@ -64,7 +64,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 		return nil, err
 	}
 	stamp, err := s.save(name, value, def, values, func(st *store.Store) ([]quadlet.SecretUse, error) {
-		_, ok, err := st.Get(workloadKey(name))
+		_, ok, err := st.Get(records.WorkloadKey(name))
 		switch {
 		case err != nil:
 			return nil, err
@@ -129,9 +129,6 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	}
 	return &pb.WorkloadsServiceUpdateResponse{Version: records.Version(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
-
-// workloadKey is the store key of the container name's record.
-func workloadKey(name string) store.Key { return store.Key{Kind: store.KindWorkload, ID: name} }
 
 // valueOf returns the value of the record of the container name, created at
 // created, whose definition is file, and what the definition says, whose
@@ -279,7 +276,7 @@ func (s workloadsService) save(name string, value []byte, def quadlet.Definition
 		// The values come before the container, and the deletions after it:
 		// a node that takes the records in turn never has the container name
 		// a secret it lacks.
-		return slices.Concat(values, []store.Record{{Key: workloadKey(name), Value: value}}, unused), nil
+		return slices.Concat(values, []store.Record{{Key: records.WorkloadKey(name), Value: value}}, unused), nil
 	})
 	if err != nil {
 		return hlc.Stamp{}, err
@@ -392,7 +389,7 @@ func noContainer(name string) error {
 // If the container then can't be deleted, the mark is taken back.
 func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
 	name := req.GetName()
-	key := workloadKey(name)
+	key := records.WorkloadKey(name)
 	if !req.GetDeleteData() {
 		if err := s.node.DeleteIf(key, func(_ store.Record, ok bool) error {
 			if !ok {

@@ -48,10 +48,13 @@ func Workloads(s *store.Store) ([]Workload, error) {
 	return checkedList(s, store.KindWorkload, CheckedWorkload)
 }
 
+// WorkloadKey is the store key of the workload called name.
+func WorkloadKey(name string) store.Key { return store.Key{Kind: store.KindWorkload, ID: name} }
+
 // WorkloadNamed returns the live workload record stored under name; ok is
 // false if there is none. A record that Check refuses is an error naming it.
 func WorkloadNamed(s *store.Store, name string) (Workload, bool, error) {
-	return checkedGet(s, store.Key{Kind: store.KindWorkload, ID: name}, CheckedWorkload)
+	return checkedGet(s, WorkloadKey(name), CheckedWorkload)
 }
 
 // CheckedWorkload decodes r, a live workload record, and returns it if it
