@@ -58,6 +58,8 @@
 //     the placer places containers by;
 //   - workloads.go: this node's containers: the Doctor, the reconciler and
 //     its list, and the removal of every container as the node leaves;
+//   - secretvalues.go: the values of the secrets this node's containers
+//     name: opened from its store, or, on a worker, its member list's;
 //   - folders.go: the folders of this node's containers, which the
 //     storage-client mounts, and the deletion of a removed container's;
 //   - shares.go: the shares this node serves, and the check of a share's
@@ -410,6 +412,10 @@ type Core struct {
 	// write a file back.
 	reconciler  *workload.Reconciler
 	reconciling sync.Mutex
+	// secretValues is the values of the secrets this node's containers name,
+	// which the reconciler, and the lookup Podman makes on the local socket
+	// as a container starts, have them from, for the Core's life.
+	secretValues *secretValues
 	// folders is the reconciler's storage: the storage-client, which mounts
 	// the containers' folders.
 	folders *folderStorage
@@ -495,6 +501,7 @@ func NewCore(cfg Config) (*Core, error) {
 	// Only a node that may lead has a folder checked, as a share is saved.
 	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), func(node uuid.UUID) bool { return c.view.ranked(node) }, cfg.Log)
 	c.shareFolders = newShareFolders(c)
+	c.secretValues = newSecretValues(c, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, cfg.Clock, cfg.Log)
 	c.doctorDue = make(chan struct{}, 1)
 	c.fixes = newRootFixes(cfg.FixHelper, cfg.Log)

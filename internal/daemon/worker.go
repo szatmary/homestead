@@ -193,11 +193,14 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 
 // takeMembers makes list, a member list just received, this worker's member
 // view: the Table forgets every node that left the list, and members.json is
-// saved. The containers of its workload records that its assignment records
-// give this node become the reconciler's list, which a worker has none of
-// until its first member list since it started (spec §6.4, step 1), its erase
-// records the folders it deletes, and its share records where the shares of
-// their Remote folders are, and which it serves (setWorkloads). A list that
+// saved, with the members alone. The values of the secrets its containers
+// name become the worker's, in memory, in place of the last list's
+// (secretValues.take), before the containers of its workload records that
+// its assignment records give this node become the reconciler's list, which
+// a worker has none of until its first member list since it started (spec
+// §6.4, step 1); its erase records the folders it deletes, and its share
+// records where the shares of their Remote folders are, and which it serves
+// (setWorkloads). A list that
 // ranks this node calls for its promotion to leader-eligible (spec §12, "Role
 // changes"): takeMembers makes ready the files of a node that holds a store
 // (promote), and returns the *roleChange that ends the run, which Run
@@ -214,6 +217,7 @@ func (c *Core) takeMembers(list join.MemberList) error {
 	}
 	c.announceViewChange()
 	c.cached.take(list.Members)
+	c.secretValues.take(list.SecretValues)
 	c.setWorkloads(l)
 	priority, ranked := c.view.own()
 	if !ranked {
