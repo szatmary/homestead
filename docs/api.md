@@ -57,7 +57,9 @@ curl --cacert web-ca.crt \
 - Revoke a token in the same place. A call that sends a revoked token is
   refused as `unauthenticated`.
 - `homestead login` makes a Write token for the computer it runs on, and
-  saves it there.
+  saves it there. Once logged in,
+  `homestead token create NAME --scope read|write` makes a token for a
+  script, and prints it once.
 - **Until an admin password is set, the cluster is open.** Every call works
   with no token, and no token can be made. Set the password first
   ([SECURITY.md](../SECURITY.md)).

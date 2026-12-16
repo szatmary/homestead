@@ -1,53 +1,100 @@
 # Homestead
 
 Homestead turns the computers in a home into one small cluster you manage
-from one place. Run it on the Raspberry Pis, Linux boxes, and Macs in your
-house. They find each other on the network, and you get a single web page,
-API, and command-line tool for all of them. It will run containers and
-programs across them and keep them running.
+from one place. Run it on the Raspberry Pis, Linux boxes and Macs in your
+house. They find each other on the network, and you get one web page, API
+and command-line tool for all of them. It runs containers across them and
+keeps them running.
 
 Think of it as a little like Kubernetes, but for a house: not mission
 critical, and built to be easy to manage rather than highly available.
-When a machine is down, its work waits, the web page says why, and you
-decide what to do.
-
-"Homestead" is a working name.
+When a machine goes down, its containers start on another after five
+minutes, or wait for it if you said so, and the web page says why.
 
 ## Status
 
-**Early, and not usable yet.** There is no daemon to run. Work is on the
-first of five projects, the cluster core, on the
-[`cluster-core`](https://github.com/szatmary/homestead/tree/cluster-core)
-branch. The cluster core covers:
+**Early.** There is no release yet: to try it, build it from source
+([Trying it](#trying-it)). It works today:
 
-- machines finding each other;
-- joining a new machine by approving it on the web page;
-- choosing a leader;
-- a replicated store;
-- certificates and encrypted secrets;
-- the API;
-- a bare web page and a command-line tool.
+- Machines find each other on the local network, and join once you approve
+  them on the web page.
+- A leader is chosen without voting, and a small replicated store keeps the
+  cluster's settings, members and secrets.
+- One web page, an [API](docs/api.md) and a command-line tool manage it all.
+- **Containers** are Podman Quadlet files. Rules in the file say how many
+  copies run, on which machines, and whether a copy moves when its machine
+  goes away.
+- **Storage:** a container's folders can stay on its machine, use a share on
+  another machine, or be kept in sync across several
+  ([Storage](docs/storage.md)).
+- **Devices,** such as GPUs, can be shared with containers.
+- The **Doctor** checks what each machine needs to run containers. A small
+  root helper, `homestead-fix`, sets up what it can.
+- The daemon runs as an account of its own, `homestead`, not as root.
 
-It is done when three machines find each other, and unplugging the leader
-makes another take over with the same state.
+Not yet:
+- containers on Macs;
+- plain programs outside containers;
+- a shell on any node;
+- an MCP server.
 
-The other projects, in order: remote access (a shell on any node, and an MCP
-server), workloads (Podman quadlets and plain programs), storage, and the
-full web UI.
+## Trying it
+
+Read [SECURITY.md](SECURITY.md) first. It says what Homestead protects
+today, and what it doesn't yet.
+
+You need Go 1.27 or later and npm. Build both binaries:
+
+```sh
+make build    # bin/homestead and bin/homestead-fix
+```
+
+`make cross` builds them for each system instead, in `bin/linux-arm64`,
+`bin/linux-amd64` and `bin/darwin-arm64`. For an Intel Mac, build with
+`GOOS=darwin GOARCH=amd64`.
+
+Copy the two binaries to each machine. There, in the folder that holds
+them, install both side by side, and start the service:
+
+```sh
+sudo install -m 0755 homestead homestead-fix /usr/local/bin/
+sudo homestead install
+```
+
+`homestead install` makes the `homestead` account, and runs Homestead as a
+system service that starts at boot.
+
+1. **Start the cluster:** on the first machine, run
+   `sudo homestead init`.
+2. **Set the admin password at once.** Open
+   `https://<machine>.local:7443`, and set it there. Until you do, anyone
+   on your network can manage the cluster.
+   - The browser warns about the certificate the first time: the cluster
+     signs its own.
+   - The browser must make a post-quantum key exchange: Chrome 158,
+     Chromium 150 or Safari 26.
+   - `https://homestead.local:7443` reaches whichever machine leads.
+3. **Add the other machines:** on each, run `sudo homestead join`. It
+   prints a six-digit code. Approve the machine on the web page when it
+   shows the same code.
+
+Containers run on Linux machines with systemd and Podman 4.9 or later. The
+Doctor tab says what a machine lacks. `sudo homestead fix` installs Podman
+on Debian 13, Raspberry Pi OS 13, Ubuntu 24.04 and Fedora 40.
 
 ## How it works
 
 - **One daemon per machine, one port.** Each machine runs the `homestead`
-  daemon. Node-to-node traffic, the API, and the web page all share port
-  7443. Scripts can call the API too: see [docs/api.md](docs/api.md).
+  daemon. Node-to-node traffic, the API and the web page all share port
+  7443.
 - **A leader without voting.** Each node ranks itself by a priority you set,
   how capable the machine is, and its ID. The best-ranked live node that is
   allowed to lead becomes leader. No majority is needed, so a two-machine
   cluster works.
-- **A store that merges.** Settings, the member list, and secrets live in a
-  small replicated store. Every record carries a version stamp. When two
-  halves of a split network meet again, they merge record by record, and
-  removing a machine is permanent.
+- **A store that merges.** Settings, the member list, containers and
+  secrets live in a small replicated store. Every record carries a version
+  stamp. When two halves of a split network meet again, they merge record
+  by record, and removing a machine is permanent.
 - **Joining needs your approval.** A new machine shows a six-digit code.
   You check that the web page shows the same code, then approve it.
 - **Every node checks every peer.** A node accepts another only if its
@@ -56,59 +103,54 @@ full web UI.
 - **Secrets are encrypted.** Each value is encrypted with a data key, and
   that key is wrapped separately for each machine that may read it.
 - **Post-quantum cryptography is required.**
-  - Every connection uses TLS 1.3 with hybrid ML-KEM key exchange.
+  - Every connection uses TLS 1.3 with a hybrid ML-KEM key exchange.
   - Node identity uses ML-DSA certificates.
   - Browsers are shown an ECDSA certificate from a separate web-only CA,
     because they cannot verify ML-DSA yet.
-  - The browsers known to make the hybrid ML-KEM key exchange are Chrome
-    158, Chromium 150 and Safari 26 (WebKit). `homestead status` names them
-    too.
 
-Supported platforms: Linux on arm64 and amd64 (Raspberry Pi included), and
-macOS on Apple silicon. Windows is not a goal for now.
+Homestead runs on Linux on arm64 and amd64 (Raspberry Pi included), and on
+macOS. Windows is not a goal for now.
 
 ## Documentation
 
 - [Storage](docs/storage.md): the folders a container keeps its files in,
   shares, and Synced folders.
 - [API](docs/api.md): calling the API from scripts.
-
-## Design documents
-
-- [Architecture](docs/superpowers/specs/2026-12-02-homestead-architecture-design.md):
-  the whole system and the five-project build order.
-- [Cluster core design](docs/superpowers/specs/2026-12-02-cluster-core-design.md):
-  the detailed design of the first project.
-- [Cluster core plan](docs/superpowers/plans/2026-12-03-cluster-core.md):
-  the task-by-task implementation plan.
+- [Security](SECURITY.md): what Homestead protects, what it doesn't yet, and
+  how to report a problem.
 
 ## Building and testing
 
-You need Go 1.27 or later. Generated protobuf code is committed, so
-`make gen` is needed only after changing a `.proto` file.
+Generated protobuf code is committed, so `make gen` is needed only after
+changing a `.proto` file.
 
 ```sh
-make test                 # run the test suite
-make gen                  # regenerate gen/ and web/src/gen from proto/
+make build                # both binaries, with the web page, in bin/
+make cross                # both binaries for each system, in bin/<os>-<arch>/
+make test                 # the Go tests
+make e2e                  # the web page end to end, against real daemons
+make gen                  # regenerate gen/ and web/src/gen/ from proto/
 make remote-test HOST=pi  # cross-compile the tests and run them on a Linux machine over SSH
 ```
 
-`make remote-test` builds for arm64 by default; add `ARCH=amd64` for an
-Intel or AMD machine. The test binaries run in a temporary directory, which
-is removed afterwards.
-
-The targets that build the daemon and web page (`make build`, `make cross`)
-arrive with the daemon later in the cluster core.
+- `make remote-test` builds for arm64 by default; add `ARCH=amd64` for an
+  Intel or AMD machine. The test binaries run in a temporary directory,
+  which is removed afterwards.
+- The web page's own tests run with `npm test` in `web/`.
+- The first `make e2e` needs Playwright's browsers:
+  `cd web && npx playwright install chromium webkit`.
 
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| `cmd/homestead` | The single binary: daemon and command-line tool |
-| `internal/` | The packages: store, version stamps, CA, secrets, transport, membership, and more |
-| `proto/homestead/v1` | The protobuf schema for records and node-to-node calls |
+| `cmd/homestead` | The daemon and command-line tool |
+| `cmd/homestead-fix` | The root helper the daemon runs |
+| `internal/` | The packages: store, CA, secrets, transport, membership, placement, storage, and more |
+| `proto/homestead/v1` | The protobuf schema: records, node-to-node calls, and the public API |
 | `gen/`, `web/src/gen/` | Code generated from the schema (Go and TypeScript) |
-| `docs/superpowers/` | Design documents and implementation plans |
+| `web/` | The web page (Svelte), built into the binary |
+| `docs/` | The user documentation |
 
 ## License
 
