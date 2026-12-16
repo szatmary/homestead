@@ -9,15 +9,19 @@ import { fixtureTransport } from "../testing/fixtures";
 import { container } from "../testing/workloads";
 import RemoveWorkloadDialog from "./RemoveWorkloadDialog.svelte";
 
-const BOX = "Also delete its folders on every node";
+const BOX = "Also delete its folders and secrets";
 
-function held(withFolders: boolean, synced: string[] = []): HeldWorkload {
+function held(withFolders: boolean, synced: string[] = [], secret = ""): HeldWorkload {
   const fields = create(WorkloadFieldsSchema, {
     image: "nginx",
     copies: 1,
     failover: Failover.MOVE,
     local: withFolders ? ["/data"] : [],
     synced,
+    environment: [
+      { key: "TZ", value: "Europe/London" },
+      ...(secret === "" ? [] : [{ key: "PLEX_CLAIM", secret }]),
+    ],
   });
   return { ...container("web", "nginx", [WorkloadState.RUNNING], { fields }), fields };
 }
@@ -28,7 +32,7 @@ function props(workload: HeldWorkload, remove = vi.fn((_req: { name: string; del
 }
 
 describe("RemoveWorkloadDialog", () => {
-  it("offers no box to delete folders without any", () => {
+  it("offers no box without folders or secrets, a plain variable being none", () => {
     render(RemoveWorkloadDialog, { props: props(held(false)) });
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
@@ -61,7 +65,16 @@ describe("RemoveWorkloadDialog", () => {
     expect(p.remove.mock.calls[0]?.[0]).toMatchObject({ name: "web", deleteData: true });
   });
 
-  it("sends no deleteData for a container without folders", async () => {
+  it("offers the box for a container with secrets only, whose secrets it deletes", async () => {
+    const p = props(held(false, [], "web/PLEX_CLAIM"));
+    render(RemoveWorkloadDialog, { props: p });
+    await fireEvent.click(screen.getByRole("checkbox", { name: BOX }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(p.onremoved).toHaveBeenCalled());
+    expect(p.remove.mock.calls[0]?.[0]).toMatchObject({ name: "web", deleteData: true });
+  });
+
+  it("sends no deleteData for a container without folders or secrets", async () => {
     const p = props(held(false));
     render(RemoveWorkloadDialog, { props: p });
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));

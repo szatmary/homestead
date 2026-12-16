@@ -26,6 +26,7 @@ import {
   NodesService,
   NodesServiceWatchResponseSchema,
   NodeUsageSchema,
+  SecretsService,
   SetupService,
   SharesService,
   SharesServiceBrowseResponseSchema,
@@ -160,6 +161,10 @@ function passingChecks(): DoctorCheck[] {
     create(DoctorCheckSchema, { name: "systemd", ok: true, found: "257" }),
   ];
 }
+
+// The secrets' names SecretsService.ListNames gives: db's password, and one
+// that immich-server's containers share.
+export const FIXTURE_SECRET_NAMES = ["db/POSTGRES_PASSWORD", "immich-server/DB_PASSWORD"];
 
 // The ID SharesService.Save gives a share.
 export const SAVED_SHARE_ID = "7d3e9a1b-2c4f-4e6a-8b0d-1f3a5c7e9b24";
@@ -415,6 +420,7 @@ export interface FixtureOverrides {
   nodes?: Partial<ServiceImpl<typeof NodesService>>;
   workloads?: Partial<ServiceImpl<typeof WorkloadsService>>;
   shares?: Partial<ServiceImpl<typeof SharesService>>;
+  secrets?: Partial<ServiceImpl<typeof SecretsService>>;
 }
 
 function untilAborted(signal: AbortSignal): Promise<void> {
@@ -583,6 +589,13 @@ export function fixtureTransport(
         return {};
       },
       ...overrides.shares,
+    });
+    service(SecretsService, {
+      listNames: () => {
+        session();
+        return { names: FIXTURE_SECRET_NAMES };
+      },
+      ...overrides.secrets,
     });
   });
 }

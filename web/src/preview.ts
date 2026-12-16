@@ -3,7 +3,8 @@
 //   /preview.html                the Frame, logged in (then #/nodes,
 //                                #/nodes/<id>, #/workloads/db, #/settings),
 //                                with one container, db, whose folders
-//                                are Synced
+//                                are Synced and whose password is a
+//                                secret
 //   /preview.html?screen=open    the Frame of a cluster with no password
 //   /preview.html?screen=setup   the setup form
 //   /preview.html?screen=login   the login form
@@ -36,7 +37,8 @@ function start(screen: string | null): FixtureStart {
 }
 
 // db runs on nuc-office and keeps /config and /data Synced on pi-attic too,
-// which has all of /config and is still copying /data.
+// which has all of /config and is still copying /data. Its password is the
+// secret db/POSTGRES_PASSWORD.
 const db = container("db", "docker.io/library/postgres:17", [], {
   fields: create(WorkloadFieldsSchema, {
     image: "docker.io/library/postgres:17",
@@ -44,6 +46,10 @@ const db = container("db", "docker.io/library/postgres:17", [], {
     failover: Failover.MOVE,
     nodes: [LEADER_ID, WORKER_ID],
     synced: ["/config", "/data"],
+    environment: [
+      { key: "TZ", value: "Europe/London" },
+      { key: "POSTGRES_PASSWORD", secret: "db/POSTGRES_PASSWORD" },
+    ],
   }),
   nodes: [onNode(1, WorkloadState.RUNNING, { nodeId: LEADER_ID, nodeName: "nuc-office", hostname: "nuc-office" })],
   synced: [

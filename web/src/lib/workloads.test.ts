@@ -198,6 +198,20 @@ describe("the contract", () => {
       "hello has two copies of /data on node id-1",
     ],
     [
+      "a variable that names a secret and has a value",
+      [
+        hello({
+          fields: create(WorkloadFieldsSchema, {
+            image: "busybox",
+            allNodes: true,
+            failover: Failover.MOVE,
+            environment: [{ key: "PLEX_CLAIM", value: "claim-8d2f", secret: "hello/PLEX_CLAIM" }],
+          }),
+        }),
+      ],
+      "the variable PLEX_CLAIM of hello names a secret and has a value",
+    ],
+    [
       "rows before its image's platforms are read",
       [hello(NOT_READ)],
       "hello has rows, reasons, spares or platforms, but no list of its image's platforms has been read",
