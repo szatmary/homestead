@@ -36,13 +36,24 @@ func TestSecretRefusals(t *testing.T) {
 		"Secret=foo,type=mount,target=/run/x":   "Secret= takes only type=env",
 		"Secret=foo,type=env":                   "Secret= needs target=",
 		"Secret=foo,type=env,target=1X":         `"1X" is not a variable`,
-		"Secret=foo,type=env,target=X,uid=0":    "Secret= takes only type=env and target=",
+		"Secret=foo,type=env,target=X,uid=0":    "Secret= takes only type=env and target=, not uid=",
 		"Secret=foo,type=env,type=env,target=X": "type= twice",
 		"Secret=system/ca,type=env,target=X":    "the cluster's own",
 		"Secret=a b,type=env,target=X":          `the secret's name "a b" holds ' '`,
 		"Secret=,type=env,target=X":             "may not be empty",
 	} {
 		problemAt(t, containerWith(line), 3, reason)
+	}
+	// A value written into the line by mistake is not repeated in the
+	// problem: the option is named by its key.
+	for _, line := range []string{
+		"Secret=foo,type=env,target=X,value=zebra-quartz-7731",
+		"Secret=foo,type=env,target=X,zebra-quartz-7731",
+	} {
+		_, err := Check("x", containerWith(line))
+		if err == nil || strings.Contains(err.Error(), "zebra-quartz-7731") {
+			t.Errorf("Check(%q) = %v; want a problem that does not repeat the value", line, err)
+		}
 	}
 }
 

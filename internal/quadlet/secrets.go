@@ -37,7 +37,7 @@ func parseSecret(value string) (SecretUse, string) {
 	var typ, target string
 	sawType, sawTarget := false, false
 	for _, option := range optionsOf(options) {
-		key, v, _ := strings.Cut(option, "=")
+		key, v, hasValue := strings.Cut(option, "=")
 		switch {
 		case key == "type" && sawType, key == "target" && sawTarget:
 			return SecretUse{}, fmt.Sprintf("Secret= has %s= twice", key)
@@ -45,8 +45,12 @@ func parseSecret(value string) (SecretUse, string) {
 			typ, sawType = v, true
 		case key == "target":
 			target, sawTarget = v, true
+		case hasValue:
+			// An option is named by its key, and a word without "=" not at
+			// all: a value written in the line by mistake is not repeated.
+			return SecretUse{}, fmt.Sprintf("Secret= takes only type=env and target=, not %s=", key)
 		default:
-			return SecretUse{}, fmt.Sprintf("Secret= takes only type=env and target=, not %s", option)
+			return SecretUse{}, "Secret= takes only type=env and target="
 		}
 	}
 	switch {
