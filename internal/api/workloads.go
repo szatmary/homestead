@@ -228,6 +228,15 @@ func checkNewValue(def quadlet.Definition, name string, value []byte) error {
 		return connect.Errorf(connect.CodeInvalidArgument, "%s is one of the cluster's own secrets", name)
 	case !namesSecret(def.Secrets, name):
 		return connect.Errorf(connect.CodeInvalidArgument, "the container names no secret called %s", name)
+	}
+	return checkSecretValue(name, value)
+}
+
+// checkSecretValue returns InvalidArgument, naming the secret and not
+// showing the value, unless value is 1 to records.MaxSecretBytes bytes, as
+// every new value of a secret must be.
+func checkSecretValue(name string, value []byte) error {
+	switch {
 	case len(value) == 0:
 		return connect.Errorf(connect.CodeInvalidArgument, "the value of %s is empty", name)
 	case len(value) > records.MaxSecretBytes:

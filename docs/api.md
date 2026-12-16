@@ -131,13 +131,13 @@ No call returns a secret's value.
   neither starts nor ends with `/`, and holds no `//`.
 - Names under `system/` are the cluster's own. No call sets or deletes
   one, and no container names one.
-- A value is at most 16384 bytes.
+- A value is 1 to 16384 bytes.
 
-| Method                       | Access | Does                                      |
-| ---------------------------- | ------ | ----------------------------------------- |
-| `SecretsService/Set`         | write  | Stores a secret under a name.             |
-| `SecretsService/Delete`      | write  | Deletes a secret that no container names. |
-| `SecretsService/ListNames`   | read   | Lists the secrets' names.                 |
+| Method                       | Access | Does                                                     |
+| ---------------------------- | ------ | -------------------------------------------------------- |
+| `SecretsService/Set`         | write  | Stores a secret under a name. Refuses an empty value.    |
+| `SecretsService/Delete`      | write  | Deletes a secret that no container names.                |
+| `SecretsService/ListNames`   | read   | Lists the secrets' names.                                |
 
 ### SharesService: folders shared with containers
 

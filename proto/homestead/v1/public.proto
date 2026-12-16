@@ -657,12 +657,13 @@ message NodesServiceUnshareDeviceResponse {}
 //   - Names under "system/" are the cluster's own secrets (the CA keys, the
 //     admin password hash, the setup code's hash). Set and Delete refuse
 //     them with PermissionDenied, and ListNames leaves them out.
-//   - A value is at most 16 KiB (16384 bytes): the same cap as a node
+//   - A value is 1 byte to 16 KiB (16384 bytes): the same cap as a node
 //     record, which keeps merges well under Connect's message limit.
 service SecretsService {
   // Set stores a value under a name, replacing the value the name held, if
-  // any. Access: write. InvalidArgument for a malformed name or a value over
-  // 16 KiB; PermissionDenied for a name under "system/".
+  // any. Access: write. InvalidArgument for a malformed name, or for a
+  // value that is empty or over 16 KiB, naming the secret; PermissionDenied
+  // for a name under "system/".
   rpc Set(SecretsServiceSetRequest) returns (SecretsServiceSetResponse);
   // Delete deletes a secret. Access: write. InvalidArgument for a malformed
   // name; PermissionDenied for a name under "system/"; NotFound when no

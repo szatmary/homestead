@@ -20,18 +20,27 @@ type secretsService struct {
 	node Node
 }
 
-// Set seals the value under the current data key, and writes it. A name
-// that breaks the rule of secret names is refused as sealing finds it, with
-// records.ErrInvalidName, which codes maps, before intake would.
+// Set seals the value under the current data key, and writes it. Before
+// sealing, it refuses a name that breaks the rule of secret names
+// (records.CheckSecretName, whose error wraps records.ErrInvalidName, which
+// codes maps), one of the cluster's own, and a value that is empty or over
+// records.MaxSecretBytes (checkSecretValue).
 func (s secretsService) Set(_ context.Context, req *pb.SecretsServiceSetRequest) (*pb.SecretsServiceSetResponse, error) {
-	if err := callersSecret(req.GetName()); err != nil {
+	name := req.GetName()
+	if err := records.CheckSecretName(name); err != nil {
+		return nil, err
+	}
+	if err := callersSecret(name); err != nil {
+		return nil, err
+	}
+	if err := checkSecretValue(name, req.GetValue()); err != nil {
 		return nil, err
 	}
 	dk, err := s.node.Keyring().Current(s.node.Store())
 	if err != nil {
 		return nil, err
 	}
-	k, rec, err := secrets.SealRecord(dk, req.GetName(), req.GetValue())
+	k, rec, err := secrets.SealRecord(dk, name, req.GetValue())
 	if err != nil {
 		return nil, err
 	}

@@ -1263,8 +1263,9 @@ var (
 // SecretsServiceClient is a client for the homestead.v1.SecretsService service.
 type SecretsServiceClient interface {
 	// Set stores a value under a name, replacing the value the name held, if
-	// any. Access: write. InvalidArgument for a malformed name or a value over
-	// 16 KiB; PermissionDenied for a name under "system/".
+	// any. Access: write. InvalidArgument for a malformed name, or for a
+	// value that is empty or over 16 KiB, naming the secret; PermissionDenied
+	// for a name under "system/".
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)
 	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
 	// name; PermissionDenied for a name under "system/"; NotFound when no
@@ -1284,8 +1285,9 @@ func NewSecretsServiceClient(client *connect.Client) SecretsServiceClient {
 // SecretsServiceHandler is an implementation of the homestead.v1.SecretsService service.
 type SecretsServiceHandler interface {
 	// Set stores a value under a name, replacing the value the name held, if
-	// any. Access: write. InvalidArgument for a malformed name or a value over
-	// 16 KiB; PermissionDenied for a name under "system/".
+	// any. Access: write. InvalidArgument for a malformed name, or for a
+	// value that is empty or over 16 KiB, naming the secret; PermissionDenied
+	// for a name under "system/".
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)
 	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
 	// name; PermissionDenied for a name under "system/"; NotFound when no

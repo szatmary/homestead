@@ -171,8 +171,8 @@ type Config struct {
 // limit admits reaches quadlet.Check, which refuses it as InvalidArgument. A
 // SecretsService.Set of a value of records.MaxSecretBytes, 16 KiB, named in
 // up to 128 bytes, is some 22 KiB in JSON, with its base64. A value over
-// 16 KiB that the limit admits reaches records.Check, which refuses it as
-// InvalidArgument (records.ErrSecretSize).
+// 16 KiB that the limit admits reaches Set, which refuses it as
+// InvalidArgument (checkSecretValue).
 const maxRequestBytes = 256 << 10
 
 // Mount serves the public API on mux, each of its services under its path,

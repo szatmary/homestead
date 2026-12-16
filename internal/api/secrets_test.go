@@ -384,3 +384,30 @@ func TestDeleteRefusesASecretInUse(t *testing.T) {
 	_, err = secretsSvc.Delete(t.Context(), &pb.SecretsServiceDeleteRequest{Name: "loose"})
 	wantCode(t, "Delete of a secret deleted", err, connect.CodeNotFound, "loose")
 }
+
+// SecretsService.Set refuses a value that is empty or over 16384 bytes, as
+// Create and Update do, naming the secret, and writes nothing: the secret
+// keeps the value it held.
+func TestSetRefusesBadValues(t *testing.T) {
+	n := newFakeNode(t)
+	n.holdDataKey(t)
+	n.setSecret(t, "app/password", "old")
+	big := []byte(distinctive + strings.Repeat("x", records.MaxSecretBytes+1-len(distinctive)))
+	for what, value := range map[string][]byte{
+		"an empty value":         nil,
+		"a value of 16385 bytes": big,
+	} {
+		before := n.writesMade()
+		_, err := (secretsService{node: n}).Set(t.Context(), &pb.SecretsServiceSetRequest{Name: "app/password", Value: value})
+		wantCode(t, "Set of "+what, err, connect.CodeInvalidArgument, "the value of app/password is")
+		if err != nil && strings.Contains(err.Error(), distinctive) {
+			t.Errorf("Set of %s: the error %q shows the value", what, err)
+		}
+		if got := n.writesMade() - before; got != 0 {
+			t.Errorf("Set of %s made %d writes, want none", what, got)
+		}
+	}
+	if value, _ := n.secretValue(t, "app/password"); value != "old" {
+		t.Errorf("the secret app/password = %q, want it unchanged", value)
+	}
+}
