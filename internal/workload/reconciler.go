@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -44,6 +45,9 @@ const (
 	// callStorage: a failure stops each container with folders, which waits
 	// (noStorageClient).
 	callStorage = "mounting folders"
+	// callSecrets: a failure is tried again on the next pass; a container
+	// whose Podman secret is missing meanwhile fails to start.
+	callSecrets = "giving the engine its containers' secrets"
 )
 
 // noStorageClient is the detail of a container with folders while the node
@@ -102,6 +106,11 @@ type Reconciler struct {
 	// the file it wrote is no change to the next.
 	reloadDue bool
 	reloaded  time.Time // when the reconciler last reloaded the engine; zero until it has
+	// secrets are the engine's secrets as the last SyncSecrets made them,
+	// by Podman name; nil until one has worked, and after one failed, which
+	// may have made some of what it was given. The engine is given them
+	// again only once the list's differ (syncSecrets).
+	secrets map[string]string
 	// refusals reads the engine's Refusals for the pass that runs, once at
 	// most: the first container that needs them reads them, and the answer,
 	// or the error, serves every other.
@@ -390,7 +399,8 @@ func (r *Reconciler) waitForList(ctx context.Context, name string, c *container)
 // (reloadForElsewhere), then starts what should run, and reports each
 // container in list. The containers that left the list are removed before
 // the folders are mounted, so that their units stop while their folders are
-// still there. A container that names a secret this node has no value for,
+// still there, and the engine is given the list's secrets before any file is
+// written (syncSecrets). A container that names a secret this node has no value for,
 // or whose folders aren't ready, is stopped, and its file left as it is,
 // until it has, or they are (hold).
 func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
@@ -417,6 +427,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		}
 		r.reloadDue = true
 	}
+	r.syncSecrets(ctx, list, o)
 
 	mounted, mountErr := r.storage.Mount(ctx, list)
 	o.called(callStorage, mountErr)
@@ -485,6 +496,38 @@ func storageState(name string, mounted map[string]StorageState, err error) Stora
 		panic("workload: Storage.Mount gave no state for container " + name + ", which has folders")
 	}
 	return st
+}
+
+// syncSecrets gives the engine the secrets that list's containers name
+// (wantedSecrets), unless they are those it last gave it: so Podman lists
+// its secrets only when they change, not on each pass.
+func (r *Reconciler) syncSecrets(ctx context.Context, list []Spec, o *outcome) {
+	wanted := wantedSecrets(list)
+	if r.secrets != nil && maps.Equal(r.secrets, wanted) {
+		return
+	}
+	err := r.engine.SyncSecrets(ctx, wanted)
+	o.called(callSecrets, err)
+	r.secrets = nil
+	if err == nil {
+		r.secrets = wanted
+	}
+}
+
+// wantedSecrets returns the Podman secret of each secret that a container
+// of list names, at the version the node knows, by its name
+// (PodmanSecretName): the secret it is for. A secret the node knows no
+// version of, whose containers wait for it (hasValues), has none.
+func wantedSecrets(list []Spec) map[string]string {
+	wanted := map[string]string{}
+	for _, s := range list {
+		for _, use := range s.Secrets {
+			if use.Version != "" {
+				wanted[PodmanSecretName(use.Name, use.Version)] = use.Name
+			}
+		}
+	}
+	return wanted
 }
 
 // hasValues says whether this node has the value of each secret that s

@@ -19,11 +19,13 @@ const (
 	createHold  = "podman create --name homestead-devices-hold --label homestead.hold=4194305 --userns=auto:gidmapping=1023:4194305:1 localhost/homestead-hold /hold"
 )
 
-// fakePodman is the engine's run for the placeholder's commands: it records
-// each, its arguments joined by spaces, and answers it from answers, by the
-// command so shown; a command with no answer prints nothing and succeeds.
+// fakePodman is the engine's run for Podman's commands: it records each,
+// its arguments joined by spaces, and the standard input of each given one,
+// by the command so shown, and answers it from answers; a command with no
+// answer prints nothing and succeeds.
 type fakePodman struct {
 	ran     []string
+	inputs  map[string]string
 	answers map[string]answer
 }
 
@@ -32,9 +34,15 @@ type answer struct {
 	err error
 }
 
-func (f *fakePodman) run(_ context.Context, name string, args ...string) ([]byte, error) {
+func (f *fakePodman) run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 	command := strings.Join(append([]string{name}, args...), " ")
 	f.ran = append(f.ran, command)
+	if stdin != nil {
+		if f.inputs == nil {
+			f.inputs = map[string]string{}
+		}
+		f.inputs[command] = string(stdin)
+	}
 	a := f.answers[command]
 	return []byte(a.out), a.err
 }
@@ -52,7 +60,7 @@ func TestHoldMadeWhenMissing(t *testing.T) {
 	}}
 	var archive string
 	var imported []byte
-	e.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+	e.run = func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
 		if args[0] == "import" {
 			archive = args[1]
 			var err error
@@ -60,7 +68,7 @@ func TestHoldMadeWhenMissing(t *testing.T) {
 				t.Errorf("read the archive to import: %v", err)
 			}
 		}
-		return f.run(ctx, name, args...)
+		return f.run(ctx, stdin, name, args...)
 	}
 	if err := e.ensureHold(t.Context(), 4194305); err != nil {
 		t.Fatal(err)

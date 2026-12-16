@@ -645,7 +645,9 @@ func TestChecksWithoutSystemd(t *testing.T) {
 	e.podmanPath = "homestead-no-such-podman"
 	e.euid = 0 // so that the account check fails too
 	e.lookPath = func(string) (string, error) { return "", errors.New("not found") }
-	e.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("exit status 1") }
+	e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		return nil, errors.New("exit status 1")
+	}
 	checks := e.Checks(context.Background())
 	var names []string
 	for _, c := range checks {
@@ -684,7 +686,7 @@ func TestChecksSayWhenTheirCommandOutlivesTheirLimit(t *testing.T) {
 	e = accountEngine(t)
 	e.namespacesLimit = 2 * time.Second
 	writeRoot(t, e.root, "/etc/group", "root:x:0:\nhomestead-devices:x:990:\n")
-	e.run = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
+	e.run = func(ctx context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
 		if args[0] == "unshare" {
 			return []byte(gidMap), nil
 		}

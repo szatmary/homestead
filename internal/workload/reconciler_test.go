@@ -678,10 +678,14 @@ func wantRemoval(t *testing.T, calls []string, names ...string) {
 }
 
 func TestRemoveAll(t *testing.T) {
-	t.Run("every container, then a reload", func(t *testing.T) {
+	t.Run("every container and secret, then a reload", func(t *testing.T) {
 		e := workloadtest.New(clock.NewFake(t0))
 		e.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active"})
 		e.Install(spec("b", 1), workload.UnitState{Found: true, Active: "failed"})
+		if err := e.SyncSecrets(t.Context(), map[string]string{workload.PodmanSecretName("a/TOKEN", "1"): "a/TOKEN"}); err != nil {
+			t.Fatal(err)
+		}
+		e.TakeSecretSyncs()
 		if err := workload.RemoveAll(t.Context(), e); err != nil {
 			t.Fatalf("RemoveAll: %v", err)
 		}
@@ -689,6 +693,22 @@ func TestRemoveAll(t *testing.T) {
 		if files := e.Files(); len(files) != 0 {
 			t.Errorf("after RemoveAll, the files of %q are left", slices.Sorted(maps.Keys(files)))
 		}
+		if got := e.TakeSecretSyncs(); len(got) != 1 || len(got[0]) != 0 {
+			t.Errorf("RemoveAll gave SyncSecrets %v, want one call with none", got)
+		}
+		if got := e.Secrets(); len(got) != 0 {
+			t.Errorf("after RemoveAll, the engine's secrets are %v, want none", got)
+		}
+	})
+	t.Run("a failed removal of the secrets", func(t *testing.T) {
+		e := workloadtest.New(clock.NewFake(t0))
+		e.Install(spec("a", 1), workload.UnitState{Found: true, Active: "active"})
+		e.SetSecretsError(errors.New("podman: exit status 125"))
+		err := workload.RemoveAll(t.Context(), e)
+		if err == nil || !strings.Contains(err.Error(), "remove their secrets: podman: exit status 125") {
+			t.Errorf("RemoveAll returned %v, want an error saying the secrets were not removed, and why", err)
+		}
+		wantRemoval(t, e.Take(), "a")
 	})
 	t.Run("past one it cannot remove", func(t *testing.T) {
 		e := workloadtest.New(clock.NewFake(t0))
@@ -1487,5 +1507,126 @@ func TestNewSecretVersionRestarts(t *testing.T) {
 		x.settle()
 		x.wantActions("Write a", "Reload", "Restart a")
 		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0))
+	})
+}
+
+// wantSecretSyncs fails the test unless the engine's SyncSecrets was given
+// want since the last check, in order: one map for each call.
+func (x *harness) wantSecretSyncs(want ...map[string]string) {
+	x.t.Helper()
+	if got := x.engine.TakeSecretSyncs(); !slices.EqualFunc(got, want, maps.Equal) {
+		x.t.Errorf("SyncSecrets was given %v, want %v", got, want)
+	}
+}
+
+// The reconciler gives the engine the secrets its list's containers name,
+// each by its Podman secret's name, once, before it writes their files: a
+// file never names a Podman secret the engine lacks. A secret named by two
+// containers is one; one this node has no value for, whose container waits,
+// is left out.
+func TestSyncsSecretsBeforeWritingFiles(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "token-1", "1")
+		x.values.Set("shared/KEY", "key-4", "4")
+		want := map[string]string{
+			workload.PodmanSecretName("a/TOKEN", "1"):    "a/TOKEN",
+			workload.PodmanSecretName("shared/KEY", "4"): "shared/KEY",
+		}
+		x.engine.During("Write a", func(context.Context) error {
+			if got := x.engine.Secrets(); !maps.Equal(got, want) {
+				x.t.Errorf("as a's file is written, the engine's secrets are %v, want %v", got, want)
+			}
+			return nil
+		})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{
+			secretSpec("a", "a/TOKEN", "1"),
+			secretSpec("b", "shared/KEY", "4"),
+			secretSpec("c", "shared/KEY", "4"),
+			secretSpec("d", "d/TOKEN", ""),
+			spec("e", 1),
+		})
+		x.start()
+		x.wantSecretSyncs(want)
+		if got := x.engine.Secrets(); !maps.Equal(got, want) {
+			x.t.Errorf("the engine's secrets are %v, want %v", got, want)
+		}
+	})
+}
+
+// The engine is given the secrets again only when the list's change, as
+// each time it lists its own: the first list gives them, even none, so that
+// those left from before go; a pass with the same gives nothing; a new
+// version gives the new one alone; a list with none takes them all away.
+func TestSyncsSecretsWhenTheyChange(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{spec("b", 1)})
+		x.start()
+		x.wantSecretSyncs(map[string]string{})
+
+		x.values.Set("a/TOKEN", "token-1", "1")
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1"), spec("b", 1)})
+		x.settle()
+		x.wantSecretSyncs(map[string]string{workload.PodmanSecretName("a/TOKEN", "1"): "a/TOKEN"})
+		x.after(workload.PassInterval)
+		x.wantSecretSyncs()
+
+		x.values.Set("a/TOKEN", "token-2", "2")
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2"), spec("b", 1)})
+		x.settle()
+		x.wantSecretSyncs(map[string]string{workload.PodmanSecretName("a/TOKEN", "2"): "a/TOKEN"})
+
+		x.r.SetList([]workload.Spec{spec("b", 1)})
+		x.settle()
+		x.wantSecretSyncs(map[string]string{})
+	})
+}
+
+// A pass with no list yet gives the engine no secrets: only a list says
+// which the node's containers name.
+func TestNoSecretSyncWithNoList(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(secretSpec("a", "a/TOKEN", "1"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.wantSecretSyncs()
+	})
+}
+
+// A failed SyncSecrets is the node's failure, logged once, and given again
+// on each pass until it works, even should the list go back to the secrets
+// it last gave, since the failed call may have changed some. The containers
+// are written and started all the same.
+func TestFailedSecretSyncIsRetried(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "token-1", "1")
+		first := map[string]string{workload.PodmanSecretName("a/TOKEN", "1"): "a/TOKEN"}
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
+		x.start()
+		x.wantSecretSyncs(first)
+		x.wantActions("Write a", "Reload", "Restart a")
+
+		x.engine.SetSecretsError(errors.New("podman: exit status 125"))
+		x.values.Set("a/TOKEN", "token-2", "2")
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2")})
+		x.settle()
+		x.wantSecretSyncs(map[string]string{workload.PodmanSecretName("a/TOKEN", "2"): "a/TOKEN"})
+		x.wantActions("Write a", "Reload", "Restart a")
+		x.lines.Want(x.t, "ERROR giving the engine its containers' secrets failed err=podman: exit status 125")
+
+		x.values.Set("a/TOKEN", "token-1", "1")
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
+		x.settle()
+		x.wantSecretSyncs(first)
+		x.lines.Want(x.t)
+
+		x.engine.SetSecretsError(nil)
+		x.after(workload.PassInterval)
+		x.wantSecretSyncs(first)
+		x.lines.Want(x.t, "INFO giving the engine its containers' secrets works again")
+		x.after(workload.PassInterval)
+		x.wantSecretSyncs()
 	})
 }

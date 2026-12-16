@@ -163,7 +163,7 @@ func (e *engine) userNamespacesCheck(ctx context.Context) doctor.Check {
 	c := doctor.Check{Name: "User namespaces"}
 	ctx, cancel := withLimit(ctx, e.namespacesLimit)
 	defer cancel()
-	out, err := e.run(ctx, e.podmanPath, "unshare", "cat", "/proc/self/gid_map")
+	out, err := e.run(ctx, nil, e.podmanPath, "unshare", "cat", "/proc/self/gid_map")
 	if err = endOf(ctx, err); err != nil {
 		_, slow := errors.AsType[*limitError](err)
 		switch {

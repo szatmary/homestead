@@ -280,14 +280,22 @@ type Engine interface {
 	// Devices reads the devices of this node's host: none where containers
 	// can't be given them.
 	Devices(ctx context.Context) ([]devices.Device, error)
+	// SyncSecrets makes the engine's secrets those of wanted: by the name
+	// the engine keeps each under (PodmanSecretName), the secret it is for.
+	// It makes each that is missing, which asks this node's daemon for the
+	// secret's value at each start of a container that names it, and
+	// removes each of Homestead's that wanted lacks, leaving any other. The
+	// engine is given no value.
+	SyncSecrets(ctx context.Context, wanted map[string]string) error
 }
 
 // RemoveAll stops and deletes every container whose file Homestead wrote
-// on this node, then reloads the engine: what a node does as it leaves its
-// cluster (spec §6.4, "Leaving"). It removes them all at once, since each
-// removal waits for its unit to stop: a bound on ctx then bounds the slowest
-// stop, not the sum of them. It goes on past a container it cannot remove,
-// and returns every error, joined.
+// on this node, and the engine's secrets, then reloads the engine: what a
+// node does as it leaves its cluster (spec §6.4, "Leaving"). It removes the
+// containers all at once, since each removal waits for its unit to stop: a
+// bound on ctx then bounds the slowest stop, not the sum of them. It goes on
+// past a container, or the secrets, it cannot remove, and returns every
+// error, joined.
 func RemoveAll(ctx context.Context, e Engine) error {
 	names, err := e.Installed(ctx)
 	if err != nil {
@@ -303,6 +311,9 @@ func RemoveAll(ctx context.Context, e Engine) error {
 		})
 	}
 	wg.Wait()
+	if err := e.SyncSecrets(ctx, nil); err != nil {
+		errs = append(errs, fmt.Errorf("workload: remove every container: remove their secrets: %w", err))
+	}
 	if err := e.Reload(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("workload: remove every container: reload the engine: %w", err))
 	}

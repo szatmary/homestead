@@ -54,5 +54,8 @@ func (engine) State(context.Context, string) (workload.UnitState, error) {
 	return workload.UnitState{}, errNotLinux
 }
 
+// SyncSecrets returns nil: no container runs here to name a secret.
+func (engine) SyncSecrets(context.Context, map[string]string) error { return nil }
+
 // Devices returns none: no container runs here to be given one.
 func (engine) Devices(context.Context) ([]devices.Device, error) { return nil, nil }

@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/hex"
@@ -85,8 +86,9 @@ type engine struct {
 	euid       int    // the effective user ID of this process
 	account    string // the user name of this process: the homestead account
 	accountUID string // its numeric user ID, which /etc/subuid and /etc/subgid may use in place of the name
-	// run runs a command and returns what it wrote to stdout and stderr.
-	run func(ctx context.Context, name string, args ...string) ([]byte, error)
+	// run runs a command, with stdin as its standard input, none if nil, and
+	// returns what it wrote to stdout and stderr.
+	run func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error)
 	// lookPath finds a command on the path, as exec.LookPath.
 	lookPath func(file string) (string, error)
 	// versionLimit and namespacesLimit bound the commands of the Podman and
@@ -134,8 +136,12 @@ func newEngine(dataDir string) *engine {
 		sys:           os.DirFS("/"),
 		acl:           devices.ReadACL,
 		euid:          os.Geteuid(),
-		run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		run: func(ctx context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
+			cmd := exec.CommandContext(ctx, name, args...)
+			if stdin != nil {
+				cmd.Stdin = bytes.NewReader(stdin)
+			}
+			return cmd.CombinedOutput()
 		},
 		lookPath:        exec.LookPath,
 		versionLimit:    versionTimeout,

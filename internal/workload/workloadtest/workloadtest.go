@@ -31,8 +31,8 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 // time, as though its job ran at once, with systemd's count of its restarts
 // begun again from zero, as systemd's own start does. Its Checks are CanRun
 // until SetChecks. It records each call but PortStart, DevicesCheck and Devices, which only
-// read. During may make a call do something more. It is safe to use from
-// several goroutines at once.
+// read, and SyncSecrets, which TakeSecretSyncs gives apart. During may make a
+// call do something more. It is safe to use from several goroutines at once.
 type Engine struct {
 	clock clock.Clock
 
@@ -50,7 +50,10 @@ type Engine struct {
 	portErr       error    // what PortStart returns besides
 	calls         []string // since the last Take: "Checks", "Installed", "HasFolders a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
 	during        map[string]func(ctx context.Context) error
-	devices       []devices.Device // what Devices returns
+	devices       []devices.Device    // what Devices returns
+	secrets       map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
+	secretSyncs   []map[string]string // since the last TakeSecretSyncs: what each SyncSecrets was given
+	secretsErr    error               // what SyncSecrets returns, making nothing
 }
 
 // failedRun is what a container's logs hold of its last failed run: its
@@ -299,6 +302,46 @@ func (e *Engine) Devices(ctx context.Context) ([]devices.Device, error) {
 // storage-client.
 func (e *Engine) StartStorageClient(ctx context.Context) error {
 	return e.call(ctx, "StartStorageClient")
+}
+
+// SyncSecrets makes the engine's secrets those of wanted, unless
+// SetSecretsError set an error, which it returns, making nothing. It is not
+// one of the calls Take returns: TakeSecretSyncs gives what each was given.
+func (e *Engine) SyncSecrets(_ context.Context, wanted map[string]string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.secretSyncs = append(e.secretSyncs, maps.Clone(wanted))
+	if e.secretsErr != nil {
+		return e.secretsErr
+	}
+	e.secrets = maps.Clone(wanted)
+	return nil
+}
+
+// Secrets returns the engine's secrets, as SyncSecrets made them: by Podman
+// name, the secret each is for.
+func (e *Engine) Secrets() map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return maps.Clone(e.secrets)
+}
+
+// TakeSecretSyncs returns what each SyncSecrets since the last
+// TakeSecretSyncs was given, in order.
+func (e *Engine) TakeSecretSyncs() []map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	syncs := e.secretSyncs
+	e.secretSyncs = nil
+	return syncs
+}
+
+// SetSecretsError makes SyncSecrets return err, making nothing, from now on;
+// nil makes it work again.
+func (e *Engine) SetSecretsError(err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.secretsErr = err
 }
 
 // Refusals returns why the generator makes no unit of each file, as SetNoUnit
