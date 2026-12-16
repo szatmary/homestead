@@ -1695,9 +1695,11 @@ func TestFailedDetailWithNoValueBlanksNothing(t *testing.T) {
 	})
 }
 
-// Before the node has its list, which alone names a container's secrets, a
-// report blanks nothing; once the list comes, the next blanks the values.
-func TestFailedDetailBlanksOnceTheListComes(t *testing.T) {
+// Before the node has its list, which alone names a container's secrets,
+// a failed unit's log is not read, and its report shows systemd's result
+// alone: on a worker that restarted, no value is known to blank it with.
+// Once the list comes, the log is read, and its values blanked.
+func TestFailedDetailWithheldUntilTheList(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.values.Set("a/TOKEN", "s3cr3t", "1")
 		a := secretSpec("a", "a/TOKEN", "1")
@@ -1708,11 +1710,14 @@ func TestFailedDetailBlanksOnceTheListComes(t *testing.T) {
 		x.start()
 		wantDetail := func(want string) {
 			x.t.Helper()
-			if s := x.r.Statuses(); len(s) != 1 || s[0].Detail != want {
-				x.t.Errorf("the statuses are %+v, want a's detail %q", s, want)
+			if s := x.r.Statuses(); len(s) != 1 || s[0].State != workload.StateFailed || s[0].Detail != want {
+				x.t.Errorf("the statuses are %+v, want a failed, with the detail %q", s, want)
 			}
 		}
-		wantDetail("failed: token s3cr3t")
+		wantDetail("failed; its log shows once this node has its list (systemd's result: exit-code)")
+		if calls := x.engine.Take(); slices.Contains(calls, "FailedRun a") {
+			x.t.Errorf("with no list, the reconciler called %q, want a's log unread", calls)
+		}
 		x.r.SetList([]workload.Spec{a})
 		x.settle()
 		wantDetail("failed: token ••••")

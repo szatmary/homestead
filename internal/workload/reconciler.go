@@ -138,8 +138,11 @@ type container struct {
 	// read once; nil if none was, or its read failed. It lasts as long as the
 	// container is in the list (spec §5.11).
 	failure *failure
-	// secrets are the secrets it names, as the list last gave it; none
-	// before a list, which alone says (redact).
+	// listed is whether a list has named it, and so said which secrets it
+	// names (secrets). Until one has, a failed run's log is not read: it
+	// may hold a value there is nothing to blank with (failedDetail).
+	listed bool
+	// secrets are the secrets it names, as the list last gave it (redact).
 	secrets []SecretUse
 }
 
@@ -453,7 +456,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	mountedSince := map[string]time.Time{}  // of each one with folders
 	for _, s := range list {
 		c := r.container(s.Name)
-		c.secrets = s.Secrets
+		c.listed, c.secrets = true, s.Secrets
 		if low := s.lowPorts(start); len(low) > 0 {
 			detail := fmt.Sprintf("port %d below %d: %s", low[0], start, doctor.FixCommand)
 			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
@@ -688,8 +691,12 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 // secrets blanked (redact). The logs are read once per run, which the
 // invocation ID tells apart. A log that cannot be read, or a unit with no
 // run, is said, with systemd's result beside it, and is tried again on the
-// next pass.
+// next pass. Until a list names the container, and so its secrets, the log
+// is not read, and systemd's result alone is said (withheld).
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
+	if !c.listed {
+		return withheld(u)
+	}
 	if strings.Trim(u.InvocationID, "0") == "" {
 		return unreadable(errors.New("the unit has no invocation ID"), u)
 	}
@@ -703,6 +710,12 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 	return "failed: " + strings.Join(r.redact(c.secrets, c.failure.lines), "\n")
 }
 
+// withheld is the detail of a failed unit whose run's log is not read yet:
+// no list has named its container's secrets, whose values the log may hold.
+func withheld(u UnitState) string {
+	return fmt.Sprintf("failed; its log shows once this node has its list (systemd's result: %s)", u.Result)
+}
+
 // secretRedaction stands in a failure report for a secret's value.
 const secretRedaction = "••••"
 
@@ -711,9 +724,8 @@ const secretRedaction = "••••"
 // each line of the value, since a log splits one that spans lines. A line
 // of a value that holds only white space is not blanked, nor is a value
 // printed encoded, as in base64, which is not found; a secret with no value
-// here blanks nothing. It is redone for each report, so that a report made
-// before the node had its list, which alone names the secrets, is blanked
-// once it has.
+// here blanks nothing. It is redone for each report, with the values as the
+// node has them then.
 func (r *Reconciler) redact(uses []SecretUse, lines []string) []string {
 	var pieces []string
 	for _, use := range uses {

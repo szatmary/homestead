@@ -157,8 +157,7 @@ environment variable.
   it too; 5.4's doesn't.
 - **Failure reports blank values.** In the lines a failed container wrote,
   each value of its secrets shows as `••••`, but not a value it printed
-  encoded, as in base64. A report made just after a machine starts, before
-  its list of containers comes, is blanked only once the list does.
+  encoded, as in base64.
 
 ## Removing a machine
 
