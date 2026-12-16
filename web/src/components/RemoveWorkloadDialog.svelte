@@ -1,7 +1,7 @@
 <!-- Removes a container: every node then stops it and removes it. It names
      the container and the number of nodes running it. A container with
-     folders offers to delete them too, on every node, which keep them
-     otherwise. -->
+     Local or Synced folders offers to delete them too, on every node, which
+     keep them otherwise. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { WorkloadsService } from "../gen/homestead/v1/public_pb";
@@ -46,7 +46,7 @@
     Every node stops and removes it. It is running on {running}
     {running === 1 ? "node" : "nodes"} now.
   </p>
-  {#if workload.fields.local.length > 0}
+  {#if workload.fields.local.length > 0 || workload.fields.synced.length > 0}
     <label>
       <input type="checkbox" bind:checked={deleteData} disabled={call.running} />
       Also delete its folders on every node

@@ -147,7 +147,7 @@ No call returns a secret's value.
 | `WorkloadsService/Watch`            | read   | Streams the containers and the shares.                            |
 | `WorkloadsService/Create`           | write  | Stores a new container, which the leader places on nodes.         |
 | `WorkloadsService/Update`           | write  | Replaces a container's definition.                                |
-| `WorkloadsService/Remove`           | write  | Removes a container, and its Local folders if asked.              |
+| `WorkloadsService/Remove`           | write  | Removes a container, and its folders if asked.                    |
 | `WorkloadsService/Move`             | write  | Moves a container's copy off a disconnected node.                 |
 | `WorkloadsService/FieldsFromFile`   | read   | Reads the editor's fields out of a container file.                |
 | `WorkloadsService/FileFromFields`   | read   | Writes the container file for the editor's fields.                |
