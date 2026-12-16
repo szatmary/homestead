@@ -212,8 +212,8 @@ func (e *engine) Installed(ctx context.Context) ([]string, error) {
 	return installed(e.dir)
 }
 
-func (e *engine) HasFolders(ctx context.Context, name string) (bool, error) {
-	return bindsStorage(e.dir, name)
+func (e *engine) Needs(ctx context.Context, name string) (workload.Needs, error) {
+	return fileNeeds(e.dir, name)
 }
 
 // Write writes the container's file, with the engine's keys (render), once

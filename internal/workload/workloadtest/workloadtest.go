@@ -40,6 +40,7 @@ type Engine struct {
 	checks        []doctor.Check
 	files         map[string][]byte             // by container
 	folders       map[string][]string           // the folders each container's file binds
+	namesSecret   map[string]bool               // whether each container's file names a secret: its spec has some
 	units         map[string]workload.UnitState // by container
 	foreign       map[string]bool               // the containers whose files Homestead did not write
 	noUnit        map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
@@ -48,7 +49,7 @@ type Engine struct {
 	portStart     uint16
 	failingShares []string // the shares DevicesCheck fails
 	portErr       error    // what PortStart returns besides
-	calls         []string // since the last Take: "Checks", "Installed", "HasFolders a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
+	calls         []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
 	during        map[string]func(ctx context.Context) error
 	devices       []devices.Device    // what Devices returns
 	secrets       map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
@@ -70,16 +71,17 @@ var _ workload.Engine = (*Engine)(nil)
 // New returns an Engine with no file, whose units start at c's time.
 func New(c clock.Clock) *Engine {
 	return &Engine{
-		clock:    c,
-		checks:   CanRun,
-		files:    map[string][]byte{},
-		folders:  map[string][]string{},
-		units:    map[string]workload.UnitState{},
-		foreign:  map[string]bool{},
-		noUnit:   map[string]workload.Refusal{},
-		startsTo: map[string]string{},
-		failures: map[string]failedRun{},
-		during:   map[string]func(context.Context) error{},
+		clock:       c,
+		checks:      CanRun,
+		files:       map[string][]byte{},
+		folders:     map[string][]string{},
+		namesSecret: map[string]bool{},
+		units:       map[string]workload.UnitState{},
+		foreign:     map[string]bool{},
+		noUnit:      map[string]workload.Refusal{},
+		startsTo:    map[string]string{},
+		failures:    map[string]failedRun{},
+		during:      map[string]func(context.Context) error{},
 	}
 }
 
@@ -114,15 +116,15 @@ func (e *Engine) Installed(ctx context.Context) ([]string, error) {
 	return slices.Sorted(maps.Keys(e.files)), nil
 }
 
-// HasFolders says whether the file of the container name binds folders:
-// whether the spec it was written or installed from has some.
-func (e *Engine) HasFolders(ctx context.Context, name string) (bool, error) {
-	if err := e.call(ctx, "HasFolders "+name); err != nil {
-		return false, err
+// Needs says what the file of the container name needs: folders and
+// secrets, if the spec it was written or installed from has some.
+func (e *Engine) Needs(ctx context.Context, name string) (workload.Needs, error) {
+	if err := e.call(ctx, "Needs "+name); err != nil {
+		return workload.Needs{}, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return len(e.folders[name]) > 0, nil
+	return workload.Needs{Folders: len(e.folders[name]) > 0, Secrets: e.namesSecret[name]}, nil
 }
 
 // Write writes s's file, unless a file Homestead did not write has its name
@@ -139,7 +141,7 @@ func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) && slices.Equal(e.folders[s.Name], s.Folders()) {
 		return false, nil
 	}
-	e.files[s.Name], e.folders[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders())
+	e.files[s.Name], e.folders[s.Name], e.namesSecret[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders()), len(s.Secrets) > 0
 	return true, nil
 }
 
@@ -151,6 +153,7 @@ func (e *Engine) Remove(ctx context.Context, name string) error {
 	defer e.mu.Unlock()
 	delete(e.files, name)
 	delete(e.folders, name)
+	delete(e.namesSecret, name)
 	delete(e.units, name)
 	return nil
 }
@@ -378,7 +381,7 @@ func (e *Engine) SetChecks(checks []doctor.Check) {
 func (e *Engine) Install(s workload.Spec, u workload.UnitState) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.files[s.Name], e.folders[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders())
+	e.files[s.Name], e.folders[s.Name], e.namesSecret[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders()), len(s.Secrets) > 0
 	if u != (workload.UnitState{}) {
 		e.units[s.Name] = u
 	}

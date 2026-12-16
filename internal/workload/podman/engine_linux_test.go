@@ -420,20 +420,23 @@ func TestWriteRendersAndReload(t *testing.T) {
 	}
 }
 
-// The file Write makes for a container with folders reads as having them;
-// one without, as not.
-func TestHasFoldersReadsTheWrittenFile(t *testing.T) {
+// The file Write makes for a container with folders, or secrets, reads as
+// needing them; one without, as not.
+func TestNeedsReadsTheWrittenFile(t *testing.T) {
 	e := testEngine(t, t.TempDir(), &fakeSystemd{})
 	q := []byte("[Container]\nImage=x\n")
+	withSecret := []byte("[Container]\nImage=x\nSecret=" + workload.PodmanSecretName("api/TOKEN", "1") + ",type=env,target=TOKEN\n")
 	for _, s := range []workload.Spec{
 		{Name: "web", Quadlet: q, Local: []string{"/data"}},
 		{Name: "hello", Quadlet: q},
+		{Name: "api", Quadlet: withSecret, Secrets: []workload.SecretUse{{Name: "api/TOKEN", Target: "TOKEN", Version: "1"}}},
 	} {
 		if _, err := e.Write(t.Context(), s); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := e.HasFolders(t.Context(), s.Name); err != nil || got != (len(s.Local) > 0) {
-			t.Errorf("HasFolders(%s) = %v, %v; want %v", s.Name, got, err, len(s.Local) > 0)
+		want := workload.Needs{Folders: len(s.Local) > 0, Secrets: len(s.Secrets) > 0}
+		if got, err := e.Needs(t.Context(), s.Name); err != nil || got != want {
+			t.Errorf("Needs(%s) = %+v, %v; want %+v", s.Name, got, err, want)
 		}
 	}
 }

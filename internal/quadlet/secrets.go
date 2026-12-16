@@ -124,6 +124,13 @@ func setTwice(vars []EnvVar) []int {
 	return twice
 }
 
+// NamesSecret says whether file names a secret, with a Secret= line in its
+// [Container] section, whatever the line says. It is an error, the
+// Problems, if file is not a unit file.
+func NamesSecret(file []byte) (bool, error) {
+	return hasAssignment(file, containerSection, secretKey, func(string) bool { return true })
+}
+
 // RenameSecrets returns file with the name in each Secret= line of its
 // [Container] section replaced by rename(name), as a node gives Podman the
 // names it keeps the secrets under. Every other byte stays, and so does the

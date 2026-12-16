@@ -123,11 +123,11 @@ func (x *harness) wantCalls(want ...string) {
 }
 
 // wantActions is wantCalls, but for the calls that only read: Installed,
-// HasFolders and State.
+// Needs and State.
 func (x *harness) wantActions(want ...string) {
 	x.t.Helper()
 	got := slices.DeleteFunc(x.engine.Take(), func(call string) bool {
-		return call == "Installed" || strings.HasPrefix(call, "HasFolders ") || strings.HasPrefix(call, "State ")
+		return call == "Installed" || strings.HasPrefix(call, "Needs ") || strings.HasPrefix(call, "State ")
 	})
 	if !slices.Equal(got, want) {
 		x.t.Errorf("the engine's actions are %q, want %q", got, want)
@@ -159,7 +159,7 @@ func TestNoListYetStartsInstalledWritesNothing(t *testing.T) {
 		x.engine.Install(spec("b", 1), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
 		x.r.SetChecks(workloadtest.CanRun)
 		x.start()
-		x.wantCalls("Installed", "HasFolders a", "State a", "Start a", "State a", "HasFolders b", "State b")
+		x.wantCalls("Installed", "Needs a", "State a", "Start a", "State a", "Needs b", "State b")
 		x.wantStatuses(running("a", t0, 0), running("b", before, 0))
 
 		x.after(workload.PassInterval)
@@ -1319,10 +1319,10 @@ func TestFoldersWaitForTheListAfterARestart(t *testing.T) {
 func TestNoListYetUnreadableFileFails(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.engine.Install(spec("a", 1), workload.UnitState{Found: true, Active: "inactive"})
-		x.engine.During("HasFolders a", failWith(errors.New("permission denied")))
+		x.engine.During("Needs a", failWith(errors.New("permission denied")))
 		x.r.SetChecks(workloadtest.CanRun)
 		x.start()
-		x.wantCalls("Installed", "HasFolders a")
+		x.wantCalls("Installed", "Needs a")
 		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "permission denied"})
 	})
 }
@@ -1695,31 +1695,40 @@ func TestFailedDetailWithNoValueBlanksNothing(t *testing.T) {
 	})
 }
 
-// Before the node has its list, which alone names a container's secrets,
-// a failed unit's log is not read, and its report shows systemd's result
-// alone: on a worker that restarted, no value is known to blank it with.
-// Once the list comes, the log is read, and its values blanked.
-func TestFailedDetailWithheldUntilTheList(t *testing.T) {
+// With no list yet, a container whose file names a secret isn't started:
+// the daemon has no value for Podman's lookup, and a start that failed
+// would hold the real one back by StartLimit. It is blocked, waiting for a
+// secret, and its log is not read; one that runs is left to run. Once the
+// list comes, with the value, it starts at once.
+func TestNoListYetHoldsAContainerThatNamesASecret(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.values.Set("a/TOKEN", "s3cr3t", "1")
-		a := secretSpec("a", "a/TOKEN", "1")
+		a, b := secretSpec("a", "a/TOKEN", "1"), secretSpec("b", "b/TOKEN", "1")
 		x.engine.Install(a, failedUnit(run1))
-		x.engine.SetStartsTo("a", "failed")
+		x.engine.Install(b, workload.UnitState{Found: true, Active: "active", ActiveSince: before})
 		x.engine.SetFailedRun("a", []string{"token s3cr3t"})
 		x.r.SetChecks(workloadtest.CanRun)
 		x.start()
-		wantDetail := func(want string) {
-			x.t.Helper()
-			if s := x.r.Statuses(); len(s) != 1 || s[0].State != workload.StateFailed || s[0].Detail != want {
-				x.t.Errorf("the statuses are %+v, want a failed, with the detail %q", s, want)
-			}
-		}
-		wantDetail("failed; its log shows once this node has its list (systemd's result: exit-code)")
-		if calls := x.engine.Take(); slices.Contains(calls, "FailedRun a") {
-			x.t.Errorf("with no list, the reconciler called %q, want a's log unread", calls)
-		}
-		x.r.SetList([]workload.Spec{a})
+		x.wantActions()
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waitingForSecret}, running("b", before, 0))
+
+		x.values.Set("a/TOKEN", "s3cr3t", "1")
+		x.values.Set("b/TOKEN", "t0ken", "1")
+		x.r.SetList([]workload.Spec{a, b})
 		x.settle()
-		wantDetail("failed: token ••••")
+		x.wantActions("Write a", "Write b", "Reload", "Start a") // the first list's pass reloads (reloadDue)
+		x.wantStatuses(running("a", t0, 0), running("b", before, 0))
+	})
+}
+
+// With no list yet, a container whose file names no secret is run, and a
+// failed run's log is read: it can hold no value of a secret of its own.
+func TestNoListYetReadsTheLogOfAContainerWithNoSecret(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.engine.Install(spec("a", 1), failedUnit(run1))
+		x.engine.SetStartsTo("a", "failed")
+		x.engine.SetFailedRun("a", []string{"boom"})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.start()
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "failed: boom", NextStart: t0.Add(workload.StartLimit)})
 	})
 }

@@ -55,12 +55,12 @@ const (
 const noStorageClient = "waiting for its storage: the storage client doesn't answer"
 
 // noListYet is the detail of a stopped container with folders while the node
-// has no list yet, which alone says what to mount (waitForList).
+// has no list yet, which alone says what to mount (runInstalled).
 const noListYet = "waiting for its storage: no list yet"
 
 // noSecretValue is the detail of a container that names a secret this node
 // has no value for, as a worker that has not heard from a node that holds a
-// store since it started (hold).
+// store since it started (hold), or no list yet (runInstalled).
 const noSecretValue = "waiting for a secret"
 
 // defaultPortStart is the lowest unprivileged port when the node cannot say.
@@ -138,10 +138,11 @@ type container struct {
 	// read once; nil if none was, or its read failed. It lasts as long as the
 	// container is in the list (spec §5.11).
 	failure *failure
-	// listed is whether a list has named it, and so said which secrets it
-	// names (secrets). Until one has, a failed run's log is not read: it
-	// may hold a value there is nothing to blank with (failedDetail).
-	listed bool
+	// secretsKnown is whether the secrets it names are known: a list has
+	// named them (secrets), or its file names none. Until they are, a
+	// failed run's log is not read: it may hold a value there is nothing to
+	// blank with (failedDetail).
+	secretsKnown bool
 	// secrets are the secrets it names, as the list last gave it (redact).
 	secrets []SecretUse
 }
@@ -370,9 +371,10 @@ func (r *Reconciler) blocked(list []Spec, check doctor.Check) []Status {
 // runInstalled is a pass with no list yet (step 1): the node runs what its
 // files say, starting each container installed by step 4's rules, and
 // reports those. It writes and removes nothing, and reloads the engine only
-// for a problem elsewhere (reloadForElsewhere). It mounts no folders, since
-// only the list says what to mount, so a container whose file binds some is
-// never started (waitForList).
+// for a problem elsewhere (reloadForElsewhere). A container whose file needs
+// what only the list gives is never started (waitForList): folders, since
+// only the list says what to mount, and secrets, whose values Podman's lookup
+// gets from the daemon only once it has the list.
 func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 	o := newOutcome()
 	names, err := r.engine.Installed(ctx)
@@ -382,12 +384,17 @@ func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 	}
 	for _, name := range names {
 		c := r.container(name)
-		hasFolders, err := r.engine.HasFolders(ctx, name)
-		switch {
-		case err != nil:
+		needs, err := r.engine.Needs(ctx, name)
+		if err != nil {
 			o.add(c.failed(name, err.Error(), time.Time{}), fmt.Errorf("read its file: %w", err))
-		case hasFolders:
-			o.add(r.waitForList(ctx, name, c))
+			continue
+		}
+		c.secretsKnown, c.secrets = !needs.Secrets, nil
+		switch {
+		case needs.Folders:
+			o.add(r.waitForList(ctx, name, c, noListYet))
+		case needs.Secrets:
+			o.add(r.waitForList(ctx, name, c, noSecretValue))
 		default:
 			o.add(r.runUnit(ctx, name, c, time.Time{}))
 		}
@@ -395,20 +402,22 @@ func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 	return o
 }
 
-// waitForList returns the status of the container name, whose file binds
-// folders, in a pass with no list yet. Its unit is never started: its folders
-// may not be mounted, and it would write under their mount points. One that
-// needs a start is blocked until the list comes (noListYet). One that runs is
-// left to run: the storage-client, a process of its own, keeps its mounts
-// while the daemon restarts, and the first list's Mount says whether they are
-// ready.
-func (r *Reconciler) waitForList(ctx context.Context, name string, c *container) (Status, error) {
+// waitForList returns the status of the container name, whose file needs
+// what only the list gives, in a pass with no list yet. Its unit is never
+// started: its folders may not be mounted, and it would write under their
+// mount points; or Podman's lookup of a secret's value would fail, and that
+// failed start would hold back the one the list allows (mayStart). One that
+// needs a start is blocked until the list comes, with detail. One that runs
+// is left to run: the storage-client, a process of its own, keeps its mounts
+// while the daemon restarts, and the first list's Mount says whether they
+// are ready; Podman looked up its secrets' values when it started.
+func (r *Reconciler) waitForList(ctx context.Context, name string, c *container, detail string) (Status, error) {
 	u, err := r.read(ctx, name, c)
 	if err != nil || !u.Found {
 		return r.unitStatus(ctx, name, c, u, err)
 	}
 	if c.needsStart(u) {
-		return Status{Name: name, State: StateBlocked, Detail: noListYet, Restarts: c.restarts}, nil
+		return Status{Name: name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil
 	}
 	return r.status(ctx, name, c, u, nil)
 }
@@ -456,7 +465,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	mountedSince := map[string]time.Time{}  // of each one with folders
 	for _, s := range list {
 		c := r.container(s.Name)
-		c.listed, c.secrets = true, s.Secrets
+		c.secretsKnown, c.secrets = true, s.Secrets
 		if low := s.lowPorts(start); len(low) > 0 {
 			detail := fmt.Sprintf("port %d below %d: %s", low[0], start, doctor.FixCommand)
 			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
@@ -691,10 +700,10 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 // secrets blanked (redact). The logs are read once per run, which the
 // invocation ID tells apart. A log that cannot be read, or a unit with no
 // run, is said, with systemd's result beside it, and is tried again on the
-// next pass. Until a list names the container, and so its secrets, the log
-// is not read, and systemd's result alone is said (withheld).
+// next pass. Until the container's secrets are known, the log is not read,
+// and systemd's result alone is said (withheld).
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
-	if !c.listed {
+	if !c.secretsKnown {
 		return withheld(u)
 	}
 	if strings.Trim(u.InvocationID, "0") == "" {
@@ -711,7 +720,7 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 }
 
 // withheld is the detail of a failed unit whose run's log is not read yet:
-// no list has named its container's secrets, whose values the log may hold.
+// its container's secrets, whose values the log may hold, are not known.
 func withheld(u UnitState) string {
 	return fmt.Sprintf("failed; its log shows once this node has its list (systemd's result: %s)", u.Result)
 }

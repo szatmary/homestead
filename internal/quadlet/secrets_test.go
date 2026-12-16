@@ -198,3 +198,22 @@ func TestRenameSecrets(t *testing.T) {
 		t.Errorf("Quadlet = %q, want the Secret= lines as written", q)
 	}
 }
+
+// NamesSecret says whether a file's [Container] section has a Secret= line,
+// whatever it names: one in another section, in a comment, or in a value is
+// none. A file that is not a unit file is an error.
+func TestNamesSecret(t *testing.T) {
+	for file, want := range map[string]bool{
+		"[Container]\nImage=x\nSecret=homestead-0123abcd,type=env,target=A\n": true,
+		"[Container]\nImage=x\n# Secret=a,type=env,target=A\n":                false,
+		"[Unit]\nSecret=a\n[Container]\nImage=x\n":                            false,
+		"[Container]\nImage=x\nEnvironment=B=Secret=a\n":                      false,
+	} {
+		if got, err := NamesSecret([]byte(file)); err != nil || got != want {
+			t.Errorf("NamesSecret(%q) = %v, %v; want %v", file, got, err, want)
+		}
+	}
+	if _, err := NamesSecret([]byte("[Container\nImage=x\n")); err == nil {
+		t.Error("NamesSecret of a file that is not a unit file = nil error, want one")
+	}
+}

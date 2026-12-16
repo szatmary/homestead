@@ -196,6 +196,18 @@ type UnitState struct {
 	InvocationID string
 }
 
+// Needs is what a container's file needs that only the node's list gives
+// (Engine.Needs). With no list yet, a container whose file needs either is
+// not started.
+type Needs struct {
+	// Folders is whether the file binds folders: only the list says what
+	// to mount at them.
+	Folders bool
+	// Secrets is whether the file names a secret: Podman's lookup gets its
+	// value from the daemon only once the node has its list.
+	Secrets bool
+}
+
 // Refusal is why the engine made no unit of a container's file.
 type Refusal struct {
 	Detail string // why, as the page shows it; never ""
@@ -221,10 +233,10 @@ type Engine interface {
 	// Installed returns the names of the containers whose files Homestead
 	// wrote.
 	Installed(ctx context.Context) ([]string, error)
-	// HasFolders says whether the container's file, as installed, binds
-	// folders: what a pass with no list yet knows of it (Reconciler). A
-	// missing file binds none.
-	HasFolders(ctx context.Context, name string) (bool, error)
+	// Needs says what the container's file, as installed, needs that only
+	// the node's list gives: what a pass with no list yet knows of it
+	// (Reconciler). A missing file needs nothing.
+	Needs(ctx context.Context, name string) (Needs, error)
 	// Write writes the file of s, unless it holds that already: changed
 	// says whether it did. A file that Homestead did not write is not
 	// overwritten: it is an error wrapping ErrForeignFile.
