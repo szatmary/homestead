@@ -163,11 +163,14 @@ type PeerServiceClient interface {
 	// so it learns its own priority. Any leader-eligible node serves it, from
 	// its own store, to any approved member. The first message carries the list
 	// as the responder holds it, and each later one the whole list again, after
-	// a node, workload, assignment, erase, share or synced record changes.
-	// Every end of the stream carries a code: PermissionDenied once the caller
-	// is no longer an approved member, Unavailable when the responder's store
-	// closes or the responder stops, and FailedPrecondition from a worker,
-	// which holds no list to serve.
+	// a node, workload, assignment, erase, share, synced or secret record
+	// changes. The list carries the values of the secrets that the containers
+	// assigned to the caller name, opened, and of no other secret: never one of
+	// the cluster's own, which no container may name. Every end of the stream
+	// carries a code: PermissionDenied once the caller is no longer an approved
+	// member, Unavailable when the responder's store closes or the responder
+	// stops, or when it can't open one of those values, and
+	// FailedPrecondition from a worker, which holds no list to serve.
 	Members(context.Context, *v1.MembersRequest) (PeerServiceMembersClientStream, error)
 	// Leave asks the leader to remove the caller from the cluster (spec §12,
 	// "Leaving and removal"): the leader records it as REMOVED, under the rule
@@ -288,11 +291,14 @@ type PeerServiceHandler interface {
 	// so it learns its own priority. Any leader-eligible node serves it, from
 	// its own store, to any approved member. The first message carries the list
 	// as the responder holds it, and each later one the whole list again, after
-	// a node, workload, assignment, erase, share or synced record changes.
-	// Every end of the stream carries a code: PermissionDenied once the caller
-	// is no longer an approved member, Unavailable when the responder's store
-	// closes or the responder stops, and FailedPrecondition from a worker,
-	// which holds no list to serve.
+	// a node, workload, assignment, erase, share, synced or secret record
+	// changes. The list carries the values of the secrets that the containers
+	// assigned to the caller name, opened, and of no other secret: never one of
+	// the cluster's own, which no container may name. Every end of the stream
+	// carries a code: PermissionDenied once the caller is no longer an approved
+	// member, Unavailable when the responder's store closes or the responder
+	// stops, or when it can't open one of those values, and
+	// FailedPrecondition from a worker, which holds no list to serve.
 	Members(context.Context, *v1.MembersRequest, PeerServiceMembersServerStream) error
 	// Leave asks the leader to remove the caller from the cluster (spec §12,
 	// "Leaving and removal"): the leader records it as REMOVED, under the rule

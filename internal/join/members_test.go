@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -23,6 +25,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodetest"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/replication"
+	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -228,7 +231,13 @@ func workloadKey(name string) store.Key { return store.Key{Kind: store.KindWorkl
 // example hello file.
 func writeWorkload(t *testing.T, core *daemon.Core, name string) {
 	t.Helper()
-	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: "container", File: examples.Hello(), Created: timestamppb.Now()})
+	writeWorkloadFile(t, core, name, examples.Hello())
+}
+
+// writeWorkloadFile has core write the workload name, defined by file.
+func writeWorkloadFile(t *testing.T, core *daemon.Core, name string, file []byte) {
+	t.Helper()
+	value, err := proto.Marshal(&pb.WorkloadRecord{Kind: "container", File: file, Created: timestamppb.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,11 +317,12 @@ func TestMembersResendsOnWorkloadChange(t *testing.T) {
 // assignments added to it, as sent.
 type withWorkloads struct {
 	pbconnect.UnimplementedPeerServiceHandler
-	core        *daemon.Core
-	workloads   []*pb.Record
-	assignments []*pb.Record
-	erase       []*pb.Record
-	shares      []*pb.Record
+	core         *daemon.Core
+	workloads    []*pb.Record
+	assignments  []*pb.Record
+	erase        []*pb.Record
+	shares       []*pb.Record
+	secretValues []*pb.SecretValue
 }
 
 func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
@@ -320,7 +330,7 @@ func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream p
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err.Error())
 	}
-	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments, Erase: w.erase, Shares: w.shares}
+	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments, Erase: w.erase, Shares: w.shares, SecretValues: w.secretValues}
 	for _, r := range nodes {
 		msg.Members = append(msg.Members, replication.ToProto(r))
 	}
@@ -589,5 +599,194 @@ func TestMemberListCarriesShares(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), mediaID) {
 		t.Fatalf("FollowMembers = %v, want an error naming the record %s", err, mediaID)
+	}
+}
+
+// writeSecret has core seal value as the secret name, under the cluster's
+// data key, and write it.
+func writeSecret(t *testing.T, core *daemon.Core, name, value string) {
+	t.Helper()
+	dk, err := core.Keyring().Current(core.Store())
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, rec, err := secrets.SealRecord(dk, name, []byte(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(k, rec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// usingSecret is the file of a container that has the secret name as the
+// environment variable target.
+func usingSecret(name, target string) []byte {
+	return []byte("[Container]\nImage=docker.io/library/busybox:1.37\nSecret=" + name + ",type=env,target=" + target + "\n")
+}
+
+// secretVersion is the version of the record of the secret name in core's
+// store.
+func secretVersion(t *testing.T, core *daemon.Core, name string) string {
+	t.Helper()
+	r, ok, err := core.Store().Get(records.SecretKey(name))
+	if err != nil || !ok {
+		t.Fatalf("the record of secret %s: %v, %v", name, ok, err)
+	}
+	return records.Version(r.Stamp)
+}
+
+// sentValues returns the secret values msg carries, in order, each as
+// NAME=VALUE@VERSION.
+func sentValues(msg *pb.MembersResponse) []string {
+	var out []string
+	for _, v := range msg.GetSecretValues() {
+		out = append(out, v.GetName()+"="+string(v.GetValue())+"@"+v.GetVersion())
+	}
+	return out
+}
+
+// The member list carries the values of the secrets that the containers
+// assigned to the caller name, opened, each with its record's version, and
+// of no other secret: not those of another node's containers, nor one that no
+// container names, nor the cluster's own, which the store holds too. A new
+// value sends the list again, with it, and a worker that follows the list
+// gets the values by name.
+func TestMemberListCarriesTheCallersSecretValues(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeSecret(t, l.core, "jellyfin/PLEX_CLAIM", "claim-4471")
+	writeSecret(t, l.core, "immich-server/DB_PASSWORD", "db-9902")
+	writeSecret(t, l.core, "unused", "nobody-1234")
+	writeWorkloadFile(t, l.core, "jellyfin", usingSecret("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
+	writeWorkloadFile(t, l.core, "immich-server", usingSecret("immich-server/DB_PASSWORD", "DB_PASSWORD"))
+	writeAssignment(t, l.core, "jellyfin", l.worker.ID)
+	writeAssignment(t, l.core, "immich-server", l.server.ID)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stream := l.members(t, ctx)
+	msg, err := stream.Receive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sentValues(msg), []string{"jellyfin/PLEX_CLAIM=claim-4471@" + secretVersion(t, l.core, "jellyfin/PLEX_CLAIM")}; !slices.Equal(got, want) {
+		t.Fatalf("the list carries the values %q, want %q", got, want)
+	}
+
+	first := secretVersion(t, l.core, "jellyfin/PLEX_CLAIM")
+	writeSecret(t, l.core, "jellyfin/PLEX_CLAIM", "claim-5582")
+	if msg, err = stream.Receive(); err != nil {
+		t.Fatal(err)
+	}
+	second := secretVersion(t, l.core, "jellyfin/PLEX_CLAIM")
+	if got, want := sentValues(msg), []string{"jellyfin/PLEX_CLAIM=claim-5582@" + second}; second == first || !slices.Equal(got, want) {
+		t.Fatalf("the list after a new value carries %q, want %q, at a new version", got, want)
+	}
+
+	list, err := join.MembersOf(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": {Value: []byte("claim-5582"), Version: second}}
+	if !reflect.DeepEqual(list.SecretValues, want) {
+		t.Fatalf("MemberList.SecretValues = %v, want %v", list.SecretValues, want)
+	}
+}
+
+// A secret that a container of the caller names, and whose record this node
+// does not hold, is left out of the list: the container waits for it on the
+// caller, and the record's arrival sends the list again, with its value.
+func TestMembersSendsAValueOnceItsRecordComes(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	writeWorkloadFile(t, l.core, "jellyfin", usingSecret("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
+	writeAssignment(t, l.core, "jellyfin", l.worker.ID)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	stream := l.members(t, ctx)
+	if msg, err := stream.Receive(); err != nil || len(msg.GetSecretValues()) != 0 {
+		t.Fatalf("the list before the secret's record: %q, %v; want no value", sentValues(msg), err)
+	}
+	writeSecret(t, l.core, "jellyfin/PLEX_CLAIM", "claim-4471")
+	msg, err := stream.Receive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := sentValues(msg), []string{"jellyfin/PLEX_CLAIM=claim-4471@" + secretVersion(t, l.core, "jellyfin/PLEX_CLAIM")}; !slices.Equal(got, want) {
+		t.Fatalf("the list once the record came carries %q, want %q", got, want)
+	}
+}
+
+// A value this node can't open, as one sealed under a data key it does not
+// hold, ends the list with Unavailable, naming the secret: the worker follows
+// the list again later, or from another node.
+func TestMembersEndsAtAValueItCannotOpen(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	k, rec, err := secrets.SealRecord(secrets.NewDataKey(), "jellyfin/PLEX_CLAIM", []byte("claim-4471"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.core.Write(k, rec); err != nil {
+		t.Fatal(err)
+	}
+	writeWorkloadFile(t, l.core, "jellyfin", usingSecret("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
+	writeAssignment(t, l.core, "jellyfin", l.worker.ID)
+	_, err = l.members(t, t.Context()).Receive()
+	wantCode(t, err, connect.CodeUnavailable, "jellyfin/PLEX_CLAIM")
+}
+
+// FollowMembers ends with an error at a list that carries a secret value it
+// may not hold: one of the cluster's own, one whose name breaks the rule,
+// one empty or too large, one with no version, or one named twice. The error
+// names the secret, and never holds the value.
+func TestCheckListRefusesBadSecretValues(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	const value = "claim-4471"
+	good := func(name string) *pb.SecretValue {
+		return &pb.SecretValue{Name: name, Value: []byte(value), Version: "1765900000000.0." + l.server.ID.String()}
+	}
+	empty, large, unversioned := good("jellyfin/PLEX_CLAIM"), good("jellyfin/PLEX_CLAIM"), good("jellyfin/PLEX_CLAIM")
+	empty.Value = nil
+	large.Value = []byte(strings.Repeat(value, records.MaxSecretBytes/len(value)+1))
+	unversioned.Version = ""
+	for name, tc := range map[string]struct {
+		sent   []*pb.SecretValue
+		secret string
+	}{
+		"the cluster's own":     {[]*pb.SecretValue{good("system/ca-key")}, "system/ca-key"},
+		"a name the rule bars":  {[]*pb.SecretValue{good("jellyfin//PLEX_CLAIM")}, "jellyfin//PLEX_CLAIM"},
+		"an empty value":        {[]*pb.SecretValue{empty}, "jellyfin/PLEX_CLAIM"},
+		"a value too large":     {[]*pb.SecretValue{large}, "jellyfin/PLEX_CLAIM"},
+		"no version":            {[]*pb.SecretValue{unversioned}, "jellyfin/PLEX_CLAIM"},
+		"a secret listed twice": {[]*pb.SecretValue{good("jellyfin/PLEX_CLAIM"), good("jellyfin/PLEX_CLAIM")}, "jellyfin/PLEX_CLAIM"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr := servePeer(t, l.server, withWorkloads{core: l.core, secretValues: tc.sent})
+			err := join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
+				t.Error("FollowMembers applied a list with a bad secret value")
+				return nil
+			})
+			if err == nil || !strings.Contains(err.Error(), tc.secret) || strings.Contains(err.Error(), value) {
+				t.Fatalf("FollowMembers = %v, want an error naming %s, without its value", err, tc.secret)
+			}
+		})
+	}
+}
+
+// A secret value printed with fmt, whatever the verb, or logged with
+// log/slog, shows its version alone, never its value.
+func TestSecretValueNeverPrintsItsValue(t *testing.T) {
+	v := join.SecretValue{Value: []byte("claim-4471"), Version: "1765900000000.0.v"}
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
+		if got := fmt.Sprintf(verb, v); strings.Contains(got, "claim") || strings.Contains(got, fmt.Sprintf("%x", "claim")) {
+			t.Errorf("fmt %s shows %q, which holds the value", verb, got)
+		}
+	}
+	if got := fmt.Sprintf("%v", map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": v}); strings.Contains(got, "claim-4471") {
+		t.Errorf("a map of values prints as %q, which holds the value", got)
+	}
+	var logged strings.Builder
+	slog.New(slog.NewTextHandler(&logged, nil)).Info("a value", "value", v)
+	if got := logged.String(); strings.Contains(got, "claim") || !strings.Contains(got, v.Version) {
+		t.Errorf("slog shows %q; want the version alone", got)
 	}
 }

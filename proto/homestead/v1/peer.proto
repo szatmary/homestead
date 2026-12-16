@@ -59,11 +59,14 @@ service PeerService {
   // so it learns its own priority. Any leader-eligible node serves it, from
   // its own store, to any approved member. The first message carries the list
   // as the responder holds it, and each later one the whole list again, after
-  // a node, workload, assignment, erase, share or synced record changes.
-  // Every end of the stream carries a code: PermissionDenied once the caller
-  // is no longer an approved member, Unavailable when the responder's store
-  // closes or the responder stops, and FailedPrecondition from a worker,
-  // which holds no list to serve.
+  // a node, workload, assignment, erase, share, synced or secret record
+  // changes. The list carries the values of the secrets that the containers
+  // assigned to the caller name, opened, and of no other secret: never one of
+  // the cluster's own, which no container may name. Every end of the stream
+  // carries a code: PermissionDenied once the caller is no longer an approved
+  // member, Unavailable when the responder's store closes or the responder
+  // stops, or when it can't open one of those values, and
+  // FailedPrecondition from a worker, which holds no list to serve.
   rpc Members(MembersRequest) returns (stream MembersResponse);
 
   // Leave asks the leader to remove the caller from the cluster (spec §12,
@@ -327,6 +330,16 @@ message MembersResponse {
   reserved 6;
   repeated Record shares = 7; // live share records
   repeated Record synced = 8; // live synced records
+  repeated SecretValue secret_values = 9; // the values of the secrets the caller's containers name, ordered by name, each once
+}
+
+// SecretValue is the value of a secret, opened, as a worker's member list
+// carries it to the worker whose containers name it, which keeps it in
+// memory alone.
+message SecretValue {
+  string name = 1; // the secret's name
+  bytes value = 2; // its value: 1 to 16384 bytes
+  string version = 3; // the version of its record, which each new value changes
 }
 
 message MergeRequest {
