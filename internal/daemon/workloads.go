@@ -107,10 +107,11 @@ func (c *Core) runWorkloads(ctx context.Context) error {
 }
 
 // reloadWorkloads takes in the workload, assignment, erase, share and synced
-// records of the store this node holds (setWorkloads). It serializes the reloads
-// (listMu), so that the last taken in are the store's latest: each record
-// stored is taken in after it is (applied). A record the store holds that
-// records.Check refuses is an error.
+// records of the store this node holds, and the versions of the secrets its
+// workloads name (setWorkloads). It serializes the reloads (listMu), so that
+// the last taken in are the store's latest: each record stored is taken in
+// after it is (applied). A record the store holds that records.Check refuses
+// is an error.
 func (c *Core) reloadWorkloads() error {
 	c.listMu.Lock()
 	defer c.listMu.Unlock()
@@ -136,19 +137,47 @@ func (c *Core) reloadWorkloads() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the synced records: %w", err)
 	}
-	c.setWorkloads(listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced})
+	versions, err := secretVersions(s, ws)
+	if err != nil {
+		return err
+	}
+	c.setWorkloads(listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced, secretVersions: versions})
 	return nil
+}
+
+// secretVersions returns the version of the record of each secret that a
+// workload of ws names, by secret, from s: a secret with no record has none.
+// It opens no value.
+func secretVersions(s *store.Store, ws []records.Workload) (map[string]string, error) {
+	versions := map[string]string{}
+	for _, w := range ws {
+		for _, use := range w.Secrets {
+			if _, ok := versions[use.Name]; ok {
+				continue
+			}
+			r, ok, err := s.Get(records.SecretKey(use.Name))
+			if err != nil {
+				return nil, fmt.Errorf("daemon: load the record of the secret %s: %w", use.Name, err)
+			}
+			if ok {
+				versions[use.Name] = records.Version(r.Stamp)
+			}
+		}
+	}
+	return versions, nil
 }
 
 // listed is what a node's list of containers is made from: the workload,
 // assignment, erase, share and synced records, each checked, of its store,
-// or of a worker's member list.
+// or of a worker's member list, and the version of each secret's record
+// that the node knows, by secret.
 type listed struct {
-	workloads   []records.Workload
-	assignments []records.Assignment
-	erased      []records.Erase
-	shares      []records.Share
-	synced      []records.Synced
+	workloads      []records.Workload
+	assignments    []records.Assignment
+	erased         []records.Erase
+	shares         []records.Share
+	synced         []records.Synced
+	secretVersions map[string]string
 }
 
 // setWorkloads gives the folder storage the marks of the folders to
@@ -168,13 +197,13 @@ func (c *Core) setWorkloads(l listed) {
 	c.mirrors.SetView(copies)
 	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
 	c.shareFolders.set(l.shares)
-	c.reconciler.SetList(assignedTo(c.id.ID, l.workloads, l.assignments))
+	c.reconciler.SetList(assignedTo(c.id.ID, l.workloads, l.assignments, l.secretVersions))
 }
 
 // listedWorkloads returns the workload, assignment, erase, share and synced
-// records of the member list list, each checked. A record that records.Check
-// refuses is an error, which join's check of each list it receives rules
-// out.
+// records of the member list list, each checked, and the version of each
+// secret value it carries. A record that records.Check refuses is an error,
+// which join's check of each list it receives rules out.
 func listedWorkloads(list join.MemberList) (listed, error) {
 	ws, err := checkedAll(list.Workloads, records.CheckedWorkload)
 	if err != nil {
@@ -196,7 +225,11 @@ func listedWorkloads(list join.MemberList) (listed, error) {
 	if err != nil {
 		return listed{}, fmt.Errorf("daemon: the member list's synced records: %w", err)
 	}
-	return listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced}, nil
+	versions := make(map[string]string, len(list.SecretValues))
+	for name, v := range list.SecretValues {
+		versions[name] = v.Version
+	}
+	return listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced, secretVersions: versions}, nil
 }
 
 // checkedAll returns each of rs, as check decodes and checks it.
@@ -214,11 +247,14 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 
 // assignedTo returns the container of each workload in ws that an assignment
 // in as lists node self for, in the order of ws: its file, without its
-// [Homestead] section, which only Homestead reads (quadlet.Quadlet), the
-// devices its assignment holds, its Local, Remote and Synced folders, and
-// when it was created. A container with no assignment runs nowhere, and an
-// assignment for a container that has no workload is ignored.
-func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) []workload.Spec {
+// [Homestead] section, which only Homestead reads (quadlet.Quadlet), and with
+// each secret its Secret= lines name renamed to the Podman secret of the
+// secret's version in versions (workload.PodmanSecretName); the devices its
+// assignment holds; its Local, Remote and Synced folders; the secrets it
+// names, each with its version in versions, if any; and when it was created.
+// A container with no assignment runs nowhere, and an assignment for a
+// container that has no workload is ignored.
+func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, versions map[string]string) []workload.Spec {
 	mine := make(map[string]records.Assignment, len(as))
 	for _, a := range as {
 		if slices.Contains(a.Nodes, self) {
@@ -228,7 +264,12 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment) 
 	var specs []workload.Spec
 	for _, w := range ws {
 		if a, ok := mine[w.Name]; ok {
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(w.Rec.GetFile()), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Created: w.Created})
+			file := quadlet.RenameSecrets(w.Rec.GetFile(), func(name string) string { return workload.PodmanSecretName(name, versions[name]) })
+			uses := make([]workload.SecretUse, len(w.Secrets))
+			for i, use := range w.Secrets {
+				uses[i] = workload.SecretUse{Name: use.Name, Target: use.Target, Version: versions[use.Name]}
+			}
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(file), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Secrets: uses, Created: w.Created})
 		}
 	}
 	return specs

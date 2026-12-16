@@ -54,6 +54,11 @@ const noStorageClient = "waiting for its storage: the storage client doesn't ans
 // has no list yet, which alone says what to mount (waitForList).
 const noListYet = "waiting for its storage: no list yet"
 
+// noSecretValue is the detail of a container that names a secret this node
+// has no value for, as a worker that has not heard from a node that holds a
+// store since it started (hold).
+const noSecretValue = "waiting for a secret"
+
 // defaultPortStart is the lowest unprivileged port when the node cannot say.
 const defaultPortStart = 1024
 
@@ -66,10 +71,13 @@ const defaultPortStart = 1024
 //
 // Until SetChecks, it does not know whether the node can run containers:
 // it touches nothing, and reports nothing. Until SetList, the node has no
-// list yet, which is never taken for an empty one (step 1).
+// list yet, which is never taken for an empty one (step 1). A container that
+// names a secret is started only once the node has the secret's value
+// (SecretValues), and is stopped when it hasn't.
 type Reconciler struct {
 	engine  Engine
 	storage Storage
+	values  SecretValues
 	clock   clock.Clock
 	// nodeFailures logs the failures of the calls for the node as a whole,
 	// by call; containerFailures those of the calls for each container, by
@@ -130,12 +138,14 @@ type failure struct {
 }
 
 // NewReconciler returns the Reconciler of e, whose containers' folders s
-// mounts. It logs the failures of e's calls, and of s's, to log, at Error,
-// once until their error changes, and their ends at Info.
-func NewReconciler(e Engine, s Storage, c clock.Clock, log *slog.Logger) *Reconciler {
+// mounts, and whose secrets' values v has. It logs the failures of e's
+// calls, and of s's, to log, at Error, once until their error changes, and
+// their ends at Info.
+func NewReconciler(e Engine, s Storage, v SecretValues, c clock.Clock, log *slog.Logger) *Reconciler {
 	return &Reconciler{
 		engine:            e,
 		storage:           s,
+		values:            v,
 		clock:             c,
 		nodeFailures:      failurelog.New[string](log, slog.LevelError, ""),
 		containerFailures: failurelog.New[string](log, slog.LevelError, "container"),
@@ -380,8 +390,9 @@ func (r *Reconciler) waitForList(ctx context.Context, name string, c *container)
 // (reloadForElsewhere), then starts what should run, and reports each
 // container in list. The containers that left the list are removed before
 // the folders are mounted, so that their units stop while their folders are
-// still there; a container whose folders aren't ready is stopped, and its
-// file left as it is, until they are (waitForStorage).
+// still there. A container that names a secret this node has no value for,
+// or whose folders aren't ready, is stopped, and its file left as it is,
+// until it has, or they are (hold).
 func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	o := newOutcome()
 	listed := make(map[string]bool, len(list))
@@ -420,10 +431,14 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
 			continue
 		}
+		if !r.hasValues(s) {
+			o.add(r.hold(ctx, s.Name, c, noSecretValue))
+			continue
+		}
 		if len(s.Folders()) > 0 {
 			st := storageState(s.Name, mounted, mountErr)
 			if !st.Ready {
-				o.add(r.waitForStorage(ctx, s.Name, c, st.Detail))
+				o.add(r.hold(ctx, s.Name, c, st.Detail))
 				continue
 			}
 			mountedSince[s.Name] = st.Since
@@ -472,12 +487,24 @@ func storageState(name string, mounted map[string]StorageState, err error) Stora
 	return st
 }
 
-// waitForStorage stops the unit of the container name, whose folders aren't
-// ready, and returns its status: blocked, with detail, why. Once they are
-// ready, it is started at once, which is no restart of its own (restartNow).
-func (r *Reconciler) waitForStorage(ctx context.Context, name string, c *container, detail string) (Status, error) {
+// hasValues says whether this node has the value of each secret that s
+// names.
+func (r *Reconciler) hasValues(s Spec) bool {
+	for _, use := range s.Secrets {
+		if _, _, ok := r.values.Value(use.Name); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// hold stops the unit of the container name, which can't run yet, and
+// returns its status: blocked, with detail, why: its folders aren't ready,
+// or this node has no value for a secret it names. Once it can run, it is
+// started at once, which is no restart of its own (restartNow).
+func (r *Reconciler) hold(ctx context.Context, name string, c *container, detail string) (Status, error) {
 	if err := r.engine.Stop(ctx, name); err != nil {
-		return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("stop its unit while its storage isn't ready: %w", err)
+		return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("stop its unit while it waits (%s): %w", detail, err)
 	}
 	c.restartNow()
 	return Status{Name: name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil

@@ -68,6 +68,7 @@ type harness struct {
 	clock   *clock.Fake
 	engine  *workloadtest.Engine
 	storage *workloadtest.Storage
+	values  *workloadtest.Values
 	lines   *logtest.Lines
 	r       *workload.Reconciler
 
@@ -82,7 +83,8 @@ func reconcile(t *testing.T, test func(x *harness)) {
 		lines := &logtest.Lines{}
 		e := workloadtest.New(c)
 		s := workloadtest.NewStorage()
-		x := &harness{t: t, clock: c, engine: e, storage: s, lines: lines, r: workload.NewReconciler(e, s, c, slog.New(lines))}
+		v := workloadtest.NewValues()
+		x := &harness{t: t, clock: c, engine: e, storage: s, values: v, lines: lines, r: workload.NewReconciler(e, s, v, c, slog.New(lines))}
 		test(x)
 		if x.cancel == nil {
 			t.Fatal("the test never started the reconciler")
@@ -1192,7 +1194,7 @@ func TestALowPortBlocksOnlyItsContainer(t *testing.T) {
 // containers name it; before the first list, none, and says it has no list.
 func TestReconcilerShares(t *testing.T) {
 	c := clock.NewFake(t0)
-	r := workload.NewReconciler(workloadtest.New(c), workloadtest.NewStorage(), c, slog.New(&logtest.Lines{}))
+	r := workload.NewReconciler(workloadtest.New(c), workloadtest.NewStorage(), workloadtest.NewValues(), c, slog.New(&logtest.Lines{}))
 	node := uuid.MustParse("00000000-0000-4000-8000-00000000000a")
 	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
 	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
@@ -1403,7 +1405,7 @@ func TestRemovesBeforeUnmountingFolders(t *testing.T) {
 func TestReconcilerDevicesCheckNamesContainersOfFailingShares(t *testing.T) {
 	c := clock.NewFake(t0)
 	e := workloadtest.New(c)
-	r := workload.NewReconciler(e, workloadtest.NewStorage(), c, slog.New(&logtest.Lines{}))
+	r := workload.NewReconciler(e, workloadtest.NewStorage(), workloadtest.NewValues(), c, slog.New(&logtest.Lines{}))
 	node := uuid.MustParse("00000000-0000-4000-8000-00000000000a")
 	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
 	ups := devices.Share{Name: "ups", Node: node, Vendor: "051d", Product: "0002"}
@@ -1425,4 +1427,65 @@ func TestReconcilerDevicesCheckNamesContainersOfFailingShares(t *testing.T) {
 	if !slices.Equal(got.Containers, []string{"a", "b"}) {
 		t.Errorf("with both failing, DevicesCheck names %v, want a and b", got.Containers)
 	}
+}
+
+// secretSpec is the container name, at version 1, whose file names the
+// secret secret, whose value is at secretVersion, as the variable TOKEN: by
+// its Podman secret's name, as the node writes it.
+func secretSpec(name, secret, secretVersion string) workload.Spec {
+	s := spec(name, 1)
+	s.Quadlet = fmt.Appendf(s.Quadlet, "Secret=%s,type=env,target=TOKEN\n", workload.PodmanSecretName(secret, secretVersion))
+	s.Secrets = []workload.SecretUse{{Name: secret, Target: "TOKEN", Version: secretVersion}}
+	return s
+}
+
+// waitingForSecret is the detail of a container that names a secret this
+// node has no value for.
+const waitingForSecret = "waiting for a secret"
+
+// A container that names a secret this node has no value for is not
+// started, as one whose folders aren't ready: it is stopped, its file left
+// as it was, and blocked, waiting for a secret, while the others run as
+// ever. Once the node has the value, it starts at once; should the value go,
+// it stops again.
+func TestNoSecretValueStopsAndBlocks(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1"), spec("b", 1)})
+		x.start()
+		x.wantActions("Stop a", "Write b", "Reload", "Restart b")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waitingForSecret}, running("b", t0, 0))
+		if _, ok := x.engine.Files()["a"]; ok {
+			x.t.Error("a's file is written while the node has no value for its secret")
+		}
+
+		x.values.Set("a/TOKEN", "token-1", "1")
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0), running("b", t0, 0))
+
+		x.values.Delete("a/TOKEN")
+		x.after(workload.PassInterval)
+		x.wantActions("Stop a", "Write b")
+		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waitingForSecret}, running("b", t0, 0))
+	})
+}
+
+// A new value of a secret is a new version, and so a new file, which
+// restarts the container at once: it starts with the new value.
+func TestNewSecretVersionRestarts(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "token-1", "1")
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
+		x.start()
+		x.wantActions("Write a", "Reload", "Restart a")
+
+		x.clock.Advance(workload.PassInterval)
+		x.values.Set("a/TOKEN", "token-2", "2")
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2")})
+		x.settle()
+		x.wantActions("Write a", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0))
+	})
 }

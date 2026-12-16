@@ -1,7 +1,7 @@
 // Package workloadtest gives tests a workload.Engine in memory, which runs
 // nothing on the machine, for the tests of the reconciler, of the daemon, and
-// of what runs daemons; and a workload.Storage in memory, for the
-// reconciler's. Only tests import it.
+// of what runs daemons; and a workload.Storage and workload.SecretValues in
+// memory, for the reconciler's. Only tests import it.
 package workloadtest
 
 import (
@@ -550,4 +550,46 @@ func (s *Storage) Take() []string {
 	calls := s.calls
 	s.calls = nil
 	return calls
+}
+
+// Values is a workload.SecretValues in memory: the values Set gives it, by
+// secret. It is safe to use from several goroutines at once.
+type Values struct {
+	mu     sync.Mutex
+	values map[string]value // by secret
+}
+
+// value is a secret's value, and the version of its record.
+type value struct {
+	value   []byte
+	version string
+}
+
+var _ workload.SecretValues = (*Values)(nil)
+
+// NewValues returns a Values that has no value.
+func NewValues() *Values {
+	return &Values{values: map[string]value{}}
+}
+
+// Value returns the value Set gave the secret name, and its version.
+func (v *Values) Value(name string) ([]byte, string, bool) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	got, ok := v.values[name]
+	return slices.Clone(got.value), got.version, ok
+}
+
+// Set gives the secret name the value text, at version, from now on.
+func (v *Values) Set(name, text, version string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.values[name] = value{value: []byte(text), version: version}
+}
+
+// Delete takes the value of the secret name away, from now on.
+func (v *Values) Delete(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.values, name)
 }
