@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -104,7 +105,19 @@ type SecretUse struct {
 // own.
 func PodmanSecretName(name, version string) string {
 	sum := sha256.Sum256([]byte(name + "\x00" + version))
-	return "homestead-" + hex.EncodeToString(sum[:16])
+	return podmanSecretPrefix + hex.EncodeToString(sum[:16])
+}
+
+// podmanSecretPrefix begins the name of each Podman secret Homestead makes.
+const podmanSecretPrefix = "homestead-"
+
+// podmanSecretName matches each name PodmanSecretName gives.
+var podmanSecretName = regexp.MustCompile(`^` + podmanSecretPrefix + `[0-9a-f]{32}$`)
+
+// IsPodmanSecretName says whether name is one PodmanSecretName gives: that
+// of a Podman secret Homestead made, which no one else's is.
+func IsPodmanSecretName(name string) bool {
+	return podmanSecretName.MatchString(name)
 }
 
 // SecretValues has the values of the secrets this node's containers name.

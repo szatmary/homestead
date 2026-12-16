@@ -1,7 +1,6 @@
 package workload_test
 
 import (
-	"regexp"
 	"testing"
 
 	"github.com/szatmary/homestead/internal/doctor"
@@ -54,8 +53,8 @@ func TestLowPorts(t *testing.T) {
 // another secret: Podman's names hold no "/", which a secret's may.
 func TestPodmanSecretName(t *testing.T) {
 	name := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1765900000000.0.v")
-	if !regexp.MustCompile(`^homestead-[0-9a-f]{32}$`).MatchString(name) {
-		t.Errorf("PodmanSecretName = %q, want homestead- and 32 hex digits", name)
+	if !workload.IsPodmanSecretName(name) {
+		t.Errorf("PodmanSecretName = %q, which IsPodmanSecretName refuses", name)
 	}
 	if again := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1765900000000.0.v"); again != name {
 		t.Errorf("PodmanSecretName gave %q, then %q, for the same secret at the same version", name, again)
@@ -69,5 +68,26 @@ func TestPodmanSecretName(t *testing.T) {
 		if got := workload.PodmanSecretName(other[0], other[1]); got == name {
 			t.Errorf("PodmanSecretName(%q, %q) = %q, the name of another secret or version", other[0], other[1], got)
 		}
+	}
+}
+
+// IsPodmanSecretName takes "homestead-" and 32 lowercase hex digits alone,
+// as PodmanSecretName gives them: no Podman secret someone else named.
+func TestIsPodmanSecretName(t *testing.T) {
+	for _, name := range []string{
+		"homestead-0123456789abcdef0123456789abcde",   // 31 digits
+		"homestead-0123456789abcdef0123456789abcdef0", // 33
+		"homestead-0123456789ABCDEF0123456789ABCDEF",
+		"homestead-0123456789abcdef0123456789abcdeg",
+		"db-password",
+		"xhomestead-0123456789abcdef0123456789abcdef",
+		"",
+	} {
+		if workload.IsPodmanSecretName(name) {
+			t.Errorf("IsPodmanSecretName(%q) = true, want false", name)
+		}
+	}
+	if name := "homestead-0123456789abcdef0123456789abcdef"; !workload.IsPodmanSecretName(name) {
+		t.Errorf("IsPodmanSecretName(%q) = false, want true", name)
 	}
 }

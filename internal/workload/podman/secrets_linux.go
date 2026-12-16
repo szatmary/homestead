@@ -5,25 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/szatmary/homestead/internal/secretname"
+	"github.com/szatmary/homestead/internal/workload"
 )
-
-// homesteadSecret matches the name of a Podman secret that Homestead made
-// (workload.PodmanSecretName), the only ones SyncSecrets removes.
-var homesteadSecret = regexp.MustCompile(`^homestead-[0-9a-f]{32}$`)
 
 // SyncSecrets makes the account's Podman secrets those of wanted, by Podman
 // name, the secret each is for: it makes each that is missing, with the
 // shell driver (shellDriverOpts), giving Podman the secret's name, never its
-// value; and removes each that Homestead made (homesteadSecret) that wanted
-// lacks. It goes on past a secret it can't make or remove, and returns every
-// error, joined, each with Podman's last line. It runs nothing if this
-// program's path or the data directory's could not stand in the lookup
-// (checkUnitPath), or a secret's name breaks the rule of names
+// value; and removes each that Homestead made (workload.IsPodmanSecretName)
+// that wanted lacks. It goes on past a secret it can't make or remove, and
+// returns every error, joined, each with Podman's last line. It runs nothing
+// if this program's path or the data directory's could not stand in the
+// lookup (checkUnitPath), or a secret's name breaks the rule of names
 // (secretname.Check): the lookup is run through a shell.
 func (e *engine) SyncSecrets(ctx context.Context, wanted map[string]string) error {
 	if err := checkUnitPath("the homestead program", e.binary); err != nil {
@@ -57,7 +53,7 @@ func (e *engine) SyncSecrets(ctx context.Context, wanted map[string]string) erro
 		}
 	}
 	for _, podmanName := range slices.Sorted(maps.Keys(have)) {
-		if _, ok := wanted[podmanName]; ok || !homesteadSecret.MatchString(podmanName) {
+		if _, ok := wanted[podmanName]; ok || !workload.IsPodmanSecretName(podmanName) {
 			continue
 		}
 		if err := e.podman(ctx, "secret", "rm", podmanName); err != nil {
