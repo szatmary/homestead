@@ -157,7 +157,9 @@ environment variable.
   it too; 5.4's doesn't.
 - **Failure reports blank values.** In the lines a failed container wrote,
   each value of its secrets shows as `••••`, but not a value it printed
-  encoded, as in base64.
+  encoded, as in base64. The lines are blanked as they are read, with the
+  values the run was given. While a machine lacks a value, or holds a newer
+  one than its list names, the report shows only systemd's result.
 
 ## Removing a machine
 

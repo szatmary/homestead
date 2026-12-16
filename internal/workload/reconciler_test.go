@@ -1675,23 +1675,93 @@ func TestFailedDetailBlanksTheContainersSecretValues(t *testing.T) {
 	})
 }
 
-// A secret this node has no value for, as one whose value went while the
-// log was read, blanks nothing.
-func TestFailedDetailWithNoValueBlanksNothing(t *testing.T) {
+// wantDetail fails the test unless the reconciler's one status is a's,
+// failed, with the detail want.
+func (x *harness) wantDetail(want string) {
+	x.t.Helper()
+	if s := x.r.Statuses(); len(s) != 1 || s[0].Name != "a" || s[0].State != workload.StateFailed || s[0].Detail != want {
+		x.t.Errorf("the statuses are %+v, want a failed, with the detail %q", s, want)
+	}
+}
+
+// A failed run's log shows only blanked with the values of its container's
+// secrets: while one has none, as when a value goes during a pass, the log
+// is not read, or not shown, and systemd's result alone shows.
+func TestFailedDetailWithNoValueIsWithheld(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.values.Set("a/TOKEN", "s3cr3t", "1")
 		a := secretSpec("a", "a/TOKEN", "1")
 		x.engine.Install(a, failedUnit(run1))
 		x.engine.SetStartsTo("a", "failed")
 		x.engine.SetFailedRun("a", []string{"token s3cr3t"})
-		x.engine.During("FailedRun a", func(context.Context) error {
+		goes := func(context.Context) error {
 			x.values.Delete("a/TOKEN")
 			return nil
-		})
+		}
+		x.engine.During("State a", goes)
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{a})
 		x.start()
-		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, NextStart: t0.Add(workload.StartLimit), Detail: "failed: token s3cr3t"})
+		x.wantActions("Write a", "Reload", "Start a")
+		x.wantDetail("failed (exit-code)")
+
+		x.engine.During("State a", nil)
+		x.values.Set("a/TOKEN", "s3cr3t", "1")
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "FailedRun a")
+		x.wantDetail("failed: token ••••")
+
+		x.engine.During("State a", goes)
+		x.after(workload.PassInterval)
+		x.wantDetail("failed (exit-code)")
+	})
+}
+
+// A failed run's log is kept only blanked with the values its container's
+// secrets had when it was read, which its run was given: once a value
+// changes, the old one never shows. While the value is of another version
+// than the list names, as on a node that holds a store between a secret's
+// change and its new list, what the run was given is not known, and
+// systemd's result alone shows.
+func TestFailedDetailBlanksWithTheValuesItWasReadWith(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "token-1", "1")
+		a := secretSpec("a", "a/TOKEN", "1")
+		x.engine.Install(a, failedUnit(run1))
+		x.engine.SetStartsTo("a", "failed")
+		x.engine.SetFailedRun("a", []string{"bad token token-1"})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{a})
+		x.start()
+		x.wantDetail("failed: bad token ••••")
+
+		x.values.Set("a/TOKEN", "token-2", "2")
+		x.after(workload.PassInterval)
+		x.wantDetail("failed (exit-code)")
+
+		// The fake's restart keeps run1, so the new list's pass shows it again,
+		// with the new value: the old is blanked already.
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2")})
+		x.settle()
+		x.wantDetail("failed: bad token ••••")
+	})
+}
+
+// A failed run whose log was not read while this node's value of a secret
+// is of the version the list names is not read while it isn't: which value
+// the run was given is not known.
+func TestFailedDetailWithheldWhileTheValueIsNotTheListsVersion(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "token-2", "2")
+		a := secretSpec("a", "a/TOKEN", "1")
+		x.engine.Install(a, failedUnit(run1))
+		x.engine.SetStartsTo("a", "failed")
+		x.engine.SetFailedRun("a", []string{"bad token token-1"})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{a})
+		x.start()
+		x.wantActions("Write a", "Reload", "Start a")
+		x.wantDetail("failed (exit-code)")
 	})
 }
 

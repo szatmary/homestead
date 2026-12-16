@@ -143,14 +143,15 @@ type container struct {
 	// failed run's log is not read: it may hold a value there is nothing to
 	// blank with (failedDetail).
 	secretsKnown bool
-	// secrets are the secrets it names, as the list last gave it (redact).
+	// secrets are the secrets it names, as the list last gave it, with the
+	// versions of their values (blanker).
 	secrets []SecretUse
 }
 
 // failure is the log of one run of a container's unit that failed.
 type failure struct {
 	invocation string   // the run's invocation ID
-	lines      []string // the last lines it wrote, as FailedRun read them, which a report blanks the secrets' values in (redact)
+	lines      []string // the last lines it wrote, as FailedRun read them, with the secrets' values as they were then blanked (blanker)
 }
 
 // NewReconciler returns the Reconciler of e, whose containers' folders s
@@ -697,11 +698,14 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 
 // failedDetail says why the container's unit, u, which failed, did: "failed: "
 // and the last lines its run wrote to its logs, with the values of its
-// secrets blanked (redact). The logs are read once per run, which the
-// invocation ID tells apart. A log that cannot be read, or a unit with no
-// run, is said, with systemd's result beside it, and is tried again on the
-// next pass. Until the container's secrets are known, the log is not read,
-// and systemd's result alone is said (withheld).
+// secrets blanked (blanker). The logs are read once per run, which the
+// invocation ID tells apart, and kept only blanked with the values as they
+// were then: those the run was given. They are blanked again with the values
+// as they are when shown. A log that cannot be read, or a unit with no run,
+// is said, with systemd's result beside it, and is tried again on the next
+// pass. While the container's secrets are not known, or the node has not
+// the value of one of the version the list names, at either time, systemd's
+// result alone is said (withheld).
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
 	if !c.secretsKnown {
 		return withheld(u)
@@ -710,37 +714,46 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 		return unreadable(errors.New("the unit has no invocation ID"), u)
 	}
 	if c.failure == nil || c.failure.invocation != u.InvocationID {
+		blank, ok := r.blanker(c.secrets)
+		if !ok {
+			return withheld(u)
+		}
 		lines, err := r.engine.FailedRun(ctx, name, u.ExitStatus)
 		if err != nil {
 			return unreadable(err, u)
 		}
-		c.failure = &failure{invocation: u.InvocationID, lines: lines}
+		c.failure = &failure{invocation: u.InvocationID, lines: blank(lines)}
 	}
-	return "failed: " + strings.Join(r.redact(c.secrets, c.failure.lines), "\n")
+	blank, ok := r.blanker(c.secrets)
+	if !ok {
+		return withheld(u)
+	}
+	return "failed: " + strings.Join(blank(c.failure.lines), "\n")
 }
 
-// withheld is the detail of a failed unit whose run's log is not read yet:
-// its container's secrets, whose values the log may hold, are not known.
+// withheld is the detail of a failed unit whose run's log is not shown: the
+// values of its container's secrets, which the log may hold, are not known.
 func withheld(u UnitState) string {
-	return fmt.Sprintf("failed; its log shows once this node has its list (systemd's result: %s)", u.Result)
+	return fmt.Sprintf("failed (%s)", u.Result)
 }
 
 // secretRedaction stands in a failure report for a secret's value.
 const secretRedaction = "••••"
 
-// redact returns lines with each value of the secrets that uses name, as
-// this node has it now, replaced by secretRedaction, wherever it appears:
-// each line of the value, since a log splits one that spans lines. A line
-// of a value that holds only white space is not blanked, nor is a value
-// printed encoded, as in base64, which is not found; a secret with no value
-// here blanks nothing. It is redone for each report, with the values as the
-// node has them then.
-func (r *Reconciler) redact(uses []SecretUse, lines []string) []string {
+// blanker returns blank, which returns lines with each value of the secrets
+// that uses name, as this node has it now, replaced by secretRedaction,
+// wherever it appears: each line of the value, since a log splits one that
+// spans lines. ok is false if the node has no value of one of them, or not
+// the one of the version uses names, as a node that holds a store has
+// between a secret's change and its new list: which value a run was given
+// is then not known. A line of a value that holds only white space is not
+// blanked, nor is a value printed encoded, as in base64, which is not found.
+func (r *Reconciler) blanker(uses []SecretUse) (blank func(lines []string) []string, ok bool) {
 	var pieces []string
 	for _, use := range uses {
-		value, _, ok := r.values.Value(use.Name)
-		if !ok {
-			continue
+		value, version, has := r.values.Value(use.Name)
+		if !has || version != use.Version {
+			return nil, false
 		}
 		for piece := range strings.Lines(string(value)) {
 			if piece = strings.TrimRight(piece, "\r\n"); strings.TrimSpace(piece) != "" {
@@ -748,21 +761,20 @@ func (r *Reconciler) redact(uses []SecretUse, lines []string) []string {
 			}
 		}
 	}
-	if len(pieces) == 0 {
-		return lines
-	}
 	// Where two start at the same place, the longer is replaced.
 	slices.SortFunc(pieces, func(a, b string) int { return len(b) - len(a) })
 	oldNew := make([]string, 0, 2*len(pieces))
 	for _, piece := range pieces {
 		oldNew = append(oldNew, piece, secretRedaction)
 	}
-	blank := strings.NewReplacer(oldNew...)
-	out := make([]string, len(lines))
-	for i, line := range lines {
-		out[i] = blank.Replace(line)
-	}
-	return out
+	replacer := strings.NewReplacer(oldNew...)
+	return func(lines []string) []string {
+		out := make([]string, len(lines))
+		for i, line := range lines {
+			out[i] = replacer.Replace(line)
+		}
+		return out
+	}, true
 }
 
 // unreadable is the detail of a failed unit whose run's log cannot be
