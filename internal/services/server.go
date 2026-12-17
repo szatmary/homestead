@@ -18,10 +18,12 @@ package services
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -136,24 +138,95 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, daemonAddr string, 
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, api)
 	connecthttp.Mount(mux, nodes, transport.NodeCompression())
+	calls := &callsUnderWay{reading: map[*readEnd]struct{}{}}
 	// The streams of MirrorService send and receive at once: HTTP/2, which
 	// the daemon speaks with no TLS on the machine's loopback (PortClient).
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
-	srv := &http.Server{Handler: mux, Protocols: &protocols, ErrorLog: slog.NewLogLogger(cfg.Log.Handler(), slog.LevelWarn)}
+	srv := &http.Server{Handler: calls.track(mux), Protocols: &protocols, ErrorLog: slog.NewLogLogger(cfg.Log.Handler(), slog.LevelWarn)}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 	cfg.Log.Info("the services listen", "addr", ln.Addr().String(), "image_tag", cfg.ImageTag)
 	select {
 	case <-ctx.Done():
+		// The copies close first, then the reading of every call under way,
+		// so that each stream of another node's ends with an answer saying
+		// its copy closed (storage.MirrorServer.Apply), not cut short; the
+		// calls get stopGrace to end before the connections close.
+		synced.close()
+		calls.endReading()
+		graceful, cancel := context.WithTimeout(context.Background(), stopGrace)
+		defer cancel()
+		if err := srv.Shutdown(graceful); err != nil {
+			cfg.Log.Warn("services: calls under way didn't end as the services stopped: they are cut", "err", err)
+		}
 		err := srv.Close()
 		<-served
-		synced.close()
 		return err
 	case err := <-served:
 		synced.close()
 		return fmt.Errorf("services: serve on %s: %w", ln.Addr(), err)
+	}
+}
+
+// stopGrace is how long the calls under way get to end as the services
+// stop, once their reading has ended, before their connections close.
+const stopGrace = 5 * time.Second
+
+// callsUnderWay keeps the request bodies of the calls under way, so that
+// the services stopping end their reading: a stream's handler blocked
+// reading its next request then returns, and answers.
+type callsUnderWay struct {
+	mu      sync.Mutex
+	reading map[*readEnd]struct{}
+	ended   bool
+}
+
+// readEnd is a call's request body, whose reading the services may end.
+type readEnd struct {
+	io.ReadCloser
+	once sync.Once
+	err  error
+}
+
+func (b *readEnd) Close() error {
+	b.once.Do(func() { b.err = b.ReadCloser.Close() })
+	return b.err
+}
+
+// track serves each call with next, keeping its request body until it
+// returns; a call that comes once the reading has ended reads nothing.
+func (c *callsUnderWay) track(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := &readEnd{ReadCloser: r.Body}
+		c.mu.Lock()
+		ended := c.ended
+		if !ended {
+			c.reading[body] = struct{}{}
+		}
+		c.mu.Unlock()
+		if ended {
+			_ = body.Close()
+		}
+		defer func() {
+			c.mu.Lock()
+			delete(c.reading, body)
+			c.mu.Unlock()
+		}()
+		r.Body = body
+		next.ServeHTTP(w, r)
+	})
+}
+
+// endReading closes the request body of every call under way, and of
+// every call after: a read of one fails at once.
+func (c *callsUnderWay) endReading() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ended = true
+	for body := range c.reading {
+		_ = body.Close()
 	}
 }
 

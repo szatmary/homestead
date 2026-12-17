@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -24,6 +25,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/storage"
@@ -79,12 +81,18 @@ type testNode struct {
 // test ends or stop is called.
 func (n *testNodes) start(t *testing.T, id uuid.UUID, dir string) *testNode {
 	t.Helper()
+	return n.startLogging(t, id, dir, slog.New(slog.DiscardHandler))
+}
+
+// startLogging is start, with services that log to log.
+func (n *testNodes) startLogging(t *testing.T, id uuid.UUID, dir string, log *slog.Logger) *testNode {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := testConfig(t)
-	cfg.DataDir = dir
+	cfg.DataDir, cfg.Log = dir, log
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, ln, cfg, testDaemonAddr, forwarder{nodes: n, from: id}) }()
@@ -716,4 +724,34 @@ func TestContainerMadeAgainTakesTheCopiesKept(t *testing.T) {
 	b.holds(t, "new.txt", "the container made again")
 	a.wantMarked(t, later)
 	b.wantMarked(t, later)
+}
+
+// Services that stop end the streams other nodes' copies in charge keep
+// to them: the copy in charge hears the copy there closed, not a stream
+// cut short.
+func TestStoppingServicesEndTheirStreams(t *testing.T) {
+	nodes := newTestNodes()
+	lines := &logtest.Lines{}
+	a := nodes.startLogging(t, uuid.New(), t.TempDir(), slog.New(lines))
+	b := nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
+	a.setSynced(t, folder)
+	b.setSynced(t, folder)
+	a.openShare(t, worker).writeFile("notes.txt", "kept on two nodes")
+	b.holds(t, "notes.txt", "kept on two nodes")
+	lines.Take()
+	b.stop()
+	var gone string
+	eventually(t, "the copy in charge hears the other copy is gone", func() bool {
+		for _, l := range lines.Take() {
+			if strings.HasPrefix(l, "WARN storage: a Synced folder's mirror isn't connected") {
+				gone = l
+			}
+		}
+		return gone != ""
+	})
+	if !strings.Contains(gone, "closed") || strings.Contains(gone, "protocol error") {
+		t.Errorf("the copy in charge heard %q, want the other copy closed, not a stream cut short", gone)
+	}
 }

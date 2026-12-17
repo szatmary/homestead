@@ -237,7 +237,8 @@ func (s *MirrorServer) Positions() []CopyPosition {
 }
 
 // Apply applies the calls of one Synced folder that its owner streams, as
-// peer.proto states.
+// peer.proto states. A stream whose reading fails once its copy has closed,
+// as the MirrorServer did, ends Unavailable, saying so.
 func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorServiceApplyServerStream) error {
 	node, err := caller(ctx)
 	if err != nil {
@@ -283,10 +284,14 @@ func (s *MirrorServer) Apply(ctx context.Context, stream pbconnect.MirrorService
 			}
 		}
 		req, err = stream.Receive()
-		if errors.Is(err, io.EOF) {
+		switch {
+		case errors.Is(err, io.EOF):
 			return nil
-		}
-		if err != nil {
+		case err != nil && c.ctx.Err() != nil:
+			// The copy closed, and then the stream's reading: as the
+			// services stop, which end the reading of each call under way.
+			return connect.Errorf(connect.CodeUnavailable, "storage: this node's copy of %s in %s closed: the node stops, or keeps it no more", key.folder, key.container)
+		case err != nil:
 			return err
 		}
 	}
