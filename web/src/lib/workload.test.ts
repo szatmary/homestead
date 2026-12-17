@@ -173,7 +173,7 @@ describe("ifNodeGoesDown", () => {
   // nodes named, with the spares the leader recorded, if any.
   function placed(copies: number, failover: Failover, running: string[], spares?: string[]): HeldWorkload {
     return {
-      ...container("jellyfin", IMAGE, []),
+      ...container("mediaserver", IMAGE, []),
       fields: copiesOf(IMAGE, copies, failover),
       nodes: running.map((name) => create(WorkloadOnNodeSchema, { nodeId: `id-${name}`, nodeName: name, state: RUNNING })),
       spares:

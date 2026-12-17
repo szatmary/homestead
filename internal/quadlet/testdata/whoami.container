@@ -4,7 +4,7 @@ Copies=all
 [Container]
 Image=docker.io/traefik/whoami:latest
 PublishPort=8089:80
-Environment=TZ=America/Los_Angeles
+Environment=TZ=Europe/Lisbon
 Memory=128m
 
 [Service]

@@ -52,18 +52,18 @@ func TestLowPorts(t *testing.T) {
 // the same secret at the same version, and another for another version, or
 // another secret: Podman's names hold no "/", which a secret's may.
 func TestPodmanSecretName(t *testing.T) {
-	name := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1765900000000.0.v")
+	name := workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "1765900000000.0.v")
 	if !workload.IsPodmanSecretName(name) {
 		t.Errorf("PodmanSecretName = %q, which IsPodmanSecretName refuses", name)
 	}
-	if again := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1765900000000.0.v"); again != name {
+	if again := workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "1765900000000.0.v"); again != name {
 		t.Errorf("PodmanSecretName gave %q, then %q, for the same secret at the same version", name, again)
 	}
 	for _, other := range [][2]string{
-		{"jellyfin/PLEX_CLAIM", "1765900000001.0.v"},
-		{"jellyfin/PLEX_TOKEN", "1765900000000.0.v"},
+		{"mediaserver/CLAIM_TOKEN", "1765900000001.0.v"},
+		{"mediaserver/SERVER_TOKEN", "1765900000000.0.v"},
 		// The NUL between name and version keeps these two apart.
-		{"jellyfin/PLEX_CLAIM1", "765900000000.0.v"},
+		{"mediaserver/CLAIM_TOKEN1", "765900000000.0.v"},
 	} {
 		if got := workload.PodmanSecretName(other[0], other[1]); got == name {
 			t.Errorf("PodmanSecretName(%q, %q) = %q, the name of another secret or version", other[0], other[1], got)

@@ -473,7 +473,7 @@ func TestWriteDuringAListingShows(t *testing.T) {
 }
 
 // Through a mount, a folder made setgid keeps it, both in the folder and as
-// the mount shows it, as an app that checks for it asks (GitLab's
+// the mount shows it, as an app that checks for it asks (a git server's
 // repositories are 2770); a file made setgid doesn't.
 func TestSetgidThroughAMountOnlyOnFolders(t *testing.T) {
 	needFUSE(t)

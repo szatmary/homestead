@@ -663,11 +663,11 @@ func wantClosed(t *testing.T, m *machine) {
 }
 
 // mountinfo is /proc/self/mountinfo of a machine with a disk at /, mount
-// 22, and ZFS datasets at /tank/media, 31, with ACLs off, and /tank/films,
+// 22, and ZFS datasets at /vault/media, 31, with ACLs off, and /vault/films,
 // 32, with NFSv4 ACLs.
 const mountinfo = `22 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw
-31 22 0:41 / /tank/media rw,relatime shared:13 - zfs tank/media rw,xattr,noacl
-32 22 0:42 / /tank/films rw,relatime shared:14 - zfs tank/films rw,xattr,nfs4acl
+31 22 0:41 / /vault/media rw,relatime shared:13 - zfs vault/media rw,xattr,noacl
+32 22 0:42 / /vault/films rw,relatime shared:14 - zfs vault/films rw,xattr,nfs4acl
 `
 
 // sharesHere is a Linux machine with all Homestead needs, whose daemon
@@ -913,32 +913,32 @@ func TestFixShareFoldersChecksEachFolder(t *testing.T) {
 // not writable afterwards is said, and the fix fails.
 func TestFixShareFoldersOnZFS(t *testing.T) {
 	m := sharesHere()
-	m.zfsACLs = map[string]string{"tank/media": "off", "tank/films": "nfsv4"}
+	m.zfsACLs = map[string]string{"vault/media": "off", "vault/films": "nfsv4"}
 	m.shareFolders = map[string]*fakeFolder{
-		"/tank/media/films": {path: "/tank/media/films", mount: 31, noACLs: true},
-		"/tank/media/shows": {path: "/tank/media/shows", mount: 31, noACLs: true},
-		"/tank/films":       {path: "/tank/films", mount: 32},
+		"/vault/media/films": {path: "/vault/media/films", mount: 31, noACLs: true},
+		"/vault/media/shows": {path: "/vault/media/shows", mount: 31, noACLs: true},
+		"/vault/films":       {path: "/vault/films", mount: 32},
 	}
 	m.folders = [][]*pb.LocalShareFolder{
-		{{Path: "/tank/films", Problem: cantWrite}, {Path: "/tank/media/films", Problem: cantWrite}, {Path: "/tank/media/shows", Problem: cantWrite}},
-		{{Path: "/tank/films", Problem: cantWrite}, {Path: "/tank/media/films", Problem: cantWrite}, {Path: "/tank/media/shows"}},
+		{{Path: "/vault/films", Problem: cantWrite}, {Path: "/vault/media/films", Problem: cantWrite}, {Path: "/vault/media/shows", Problem: cantWrite}},
+		{{Path: "/vault/films", Problem: cantWrite}, {Path: "/vault/media/films", Problem: cantWrite}, {Path: "/vault/media/shows"}},
 	}
 	r := fixUser(t, m, nil, true, true).run("y\n", "fix")
 	wantIn(t, "the output", r.stdout,
-		"Share folders: /tank/films: its ZFS dataset's ACLs are \"nfsv4\"; left as it is\n",
-		"Share folders: Homestead can't write /tank/media/films\n  zfs set acltype=posixacl tank/media\n  ACL entries for homestead on /tank/media/films\n",
-		"Share folders: Homestead can't write /tank/media/shows\n  ACL entries for homestead on /tank/media/shows\n",
-		"Share folders: ACLs are on for tank/media now\n",
-		"Share folders: /tank/media/films: Homestead still can't write there\n",
-		"Share folders: /tank/media/shows: Homestead can write there now\n",
+		"Share folders: /vault/films: its ZFS dataset's ACLs are \"nfsv4\"; left as it is\n",
+		"Share folders: Homestead can't write /vault/media/films\n  zfs set acltype=posixacl vault/media\n  ACL entries for homestead on /vault/media/films\n",
+		"Share folders: Homestead can't write /vault/media/shows\n  ACL entries for homestead on /vault/media/shows\n",
+		"Share folders: ACLs are on for vault/media now\n",
+		"Share folders: /vault/media/films: Homestead still can't write there\n",
+		"Share folders: /vault/media/shows: Homestead can write there now\n",
 	)
 	want := []string{
-		"zfs get -H -o value acltype tank/films",
-		"zfs get -H -o value acltype tank/media",
-		"zfs get -H -o value acltype tank/media",
-		"zfs set acltype=posixacl tank/media",
-		"grant /tank/media/films for homestead",
-		"grant /tank/media/shows for homestead",
+		"zfs get -H -o value acltype vault/films",
+		"zfs get -H -o value acltype vault/media",
+		"zfs get -H -o value acltype vault/media",
+		"zfs set acltype=posixacl vault/media",
+		"grant /vault/media/films for homestead",
+		"grant /vault/media/shows for homestead",
 	}
 	if r.code != 1 || !slices.Equal(m.ran, want) {
 		t.Errorf("homestead fix = %v, ran %q; want exit 1, %q", r, m.ran, want)

@@ -122,7 +122,7 @@ describe("Workload", () => {
 
   describe("while fewer copies run than it should", () => {
     it("says after the count why no more run: the leader's reasons in a few words, each once with its nodes", async () => {
-      const w = container("jellyfin", IMAGE, [], {
+      const w = container("mediaserver", IMAGE, [], {
         fields: create(WorkloadFieldsSchema, {
           image: IMAGE,
           copies: 1,
@@ -137,7 +137,7 @@ describe("Workload", () => {
           { nodeId: "id-studio", nodeName: "studio-b2", reason: "doesn't have the device gpu" },
         ],
       });
-      renderPage(viewOf(w), "#/workloads/jellyfin");
+      renderPage(viewOf(w), "#/workloads/mediaserver");
       await screen.findByRole("table");
       expect(screen.getByText(/^running /).textContent).toBe(
         "running 0 of 1 copy · needs Linux (frame); no gpu (hub1, hub2, studio-b2)",
@@ -166,14 +166,14 @@ describe("Workload", () => {
   });
 
   it("says nothing more than the count while every copy is placed, though one is starting", async () => {
-    const w = container("jellyfin", IMAGE, [STARTING], {
+    const w = container("mediaserver", IMAGE, [STARTING], {
       fields: copiesOf(IMAGE, 1),
       unplaced: [
         { nodeId: "id-frame", nodeName: "frame", reason: "can't run here: containers run on Linux nodes only, for now" },
         { nodeId: "id-hub1", nodeName: "hub1", reason: "doesn't have the device gpu" },
       ],
     });
-    renderPage(viewOf(w), "#/workloads/jellyfin");
+    renderPage(viewOf(w), "#/workloads/mediaserver");
     await screen.findByRole("table");
     expect(screen.getByText(/^running /).textContent).toBe("running 0 of 1 copy");
   });

@@ -31,7 +31,7 @@ Local=/cache
 Remote=2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70:/media:ro
 
 [Container]
-Image=docker.io/jellyfin/jellyfin:latest
+Image=docker.io/example/mediaserver:latest
 ```
 
 - `Nodes=` names nodes by ID.

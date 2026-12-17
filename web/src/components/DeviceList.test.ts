@@ -35,7 +35,7 @@ describe("DeviceList", () => {
     const gpu = within(row("Intel"));
     expect(gpu.getByText("in containers as gpu")).toBeTruthy();
     expect(gpu.getByRole("button", { name: "Stop… gpu" })).toBeTruthy();
-    expect(gpu.getByText("used by jellyfin, plex")).toBeTruthy();
+    expect(gpu.getByText("used by mediaserver, tvserver")).toBeTruthy();
     expect(gpu.queryByRole("button", { name: /^Use in containers…/ })).toBeNull();
   });
 
@@ -103,7 +103,7 @@ describe("DeviceList", () => {
     render(DeviceList, { props: props({ unshareDevice }) });
     await fireEvent.click(within(row("Intel")).getByRole("button", { name: "Stop… gpu" }));
     const dialog = screen.getByRole("dialog", { name: "Stop containers using gpu?" });
-    expect(within(dialog).getByText("Containers that use it stop: jellyfin, plex.")).toBeTruthy();
+    expect(within(dialog).getByText("Containers that use it stop: mediaserver, tvserver.")).toBeTruthy();
     expect(unshareDevice).not.toHaveBeenCalled();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
     await vi.waitFor(() => expect(unshareDevice).toHaveBeenCalledTimes(1));

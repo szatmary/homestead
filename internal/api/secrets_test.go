@@ -19,7 +19,7 @@ import (
 const distinctive = "zebra-quartz-7731"
 
 // claimFile is a container that takes its claim token from a secret.
-const claimFile = "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\n"
+const claimFile = "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\n"
 
 // sharedFile is a container that takes DB_PASSWORD from the secret shared.
 const sharedFile = "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=shared,type=env,target=DB_PASSWORD\n"
@@ -107,19 +107,19 @@ func TestCreateStoresASecretWithTheContainer(t *testing.T) {
 	n.holdDataKey(t)
 	s := n.service(t)
 	before := n.writesMade()
-	createWith(t, s, "jellyfin", claimFile, map[string][]byte{"jellyfin/PLEX_CLAIM": []byte("abc")})
+	createWith(t, s, "mediaserver", claimFile, map[string][]byte{"mediaserver/CLAIM_TOKEN": []byte("abc")})
 	if got := n.writesMade() - before; got != 1 {
 		t.Errorf("Create made %d writes, want 1", got)
 	}
-	if value, ok := n.secretValue(t, "jellyfin/PLEX_CLAIM"); !ok || value != "abc" {
-		t.Errorf("the secret jellyfin/PLEX_CLAIM = %q, %v; want abc", value, ok)
+	if value, ok := n.secretValue(t, "mediaserver/CLAIM_TOKEN"); !ok || value != "abc" {
+		t.Errorf("the secret mediaserver/CLAIM_TOKEN = %q, %v; want abc", value, ok)
 	}
 	names, err := (secretsService{node: n}).ListNames(t.Context(), &pb.SecretsServiceListNamesRequest{})
-	if err != nil || !slices.Equal(names.GetNames(), []string{"jellyfin/PLEX_CLAIM"}) {
-		t.Errorf("ListNames = %v, %v; want jellyfin/PLEX_CLAIM", names.GetNames(), err)
+	if err != nil || !slices.Equal(names.GetNames(), []string{"mediaserver/CLAIM_TOKEN"}) {
+		t.Errorf("ListNames = %v, %v; want mediaserver/CLAIM_TOKEN", names.GetNames(), err)
 	}
 
-	want := []*pb.WorkloadEnv{{Key: "PLEX_CLAIM", Secret: "jellyfin/PLEX_CLAIM"}}
+	want := []*pb.WorkloadEnv{{Key: "CLAIM_TOKEN", Secret: "mediaserver/CLAIM_TOKEN"}}
 	if env := list(t, s).GetWorkloads()[0].GetFields().GetEnvironment(); !protoSliceEqual(env, want) {
 		t.Errorf("List shows the environment %v, want %v", env, want)
 	}
@@ -149,14 +149,14 @@ func TestSaveRefusesAMissingSecret(t *testing.T) {
 	n := newFakeNode(t)
 	n.holdDataKey(t)
 	s := n.service(t)
-	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "jellyfin", Source: fileSource(claimFile)})
-	wantCode(t, "Create naming a missing secret", err, connect.CodeInvalidArgument, "no secret is called jellyfin/PLEX_CLAIM")
+	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "mediaserver", Source: fileSource(claimFile)})
+	wantCode(t, "Create naming a missing secret", err, connect.CodeInvalidArgument, "no secret is called mediaserver/CLAIM_TOKEN")
 	if got := list(t, s).GetWorkloads(); len(got) != 0 {
 		t.Errorf("List = %v, want no container", got)
 	}
-	version := create(t, s, "jellyfin", plainFile)
-	_, err = s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "jellyfin", Version: version, Source: fileSource(claimFile)})
-	wantCode(t, "Update naming a missing secret", err, connect.CodeInvalidArgument, "no secret is called jellyfin/PLEX_CLAIM")
+	version := create(t, s, "mediaserver", plainFile)
+	_, err = s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "mediaserver", Version: version, Source: fileSource(claimFile)})
+	wantCode(t, "Update naming a missing secret", err, connect.CodeInvalidArgument, "no secret is called mediaserver/CLAIM_TOKEN")
 }
 
 // A value comes only for a secret the definition names, which a caller may
@@ -166,8 +166,8 @@ func TestSaveRefusesBadSecretValues(t *testing.T) {
 	n := newFakeNode(t)
 	n.holdDataKey(t)
 	s := n.service(t)
-	version := create(t, s, "jellyfin", plainFile)
-	n.setSecret(t, "jellyfin/PLEX_CLAIM", "old")
+	version := create(t, s, "mediaserver", plainFile)
+	n.setSecret(t, "mediaserver/CLAIM_TOKEN", "old")
 	big := []byte(distinctive + strings.Repeat("x", records.MaxSecretBytes+1-len(distinctive)))
 	for _, tc := range []struct {
 		what   string
@@ -177,16 +177,16 @@ func TestSaveRefusesBadSecretValues(t *testing.T) {
 		{"a secret the file doesn't name", map[string][]byte{"other": []byte(distinctive)}, "other"},
 		{"a cluster's own secret", map[string][]byte{"system/ca-key": []byte(distinctive)}, "system/ca-key"},
 		{"a name the rule refuses", map[string][]byte{"a b": []byte(distinctive)}, `"a b"`},
-		{"an empty value", map[string][]byte{"jellyfin/PLEX_CLAIM": nil}, "jellyfin/PLEX_CLAIM"},
-		{"a value of 16385 bytes", map[string][]byte{"jellyfin/PLEX_CLAIM": big}, "jellyfin/PLEX_CLAIM"},
+		{"an empty value", map[string][]byte{"mediaserver/CLAIM_TOKEN": nil}, "mediaserver/CLAIM_TOKEN"},
+		{"a value of 16385 bytes", map[string][]byte{"mediaserver/CLAIM_TOKEN": big}, "mediaserver/CLAIM_TOKEN"},
 	} {
 		before := n.writesMade()
-		_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "mediaserver", Source: fileSource(claimFile), SecretValues: tc.values})
+		_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "videos", Source: fileSource(claimFile), SecretValues: tc.values})
 		wantCode(t, "Create with "+tc.what, err, connect.CodeInvalidArgument, tc.says)
 		if err != nil && strings.Contains(err.Error(), distinctive) {
 			t.Errorf("Create with %s: the error %q shows the value", tc.what, err)
 		}
-		_, err = s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "jellyfin", Version: version, Source: fileSource(claimFile), SecretValues: tc.values})
+		_, err = s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "mediaserver", Version: version, Source: fileSource(claimFile), SecretValues: tc.values})
 		wantCode(t, "Update with "+tc.what, err, connect.CodeInvalidArgument, tc.says)
 		if err != nil && strings.Contains(err.Error(), distinctive) {
 			t.Errorf("Update with %s: the error %q shows the value", tc.what, err)
@@ -195,8 +195,8 @@ func TestSaveRefusesBadSecretValues(t *testing.T) {
 			t.Errorf("with %s, %d writes were made, want none", tc.what, got)
 		}
 	}
-	if value, _ := n.secretValue(t, "jellyfin/PLEX_CLAIM"); value != "old" {
-		t.Errorf("the secret jellyfin/PLEX_CLAIM = %q, want it unchanged", value)
+	if value, _ := n.secretValue(t, "mediaserver/CLAIM_TOKEN"); value != "old" {
+		t.Errorf("the secret mediaserver/CLAIM_TOKEN = %q, want it unchanged", value)
 	}
 }
 
@@ -207,14 +207,14 @@ func TestStaleUpdateWritesNoSecret(t *testing.T) {
 	n := newFakeNode(t)
 	n.holdDataKey(t)
 	s := n.service(t)
-	stale := createWith(t, s, "jellyfin", claimFile, map[string][]byte{"jellyfin/PLEX_CLAIM": []byte("old")})
-	current := updateWith(t, s, "jellyfin", stale, fileSource(claimFile+"# edited\n"), nil)
-	values := map[string][]byte{"jellyfin/PLEX_CLAIM": []byte(distinctive)}
-	_, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "jellyfin", Version: stale, Source: fileSource(claimFile), SecretValues: values})
+	stale := createWith(t, s, "mediaserver", claimFile, map[string][]byte{"mediaserver/CLAIM_TOKEN": []byte("old")})
+	current := updateWith(t, s, "mediaserver", stale, fileSource(claimFile+"# edited\n"), nil)
+	values := map[string][]byte{"mediaserver/CLAIM_TOKEN": []byte(distinctive)}
+	_, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "mediaserver", Version: stale, Source: fileSource(claimFile), SecretValues: values})
 	wantCode(t, "Update at a stale version", err, connect.CodeAborted, "this container changed since you opened it")
 
-	k := store.Key{Kind: store.KindWorkload, ID: "jellyfin"}
-	edited, err := records.WorkloadValue("jellyfin", []byte(claimFile+"# edited again\n"), start)
+	k := store.Key{Kind: store.KindWorkload, ID: "mediaserver"}
+	edited, err := records.WorkloadValue("mediaserver", []byte(claimFile+"# edited again\n"), start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,10 +223,10 @@ func TestStaleUpdateWritesNoSecret(t *testing.T) {
 			t.Error(err)
 		}
 	}}
-	_, err = workloadsService{node: racing}.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "jellyfin", Version: current, Source: fileSource(claimFile), SecretValues: values})
+	_, err = workloadsService{node: racing}.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "mediaserver", Version: current, Source: fileSource(claimFile), SecretValues: values})
 	wantCode(t, "Update whose container changed before the write", err, connect.CodeAborted, "this container changed since you opened it")
-	if value, _ := n.secretValue(t, "jellyfin/PLEX_CLAIM"); value != "old" {
-		t.Errorf("the secret jellyfin/PLEX_CLAIM = %q, want it unchanged", value)
+	if value, _ := n.secretValue(t, "mediaserver/CLAIM_TOKEN"); value != "old" {
+		t.Errorf("the secret mediaserver/CLAIM_TOKEN = %q, want it unchanged", value)
 	}
 }
 
@@ -283,9 +283,9 @@ func TestUpdateDeletesASecretWithItsLastUse(t *testing.T) {
 // one is a problem that does not show it.
 func TestFormCallsCarrySecretNames(t *testing.T) {
 	s := newFakeNode(t).service(t)
-	f := &pb.WorkloadFields{Image: "r.io/x", AllNodes: true, Environment: []*pb.WorkloadEnv{{Key: "PLEX_CLAIM", Secret: "jellyfin/PLEX_CLAIM"}}}
+	f := &pb.WorkloadFields{Image: "r.io/x", AllNodes: true, Environment: []*pb.WorkloadEnv{{Key: "CLAIM_TOKEN", Secret: "mediaserver/CLAIM_TOKEN"}}}
 	made, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: f})
-	if err != nil || !strings.Contains(made.GetFile(), "\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\n") {
+	if err != nil || !strings.Contains(made.GetFile(), "\nSecret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\n") {
 		t.Fatalf("FileFromFields = %v, %v; want the Secret= line", made, err)
 	}
 	read, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: made.GetFile()})
@@ -318,11 +318,11 @@ func TestRemoveDeletesTheSecretsOnlyItNamed(t *testing.T) {
 	n.holdDataKey(t)
 	s := n.service(t)
 	both := claimFile + "Secret=shared,type=env,target=DB_PASSWORD\n"
-	createWith(t, s, "jellyfin", both, map[string][]byte{"jellyfin/PLEX_CLAIM": []byte("a"), "shared": []byte("b")})
+	createWith(t, s, "mediaserver", both, map[string][]byte{"mediaserver/CLAIM_TOKEN": []byte("a"), "shared": []byte("b")})
 	createWith(t, s, "immich-server", sharedFile, nil)
-	createWith(t, s, "mediaserver", "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=mediaserver/TOKEN,type=env,target=TOKEN\n", map[string][]byte{"mediaserver/TOKEN": []byte("c")})
+	createWith(t, s, "videos", "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=mediaserver/TOKEN,type=env,target=TOKEN\n", map[string][]byte{"mediaserver/TOKEN": []byte("c")})
 
-	if _, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "mediaserver"}); err != nil {
+	if _, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "videos"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := n.secretValue(t, "mediaserver/TOKEN"); !ok {
@@ -330,7 +330,7 @@ func TestRemoveDeletesTheSecretsOnlyItNamed(t *testing.T) {
 	}
 
 	before := n.writesMade()
-	if _, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "jellyfin", DeleteData: true}); err != nil {
+	if _, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "mediaserver", DeleteData: true}); err != nil {
 		t.Fatal(err)
 	}
 	// One write marks the folders for deletion, and one removes the
@@ -338,8 +338,8 @@ func TestRemoveDeletesTheSecretsOnlyItNamed(t *testing.T) {
 	if got := n.writesMade() - before; got != 2 {
 		t.Errorf("Remove with delete_data made %d writes, want 2", got)
 	}
-	if _, ok := n.secretValue(t, "jellyfin/PLEX_CLAIM"); ok {
-		t.Error("Remove with delete_data kept the secret only jellyfin named")
+	if _, ok := n.secretValue(t, "mediaserver/CLAIM_TOKEN"); ok {
+		t.Error("Remove with delete_data kept the secret only mediaserver named")
 	}
 	if value, ok := n.secretValue(t, "shared"); !ok || value != "b" {
 		t.Errorf("the secret shared = %q, %v; want it kept, as immich-server names it", value, ok)
@@ -360,22 +360,22 @@ func TestDeleteRefusesASecretInUse(t *testing.T) {
 	wantCode(t, "Delete of a secret two containers name", err, connect.CodeFailedPrecondition, "used by immich-db, immich-server")
 
 	n.setSecret(t, "loose", "v")
-	value, err := records.WorkloadValue("jellyfin", []byte(strings.Replace(sharedFile, "shared", "loose", 1)), start)
+	value, err := records.WorkloadValue("mediaserver", []byte(strings.Replace(sharedFile, "shared", "loose", 1)), start)
 	if err != nil {
 		t.Fatal(err)
 	}
 	racing := &interleavingNode{fakeNode: n, between: func() {
-		if _, err := n.st.Put(n.stamp, store.Key{Kind: store.KindWorkload, ID: "jellyfin"}, value, false); err != nil {
+		if _, err := n.st.Put(n.stamp, store.Key{Kind: store.KindWorkload, ID: "mediaserver"}, value, false); err != nil {
 			t.Error(err)
 		}
 	}}
 	_, err = secretsService{node: racing}.Delete(t.Context(), &pb.SecretsServiceDeleteRequest{Name: "loose"})
-	wantCode(t, "Delete of a secret a container named meanwhile", err, connect.CodeFailedPrecondition, "used by jellyfin")
+	wantCode(t, "Delete of a secret a container named meanwhile", err, connect.CodeFailedPrecondition, "used by mediaserver")
 	if _, ok := n.secretValue(t, "loose"); !ok {
-		t.Error("the secret loose is gone, though jellyfin names it")
+		t.Error("the secret loose is gone, though mediaserver names it")
 	}
 
-	if _, err := (workloadsService{node: n}).Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "jellyfin"}); err != nil {
+	if _, err := (workloadsService{node: n}).Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "mediaserver"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := secretsSvc.Delete(t.Context(), &pb.SecretsServiceDeleteRequest{Name: "loose"}); err != nil {

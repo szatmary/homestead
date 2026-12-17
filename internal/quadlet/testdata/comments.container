@@ -10,4 +10,4 @@ Image=docker.io/traefik/whoami:latest
 PublishPort=8089:80/tcp
 
 # the time zone
-Environment=TZ=America/Los_Angeles
+Environment=TZ=Europe/Lisbon

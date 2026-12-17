@@ -19,7 +19,7 @@ import (
 func twoRecords(t *testing.T) []store.Record {
 	t.Helper()
 	return []store.Record{
-		{Key: store.Key{Kind: store.KindWorkload, ID: "jellyfin"}, Value: workloadValue(t, examples.Hello())},
+		{Key: store.Key{Kind: store.KindWorkload, ID: "mediaserver"}, Value: workloadValue(t, examples.Hello())},
 		{Key: store.Key{Kind: store.KindWorkload, ID: "immich-server"}, Deleted: true},
 	}
 }

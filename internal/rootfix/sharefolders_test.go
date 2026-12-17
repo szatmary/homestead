@@ -279,12 +279,12 @@ func testAccount(t *testing.T) Account {
 // it; a ZFS dataset's name is its source.
 func TestMountByID(t *testing.T) {
 	const mountinfo = `22 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw
-31 22 0:41 / /tank/media rw,relatime shared:13 - zfs tank/media rw,xattr,noacl
+31 22 0:41 / /vault/media rw,relatime shared:13 - zfs vault/media rw,xattr,noacl
 33 22 8:1 / /srv/old\040disk rw,relatime shared:15 - ext4 /dev/sda1 rw
 `
 	for id, want := range map[uint64]Mount{
 		22: {ID: 22, Point: "/", Type: "ext4", Source: "/dev/mmcblk0p2"},
-		31: {ID: 31, Point: "/tank/media", Type: "zfs", Source: "tank/media"},
+		31: {ID: 31, Point: "/vault/media", Type: "zfs", Source: "vault/media"},
 		33: {ID: 33, Point: "/srv/old disk", Type: "ext4", Source: "/dev/sda1"},
 	} {
 		if m, err := MountByID([]byte(mountinfo), id); err != nil || m != want {
@@ -309,10 +309,10 @@ func TestZFSACLState(t *testing.T) {
 			t.Errorf("ZFSACLState(%s) = %v, %v; want %v", value, off, posix, want)
 		}
 	}
-	if got := strings.Join(ZFSACLCommand("tank/media"), " "); got != "zfs set acltype=posixacl tank/media" {
+	if got := strings.Join(ZFSACLCommand("vault/media"), " "); got != "zfs set acltype=posixacl vault/media" {
 		t.Errorf("ZFSACLCommand = %q", got)
 	}
-	if got := strings.Join(ZFSACLTypeCommand("tank/media"), " "); got != "zfs get -H -o value acltype tank/media" {
+	if got := strings.Join(ZFSACLTypeCommand("vault/media"), " "); got != "zfs get -H -o value acltype vault/media" {
 		t.Errorf("ZFSACLTypeCommand = %q", got)
 	}
 }

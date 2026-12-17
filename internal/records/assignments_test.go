@@ -84,7 +84,7 @@ func TestAssignmentsSortedAndLive(t *testing.T) {
 // device record is.
 func TestAssignmentDevicesRoundTrip(t *testing.T) {
 	gpu := devices.Share{Name: "gpu", Node: uuid.New(), Path: "pci0000:00/0000:00:02.0", Many: true}
-	r, err := AssignmentRecord("jellyfin", &pb.AssignmentRecord{Devices: []*pb.DeviceRecord{devices.ShareToProto(gpu), devices.ShareToProto(sdr)}})
+	r, err := AssignmentRecord("mediaserver", &pb.AssignmentRecord{Devices: []*pb.DeviceRecord{devices.ShareToProto(gpu), devices.ShareToProto(sdr)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestAssignmentDevicesRoundTrip(t *testing.T) {
 	}
 	bad := devices.ShareToProto(sdr)
 	bad.Port = "1-1"
-	if _, err := AssignmentRecord("jellyfin", &pb.AssignmentRecord{Devices: []*pb.DeviceRecord{bad}}); err == nil || !strings.Contains(err.Error(), "two kinds of identity") {
+	if _, err := AssignmentRecord("mediaserver", &pb.AssignmentRecord{Devices: []*pb.DeviceRecord{bad}}); err == nil || !strings.Contains(err.Error(), "two kinds of identity") {
 		t.Errorf("AssignmentRecord of a share with two identities = %v, want Check's error", err)
 	}
 }

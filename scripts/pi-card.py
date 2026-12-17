@@ -373,7 +373,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="pi-card.py", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("device", help="whole SD card, e.g. /dev/disk9 (see: diskutil list external physical)")
-    parser.add_argument("hostname", help="the node's hostname, e.g. hs1")
+    parser.add_argument("hostname", help="the node's hostname, e.g. pi-garage")
     args = parser.parse_args()
     try:
         make_card(args.device, args.hostname)

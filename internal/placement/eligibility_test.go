@@ -6,7 +6,7 @@ import "testing"
 // in a few words (shortReason in web/src/lib/workload.ts): a change to one of
 // them must change the page's too, or the page shows the long text.
 func TestWhyCannotRunReasonsThePageShortens(t *testing.T) {
-	c := ctr("jellyfin", 0, 1)
+	c := ctr("mediaserver", 0, 1)
 	c.Devices = []Device{{Share: "gpu", Node: id(9), Many: true}}
 	mac := node(1)
 	mac.OS = "darwin"

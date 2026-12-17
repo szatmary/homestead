@@ -192,7 +192,7 @@ func TestWriteBatch(t *testing.T) {
 
 	stored, err := s.WriteBatch(c, []Record{
 		{Key: Key{KindSecret, "new"}, Value: []byte("sealed")},
-		{Key: Key{KindWorkload, "jellyfin"}, Value: []byte("file")},
+		{Key: Key{KindWorkload, "mediaserver"}, Value: []byte("file")},
 		{Key: gone.Key, Deleted: true},
 	})
 	if err != nil {

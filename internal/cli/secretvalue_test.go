@@ -25,8 +25,8 @@ func secretValueDaemon(t *testing.T, name string, value []byte) string {
 // newline is added, and none taken away.
 func TestSecretValueWritesTheValueExactly(t *testing.T) {
 	value := []byte("claim-4471\n \x00\xff")
-	dir := secretValueDaemon(t, "jellyfin/PLEX_CLAIM", value)
-	r := userOn(t, shortDir(t)).run("", "secret-value", "--data-dir", dir, "jellyfin/PLEX_CLAIM")
+	dir := secretValueDaemon(t, "mediaserver/CLAIM_TOKEN", value)
+	r := userOn(t, shortDir(t)).run("", "secret-value", "--data-dir", dir, "mediaserver/CLAIM_TOKEN")
 	if r.code != 0 || r.stdout != string(value) || r.stderr != "" {
 		t.Errorf("homestead secret-value = %v, want exit 0, stdout %q alone", r, value)
 	}
@@ -40,12 +40,12 @@ func TestSecretValueErrorNamesTheSecret(t *testing.T) {
 		return nil, connect.NewError(connect.CodeUnavailable, "no list of containers yet")
 	}})
 	for what, dir := range map[string]string{"a refusal": dir, "no daemon": shortDir(t)} {
-		r := userOn(t, shortDir(t)).run("", "secret-value", "--data-dir", dir, "jellyfin/PLEX_CLAIM")
-		if r.code != 1 || r.stdout != "" || !strings.HasPrefix(r.stderr, "homestead: ") || !strings.Contains(r.stderr, "jellyfin/PLEX_CLAIM") {
+		r := userOn(t, shortDir(t)).run("", "secret-value", "--data-dir", dir, "mediaserver/CLAIM_TOKEN")
+		if r.code != 1 || r.stdout != "" || !strings.HasPrefix(r.stderr, "homestead: ") || !strings.Contains(r.stderr, "mediaserver/CLAIM_TOKEN") {
 			t.Errorf("with %s, homestead secret-value = %v, want exit 1, an error on stderr naming the secret, and no stdout", what, r)
 		}
 	}
-	r := userOn(t, shortDir(t)).run("", "secret-value", "--data-dir", dir, "jellyfin/PLEX_CLAIM")
+	r := userOn(t, shortDir(t)).run("", "secret-value", "--data-dir", dir, "mediaserver/CLAIM_TOKEN")
 	if !strings.Contains(r.stderr, "no list of containers yet") {
 		t.Errorf("homestead secret-value = %v, want the daemon's answer on stderr", r)
 	}

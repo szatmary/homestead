@@ -27,22 +27,22 @@ func createSecret(e *engine, podmanName, name string) string {
 // Podman warns of first.
 func TestSyncSecretsMakesAndRemoves(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
-	claim := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "2")
+	claim := workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "2")
 	password := workload.PodmanSecretName("immich-server/DB_PASSWORD", "1")
-	oldClaim := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1")
+	oldClaim := workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "1")
 	f := &fakePodman{answers: map[string]answer{
 		listSecrets: {"WARN[0000] \"/\" is not a shared mount\n" + password + "\n" + oldClaim + "\nhomestead-mine\npostgres-password\n", nil},
 	}}
 	e.run = f.run
-	err := e.SyncSecrets(t.Context(), map[string]string{claim: "jellyfin/PLEX_CLAIM", password: "immich-server/DB_PASSWORD"})
+	err := e.SyncSecrets(t.Context(), map[string]string{claim: "mediaserver/CLAIM_TOKEN", password: "immich-server/DB_PASSWORD"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	create := createSecret(e, claim, "jellyfin/PLEX_CLAIM")
+	create := createSecret(e, claim, "mediaserver/CLAIM_TOKEN")
 	if want := []string{listSecrets, create, "podman secret rm " + oldClaim}; !slices.Equal(f.ran, want) {
 		t.Errorf("ran\n%s\nwant\n%s", strings.Join(f.ran, "\n"), strings.Join(want, "\n"))
 	}
-	if want := map[string]string{create: "jellyfin/PLEX_CLAIM"}; len(f.inputs) != 1 || f.inputs[create] != want[create] {
+	if want := map[string]string{create: "mediaserver/CLAIM_TOKEN"}; len(f.inputs) != 1 || f.inputs[create] != want[create] {
 		t.Errorf("the commands' standard input was %q, want %q", f.inputs, want)
 	}
 }
@@ -51,7 +51,7 @@ func TestSyncSecretsMakesAndRemoves(t *testing.T) {
 // Homestead's goes.
 func TestSyncSecretsWithNoneRemovesHomesteads(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
-	a, b := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1"), workload.PodmanSecretName("immich-server/DB_PASSWORD", "1")
+	a, b := workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "1"), workload.PodmanSecretName("immich-server/DB_PASSWORD", "1")
 	f := &fakePodman{answers: map[string]answer{listSecrets: {b + "\npostgres-password\n" + a + "\n", nil}}}
 	e.run = f.run
 	if err := e.SyncSecrets(t.Context(), nil); err != nil {
@@ -69,19 +69,19 @@ func TestSyncSecretsWithNoneRemovesHomesteads(t *testing.T) {
 // One it can't list is an error alone: it then changes nothing.
 func TestSyncSecretsFailures(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
-	claim := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "2")
+	claim := workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "2")
 	password := workload.PodmanSecretName("immich-server/DB_PASSWORD", "1")
-	oldClaim := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1")
+	oldClaim := workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "1")
 	f := &fakePodman{answers: map[string]answer{
 		listSecrets: {oldClaim + "\n", nil},
-		createSecret(e, claim, "jellyfin/PLEX_CLAIM"):          {"Error: creating secret: disk full\n", errors.New("exit status 125")},
+		createSecret(e, claim, "mediaserver/CLAIM_TOKEN"):      {"Error: creating secret: disk full\n", errors.New("exit status 125")},
 		createSecret(e, password, "immich-server/DB_PASSWORD"): {"", errors.New("exit status 125")},
 		"podman secret rm " + oldClaim:                         {"Error: no such secret\n", errors.New("exit status 125")},
 	}}
 	e.run = f.run
-	err := e.SyncSecrets(t.Context(), map[string]string{claim: "jellyfin/PLEX_CLAIM", password: "immich-server/DB_PASSWORD"})
+	err := e.SyncSecrets(t.Context(), map[string]string{claim: "mediaserver/CLAIM_TOKEN", password: "immich-server/DB_PASSWORD"})
 	for _, want := range []string{
-		"make the Podman secret " + claim + ", for jellyfin/PLEX_CLAIM: Error: creating secret: disk full",
+		"make the Podman secret " + claim + ", for mediaserver/CLAIM_TOKEN: Error: creating secret: disk full",
 		"make the Podman secret " + password + ", for immich-server/DB_PASSWORD: exit status 125",
 		"remove the Podman secret " + oldClaim + ": Error: no such secret",
 	} {
@@ -92,7 +92,7 @@ func TestSyncSecretsFailures(t *testing.T) {
 
 	f = &fakePodman{answers: map[string]answer{listSecrets: {"Error: cannot connect to Podman\n", errors.New("exit status 125")}}}
 	e.run = f.run
-	err = e.SyncSecrets(t.Context(), map[string]string{claim: "jellyfin/PLEX_CLAIM"})
+	err = e.SyncSecrets(t.Context(), map[string]string{claim: "mediaserver/CLAIM_TOKEN"})
 	if err == nil || err.Error() != "list the Podman secrets: Error: cannot connect to Podman" {
 		t.Errorf("SyncSecrets = %v, want the listing's error", err)
 	}
@@ -106,18 +106,18 @@ func TestSyncSecretsFailures(t *testing.T) {
 // comma or white space is an error, naming it, and so is a secret's name
 // that the rule of names refuses; nothing is run.
 func TestSyncSecretsRefusesWhatTheLookupCannotHold(t *testing.T) {
-	podmanName := workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1")
+	podmanName := workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "1")
 	for _, tc := range []struct {
 		name         string
 		change       func(e *engine)
 		secret, want string
 	}{
-		{"a comma in the program's path", func(e *engine) { e.binary = "/opt/home,stead/homestead" }, "jellyfin/PLEX_CLAIM", `"/opt/home,stead/homestead"`},
-		{"a space in the program's path", func(e *engine) { e.binary = "/opt/home stead/homestead" }, "jellyfin/PLEX_CLAIM", `"/opt/home stead/homestead"`},
-		{"a comma in the data directory", func(e *engine) { e.dataDir = "/srv/home,stead" }, "jellyfin/PLEX_CLAIM", `"/srv/home,stead"`},
-		{"a tab in the data directory", func(e *engine) { e.dataDir = "/srv/home\tstead" }, "jellyfin/PLEX_CLAIM", `"/srv/home\tstead"`},
-		{"a newline in the data directory", func(e *engine) { e.dataDir = "/srv/home\nstead" }, "jellyfin/PLEX_CLAIM", `"/srv/home\nstead"`},
-		{"a secret's name the rule refuses", func(*engine) {}, "jellyfin/PLEX_CLAIM;true", `"jellyfin/PLEX_CLAIM;true"`},
+		{"a comma in the program's path", func(e *engine) { e.binary = "/opt/home,stead/homestead" }, "mediaserver/CLAIM_TOKEN", `"/opt/home,stead/homestead"`},
+		{"a space in the program's path", func(e *engine) { e.binary = "/opt/home stead/homestead" }, "mediaserver/CLAIM_TOKEN", `"/opt/home stead/homestead"`},
+		{"a comma in the data directory", func(e *engine) { e.dataDir = "/srv/home,stead" }, "mediaserver/CLAIM_TOKEN", `"/srv/home,stead"`},
+		{"a tab in the data directory", func(e *engine) { e.dataDir = "/srv/home\tstead" }, "mediaserver/CLAIM_TOKEN", `"/srv/home\tstead"`},
+		{"a newline in the data directory", func(e *engine) { e.dataDir = "/srv/home\nstead" }, "mediaserver/CLAIM_TOKEN", `"/srv/home\nstead"`},
+		{"a secret's name the rule refuses", func(*engine) {}, "mediaserver/CLAIM_TOKEN;true", `"mediaserver/CLAIM_TOKEN;true"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := testEngine(t, t.TempDir(), nil)
