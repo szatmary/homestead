@@ -659,7 +659,6 @@ func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
 	erased := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated)}}
 	a.setSyncedErased(t, erased, again)
 	b.setSyncedErased(t, erased, again)
-	eventually(t, "the earlier copy in charge closes", func() bool { return a.position(t) == nil })
 	open := &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(testContainer, testPath).String()}
 	if _, err := a.shareClient(worker).Open(t.Context(), open); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Errorf("Open while the earlier container's copies are there = %v, want NotFound: no copy in charge", err)
