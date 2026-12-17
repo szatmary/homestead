@@ -58,6 +58,15 @@ banner until you do.
 - **Someone at the machine**, through a local socket that only the
   `homestead` account and root can open: the local commands are run with
   `sudo homestead ...`.
+- **Other accounts on the machine can't use the services' port.** A
+  machine with Store CA on runs the cluster's services in a Podman
+  container, which the daemon calls on 127.0.0.1:7444, a port every account
+  on the machine can reach. The calls go over TLS, and the daemon sends
+  one only to the certificate it made for the services, so a program that
+  took the port first gets no call and no token. Each call carries the
+  token, and so does each of the services' calls to the daemon. The token
+  and the certificate's key are in the data directory, which only the
+  `homestead` account can read, and in the container's environment.
 - **A machine is not the admin.** A machine's certificate can't be used to
   act as the admin.
 
@@ -76,8 +85,12 @@ Each machine has a **Store CA** box, on the Nodes page and on its own page.
     controls the cluster. Encrypting the store doesn't change that for a
     disk that isn't encrypted: the key that opens the store is on it too.
     That is why the page warns about such a machine.
+  - They also keep a copy of every Synced folder, in their services'
+    Podman volume. On a Mac, that is inside Podman's Linux VM disk.
 - **Machines with Store CA off** keep no store and no data key, and can't
-  lead. Turning the box off deletes the machine's copies of both.
+  lead. Turning the box off deletes the machine's copies of both. It keeps
+  the machine's copies of the Synced folders, so that they catch up if the
+  box is turned on again: removing the machine deletes them.
 - **The box's default comes from the disk.** As each machine starts,
   Homestead checks whether its data directory is on an encrypted disk:
   dm-crypt (such as LUKS) on Linux, FileVault on macOS. A machine that
@@ -164,7 +177,8 @@ environment variable.
 ## Removing a machine
 
 - **If it is online:** it stops its containers, and deletes its keys, its
-  certificates and its copy of the store.
+  certificates, its copy of the store, and its services' volume with its
+  copies of the Synced folders.
 - **If it is offline:** it does the same when it comes back and the
   cluster refuses it.
 - **The cluster forgets the machine, but not its keys.** It keeps only the

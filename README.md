@@ -25,7 +25,7 @@ minutes, or wait for it if you said so, and the web page says why.
   copies run, on which machines, and whether a copy moves when its machine
   goes away.
 - **Storage:** a container's folders can stay on its machine, use a share on
-  another machine, or be kept in sync across several
+  another machine, or be kept in sync on the machines that store the CA
   ([Storage](docs/storage.md)).
 - **Devices,** such as GPUs, can be shared with containers.
 - The **Doctor** checks what each machine needs to run containers. A small
@@ -53,19 +53,27 @@ make build    # bin/homestead and bin/homestead-fix
 `bin/linux-amd64` and `bin/darwin-arm64`. For an Intel Mac, build with
 `GOOS=darwin GOARCH=amd64`.
 
-Copy the two binaries to each machine. There, in the folder that holds
-them, install both side by side, and start the service:
+Copy the two binaries to each machine. A Mac also needs
+`homestead-linux`: the Linux build of `homestead` for the Mac's CPU,
+renamed. That is `bin/linux-arm64/homestead` on Apple silicon, and
+`bin/linux-amd64/homestead` on an Intel Mac. A Mac with **Store CA** on
+runs the cluster's services from it, in Podman's Linux VM.
+
+There, in the folder that holds them, install them side by side, and start
+the service:
 
 ```sh
 sudo install -m 0755 homestead homestead-fix /usr/local/bin/
+sudo install -m 0755 homestead-linux /usr/local/bin/   # on a Mac
 sudo homestead install
 ```
 
 `homestead install` makes the `homestead` account, and runs Homestead as a
 system service that starts at boot.
 
-1. **Start the cluster:** on the first machine, run
-   `sudo homestead init`.
+1. **Start the cluster:** on the first machine, run `sudo homestead fix`,
+   then `sudo homestead init`. The first machine needs Podman, and
+   `homestead fix` installs it.
 2. **Set the admin password at once.** Open
    `https://<machine>.local:7443`, and set it there. Until you do, anyone
    on your network can manage the cluster.
@@ -81,6 +89,11 @@ system service that starts at boot.
 Containers run on Linux machines with systemd and Podman 4.9 or later. The
 Doctor tab says what a machine lacks. `sudo homestead fix` installs Podman
 on Debian 13, Raspberry Pi OS 13, Ubuntu 24.04 and Fedora 40.
+
+A machine with **Store CA** on needs Podman too, a Mac included: it runs
+the cluster's services, which keep the Synced folders, in a Podman
+container. On a Mac, `sudo homestead fix` installs Podman 5, and Homestead
+makes Podman's Linux VM, which takes 2 GB of memory while it runs.
 
 ## How it works
 
