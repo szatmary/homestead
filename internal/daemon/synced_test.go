@@ -62,6 +62,29 @@ func TestLeaderPutsTheCopyInChargeOnALeaderEligibleNode(t *testing.T) {
 	}
 }
 
+// A container with Synced folders places as any other, wherever their
+// copies are: on the least loaded node its list names, a worker, which
+// keeps no copy, and not on the leader-eligible node its list names too,
+// whose copy is in charge, and which keeps it.
+func TestSyncedContainerPlacesRegardlessOfItsCopies(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	worker, hub := addWorker(t, core, "pi-garage"), addLeaderEligible(t, core, "nuc-office")
+	hear(core, fake, worker)
+	hear(core, fake, hub)
+	writeWorkload(t, core, "web", containerFile(busybox, "Copies=1", nodesLine(hub)))
+	placeNow(t, core)
+	writeSynced(t, core, records.Synced{Name: "db", Owner: hub, Generation: 1})
+	writeWorkload(t, core, "db", containerFile(busybox, "Copies=1", nodesLine(worker, hub), "Synced=/data"))
+	placeNow(t, core)
+	if got := assignmentOf(t, core, "db").Nodes; !slices.Equal(got, []uuid.UUID{worker}) {
+		t.Errorf("db is assigned to %v, want [%s]: the worker, which runs nothing, not %s, whose copy is in charge, and which runs web", got, worker, hub)
+	}
+	if got, want := syncedOf(t, core, "db"), (records.Synced{Name: "db", Owner: hub, Generation: 1}); got != want {
+		t.Errorf("the synced record is %+v, want %+v: the copy in charge where it was", got, want)
+	}
+}
+
 // syncedOf returns the synced record of the container name in core's store,
 // which must hold one.
 func syncedOf(t *testing.T, core *Core, name string) records.Synced {
