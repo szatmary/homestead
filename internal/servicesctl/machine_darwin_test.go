@@ -179,3 +179,26 @@ func TestServicesLogIsReadOnTheMachinesConnection(t *testing.T) {
 		t.Errorf("the command that reads the services' log runs without the daemon's TMPDIR: %q", cmd.Env)
 	}
 }
+
+// A Mac that is made a worker, or leaves, stops the machine once its
+// services are removed: it holds 2 GB of memory for nothing else. The
+// volume, kept or not, is on the machine's disk, which stays.
+func TestRemoveStopsTheMachine(t *testing.T) {
+	for _, keep := range []bool{true, false} {
+		s := newSupervised(t)
+		if err := s.Ensure(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s.podman.take()
+		if err := s.Remove(t.Context(), keep); err != nil {
+			t.Fatal(err)
+		}
+		calls := lines(s.podman.take())
+		if last := calls[len(calls)-1]; last != "machine stop homestead" {
+			t.Errorf("Remove(%v)'s calls %q end with %q, want the machine stopped", keep, calls, last)
+		}
+		if s.podman.machine != "stopped" || s.podman.volume != keep {
+			t.Errorf("after Remove(%v): the machine %q, the volume kept %v; want it stopped, and the volume kept %v", keep, s.podman.machine, s.podman.volume, keep)
+		}
+	}
+}

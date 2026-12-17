@@ -96,6 +96,9 @@ func (f *fakePodman) Podman(_ context.Context, env []string, stdin io.Reader, ar
 	case line == "machine start homestead":
 		f.machine = "running"
 		return nil, nil
+	case line == "machine stop homestead":
+		f.machine = "stopped"
+		return nil, nil
 	case len(args) == 3 && args[0] == "image" && args[1] == "exists":
 		if f.images[args[2]] {
 			return nil, nil

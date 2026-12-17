@@ -31,6 +31,9 @@ func checkEnvironment() error { return nil }
 // itself.
 func (s *Supervisor) ensureMachine(context.Context) error { return nil }
 
+// stopMachine returns nil: on Linux there is no machine to stop.
+func (s *Supervisor) stopMachine(context.Context) error { return nil }
+
 // machineHolds reports that the machine may hold the services' container:
 // on Linux it is the machine itself.
 func (s *Supervisor) machineHolds(context.Context, bool) (bool, error) { return true, nil }

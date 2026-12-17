@@ -106,6 +106,14 @@ func (s *Supervisor) ensureMachine(ctx context.Context) error {
 	return err
 }
 
+// stopMachine stops the account's machine once the services' container is
+// removed: it runs nothing else, and holds 2 GB of memory while it runs.
+// The services' volume, kept or not, is on its disk, which stays.
+func (s *Supervisor) stopMachine(ctx context.Context) error {
+	_, err := s.podman(ctx, "stop the machine", nil, nil, "machine", "stop", machineName)
+	return err
+}
+
 // machineHolds reports whether the account's machine may hold the
 // services' container, for Remove: not if there is none. A machine that
 // does not run runs no container, so a removal that keeps the volume leaves

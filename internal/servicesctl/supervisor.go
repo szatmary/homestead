@@ -367,10 +367,11 @@ func (s *Supervisor) started() {
 }
 
 // Remove removes the services' container, and unless keepVolume is set,
-// its volume, with the services' data. Where no Podman is installed, or on
-// a Mac no machine holds it (machineHolds), there is nothing to remove. The
-// services get stopSeconds to stop, unless their data goes with them: then
-// they are killed at once.
+// its volume, with the services' data; on a Mac, it then stops the
+// machine, which runs nothing else (stopMachine). Where no Podman is
+// installed, or on a Mac no machine holds it (machineHolds), there is
+// nothing to remove. The services get stopSeconds to stop, unless their
+// data goes with them: then they are killed at once.
 func (s *Supervisor) Remove(ctx context.Context, keepVolume bool) error {
 	err := s.remove(ctx, keepVolume)
 	if errors.Is(err, errNoPodman) {
@@ -384,6 +385,15 @@ func (s *Supervisor) remove(ctx context.Context, keepVolume bool) error {
 	if err != nil || !holds {
 		return err
 	}
+	if err := s.removeContainer(ctx, keepVolume); err != nil {
+		return err
+	}
+	return s.stopMachine(ctx)
+}
+
+// removeContainer removes the services' container, and unless keepVolume
+// is set, its volume.
+func (s *Supervisor) removeContainer(ctx context.Context, keepVolume bool) error {
 	stop := stopSeconds
 	if !keepVolume {
 		stop = "0"
