@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -44,5 +46,42 @@ func TestInitNeedsPodman(t *testing.T) {
 	}
 	if after := dirHash(t, cfg.DataDir); after != before {
 		t.Error("the refused Init changed the node's files")
+	}
+}
+
+// On a worker, a Podman check that fails and holds back no container, as
+// a Mac's, which runs Podman for the services alone, is a note: the worker
+// runs no services, so it is no problem of the node's. It still keeps the
+// node from being made leader-eligible (doctor.Podman). On a node that
+// holds a store, it is a problem; and a Podman check that blocks the
+// node's containers, as Linux's, is one on a worker too.
+func TestDoctorNotesAWorkersPodmanNeededForTheServicesAlone(t *testing.T) {
+	macNoPodman := doctor.Check{Name: doctor.PodmanCheck, Found: "not installed", Fix: doctor.FixCommand, Contained: true}
+	linuxNoPodman := doctor.Check{Name: doctor.PodmanCheck, Found: "not installed", Fix: doctor.FixCommand}
+	for _, c := range []struct {
+		name     string
+		podman   doctor.Check
+		holds    bool
+		problems int
+	}{
+		{"a worker, Podman for the services alone", macNoPodman, false, 0},
+		{"a store holder, Podman for the services alone", macNoPodman, true, 1},
+		{"a worker, Podman for its containers", linuxNoPodman, false, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				core, _ := bootstrapped(t, clock.NewFake(start))
+				engineOf(core).SetChecks([]doctor.Check{c.podman, workloadtest.CanRun[1]})
+				runTask(t, "the doctor", func(ctx context.Context) error { return core.runDoctor(ctx, c.holds) })
+				synctest.Wait()
+				checks := core.latestChecks()
+				if n := doctor.Problems(checks); n != c.problems {
+					t.Errorf("the Doctor's checks %+v count %d problems, want %d", checks, n, c.problems)
+				}
+				if podman, ok := doctor.Podman(checks); !ok || podman.OK {
+					t.Errorf("the Doctor's Podman check is %+v, want one that keeps the node a worker", podman)
+				}
+			})
+		})
 	}
 }

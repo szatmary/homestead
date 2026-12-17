@@ -49,8 +49,9 @@ const removeWorkloadsTimeout = 30 * time.Second
 // once, and then every doctorInterval, and as doctorDue wakes it, until ctx
 // ends, and takes in the results of each run (takeChecks). On a node that
 // holds a store, the checks include the services container's
-// (ServicesSupervisor.Check). A run that ctx ends is not taken in: what it
-// found is the end of ctx, not the node.
+// (ServicesSupervisor.Check); on a worker, Podman needed for the services
+// alone is a note (workerChecks). A run that ctx ends is not taken in: what
+// it found is the end of ctx, not the node.
 func (c *Core) runDoctor(ctx context.Context, holds bool) error {
 	tick := c.cfg.Clock.NewTicker(doctorInterval)
 	defer tick.Stop()
@@ -63,6 +64,8 @@ func (c *Core) runDoctor(ctx context.Context, holds bool) error {
 		checks := append(c.cfg.Engine.Checks(ctx), c.reconciler.LowPortsCheck(ctx))
 		if holds {
 			checks = append(checks, c.cfg.Services.Check(ctx))
+		} else {
+			checks = workerChecks(checks)
 		}
 		if devs, shown := c.reconciler.DevicesCheck(ctx); shown {
 			checks = append(checks, devs)
@@ -79,6 +82,22 @@ func (c *Core) runDoctor(ctx context.Context, holds bool) error {
 		}
 	}
 }
+
+// workerChecks returns checks, a worker's, with a Podman check that fails
+// and holds back no container as a note: Podman that runs the services
+// alone, as a Mac's does, is no problem of a node that runs none. The check
+// still keeps the node from being made leader-eligible (doctor.Podman).
+func workerChecks(checks []doctor.Check) []doctor.Check {
+	for i, c := range checks {
+		if c.Name == doctor.PodmanCheck && !c.OK && c.Contained {
+			checks[i] = doctor.Check{Name: c.Name, Found: c.Found, Fix: podmanNote, Note: true}
+		}
+	}
+	return checks
+}
+
+// podmanNote is what a worker's note of its Podman says.
+const podmanNote = "needed to store the CA"
 
 // takeChecks keeps checks, the results of a run of the Doctor, as its latest,
 // which the heartbeats carry, and gives them to the reconciler unless they
