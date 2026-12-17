@@ -227,8 +227,8 @@ func runStorageClient(args []string) error {
 // homestead-services (servicesctl), from an image made of the daemon's
 // binary, and hands it in its environment the token its calls carry, the
 // certificate and key the services serve their port with, and the cluster
-// CA certificate. The services answer the tag of that image: of this
-// binary.
+// CA certificate. The services answer the tag of that image, and the
+// version of this binary.
 func runServices(args []string) error {
 	var dataDir, listen string
 	if err := parse("services", args, func(flags *flag.FlagSet) {
@@ -245,6 +245,10 @@ func runServices(args []string) error {
 	if err != nil {
 		return fmt.Errorf("the tag of this binary's image: %w", err)
 	}
+	version, err := versionFrom(debug.ReadBuildInfo())
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return services.Run(ctx, listen, services.Config{
@@ -252,6 +256,7 @@ func runServices(args []string) error {
 		Token:     os.Getenv("HOMESTEAD_SERVICES_TOKEN"),
 		TLS:       []byte(os.Getenv("HOMESTEAD_SERVICES_TLS")),
 		ImageTag:  tag,
+		Version:   version,
 		DaemonURL: services.DaemonURL,
 		ClusterCA: []byte(os.Getenv("HOMESTEAD_CLUSTER_CA")),
 		Log:       slog.New(slog.NewTextHandler(os.Stderr, nil)),

@@ -56,6 +56,9 @@ type Config struct {
 	// ImageTag is the tag of the image the services run from, which Status
 	// answers: the first 16 hex digits of the sha256 of their own binary.
 	ImageTag string
+	// Version is the services' build, which Status answers: Main.Version
+	// of their binary's build information.
+	Version string
 	// DaemonURL is the node's daemon as the container reaches it, https
 	// at a host and port, through which the services reach every other
 	// node; and ClusterCA the cluster CA certificate, PEM, which the
@@ -89,6 +92,7 @@ func (cfg Config) check() (daemonAddr string, err error) {
 	}{
 		{"DataDir", cfg.DataDir == ""},
 		{"ImageTag", cfg.ImageTag == ""},
+		{"Version", cfg.Version == ""},
 		{"DaemonURL", cfg.DaemonURL == ""},
 		{"Log", cfg.Log == nil},
 	} {
@@ -168,8 +172,19 @@ func prepare(cfg Config, d transport.Dialer) (link, error) {
 // host:port. cfg is checked.
 func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 	synced := newSynced(cfg.DataDir, l.daemonAddr, &http.Client{Transport: throughDaemon{token: cfg.Token, next: l.toDaemon}}, cfg.Log)
+	size := newDataSize(cfg.DataDir, cfg.Log)
+	measuring, stopMeasuring := context.WithCancel(ctx)
+	measured := make(chan struct{})
+	go func() {
+		defer close(measured)
+		size.run(measuring)
+	}()
+	defer func() {
+		stopMeasuring()
+		<-measured
+	}()
 	api := connect.NewServer(requireToken(cfg.Token))
-	pbconnect.RegisterServicesServiceHandler(api, server{tag: cfg.ImageTag, synced: synced})
+	pbconnect.RegisterServicesServiceHandler(api, server{tag: cfg.ImageTag, version: cfg.Version, size: size, synced: synced})
 	nodes := connect.NewServer(requireToken(cfg.Token), requireCaller())
 	pbconnect.RegisterMirrorServiceHandler(nodes, mirrorService{s: synced})
 	pbconnect.RegisterShareServiceHandler(nodes, syncedShares{ShareServer: synced.shares})
@@ -275,14 +290,15 @@ func (c *callsUnderWay) endReading() {
 
 // server is ServicesService.
 type server struct {
-	tag    string
-	synced *synced
+	tag, version string
+	size         *dataSize
+	synced       *synced
 }
 
 var _ pbconnect.ServicesServiceHandler = server{}
 
 func (s server) Status(context.Context, *pb.ServicesStatusRequest) (*pb.ServicesStatusResponse, error) {
-	return &pb.ServicesStatusResponse{ImageTag: s.tag, Positions: s.synced.positions()}, nil
+	return &pb.ServicesStatusResponse{ImageTag: s.tag, Version: s.version, DataBytes: s.size.get(), Positions: s.synced.positions()}, nil
 }
 
 func (s server) SetSynced(_ context.Context, req *pb.SetSyncedRequest) (*pb.SetSyncedResponse, error) {

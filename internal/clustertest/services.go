@@ -25,6 +25,10 @@ const servicesPort = "7444"
 // as their Status answers it.
 const servicesImageTag = "0123456789abcdef"
 
+// servicesVersion is the build of a machine's services, as their Status
+// answers it.
+const servicesVersion = "v0.0.0-20261201090000-0123456789ab"
+
 // podmanStopTimeout is how long podman waits for a container it stops to
 // end, before it kills it: its default stop timeout.
 const podmanStopTimeout = 10 * time.Second
@@ -91,9 +95,10 @@ func (s *servicesContainer) URL() string { return "https://" + s.addr() }
 // them (services.PortClient), from the machine's address.
 func (s *servicesContainer) HTTP() *http.Client { return s.http }
 
-// Ensure counts the call, and runs the services, unless they run at the
-// machine's address now: ones that run at an address the machine has left
-// stop first. Once broken (breakDown), it fails.
+// Ensure counts the call, and runs the services, with their volume, made
+// if it is missing, unless they run at the machine's address now: ones that
+// run at an address the machine has left stop first. Once broken
+// (breakDown), it fails.
 func (s *servicesContainer) Ensure(ctx context.Context) error {
 	if err := s.Supervisor.Ensure(ctx); err != nil {
 		return err
@@ -114,6 +119,10 @@ func (s *servicesContainer) Ensure(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("clustertest: the services of %s: %w", s.node.Name, err)
 	}
+	// podman run makes the container's named volume, if it is missing.
+	if err := os.MkdirAll(s.volume(), 0o700); err != nil {
+		return fmt.Errorf("clustertest: the services' volume of %s: %w", s.node.Name, err)
+	}
 	ln, err := s.net.listen(at)
 	if err != nil {
 		return fmt.Errorf("clustertest: the services of %s: %w", s.node.Name, err)
@@ -125,6 +134,7 @@ func (s *servicesContainer) Ensure(ctx context.Context) error {
 		Token:     s.Token(),
 		TLS:       s.TLS(),
 		ImageTag:  servicesImageTag,
+		Version:   servicesVersion,
 		DaemonURL: "https://" + s.node.addr,
 		ClusterCA: certs.CA,
 		Log:       s.node.logger().With("in", "services"),

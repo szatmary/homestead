@@ -25,6 +25,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -550,17 +551,44 @@ func (noPodman) Podman(context.Context, []string, io.Reader, ...string) ([]byte,
 	return nil, fmt.Errorf("%w: exec: \"podman\": executable file not found in $PATH", errNoPodman)
 }
 
-// fakeServices answers Status with tag, or fails with err.
+// fakeServices answers Status with tag, version and dataBytes, or fails
+// with err.
 type fakeServices struct {
-	tag string
-	err error
+	tag       string
+	version   string
+	dataBytes *uint64
+	err       error
 }
 
 func (f fakeServices) Status(context.Context, *pb.ServicesStatusRequest) (*pb.ServicesStatusResponse, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &pb.ServicesStatusResponse{ImageTag: f.tag}, nil
+	return &pb.ServicesStatusResponse{ImageTag: f.tag, Version: f.version, DataBytes: f.dataBytes}, nil
+}
+
+// The Services row of services that answer says, in a few words, their
+// build, as the page shows a node's, and how much data they keep.
+func TestCheckSaysTheVersionAndDataSize(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		version   string
+		dataBytes *uint64
+		found     string
+	}{
+		{"an untagged build", "v0.0.0-20261201090000-0123456789ab", proto.Uint64(1_234_567_890), "running 0123456, 1.2G data"},
+		{"with changes not committed", "v0.0.0-20261201090000-0123456789ab+dirty", proto.Uint64(16_000_000_000), "running 0123456+dirty, 16G data"},
+		{"a release", "v0.3.0", proto.Uint64(0), "running v0.3.0, 0B data"},
+		{"before the first measure", "v0.3.0", nil, "running v0.3.0, size unknown"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSupervised(t)
+			s.client = fakeServices{tag: testTag, version: c.version, dataBytes: c.dataBytes}
+			if got := s.Check(t.Context()); !got.OK || got.Found != c.found {
+				t.Errorf("Check() = %+v, want OK, found %q", got, c.found)
+			}
+		})
+	}
 }
 
 // SetSynced fails: the supervisor never calls it.
@@ -693,7 +721,7 @@ func TestTheServicesAnswerTheirDaemon(t *testing.T) {
 	go func() {
 		done <- services.Run(ctx, addr, services.Config{
 			DataDir: t.TempDir(), Token: handed(t, env, "HOMESTEAD_SERVICES_TOKEN"), TLS: []byte(handed(t, env, "HOMESTEAD_SERVICES_TLS")),
-			ImageTag: testTag, DaemonURL: "https://host.containers.internal:7443", ClusterCA: clusterCA, Log: slog.New(slog.DiscardHandler),
+			ImageTag: testTag, Version: "v0.3.0", DaemonURL: "https://host.containers.internal:7443", ClusterCA: clusterCA, Log: slog.New(slog.DiscardHandler),
 		})
 	}()
 	t.Cleanup(func() {

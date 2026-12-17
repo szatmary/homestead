@@ -49,8 +49,8 @@ var (
 
 // ServicesServiceClient is a client for the homestead.v1.ServicesService service.
 type ServicesServiceClient interface {
-	// Status says which build of the services answers, and how far each copy
-	// of a Synced folder the services keep has come.
+	// Status says which build of the services answers, how much data they
+	// keep, and how far each copy of a Synced folder they keep has come.
 	Status(context.Context, *v1.ServicesStatusRequest) (*v1.ServicesStatusResponse, error)
 	// SetSynced tells the services every Synced folder of the cluster, which
 	// they keep a copy of if their node is among its copies: of each it is in
@@ -80,8 +80,8 @@ func NewServicesServiceClient(client *connect.Client) ServicesServiceClient {
 
 // ServicesServiceHandler is an implementation of the homestead.v1.ServicesService service.
 type ServicesServiceHandler interface {
-	// Status says which build of the services answers, and how far each copy
-	// of a Synced folder the services keep has come.
+	// Status says which build of the services answers, how much data they
+	// keep, and how far each copy of a Synced folder they keep has come.
 	Status(context.Context, *v1.ServicesStatusRequest) (*v1.ServicesStatusResponse, error)
 	// SetSynced tells the services every Synced folder of the cluster, which
 	// they keep a copy of if their node is among its copies: of each it is in

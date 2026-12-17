@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/services.proto.
  */
 export const file_homestead_v1_services: GenFile = /*@__PURE__*/
-  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QiXQoWU2VydmljZXNTdGF0dXNSZXNwb25zZRIRCglpbWFnZV90YWcYASABKAkSMAoJcG9zaXRpb25zGAIgAygLMh0uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdE1pcnJvciKCAQoQU2V0U3luY2VkUmVxdWVzdBIRCglzZWxmX25vZGUYASABKAkSLQoHZm9sZGVycxgCIAMoCzIcLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N5bmNlZBIsCgZlcmFzZWQYAyADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNFcmFzZWQiUAoOU2VydmljZXNFcmFzZWQSEQoJY29udGFpbmVyGAEgASgJEisKB2NyZWF0ZWQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIhMKEVNldFN5bmNlZFJlc3BvbnNlIt0BCg5TZXJ2aWNlc1N5bmNlZBIRCgljb250YWluZXIYASABKAkSDAoEcGF0aBgCIAEoCRIQCghzaGFyZV9pZBgDIAEoCRINCgVvd25lchgEIAEoCRISCgpnZW5lcmF0aW9uGAUgASgEEhAKCHByZXZpb3VzGAYgASgJEhUKDXByZXZpb3VzX2dvbmUYByABKAgSDgoGY29waWVzGAggAygJEg8KB2NhbGxlcnMYCSADKAkSKwoHY3JlYXRlZBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAytAEKD1NlcnZpY2VzU2VydmljZRJTCgZTdGF0dXMSIy5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXF1ZXN0GiQuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USTAoJU2V0U3luY2VkEh4uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlcXVlc3QaHy5ob21lc3RlYWQudjEuU2V0U3luY2VkUmVzcG9uc2VCrgEKEGNvbS5ob21lc3RlYWQudjFCDVNlcnZpY2VzUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_homestead_v1_peer]);
+  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QilgEKFlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USEQoJaW1hZ2VfdGFnGAEgASgJEjAKCXBvc2l0aW9ucxgCIAMoCzIdLmhvbWVzdGVhZC52MS5IZWFydGJlYXRNaXJyb3ISDwoHdmVyc2lvbhgDIAEoCRIXCgpkYXRhX2J5dGVzGAQgASgESACIAQFCDQoLX2RhdGFfYnl0ZXMiggEKEFNldFN5bmNlZFJlcXVlc3QSEQoJc2VsZl9ub2RlGAEgASgJEi0KB2ZvbGRlcnMYAiADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNTeW5jZWQSLAoGZXJhc2VkGAMgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzRXJhc2VkIlAKDlNlcnZpY2VzRXJhc2VkEhEKCWNvbnRhaW5lchgBIAEoCRIrCgdjcmVhdGVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCITChFTZXRTeW5jZWRSZXNwb25zZSLdAQoOU2VydmljZXNTeW5jZWQSEQoJY29udGFpbmVyGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIc2hhcmVfaWQYAyABKAkSDQoFb3duZXIYBCABKAkSEgoKZ2VuZXJhdGlvbhgFIAEoBBIQCghwcmV2aW91cxgGIAEoCRIVCg1wcmV2aW91c19nb25lGAcgASgIEg4KBmNvcGllcxgIIAMoCRIPCgdjYWxsZXJzGAkgAygJEisKB2NyZWF0ZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wMrQBCg9TZXJ2aWNlc1NlcnZpY2USUwoGU3RhdHVzEiMuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVxdWVzdBokLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N0YXR1c1Jlc3BvbnNlEkwKCVNldFN5bmNlZBIeLmhvbWVzdGVhZC52MS5TZXRTeW5jZWRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlc3BvbnNlQq4BChBjb20uaG9tZXN0ZWFkLnYxQg1TZXJ2aWNlc1Byb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_homestead_v1_peer]);
 
 /**
  * @generated from message homestead.v1.ServicesStatusRequest
@@ -51,6 +51,23 @@ export type ServicesStatusResponse = Message<"homestead.v1.ServicesStatusRespons
    * @generated from field: repeated homestead.v1.HeartbeatMirror positions = 2;
    */
   positions: HeartbeatMirror[];
+
+  /**
+   * The services' build: Main.Version of their binary's build information,
+   * as a node's heartbeat carries its own.
+   *
+   * @generated from field: string version = 3;
+   */
+  version: string;
+
+  /**
+   * The bytes the files of the services' data hold, in their volume, as
+   * they last measured them: they measure as they start, and then every
+   * few minutes. Unset until the first measure works.
+   *
+   * @generated from field: optional uint64 data_bytes = 4;
+   */
+  dataBytes?: bigint | undefined;
 };
 
 /**
@@ -251,8 +268,8 @@ export const ServicesSyncedSchema: GenMessage<ServicesSynced> = /*@__PURE__*/
  */
 export const ServicesService: GenService<{
   /**
-   * Status says which build of the services answers, and how far each copy
-   * of a Synced folder the services keep has come.
+   * Status says which build of the services answers, how much data they
+   * keep, and how far each copy of a Synced folder they keep has come.
    *
    * @generated from rpc homestead.v1.ServicesService.Status
    */

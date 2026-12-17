@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,8 +22,9 @@ import (
 )
 
 const (
-	testToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	testTag   = "ba7816bf8f01cfea"
+	testToken   = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	testTag     = "ba7816bf8f01cfea"
+	testVersion = "v0.0.0-20261201090000-0123456789ab"
 	// testDaemonAddr is the daemon's host:port, as testConfig names it.
 	testDaemonAddr = "host.containers.internal:7443"
 )
@@ -59,6 +62,7 @@ func testConfig(t *testing.T) Config {
 		Token:     testToken,
 		TLS:       testTLS,
 		ImageTag:  testTag,
+		Version:   testVersion,
 		DaemonURL: "https://" + testDaemonAddr,
 		ClusterCA: []byte("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"),
 		Log:       slog.New(slog.DiscardHandler),
@@ -131,6 +135,38 @@ func TestStatusAnswersTheImageTag(t *testing.T) {
 	}
 	if resp.GetImageTag() != testTag {
 		t.Errorf("Status().ImageTag = %q, want %q", resp.GetImageTag(), testTag)
+	}
+}
+
+// Status answers the services' build, and how much data they keep, which
+// they measure as they start: the bytes of the files in their data.
+func TestStatusAnswersTheVersionAndDataSize(t *testing.T) {
+	cfg := testConfig(t)
+	for name, size := range map[string]int{"a": 100, "b/c": 23} {
+		path := filepath.Join(cfg.DataDir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, make([]byte, size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := running(t, cfg, testToken)
+	var resp *pb.ServicesStatusResponse
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var err error
+		if resp, err = client.Status(t.Context(), &pb.ServicesStatusRequest{}); err != nil {
+			t.Fatal(err)
+		}
+		if resp.DataBytes != nil || time.Now().After(deadline) {
+			break
+		}
+	}
+	if resp.GetVersion() != testVersion {
+		t.Errorf("Status().Version = %q, want %q", resp.GetVersion(), testVersion)
+	}
+	if resp.DataBytes == nil || resp.GetDataBytes() != 123 {
+		t.Errorf("Status().DataBytes = %v, want 123 within 5 seconds", resp.DataBytes)
 	}
 }
 

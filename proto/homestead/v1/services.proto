@@ -25,8 +25,8 @@ import "homestead/v1/peer.proto";
 // services.homestead.internal, the token, and the node the call is meant
 // for in the header Homestead-Target-Node.
 service ServicesService {
-  // Status says which build of the services answers, and how far each copy
-  // of a Synced folder the services keep has come.
+  // Status says which build of the services answers, how much data they
+  // keep, and how far each copy of a Synced folder they keep has come.
   rpc Status(ServicesStatusRequest) returns (ServicesStatusResponse);
 
   // SetSynced tells the services every Synced folder of the cluster, which
@@ -61,6 +61,13 @@ message ServicesStatusResponse {
   // copies in charge, open, their logs; of every other copy, its position.
   // None before the first SetSynced.
   repeated HeartbeatMirror positions = 2;
+  // The services' build: Main.Version of their binary's build information,
+  // as a node's heartbeat carries its own.
+  string version = 3;
+  // The bytes the files of the services' data hold, in their volume, as
+  // they last measured them: they measure as they start, and then every
+  // few minutes. Unset until the first measure works.
+  optional uint64 data_bytes = 4;
 }
 
 message SetSyncedRequest {

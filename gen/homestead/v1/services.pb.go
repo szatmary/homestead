@@ -68,7 +68,14 @@ type ServicesStatusResponse struct {
 	// order of container and folder, as a heartbeat carries them: of the
 	// copies in charge, open, their logs; of every other copy, its position.
 	// None before the first SetSynced.
-	Positions     []*HeartbeatMirror `protobuf:"bytes,2,rep,name=positions,proto3" json:"positions,omitempty"`
+	Positions []*HeartbeatMirror `protobuf:"bytes,2,rep,name=positions,proto3" json:"positions,omitempty"`
+	// The services' build: Main.Version of their binary's build information,
+	// as a node's heartbeat carries its own.
+	Version string `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	// The bytes the files of the services' data hold, in their volume, as
+	// they last measured them: they measure as they start, and then every
+	// few minutes. Unset until the first measure works.
+	DataBytes     *uint64 `protobuf:"varint,4,opt,name=data_bytes,json=dataBytes,proto3,oneof" json:"data_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -115,6 +122,20 @@ func (x *ServicesStatusResponse) GetPositions() []*HeartbeatMirror {
 		return x.Positions
 	}
 	return nil
+}
+
+func (x *ServicesStatusResponse) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *ServicesStatusResponse) GetDataBytes() uint64 {
+	if x != nil && x.DataBytes != nil {
+		return *x.DataBytes
+	}
+	return 0
 }
 
 type SetSyncedRequest struct {
@@ -398,10 +419,14 @@ var File_homestead_v1_services_proto protoreflect.FileDescriptor
 const file_homestead_v1_services_proto_rawDesc = "" +
 	"\n" +
 	"\x1bhomestead/v1/services.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x17homestead/v1/peer.proto\"\x17\n" +
-	"\x15ServicesStatusRequest\"r\n" +
+	"\x15ServicesStatusRequest\"\xbf\x01\n" +
 	"\x16ServicesStatusResponse\x12\x1b\n" +
 	"\timage_tag\x18\x01 \x01(\tR\bimageTag\x12;\n" +
-	"\tpositions\x18\x02 \x03(\v2\x1d.homestead.v1.HeartbeatMirrorR\tpositions\"\x9d\x01\n" +
+	"\tpositions\x18\x02 \x03(\v2\x1d.homestead.v1.HeartbeatMirrorR\tpositions\x12\x18\n" +
+	"\aversion\x18\x03 \x01(\tR\aversion\x12\"\n" +
+	"\n" +
+	"data_bytes\x18\x04 \x01(\x04H\x00R\tdataBytes\x88\x01\x01B\r\n" +
+	"\v_data_bytes\"\x9d\x01\n" +
 	"\x10SetSyncedRequest\x12\x1b\n" +
 	"\tself_node\x18\x01 \x01(\tR\bselfNode\x126\n" +
 	"\afolders\x18\x02 \x03(\v2\x1c.homestead.v1.ServicesSyncedR\afolders\x124\n" +
@@ -475,6 +500,7 @@ func file_homestead_v1_services_proto_init() {
 		return
 	}
 	file_homestead_v1_peer_proto_init()
+	file_homestead_v1_services_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
