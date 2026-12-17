@@ -6,17 +6,21 @@ package servicestest
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
+	"io"
+	"log"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/services"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // Running is the Doctor's Services row of a node whose services container
@@ -30,7 +34,9 @@ var Running = doctor.Check{Name: doctor.ServicesCheck, OK: true, Found: "running
 // to use from several goroutines at once.
 type Supervisor struct {
 	token string
-	http  *http.Client // calls the handler Serve runs, with the token
+	tls   []byte          // the port's certificate and key, PEM
+	cert  tls.Certificate // the two, parsed
+	http  *http.Client    // calls the handler Serve runs, with the token
 
 	mu      sync.Mutex
 	ensured int
@@ -38,46 +44,97 @@ type Supervisor struct {
 	served  string // the host:port of the handler Serve runs; "" before
 }
 
-// New returns a Supervisor asked nothing yet, with a token of its own.
+// New returns a Supervisor asked nothing yet, with a token and a port
+// certificate of its own.
 func New() *Supervisor {
 	b := make([]byte, 32)
 	rand.Read(b) // never fails (crypto/rand)
 	s := &Supervisor{token: hex.EncodeToString(b)}
-	s.http = &http.Client{Transport: servedPort{s: s, next: services.PortClient(s.token, &net.Dialer{}).Transport}}
+	s.tls, s.cert = portCertificate()
+	s.http = &http.Client{Transport: servedPort{s: s, next: s.PortClient(&net.Dialer{}).Transport}}
 	return s
+}
+
+// PortClient returns a client of the services' port as the daemon's
+// (services.PortClient), which dials through d.
+func (s *Supervisor) PortClient(d transport.Dialer) *http.Client {
+	return services.PortClient(s.token, s.cert.Certificate[0], d)
+}
+
+// portCertificate makes a certificate of the services' port, and its key,
+// and returns them as PEM, and parsed.
+func portCertificate() ([]byte, tls.Certificate) {
+	data, err := services.MakePortCertificate(time.Now())
+	if err != nil {
+		panic("servicestest: " + err.Error())
+	}
+	cert, err := services.ParsePortCertificate(data)
+	if err != nil {
+		panic("servicestest: " + err.Error())
+	}
+	return data, cert
 }
 
 // URL is the services' port, as the daemon calls it: the client HTTP
 // returns sends each call to the handler Serve runs.
-const URL = "http://services.servicestest"
+const URL = "https://services.servicestest"
 
 // Token returns the token every call to the services carries, and every
 // call of theirs to the daemon.
 func (s *Supervisor) Token() string { return s.token }
 
+// TLS returns the certificate of the services' port, and its key, PEM, as
+// the services are handed them (services.Config.TLS).
+func (s *Supervisor) TLS() []byte { return s.tls }
+
 // URL returns URL.
 func (s *Supervisor) URL() string { return URL }
 
 // HTTP returns the client of the services' port, which sends the token
-// with every call, over HTTP/2 with no TLS, as the daemon's does
-// (services.PortClient), to the handler Serve runs: before Serve, every
-// call fails.
+// with every call, over HTTP/2 and TLS, to the server that shows the
+// port's certificate alone, as the daemon's does (services.PortClient), at
+// the address of the handler Serve runs: before Serve, every call fails.
 func (s *Supervisor) HTTP() *http.Client { return s.http }
 
 // Serve has h answer every call to the services, as their port would, over
-// HTTP/1 and HTTP/2 with no TLS, until the test ends.
+// HTTP/2 and TLS with the port's certificate, until the test ends.
 func (s *Supervisor) Serve(t testing.TB, h http.Handler) {
 	t.Helper()
-	srv := httptest.NewUnstartedServer(h)
+	s.serve(t, h, s.cert)
+}
+
+// ServeOther has h hold the services' port in their place, until the test
+// ends, as another account's process may while the container doesn't run:
+// over HTTP/2 and TLS, as the services, but with a certificate of its own.
+func (s *Supervisor) ServeOther(t testing.TB, h http.Handler) {
+	t.Helper()
+	_, other := portCertificate()
+	s.serve(t, h, other)
+}
+
+// serve has h answer every call to the services' port, over HTTP/2 and TLS
+// with cert, until the test ends.
+func (s *Supervisor) serve(t testing.TB, h http.Handler, cert tls.Certificate) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var protocols http.Protocols
-	protocols.SetHTTP1(true)
-	protocols.SetUnencryptedHTTP2(true)
-	srv.Config.Protocols = &protocols
-	srv.Start()
-	t.Cleanup(srv.Close)
+	protocols.SetHTTP2(true)
+	srv := &http.Server{
+		Handler:   h,
+		TLSConfig: transport.ServicesPortTLS(cert),
+		Protocols: &protocols,
+		// A failed handshake, as with a client that refuses the
+		// certificate, is the test's to judge.
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
+	go func() { _ = srv.ServeTLS(ln, "", "") }() // ErrServerClosed, once the test ends
+	t.Cleanup(func() { _ = srv.Close() })
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.served = srv.Listener.Addr().String()
+	s.served = ln.Addr().String()
 }
 
 // servedPort sends each call to the handler the Supervisor's Serve runs,

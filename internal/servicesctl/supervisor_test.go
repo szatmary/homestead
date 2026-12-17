@@ -7,14 +7,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"maps"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,10 +90,10 @@ func TestImageTagIsTheBinarysHashPrefix(t *testing.T) {
 	}
 }
 
-// The token is made once, and kept across the daemon's restarts: a daemon
-// that starts again with the same binary finds its services still running,
-// and still answering it.
-func TestTokenIsMadeOnceAndKept(t *testing.T) {
+// The token and the port's certificate are made once, and kept across the
+// daemon's restarts: a daemon that starts again with the same binary finds
+// its services still running, and still answering it.
+func TestCredentialsAreMadeOnceAndKept(t *testing.T) {
 	dir, binary := t.TempDir(), filepath.Join(t.TempDir(), "homestead")
 	first, err := New(dir, binary, newFakePodman(), slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -104,26 +109,58 @@ func TestTokenIsMadeOnceAndKept(t *testing.T) {
 	if second.Token() != first.Token() {
 		t.Errorf("the second New's token is %q, want the first's, %q", second.Token(), first.Token())
 	}
-	fi, err := os.Stat(filepath.Join(dir, "services.token"))
-	if err != nil {
-		t.Fatal(err)
+	if !bytes.Equal(second.creds.tls, first.creds.tls) || !bytes.Equal(second.creds.certDER, first.creds.certDER) {
+		t.Error("the second New's port certificate is not the first's")
 	}
-	if mode := fi.Mode().Perm(); mode != 0o600 {
-		t.Errorf("services.token has mode %o, want 600", mode)
+	if _, err := services.ParsePortCertificate(first.creds.tls); err != nil {
+		t.Errorf("the port's certificate and key: %v", err)
+	}
+	for _, name := range []string{"services.token", "services.pem"} {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := fi.Mode().Perm(); mode != 0o600 {
+			t.Errorf("%s has mode %o, want 600", name, mode)
+		}
 	}
 }
 
-// A token file that other accounts may read is refused: the token is what
-// keeps them from the services.
-func TestTokenReadableByOthersIsRefused(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "services.token")
-	if err := os.WriteFile(path, []byte(strings.Repeat("a", 64)+"\n"), 0o644); err != nil {
-		t.Fatal(err)
+// A token file, or a certificate file, that other accounts may read is
+// refused: the token keeps them from the services, and the key keeps them
+// from being taken for the services.
+func TestCredentialsReadableByOthersAreRefused(t *testing.T) {
+	for _, name := range []string{"services.token", "services.pem"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if _, err := New(dir, filepath.Join(dir, "homestead"), newFakePodman(), slog.New(slog.DiscardHandler)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(filepath.Join(dir, name), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := New(dir, filepath.Join(dir, "homestead"), newFakePodman(), slog.New(slog.DiscardHandler))
+			if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "chmod 600") {
+				t.Errorf("New with %s of mode 644 = %v, want an error naming it, and chmod 600", name, err)
+			}
+		})
 	}
-	_, err := New(dir, filepath.Join(dir, "homestead"), newFakePodman(), slog.New(slog.DiscardHandler))
-	if err == nil || !strings.Contains(err.Error(), "services.token") {
-		t.Errorf("New with a token file of mode 644 = %v, want an error naming services.token", err)
+}
+
+// A token file, or a certificate file, that holds something else is
+// refused, saying to delete it: the daemon then makes a new one.
+func TestCredentialsMalformedAreRefused(t *testing.T) {
+	for _, name := range []string{"services.token", "services.pem"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("something else\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := New(dir, filepath.Join(dir, "homestead"), newFakePodman(), slog.New(slog.DiscardHandler))
+			if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "delete it") {
+				t.Errorf("New with %s malformed = %v, want an error naming it, saying to delete it", name, err)
+			}
+		})
 	}
 }
 
@@ -190,6 +227,7 @@ func TestEnsureRunsTheContainerWithItsOptions(t *testing.T) {
 		"-p 127.0.0.1:7444:7444",
 		"-v homestead-services:/data:U",
 		"--env HOMESTEAD_SERVICES_TOKEN ",
+		"--env HOMESTEAD_SERVICES_TLS ",
 		"--env HOMESTEAD_CLUSTER_CA ",
 		" " + testImage + " services --data-dir /data --listen :7444",
 	} {
@@ -200,14 +238,14 @@ func TestEnsureRunsTheContainerWithItsOptions(t *testing.T) {
 	if !strings.HasSuffix(args, testImage+" services --data-dir /data --listen :7444") {
 		t.Errorf("the run's args %q do not end with the image, then the services' command", args)
 	}
-	for _, want := range []string{"HOMESTEAD_SERVICES_TOKEN=" + s.Token(), "HOMESTEAD_CLUSTER_CA=" + testCA} {
+	for _, want := range []string{"HOMESTEAD_SERVICES_TOKEN=" + s.Token(), "HOMESTEAD_SERVICES_TLS=" + string(s.creds.tls), "HOMESTEAD_CLUSTER_CA=" + testCA} {
 		if !slices.Contains(run.env, want) {
 			t.Errorf("the run's environment %q holds no %q", run.env, want)
 		}
 	}
 	for _, a := range run.args {
-		if strings.Contains(a, s.Token()) {
-			t.Errorf("the run's argument %q holds the token, which every account may read", a)
+		if strings.Contains(a, s.Token()) || strings.Contains(a, "PRIVATE KEY") {
+			t.Errorf("the run's argument %q holds the token, or the port's key, which every account may read", a)
 		}
 	}
 	if !strings.Contains(s.logs.String(), "level=INFO msg=\"ran the services container\"") {
@@ -622,9 +660,11 @@ func TestCheckSaysWhyEnsureFailed(t *testing.T) {
 	}
 }
 
-// The daemon's client of its services carries the token, which the
-// services check.
-func TestClientCarriesTheToken(t *testing.T) {
+// The daemon's client of its services reaches them, the real ones, run
+// with what the daemon hands their container: over TLS, with the port's
+// certificate, which the client accepts, and the token, which the services
+// check.
+func TestTheServicesAnswerTheirDaemon(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -634,6 +674,10 @@ func TestClientCarriesTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newSupervised(t)
+	if err := s.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	env := named(s.podman.take(), "run")[0].env
 	clusterCA, _, err := ca.Create(time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -642,8 +686,8 @@ func TestClientCarriesTheToken(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- services.Run(ctx, addr, services.Config{
-			DataDir: t.TempDir(), Token: s.Token(), ImageTag: testTag,
-			DaemonURL: "https://host.containers.internal:7443", ClusterCA: clusterCA, Log: slog.New(slog.DiscardHandler),
+			DataDir: t.TempDir(), Token: handed(t, env, "HOMESTEAD_SERVICES_TOKEN"), TLS: []byte(handed(t, env, "HOMESTEAD_SERVICES_TLS")),
+			ImageTag: testTag, DaemonURL: "https://host.containers.internal:7443", ClusterCA: clusterCA, Log: slog.New(slog.DiscardHandler),
 		})
 	}()
 	t.Cleanup(func() {
@@ -652,7 +696,7 @@ func TestClientCarriesTheToken(t *testing.T) {
 			t.Errorf("services.Run = %v, want nil once its context ended", err)
 		}
 	})
-	client := pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), "http://"+addr)))
+	client := pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), at(t, s, addr))))
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		resp, err := client.Status(t.Context(), &pb.ServicesStatusRequest{})
@@ -666,5 +710,108 @@ func TestClientCarriesTheToken(t *testing.T) {
 			t.Fatalf("the services did not answer the client within 5 seconds: %v", err)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// handed returns the value of the variable name in env, the environment
+// podman was run with, which must hold it.
+func handed(t *testing.T, env []string, name string) string {
+	t.Helper()
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, name+"="); ok {
+			return v
+		}
+	}
+	t.Fatalf("the environment %q holds no %s", env, name)
+	return ""
+}
+
+// otherServer is a server that holds the services' port in their place, as
+// another account's process may while the container is not running: over
+// TLS with a certificate of its own, or over HTTP/2 with no TLS. It records
+// the headers of every call it hears, and answers none.
+type otherServer struct {
+	addr string
+
+	mu    sync.Mutex
+	heard []http.Header
+}
+
+func newOtherServer(t *testing.T, withTLS bool) *otherServer {
+	t.Helper()
+	o := &otherServer{}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		o.mu.Lock()
+		o.heard = append(o.heard, r.Header.Clone())
+		o.mu.Unlock()
+		http.Error(w, "not the services", http.StatusNotFound)
+	}))
+	srv.EnableHTTP2 = true
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the client's refusals are the test's to judge
+	if withTLS {
+		srv.StartTLS()
+	} else {
+		var protocols http.Protocols
+		protocols.SetHTTP1(true)
+		protocols.SetUnencryptedHTTP2(true)
+		srv.Config.Protocols = &protocols
+		srv.Start()
+	}
+	t.Cleanup(srv.Close)
+	o.addr = srv.Listener.Addr().String()
+	return o
+}
+
+// calls returns the headers of the calls the server heard.
+func (o *otherServer) calls() []http.Header {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return slices.Clone(o.heard)
+}
+
+// at returns the supervisor's URL of the services' port, at addr.
+func at(t *testing.T, s *supervised, addr string) string {
+	t.Helper()
+	u, err := url.Parse(s.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Host = addr
+	return u.String()
+}
+
+// Another server that holds the services' port, as another account's may
+// while the container doesn't run, hears no call of the daemon's: it never
+// gets the token.
+func TestNoOtherServerOnThePortHearsTheToken(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		withTLS bool
+	}{
+		{"with another certificate", true},
+		{"with no TLS", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSupervised(t)
+			other := newOtherServer(t, c.withTLS)
+			client := pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), at(t, s, other.addr))))
+			if _, err := client.Status(t.Context(), &pb.ServicesStatusRequest{}); err == nil {
+				t.Error("Status of another server on the port = nil, want an error")
+			}
+			if heard := other.calls(); len(heard) != 0 {
+				t.Errorf("the other server heard %d calls, the first with the token %q; want none", len(heard), heard[0].Get(services.TokenHeader))
+			}
+		})
+	}
+}
+
+// The Services row says when another server holds the services' port: one
+// whose certificate isn't the services'.
+func TestCheckSaysAnotherServerHoldsThePort(t *testing.T) {
+	s := newSupervised(t)
+	other := newOtherServer(t, true)
+	s.client = pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), at(t, s, other.addr))))
+	if got := s.Check(t.Context()); got.OK || got.Found != "port 7444 taken" || got.Fix != "see the daemon's log" {
+		t.Errorf("Check() with another server on the port = %+v, want found \"port 7444 taken\", and the daemon's log", got)
 	}
 }

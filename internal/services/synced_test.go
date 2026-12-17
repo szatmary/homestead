@@ -65,7 +65,7 @@ type forwarded struct {
 }
 
 func newTestNodes() *testNodes {
-	return &testNodes{port: PortClient(testToken, &net.Dialer{}), running: map[uuid.UUID]string{}}
+	return &testNodes{port: testPortClient(), running: map[uuid.UUID]string{}}
 }
 
 // testNode is one node's services, which a test runs.
@@ -95,7 +95,7 @@ func (n *testNodes) startLogging(t *testing.T, id uuid.UUID, dir string, log *sl
 	cfg.DataDir, cfg.Log = dir, log
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, cfg, testDaemonAddr, forwarder{nodes: n, from: id}) }()
+	go func() { done <- serve(ctx, ln, cfg, testLink(forwarder{nodes: n, from: id})) }()
 	n.mu.Lock()
 	n.running[id] = ln.Addr().String()
 	n.mu.Unlock()
@@ -112,7 +112,7 @@ func (n *testNodes) startLogging(t *testing.T, id uuid.UUID, dir string, log *sl
 		})
 	}
 	t.Cleanup(stop)
-	addr := "http://" + ln.Addr().String()
+	addr := "https://" + ln.Addr().String()
 	return &testNode{
 		id: id, dir: dir, addr: addr, stop: stop,
 		client: pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(n.port, addr))),
@@ -153,7 +153,7 @@ func (f forwarder) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("test daemon: node %s's services don't run", to)
 	}
 	out := req.Clone(req.Context())
-	out.URL.Scheme, out.URL.Host, out.Host = "http", addr, ""
+	out.URL.Scheme, out.URL.Host, out.Host = "https", addr, ""
 	out.Header.Del(TargetNodeHeader)
 	out.Header.Set(CallerNodeHeader, f.from.String())
 	if slow > 0 && req.URL.Path == pbconnect.MirrorServiceApplyProcedure && out.Body != nil {
@@ -240,7 +240,7 @@ func (n *testNode) file(t *testing.T, name string) string {
 // shareClient is a client of n's ShareService, as caller calls it through
 // its daemon and n's.
 func (n *testNode) shareClient(caller uuid.UUID) pbconnect.ShareServiceClient {
-	port := PortClient(testToken, &net.Dialer{})
+	port := testPortClient()
 	port.Transport = callerHeader{caller: caller, next: port.Transport}
 	return pbconnect.NewShareServiceClient(connect.NewClient(connecthttp.NewTransport(port, n.addr)))
 }

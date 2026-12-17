@@ -452,3 +452,40 @@ func TestServicesCallsFailingAreLoggedOnce(t *testing.T) {
 		t.Errorf("logged %d lines of the failing calls, want 1: %q", n, got)
 	}
 }
+
+// Another server that holds the services' port in their place, with a
+// certificate of its own, hears none of the calls the daemon forwards to
+// its services, a peer's MirrorService call or a Synced share's session: it
+// never gets the token. The caller is told, and the daemon's log says the
+// server is not its services.
+func TestNoOtherServerOnTheServicesPortHearsForwardedCalls(t *testing.T) {
+	lines := &logtest.Lines{}
+	leader, member := settledMembers(t, slog.New(slog.DiscardHandler), slog.New(lines))
+	other := &fakeServices{}
+	rpc := connect.NewServer()
+	pbconnect.RegisterMirrorServiceHandler(rpc, other)
+	pbconnect.RegisterShareServiceHandler(rpc, other)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc, transport.NodeCompression())
+	servicesOf(member).ServeOther(t, mux)
+	lines.Take()
+
+	client := pbconnect.NewMirrorServiceClient(connect.NewClient(servicesUnder(t, leader, member)))
+	ctx := transport.WithPeer(t.Context(), member.member(t).ID())
+	if _, err := client.Read(ctx, &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"}); connect.CodeOf(err) != connect.CodeUnavailable {
+		t.Errorf("a peer's Read with another server on the services' port = %v, want Unavailable", err)
+	}
+	router := newShareRouter(&fakeServices{}, servicesOf(member))
+	router.setSynced(syncedShareIDs([]records.Workload{{Name: "app1", Synced: []string{"/data"}}}))
+	if _, err := router.Open(transport.WithCallingNode(t.Context(), uuid.New()), &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID("app1", "/data").String()}); err == nil {
+		t.Error("a Synced share's Open with another server on the services' port = nil, want an error")
+	}
+	if heard := other.calls(); len(heard) != 0 {
+		t.Errorf("the other server heard %d calls, the first with the token %q; want none", len(heard), heard[0].Get(services.TokenHeader))
+	}
+	if got := lines.Take(); !slices.ContainsFunc(got, func(l string) bool {
+		return strings.HasPrefix(l, "WARN daemon: calls into the services fail") && strings.Contains(l, "not this node's services")
+	}) {
+		t.Errorf("the daemon's log doesn't say the server on the port is not its services: %q", got)
+	}
+}

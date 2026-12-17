@@ -2,11 +2,12 @@
 // container, homestead-services, which runs on each leader-eligible node
 // from an image made of the node's own binary (spec §5.1). Its daemon
 // starts it, and calls it on the one port it publishes, 127.0.0.1:7444,
-// with the token it handed it (ServicesService, services.proto).
+// over TLS with the certificate it made for them, and the token it handed
+// them (ServicesService, services.proto).
 //
 // The files split it:
 //   - server.go: Run, the server, and ServicesService;
-//   - token.go: the token every call carries;
+//   - port.go: the port's certificate, and the token every call carries;
 //   - nodes.go: how the services and other nodes reach each other, through
 //     their daemons;
 //   - synced.go: the Synced folders the services keep, and their
@@ -17,6 +18,7 @@ package services
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -47,6 +49,10 @@ type Config struct {
 	// Token is what every call must carry in TokenHeader: the daemon's,
 	// handed the container in HOMESTEAD_SERVICES_TOKEN.
 	Token string
+	// TLS is the certificate the services serve their port with, and its
+	// key, PEM (MakePortCertificate): the daemon's, which its client
+	// accepts alone, handed the container in HOMESTEAD_SERVICES_TLS.
+	TLS []byte
 	// ImageTag is the tag of the image the services run from, which Status
 	// answers: the first 16 hex digits of the sha256 of their own binary.
 	ImageTag string
@@ -62,14 +68,15 @@ type Config struct {
 
 // check returns the daemon's host:port, which cfg.DaemonURL names, or an
 // error naming the first field of cfg that is unset, or malformed: the
-// token and the CA by the environment variables the container is handed
-// them in.
+// token, the port's certificate and the CA by the environment variables the
+// container is handed them in.
 func (cfg Config) check() (daemonAddr string, err error) {
 	for _, f := range []struct {
 		name  string
 		unset bool
 	}{
 		{"HOMESTEAD_SERVICES_TOKEN", cfg.Token == ""},
+		{"HOMESTEAD_SERVICES_TLS", len(cfg.TLS) == 0},
 		{"HOMESTEAD_CLUSTER_CA", len(cfg.ClusterCA) == 0},
 	} {
 		if f.unset {
@@ -105,7 +112,7 @@ func (cfg Config) check() (daemonAddr string, err error) {
 // other nodes through their daemon, at cfg.DaemonURL, which they check
 // against cfg.ClusterCA (transport.ServicesClient).
 func Run(ctx context.Context, listen string, cfg Config) error {
-	daemonAddr, toDaemon, err := prepare(cfg, &net.Dialer{})
+	l, err := prepare(cfg, &net.Dialer{})
 	if err != nil {
 		return err
 	}
@@ -113,41 +120,54 @@ func Run(ctx context.Context, listen string, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("services: listen on %s: %w", listen, err)
 	}
-	return serve(ctx, ln, cfg, daemonAddr, toDaemon)
+	return serve(ctx, ln, cfg, l)
 }
 
 // Serve is Run, on ln, dialing the daemon through d: for tests that run
 // the services on a network of their own. It closes ln.
 func Serve(ctx context.Context, ln net.Listener, d transport.Dialer, cfg Config) error {
-	daemonAddr, toDaemon, err := prepare(cfg, d)
+	l, err := prepare(cfg, d)
 	if err != nil {
 		return errors.Join(err, ln.Close())
 	}
-	return serve(ctx, ln, cfg, daemonAddr, toDaemon)
+	return serve(ctx, ln, cfg, l)
 }
 
-// prepare checks cfg, and returns the daemon's host:port, and the client
-// the services call it with, which dials through d.
-func prepare(cfg Config, d transport.Dialer) (daemonAddr string, toDaemon http.RoundTripper, err error) {
-	daemonAddr, err = cfg.check()
+// link is how the services serve their port, and reach their daemon, as
+// prepare reads it from a Config.
+type link struct {
+	cert       tls.Certificate   // the port's
+	daemonAddr string            // the daemon's host:port
+	toDaemon   http.RoundTripper // the client the services call their daemon with
+}
+
+// prepare checks cfg, and returns its link, whose client of the daemon
+// dials through d.
+func prepare(cfg Config, d transport.Dialer) (link, error) {
+	daemonAddr, err := cfg.check()
 	if err != nil {
-		return "", nil, err
+		return link{}, err
+	}
+	cert, err := ParsePortCertificate(cfg.TLS)
+	if err != nil {
+		return link{}, fmt.Errorf("services: HOMESTEAD_SERVICES_TLS: %w", err)
 	}
 	daemon, err := transport.ServicesClient(d, cfg.ClusterCA, time.Now)
 	if err != nil {
-		return "", nil, fmt.Errorf("services: HOMESTEAD_CLUSTER_CA: %w", err)
+		return link{}, fmt.Errorf("services: HOMESTEAD_CLUSTER_CA: %w", err)
 	}
-	return daemonAddr, daemon.Transport, nil
+	return link{cert: cert, daemonAddr: daemonAddr, toDaemon: daemon.Transport}, nil
 }
 
-// serve serves the services on ln until ctx ends, and closes ln: behind the
-// token check, ServicesService, and for the nodes the daemon names as
-// callers (requireCaller), MirrorService and ShareService, whose streams
-// may be compressed with zstd (transport.NodeCompression). Their calls to
-// other nodes go through toDaemon, their daemon's client (throughDaemon),
-// at daemonAddr, its host:port. cfg is checked.
-func serve(ctx context.Context, ln net.Listener, cfg Config, daemonAddr string, toDaemon http.RoundTripper) error {
-	synced := newSynced(cfg.DataDir, daemonAddr, &http.Client{Transport: throughDaemon{token: cfg.Token, next: toDaemon}}, cfg.Log)
+// serve serves the services on ln, over TLS with l's certificate, HTTP/2
+// alone, until ctx ends, and closes ln: behind the token check,
+// ServicesService, and for the nodes the daemon names as callers
+// (requireCaller), MirrorService and ShareService, whose streams may be
+// compressed with zstd (transport.NodeCompression). Their calls to other
+// nodes go through l's client of their daemon (throughDaemon), at its
+// host:port. cfg is checked.
+func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
+	synced := newSynced(cfg.DataDir, l.daemonAddr, &http.Client{Transport: throughDaemon{token: cfg.Token, next: l.toDaemon}}, cfg.Log)
 	api := connect.NewServer(requireToken(cfg.Token))
 	pbconnect.RegisterServicesServiceHandler(api, server{tag: cfg.ImageTag, synced: synced})
 	nodes := connect.NewServer(requireToken(cfg.Token), requireCaller())
@@ -157,14 +177,19 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, daemonAddr string, 
 	connecthttp.Mount(mux, api)
 	connecthttp.Mount(mux, nodes, transport.NodeCompression())
 	calls := &callsUnderWay{reading: map[*readEnd]struct{}{}}
-	// The streams of MirrorService send and receive at once: HTTP/2, which
-	// the daemon speaks with no TLS on the machine's loopback (PortClient).
+	// The streams of MirrorService send and receive at once: HTTP/2, over
+	// TLS, which the daemon's client speaks alone (PortClient).
 	var protocols http.Protocols
-	protocols.SetHTTP1(true)
-	protocols.SetUnencryptedHTTP2(true)
-	srv := &http.Server{Handler: calls.track(mux), Protocols: &protocols, ErrorLog: slog.NewLogLogger(cfg.Log.Handler(), slog.LevelWarn)}
+	protocols.SetHTTP2(true)
+	srv := &http.Server{
+		Handler:   calls.track(mux),
+		TLSConfig: transport.ServicesPortTLS(l.cert),
+		HTTP2:     transport.HTTP2Config(),
+		Protocols: &protocols,
+		ErrorLog:  slog.NewLogLogger(cfg.Log.Handler(), slog.LevelWarn),
+	}
 	served := make(chan error, 1)
-	go func() { served <- srv.Serve(ln) }()
+	go func() { served <- srv.ServeTLS(ln, "", "") }()
 	cfg.Log.Info("the services listen", "addr", ln.Addr().String(), "image_tag", cfg.ImageTag)
 	select {
 	case <-ctx.Done():

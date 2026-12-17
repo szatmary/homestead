@@ -231,9 +231,11 @@ export const ServicesSyncedSchema: GenMessage<ServicesSynced> = /*@__PURE__*/
  * which runs in the container homestead-services on each leader-eligible
  * node, from an image made of the node's own binary. Its daemon calls it at
  * 127.0.0.1:7444, the one port the container publishes, which every account
- * on the machine can reach: so every call carries the token the daemon
- * handed the container, in the header Homestead-Services-Token, and a call
- * without it, or with another, is refused with Unauthenticated.
+ * on the machine can reach. So the port serves HTTP/2 over TLS alone, with
+ * a certificate the daemon made and handed the container, which the
+ * daemon's client accepts alone; and every call carries the token the
+ * daemon handed the container, in the header Homestead-Services-Token, and
+ * a call without it, or with another, is refused with Unauthenticated.
  *
  * The same port serves MirrorService and ShareService (peer.proto,
  * storage.proto) for the Synced folders the services keep: other nodes call

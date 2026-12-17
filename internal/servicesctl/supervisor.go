@@ -1,15 +1,17 @@
 // Package servicesctl is the daemon's side of the services container (spec
 // §5.1, §5.2): on a leader-eligible node, the daemon runs one container,
 // homestead-services, made from its own binary, running `homestead
-// services` (package services), and calls it on 127.0.0.1:7444 with a
-// token. It drives the container with the podman command, on Linux and on a
-// Mac alike, where Podman runs it in a Linux VM of the account's own.
+// services` (package services), and calls it on 127.0.0.1:7444, over TLS
+// with the certificate it made for it, and with a token. It drives the
+// container with the podman command, on Linux and on a Mac alike, where
+// Podman runs it in a Linux VM of the account's own.
 //
 // The files split it:
 //   - supervisor.go: the Supervisor, which makes the container, keeps it
 //     running, and removes it;
 //   - image.go: the image, made of the binary, and its tag;
-//   - token.go: the token every call to the services carries;
+//   - credentials.go: the token every call to the services carries, and
+//     the certificate of their port;
 //   - runner.go: running podman, and what its failures say;
 //   - machine_darwin.go, machine_other.go: Podman's machine on a Mac, and
 //     what stands in for it elsewhere;
@@ -48,7 +50,7 @@ const (
 	// port is the services' port in the container, which it publishes on
 	// the machine's 127.0.0.1 alone, and portURL the daemon's URL of it.
 	port    = "7444"
-	portURL = "http://127.0.0.1:" + port
+	portURL = "https://127.0.0.1:" + port
 )
 
 // Supervisor makes the services' container on this node, keeps it running
@@ -58,7 +60,7 @@ type Supervisor struct {
 	binary  string // the binary the image is made of
 	run     Runner
 	log     *slog.Logger
-	token   string
+	creds   credentials
 	http    *http.Client // calls the services' port with the token (services.PortClient)
 	client  pbconnect.ServicesServiceClient
 	now     func() time.Time
@@ -72,43 +74,39 @@ type Supervisor struct {
 // New returns the Supervisor of the services of the node whose data
 // directory is dataDir, whose image is made of binary: on Linux the
 // daemon's own, on a Mac the Linux binary beside it, which the container
-// runs in Podman's machine. It reads the token from dataDir, and makes it
-// first if it is missing (loadToken). run runs podman: NewRunner's, but in
-// tests.
+// runs in Podman's machine. It reads the token and the port's certificate
+// from dataDir, and makes each first if it is missing (loadCredentials). run
+// runs podman: NewRunner's, but in tests.
 func New(dataDir, binary string, run Runner, log *slog.Logger) (*Supervisor, error) {
-	token, err := loadToken(dataDir)
+	creds, err := loadCredentials(dataDir, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	portClient := services.PortClient(token, &net.Dialer{})
+	portClient := services.PortClient(creds.token, creds.certDER, &net.Dialer{})
 	return &Supervisor{
 		dataDir: dataDir,
 		binary:  binary,
 		run:     run,
 		log:     log,
-		token:   token,
+		creds:   creds,
 		http:    portClient,
 		client:  pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(portClient, portURL))),
 		now:     time.Now,
 	}, nil
 }
 
-// Client returns the client of ServicesService, at 127.0.0.1:7444, which
-// sends the token with every call.
-func (s *Supervisor) Client() pbconnect.ServicesServiceClient { return s.client }
-
 // URL returns the services' port, as the daemon calls it:
-// http://127.0.0.1:7444.
+// https://127.0.0.1:7444.
 func (s *Supervisor) URL() string { return portURL }
 
 // HTTP returns the client of the services' port, which sends the token
-// with every call, over HTTP/2 with no TLS (services.PortClient): the
-// daemon calls the services' MirrorService and ShareService for other
-// nodes with it.
+// with every call, over HTTP/2 and TLS, to the server that shows the
+// port's certificate alone (services.PortClient): the daemon calls the
+// services' MirrorService and ShareService for other nodes with it.
 func (s *Supervisor) HTTP() *http.Client { return s.http }
 
 // Token returns the token, which the services' calls to the daemon carry.
-func (s *Supervisor) Token() string { return s.token }
+func (s *Supervisor) Token() string { return s.creds.token }
 
 // Ensure has the services run. It reads the binary's tag first; on a Mac,
 // it then makes Podman's machine if there is none, and starts it if it is
@@ -285,22 +283,27 @@ func (s *Supervisor) removeOldImages(ctx context.Context, image string) error {
 }
 
 // runContainer runs the services' container of image: as its own user
-// namespace, with its volume, its port on 127.0.0.1 alone, and the token
-// and the cluster CA certificate in the environment, which podman hands
-// it: never in an argument, which every account on the machine may read.
-// The image is never pulled: it is the node's own.
+// namespace, with its volume, its port on 127.0.0.1 alone, and the token,
+// the port's certificate and key, and the cluster CA certificate in the
+// environment, which podman hands it: never in an argument, which every
+// account on the machine may read. The image is never pulled: it is the
+// node's own.
 func (s *Supervisor) runContainer(ctx context.Context, image string) error {
 	ca, err := os.ReadFile(nodefiles.CACertPath(s.dataDir))
 	if err != nil {
 		return fail("cluster CA unreadable", fmt.Errorf("servicesctl: read the cluster CA certificate for the services: %w", err))
 	}
-	env := []string{"HOMESTEAD_SERVICES_TOKEN=" + s.token, "HOMESTEAD_CLUSTER_CA=" + string(ca)}
+	env := []string{
+		"HOMESTEAD_SERVICES_TOKEN=" + s.creds.token,
+		"HOMESTEAD_SERVICES_TLS=" + string(s.creds.tls),
+		"HOMESTEAD_CLUSTER_CA=" + string(ca),
+	}
 	s.started()
 	_, err = s.podman(ctx, "run the container", env, nil, "run", "-d", "--name", containerName,
 		"--userns=auto", "--pull=never",
 		"-p", "127.0.0.1:"+port+":"+port,
 		"-v", volumeName+":/data:U",
-		"--env", "HOMESTEAD_SERVICES_TOKEN", "--env", "HOMESTEAD_CLUSTER_CA",
+		"--env", "HOMESTEAD_SERVICES_TOKEN", "--env", "HOMESTEAD_SERVICES_TLS", "--env", "HOMESTEAD_CLUSTER_CA",
 		image, "services", "--data-dir", "/data", "--listen", ":"+port)
 	return err
 }

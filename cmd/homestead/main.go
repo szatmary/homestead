@@ -225,9 +225,10 @@ func runStorageClient(args []string) error {
 // node, which serve on --listen until they are interrupted or terminated
 // (services.Run). The node's daemon runs it in the container
 // homestead-services (servicesctl), from an image made of the daemon's
-// binary, and hands it the token its calls carry and the cluster CA
-// certificate in its environment. The services answer the tag of that
-// image: of this binary.
+// binary, and hands it in its environment the token its calls carry, the
+// certificate and key the services serve their port with, and the cluster
+// CA certificate. The services answer the tag of that image: of this
+// binary.
 func runServices(args []string) error {
 	var dataDir, listen string
 	if err := parse("services", args, func(flags *flag.FlagSet) {
@@ -249,6 +250,7 @@ func runServices(args []string) error {
 	return services.Run(ctx, listen, services.Config{
 		DataDir:   dataDir,
 		Token:     os.Getenv("HOMESTEAD_SERVICES_TOKEN"),
+		TLS:       []byte(os.Getenv("HOMESTEAD_SERVICES_TLS")),
 		ImageTag:  tag,
 		DaemonURL: services.DaemonURL,
 		ClusterCA: []byte(os.Getenv("HOMESTEAD_CLUSTER_CA")),

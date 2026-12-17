@@ -2,18 +2,21 @@ package services
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 const (
@@ -23,11 +26,38 @@ const (
 	testDaemonAddr = "host.containers.internal:7443"
 )
 
+// testTLS is the certificate of the port of the services these tests run,
+// and its key, as PEM, and testCert the two, parsed.
+var testTLS, testCert = func() ([]byte, tls.Certificate) {
+	data, err := MakePortCertificate(time.Now())
+	if err != nil {
+		panic(err)
+	}
+	cert, err := ParsePortCertificate(data)
+	if err != nil {
+		panic(err)
+	}
+	return data, cert
+}()
+
+// testPortClient is a client of the port of the services these tests run,
+// as their daemon's, which sends the token.
+func testPortClient() *http.Client {
+	return PortClient(testToken, testCert.Certificate[0], &net.Dialer{})
+}
+
+// testLink is the link of services that these tests run, whose daemon
+// toDaemon stands for.
+func testLink(toDaemon http.RoundTripper) link {
+	return link{cert: testCert, daemonAddr: testDaemonAddr, toDaemon: toDaemon}
+}
+
 // testConfig is the configuration of services that these tests run.
 func testConfig(t *testing.T) Config {
 	return Config{
 		DataDir:   t.TempDir(),
 		Token:     testToken,
+		TLS:       testTLS,
 		ImageTag:  testTag,
 		DaemonURL: "https://" + testDaemonAddr,
 		ClusterCA: []byte("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"),
@@ -45,7 +75,7 @@ func running(t *testing.T, cfg Config, token string) pbconnect.ServicesServiceCl
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, cfg, testDaemonAddr, noDaemon{}) }()
+	go func() { done <- serve(ctx, ln, cfg, testLink(noDaemon{})) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -62,7 +92,8 @@ func running(t *testing.T, cfg Config, token string) pbconnect.ServicesServiceCl
 			}
 		})
 	}
-	return pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, "http://"+ln.Addr().String()), interceptors...))
+	port := transport.ServicesPortClient(&net.Dialer{}, testCert.Certificate[0])
+	return pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(port, "https://"+ln.Addr().String()), interceptors...))
 }
 
 // noDaemon is the daemon of services that never call another node.
@@ -111,6 +142,52 @@ func TestRunNeedsAToken(t *testing.T) {
 	const says = "HOMESTEAD_SERVICES_TOKEN is not set"
 	if err := Run(t.Context(), "127.0.0.1:0", cfg); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("Run with no token = %v, want an error saying %q", err, says)
+	}
+}
+
+// Without the port's certificate, the services could not serve the port:
+// Run refuses, naming the environment variable; and so it does with one it
+// can't read.
+func TestRunNeedsThePortsCertificate(t *testing.T) {
+	for _, c := range []struct {
+		name, tls, says string
+	}{
+		{"none", "", "HOMESTEAD_SERVICES_TLS is not set"},
+		{"unreadable", "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n", "HOMESTEAD_SERVICES_TLS: "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := testConfig(t)
+			cfg.TLS = []byte(c.tls)
+			if err := Run(t.Context(), "127.0.0.1:0", cfg); err == nil || !strings.Contains(err.Error(), c.says) {
+				t.Errorf("Run = %v, want an error saying %q", err, c.says)
+			}
+		})
+	}
+}
+
+// The services serve their port over TLS alone: a call with no TLS is
+// never answered.
+func TestPortServesTLSAlone(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, ln, testConfig(t), testLink(noDaemon{})) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("serve returned %v once its context ended, want nil", err)
+		}
+	})
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	plain := &http.Client{Transport: withToken{token: testToken, next: &http.Transport{Protocols: &protocols}}}
+	client := pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(plain, "http://"+ln.Addr().String())))
+	if _, err := client.Status(t.Context(), &pb.ServicesStatusRequest{}); err == nil {
+		t.Error("Status with no TLS = nil, want an error")
 	}
 }
 

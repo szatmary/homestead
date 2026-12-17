@@ -59,7 +59,7 @@ type servicesContainer struct {
 // nothing yet.
 func newServicesContainer(net *network, n *Node) *servicesContainer {
 	s := &servicesContainer{Supervisor: servicestest.New(), net: net, node: n}
-	s.http = services.PortClient(s.Token(), machineDialer{s})
+	s.http = s.PortClient(machineDialer{s})
 	return s
 }
 
@@ -85,7 +85,7 @@ func (s *servicesContainer) addr() string {
 func (s *servicesContainer) volume() string { return filepath.Join(s.node.dir, "services-volume") }
 
 // URL is the services' port.
-func (s *servicesContainer) URL() string { return "http://" + s.addr() }
+func (s *servicesContainer) URL() string { return "https://" + s.addr() }
 
 // HTTP returns the client of the services' port, as their daemon calls
 // them (services.PortClient), from the machine's address.
@@ -123,6 +123,7 @@ func (s *servicesContainer) Ensure(ctx context.Context) error {
 	cfg := services.Config{
 		DataDir:   s.volume(),
 		Token:     s.Token(),
+		TLS:       s.TLS(),
 		ImageTag:  servicesImageTag,
 		DaemonURL: "https://" + s.node.addr,
 		ClusterCA: certs.CA,

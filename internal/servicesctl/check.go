@@ -10,6 +10,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // statusTimeout bounds the Doctor's call to the services.
@@ -18,9 +19,10 @@ const statusTimeout = 5 * time.Second
 // Check is the Doctor's Services row: whether the services answer, with the
 // image of the binary the supervisor imports. A failure says why in a few
 // words: the binary missing; why the last Ensure failed, as podman said it,
-// or in the supervisor's own words (foundOf); the services not answering,
-// or answering from another image. The daemon's log has the rest. It holds
-// back none of the node's containers, which run without the services.
+// or in the supervisor's own words (foundOf); another server on the
+// services' port; the services not answering, or answering from another
+// image. The daemon's log has the rest. It holds back none of the node's
+// containers, which run without the services.
 func (s *Supervisor) Check(ctx context.Context) doctor.Check {
 	if _, err := os.Stat(s.binary); errors.Is(err, fs.ErrNotExist) {
 		return failed(filepath.Base(s.binary)+" missing", "reinstall Homestead")
@@ -39,6 +41,8 @@ func (s *Supervisor) Check(ctx context.Context) doctor.Check {
 	defer cancel()
 	resp, err := s.client.Status(ctx, &pb.ServicesStatusRequest{})
 	switch {
+	case errors.Is(err, transport.ErrNotTheServices):
+		return failed("port "+port+" taken", seeTheLog)
 	case err != nil:
 		return failed("not answering", seeTheLog)
 	case resp.GetImageTag() != tag:

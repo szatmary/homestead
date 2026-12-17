@@ -47,8 +47,10 @@ type ServicesSupervisor interface {
 	// theirs to the daemon (fromServices).
 	Token() string
 	// URL is the services' port, and HTTP the client of it, which sends the
-	// token with every call, over HTTP/2: the daemon forwards other nodes'
-	// calls to the services through it (intoServices, shareRouter).
+	// token with every call, over HTTP/2 and TLS, to the services alone: a
+	// server whose certificate isn't theirs is sent nothing. The daemon
+	// forwards other nodes' calls to the services through it (intoServices,
+	// shareRouter).
 	URL() string
 	HTTP() *http.Client
 }
