@@ -26,12 +26,10 @@ import (
 // node of a folder's list of copies keeps a copy of it in its services, and
 // one of them, the copy in charge, logs each changing call and streams it
 // to the others (storage.CopyInCharge), which apply it
-// (storage.MirrorServer), as the owner's storage-client and the other
-// nodes' daemons do on the old Synced path. The nodes the folder's
-// container is assigned to reach the copy in charge through share sessions
-// (storage.ShareServer), each a view of the copy of its own. SetSynced
-// tells the services every Synced folder of the cluster, and each call
-// replaces the last.
+// (storage.MirrorServer). The nodes the folder's container is assigned to
+// reach the copy in charge through share sessions (storage.ShareServer),
+// each a view of the copy of its own. SetSynced tells the services every
+// Synced folder of the cluster, and each call replaces the last.
 //
 // Every node is reached through the daemon (nodes.go): the services call
 // each at the daemon's address, which makes the call to the node named.

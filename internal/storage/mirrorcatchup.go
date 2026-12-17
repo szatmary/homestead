@@ -777,9 +777,10 @@ func (s *MirrorServer) current(ctx context.Context, container, folder string, ge
 
 // source is current, for a copy another compares itself with. Of a copy
 // this node keeps for another, it returns the position (keptPosition):
-// one the storage-client still has open, as while the container stops
-// here, is Unavailable, and one a comparison left partly copied is
-// FailedPrecondition. A copy this node owns is its storage-client's.
+// one a copy in charge still has open, as while it closes here, is
+// Unavailable, and one a comparison left partly copied is
+// FailedPrecondition. A copy this node owns is its copy in charge's
+// (MirrorConfig.Hold).
 func (s *MirrorServer) source(ctx context.Context, container, folder string, generation uint64) (mirrorKey, MirroredContainer, copyPosition, error) {
 	key, mc, err := s.current(ctx, container, folder, generation)
 	if err != nil || mc.Owner == s.cfg.Self {
@@ -896,7 +897,7 @@ func (s *MirrorServer) holdOwn(ctx context.Context, key mirrorKey, stream pbconn
 
 // keptPosition returns the position of the copy key, which this node keeps
 // for another: of a copy open, as of its last call; of any other, as its
-// position file holds it. One the storage-client has open is Unavailable.
+// position file holds it. One a copy in charge has open is Unavailable.
 func (s *MirrorServer) keptPosition(key mirrorKey) (copyPosition, error) {
 	s.mu.Lock()
 	c := s.copies[key]

@@ -420,7 +420,7 @@ func TestMountWithoutFoldersDoesNothing(t *testing.T) {
 // container's Local folders.
 func localData(t *testing.T, dir, name string, created time.Time) string {
 	t.Helper()
-	if err := storage.MakeMarkedDir(nodefiles.LocalDir(dir, name), created); err != nil {
+	if _, err := storage.ClaimFolders(nodefiles.LocalDir(dir, name), created, nil); err != nil {
 		t.Fatal(err)
 	}
 	folder := nodefiles.LocalFolder(dir, name, "/data")
@@ -525,14 +525,17 @@ func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
 	wantFolders(t, false, old)
 }
 
-// creationIn returns the creation the folders in dir are marked with.
-func creationIn(t *testing.T, dir string) time.Time {
+// wantMarked fails the test unless the folders in dir are there, marked
+// with created: a claim as of it finds them its own.
+func wantMarked(t *testing.T, dir string, created time.Time) {
 	t.Helper()
-	created, ok, err := storage.CreationOf(dir)
-	if err != nil || !ok {
-		t.Fatalf("the creation of %s: %v, %v", dir, ok, err)
+	if _, err := os.Lstat(dir); err != nil {
+		t.Fatalf("the folders in %s: %v", dir, err)
 	}
-	return created
+	claim, err := storage.ClaimFolders(dir, created, nil)
+	if err != nil || claim != storage.Claimed {
+		t.Errorf("the folders in %s aren't marked with %v: a claim as of it is %v, %v", dir, created, claim, err)
+	}
 }
 
 // A container made again under a name whose old Local folders are marked
@@ -575,9 +578,7 @@ func TestContainerMadeAgainWaitsForItsOldDataToGo(t *testing.T) {
 	if _, err = core.folders.Mount(t.Context(), []workload.Spec{again}); err != nil {
 		t.Fatal(err)
 	}
-	if created := creationIn(t, old); !created.Equal(again.Created) {
-		t.Errorf("db's folders are of the creation %v, want new ones of %v", created, again.Created)
-	}
+	wantMarked(t, old, again.Created)
 	if _, err := os.Stat(filepath.Join(nodefiles.LocalFolder(dir, "db", "/data"), "file")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the old data: %v; want it gone", err)
 	}
@@ -609,9 +610,7 @@ func TestContainerMadeAgainTakesKeptFolders(t *testing.T) {
 	if _, err := core.folders.Mount(t.Context(), []workload.Spec{again}); err != nil {
 		t.Fatal(err)
 	}
-	if created := creationIn(t, kept); !created.Equal(again.Created) {
-		t.Errorf("db's folders are of the creation %v, want %v", created, again.Created)
-	}
+	wantMarked(t, kept, again.Created)
 	if _, err := os.Stat(filepath.Join(nodefiles.LocalFolder(dir, "db", "/data"), "file")); err != nil {
 		t.Errorf("the kept data: %v; want it there", err)
 	}

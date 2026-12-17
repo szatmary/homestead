@@ -20,11 +20,10 @@ import (
 // A Synced folder's copy in charge, as the services keep it (spec §5.5):
 // the copies of a Synced folder live in the services of the leader-eligible
 // nodes, and the copy in charge logs each changing call and streams it to
-// the others, as the storage-client of the node that runs a container does
-// with its own copy (mirroredFolder). The nodes the container runs on reach
-// it through share sessions (ShareServer), each a view of the copy of its
-// own (inChargeSession); the MirrorService of its node holds its changing
-// calls for another copy's catch-up (MirrorConfig.Hold).
+// the others (mirroredFolder). The nodes the container runs on reach it
+// through share sessions (ShareServer), each a view of the copy of its own
+// (inChargeSession); the MirrorService of its node holds its changing calls
+// for another copy's catch-up (MirrorConfig.Hold).
 
 // CopyInCharge is this node's copy of a Synced folder, open as the copy in
 // charge of it. Close waits for every call under way through it.
@@ -39,17 +38,16 @@ type CopyInCharge struct {
 
 // OpenCopyInCharge opens this node's copy, in the data directory dir, of
 // the Synced folder at path in container, as the copy in charge of it,
-// which synced describes, as the storage-client's mount opens its own
-// (openMirroredFolder): its copy and its log, which it streams to the other
-// copies, at their addresses, through nodes, until calls ends or it is
-// closed, keeping time by clk. A copy that holds no calls of this node's at
-// the generation first takes over from the previous copy in charge. broke
-// is called once a call can't be logged: the copy is then of no more use
-// (Problem), and must be closed, and opened anew. An error that waits
-// (Waiting) passes, as the copy is in use on this node, or its takeover
-// waits for the previous copy in charge. The folder of the container's
-// copies must be claimed (ClaimSyncedCopies): the copy's own is made in it
-// if it isn't there.
+// which synced describes (openMirroredFolder): its copy and its log, which
+// it streams to the other copies, at their addresses, through nodes, until
+// calls ends or it is closed, keeping time by clk. A copy that holds no
+// calls of this node's at the generation first takes over from the previous
+// copy in charge. broke is called once a call can't be logged: the copy is
+// then of no more use (Problem), and must be closed, and opened anew. An
+// error that waits (Waiting) passes, as the copy is in use on this node, or
+// its takeover waits for the previous copy in charge. The folder of the
+// container's copies must be claimed (ClaimSyncedCopies): the copy's own is
+// made in it if it isn't there.
 func OpenCopyInCharge(dir, container, path string, synced *pb.StorageSynced, nodes *http.Client, calls context.Context, clk clock.Clock, log *slog.Logger, broke func()) (*CopyInCharge, error) {
 	at := nodefiles.SyncedFolder(dir, container, path)
 	if err := os.Mkdir(at, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -67,7 +65,7 @@ func OpenCopyInCharge(dir, container, path string, synced *pb.StorageSynced, nod
 }
 
 // Waiting reports whether err, of OpenCopyInCharge, passes: the copy is
-// still in use on this node, as while its MirrorServer lets go of it, or
+// still in use on this node, as while the MirrorServer lets go of it, or
 // its takeover waits for the previous copy in charge.
 func Waiting(err error) bool {
 	_, wait := errors.AsType[*waitError](err)
@@ -75,7 +73,7 @@ func Waiting(err error) bool {
 }
 
 // SetMirrors sets the other copies the copy streams to, as mirrors lists
-// them.
+// them, each node's ID a UUID.
 func (c *CopyInCharge) SetMirrors(mirrors []*pb.StorageMirror) { c.f.setMirrors(mirrors) }
 
 // Position is how far the copy's log has come.

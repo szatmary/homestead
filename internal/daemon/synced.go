@@ -24,10 +24,10 @@ import (
 
 // The Synced folders of containers (spec §5.5): every leader-eligible node
 // keeps a copy of each in its services, and one copy, which the leader
-// picks among them, is in charge of it (pickCopyInCharge): it logs each changing
-// call and streams it to the others. A container on any node mounts each
-// of its Synced folders as a share of its own, from the copy in charge,
-// through that node's daemon (folderStorage.mountOf, shareRouter).
+// picks among them, is in charge of it (pickCopyInCharge): it logs each
+// changing call and streams it to the others. A container on any node
+// mounts each of its Synced folders as a share of its own, from the copy in
+// charge, through that node's daemon (folderStorage.mountOf, shareRouter).
 //
 // The daemon of each leader-eligible node tells its services every Synced
 // folder of the cluster, from its store's records, and asks them how far

@@ -106,7 +106,7 @@ type ShareProblem struct {
 }
 
 // MirrorPosition is how far a node's copy of a Synced folder has come: on
-// its owner, the node that runs its container, the folder's log; on any
+// its owner, the node whose copy is in charge, the folder's log; on any
 // other node of the container's list, the calls its copy has applied.
 type MirrorPosition struct {
 	Container, Folder string    // the folder is its path in the container
@@ -117,17 +117,17 @@ type MirrorPosition struct {
 	// stopped unsynced; 0 for none.
 	LogNumber uint64
 	Applied   uint64 // the sequence of the last call, in that log; 0 for none
-	// NotSynced is the mounted owner's alone: no other node of the list is
-	// connected, and a sync returns once its own copy alone is synced.
+	// NotSynced is the copy in charge's alone: no other node of the list
+	// is connected, and a sync returns once its own copy alone is synced.
 	NotSynced bool
-	// Differs is of a copy not mounted as the owner's: it differs from its
-	// owner's, and waits for a catch-up, or a takeover.
+	// Differs is of a copy not open in charge: it differs from its owner's,
+	// and waits for a catch-up, or a takeover.
 	Differs bool
-	// CatchingUp is of a copy not mounted as the owner's: it catches up
-	// from its owner's by comparison, or a comparison left it partly
-	// copied, as a catch-up or an owner's takeover cut off midway, through
-	// any restart. It differs, and is incomplete, until one is done:
-	// placement passes over it.
+	// CatchingUp is of a copy not open in charge: it catches up from its
+	// owner's by comparison, or a comparison left it partly copied, as a
+	// catch-up or an owner's takeover cut off midway, through any restart.
+	// It differs, and is incomplete, until one is done: placement passes
+	// over it.
 	CatchingUp bool
 }
 

@@ -15,10 +15,10 @@ import (
 // The position of this node's copy of a Synced folder, whether this node
 // owns the folder or keeps a copy of another node's: whose calls the copy
 // holds, and how far it has come. It is in a file of its own in the folder's
-// log folder (nodefiles.SyncedLog), copyPositionFile, which the process that
-// has the copy open holds locked: the storage-client while this node owns the
-// folder (openMirroredFolder), the daemon's MirrorServer while it keeps
-// another node's (openCopy). Each save is synced.
+// log folder (nodefiles.SyncedLog), copyPositionFile, which whatever has the
+// copy open holds locked: the copy in charge while this node owns the
+// folder (openMirroredFolder), the MirrorServer while it keeps another
+// node's (openCopy). Each save is synced.
 //
 // A copy is clean while it is as its position says, on its disk. It is dirty
 // from before its first change after a sync until the next sync of its file
@@ -92,8 +92,8 @@ func decodePosition(b []byte) (copyPosition, error) {
 	return p, nil
 }
 
-// errCopyInUse is the error of openPositionFile for a copy another process
-// has open.
+// errCopyInUse is the error of openPositionFile for a copy open elsewhere,
+// in this process or another.
 var errCopyInUse = errors.New("storage: the copy is in use on this node")
 
 // positionFile is a copy's position file, open, and locked.
@@ -101,7 +101,7 @@ type positionFile struct{ f *os.File }
 
 // openPositionFile opens the position file in dir, made 0700 if it isn't
 // there, and locks it, and returns the copy's position: none for a file just
-// made. One another process holds is errCopyInUse.
+// made. One held elsewhere, in this process or another, is errCopyInUse.
 func openPositionFile(dir string) (*positionFile, copyPosition, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, copyPosition{}, err
@@ -157,7 +157,8 @@ func withPosition(dir string, read func(copyPosition) error) error {
 }
 
 // lockPositionFile takes the lock of f, a position file, as how says,
-// without waiting: one another process holds is errCopyInUse.
+// without waiting: one held through another open file, in this process or
+// another, is errCopyInUse.
 func lockPositionFile(f *os.File, how int) error {
 	err := unix.Flock(int(f.Fd()), how|unix.LOCK_NB)
 	if errors.Is(err, unix.EWOULDBLOCK) {

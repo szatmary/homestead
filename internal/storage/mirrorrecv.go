@@ -28,8 +28,8 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// The copies this node keeps of Synced folders whose containers run on
-// other nodes, their owners: MirrorServer applies each changing call an
+// The copies this node keeps of Synced folders whose copy in charge is on
+// another node, their owner: MirrorServer applies each changing call an
 // owner logs (mirrorLog) to this node's copy, in synced in its data
 // directory (nodefiles.SyncedFolder), through the same backend as the
 // owner's, and keeps the copy's position (copyPosition): dirty before the
@@ -42,8 +42,8 @@ import (
 // from its owner once it differs, or lacks calls its owner's log no longer
 // keeps (mirrorcatchup.go). It serves every copy of its view to the nodes
 // of the copy's list, to catch up from: those it keeps, and those this node
-// owns, which this node's storage-client holds. It must be served behind
-// transport.RequireNode, which names the calling node.
+// owns, which its copy in charge holds (CopyInCharge). It must be served
+// behind transport.RequireNode, which names the calling node.
 type MirrorServer struct {
 	cfg     MirrorConfig
 	handles *handleSource
@@ -63,8 +63,7 @@ type MirrorServer struct {
 
 var _ pbconnect.MirrorServiceHandler = (*MirrorServer)(nil)
 
-// MirrorConfig is what a MirrorServer needs of its node: a daemon's, or
-// the services'.
+// MirrorConfig is what a MirrorServer needs of its node's services.
 type MirrorConfig struct {
 	Dir  string    // the node's data directory
 	Self uuid.UUID // the node's ID
@@ -76,14 +75,13 @@ type MirrorConfig struct {
 	// Hold holds the changing calls of the node's copy of folder in
 	// container, which the node owns, sends the copy as they find it with
 	// send, and lets them go once ctx ends or they were held for long
-	// enough (MirrorService.Hold): on a daemon, through its storage-client,
-	// which holds the copies it owns (ClientHold); in the services, through
-	// their copy in charge (CopyInCharge.Hold).
+	// enough (MirrorService.Hold), through its copy in charge
+	// (CopyInCharge.Hold).
 	Hold func(ctx context.Context, container, folder string, send func(*pb.MirrorHold) error) error
 	// Nodes calls other nodes as this node, at the addresses AddressOf
-	// knows of them: a copy catches up from its owner through them. A
-	// daemon calls them over HTTP/3; the services, through their daemon,
-	// at whose address every node is.
+	// knows of them: a copy catches up from its owner through them. The
+	// services call them through their daemon, at whose address every node
+	// is.
 	Nodes     *http.Client
 	AddressOf func(uuid.UUID) (string, bool)
 	Clock     clock.Clock
@@ -97,8 +95,8 @@ type MirrorView map[string]MirroredContainer
 // MirroredContainer is a container whose Synced folders this node keeps a
 // copy of: the node that owns them, the generation of its SyncedRecord, its
 // creation, the folders' paths in the container, and the nodes of its list,
-// each of which keeps a copy. While this node owns them, its storage-client
-// holds its copies.
+// each of which keeps a copy. While this node owns them, its copies in
+// charge hold its copies (CopyInCharge).
 type MirroredContainer struct {
 	Owner      uuid.UUID
 	Generation uint64
@@ -129,8 +127,8 @@ func newMirrorClient(h *http.Client, baseURL string) pbconnect.MirrorServiceClie
 // creation. Such a copy takes no call from then on, and its catch-up, if
 // one runs, ends; the rest of its close, which waits for that catch-up to
 // return and syncs the copy, runs in the background (closing), as the
-// daemon sets the view as it applies its store's records: a copy reopened
-// meanwhile is still in use (errCopyInUse).
+// services set the view as SetSynced tells them the cluster's Synced
+// folders: a copy reopened meanwhile is still in use (errCopyInUse).
 func (s *MirrorServer) SetView(v MirrorView) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -195,11 +193,11 @@ type CopyPosition struct {
 // on this node, in order of container and folder: of a copy this node keeps
 // for another and has open, as of its last call; of any other, as its
 // position file holds it, which differs if it is dirty, as its node stopped
-// before it was synced, or can't be read, as while the storage-client has
+// before it was synced, or can't be read, as while a copy in charge has
 // the copy open (readPosition). A copy partly copied is catching up. A copy
-// this node owns is reported while its storage-client doesn't hold it, as
-// while its mount waits on a takeover, or its container doesn't run here:
-// while it does, the storage-client reports it.
+// this node owns is reported while no copy in charge holds it, as between
+// the tries of a takeover that waits: while one does, it reports it
+// (CopyInCharge.Position).
 func (s *MirrorServer) Positions() []CopyPosition {
 	type copyOf struct {
 		key   mirrorKey
@@ -629,8 +627,8 @@ func (c *copyApplier) run(call *pb.FileCallRequest) error {
 		return syncFolder(c.folder)
 	case pb.FileOp_FILE_OP_OPEN, pb.FileOp_FILE_OP_CREATE:
 		if epoch := uint32(call.GetHandle() >> 32); epoch != c.epoch {
-			// The owner's storage-client started again: the files its
-			// last run left open won't be released.
+			// The owner's copy in charge opened again: the files its
+			// last open left open won't be released.
 			if err := c.releaseAll(); err != nil {
 				return err
 			}

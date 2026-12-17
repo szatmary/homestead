@@ -630,12 +630,16 @@ func (n *testNode) setSyncedErased(t *testing.T, erased []*pb.ServicesErased, fo
 }
 
 // wantMarked fails the test unless n's copies of app1's Synced folders are
-// marked with created.
+// there, marked with created: a claim as of it finds them its own.
 func (n *testNode) wantMarked(t *testing.T, created time.Time) {
 	t.Helper()
-	marked, ok, err := storage.CreationOf(nodefiles.SyncedDir(n.dir, testContainer))
-	if err != nil || !ok || !marked.Equal(created) {
-		t.Errorf("node %s's copies of app1 are marked %v (%v, %v), want %v", n.id, marked, ok, err, created)
+	dir := nodefiles.SyncedDir(n.dir, testContainer)
+	if _, err := os.Lstat(dir); err != nil {
+		t.Fatalf("node %s's copies of app1: %v", n.id, err)
+	}
+	claim, err := storage.ClaimFolders(dir, created, nil)
+	if err != nil || claim != storage.Claimed {
+		t.Errorf("node %s's copies of app1 aren't marked with %v: a claim as of it is %v, %v", n.id, created, claim, err)
 	}
 }
 

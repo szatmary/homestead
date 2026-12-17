@@ -807,14 +807,14 @@ export const ShareRecordSchema: GenMessage<ShareRecord> = /*@__PURE__*/
 
 /**
  * SyncedRecord is which node writes the Synced folders of a container: its
- * owner, the node that runs it, from which every other node of its list
- * takes each change to its own copy. It is stored under the container's
- * name, and only the leader writes it, as it assigns the container to a node
- * other than its owner: the generation goes up by one, and previous becomes
- * the old owner. With no record yet, the first owner's generation is 1. A
- * copy applies only the changes of the current generation, sent by the
- * current owner. It stays when its container is removed, so a container made
- * again under the name goes on from the generations its copies know.
+ * owner, the leader-eligible node whose copy is in charge, from which every
+ * other node of its list takes each change to its own copy. It is stored
+ * under the container's name, and only the leader writes it, as it puts
+ * another node's copy in charge: the generation goes up by one, and previous
+ * becomes the old owner. With no record yet, the first owner's generation
+ * is 1. A copy applies only the changes of the current generation, sent by
+ * the current owner. It stays when its container is removed, so a container
+ * made again under the name goes on from the generations its copies know.
  *
  * @generated from message homestead.v1.SyncedRecord
  */

@@ -2887,9 +2887,10 @@ func (*NodesServiceRejectResponse) Descriptor() ([]byte, []int) {
 
 // NotMoved is the detail of an Aborted removal whose planned moves didn't
 // complete (NodesService.Remove; LocalService.Leave; PeerService.Leave):
-// a Synced container the node owns didn't move off it first, or didn't
-// start on its new node in time. The message says which in a few words,
-// as "web didn't move". The node isn't removed; force removes it anyway.
+// the charge of a Synced container whose copy in charge is the node's
+// didn't move off it first, or the new copy in charge didn't start in time.
+// The message says which in a few words, as "web didn't move". The node
+// isn't removed; force removes it anyway.
 type NotMoved struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2929,7 +2930,7 @@ func (*NotMoved) Descriptor() ([]byte, []int) {
 type NodesServiceRemoveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`        // the APPROVED node's UUID, canonical text
-	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"` // remove the node at once: its Synced containers move after it, as from a node gone, and lose what it wrote that no other copy took
+	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"` // remove the node at once: the charge of its Synced containers moves after it, as from a node gone, and what no other copy took is lost
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4111,7 +4112,7 @@ type WorkloadFields struct {
 	Devices       []string        `protobuf:"bytes,12,rep,name=devices,proto3" json:"devices,omitempty"` // the shared devices it uses, by name, as its Device= lines give them
 	Local         []string        `protobuf:"bytes,13,rep,name=local,proto3" json:"local,omitempty"`     // the paths in the container of its Local folders: a folder on the node each copy runs on
 	Remote        []*RemoteFolder `protobuf:"bytes,14,rep,name=remote,proto3" json:"remote,omitempty"`   // its Remote folders: a whole share each, in the order of its Remote= lines
-	Synced        []string        `protobuf:"bytes,15,rep,name=synced,proto3" json:"synced,omitempty"`   // the paths in the container of its Synced folders: each kept the same on every node of its list
+	Synced        []string        `protobuf:"bytes,15,rep,name=synced,proto3" json:"synced,omitempty"`   // the paths in the container of its Synced folders: each kept the same on every leader-eligible node
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

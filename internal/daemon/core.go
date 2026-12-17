@@ -52,6 +52,10 @@
 //     and sweeping expired sessions;
 //   - placer.go: the leader's placer, which assigns each container's copies
 //     to nodes, and Move, which takes a waiting copy off its node;
+//   - synced.go: the Synced folders of containers: what this node tells
+//     its services of them, and the leader's pick of each copy in charge;
+//   - plannedmove.go: the moves of the charge of a leaving node's Synced
+//     folders, before the leader removes it;
 //   - platforms.go: the leader's reads of the platforms of the containers'
 //     images, which the placer places them by;
 //   - devices.go: this node's devices, as it reads them, and the devices
@@ -70,10 +74,9 @@
 //     nodes' calls to the services, which go through the daemon;
 //   - sharefolders.go: the check of the folders of the shares this node
 //     keeps, once a heartbeat, for its heartbeats and the Doctor;
+//   - fixes.go: root's jobs on this node, which the fix helper does;
 //   - tls.go: this node's certificates, and the peer checks, for the
-//     transport;
-//   - failurelog.go: the log of work retried again and again, which logs a
-//     failure once, not once for each try.
+//     transport.
 package daemon
 
 import (

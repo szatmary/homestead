@@ -21,7 +21,7 @@ var (
 // wantMark fails the test unless dir is marked with created.
 func wantMark(t *testing.T, dir string, created time.Time) {
 	t.Helper()
-	marked, ok, err := CreationOf(dir)
+	marked, ok, err := creationOf(dir)
 	if err != nil || !ok || !marked.Equal(created) {
 		t.Errorf("%s is marked %v (%v, %v), want %v", dir, marked, ok, err, created)
 	}
@@ -55,7 +55,7 @@ func TestClaimFoldersNamesAMarkItCantRead(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, CreationMark), []byte("yesterday"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, creationMark), []byte("yesterday"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ClaimFolders(dir, earlier, nil); err == nil || !strings.Contains(err.Error(), dir) {

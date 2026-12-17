@@ -257,18 +257,18 @@ service NodesService {
   // node has the id.
   rpc Reject(NodesServiceRejectRequest) returns (NodesServiceRejectResponse);
   // Remove takes an APPROVED node out of the cluster for good. A PENDING node
-  // is rejected, not removed. Unless force is set, each Synced container a
-  // connected node owns first moves off it, and starts on its new node, within
-  // two minutes: nothing it wrote is lost. Removing the leader then hands off.
-  // Access: write.
+  // is rejected, not removed. Unless force is set, the charge of each Synced
+  // container whose copy in charge is a connected node's first moves to
+  // another copy, which starts in charge within two minutes: nothing it took
+  // is lost. Removing the leader then hands off. Access: write.
   //
   //   Outcome                                               Code
   //   removed                                               OK, confirmed true
   //   the leader's removal is written, not yet confirmed    OK, confirmed false
   //   the hand-off timed out: not removed; may retry        Aborted
-  //   a Synced container didn't move off the node first:    Aborted, NotMoved
-  //     not removed; the message names it, as "web didn't
-  //     move"; force removes anyway
+  //   a Synced container's charge didn't move off the node  Aborted, NotMoved
+  //     first: not removed; the message names it, as "web
+  //     didn't move"; force removes anyway
   //   the node is the last leader-eligible node             FailedPrecondition
   //   no APPROVED node has the id                           NotFound
   //   the id is not a canonical UUID                        InvalidArgument
@@ -608,14 +608,15 @@ message NodesServiceRejectResponse {}
 
 // NotMoved is the detail of an Aborted removal whose planned moves didn't
 // complete (NodesService.Remove; LocalService.Leave; PeerService.Leave):
-// a Synced container the node owns didn't move off it first, or didn't
-// start on its new node in time. The message says which in a few words,
-// as "web didn't move". The node isn't removed; force removes it anyway.
+// the charge of a Synced container whose copy in charge is the node's
+// didn't move off it first, or the new copy in charge didn't start in time.
+// The message says which in a few words, as "web didn't move". The node
+// isn't removed; force removes it anyway.
 message NotMoved {}
 
 message NodesServiceRemoveRequest {
   string id = 1; // the APPROVED node's UUID, canonical text
-  bool force = 2; // remove the node at once: its Synced containers move after it, as from a node gone, and lose what it wrote that no other copy took
+  bool force = 2; // remove the node at once: the charge of its Synced containers moves after it, as from a node gone, and what no other copy took is lost
 }
 
 message NodesServiceRemoveResponse {
@@ -909,7 +910,7 @@ message WorkloadFields {
   repeated string devices = 12; // the shared devices it uses, by name, as its Device= lines give them
   repeated string local = 13; // the paths in the container of its Local folders: a folder on the node each copy runs on
   repeated RemoteFolder remote = 14; // its Remote folders: a whole share each, in the order of its Remote= lines
-  repeated string synced = 15; // the paths in the container of its Synced folders: each kept the same on every node of its list
+  repeated string synced = 15; // the paths in the container of its Synced folders: each kept the same on every leader-eligible node
 }
 
 // RemoteFolder is a whole share at a path in a container, as a Remote= line

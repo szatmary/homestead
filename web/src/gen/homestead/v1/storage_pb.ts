@@ -107,7 +107,7 @@ export const FileCallRequestSchema: GenMessage<FileCallRequest> = /*@__PURE__*/
 
 /**
  * MirrorOp is one changing call in a Synced folder, as its owner, the node
- * that runs its container, logs it and sends it to the other nodes of its
+ * whose copy is in charge, logs it and sends it to the other nodes of its
  * list: SETATTR, OPEN to write or truncate, CREATE, WRITE, FSYNC, FSYNCDIR,
  * RELEASE of a handle whose OPEN or CREATE was logged, MKDIR, REMOVE,
  * RENAME, LINK and SYMLINK, each as it succeeded on the owner's copy. Reads

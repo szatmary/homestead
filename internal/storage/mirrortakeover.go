@@ -18,21 +18,21 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// A new owner's start: as a Synced folder's container starts on a node of
-// its list other than the one that owned the folder at the generation
+// A new owner's start: as a Synced folder's copy in charge opens on a node
+// of its list other than the one that owned the folder at the generation
 // before, the new owner's copy first takes what the previous owner's copy
 // has that it lacks (takeOver): the calls of the previous owner's log after
 // the copy's position (MirrorService.Log), or, where that log can't give
 // them, all that differs, by comparison. The previous owner's copy is read
-// once that node holds the new generation as current, and its
-// storage-client has let go of the copy: the new owner waits while it
-// hasn't, as while the container stops there and its senders drain.
+// once that node holds the new generation as current, and its copy in
+// charge has let go of the copy: the new owner waits while it hasn't, as
+// while that copy closes and its senders drain.
 //
 // Only a previous owner the cluster counts gone (StorageSynced.
 // previous_gone) is passed over: the copy starts as it is, and what that
 // node wrote past the copy's position is lost (the spec's split brain).
 // Any other failure, of that node or of this one, as a dial, a dropped
-// stream, a stop of the storage-client or a disk error, fails the start,
+// stream, a stop of the services or a disk error, fails the start,
 // which waits, and tries again (waitError); the copy's position then says
 // where the next try begins. A copy that a comparison left partial never
 // starts.
@@ -193,7 +193,7 @@ func compareWith(ctx context.Context, from pbconnect.MirrorServiceClient, files 
 
 // Log streams the calls of this node's log of a Synced folder, as
 // peer.proto states. The copy's position file is held, shared, as the log
-// is read: the storage-client doesn't open the copy meanwhile.
+// is read: no copy in charge opens the copy meanwhile.
 func (s *MirrorServer) Log(ctx context.Context, req *pb.MirrorServiceLogRequest, stream pbconnect.MirrorServiceLogServerStream) error {
 	key, _, err := s.current(ctx, req.GetContainer(), req.GetFolder(), req.GetGeneration())
 	if err != nil {

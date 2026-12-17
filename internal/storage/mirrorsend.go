@@ -21,22 +21,24 @@ import (
 )
 
 // mirroredFolder is the backend of a Synced folder on its owner, the node
-// that runs its container: its copy in synced (nodefiles.SyncedFolder),
-// each changing call applied there and logged (mirrorLog) under one lock, so
-// the log holds them in the order the copy took them, and streamed to each
-// other node of the container's list by a sender of its own (mirrorSender).
+// whose copy is in charge (CopyInCharge): its copy in synced
+// (nodefiles.SyncedFolder), each changing call applied there and logged
+// (mirrorLog) under one lock, so the log holds them in the order the copy
+// took them, and streamed to each other node of the container's list by a
+// sender of its own (mirrorSender).
 //
-// The kernel holds back no writes (fuse.go): a container's write reaches
-// the copy, and the log, before write(2) returns. A sync is where the
-// container asks for more: a FSYNC or FSYNCDIR returns once the copy is
-// synced, and one other node has applied every call up to it, synced, or,
-// while none is live, once the copy alone is synced. A node is live while
-// its stream is connected, once it has applied the log's last call as of
-// its stream's start (mirrorSender.live): a node that returns with calls to
-// replay, as after a reboot, holds no sync meanwhile. A node that dies is
-// no longer connected once QUIC hears nothing of it for its idle timeout;
-// one whose disk hangs, its connection alive, once it has acknowledged
-// nothing for maxAckWait.
+// The kernel of the container's node holds back no writes (fuse.go), and
+// its session of the copy waits on each call (remoteShare): a container's
+// write reaches the copy, and the log, before write(2) returns. A sync is
+// where the container asks for more: a FSYNC or FSYNCDIR returns once the
+// copy is synced, and one other node has applied every call up to it,
+// synced, or, while none is live, once the copy alone is synced. A node is
+// live while its stream is connected, once it has applied the log's last
+// call as of its stream's start (mirrorSender.live): a node that returns
+// with calls to replay, as after a reboot, holds no sync meanwhile. A node
+// that dies is no longer connected once QUIC hears nothing of it for its
+// idle timeout; one whose disk hangs, its connection alive, once it has
+// acknowledged nothing for maxAckWait.
 //
 // The copy's position (copyPosition) is dirty while the folder is open, and
 // clean once a clean close has synced the log and the copy: the next open
@@ -80,21 +82,20 @@ type mirroredFolder struct {
 var _ fileServer = (*mirroredFolder)(nil)
 
 // openMirroredFolder serves files, this node's copy of the Synced folder at
-// path in container, as synced, the mount of the node that owns it, has it:
-// its position, held, and its log, both in logDir, and its mirrors, to which
-// it streams through h until calls ends or it is closed. A copy that holds
-// no calls of this node's at the generation first takes, from the previous
-// owner synced names, what that node's copy has past it (takeOver), or
-// waits (waitError). A copy partly copied, as a comparison left it, never
-// opens: it waits for a takeover to complete it. The log is
+// path in container, as synced, the copy in charge of it on this node, has
+// it: its position, held, and its log, both in logDir, and its mirrors, to
+// which it streams through h until calls ends or it is closed. A copy that
+// holds no calls of this node's at the generation first takes, from the
+// previous owner synced names, what that node's copy has past it
+// (takeOver), or waits (waitError). A copy partly copied, as a comparison
+// left it, never opens: it waits for a takeover to complete it. The log is
 // continued if the position shows the copy as that log left it at a clean
 // close, of the same owner and generation (continuedLog), and begun anew
 // otherwise, numbered after the copy's log if that was of the same owner and
 // generation, and 1 if not; which is logged unless the copy held no log's
-// calls before.
-// broke is called once a call can't be logged, which breaks the folder
-// (problem). A takeover and the senders keep time by clk. files is closed
-// with the folder, but not on an error.
+// calls before. broke is called once a call can't be logged, which breaks
+// the folder (problem). A takeover and the senders keep time by clk. files
+// is closed with the folder, but not on an error.
 func openMirroredFolder(files *folder, logDir, container, path string, synced *pb.StorageSynced, h *http.Client, calls context.Context, clk clock.Clock, logger *slog.Logger, broke func()) (*mirroredFolder, error) {
 	logger = logger.With("container", container, "folder", path)
 	owner, generation := uuid.MustParse(synced.GetOwnerId()), synced.GetGeneration()
@@ -174,9 +175,9 @@ func ownPosition(owner uuid.UUID, generation uint64, l *mirrorLog, state copySta
 }
 
 // setMirrors sets the nodes the folder streams to, as mirrors lists them,
-// each node's ID checked (checkMount): a sender starts for each node new to
-// the list, and stops for each it no longer names. A node's new address is
-// dialled as its sender next connects.
+// each node's ID a UUID, which the caller makes sure of: a sender starts for
+// each node new to the list, and stops for each it no longer names. A
+// node's new address is dialled as its sender next connects.
 func (f *mirroredFolder) setMirrors(mirrors []*pb.StorageMirror) {
 	want := make(map[uuid.UUID]string, len(mirrors))
 	for _, m := range mirrors {
@@ -458,9 +459,9 @@ func (f *mirroredFolder) close() error {
 }
 
 // drain returns once every node whose stream is connected has applied the
-// log's last call, or after limit: as the container stops before its copy
-// moves, the node it moves to then holds each of its calls. A node not
-// connected isn't waited for.
+// log's last call, or after limit: as the copy in charge closes before the
+// charge moves, the node it moves to then holds each of its calls. A node
+// not connected isn't waited for.
 func (f *mirroredFolder) drain(limit time.Duration) {
 	last := f.log.last()
 	timer := time.NewTimer(limit)

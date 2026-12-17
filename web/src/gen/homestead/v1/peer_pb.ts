@@ -1578,12 +1578,12 @@ export const PeerService: GenService<{
   serviceDesc(file_homestead_v1_peer, 0);
 
 /**
- * MirrorService is how the owner of a Synced folder, the node that runs its
- * container, keeps the copies of the other nodes of its list the same as its
- * own (StorageSynced). Like PeerService, it is called by cluster nodes only,
- * behind transport.RequireNode, over QUIC (HTTP/3). Its streams are
- * compressed with zstd, which both ends register as connect compression
- * "zstd".
+ * MirrorService is how the owner of a Synced folder, the node whose copy is
+ * in charge, keeps the copies of the other nodes of its list the same as its
+ * own (StorageSynced). The services serve it, and call it, through their
+ * daemon: like PeerService, it is called by cluster nodes only, behind
+ * transport.RequireNode, over QUIC (HTTP/3). Its streams are compressed with
+ * zstd, which both ends register as connect compression "zstd".
  *
  * @generated from service homestead.v1.MirrorService
  */
@@ -1641,15 +1641,15 @@ export const MirrorService: GenService<{
    * folder (MirrorEntry): the folder itself first, then each folder before
    * what it holds. The copy is the responder's own, as the folder's owner,
    * or one it keeps for the owner, which a new owner takes over from. It is
-   * read as it is, as its owner's container changes it, unless a Hold holds
-   * its changes.
+   * read as it is, as its container changes it through the copy in charge,
+   * unless a Hold holds its changes.
    *
    * Listing, Blocks, Read and Hold answer a node of the container's list.
    * Listing and Hold answer only while the responder holds the caller's
    * generation as current, and of a copy it keeps for another node, only
-   * once its storage-client has let go of it, and only of a copy that is
-   * complete: a new owner never compares itself with a copy whose
-   * container may still run, nor with one partly copied.
+   * once its copy in charge has let go of it, and only of a copy that is
+   * complete: a new owner never compares itself with a copy that may still
+   * change, nor with one partly copied.
    *
    *   Refusal                                                Code
    *   the caller is no node of the container's list          PermissionDenied
@@ -1659,9 +1659,9 @@ export const MirrorService: GenService<{
    *     is past what a file can hold
    *   a file is no regular file; the copy is incomplete, as  FailedPrecondition
    *     a comparison left it partly copied
-   *   the copy can't be held now: its container's folders    Unavailable
-   *     aren't mounted here, or the copy is in use on this
-   *     node; this node holds another generation as current
+   *   the copy can't be held now: it isn't open in charge    Unavailable
+   *     here, or the copy is in use on this node; this node
+   *     holds another generation as current
    *
    * @generated from rpc homestead.v1.MirrorService.Listing
    */
@@ -1695,7 +1695,7 @@ export const MirrorService: GenService<{
   /**
    * Hold holds the changing calls of the responder's own copy, as the
    * folder's owner, while the stream is open, for at most 2 s: they wait in
-   * the FUSE layer. It answers once they are held, with the copy as they
+   * the copy in charge. It answers once they are held, with the copy as they
    * find it (MirrorHold), and the stream ends as the hold does. A copy the
    * responder keeps for another node changes only by that node's stream:
    * Hold answers with its position, holds nothing, and ends.
@@ -1712,7 +1712,7 @@ export const MirrorService: GenService<{
    * `after`, the position of the caller's copy, which holds that log's
    * calls up to there: as a new owner takes them from the folder's owner
    * before it, the responder, before it starts. The log is the responder's
-   * own, read once its storage-client has let go of the folder, and only of
+   * own, read once its copy in charge has let go of the folder, and only of
    * a copy saved clean at the log's last call.
    *
    *   Refusal                                                Code
