@@ -261,12 +261,17 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //     serves the shares on this node (c.shares), and those of the Synced
 //     folders, which this node's services keep (c.shareRouter), compressed
 //     with zstd (transport.NodeCompression); the services' MirrorService,
-//     under servicesPrefix (intoServices); and then the public services, which a
-//     member reaches the leader's through, to relay a joining node's calls
-//     (join.Server), and to forward a public API call (api.Forwarder).
+//     under servicesPrefix (intoServices); and then the public services,
+//     which a member reaches the leader's through, to relay a joining
+//     node's calls (join.Server), and to forward a public API call
+//     (api.Forwarder).
 //   - A connection of this node's services, which send
 //     transport.ServicesServerName, goes to their calls to other nodes
 //     alone (fromServices).
+//
+// A worker, which h is nil on, runs no services: its ShareService serves
+// its own shares alone, and every call under servicesPrefix, or with
+// transport.ServicesServerName, is refused (noServices).
 //   - Any other goes to the public services alone: JoinService, the public
 //     API (mountAPI), and the web page at "/" (webPage). The node-only
 //     services are not served on it.
@@ -290,18 +295,24 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	c.mountAPI(publicMux, h)
 	publicMux.Handle("/", webPage)
 
+	// Only a node that holds the store runs the services: a worker's port
+	// takes no call to or from them, and serves no Synced folder's share.
+	var shares pbconnect.ShareServiceHandler = c.shares
+	intoServices, fromServices := http.Handler(noServices), http.Handler(noServices)
+	if h != nil {
+		shares, intoServices, fromServices = c.shareRouter, c.intoServices(), c.fromServices()
+	}
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
-	pbconnect.RegisterShareServiceHandler(node, c.shareRouter)
+	pbconnect.RegisterShareServiceHandler(node, shares)
 	services := http.NewServeMux()
 	connecthttp.Mount(services, node, transport.NodeCompression())
 	services.Handle("/", publicMux)
 	nodeMux := http.NewServeMux()
 	nodeMux.Handle(pbconnect.PeerServiceRenewCertProcedure, transport.RequireNode(c.verify, true, services))
 	nodeMux.Handle(pbconnect.PeerServiceHeartbeatProcedure, transport.RequireNode(c.verify, false, c.afterHeartbeatReady(services)))
-	nodeMux.Handle(servicesPrefix+"/", transport.RequireNode(c.verify, false, c.intoServices()))
+	nodeMux.Handle(servicesPrefix+"/", transport.RequireNode(c.verify, false, intoServices))
 	nodeMux.Handle("/", transport.RequireNode(c.verify, false, services))
-	fromServices := c.fromServices()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

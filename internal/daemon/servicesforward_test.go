@@ -489,3 +489,44 @@ func TestNoOtherServerOnTheServicesPortHearsForwardedCalls(t *testing.T) {
 		t.Errorf("the daemon's log doesn't say the server on the port is not its services: %q", got)
 	}
 }
+
+// A worker runs no services, so its port takes no call to or from them:
+// a peer's MirrorService call under /services/ and a call with the
+// services' TLS server name are FailedPrecondition, a Synced folder's share
+// session is the worker's own, which has none, and nothing reaches the
+// port where its services would listen.
+func TestWorkerTakesNoCallsForServices(t *testing.T) {
+	leader := startDaemon(t, daemonConfig(t, shortDir(t), "node-a", clock.Real()))
+	leader.initialized(t)
+	worker := joinedDaemon(t, leader, daemonConfig(t, shortDir(t), "pi-garage", clock.Real()), pb.Priority_PRIORITY_NEVER)
+	leader.await(t, "the leader knows the worker's address", func() bool {
+		_, known := leader.member(t).addressOf(worker.member(t).ID())
+		return known
+	})
+	squatter := serveFakeServices(t, worker)
+	writeWorkload(t, leader.member(t), "app1", containerFile(busybox, "Copies=1", "Synced=/data"))
+	share := records.SyncedShareID("app1", "/data").String()
+	worker.await(t, "the worker knows the Synced folder's share", func() bool {
+		return worker.member(t).shareRouter.toServices(share)
+	})
+	ctx := transport.WithPeer(t.Context(), worker.member(t).ID())
+
+	mirror := pbconnect.NewMirrorServiceClient(connect.NewClient(servicesUnder(t, leader, worker)))
+	if _, err := mirror.Read(ctx, &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Errorf("a peer's MirrorService call to a worker = %v, want FailedPrecondition", err)
+	}
+	shares := pbconnect.NewShareServiceClient(connect.NewClient(connecthttp.NewTransport(leader.member(t).h3.Client, "https://"+worker.cfg.ListenAddr)))
+	if _, err := shares.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: share}); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("a peer's Open of a Synced folder's share on a worker = %v, want NotFound", err)
+	}
+	fromServices := asServices(t, worker, map[string]string{
+		services.TokenHeader:      servicesOf(worker).Token(),
+		services.TargetNodeHeader: leader.member(t).ID().String(),
+	})
+	if _, err := fromServices.Read(t.Context(), &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Errorf("a call with the services' server name on a worker = %v, want FailedPrecondition", err)
+	}
+	if heard := squatter.calls(); len(heard) != 0 {
+		t.Errorf("the worker's services' port heard %d calls, want none", len(heard))
+	}
+}

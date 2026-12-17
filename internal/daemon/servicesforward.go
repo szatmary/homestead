@@ -141,6 +141,12 @@ func (c *Core) intoServices() http.Handler {
 	})
 }
 
+// noServices refuses a call to or from the services on a worker, which runs
+// none: FailedPrecondition.
+var noServices = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	writeError(w, r, connect.NewError(connect.CodeFailedPrecondition, "daemon: this node is a worker, which runs no services"))
+})
+
 // forwarding is where forward sends a call, and how.
 type forwarding struct {
 	what   string            // the call, in an error
