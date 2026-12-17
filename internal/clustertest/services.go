@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/szatmary/homestead/internal/daemon"
@@ -59,6 +60,15 @@ type servicesContainer struct {
 	// podmanStopTimeout as they were stopped (stopLocked), which stop
 	// waits for.
 	killed []chan error
+	// running counts the runs of the services under way: started, and not
+	// yet ended, killed ones included.
+	running atomic.Int32
+	// deleting holds the results of the deletions of the volume under way
+	// (Remove), which Ensure and stop wait for.
+	deleting []chan error
+	// goingAtDeletion is how many runs of the services were under way as
+	// their volume was last deleted (Remove).
+	goingAtDeletion atomic.Int32
 }
 
 // newServicesContainer returns n's services container, on net, asked
@@ -117,6 +127,9 @@ func (s *servicesContainer) Ensure(ctx context.Context) error {
 	if err := s.stopLocked(podmanStopTimeout); err != nil {
 		return err
 	}
+	if err := s.deletedLocked(); err != nil {
+		return err
+	}
 	certs, err := nodefiles.LoadCerts(s.node.dir)
 	if err != nil {
 		return fmt.Errorf("clustertest: the services of %s: %w", s.node.Name, err)
@@ -141,7 +154,12 @@ func (s *servicesContainer) Ensure(ctx context.Context) error {
 		ClusterCA: certs.CA,
 		Log:       s.node.logger().With("in", "services"),
 	}
-	go func() { done <- services.Serve(run, ln, s.net.dialer(at), cfg) }()
+	s.running.Add(1)
+	go func() {
+		err := services.Serve(run, ln, s.net.dialer(at), cfg)
+		s.running.Add(-1)
+		done <- err
+	}()
 	s.at, s.stopRun, s.done = at, stop, done
 	return nil
 }
@@ -156,9 +174,13 @@ func (s *servicesContainer) breakDown() error {
 	return s.stopLocked(podmanStopTimeout)
 }
 
-// Remove records the removal, stops the services, if they run, and
-// deletes their volume, unless keepVolume: then they are killed at once,
-// as podman kills them (podmanStopTimeout).
+// Remove records the removal, and stops the services, if they run, as
+// podman does (podmanStopTimeout); unless keepVolume: then it kills them
+// at once, and deletes their volume once every run of theirs has ended, as
+// podman's kill ends them before its volume rm. A goroutine can't be
+// killed, and its end may wait on the bubble's timers, which a test that
+// spins holds still (TestLeaderLeaveHoldsItsRoleThroughTheHandoff): so the
+// deletion goes on after Remove returns, and Ensure and stop wait for it.
 func (s *servicesContainer) Remove(ctx context.Context, keepVolume bool) error {
 	if err := s.Supervisor.Remove(ctx, keepVolume); err != nil {
 		return err
@@ -171,12 +193,47 @@ func (s *servicesContainer) Remove(ctx context.Context, keepVolume bool) error {
 	if err := s.stopLocked(0); err != nil {
 		return err
 	}
-	return os.RemoveAll(s.volume())
+	killed := s.killed
+	s.killed = nil
+	deleted := make(chan error, 1)
+	s.deleting = append(s.deleting, deleted)
+	go func() {
+		var errs []error
+		for _, done := range killed {
+			errs = append(errs, s.ended(<-done))
+		}
+		s.goingAtDeletion.Store(s.running.Load())
+		deleted <- errors.Join(append(errs, os.RemoveAll(s.volume()))...)
+	}()
+	return nil
 }
+
+// deleted waits for the deletions of the volume under way, and returns
+// their errors.
+func (s *servicesContainer) deleted() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deletedLocked()
+}
+
+// deletedLocked waits for the deletions of the volume under way, and
+// returns their errors. s.mu is held.
+func (s *servicesContainer) deletedLocked() error {
+	var errs []error
+	for _, deleted := range s.deleting {
+		errs = append(errs, <-deleted)
+	}
+	s.deleting = nil
+	return errors.Join(errs...)
+}
+
+// runsAtDeletion returns how many runs of the services were under way as
+// their volume was last deleted.
+func (s *servicesContainer) runsAtDeletion() int { return int(s.goingAtDeletion.Load()) }
 
 // stop stops the services, if they run, as the machine shuts down at the
 // end of the test, and waits for every run of theirs to end, those killed
-// included.
+// included, and for the deletions of their volume under way.
 func (s *servicesContainer) stop() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -190,7 +247,7 @@ func (s *servicesContainer) stop() error {
 		errs = append(errs, s.ended(<-done))
 	}
 	s.killed = nil
-	return errors.Join(errs...)
+	return errors.Join(append(errs, s.deletedLocked())...)
 }
 
 // stopLocked stops the services, if they run, as podman does: it waits for

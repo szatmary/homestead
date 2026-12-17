@@ -111,9 +111,14 @@ func (c *Cluster) returned(done <-chan error, what string) error {
 }
 
 // wiped fails the test unless n holds no cluster file, so that n, started
-// again, is uninitialized: Run refuses to run it.
+// again, is uninitialized: Run refuses to run it. Its services' volume,
+// which the test keeps in n's directory, is looked at once its deletion,
+// which goes on after the removal returned, is done (servicesContainer.Remove).
 func (c *Cluster) wiped(n *Node) {
 	c.t.Helper()
+	if err := n.services.deleted(); err != nil {
+		c.t.Fatal(err)
+	}
 	entries, err := os.ReadDir(n.dir)
 	if err != nil {
 		c.t.Fatal(err)

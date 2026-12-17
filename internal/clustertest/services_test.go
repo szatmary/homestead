@@ -2,6 +2,7 @@ package clustertest
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -72,7 +73,8 @@ func TestWorkerRemovesTheServicesContainerKeepingItsVolume(t *testing.T) {
 }
 
 // A node that leaves its cluster removes its services container, and the
-// volume with the services' data.
+// volume with the services' data, once the services are killed and have
+// ended, as podman's kill ends them before it deletes the volume.
 func TestLeaveRemovesTheServicesContainerAndVolume(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -80,6 +82,7 @@ func TestLeaveRemovesTheServicesContainerAndVolume(t *testing.T) {
 		member := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, member), "the first node does not lead")
+		c.Eventually(func() bool { return member.services.Ensured() >= 1 }, "the member does not have its services run")
 		if _, err := member.Core.Leave(t.Context(), false, false); err != nil {
 			t.Fatal(err)
 		}
@@ -88,6 +91,13 @@ func TestLeaveRemovesTheServicesContainerAndVolume(t *testing.T) {
 		}
 		if removes := member.services.Removed(); !slices.Equal(removes, []bool{false}) {
 			t.Errorf("as the node left, its removals kept the volume %v, want [false]: once, with the volume", removes)
+		}
+		c.Eventually(func() bool {
+			_, err := os.Lstat(member.services.volume())
+			return errors.Is(err, os.ErrNotExist)
+		}, "the services' volume of the node that left is not deleted")
+		if n := member.services.runsAtDeletion(); n != 0 {
+			t.Errorf("as the node left, %d runs of its services were going as their volume was deleted, want none", n)
 		}
 	})
 }
