@@ -97,14 +97,13 @@ func (c *Core) removeServicesAndData() {
 
 // checkPodman returns nil if node id's Podman works, as its latest Doctor
 // check of it says, and otherwise an error that satisfies
-// errors.Is(err, join.ErrNeedsPodman), as UpdateMember asks before it makes
-// a worker leader-eligible. A node not heard from since this one started
-// has no checks.
+// errors.Is(err, join.ErrNeedsPodman), as UpdateMember asks, on the leader,
+// before it makes a worker leader-eligible: a peer, as the leader is
+// leader-eligible itself. A peer not heard from since this node started has
+// no checks.
 func (c *Core) checkPodman(id uuid.UUID) error {
 	var checks []doctor.Check
-	if id == c.ID() {
-		checks = c.latestChecks()
-	} else if p, heard := c.table.Peer(id); heard {
+	if p, heard := c.table.Peer(id); heard {
 		checks = p.Checks
 	}
 	return join.CheckPodman(doctor.Podman(checks))
