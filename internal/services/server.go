@@ -17,6 +17,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -43,9 +44,6 @@ type Config struct {
 	// DataDir is where the services keep their data: the container's
 	// volume, homestead-services, mounted at /data.
 	DataDir string
-	// Listen is the address the services listen on, host:port: ":7444" in
-	// the container, which publishes it on the machine's 127.0.0.1 alone.
-	Listen string
 	// Token is what every call must carry in TokenHeader: the daemon's,
 	// handed the container in HOMESTEAD_SERVICES_TOKEN.
 	Token string
@@ -83,7 +81,6 @@ func (cfg Config) check() (daemonAddr string, err error) {
 		unset bool
 	}{
 		{"DataDir", cfg.DataDir == ""},
-		{"Listen", cfg.Listen == ""},
 		{"ImageTag", cfg.ImageTag == ""},
 		{"DaemonURL", cfg.DaemonURL == ""},
 		{"Log", cfg.Log == nil},
@@ -102,24 +99,45 @@ func (cfg Config) check() (daemonAddr string, err error) {
 	return u.Host, nil
 }
 
-// Run serves the services on cfg.Listen until ctx ends, and returns nil
-// then; or the error that stopped them. They call other nodes through their
-// daemon, at cfg.DaemonURL, which they check against cfg.ClusterCA
-// (transport.ServicesClient).
-func Run(ctx context.Context, cfg Config) error {
-	daemonAddr, err := cfg.check()
+// Run serves the services on listen, host:port, until ctx ends, and
+// returns nil then; or the error that stopped them: ":7444" in the
+// container, which publishes it on the machine's 127.0.0.1 alone. They call
+// other nodes through their daemon, at cfg.DaemonURL, which they check
+// against cfg.ClusterCA (transport.ServicesClient).
+func Run(ctx context.Context, listen string, cfg Config) error {
+	daemonAddr, toDaemon, err := prepare(cfg, &net.Dialer{})
 	if err != nil {
 		return err
 	}
-	daemon, err := transport.ServicesClient(&net.Dialer{}, cfg.ClusterCA, time.Now)
+	ln, err := net.Listen("tcp", listen)
 	if err != nil {
-		return fmt.Errorf("services: HOMESTEAD_CLUSTER_CA: %w", err)
+		return fmt.Errorf("services: listen on %s: %w", listen, err)
 	}
-	ln, err := net.Listen("tcp", cfg.Listen)
+	return serve(ctx, ln, cfg, daemonAddr, toDaemon)
+}
+
+// Serve is Run, on ln, dialing the daemon through d: for tests that run
+// the services on a network of their own. It closes ln.
+func Serve(ctx context.Context, ln net.Listener, d transport.Dialer, cfg Config) error {
+	daemonAddr, toDaemon, err := prepare(cfg, d)
 	if err != nil {
-		return fmt.Errorf("services: listen on %s: %w", cfg.Listen, err)
+		return errors.Join(err, ln.Close())
 	}
-	return serve(ctx, ln, cfg, daemonAddr, daemon.Transport)
+	return serve(ctx, ln, cfg, daemonAddr, toDaemon)
+}
+
+// prepare checks cfg, and returns the daemon's host:port, and the client
+// the services call it with, which dials through d.
+func prepare(cfg Config, d transport.Dialer) (daemonAddr string, toDaemon http.RoundTripper, err error) {
+	daemonAddr, err = cfg.check()
+	if err != nil {
+		return "", nil, err
+	}
+	daemon, err := transport.ServicesClient(d, cfg.ClusterCA, time.Now)
+	if err != nil {
+		return "", nil, fmt.Errorf("services: HOMESTEAD_CLUSTER_CA: %w", err)
+	}
+	return daemonAddr, daemon.Transport, nil
 }
 
 // serve serves the services on ln until ctx ends, and closes ln: behind the

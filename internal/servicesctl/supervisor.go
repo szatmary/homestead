@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -79,7 +80,7 @@ func New(dataDir, binary string, run Runner, log *slog.Logger) (*Supervisor, err
 	if err != nil {
 		return nil, err
 	}
-	portClient := services.PortClient(token)
+	portClient := services.PortClient(token, &net.Dialer{})
 	return &Supervisor{
 		dataDir: dataDir,
 		binary:  binary,

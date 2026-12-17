@@ -27,7 +27,6 @@ const (
 func testConfig(t *testing.T) Config {
 	return Config{
 		DataDir:   t.TempDir(),
-		Listen:    "127.0.0.1:0",
 		Token:     testToken,
 		ImageTag:  testTag,
 		DaemonURL: "https://" + testDaemonAddr,
@@ -110,7 +109,7 @@ func TestRunNeedsAToken(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.Token = ""
 	const says = "HOMESTEAD_SERVICES_TOKEN is not set"
-	if err := Run(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), says) {
+	if err := Run(t.Context(), "127.0.0.1:0", cfg); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("Run with no token = %v, want an error saying %q", err, says)
 	}
 }
@@ -121,7 +120,7 @@ func TestRunNeedsTheClusterCA(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.ClusterCA = nil
 	const says = "HOMESTEAD_CLUSTER_CA is not set"
-	if err := Run(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), says) {
+	if err := Run(t.Context(), "127.0.0.1:0", cfg); err == nil || !strings.Contains(err.Error(), says) {
 		t.Errorf("Run with no cluster CA = %v, want an error saying %q", err, says)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -42,7 +43,7 @@ func New() *Supervisor {
 	b := make([]byte, 32)
 	rand.Read(b) // never fails (crypto/rand)
 	s := &Supervisor{token: hex.EncodeToString(b)}
-	s.http = &http.Client{Transport: servedPort{s: s, next: services.PortClient(s.token).Transport}}
+	s.http = &http.Client{Transport: servedPort{s: s, next: services.PortClient(s.token, &net.Dialer{}).Transport}}
 	return s
 }
 

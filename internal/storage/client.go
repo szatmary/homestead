@@ -192,7 +192,7 @@ func newClient(dir string, dial transport.Dialer, clk clock.Clock, log *slog.Log
 	creds := &credentials{dir: dir}
 	calls, endCalls := context.WithCancel(context.Background())
 	return &client{
-		dir: dir, h3: transport.NodeH3Client(dial, creds.certificate, creds.verifier).Client, clock: clk, log: log, handles: newHandleSource(),
+		dir: dir, h3: transport.NodeH3Client(dial, transport.ListenUDP, creds.certificate, creds.verifier).Client, clock: clk, log: log, handles: newHandleSource(),
 		calls: calls, endCalls: endCalls,
 		mounts: map[string]*mount{}, shares: map[string]*shareMount{},
 	}

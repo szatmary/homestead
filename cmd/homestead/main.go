@@ -239,9 +239,8 @@ func runServices(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return services.Run(ctx, services.Config{
+	return services.Run(ctx, listen, services.Config{
 		DataDir:   dataDir,
-		Listen:    listen,
 		Token:     os.Getenv("HOMESTEAD_SERVICES_TOKEN"),
 		ImageTag:  tag,
 		DaemonURL: services.DaemonURL,

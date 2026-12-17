@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -38,7 +39,6 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/registry"
-	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -91,7 +91,7 @@ type Node struct {
 	storage *storageClient
 	// services is the machine's services container, in memory, which
 	// outlasts the node's restarts too.
-	services *servicestest.Supervisor
+	services *servicesContainer
 	clock    *nodeClock
 	log      *nodeLog
 	stop     context.CancelFunc // nil while the node is stopped
@@ -293,7 +293,7 @@ func (c *Cluster) newNode(tier int) *Node {
 		log:      &nodeLog{t: c.t},
 	}
 	n.engine = workloadtest.New(n.clock)
-	n.services = servicestest.New()
+	n.services = newServicesContainer(c.net, n)
 	n.storage = &storageClient{clock: n.clock, elsewhere: func(container string) bool { return c.runsElsewhere(n, container) }}
 	c.lan.assign(n)
 	c.place(n)
@@ -306,6 +306,9 @@ func (c *Cluster) newNode(tier int) *Node {
 			if err := c.stop(n); err != nil {
 				c.t.Error(err)
 			}
+		}
+		if err := n.services.stop(); err != nil {
+			c.t.Error(err)
 		}
 	})
 	return n
@@ -345,7 +348,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Clock:         n.clock,
 		Dialer:        c.net.dialer(n.addr),
 		Listen:        c.listener(n),
-		ListenPacket:  listenPacket,
+		ListenPacket:  c.packetListener(n),
 		Discoverer:    discoverer{lan: c.lan, node: n},
 		GPU:           n.gpu,
 		Engine:        n.engine,
@@ -370,6 +373,29 @@ func (c *Cluster) listener(n *Node) func(addr string) (net.Listener, error) {
 			addr = n.addr
 		}
 		return c.net.listen(addr)
+	}
+}
+
+// packetListener is n's Config.ListenPacket: an address with no host opens
+// a socket at the IP of n's machine, as listener listens at n.addr; one
+// with a host, at it.
+func (c *Cluster) packetListener(n *Node) func(addr string) (net.PacketConn, error) {
+	return func(addr string) (net.PacketConn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, fmt.Errorf("clustertest: %s listens for UDP on %q: %w", n.Name, addr, err)
+		}
+		if host == "" {
+			host, _, err = net.SplitHostPort(n.addr)
+			if err != nil {
+				return nil, fmt.Errorf("clustertest: %s is at %q: %w", n.Name, n.addr, err)
+			}
+		}
+		at, err := netip.ParseAddrPort(net.JoinHostPort(host, port))
+		if err != nil {
+			return nil, fmt.Errorf("clustertest: %s listens for UDP on %q: %w", n.Name, addr, err)
+		}
+		return c.net.listenPacket(at)
 	}
 }
 

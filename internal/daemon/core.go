@@ -138,8 +138,9 @@ type Config struct {
 
 	// Clock, Dialer, Listen and ListenPacket are the time and the network:
 	// the node's port listens with Listen for TCP, and with ListenPacket for
-	// QUIC, at the same address. The daemon passes the real ones; tests pass
-	// a fake clock and an in-memory network.
+	// QUIC, at the same address; and its QUIC client sends from a socket
+	// ListenPacket opens at ":0" (listenUDP). The daemon passes the real
+	// ones; tests pass a fake clock and an in-memory network.
 	Clock        clock.Clock
 	Dialer       transport.Dialer
 	Listen       func(addr string) (net.Listener, error)
@@ -693,7 +694,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.memberSince = c.cfg.Clock.Now()
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
-	c.h3 = transport.NodeH3Client(c.cfg.Dialer, c.nodeCertificate, m.verify)
+	c.h3 = transport.NodeH3Client(c.cfg.Dialer, c.listenUDP, c.nodeCertificate, m.verify)
 	c.mirrors = storage.NewMirrorServer(storage.MirrorConfig{
 		Dir: c.cfg.DataDir, Self: id.ID, Claim: c.folders.claimSynced, Hold: storage.ClientHold(c.folders.client),
 		Nodes: c.h3.Client, AddressOf: c.addressOf, Clock: c.cfg.Clock, Log: c.cfg.Log,
@@ -702,6 +703,11 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)
 }
+
+// listenUDP opens the UDP socket this node's QUIC client sends from, with
+// Config.ListenPacket, at a port of the system's choosing, on every
+// address.
+func (c *Core) listenUDP() (net.PacketConn, error) { return c.cfg.ListenPacket(":0") }
 
 // requireMember returns c if it is a member, and panics with a message naming
 // what was asked of an uninitialized Core otherwise.

@@ -3,11 +3,16 @@ package clustertest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
+	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // network is an in-memory network of nodes, each listening on its node
@@ -16,7 +21,8 @@ import (
 // any two nodes: a cut closes their connections, and refuses their dials
 // until it is healed. It can also hold the dials from one node to another
 // (hold). It keeps every dial, from where to where, for the test to check
-// (dialed).
+// (dialed). It carries UDP too, between the sockets of the machines' IPs,
+// for QUIC (listenPacket): a cut link drops the datagrams between the two.
 type network struct {
 	mu        sync.Mutex
 	listeners map[string]*listener    // by address
@@ -24,6 +30,8 @@ type network struct {
 	conns     map[link]map[*conn]bool // the open connections of each link, both ends
 	dials     map[dial]bool           // every dial so far
 	held      map[dial]chan struct{}  // the dials that wait, each until its channel is closed
+	sockets   map[netip.AddrPort]*packetConn
+	lastPort  uint16 // the port the last socket opened at port 0 got
 }
 
 // dial is a dial from one address to another.
@@ -40,7 +48,10 @@ func linkOf(x, y string) link {
 }
 
 func newNetwork() *network {
-	return &network{listeners: map[string]*listener{}, cut: map[link]bool{}, conns: map[link]map[*conn]bool{}, dials: map[dial]bool{}, held: map[dial]chan struct{}{}}
+	return &network{
+		listeners: map[string]*listener{}, cut: map[link]bool{}, conns: map[link]map[*conn]bool{}, dials: map[dial]bool{}, held: map[dial]chan struct{}{},
+		sockets: map[netip.AddrPort]*packetConn{}, lastPort: firstEphemeralPort - 1,
+	}
 }
 
 // hold holds every dial from address from to address to: each waits until
@@ -107,8 +118,12 @@ type dialer struct {
 // DialContext connects to the node listening on addr, once the dials from
 // this node to addr are no longer held (network.hold). A dial across a cut
 // link fails with ENETUNREACH, and a dial to an address nobody listens on
-// with ECONNREFUSED.
+// with ECONNREFUSED. A UDP dial, as a QUIC client resolves an address with,
+// sends nothing (udpDial).
 func (d dialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if network == "udp" {
+		return udpDial(d.from, addr)
+	}
 	n := d.network
 	if err := n.waitHeld(ctx, d.from, addr); err != nil {
 		return nil, &net.OpError{Op: "dial", Net: network, Source: nodeAddr(d.from), Addr: nodeAddr(addr), Err: err}
@@ -260,17 +275,99 @@ type nodeAddr string
 func (a nodeAddr) Network() string { return "clustertest" }
 func (a nodeAddr) String() string  { return string(a) }
 
-// listenPacket is a node's Config.ListenPacket: a UDP socket at addr that
-// carries no datagram. The network simulates no QUIC, which no node calls
-// another over yet.
-func listenPacket(addr string) (net.PacketConn, error) {
-	return &packetConn{addr: nodeAddr(addr), closed: make(chan struct{}), deadlineSet: make(chan struct{})}, nil
+// firstEphemeralPort is the port the first socket opened at port 0 gets.
+const firstEphemeralPort = 49152
+
+// listenPacket opens a UDP socket at, an IP and a port, which no other
+// socket may hold: at port 0, at the next port free from
+// firstEphemeralPort on.
+func (n *network) listenPacket(at netip.AddrPort) (net.PacketConn, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if at.Port() == 0 {
+		for port := n.lastPort + 1; ; port++ {
+			if port == 0 {
+				port = firstEphemeralPort
+			}
+			if p := netip.AddrPortFrom(at.Addr(), port); n.sockets[p] == nil {
+				at, n.lastPort = p, port
+				break
+			}
+		}
+	}
+	if n.sockets[at] != nil {
+		return nil, &net.OpError{Op: "listen", Net: "udp", Addr: net.UDPAddrFromAddrPort(at), Err: syscall.EADDRINUSE}
+	}
+	p := &packetConn{network: n, at: at, queue: make(chan datagram, socketQueue), closed: make(chan struct{}), deadlineSet: make(chan struct{})}
+	n.sockets[at] = p
+	return p, nil
 }
 
-// packetConn is a UDP socket that sends nothing and receives nothing: a read
-// waits until the socket is closed, or its read deadline passes.
+// socketQueue is how many datagrams a socket holds unread: the network
+// drops what comes on top, as a full socket buffer does.
+const socketQueue = 1024
+
+// deliver hands b, sent from the socket at from, to the one at to, unless
+// none is there, the link between their machines is cut, or its queue is
+// full: the datagram is lost then, as UDP may lose any.
+func (n *network) deliver(b []byte, from, to netip.AddrPort) {
+	n.mu.Lock()
+	dest := n.sockets[to]
+	cut := n.cut[linkOf(machineAddr(from), machineAddr(to))]
+	n.mu.Unlock()
+	if dest == nil || cut {
+		return
+	}
+	select {
+	case dest.queue <- datagram{payload: slices.Clone(b), from: net.UDPAddrFromAddrPort(from)}:
+	default:
+	}
+}
+
+// machineAddr is the node address of the machine whose IP at holds: its
+// IP, and the default port, as the network keys its links.
+func machineAddr(at netip.AddrPort) string {
+	return net.JoinHostPort(at.Addr().String(), fmt.Sprint(transport.DefaultPort))
+}
+
+// udpDial is a UDP dial from the node at address from to addr, an IP and a
+// port, as a QUIC client makes to find the address it sends to
+// (transport.NodeH3Client): the connection sends nothing, and only says
+// where it would send.
+func udpDial(from, addr string) (net.Conn, error) {
+	to, err := netip.ParseAddrPort(addr)
+	if err != nil {
+		return nil, &net.OpError{Op: "dial", Net: "udp", Source: nodeAddr(from), Addr: nodeAddr(addr), Err: fmt.Errorf("clustertest: the in-memory network dials IPs alone: %w", err)}
+	}
+	return resolvedUDP{local: nodeAddr(from), remote: net.UDPAddrFromAddrPort(to)}, nil
+}
+
+// resolvedUDP is the connection of a UDP dial (udpDial).
+type resolvedUDP struct {
+	local  net.Addr
+	remote *net.UDPAddr
+}
+
+func (r resolvedUDP) Read([]byte) (int, error) {
+	return 0, errors.New("clustertest: a UDP dial's connection carries nothing: send from a socket (listenPacket)")
+}
+
+func (r resolvedUDP) Write([]byte) (int, error) {
+	return 0, errors.New("clustertest: a UDP dial's connection carries nothing: send from a socket (listenPacket)")
+}
+
+func (r resolvedUDP) Close() error                     { return nil }
+func (r resolvedUDP) LocalAddr() net.Addr              { return r.local }
+func (r resolvedUDP) RemoteAddr() net.Addr             { return r.remote }
+func (r resolvedUDP) SetDeadline(time.Time) error      { return nil }
+func (r resolvedUDP) SetReadDeadline(time.Time) error  { return nil }
+func (r resolvedUDP) SetWriteDeadline(time.Time) error { return nil }
+
+// packetConn is a UDP socket on the network (listenPacket).
 type packetConn struct {
-	addr      nodeAddr
+	network   *network
+	at        netip.AddrPort
+	queue     chan datagram // the datagrams that came, not yet read
 	closeOnce sync.Once
 	closed    chan struct{}
 
@@ -279,57 +376,83 @@ type packetConn struct {
 	deadlineSet  chan struct{} // closed, and replaced, as the read deadline changes
 }
 
-func (p *packetConn) ReadFrom([]byte) (int, net.Addr, error) {
+// datagram is one datagram that came to a socket, and where from.
+type datagram struct {
+	payload []byte
+	from    *net.UDPAddr
+}
+
+// ReadFrom returns the next datagram come, as soon as one does, the socket
+// closes, or its read deadline passes.
+func (p *packetConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	for {
 		p.mu.Lock()
 		deadline, set := p.readDeadline, p.deadlineSet
 		p.mu.Unlock()
-		if err := p.await(deadline, set); err != nil {
+		d, err := p.await(deadline, set)
+		switch {
+		case err != nil:
 			return 0, nil, err
+		case d != nil:
+			return copy(b, d.payload), d.from, nil
 		}
 	}
 }
 
-// await waits until the socket is closed, deadline passes, or the deadline
-// is set again (set closes): it returns the error a read then returns, or
-// nil for a new deadline.
-func (p *packetConn) await(deadline time.Time, set <-chan struct{}) error {
+// await waits until a datagram comes, the socket is closed, deadline
+// passes, or the deadline is set again (set closes): it returns the
+// datagram, the error a read then returns, or neither for a new deadline.
+func (p *packetConn) await(deadline time.Time, set <-chan struct{}) (*datagram, error) {
 	var passed <-chan time.Time
 	if !deadline.IsZero() {
 		wait := time.Until(deadline)
 		if wait <= 0 {
-			return os.ErrDeadlineExceeded
+			return nil, os.ErrDeadlineExceeded
 		}
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
 		passed = timer.C
 	}
 	select {
+	case d := <-p.queue:
+		return &d, nil
 	case <-p.closed:
-		return net.ErrClosed
+		return nil, net.ErrClosed
 	case <-passed:
-		return os.ErrDeadlineExceeded
+		return nil, os.ErrDeadlineExceeded
 	case <-set:
-		return nil
+		return nil, nil
 	}
 }
 
-// WriteTo drops b, as a network that loses every datagram does.
-func (p *packetConn) WriteTo(b []byte, _ net.Addr) (int, error) {
+// WriteTo sends b to addr, a *net.UDPAddr (network.deliver).
+func (p *packetConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	select {
 	case <-p.closed:
 		return 0, net.ErrClosed
 	default:
-		return len(b), nil
 	}
+	to, ok := addr.(*net.UDPAddr)
+	if !ok {
+		return 0, &net.OpError{Op: "write", Net: "udp", Source: p.LocalAddr(), Addr: addr, Err: errors.New("clustertest: not a UDP address")}
+	}
+	at := to.AddrPort()
+	p.network.deliver(b, p.at, netip.AddrPortFrom(at.Addr().Unmap(), at.Port()))
+	return len(b), nil
 }
 
+// Close closes the socket, and frees its address.
 func (p *packetConn) Close() error {
-	p.closeOnce.Do(func() { close(p.closed) })
+	p.closeOnce.Do(func() {
+		close(p.closed)
+		p.network.mu.Lock()
+		defer p.network.mu.Unlock()
+		delete(p.network.sockets, p.at)
+	})
 	return nil
 }
 
-func (p *packetConn) LocalAddr() net.Addr { return p.addr }
+func (p *packetConn) LocalAddr() net.Addr { return net.UDPAddrFromAddrPort(p.at) }
 
 func (p *packetConn) SetDeadline(t time.Time) error { return p.SetReadDeadline(t) }
 

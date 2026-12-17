@@ -641,8 +641,8 @@ func TestClientCarriesTheToken(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- services.Run(ctx, services.Config{
-			DataDir: t.TempDir(), Listen: addr, Token: s.Token(), ImageTag: testTag,
+		done <- services.Run(ctx, addr, services.Config{
+			DataDir: t.TempDir(), Token: s.Token(), ImageTag: testTag,
 			DaemonURL: "https://host.containers.internal:7443", ClusterCA: clusterCA, Log: slog.New(slog.DiscardHandler),
 		})
 	}()

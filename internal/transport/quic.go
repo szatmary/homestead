@@ -68,11 +68,12 @@ func QUICServer(config *tls.Config, handler http.Handler) *http3.Server {
 // every connection, and every connection is TLS 1.3 with a hybrid ML-KEM key
 // exchange. It fails with the same errors.
 //
-// It sends from one UDP socket of its own, which it opens as it first dials,
-// and finds the address of a host name through d, as NodeClient dials
-// through it: a discovery.Dialer resolves a .local name by mDNS.
-func NodeH3Client(d Dialer, cert CertSource, verify PeerVerifier) *H3Client {
-	conns := &quicConnections{dialer: d}
+// It sends from one UDP socket of its own, which listenUDP opens as it
+// first dials (ListenUDP, off a test's network), and finds the address of a
+// host name through d, as NodeClient dials through it: a discovery.Dialer
+// resolves a .local name by mDNS.
+func NodeH3Client(d Dialer, listenUDP func() (net.PacketConn, error), cert CertSource, verify PeerVerifier) *H3Client {
+	conns := &quicConnections{dialer: d, listenUDP: listenUDP}
 	base := &http3.Transport{
 		TLSClientConfig: postQuantum(nodeClientTLS(cert, verify)),
 		QUICConfig:      QUICConfig(),
@@ -84,6 +85,10 @@ func NodeH3Client(d Dialer, cert CertSource, verify PeerVerifier) *H3Client {
 		conns:  conns,
 	}
 }
+
+// ListenUDP opens a UDP socket at a port of the system's choosing, on every
+// address: the socket a NodeH3Client sends from.
+func ListenUDP() (net.PacketConn, error) { return net.ListenUDP("udp", nil) }
 
 // H3Client is a NodeH3Client: Client makes its calls until Close.
 type H3Client struct {
@@ -105,7 +110,8 @@ var errH3ClientClosed = errors.New("transport: the QUIC client is closed")
 // records each, by the address dialled, until it closes, as connections does
 // for NodeClient.
 type quicConnections struct {
-	dialer Dialer // finds the address of a host name
+	dialer    Dialer                         // finds the address of a host name
+	listenUDP func() (net.PacketConn, error) // opens the socket the client sends from
 
 	socket sync.Once
 	udp    *quic.Transport
@@ -122,7 +128,7 @@ type quicConnections struct {
 // within dialTimeout, from the client's UDP socket.
 func (c *quicConnections) dial(ctx context.Context, addr string, config *tls.Config, qc *quic.Config) (*quic.Conn, error) {
 	c.socket.Do(func() {
-		conn, err := net.ListenUDP("udp", nil)
+		conn, err := c.listenUDP()
 		if err != nil {
 			c.udpErr = fmt.Errorf("transport: open a UDP socket for QUIC: %w", err)
 			return

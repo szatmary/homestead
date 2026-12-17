@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect/v2"
+
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // TokenHeader is the header every call to the services carries the token
@@ -35,11 +37,12 @@ func requireToken(token string) connect.ServerInterceptor {
 
 // PortClient returns the client of the services' port that their daemon
 // calls them with: over HTTP/2 with no TLS (h2c), as their streams need, on
-// the machine's loopback alone, sending token with every call.
-func PortClient(token string) *http.Client {
+// the machine's loopback alone, dialing through d, sending token with
+// every call.
+func PortClient(token string, d transport.Dialer) *http.Client {
 	var protocols http.Protocols
 	protocols.SetUnencryptedHTTP2(true)
-	return &http.Client{Transport: withToken{token: token, next: &http.Transport{Protocols: &protocols}}}
+	return &http.Client{Transport: withToken{token: token, next: &http.Transport{Protocols: &protocols, DialContext: d.DialContext}}}
 }
 
 // withToken is a RoundTripper that sends token with each call, in

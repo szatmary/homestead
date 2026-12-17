@@ -65,7 +65,7 @@ type forwarded struct {
 }
 
 func newTestNodes() *testNodes {
-	return &testNodes{port: PortClient(testToken), running: map[uuid.UUID]string{}}
+	return &testNodes{port: PortClient(testToken, &net.Dialer{}), running: map[uuid.UUID]string{}}
 }
 
 // testNode is one node's services, which a test runs.
@@ -240,7 +240,7 @@ func (n *testNode) file(t *testing.T, name string) string {
 // shareClient is a client of n's ShareService, as caller calls it through
 // its daemon and n's.
 func (n *testNode) shareClient(caller uuid.UUID) pbconnect.ShareServiceClient {
-	port := PortClient(testToken)
+	port := PortClient(testToken, &net.Dialer{})
 	port.Transport = callerHeader{caller: caller, next: port.Transport}
 	return pbconnect.NewShareServiceClient(connect.NewClient(connecthttp.NewTransport(port, n.addr)))
 }

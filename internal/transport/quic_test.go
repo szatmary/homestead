@@ -80,7 +80,7 @@ func TestQUICRefusesClassicalKeyExchange(t *testing.T) {
 	waitForRecords(t, logged)
 	wantRefusalsLogged(t, logged, 1, reasonNoHybridMLKEM)
 
-	resp, body := get(t, WithPeer(t.Context(), serverNode.id), NodeH3Client(&net.Dialer{}, c.join(t, c.now).source, c.verifier(t)).Client, srv.url+"/node")
+	resp, body := get(t, WithPeer(t.Context(), serverNode.id), NodeH3Client(&net.Dialer{}, ListenUDP, c.join(t, c.now).source, c.verifier(t)).Client, srv.url+"/node")
 	if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 3 {
 		t.Fatalf("after the refusal, GET /node = %d %q over HTTP/%d, want 200 over HTTP/3", resp.StatusCode, body, resp.ProtoMajor)
 	}
@@ -90,7 +90,7 @@ func TestNodeH3ClientChecksPeer(t *testing.T) {
 	c := newCluster(t)
 	serverNode, caller, other := c.join(t, c.now), c.join(t, c.now), c.join(t, c.now)
 	srv, _ := c.quicDaemon(t, serverNode)
-	client := NodeH3Client(&net.Dialer{}, caller.source, c.verifier(t)).Client
+	client := NodeH3Client(&net.Dialer{}, ListenUDP, caller.source, c.verifier(t)).Client
 
 	resp, body := get(t, WithPeer(t.Context(), serverNode.id), client, srv.url+"/node")
 	if resp.StatusCode != http.StatusOK || body != caller.id.String() || resp.TLS.CurveID != tls.X25519MLKEM768 {
@@ -127,7 +127,7 @@ func TestNodeH3ClientCloses(t *testing.T) {
 	c := newCluster(t)
 	serverNode := c.join(t, c.now)
 	srv, _ := c.quicDaemon(t, serverNode)
-	client := NodeH3Client(&net.Dialer{}, c.join(t, c.now).source, c.verifier(t))
+	client := NodeH3Client(&net.Dialer{}, ListenUDP, c.join(t, c.now).source, c.verifier(t))
 	if resp, body := get(t, WithPeer(t.Context(), serverNode.id), client.Client, srv.url+"/node"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /node = %d %q, want 200", resp.StatusCode, body)
 	}
@@ -180,7 +180,7 @@ func TestNodeH3ClientResolvesThroughItsDialer(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := &namedDialer{}
-	resp, body := get(t, WithPeer(t.Context(), serverNode.id), NodeH3Client(d, c.join(t, c.now).source, c.verifier(t)).Client, "https://node.test:"+port+"/node")
+	resp, body := get(t, WithPeer(t.Context(), serverNode.id), NodeH3Client(d, ListenUDP, c.join(t, c.now).source, c.verifier(t)).Client, "https://node.test:"+port+"/node")
 	if resp.StatusCode != http.StatusOK || resp.ProtoMajor != 3 {
 		t.Fatalf("GET /node at node.test = %d %q over HTTP/%d, want 200 over HTTP/3", resp.StatusCode, body, resp.ProtoMajor)
 	}
