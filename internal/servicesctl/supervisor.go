@@ -20,9 +20,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -61,7 +63,7 @@ type Supervisor struct {
 	mu        sync.Mutex
 	tag       string    // the binary's image tag, once read
 	lastStart time.Time // of the container: its last run or start
-	failure   string    // why the last Ensure failed, as the Doctor's row says it; "" if it worked
+	failure   error     // why the last Ensure failed; nil if it worked
 }
 
 // New returns the Supervisor of the services of the node whose data
@@ -109,59 +111,59 @@ func (s *Supervisor) Client() pbconnect.ServicesServiceClient { return s.client 
 // Token returns the token, which the services' calls to the daemon carry.
 func (s *Supervisor) Token() string { return s.token }
 
-// Ensure has the services run: on a Mac, it makes Podman's machine if there
-// is none and starts it if it is stopped; it imports the image of the
-// binary's tag if it is missing; it replaces a container of another image
-// with one of this one; and it starts a container that stopped, at most once
-// a workload.StartLimit. A container that runs with this image is left
-// running: it never stops the container. Why it failed is the Doctor's row
-// until an Ensure works (Check).
+// Ensure has the services run. It reads the binary's tag first; on a Mac,
+// it then makes Podman's machine if there is none, and starts it if it is
+// stopped. A container that runs this tag's image is left running: it
+// never stops the container, and that costs one podman call. One of this
+// image that stopped is started again, at most once a workload.StartLimit.
+// Otherwise it imports the image if podman has not got it, replaces a
+// container of another image, or runs one where there is none, and removes
+// the images of the services' older builds. Each run, replacement, start
+// and removal is logged at Info. Why it failed is the Doctor's row until an
+// Ensure works (Check).
 func (s *Supervisor) Ensure(ctx context.Context) error {
 	err := s.ensure(ctx)
-	failure := ""
-	if err != nil {
-		failure = err.Error()
-		if p, ok := errors.AsType[*podmanError](err); ok {
-			failure = p.line
-		}
-	}
 	s.mu.Lock()
-	s.failure = failure
+	s.failure = err
 	s.mu.Unlock()
 	return err
 }
 
 func (s *Supervisor) ensure(ctx context.Context) error {
+	tag, err := s.imageTag()
+	if err != nil {
+		return err
+	}
 	if err := s.ensureMachine(ctx); err != nil {
 		return err
 	}
-	tag, err := s.imageTag()
-	if err != nil {
-		return fmt.Errorf("servicesctl: the tag of the services' image: %w", err)
-	}
 	image := imageOf(tag)
-	if err := s.ensureImage(ctx, image); err != nil {
-		return err
-	}
 	status, running, exists, err := s.container(ctx)
 	switch {
 	case err != nil:
 		return err
-	case !exists:
-		return s.runContainer(ctx, image)
-	case running != image:
+	case exists && running == image && status == "running":
+		return nil
+	case exists && running == image:
+		return s.start(ctx, image)
+	}
+	if err := s.ensureImage(ctx, image); err != nil {
+		return err
+	}
+	if exists {
 		if _, err := s.podman(ctx, "remove the container of another image", nil, nil, "rm", "--force", "--ignore", containerName); err != nil {
 			return err
 		}
-		return s.runContainer(ctx, image)
-	case status == "running":
-		return nil
-	case !s.mayStart():
-		return nil
 	}
-	s.started()
-	_, err = s.podman(ctx, "start the container", nil, nil, "start", containerName)
-	return err
+	if err := s.runContainer(ctx, image); err != nil {
+		return err
+	}
+	if exists {
+		s.log.Info("replaced the services container", "image", image, "was", running)
+	} else {
+		s.log.Info("ran the services container", "image", image)
+	}
+	return s.removeOldImages(ctx, image)
 }
 
 // imageTag returns the tag of the binary's image, which it reads once.
@@ -174,7 +176,7 @@ func (s *Supervisor) imageTag() (string, error) {
 	}
 	tag, err := ImageTag(s.binary)
 	if err != nil {
-		return "", err
+		return "", s.binaryFailure(err)
 	}
 	s.mu.Lock()
 	s.tag = tag
@@ -182,35 +184,104 @@ func (s *Supervisor) imageTag() (string, error) {
 	return tag, nil
 }
 
-// ensureImage imports image from the binary unless podman has it. A check
-// that fails for another reason than a missing image is answered by the
-// import's own failure.
+// binaryFailure is err, of a read of the binary that the image is made of,
+// which the Services row says as the binary missing, or unreadable.
+func (s *Supervisor) binaryFailure(err error) error {
+	found := filepath.Base(s.binary) + " unreadable"
+	if errors.Is(err, fs.ErrNotExist) {
+		found = filepath.Base(s.binary) + " missing"
+	}
+	return fail(found, fmt.Errorf("servicesctl: read the binary that the services' image is made of: %w", err))
+}
+
+// ensureImage imports image from the binary unless podman has it: podman
+// image exists exits 1 if it has not. Any other failure of it is an error,
+// and nothing is imported.
 func (s *Supervisor) ensureImage(ctx context.Context, image string) error {
-	if _, err := s.podman(ctx, "look for the image", nil, nil, "image", "exists", image); err == nil {
+	_, err := s.podman(ctx, "look for the image", nil, nil, "image", "exists", image)
+	switch {
+	case err == nil:
 		return nil
+	case !exitedWith(err, 1):
+		return err
 	}
 	archive, err := imageArchive(s.binary)
 	if err != nil {
-		return fmt.Errorf("servicesctl: import the services' image: %w", err)
+		return s.binaryFailure(err)
 	}
 	defer archive.Close()
 	_, err = s.podman(ctx, "import the image", nil, archive, "import", "--change", `ENTRYPOINT ["/homestead"]`, "-", image)
 	return err
 }
 
+// unexpectedOutput is what the Services row says of an answer of podman's
+// that the supervisor cannot read.
+const unexpectedOutput = "unexpected podman output"
+
 // container returns the status of the services' container, and its image,
-// if it exists. A container that podman cannot inspect is taken as missing:
-// the run that follows says why, if it is there.
+// if it exists: if it does not, podman says there is no such container.
+// Any other failure of the inspect is an error, as is an answer that is
+// not the status and the image.
 func (s *Supervisor) container(ctx context.Context) (status, image string, exists bool, err error) {
 	out, err := s.podman(ctx, "inspect the container", nil, nil, "container", "inspect", "--format", "{{.State.Status}} {{.ImageName}}", containerName)
-	if err != nil {
+	switch {
+	case err != nil && strings.Contains(string(out), "no such container"):
 		return "", "", false, nil
+	case err != nil:
+		return "", "", false, err
 	}
 	f := strings.Fields(finalLine(out))
 	if len(f) != 2 {
-		return "", "", false, fmt.Errorf("servicesctl: podman container inspect said %q, not the container's status and image", finalLine(out))
+		return "", "", false, fail(unexpectedOutput, fmt.Errorf("servicesctl: podman container inspect said %q, not the container's status and image", finalLine(out)))
 	}
 	return f[0], f[1], true, nil
+}
+
+// start starts the services' container, of image, which stopped: at most
+// once a workload.StartLimit.
+func (s *Supervisor) start(ctx context.Context, image string) error {
+	if !s.mayStart() {
+		return nil
+	}
+	s.started()
+	if _, err := s.podman(ctx, "start the container", nil, nil, "start", containerName); err != nil {
+		return err
+	}
+	s.log.Info("started the services container", "image", image)
+	return nil
+}
+
+// removeOldImages removes every image of the services' but image, which
+// the container runs: those of the builds it ran before, which each
+// replacement leaves behind. podman may write warnings before its list, as
+// before any answer: the images are the lines that name imageRepo, and
+// image must be one of them.
+func (s *Supervisor) removeOldImages(ctx context.Context, image string) error {
+	out, err := s.podman(ctx, "list the services' images", nil, nil, "image", "ls", "--noheading", "--format", "{{.Repository}}:{{.Tag}}", "--filter", "reference="+imageRepo)
+	if err != nil {
+		return err
+	}
+	listed := false
+	var old []string
+	for line := range strings.Lines(string(out)) {
+		switch ref := strings.TrimSpace(line); {
+		case ref == image:
+			listed = true
+		case strings.HasPrefix(ref, imageRepo+":"):
+			old = append(old, ref)
+		}
+	}
+	if !listed {
+		return fail(unexpectedOutput, fmt.Errorf("servicesctl: podman image ls did not list %s, which the container runs: it said %q", image, out))
+	}
+	if len(old) == 0 {
+		return nil
+	}
+	if _, err := s.podman(ctx, "remove the services' old images", nil, nil, append([]string{"image", "rm"}, old...)...); err != nil {
+		return err
+	}
+	s.log.Info("removed the services' old images", "images", old)
+	return nil
 }
 
 // runContainer runs the services' container of image: as its own user
@@ -221,7 +292,7 @@ func (s *Supervisor) container(ctx context.Context) (status, image string, exist
 func (s *Supervisor) runContainer(ctx context.Context, image string) error {
 	ca, err := os.ReadFile(nodefiles.CACertPath(s.dataDir))
 	if err != nil {
-		return fmt.Errorf("servicesctl: read the cluster CA certificate for the services: %w", err)
+		return fail("cluster CA unreadable", fmt.Errorf("servicesctl: read the cluster CA certificate for the services: %w", err))
 	}
 	env := []string{"HOMESTEAD_SERVICES_TOKEN=" + s.token, "HOMESTEAD_CLUSTER_CA=" + string(ca)}
 	s.started()

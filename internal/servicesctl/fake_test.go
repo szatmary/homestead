@@ -2,8 +2,9 @@ package servicesctl
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -28,10 +29,29 @@ type fakePodman struct {
 	// machine is the state of the Mac's machine: "running", "stopped", or ""
 	// while there is none. It starts "running".
 	machine string
-	// startFails is what a failing `machine start` writes; empty while it
-	// works.
-	startFails string
+	// answers holds answers that the fake gives in place of its own, to each
+	// call whose arguments, joined by spaces, start with the key: they need
+	// not overlap.
+	answers map[string]fakeAnswer
 }
+
+// fakeAnswer is what podman writes, and the status it exits with: a call
+// fails unless it is 0.
+type fakeAnswer struct {
+	out  string
+	code int
+}
+
+// exitStatus is the error of a podman that exited with a status other than
+// 0, as an *exec.ExitError of NewRunner's is.
+type exitStatus int
+
+func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+
+func (e exitStatus) ExitCode() int { return int(e) }
+
+// errExit is podman's status for a command that failed.
+const errExit = exitStatus(125)
 
 type fakeContainer struct {
 	status string // as `podman container inspect` gives .State.Status
@@ -39,10 +59,8 @@ type fakeContainer struct {
 }
 
 func newFakePodman() *fakePodman {
-	return &fakePodman{images: map[string]bool{}, machine: "running"}
+	return &fakePodman{images: map[string]bool{}, machine: "running", answers: map[string]fakeAnswer{}}
 }
-
-var errExit = errors.New("exit status 125")
 
 func (f *fakePodman) Podman(_ context.Context, env []string, stdin io.Reader, args ...string) ([]byte, error) {
 	call := podmanCall{args: slices.Clone(args), env: slices.Clone(env)}
@@ -57,6 +75,14 @@ func (f *fakePodman) Podman(_ context.Context, env []string, stdin io.Reader, ar
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, call)
 	line := strings.Join(args, " ")
+	for prefix, a := range f.answers {
+		if strings.HasPrefix(line, prefix) {
+			if a.code != 0 {
+				return []byte(a.out), exitStatus(a.code)
+			}
+			return []byte(a.out), nil
+		}
+	}
 	switch {
 	case line == "machine inspect homestead --format {{.State}}":
 		if f.machine == "" {
@@ -67,16 +93,31 @@ func (f *fakePodman) Podman(_ context.Context, env []string, stdin io.Reader, ar
 		f.machine = "stopped"
 		return nil, nil
 	case line == "machine start homestead":
-		if f.startFails != "" {
-			return []byte("Starting machine \"homestead\"\n" + f.startFails + "\n"), errExit
-		}
 		f.machine = "running"
 		return nil, nil
 	case len(args) == 3 && args[0] == "image" && args[1] == "exists":
 		if f.images[args[2]] {
 			return nil, nil
 		}
-		return nil, errors.New("exit status 1")
+		return nil, exitStatus(1)
+	case line == "image ls --noheading --format {{.Repository}}:{{.Tag}} --filter reference=localhost/homestead-services":
+		var out strings.Builder
+		for _, image := range slices.Sorted(maps.Keys(f.images)) {
+			if strings.HasPrefix(image, "localhost/homestead-services:") {
+				out.WriteString(image + "\n")
+			}
+		}
+		return []byte(out.String()), nil
+	case len(args) > 2 && args[0] == "image" && args[1] == "rm":
+		for _, image := range args[2:] {
+			if !f.images[image] {
+				return []byte("Error: " + image + ": image not known\n"), exitStatus(1)
+			}
+		}
+		for _, image := range args[2:] {
+			delete(f.images, image)
+		}
+		return nil, nil
 	case args[0] == "import":
 		f.images[args[len(args)-1]] = true
 		return []byte("sha256:0123\n"), nil

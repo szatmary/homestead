@@ -49,12 +49,13 @@ func TestCheckSaysWhyTheMachineWontStart(t *testing.T) {
 	s := newSupervised(t)
 	s.client = fakeServices{tag: testTag}
 	s.podman.machine = "stopped"
-	s.podman.startFails = "Error: unable to start \"homestead\": the VM's disk is gone"
+	const why = "Error: unable to start \"homestead\": the VM's disk is gone"
+	s.podman.answers["machine start "] = fakeAnswer{out: "Starting machine \"homestead\"\n" + why + "\n", code: 125}
 	if err := s.Ensure(t.Context()); err == nil {
 		t.Fatal("Ensure with a machine that won't start = nil, want its error")
 	}
-	if got := s.Check(t.Context()); got.OK || got.Found != s.podman.startFails {
-		t.Errorf("Check() = %+v, want not OK, found %q", got, s.podman.startFails)
+	if got := s.Check(t.Context()); got.OK || got.Found != why {
+		t.Errorf("Check() = %+v, want not OK, found %q", got, why)
 	}
 	if named(s.podman.take(), "run") != nil {
 		t.Error("Ensure ran the container, though the machine won't start")
@@ -112,6 +113,39 @@ func TestRemoveWithNoMachineRunningRemovesNothing(t *testing.T) {
 func TestBinaryIsTheLinuxBuildBesideTheDaemon(t *testing.T) {
 	if got, want := Binary("/opt/homestead/bin/homestead"), "/opt/homestead/bin/homestead-linux"; got != want {
 		t.Errorf("Binary = %q, want %q", got, want)
+	}
+}
+
+// The binary first: with no Linux build to run, the machine is neither made
+// nor started, which would take 2 GB for nothing.
+func TestMachineIsNotStartedWithoutTheBinary(t *testing.T) {
+	s := newSupervised(t)
+	s.podman.machine = "stopped"
+	if err := os.Remove(s.binary); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Ensure(t.Context()); err == nil {
+		t.Fatal("Ensure with no binary = nil, want its error")
+	}
+	if calls := lines(s.podman.take()); len(calls) != 0 {
+		t.Errorf("Ensure with no binary ran podman %q", calls)
+	}
+	if got := s.Check(t.Context()); got.OK || got.Found != "homestead-linux missing" {
+		t.Errorf("Check() = %+v, want found \"homestead-linux missing\"", got)
+	}
+}
+
+// The Services row says a shared TMPDIR in a few words; the daemon's log
+// says the rest.
+func TestCheckSaysASharedTMPDIRInAFewWords(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp")
+	s := newSupervised(t)
+	s.run = NewRunner()
+	if err := s.Ensure(t.Context()); err == nil || !strings.Contains(err.Error(), "launchd") {
+		t.Fatalf("Ensure with TMPDIR /tmp = %v, want an error saying to run the daemon from launchd", err)
+	}
+	if got := s.Check(t.Context()); got.OK || got.Found != "shared TMPDIR" {
+		t.Errorf("Check() = %+v, want found \"shared TMPDIR\"", got)
 	}
 }
 

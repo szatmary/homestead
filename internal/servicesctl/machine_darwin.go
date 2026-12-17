@@ -3,6 +3,7 @@ package servicesctl
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,7 @@ func checkEnvironment() error {
 		if tmp == "" {
 			tmp = "unset"
 		}
-		return errors.New("servicesctl: podman runs only with this account's own TMPDIR, as launchd sets it, and TMPDIR is " + tmp + ": run the daemon from launchd")
+		return fail("shared TMPDIR", errors.New("podman runs only with this account's own TMPDIR, as launchd sets it, and TMPDIR is "+tmp+": run the daemon from launchd"))
 	}
 	return nil
 }
@@ -99,7 +100,7 @@ func (s *Supervisor) ensureMachine(ctx context.Context) error {
 		}
 	case "stopped":
 	default:
-		return &podmanError{what: "the machine", line: "machine " + state}
+		return fail("machine "+state, fmt.Errorf("servicesctl: the machine is %s: neither running nor stopped", state))
 	}
 	_, err = s.podman(ctx, "start the machine", nil, nil, "machine", "start", machineName)
 	return err

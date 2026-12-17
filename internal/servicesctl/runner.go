@@ -13,15 +13,17 @@ import (
 
 // Runner runs podman with args, the daemon's own environment and env, and
 // stdin as its standard input, none if nil; it returns what podman wrote to
-// stdout and stderr. NewRunner's runs the machine's podman: on Linux the
-// one on the path, on a Mac the official installer's, on the machine's
-// connection (machine_darwin.go).
+// stdout and stderr. A podman that ran and exited with a status other than
+// 0 fails with an exitCoder. NewRunner's runs the machine's podman: on
+// Linux the one on the path, on a Mac the official installer's, on the
+// machine's connection (machine_darwin.go).
 type Runner interface {
 	Podman(ctx context.Context, env []string, stdin io.Reader, args ...string) ([]byte, error)
 }
 
 // errNoPodman means a Runner found no podman to run: no container of the
-// services can be on the machine.
+// services can be on the machine. The Services row says it as "Podman not
+// installed".
 var errNoPodman = errors.New("podman is not installed")
 
 // NewRunner returns the Runner of this machine's podman.
@@ -55,32 +57,77 @@ func podmanCommand(ctx context.Context, path string, env []string, stdin io.Read
 	return cmd
 }
 
-// podmanError is a podman command that failed, as what names it, with the
-// last line podman wrote, which says why: what the Doctor's row shows. err
-// is the run's own error.
-type podmanError struct {
-	what string
-	line string
-	err  error
+// exitCoder is the error of a podman that ran, and exited with a status
+// other than 0: NewRunner's is an *exec.ExitError.
+type exitCoder interface {
+	error
+	ExitCode() int
 }
 
-func (e *podmanError) Error() string { return "servicesctl: " + e.what + ": " + e.line }
+// exitedWith reports whether err is of a podman that ran, and exited with
+// status code.
+func exitedWith(err error, code int) bool {
+	e, ok := errors.AsType[exitCoder](err)
+	return ok && e.ExitCode() == code
+}
 
-func (e *podmanError) Unwrap() error { return e.err }
+// failure is why something the supervisor did failed. found says it in a
+// few words, which the Doctor's Services row shows (Check): podman's last
+// line, or the supervisor's own words. Its Error says all of it, which the
+// daemon logs.
+type failure struct {
+	found string
+	err   error
+}
+
+func (f *failure) Error() string { return f.err.Error() }
+
+func (f *failure) Unwrap() error { return f.err }
+
+// fail returns err, which found says in a few words.
+func fail(found string, err error) error { return &failure{found: found, err: err} }
+
+// foundOf is what the Services row says of err, why an Ensure failed: the
+// few words of its failure. Every error of Ensure's is one, of podman's
+// (Supervisor.podman) or of the supervisor's own (fail); any other would be
+// shown whole.
+func foundOf(err error) string {
+	if f, ok := errors.AsType[*failure](err); ok {
+		return f.found
+	}
+	return err.Error()
+}
 
 // podman runs podman with args through s's runner, and returns its output.
-// A run that fails is a *podmanError: what names it, with podman's last line,
-// or with none, the run's own error.
+// A run that fails is a failure that what names: found is the last line
+// podman wrote, which says why; or, if it wrote none, why it did not run, as
+// the runner says it, or the status it exited with.
 func (s *Supervisor) podman(ctx context.Context, what string, env []string, stdin io.Reader, args ...string) ([]byte, error) {
 	out, err := s.run.Podman(ctx, env, stdin, args...)
-	if err != nil {
-		line := finalLine(out)
-		if line == "" {
-			line = err.Error()
-		}
-		return out, &podmanError{what: what, line: line, err: err}
+	if err == nil {
+		return out, nil
 	}
-	return out, nil
+	if line := finalLine(out); line != "" {
+		return out, fail(line, fmt.Errorf("servicesctl: %s: %s: %w", what, line, err))
+	}
+	return out, fail(silentFound(err), fmt.Errorf("servicesctl: %s: %w", what, err))
+}
+
+// silentFound says in a few words why a podman run failed that wrote
+// nothing, err: no podman installed; why else the runner did not run it, as
+// its failure says it; the status podman exited with; or that it did not
+// run at all, as when it could not be started, or its context ended.
+func silentFound(err error) string {
+	if errors.Is(err, errNoPodman) {
+		return "Podman not installed"
+	}
+	if f, ok := errors.AsType[*failure](err); ok {
+		return f.found
+	}
+	if e, ok := errors.AsType[exitCoder](err); ok {
+		return fmt.Sprintf("podman exited %d", e.ExitCode())
+	}
+	return "podman did not run"
 }
 
 // finalLine is the last line of out that is not empty, where podman writes

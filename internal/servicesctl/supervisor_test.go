@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -32,12 +33,13 @@ const (
 	testCA     = "-----BEGIN CERTIFICATE-----\ncluster CA\n-----END CERTIFICATE-----\n"
 )
 
-// supervised is a Supervisor of these tests, with its fake Podman and the
-// time it takes as now.
+// supervised is a Supervisor of these tests, with its fake Podman, the time
+// it takes as now, and what it logged.
 type supervised struct {
 	*Supervisor
 	podman *fakePodman
 	now    time.Time
+	logs   *bytes.Buffer
 }
 
 // newSupervised returns a Supervisor of a node whose data directory holds
@@ -54,11 +56,12 @@ func newSupervised(t *testing.T) *supervised {
 		t.Fatal(err)
 	}
 	fake := newFakePodman()
-	s, err := New(dir, binary, fake, slog.New(slog.DiscardHandler))
+	var logs bytes.Buffer
+	s, err := New(dir, binary, fake, slog.New(slog.NewTextHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	sv := &supervised{Supervisor: s, podman: fake, now: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
+	sv := &supervised{Supervisor: s, podman: fake, now: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC), logs: &logs}
 	s.now = func() time.Time { return sv.now }
 	return sv
 }
@@ -202,6 +205,9 @@ func TestEnsureRunsTheContainerWithItsOptions(t *testing.T) {
 			t.Errorf("the run's argument %q holds the token, which every account may read", a)
 		}
 	}
+	if !strings.Contains(s.logs.String(), "level=INFO msg=\"ran the services container\"") {
+		t.Errorf("the log %q says nothing at Info of the run", s.logs)
+	}
 }
 
 func TestEnsureReplacesAContainerOfAnotherTag(t *testing.T) {
@@ -223,6 +229,172 @@ func TestEnsureReplacesAContainerOfAnotherTag(t *testing.T) {
 	if s.podman.container == nil || s.podman.container.image != testImage {
 		t.Errorf("the container is %+v, want one of %s", s.podman.container, testImage)
 	}
+	if !strings.Contains(s.logs.String(), "level=INFO msg=\"replaced the services container\"") {
+		t.Errorf("the log %q says nothing at Info of the replacement", s.logs)
+	}
+}
+
+// Each build the services ran leaves its image behind as the next replaces
+// it: an Ensure that runs the container removes every image of the
+// services' but its own.
+func TestEnsureRemovesTheOldImages(t *testing.T) {
+	const old, older, app = "localhost/homestead-services:0123456789abcdef", "localhost/homestead-services:fedcba9876543210", "registry.example/app1:1.0"
+	s := newSupervised(t)
+	for _, image := range []string{old, older, app} {
+		s.podman.images[image] = true
+	}
+	s.podman.container = &fakeContainer{status: "running", image: old}
+	if err := s.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]bool{testImage: true, app: true}; !maps.Equal(s.podman.images, want) {
+		t.Errorf("after the replacement the images are %v, want %v", slices.Sorted(maps.Keys(s.podman.images)), slices.Sorted(maps.Keys(want)))
+	}
+	if !strings.Contains(s.logs.String(), "level=INFO msg=\"removed the services' old images\"") {
+		t.Errorf("the log %q says nothing at Info of the old images' removal", s.logs)
+	}
+}
+
+// podman may warn before it lists the images: the list is the lines that
+// name the services' images, and one of them must be the image the
+// container runs, or podman's answer is not what the supervisor asked for.
+func TestEnsureReadsTheImageListPastWarnings(t *testing.T) {
+	const old = "localhost/homestead-services:0123456789abcdef"
+	const warning = "time=\"2026-12-16T12:00:00Z\" level=warning msg=\"the storage driver is slow\"\n"
+	for _, c := range []struct {
+		name, list string
+		ok         bool
+	}{
+		{name: "warned", list: warning + old + "\n" + testImage + "\n", ok: true},
+		{name: "this image not listed", list: warning + old + "\n"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newSupervised(t)
+			s.podman.images[old] = true
+			s.podman.answers["image ls "] = fakeAnswer{out: c.list}
+			err := s.Ensure(t.Context())
+			if (err == nil) != c.ok {
+				t.Fatalf("Ensure with podman listing %q = %v, want an error: %v", c.list, err, !c.ok)
+			}
+			if s.podman.images[old] != !c.ok {
+				t.Errorf("the old image kept: %v, want %v", s.podman.images[old], !c.ok)
+			}
+			if got := s.Check(t.Context()); !c.ok && (got.OK || got.Found != "unexpected podman output") {
+				t.Errorf("Check() = %+v, want found \"unexpected podman output\"", got)
+			}
+		})
+	}
+}
+
+// A removal of the old images that fails fails the Ensure: the Services row
+// says why. The container runs all the same.
+func TestEnsureFailsWhenTheOldImagesStay(t *testing.T) {
+	const old = "localhost/homestead-services:0123456789abcdef"
+	s := newSupervised(t)
+	s.podman.images[old] = true
+	s.podman.container = &fakeContainer{status: "running", image: old}
+	s.podman.answers["image rm "] = fakeAnswer{out: "Error: the image is in use\n", code: 2}
+	if err := s.Ensure(t.Context()); err == nil {
+		t.Fatal("Ensure whose removal of the old images fails = nil, want its error")
+	}
+	if got := s.Check(t.Context()); got.OK || got.Found != "Error: the image is in use" {
+		t.Errorf("Check() = %+v, want podman's last line", got)
+	}
+	if s.podman.container == nil || s.podman.container.image != testImage {
+		t.Errorf("the container is %+v, want one of %s", s.podman.container, testImage)
+	}
+}
+
+// A replacement whose run fails, once the old container is removed, says
+// why on the Services row; the next Ensure runs the container, and removes
+// the old image.
+func TestEnsureRunsAgainAfterAReplacementsRunFailed(t *testing.T) {
+	const old = "localhost/homestead-services:0123456789abcdef"
+	s := newSupervised(t)
+	s.client = fakeServices{tag: testTag}
+	s.podman.images[old] = true
+	s.podman.container = &fakeContainer{status: "running", image: old}
+	s.podman.answers["run "] = fakeAnswer{out: "Error: the port is in use\n", code: 126}
+	if err := s.Ensure(t.Context()); err == nil {
+		t.Fatal("Ensure whose run fails = nil, want its error")
+	}
+	if got := s.Check(t.Context()); got.OK || got.Found != "Error: the port is in use" {
+		t.Errorf("Check() after the run failed = %+v, want podman's last line", got)
+	}
+	if s.podman.container != nil || !s.podman.images[old] {
+		t.Errorf("after the failed run: container %+v, the old image kept %v; want none, and the old image kept", s.podman.container, s.podman.images[old])
+	}
+	delete(s.podman.answers, "run ")
+	if err := s.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s.podman.container == nil || s.podman.container.image != testImage || s.podman.images[old] {
+		t.Errorf("after the next Ensure: container %+v, the old image kept %v; want one of %s, and the old image gone", s.podman.container, s.podman.images[old], testImage)
+	}
+	if got := s.Check(t.Context()); !got.OK {
+		t.Errorf("Check() after the next Ensure = %+v, want OK", got)
+	}
+}
+
+// Only a container that podman says is not there is missing: an inspect
+// that fails for another reason fails the Ensure, which changes nothing.
+func TestEnsureFailsWhenTheContainerCannotBeInspected(t *testing.T) {
+	s := newSupervised(t)
+	s.podman.answers["container inspect "] = fakeAnswer{out: "Error: the database is locked\n", code: 125}
+	if err := s.Ensure(t.Context()); err == nil {
+		t.Fatal("Ensure whose inspect fails = nil, want its error")
+	}
+	if got := s.Check(t.Context()); got.OK || got.Found != "Error: the database is locked" {
+		t.Errorf("Check() = %+v, want podman's last line", got)
+	}
+	if changes := changesOf(s.podman.take()); changes != nil {
+		t.Errorf("Ensure whose inspect failed ran podman %q", changes)
+	}
+}
+
+// An inspect whose answer is not the container's status and image fails
+// the Ensure, which changes nothing.
+func TestEnsureFailsOnAnInspectItCannotRead(t *testing.T) {
+	s := newSupervised(t)
+	s.podman.answers["container inspect "] = fakeAnswer{out: "running\n"}
+	if err := s.Ensure(t.Context()); err == nil {
+		t.Fatal("Ensure on an inspect of one field = nil, want its error")
+	}
+	if got := s.Check(t.Context()); got.OK || got.Found != "unexpected podman output" {
+		t.Errorf("Check() = %+v, want found \"unexpected podman output\"", got)
+	}
+	if changes := changesOf(s.podman.take()); changes != nil {
+		t.Errorf("Ensure on an inspect it could not read ran podman %q", changes)
+	}
+}
+
+// Only an image that podman says is not there (image exists, status 1) is
+// imported: a look that fails for another reason fails the Ensure.
+func TestEnsureFailsWhenPodmanCannotSayIfTheImageExists(t *testing.T) {
+	s := newSupervised(t)
+	s.podman.answers["image exists "] = fakeAnswer{out: "Error: the storage is corrupt\n", code: 125}
+	if err := s.Ensure(t.Context()); err == nil {
+		t.Fatal("Ensure whose image exists fails = nil, want its error")
+	}
+	if got := s.Check(t.Context()); got.OK || got.Found != "Error: the storage is corrupt" {
+		t.Errorf("Check() = %+v, want podman's last line", got)
+	}
+	if changes := changesOf(s.podman.take()); changes != nil {
+		t.Errorf("Ensure whose image exists failed ran podman %q", changes)
+	}
+}
+
+// changesOf returns the calls of calls that change what podman holds: an
+// import, a run, a start or a removal.
+func changesOf(calls []podmanCall) []string {
+	var changes []string
+	for _, l := range lines(calls) {
+		switch f := strings.Fields(l); {
+		case f[0] == "import", f[0] == "run", f[0] == "start", f[0] == "rm", len(f) > 1 && f[1] == "rm":
+			changes = append(changes, l)
+		}
+	}
+	return changes
 }
 
 // A daemon that starts again with the same binary finds its services
@@ -235,10 +407,16 @@ func TestEnsureLeavesARunningContainerOfThisTag(t *testing.T) {
 	if err := s.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// One podman call, every PassInterval, on a Pi: but for a Mac's look at
+	// its machine.
+	var calls []string
 	for _, l := range lines(s.podman.take()) {
-		if first := strings.Fields(l)[0]; first == "run" || first == "start" || first == "rm" {
-			t.Errorf("Ensure ran podman %s, on a running container of this tag", l)
+		if !strings.HasPrefix(l, "machine inspect ") {
+			calls = append(calls, l)
 		}
+	}
+	if want := []string{"container inspect --format {{.State.Status}} {{.ImageName}} homestead-services"}; !slices.Equal(calls, want) {
+		t.Errorf("Ensure's calls on a running container of this tag = %q, want %q", calls, want)
 	}
 }
 
@@ -256,6 +434,9 @@ func TestEnsureStartsAStoppedContainerAtMostOncePerStartLimit(t *testing.T) {
 	}
 	if n := starts(); n != 1 {
 		t.Fatalf("Ensure on an exited container started it %d times, want 1", n)
+	}
+	if !strings.Contains(s.logs.String(), "level=INFO msg=\"started the services container\"") {
+		t.Errorf("the log %q says nothing at Info of the start", s.logs)
 	}
 	s.podman.container.status = "exited"
 	s.now = s.now.Add(workload.StartLimit - time.Second)
@@ -337,16 +518,16 @@ func (f fakeServices) Status(context.Context, *pb.ServicesStatusRequest) (*pb.Se
 // words; a failure holds back no container of the node's.
 func TestCheckSaysWhy(t *testing.T) {
 	for _, c := range []struct {
-		name     string
-		services fakeServices
-		missing  bool
-		ok       bool
-		found    string
+		name       string
+		services   fakeServices
+		missing    bool
+		ok         bool
+		found, fix string
 	}{
-		{name: "not answering", services: fakeServices{err: errors.New("connection refused")}, found: "not answering"},
-		{name: "another tag", services: fakeServices{tag: "0123456789abcdef"}, found: "old version"},
+		{name: "not answering", services: fakeServices{err: errors.New("connection refused")}, found: "not answering", fix: "see the daemon's log"},
+		{name: "another tag", services: fakeServices{tag: "0123456789abcdef"}, found: "old version", fix: "see the daemon's log"},
 		{name: "this tag", services: fakeServices{tag: testTag}, ok: true},
-		{name: "no binary", services: fakeServices{tag: testTag}, missing: true, found: "homestead-linux missing"},
+		{name: "no binary", services: fakeServices{tag: testTag}, missing: true, found: "homestead-linux missing", fix: "reinstall Homestead"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newSupervised(t)
@@ -357,11 +538,51 @@ func TestCheckSaysWhy(t *testing.T) {
 				}
 			}
 			got := s.Check(t.Context())
-			if got.Name != "Services" || got.OK != c.ok || (!c.ok && got.Found != c.found) {
-				t.Errorf("Check() = %+v, want Services, OK %v, found %q", got, c.ok, c.found)
+			if got.Name != "Services" || got.OK != c.ok || (!c.ok && (got.Found != c.found || got.Fix != c.fix)) {
+				t.Errorf("Check() = %+v, want Services, OK %v, found %q, fix %q", got, c.ok, c.found, c.fix)
 			}
-			if !c.ok && (got.Fix == "" || !got.Contained) {
-				t.Errorf("Check() = %+v, want a fix, and contained: the node runs its containers all the same", got)
+			if !c.ok && !got.Contained {
+				t.Errorf("Check() = %+v, want contained: the node runs its containers all the same", got)
+			}
+		})
+	}
+}
+
+// A failure that is not podman's own says, on the Services row, what failed
+// in a few words; the daemon's log has the rest (Ensure's error).
+func TestCheckSaysTheSupervisorsOwnFailuresInAFewWords(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(*supervised)
+		found string
+	}{
+		{name: "no Podman", setup: func(s *supervised) { s.run = noPodman{} }, found: "Podman not installed"},
+		{name: "no cluster CA", setup: func(s *supervised) {
+			if err := os.Remove(nodefiles.CACertPath(s.dataDir)); err != nil {
+				t.Fatal(err)
+			}
+		}, found: "cluster CA unreadable"},
+		{name: "binary unreadable", setup: func(s *supervised) {
+			if err := os.Chmod(s.binary, 0o000); err != nil {
+				t.Fatal(err)
+			}
+		}, found: "homestead-linux unreadable"},
+		{name: "podman wrote nothing", setup: func(s *supervised) {
+			s.podman.answers["container inspect "] = fakeAnswer{code: 125}
+		}, found: "podman exited 125"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.name == "binary unreadable" && os.Geteuid() == 0 {
+				t.Skip("root reads any file")
+			}
+			s := newSupervised(t)
+			c.setup(s)
+			err := s.Ensure(t.Context())
+			if err == nil {
+				t.Fatal("Ensure = nil, want its error")
+			}
+			if got := s.Check(t.Context()); got.OK || got.Found != c.found || got.Fix != "see the daemon's log" {
+				t.Errorf("Check() = %+v, want found %q, and the daemon's log, which holds %q", got, c.found, err)
 			}
 		})
 	}
@@ -374,14 +595,14 @@ func TestCheckSaysWhyEnsureFailed(t *testing.T) {
 	s.client = fakeServices{tag: testTag}
 	s.podman.container = &fakeContainer{status: "exited", image: testImage}
 	s.podman.images[testImage] = true
-	s.run = failingStart{s.podman}
+	s.podman.answers["start "] = fakeAnswer{out: "Error: the container's start failed\n", code: 125}
 	if err := s.Ensure(t.Context()); err == nil {
 		t.Fatal("Ensure with a start that fails = nil, want its error")
 	}
 	if got := s.Check(t.Context()); got.OK || got.Found != "Error: the container's start failed" {
 		t.Errorf("Check() after a failed Ensure = %+v, want Podman's last line", got)
 	}
-	s.run = s.podman
+	delete(s.podman.answers, "start ")
 	s.now = s.now.Add(workload.StartLimit)
 	if err := s.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
@@ -389,17 +610,6 @@ func TestCheckSaysWhyEnsureFailed(t *testing.T) {
 	if got := s.Check(t.Context()); !got.OK {
 		t.Errorf("Check() after an Ensure that worked = %+v, want OK", got)
 	}
-}
-
-// failingStart is the fake Podman, but for its start of the container,
-// which fails.
-type failingStart struct{ *fakePodman }
-
-func (f failingStart) Podman(ctx context.Context, env []string, stdin io.Reader, args ...string) ([]byte, error) {
-	if len(args) > 0 && args[0] == "start" {
-		return []byte("Error: the container's start failed\n"), errExit
-	}
-	return f.fakePodman.Podman(ctx, env, stdin, args...)
 }
 
 // The daemon's client of its services carries the token, which the
