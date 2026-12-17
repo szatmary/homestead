@@ -15,9 +15,11 @@
   import { Failover } from "../gen/homestead/v1/records_pb";
   import { ANY_NODE, FIELD } from "../lib/definition";
   import {
+    folderType,
     isRemote,
     LOCAL,
     NEW_VALUE,
+    REMOTE,
     secretOf,
     SYNCED,
     type FormFields,
@@ -144,6 +146,23 @@
       folder.readOnly = false;
     }
     onedit();
+  }
+
+  // The folder's type chosen: Remote keeps it on the first share, Local or
+  // Synced take it off the shares.
+  function keepOn(folder: FormFolder, type: string): void {
+    if (type === REMOTE) {
+      if (!isRemote(folder)) {
+        const first = shares[0];
+        if (first === undefined) {
+          throw new Error("Remote chosen with no share to keep the folder on");
+        }
+        folder.keptOn = first.id;
+      }
+    } else {
+      folder.keptOn = type;
+    }
+    keptElsewhere(folder);
   }
 
   function removeFolder(i: number): void {
@@ -426,14 +445,20 @@
           spellcheck="false"
           bind:value={folder.path}
         />
-        <select aria-label="Folder {i + 1} kept on" bind:value={folder.keptOn} onchange={() => keptElsewhere(folder)}>
+        <select
+          aria-label="Folder {i + 1} kept on"
+          value={folderType(folder)}
+          onchange={(event) => keepOn(folder, event.currentTarget.value)}
+        >
           <option value={LOCAL}>Local</option>
+          <option value={REMOTE} disabled={shares.length === 0 && !isRemote(folder)}>Remote</option>
           <option value={SYNCED} disabled={notSynced !== "" && folder.keptOn !== SYNCED}>Synced</option>
-          {#each shares as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
-          {#if shares.length === 0}<option value="remote" disabled>Remote</option>{/if}
-          {#each unknownShares as id (id)}<option value={id} disabled>Unknown share</option>{/each}
         </select>
         {#if isRemote(folder)}
+          <select aria-label="Folder {i + 1} share" bind:value={folder.keptOn} onchange={() => keptElsewhere(folder)}>
+            {#each shares as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+            {#each unknownShares as id (id)}<option value={id} disabled>Unknown share</option>{/each}
+          </select>
           <label class="tick">
             <input
               type="checkbox"
