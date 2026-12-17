@@ -73,3 +73,24 @@ func TestNextSynced(t *testing.T) {
 		t.Errorf("the record after a first owner that never started = %+v; want %+v", got, want)
 	}
 }
+
+// The share ID of a Synced folder, by which nodes open sessions of it, is
+// the same for the same container and path, whoever computes it, and
+// differs for another pair, even one whose names join to the same text.
+func TestSyncedShareIDIsStableAndDistinct(t *testing.T) {
+	id := SyncedShareID("app1", "/config")
+	if again := SyncedShareID("app1", "/config"); again != id {
+		t.Errorf("SyncedShareID(app1, /config) = %v, then %v: want the same", id, again)
+	}
+	if id.Version() != 5 {
+		t.Errorf("SyncedShareID(app1, /config) = %v, of version %d: want a version 5 UUID, named", id, id.Version())
+	}
+	for _, other := range [][2]string{{"app1", "/data"}, {"app2", "/config"}} {
+		if got := SyncedShareID(other[0], other[1]); got == id {
+			t.Errorf("SyncedShareID(%s, %s) = %v, the same as app1's /config", other[0], other[1], got)
+		}
+	}
+	if a, b := SyncedShareID("a", "/b/c"), SyncedShareID("a/b", "/c"); a == b {
+		t.Errorf("SyncedShareID(a, /b/c) = SyncedShareID(a/b, /c) = %v: want them distinct", a)
+	}
+}

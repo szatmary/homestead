@@ -109,3 +109,17 @@ func NextSynced(name string, current Synced, ok bool, owner uuid.UUID, started b
 
 // SyncedKey is the store key of the synced record of the container name.
 func SyncedKey(name string) store.Key { return store.Key{Kind: store.KindSynced, ID: name} }
+
+// syncedShareNamespace is the namespace of the share IDs of Synced folders
+// (SyncedShareID). It never changes: a node that computed another would
+// open sessions of no folder.
+var syncedShareNamespace = uuid.MustParse("ad25e279-8906-4384-98f2-5195b71c0c87")
+
+// SyncedShareID is the share ID of the Synced folder at path in the
+// container, by which nodes open sessions of it at its copy in charge, as
+// of a Remote folder's share: a version 5 UUID, under a namespace of its
+// own, of the container's name and the path, joined by a NUL, which neither
+// holds, so no other pair names the same folder.
+func SyncedShareID(container, path string) uuid.UUID {
+	return uuid.NewSHA1(syncedShareNamespace, []byte(container+"\x00"+path))
+}
