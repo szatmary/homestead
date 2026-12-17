@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -52,6 +54,7 @@ type mirrorTest struct {
 	srcDir string
 	logged map[uint64]bool // the owner's handles whose OPEN or CREATE was logged
 	ops    []*pb.MirrorOp
+	claims atomic.Int64 // the claims of the mirror's folders of copies held
 }
 
 func newMirrorTest(t *testing.T, gen uint64) *mirrorTest {
@@ -65,11 +68,16 @@ func newMirrorTest(t *testing.T, gen uint64) *mirrorTest {
 
 // startServer starts the mirror's MirrorServer, with a view that has the
 // owner own the folder at m.gen, and serves it. Its claim makes the folder
-// of the container's copies.
+// of the container's copies, and counts the claims held.
 func (m *mirrorTest) startServer(t *testing.T) {
 	t.Helper()
-	claim := func(container string, _ time.Time) error {
-		return os.MkdirAll(nodefiles.SyncedDir(m.mirror.dir, container), 0o700)
+	claim := func(container string, _ time.Time) (func(), error) {
+		if err := os.MkdirAll(nodefiles.SyncedDir(m.mirror.dir, container), 0o700); err != nil {
+			return nil, err
+		}
+		m.claims.Add(1)
+		var once sync.Once
+		return func() { once.Do(func() { m.claims.Add(-1) }) }, nil
 	}
 	m.server = NewMirrorServer(MirrorConfig{
 		Dir: m.mirror.dir, Self: m.mirror.id, Claim: claim,
@@ -642,6 +650,22 @@ func TestEveryCopyReportsAPosition(t *testing.T) {
 // lets go of the folder after a move: the two never change it at once. The
 // copy's position, which the storage-client may be saving, isn't read
 // meanwhile: the copy differs.
+// A copy holds the claim of its container's folder of copies while it is
+// open, and lets go of it once it has closed, as the view drops it: its
+// node may then delete the copies.
+func TestCopyHoldsItsClaimWhileOpen(t *testing.T) {
+	m := newMirrorTest(t, 2)
+	m.openOwner(t, 0)
+	if got := m.claims.Load(); got != 1 {
+		t.Fatalf("with the copy open, %d claims are held, want 1", got)
+	}
+	m.server.SetView(MirrorView{})
+	m.server.closing.Wait()
+	if got := m.claims.Load(); got != 0 {
+		t.Errorf("with the copy closed, %d claims are held, want none", got)
+	}
+}
+
 func TestReceiverWaitsForACopyInUse(t *testing.T) {
 	m := newMirrorTest(t, 2)
 	_, closeOwned := ownedFolder(t, m.mirror, m.mirror.dir, slog.New(slog.DiscardHandler))

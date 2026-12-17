@@ -56,10 +56,8 @@ func newMoveTest(t *testing.T) *moveTest {
 		n := &moveNode{testNode: m.cluster.node(t), name: name}
 		n.server = NewMirrorServer(MirrorConfig{
 			Dir: n.dir, Self: n.id,
-			Claim: func(container string, _ time.Time) error {
-				return os.MkdirAll(nodefiles.SyncedDir(n.dir, container), 0o700)
-			},
-			Hold: holdOf(n.held.Load), Nodes: n.h3Client(), AddressOf: addressOf, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
+			Claim: claimIn(n.dir),
+			Hold:  holdOf(n.held.Load), Nodes: n.h3Client(), AddressOf: addressOf, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
 		})
 		t.Cleanup(n.server.Close)
 		m.serve(t, n)

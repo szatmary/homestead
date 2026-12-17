@@ -5,10 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -419,7 +417,7 @@ func (f *folderStorage) erase(list []workload.Spec, mounted []*pb.StorageMountSt
 			}) {
 			continue
 		}
-		deleted, err := eraseCreation(e, nodefiles.LocalDir(f.c.cfg.DataDir, e.Name))
+		deleted, err := storage.EraseFolders(nodefiles.LocalDir(f.c.cfg.DataDir, e.Name), []time.Time{e.Created})
 		if err != nil {
 			failing[e.Name] = err
 			continue
@@ -429,41 +427,6 @@ func (f *folderStorage) erase(list []workload.Spec, mounted []*pb.StorageMountSt
 		}
 	}
 	f.erases.Settle(failing, "deleting the folders of a removed container failed", "deleting the folders of a removed container works again")
-}
-
-// eraseCreation deletes dir if it is marked with e's creation
-// (storage.CreationMark), and reports whether it did.
-func eraseCreation(e records.Erase, dir string) (bool, error) {
-	created, ok, err := storage.CreationOf(dir)
-	if err != nil || !ok || !created.Equal(e.Created) {
-		return false, err
-	}
-	if err := removeFolders(dir); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-// removeFolders removes dir, a container's Local folders, and all in it. A
-// folder its container made read-only would refuse the removal of what it
-// holds, so each folder is first given its owner's read, write and search
-// bits, as the walk comes to it: the files are the account's own, and no
-// container runs on them.
-func removeFolders(dir string) error {
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		return os.Chmod(path, info.Mode().Perm()|0o700)
-	})
-	if err != nil {
-		return err
-	}
-	return os.RemoveAll(dir)
 }
 
 // clientRuns reports whether the storage-client runs, or ran and left its

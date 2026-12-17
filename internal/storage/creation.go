@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,9 +18,9 @@ import (
 // creation of the container they are of (CreationMark): a container made
 // again under a name is a creation of its own. It takes the folders an
 // earlier one kept, as it was removed, unless they are marked for deletion,
-// as it was removed with its data: then it waits for them to go, and gets
-// new ones. A daemon claims the folders as it mounts them, or keeps the
-// copies of other nodes' containers; the services claim the copies they
+// as it was removed with its data: then it waits for them to go
+// (EraseFolders, EraseSyncedCopies), and gets new ones. A daemon claims
+// the Local folders as it mounts them; the services claim the copies they
 // keep.
 
 // CreationMark is the file, in the folder of a container's Local folders
@@ -80,6 +81,60 @@ func ClaimSyncedCopies(dataDir, name string, created time.Time, erased []time.Ti
 		}
 	}
 	return ClaimFolders(dir, created, erased)
+}
+
+// EraseFolders deletes dir, the folder of a container's Local folders or
+// of its copies of Synced folders, and all in it, if it is marked with one
+// of erased, the creations of the container's name removed with their
+// data, and reports whether it did. The caller keeps the folders from
+// being used, and claimed, meanwhile.
+func EraseFolders(dir string, erased []time.Time) (bool, error) {
+	created, ok, err := CreationOf(dir)
+	if err != nil || !ok || !slices.ContainsFunc(erased, created.Equal) {
+		return false, err
+	}
+	if err := removeFolders(dir); err != nil {
+		return false, fmt.Errorf("storage: delete the folders of a removed container: %w", err)
+	}
+	return true, nil
+}
+
+// EraseSyncedCopies deletes a node's copies of the Synced folders of the
+// container name, in the data directory dataDir, and their logs, if they
+// are of one of erased (EraseFolders), and reports whether it did. The logs
+// go first: copies whose deletion stopped midway keep their mark, and the
+// next call deletes them.
+func EraseSyncedCopies(dataDir, name string, erased []time.Time) (bool, error) {
+	dir := nodefiles.SyncedDir(dataDir, name)
+	created, ok, err := CreationOf(dir)
+	if err != nil || !ok || !slices.ContainsFunc(erased, created.Equal) {
+		return false, err
+	}
+	if err := os.RemoveAll(nodefiles.SyncedLogDir(dataDir, name)); err != nil {
+		return false, fmt.Errorf("storage: delete the logs of the Synced copies of a removed container: %w", err)
+	}
+	return EraseFolders(dir, erased)
+}
+
+// removeFolders removes dir, and all in it. A folder its container made
+// read-only would refuse the removal of what it holds, so each folder is
+// first given its owner's read, write and search bits, as the walk comes
+// to it: the files are the account's own, and no container uses them.
+func removeFolders(dir string) error {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return os.Chmod(path, info.Mode().Perm()|0o700)
+	})
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
 }
 
 // CreationOf returns the creation of the container whose folders are in

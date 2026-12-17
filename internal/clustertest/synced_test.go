@@ -1,9 +1,12 @@
 package clustertest
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -12,8 +15,10 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/placement"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/storage"
@@ -102,19 +107,27 @@ func (c *Cluster) openSynced(t *testing.T, n, checker *Node, name, path string) 
 	return s
 }
 
-// call runs req in the session, and returns its result, failing the test
-// if it doesn't run, or fails.
-func (s *syncedSession) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+// try runs req in the session, and returns its result, failing the test
+// if it doesn't run.
+func (s *syncedSession) try(req *pb.FileCallRequest) *pb.FileCallResponse {
 	s.t.Helper()
 	s.last++
 	resp, err := s.share.Call(transport.WithPeer(s.t.Context(), s.node), &pb.ShareServiceCallRequest{ShareId: s.id, Session: s.session, Call: req, Number: s.last})
 	if err != nil {
 		s.t.Fatalf("%v %s: %v", req.GetOp(), req.GetPath(), err)
 	}
-	if errno := resp.GetResult().GetErrno(); errno != 0 {
-		s.t.Fatalf("%v %s: errno %d", req.GetOp(), req.GetPath(), errno)
-	}
 	return resp.GetResult()
+}
+
+// call runs req in the session, and returns its result, failing the test
+// if it doesn't run, or fails.
+func (s *syncedSession) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+	s.t.Helper()
+	result := s.try(req)
+	if errno := result.GetErrno(); errno != 0 {
+		s.t.Fatalf("%v %s: %v", req.GetOp(), req.GetPath(), syscall.Errno(errno))
+	}
+	return result
 }
 
 // write makes the file name in the folder, with data, and syncs it: FSYNC
@@ -207,6 +220,48 @@ func TestSyncedMountFollowsTheNewCopyInCharge(t *testing.T) {
 		}, worker.Name+" does not mount db's /data from a new copy in charge")
 		if got := c.openSynced(t, worker, left[0], "db", "/data").read("note"); string(got) != "written before" {
 			t.Errorf("from the new copy in charge, db reads %q, want what it wrote before", got)
+		}
+	})
+}
+
+// A container removed with its data takes the copies of its Synced
+// folders with it, from every leader-eligible node's services; one made
+// again under its name starts with its folders empty.
+func TestContainerRemovedWithItsDataLeavesNoCopy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		hub := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
+		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, leader, hub, worker), "the first node does not lead")
+		passwordSet(t, leader)
+		public := c.publicAPI(t, browserAddr, leader)
+		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
+		writeWorkload(t, leader, "db", syncedFile(worker))
+		c.Eventually(runs(worker, "db"), worker.Name+" does not run db")
+		c.openSynced(t, worker, leader, "db", "/data").write("note", []byte("the first db's"))
+		c.waitLevel(t, leader, "db", leader, hub)
+
+		if _, err := public.workloads.Remove(write, &pb.WorkloadsServiceRemoveRequest{Name: "db", DeleteData: true}); err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range []*Node{leader, hub} {
+			c.Eventually(func() bool {
+				for _, dir := range []string{nodefiles.SyncedDir(n.services.volume(), "db"), nodefiles.SyncedLogDir(n.services.volume(), "db")} {
+					if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+						return false
+					}
+				}
+				return true
+			}, n.Name+"'s services keep the copies of db, removed with its data")
+		}
+
+		writeWorkload(t, leader, "db", syncedFile(worker))
+		c.Eventually(runs(worker, "db"), worker.Name+" does not run db, made again")
+		open := &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: "note", Flags: &pb.FileOpenFlags{}}
+		if errno := syscall.Errno(c.openSynced(t, worker, leader, "db", "/data").try(open).GetErrno()); errno != syscall.ENOENT {
+			t.Errorf("db, made again, opens the first db's note: %v, want ENOENT", errno)
 		}
 	})
 }

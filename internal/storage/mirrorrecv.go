@@ -69,9 +69,10 @@ type MirrorConfig struct {
 	Dir  string    // the node's data directory
 	Self uuid.UUID // the node's ID
 	// Claim makes the folder of a container's copies ready to keep, as of
-	// its creation, or returns why it isn't: as the folder of an earlier
-	// creation waits to be deleted.
-	Claim func(container string, created time.Time) error
+	// its creation, and returns the release of the claim, which the copy
+	// calls once it has closed; or it returns why the folder isn't ready:
+	// as the folder of an earlier creation waits to be deleted.
+	Claim func(container string, created time.Time) (release func(), err error)
 	// Hold holds the changing calls of the node's copy of folder in
 	// container, which the node owns, sends the copy as they find it with
 	// send, and lets them go once ctx ends or they were held for long
@@ -164,11 +165,15 @@ func (s *MirrorServer) Close() {
 	s.closing.Wait()
 }
 
+// closeCopies closes copies, each once it has left s.copies, or never
+// entered it, and lets go of the claim each holds of its container's
+// folder (MirrorConfig.Claim).
 func (s *MirrorServer) closeCopies(copies []*mirrorCopy) {
 	for _, c := range copies {
 		if err := c.close(); err != nil {
 			s.cfg.Log.Warn("storage: a Synced folder's copy didn't close cleanly", "container", c.key.container, "folder", c.key.folder, "err", err)
 		}
+		c.release()
 	}
 }
 
@@ -335,10 +340,14 @@ func (s *MirrorServer) copyFor(node uuid.UUID, key mirrorKey) (*mirrorCopy, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := s.cfg.Claim(key.container, mc.Created); err != nil {
+	release, err := s.cfg.Claim(key.container, mc.Created)
+	if err != nil {
 		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copies of %s can't be kept yet: %v", key.container, err)
 	}
-	opened, err := openCopy(s.copiesCtx, s.cfg.Dir, key, mc, s.handles, s.cfg.Clock, s.cfg.Log)
+	opened, err := openCopy(s.copiesCtx, s.cfg.Dir, key, mc, release, s.handles, s.cfg.Clock, s.cfg.Log)
+	if err != nil {
+		release()
+	}
 	if errors.Is(err, errCopyInUse) {
 		return nil, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is still in use on this node", key.folder, key.container)
 	}
@@ -389,6 +398,7 @@ type mirrorCopy struct {
 	generation uint64
 	created    time.Time
 	logDir     string // of its position, and of the log this node kept as the folder's owner, if it was
+	release    func() // lets go of the claim of its container's folder, once it has closed
 	clock      clock.Clock
 	log        *slog.Logger
 
@@ -417,12 +427,13 @@ type mirrorCopy struct {
 }
 
 // openCopy opens the copy key of mc in the data directory dir, and its
-// position, held: the folder of the container's copies is claimed, and the
-// copy's own folder in it is made if it isn't there. A copy found dirty
-// differs: its node stopped before it was synced. One the storage-client
-// has open, as this node's owner's mount still does, is errCopyInUse. The
-// copy ends as ctx does, or as it is ended; its catch-ups keep time by clk.
-func openCopy(ctx context.Context, dir string, key mirrorKey, mc MirroredContainer, handles *handleSource, clk clock.Clock, log *slog.Logger) (*mirrorCopy, error) {
+// position, held: the folder of the container's copies is claimed, which
+// release lets go of once the copy has closed, and the copy's own folder in
+// it is made if it isn't there. A copy found dirty differs: its node
+// stopped before it was synced. One in use on this node, as its copy in
+// charge still holds it, is errCopyInUse. The copy ends as ctx does, or as
+// it is ended; its catch-ups keep time by clk.
+func openCopy(ctx context.Context, dir string, key mirrorKey, mc MirroredContainer, release func(), handles *handleSource, clk clock.Clock, log *slog.Logger) (*mirrorCopy, error) {
 	logDir := nodefiles.SyncedLog(dir, key.container, key.folder)
 	place, pos, err := openPositionFile(logDir)
 	if err != nil {
@@ -437,7 +448,7 @@ func openCopy(ctx context.Context, dir string, key mirrorKey, mc MirroredContain
 		return nil, errors.Join(err, place.close())
 	}
 	c := &mirrorCopy{
-		key: key, owner: mc.Owner, generation: mc.Generation, created: mc.Created, logDir: logDir, clock: clk,
+		key: key, owner: mc.Owner, generation: mc.Generation, created: mc.Created, logDir: logDir, release: release, clock: clk,
 		log:         log.With("container", key.container, "folder", key.folder),
 		copyApplier: newCopyApplier(f), place: place, pos: pos,
 	}

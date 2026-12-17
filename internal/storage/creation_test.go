@@ -80,3 +80,40 @@ func TestClaimSyncedCopiesDropsALogLeftBehind(t *testing.T) {
 	}
 	wantMark(t, nodefiles.SyncedDir(data, "app1"), later)
 }
+
+// A node's copies of a container's Synced folders, and their logs, are
+// deleted if they are of a creation erased, a read-only folder in them
+// included; those of another creation stay.
+func TestEraseSyncedCopies(t *testing.T) {
+	data := t.TempDir()
+	if _, err := ClaimSyncedCopies(data, "app1", earlier, nil); err != nil {
+		t.Fatal(err)
+	}
+	readOnly := filepath.Join(nodefiles.SyncedFolder(data, "app1", "/data"), "kept")
+	logs := filepath.Join(nodefiles.SyncedLogDir(data, "app1"), "data")
+	for _, dir := range []string{readOnly, logs} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Dir(readOnly), 0o500); err != nil {
+		t.Fatal(err)
+	}
+
+	if deleted, err := EraseSyncedCopies(data, "app1", []time.Time{later}); err != nil || deleted {
+		t.Fatalf("erasing another creation = %v, %v; want nothing deleted", deleted, err)
+	}
+	for _, dir := range []string{readOnly, logs} {
+		if _, err := os.Lstat(dir); err != nil {
+			t.Errorf("%s, of a creation not erased: %v, want it kept", dir, err)
+		}
+	}
+	if deleted, err := EraseSyncedCopies(data, "app1", []time.Time{later, earlier}); err != nil || !deleted {
+		t.Fatalf("erasing the copies' creation = %v, %v; want them deleted", deleted, err)
+	}
+	for _, dir := range []string{nodefiles.SyncedDir(data, "app1"), nodefiles.SyncedLogDir(data, "app1")} {
+		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s, of the creation erased, is still there (%v)", dir, err)
+		}
+	}
+}

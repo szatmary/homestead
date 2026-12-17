@@ -48,6 +48,7 @@ type inCharge struct {
 	// Under s.mu:
 	want     syncedFolder
 	copy     *storage.CopyInCharge // open; nil while it isn't
+	release  func()                // lets go of the claim copy holds (synced.claim), once it has closed
 	stopping bool
 }
 
@@ -129,9 +130,12 @@ func (r *inCharge) run() {
 // fails at Warn, each once until its error changes.
 func (r *inCharge) open(want syncedFolder) bool {
 	var opened *storage.CopyInCharge
-	err := r.s.claim(r.key.container, r.created)
+	release, err := r.s.claim(r.key.container, r.created)
 	if err == nil {
 		opened, err = storage.OpenCopyInCharge(r.s.dir, r.key.container, r.key.path, r.s.storageSynced(want), r.s.nodes, r.ctx, r.s.clock, r.copyLog, r.poke)
+		if err != nil {
+			release()
+		}
 	}
 	switch {
 	case err != nil && r.ctx.Err() != nil:
@@ -146,18 +150,18 @@ func (r *inCharge) open(want syncedFolder) bool {
 	r.waits.Recovered(struct{}{}, "services: a Synced folder's copy in charge opened")
 	r.failures.Recovered(struct{}{}, "services: a Synced folder's copy in charge opened")
 	r.s.mu.Lock()
-	r.copy = opened
+	r.copy, r.release = opened, release
 	r.s.mu.Unlock()
 	r.s.publishShares()
 	return true
 }
 
-// letGo ends the sessions of the copy in charge, if one is open, and closes
-// it.
+// letGo ends the sessions of the copy in charge, if one is open, closes
+// it, and lets go of its claim.
 func (r *inCharge) letGo() {
 	r.s.mu.Lock()
-	open := r.copy
-	r.copy = nil
+	open, release := r.copy, r.release
+	r.copy, r.release = nil, nil
 	r.s.mu.Unlock()
 	if open == nil {
 		return
@@ -166,4 +170,5 @@ func (r *inCharge) letGo() {
 	if err := open.Close(); err != nil {
 		r.log.Warn("services: a Synced folder's copy in charge didn't close cleanly", "err", err)
 	}
+	release()
 }

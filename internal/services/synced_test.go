@@ -639,10 +639,57 @@ func (n *testNode) wantMarked(t *testing.T, created time.Time) {
 	}
 }
 
+// copiesGone reports whether n's copies of app1's Synced folders, and
+// their logs, are gone.
+func (n *testNode) copiesGone() bool {
+	for _, dir := range []string{nodefiles.SyncedDir(n.dir, testContainer), nodefiles.SyncedLogDir(n.dir, testContainer)} {
+		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+	}
+	return true
+}
+
+// The services delete their copies of the Synced folders of a container
+// removed with its data, and their logs, as SetSynced names its creation
+// erased, once they have let them go: on every node that keeps them. A
+// folder SetSynced no longer names, as before the daemon has its records,
+// or one of another creation, stays.
+func TestErasedContainersCopiesAreDeleted(t *testing.T) {
+	nodes := newTestNodes()
+	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
+	a.setSynced(t, folder)
+	b.setSynced(t, folder)
+	a.openShare(t, worker).writeFile("old.txt", "the removed container's")
+	b.holds(t, "old.txt", "the removed container's")
+
+	other := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated.Add(-time.Hour))}}
+	for _, n := range []*testNode{a, b} {
+		n.setSynced(t)
+		n.setSyncedErased(t, other)
+	}
+	time.Sleep(retryPause) // a deletion would have come by now
+	for _, n := range []*testNode{a, b} {
+		if got := n.file(t, "old.txt"); got != "the removed container's" {
+			t.Errorf("node %s's copy, not erased, holds %q in old.txt, want it kept", n.id, got)
+		}
+	}
+
+	erased := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated)}}
+	for _, n := range []*testNode{a, b} {
+		n.setSyncedErased(t, erased)
+	}
+	for _, n := range []*testNode{a, b} {
+		eventually(t, fmt.Sprintf("node %s deletes its copies of the erased container", n.id), n.copiesGone)
+	}
+}
+
 // A container made again under its name, after the earlier one was
 // removed with its data, gets fresh copies of its Synced folders: none of
-// the earlier one's files, nor its log. Its copies wait while the earlier
-// one's are still there, and never take them.
+// the earlier one's files. Its copies wait while the earlier one's are
+// still there, and never take them.
 func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
 	nodes := newTestNodes()
 	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
@@ -659,30 +706,6 @@ func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
 	erased := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated)}}
 	a.setSyncedErased(t, erased, again)
 	b.setSyncedErased(t, erased, again)
-	open := &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(testContainer, testPath).String()}
-	if _, err := a.shareClient(worker).Open(t.Context(), open); connect.CodeOf(err) != connect.CodeNotFound {
-		t.Errorf("Open while the earlier container's copies are there = %v, want NotFound: no copy in charge", err)
-	}
-	a.wantMarked(t, testCreated)
-	if got := a.file(t, "old.txt"); got != "the earlier container's" {
-		t.Errorf("the copies waiting hold %q in old.txt, want the earlier container's, untouched", got)
-	}
-
-	// The earlier container's copies go, as the erase of its data deletes
-	// them; a log left behind goes with the copies made anew.
-	for _, n := range []*testNode{a, b} {
-		n.stop()
-		if err := os.RemoveAll(nodefiles.SyncedDir(n.dir, testContainer)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	left := filepath.Join(nodefiles.SyncedLogDir(a.dir, testContainer), "left-behind")
-	if err := os.WriteFile(left, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	a, b = nodes.start(t, a.id, a.dir), nodes.start(t, b.id, b.dir)
-	a.setSyncedErased(t, erased, again)
-	b.setSyncedErased(t, erased, again)
 	s := a.openShare(t, worker)
 	s.writeFile("new.txt", "the container made again")
 	b.holds(t, "new.txt", "the container made again")
@@ -691,9 +714,6 @@ func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
 			t.Errorf("node %s's fresh copy holds %q in old.txt, want no such file", n.id, got)
 		}
 		n.wantMarked(t, later)
-	}
-	if _, err := os.Lstat(left); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the log left behind is still there (%v), want it gone with the copies made anew", err)
 	}
 }
 

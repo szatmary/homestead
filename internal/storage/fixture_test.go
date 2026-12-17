@@ -72,6 +72,14 @@ func wantCode(t *testing.T, what string, err error, code connect.Code) {
 	}
 }
 
+// claimIn is a MirrorConfig.Claim that makes the folder of a container's
+// copies in the data directory dir, and whose release does nothing.
+func claimIn(dir string) func(string, time.Time) (func(), error) {
+	return func(container string, _ time.Time) (func(), error) {
+		return func() {}, os.MkdirAll(nodefiles.SyncedDir(dir, container), 0o700)
+	}
+}
+
 // failingDialer refuses every dial, as a node that isn't there.
 type failingDialer struct{}
 
