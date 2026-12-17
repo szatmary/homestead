@@ -68,7 +68,7 @@ func (m *catchUpTest) ownerServer(t *testing.T, f *mirroredFolder) *MirrorServer
 	t.Helper()
 	s := NewMirrorServer(MirrorConfig{
 		Dir: m.owner.dir, Self: m.owner.id, Claim: func(string, time.Time) error { return nil },
-		Local: holdingClient(t, f), H3: m.owner.h3Client(), AddressOf: noAddresses, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
+		Hold: ClientHold(holdingClient(t, f)), Nodes: m.owner.h3Client(), AddressOf: noAddresses, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
 	})
 	t.Cleanup(s.Close)
 	s.SetView(MirrorView{mirroredContainer: {Owner: m.owner.id, Generation: 1, Folders: []string{mirroredPath}, Nodes: []uuid.UUID{m.owner.id, m.behind.id}}})
@@ -438,7 +438,7 @@ func (m *catchUpTest) behindServerVia(t *testing.T, clk clock.Clock, h3 *http.Cl
 		Claim: func(container string, _ time.Time) error {
 			return os.MkdirAll(nodefiles.SyncedDir(m.behind.dir, container), 0o700)
 		},
-		H3:        h3,
+		Nodes:     h3,
 		AddressOf: func(id uuid.UUID) (string, bool) { return m.port.addr, id == m.owner.id },
 		Clock:     clk,
 		Log:       slog.New(slog.DiscardHandler),

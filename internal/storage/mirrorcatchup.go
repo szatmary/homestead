@@ -863,7 +863,7 @@ func (s *MirrorServer) openFile(ctx context.Context, container, folder, p string
 }
 
 // Hold holds the changing calls of this node's copy of a Synced folder, as
-// peer.proto states: of one this node owns, through its storage-client; of
+// peer.proto states: of one this node owns, through its config's Hold; of
 // one it keeps for another, it answers with its position alone.
 func (s *MirrorServer) Hold(ctx context.Context, req *pb.MirrorServiceHoldRequest, stream pbconnect.MirrorServiceHoldServerStream) error {
 	key, mc, pos, err := s.source(ctx, req.GetContainer(), req.GetFolder(), req.GetGeneration())
@@ -877,26 +877,19 @@ func (s *MirrorServer) Hold(ctx context.Context, req *pb.MirrorServiceHoldReques
 }
 
 // holdOwn holds the changing calls of the copy key, which this node owns,
-// through its storage-client, until ctx ends or the storage-client lets them
-// go.
+// through its config's Hold, until ctx ends or the hold lets them go. A
+// hold that fails is Unavailable; the stream's own failure is as it is.
 func (s *MirrorServer) holdOwn(ctx context.Context, key mirrorKey, stream pbconnect.MirrorServiceHoldServerStream) error {
-	unavailable := func(err error) error {
+	var sendErr error
+	err := s.cfg.Hold(ctx, key.container, key.folder, func(held *pb.MirrorHold) error {
+		sendErr = stream.Send(&pb.MirrorServiceHoldResponse{Held: held})
+		return sendErr
+	})
+	switch {
+	case sendErr != nil:
+		return sendErr
+	case err != nil:
 		return connect.Errorf(connect.CodeUnavailable, "storage: this node's copy of %s in %s can't be held now: %v", key.folder, key.container, err)
-	}
-	local, err := s.cfg.Local.Hold(ctx, &pb.StorageClientServiceHoldRequest{Container: key.container, Path: key.folder})
-	if err != nil {
-		return unavailable(err)
-	}
-	defer func() { _ = local.Close() }()
-	resp, err := local.Receive()
-	if err != nil {
-		return unavailable(err)
-	}
-	if err := stream.Send(&pb.MirrorServiceHoldResponse{Held: resp.GetHeld()}); err != nil {
-		return err
-	}
-	if _, err := local.Receive(); !errors.Is(err, io.EOF) && ctx.Err() == nil {
-		return unavailable(err)
 	}
 	return nil
 }
@@ -957,7 +950,7 @@ func (s *MirrorServer) startCatchUp(c *mirrorCopy) {
 		c.catchUpFailed(fmt.Errorf("storage: no address is known for node %s, the owner", c.owner))
 		return
 	}
-	from := newMirrorClient(s.cfg.H3, "https://"+addr)
+	from := newMirrorClient(s.cfg.Nodes, "https://"+addr)
 	ctx := transport.WithPeer(c.ctx, c.owner)
 	caughtUp := make(chan struct{})
 	c.catching, c.caughtUp = true, caughtUp

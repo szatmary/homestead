@@ -17,9 +17,10 @@ import (
 // the node still uses is never taken for one given up.
 const sessionAbandonedAfter = 2 * (shareKeepalive + retryFor)
 
-// session is a node's session of a share: the share's folder, opened for
-// it, with the files it opened, and the answers of its calls that changed
-// the folder, until the node has them. The node numbers its calls, and
+// session is a node's session of a share: the share's files, opened for it
+// (files): a folder, with the files it opened, or a view of a Synced
+// folder's copy in charge; and the answers of its calls that changed the
+// folder, until the node has them. The node numbers its calls, and
 // sends one again, with its number, only when the connection it went over
 // failed, which may have lost the answer: a call that changes the folder is
 // run once, and sent again, gets its first answer (run). With each call,
@@ -30,9 +31,9 @@ const sessionAbandonedAfter = 2 * (shareKeepalive + retryFor)
 // of, however long one of them runs. A session that goes unused, with no
 // call running, for as long as the server gives it, is given up (unused).
 type session struct {
-	id     string
-	folder *folder
-	path   string // the folder's, as it was opened
+	id    string
+	files fileServer
+	share ServedShare // as the session was opened: its callers aren't kept
 
 	mu       sync.Mutex
 	latest   uint64              // the highest number of a call heard of
@@ -49,10 +50,11 @@ type running struct {
 	result *pb.FileCallResponse
 }
 
-// newSession returns a session of f, a share's folder at path, which calls
+// newSession returns a session of files, opened for share sh, which calls
 // unused once it has gone unused for after, while no call runs.
-func newSession(f *folder, path string, after time.Duration, unused func(*session)) *session {
-	sess := &session{id: rand.Text(), folder: f, path: path, changes: map[uint64]*running{}}
+func newSession(files fileServer, sh ServedShare, after time.Duration, unused func(*session)) *session {
+	sh.Callers = nil
+	sess := &session{id: rand.Text(), files: files, share: sh, changes: map[uint64]*running{}}
 	sess.unused = time.AfterFunc(after, func() { unused(sess) })
 	return sess
 }
@@ -121,7 +123,7 @@ func (s *session) run(ctx context.Context, number uint64, awaiting []uint64, req
 	}
 	if readsOnly(req.GetOp()) {
 		s.mu.Unlock()
-		return s.folder.call(req), nil
+		return s.files.call(req), nil
 	}
 	if c, ok := s.changes[number]; ok {
 		s.mu.Unlock()
@@ -135,7 +137,7 @@ func (s *session) run(ctx context.Context, number uint64, awaiting []uint64, req
 	c := &running{done: make(chan struct{})}
 	s.changes[number] = c
 	s.mu.Unlock()
-	c.result = s.folder.call(req)
+	c.result = s.files.call(req)
 	close(c.done)
 	return c.result, nil
 }

@@ -52,7 +52,7 @@ type mirroredFolder struct {
 	path       string // in the container
 	owner      uuid.UUID
 	generation uint64
-	h3         *http.Client // the storage-client's client of other nodes
+	nodes      *http.Client // calls the other copies' nodes
 	clock      clock.Clock  // of the senders' waits
 	logger     *slog.Logger
 
@@ -132,7 +132,7 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 	}
 	ctx, cancel := context.WithCancel(calls)
 	f := &mirroredFolder{
-		folder: files, place: place, log: l, container: container, path: path, owner: owner, generation: generation, h3: h,
+		folder: files, place: place, log: l, container: container, path: path, owner: owner, generation: generation, nodes: h,
 		clock: clk, logger: logger, calls: ctx, stopSenders: cancel, broke: broke,
 		logged: map[uint64]bool{}, senders: map[uuid.UUID]*mirrorSender{}, changed: make(chan struct{}),
 	}
@@ -581,7 +581,7 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) (err error)
 		}
 		drop(nil)
 	}()
-	st, err := newMirrorClient(s.f.h3, "https://"+addr).Apply(ctx)
+	st, err := newMirrorClient(s.f.nodes, "https://"+addr).Apply(ctx)
 	if err != nil {
 		return err
 	}
@@ -628,6 +628,10 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) (err error)
 	}()
 	defer func() {
 		drop(nil)
+		// Close the request side too: Go's HTTP/2 client doesn't end a
+		// stream as its context ends while it waits to read the request
+		// body, the next call to send, which never comes.
+		_ = st.CloseSend()
 		<-done
 		<-watched
 	}()

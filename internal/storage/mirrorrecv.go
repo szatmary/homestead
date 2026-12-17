@@ -63,7 +63,8 @@ type MirrorServer struct {
 
 var _ pbconnect.MirrorServiceHandler = (*MirrorServer)(nil)
 
-// MirrorConfig is what a MirrorServer needs of its node.
+// MirrorConfig is what a MirrorServer needs of its node: a daemon's, or
+// the services'.
 type MirrorConfig struct {
 	Dir  string    // the node's data directory
 	Self uuid.UUID // the node's ID
@@ -71,12 +72,18 @@ type MirrorConfig struct {
 	// its creation, or returns why it isn't: as the folder of an earlier
 	// creation waits to be deleted.
 	Claim func(container string, created time.Time) error
-	// Local is the node's storage-client, which holds the copies of the
-	// Synced folders the node owns, and their changing calls (Hold).
-	Local pbconnect.StorageClientServiceClient
-	// H3 calls other nodes as this node, at the addresses AddressOf knows
-	// of them: a copy catches up from its owner through them.
-	H3        *http.Client
+	// Hold holds the changing calls of the node's copy of folder in
+	// container, which the node owns, sends the copy as they find it with
+	// send, and lets them go once ctx ends or they were held for long
+	// enough (MirrorService.Hold): on a daemon, through its storage-client,
+	// which holds the copies it owns (ClientHold); in the services, through
+	// their copy in charge (CopyInCharge.Hold).
+	Hold func(ctx context.Context, container, folder string, send func(*pb.MirrorHold) error) error
+	// Nodes calls other nodes as this node, at the addresses AddressOf
+	// knows of them: a copy catches up from its owner through them. A
+	// daemon calls them over HTTP/3; the services, through their daemon,
+	// at whose address every node is.
+	Nodes     *http.Client
 	AddressOf func(uuid.UUID) (string, bool)
 	Clock     clock.Clock
 	Log       *slog.Logger

@@ -21,7 +21,7 @@ import (
 func testSession(t *testing.T) (*session, string) {
 	t.Helper()
 	f, dir := testFolder(t, 1)
-	sess := newSession(f, dir, time.Hour, func(*session) {})
+	sess := newSession(f, ServedShare{Folder: dir}, time.Hour, func(*session) {})
 	t.Cleanup(func() { sess.unused.Stop() })
 	return sess, dir
 }

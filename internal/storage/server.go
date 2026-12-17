@@ -18,10 +18,13 @@ import (
 )
 
 // ShareServer is ShareService: it serves the shares this node keeps, each a
-// folder on this node, to the nodes its view allows, over the folder
-// backend. It must be served behind transport.RequireNode, which names the
-// calling node. Who may call is this node's view of the cluster's records
-// alone (SetView): no node holds a share, and nothing is locked.
+// folder on this node, over the folder backend, or, in the services, a
+// Synced folder's copy in charge (CopyInCharge), to the nodes its view
+// allows. It must be served behind transport.RequireNode, which names the
+// calling node, or under the services' own check of the caller their daemon
+// names (transport.WithCallingNode). Who may call is this node's view of
+// the cluster's records alone (SetView): no node holds a share, and nothing
+// is locked.
 type ShareServer struct {
 	handles *handleSource
 	ownDirs []string // where this node keeps its own files, which no share reaches
@@ -44,12 +47,23 @@ var _ pbconnect.ShareServiceHandler = (*ShareServer)(nil)
 type ShareView map[string]ServedShare
 
 // ServedShare is a share this node keeps: its folder, whether it is read
-// only, and the nodes that may call it, those assigned a container whose
-// file names it.
+// only, or the copy in charge of the Synced folder it is, and the nodes
+// that may call it, those assigned a container whose file names it.
 type ServedShare struct {
-	Folder   string // absolute, on this node
+	Folder   string // absolute, on this node; empty for a Synced folder's
 	ReadOnly bool   // every call that would change the folder is refused
-	Callers  []uuid.UUID
+	// Synced is the copy in charge of the Synced folder the share is, which
+	// each session sees through a view of its own (CopyInCharge.session):
+	// nil for a folder's share.
+	Synced  *CopyInCharge
+	Callers []uuid.UUID
+}
+
+// sameServing reports whether a and b serve the same files the same way:
+// the same folder, read only or not, or the same copy in charge, open
+// once. Their callers don't count.
+func sameServing(a, b ServedShare) bool {
+	return a.Folder == b.Folder && a.ReadOnly == b.ReadOnly && a.Synced == b.Synced
 }
 
 // NewShareServer returns the ShareService of this node, whose own files are
@@ -64,9 +78,9 @@ func NewShareServer(ownDirs []string, mayCheck func(node uuid.UUID) bool, log *s
 
 // SetView sets the shares this node keeps, which the server takes over: the
 // caller doesn't change it afterwards. It ends each session the view no
-// longer allows: of a share this node no longer keeps, or whose folder
-// changed, or that turned read only or writable, or of a node no longer
-// among its callers.
+// longer allows: of a share this node no longer keeps, or whose folder, or
+// copy in charge, changed, or that turned read only or writable, or of a
+// node no longer among its callers.
 func (s *ShareServer) SetView(v ShareView) {
 	s.mu.Lock()
 	s.view = v
@@ -83,28 +97,29 @@ func (s *ShareServer) SetView(v ShareView) {
 	s.end(ended)
 }
 
-// allows reports whether the view lets node use share id in sess, its
-// folder as it was opened. s.mu is held.
+// allows reports whether the view lets node use share id in sess, served
+// as it was opened. s.mu is held.
 func (s *ShareServer) allows(id string, node uuid.UUID, sess *session) bool {
 	sh, ok := s.view[id]
-	return ok && sh.Folder == sess.path && sh.ReadOnly == sess.folder.readOnly && slices.Contains(sh.Callers, node)
+	return ok && sameServing(sh, sess.share) && slices.Contains(sh.Callers, node)
 }
 
-// end closes the folder of each of sessions, and every file open in it,
+// end closes the files of each of sessions, and every file open in them,
 // logging what doesn't close.
 func (s *ShareServer) end(sessions []*session) {
 	for _, sess := range sessions {
 		sess.unused.Stop()
-		if err := sess.folder.close(); err != nil {
-			s.log.Warn("storage: an ended share session's files didn't all close", "folder", sess.path, "err", err)
+		if err := sess.files.close(); err != nil {
+			s.log.Warn("storage: an ended share session's files didn't all close", "folder", sess.share.Folder, "err", err)
 		}
 	}
 }
 
 // Open starts the caller's session of a share, as storage.proto states.
-// The folder is checked and opened outside the lock (openShareFolder), and
+// A folder is checked and opened outside the lock (openShareFolder), and
 // the view asked again once it is: a view set meanwhile may have taken the
-// share away.
+// share away. A Synced folder's session is a view of its copy in charge of
+// its own.
 func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest) (*pb.ShareServiceOpenResponse, error) {
 	node, err := caller(ctx)
 	if err != nil {
@@ -120,11 +135,11 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 	if err != nil {
 		return nil, err
 	}
-	f, err := openShareFolder(sh.Folder, s.ownDirs, s.handles, sh.ReadOnly)
+	files, err := s.open(id, sh)
 	if err != nil {
-		return nil, folderRefusal(fmt.Errorf("storage: the folder of share %s: %w", id, err))
+		return nil, err
 	}
-	sess := newSession(f, sh.Folder, s.abandonedAfter, func(sess *session) { s.giveUp(id, node, sess) })
+	sess := newSession(files, sh, s.abandonedAfter, func(sess *session) { s.giveUp(id, node, sess) })
 	s.mu.Lock()
 	if !s.allows(id, node, sess) {
 		s.mu.Unlock()
@@ -141,6 +156,18 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 		s.end([]*session{old})
 	}
 	return &pb.ShareServiceOpenResponse{Session: sess.id}, nil
+}
+
+// open opens the files of a session of share id, served as sh says.
+func (s *ShareServer) open(id string, sh ServedShare) (fileServer, error) {
+	if sh.Synced != nil {
+		return sh.Synced.session(), nil
+	}
+	f, err := openShareFolder(sh.Folder, s.ownDirs, s.handles, sh.ReadOnly)
+	if err != nil {
+		return nil, folderRefusal(fmt.Errorf("storage: the folder of share %s: %w", id, err))
+	}
+	return f, nil
 }
 
 // giveUp ends sess, node's session of share id, which has gone unused, if
@@ -267,11 +294,11 @@ func (s *ShareServer) mayAsk(ctx context.Context, dir string) error {
 
 // caller returns the node that made the call whose context ctx is. A call
 // with no calling node is a programming error: the service is not behind
-// transport.RequireNode.
+// transport.RequireNode, nor under the services' transport.WithCallingNode.
 func caller(ctx context.Context) (uuid.UUID, error) {
 	id, ok := transport.NodeFromContext(ctx)
 	if !ok {
-		return uuid.Nil, connect.NewError(connect.CodeInternal, "storage: the call names no calling node: its service must be served behind transport.RequireNode")
+		return uuid.Nil, connect.NewError(connect.CodeInternal, "storage: the call names no calling node: its service must be served behind transport.RequireNode, or the services' check of the caller")
 	}
 	return id, nil
 }

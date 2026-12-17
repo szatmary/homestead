@@ -73,7 +73,7 @@ func (m *mirrorTest) startServer(t *testing.T) {
 	}
 	m.server = NewMirrorServer(MirrorConfig{
 		Dir: m.mirror.dir, Self: m.mirror.id, Claim: claim,
-		H3: m.mirror.h3Client(), AddressOf: noAddresses, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
+		Nodes: m.mirror.h3Client(), AddressOf: noAddresses, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
 	})
 	t.Cleanup(m.server.Close)
 	m.setOwner(m.owner)

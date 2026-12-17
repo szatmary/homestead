@@ -60,7 +60,7 @@ func newMoveTest(t *testing.T) *moveTest {
 			Claim: func(container string, _ time.Time) error {
 				return os.MkdirAll(nodefiles.SyncedDir(n.dir, container), 0o700)
 			},
-			Local: local, H3: n.h3Client(), AddressOf: addressOf, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
+			Hold: ClientHold(local), Nodes: n.h3Client(), AddressOf: addressOf, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
 		})
 		t.Cleanup(n.server.Close)
 		m.serve(t, n)
