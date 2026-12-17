@@ -83,9 +83,17 @@ func TestClaimSyncedCopiesDropsALogLeftBehind(t *testing.T) {
 
 // A node's copies of a container's Synced folders, and their logs, are
 // deleted if they are of a creation erased, a read-only folder in them
-// included; those of another creation stay.
+// included, as SyncedCopiesErased tells beforehand; those of another
+// creation stay.
 func TestEraseSyncedCopies(t *testing.T) {
 	data := t.TempDir()
+	wantErased := func(erased []time.Time, want bool) {
+		t.Helper()
+		if got, err := SyncedCopiesErased(data, "app1", erased); err != nil || got != want {
+			t.Fatalf("SyncedCopiesErased(%v) = %v, %v; want %v", erased, got, err, want)
+		}
+	}
+	wantErased([]time.Time{earlier}, false) // none there yet
 	if _, err := ClaimSyncedCopies(data, "app1", earlier, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +108,7 @@ func TestEraseSyncedCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	wantErased([]time.Time{later}, false)
 	if deleted, err := EraseSyncedCopies(data, "app1", []time.Time{later}); err != nil || deleted {
 		t.Fatalf("erasing another creation = %v, %v; want nothing deleted", deleted, err)
 	}
@@ -108,6 +117,7 @@ func TestEraseSyncedCopies(t *testing.T) {
 			t.Errorf("%s, of a creation not erased: %v, want it kept", dir, err)
 		}
 	}
+	wantErased([]time.Time{later, earlier}, true)
 	if deleted, err := EraseSyncedCopies(data, "app1", []time.Time{later, earlier}); err != nil || !deleted {
 		t.Fatalf("erasing the copies' creation = %v, %v; want them deleted", deleted, err)
 	}
@@ -116,4 +126,5 @@ func TestEraseSyncedCopies(t *testing.T) {
 			t.Errorf("%s, of the creation erased, is still there (%v)", dir, err)
 		}
 	}
+	wantErased([]time.Time{later, earlier}, false)
 }

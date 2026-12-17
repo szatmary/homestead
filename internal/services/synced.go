@@ -66,12 +66,14 @@ type synced struct {
 	// setting serializes the SetSynced calls (set), so that the last
 	// MirrorServer view made is the last one set; publishing the updates
 	// of the share view (publishShares), likewise; and claiming the claims
-	// of the folders of the copies (claim), their releases, and their
-	// deletion (eraseLocked), and guards using.
+	// of the folders of the copies (claim), their releases, and the start
+	// and end of their deletion (erase), and guards using and erasing. The
+	// deletion itself runs without it.
 	setting    sync.Mutex
 	publishing sync.Mutex
 	claiming   sync.Mutex
-	using      map[string]int // by container: the claims its copies open hold
+	using      map[string]int  // by container: the claims its copies open hold
+	erasing    map[string]bool // the containers whose copies are being deleted
 	erases     *failurelog.Log[string]
 
 	mu       sync.Mutex
@@ -99,6 +101,7 @@ func newSynced(dir, daemonAddr string, nodes *http.Client, log *slog.Logger) *sy
 		shares:   storage.NewShareServer(nil, noFolders, log),
 		inCharge: map[folderKey]*inCharge{},
 		using:    map[string]int{},
+		erasing:  map[string]bool{},
 		erases:   failurelog.New[string](log, slog.LevelWarn, "container"),
 	}
 }
@@ -176,13 +179,17 @@ var errOldCopiesErased = errors.New("services: the copies of an earlier containe
 // (storage.ClaimSyncedCopies), and returns the release of the claim, which
 // the copy calls once it has closed: the copies an earlier creation kept
 // are taken, unless SetSynced names it erased: then it is
-// errOldCopiesErased, and they are deleted once no copy of theirs is open.
+// errOldCopiesErased, and they are deleted once no copy of theirs is open,
+// as it is while they are being deleted (erase).
 func (s *synced) claim(container string, created time.Time) (release func(), err error) {
 	s.mu.Lock()
 	erased := s.erased[container]
 	s.mu.Unlock()
 	s.claiming.Lock()
 	defer s.claiming.Unlock()
+	if s.erasing[container] {
+		return nil, errOldCopiesErased
+	}
 	c, err := storage.ClaimSyncedCopies(s.dir, container, created, erased)
 	switch {
 	case err != nil:
@@ -199,43 +206,60 @@ func (s *synced) claim(container string, created time.Time) (release func(), err
 
 // release lets go of a claim of the folder of container's copies, as its
 // copy has closed: the last one deletes the copies, if SetSynced names
-// their creation erased.
+// their creation erased (erase).
 func (s *synced) release(container string) {
 	s.claiming.Lock()
-	defer s.claiming.Unlock()
-	if s.using[container]--; s.using[container] > 0 {
-		return
+	s.using[container]--
+	last := s.using[container] == 0
+	if last {
+		delete(s.using, container)
 	}
-	delete(s.using, container)
-	s.eraseLocked(container)
+	s.claiming.Unlock()
+	if last {
+		s.erase(container)
+	}
 }
 
 // eraseCopies deletes the copies of each container SetSynced names erased
-// that no copy open holds (eraseLocked).
+// that no copy open holds (erase).
 func (s *synced) eraseCopies() {
 	s.mu.Lock()
 	containers := slices.Collect(maps.Keys(s.erased))
 	s.mu.Unlock()
-	s.claiming.Lock()
-	defer s.claiming.Unlock()
 	for _, container := range containers {
-		s.eraseLocked(container)
+		s.erase(container)
 	}
 }
 
-// eraseLocked deletes this node's copies of the Synced folders of
-// container, with their logs, if they are of a creation SetSynced names
-// erased, and no copy of theirs is open (storage.EraseSyncedCopies). One
-// that fails is logged, and the next SetSynced tries again. s.claiming is
-// held.
-func (s *synced) eraseLocked(container string) {
-	if s.using[container] > 0 {
-		return
-	}
+// erase deletes this node's copies of the Synced folders of container,
+// with their logs, if they are of a creation SetSynced names erased, no
+// copy of theirs is open, and no other erase deletes them already
+// (storage.SyncedCopiesErased, storage.EraseSyncedCopies). The container
+// is marked erasing meanwhile, which its claims refuse (claim), so the
+// deletion runs without s.claiming, which the claims and releases of the
+// other containers' copies take. One that fails is logged, and the next
+// SetSynced tries again.
+func (s *synced) erase(container string) {
 	s.mu.Lock()
 	erased := s.erased[container]
 	s.mu.Unlock()
-	deleted, err := storage.EraseSyncedCopies(s.dir, container, erased)
+	s.claiming.Lock()
+	if s.using[container] > 0 || s.erasing[container] {
+		s.claiming.Unlock()
+		return
+	}
+	due, err := storage.SyncedCopiesErased(s.dir, container, erased)
+	if due {
+		s.erasing[container] = true
+	}
+	s.claiming.Unlock()
+	deleted := false
+	if due {
+		deleted, err = storage.EraseSyncedCopies(s.dir, container, erased)
+		s.claiming.Lock()
+		delete(s.erasing, container)
+		s.claiming.Unlock()
+	}
 	if err != nil {
 		s.erases.Failed(container, "services: deleting the Synced copies of a container removed with its data failed: the next SetSynced tries again", err)
 		return

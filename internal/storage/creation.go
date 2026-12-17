@@ -89,8 +89,7 @@ func ClaimSyncedCopies(dataDir, name string, created time.Time, erased []time.Ti
 // data, and reports whether it did. The caller keeps the folders from
 // being used, and claimed, meanwhile.
 func EraseFolders(dir string, erased []time.Time) (bool, error) {
-	created, ok, err := creationOf(dir)
-	if err != nil || !ok || !slices.ContainsFunc(erased, created.Equal) {
+	if erase, err := markedErased(dir, erased); err != nil || !erase {
 		return false, err
 	}
 	if err := removeFolders(dir); err != nil {
@@ -99,21 +98,38 @@ func EraseFolders(dir string, erased []time.Time) (bool, error) {
 	return true, nil
 }
 
+// SyncedCopiesErased reports whether a node's copies of the Synced folders
+// of the container name, in the data directory dataDir, are there, and of
+// one of erased, the creations of the name removed with their data:
+// EraseSyncedCopies would delete them.
+func SyncedCopiesErased(dataDir, name string, erased []time.Time) (bool, error) {
+	return markedErased(nodefiles.SyncedDir(dataDir, name), erased)
+}
+
 // EraseSyncedCopies deletes a node's copies of the Synced folders of the
 // container name, in the data directory dataDir, and their logs, if they
-// are of one of erased (EraseFolders), and reports whether it did. The logs
-// go first: copies whose deletion stopped midway keep their mark, and the
-// next call deletes them.
+// are of one of erased (SyncedCopiesErased, EraseFolders), and reports
+// whether it did. The logs go first: copies whose deletion stopped midway
+// keep their mark, and the next call deletes them.
 func EraseSyncedCopies(dataDir, name string, erased []time.Time) (bool, error) {
-	dir := nodefiles.SyncedDir(dataDir, name)
-	created, ok, err := creationOf(dir)
-	if err != nil || !ok || !slices.ContainsFunc(erased, created.Equal) {
+	if erase, err := SyncedCopiesErased(dataDir, name, erased); err != nil || !erase {
 		return false, err
 	}
 	if err := os.RemoveAll(nodefiles.SyncedLogDir(dataDir, name)); err != nil {
 		return false, fmt.Errorf("storage: delete the logs of the Synced copies of a removed container: %w", err)
 	}
-	return EraseFolders(dir, erased)
+	return EraseFolders(nodefiles.SyncedDir(dataDir, name), erased)
+}
+
+// markedErased reports whether dir, the folder of a container's Local
+// folders or of its copies of Synced folders, is there, marked with one of
+// erased.
+func markedErased(dir string, erased []time.Time) (bool, error) {
+	created, ok, err := creationOf(dir)
+	if err != nil || !ok {
+		return false, err
+	}
+	return slices.ContainsFunc(erased, created.Equal), nil
 }
 
 // removeFolders removes dir, and all in it. A folder its container made
