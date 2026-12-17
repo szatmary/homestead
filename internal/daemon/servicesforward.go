@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/services"
 	"github.com/szatmary/homestead/internal/transport"
@@ -59,8 +61,10 @@ func mirrorProcedure(path string) bool {
 // or FailedPrecondition for a node that isn't one. It goes, without the
 // token or that header, to the member, at the address this node knows of
 // it, over the node client, under servicesPrefix (intoServices); one that
-// can't be made is Unavailable.
+// can't be made is Unavailable, and logged by node, once until its error
+// changes, and again once a call to the node is answered.
 func (c *Core) fromServices() http.Handler {
+	failures := failurelog.New[uuid.UUID](c.cfg.Log, slog.LevelWarn, "node")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := c.cfg.Services.Token()
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get(services.TokenHeader)), []byte(token)) != 1 {
@@ -86,12 +90,17 @@ func (c *Core) fromServices() http.Handler {
 			writeError(w, r, connect.Errorf(connect.CodeUnavailable, "daemon: no address is known for node %s, which the services' call names", node))
 			return
 		}
-		forward(w, r, c, "a services' call to node "+node.String(), &url.URL{Scheme: "https", Host: addr, Path: servicesPrefix + r.URL.Path},
-			callsTo{node: node, next: c.h3.Client.Transport},
-			func(h http.Header) {
+		forward(w, r, forwarding{
+			what: "a services' call to node " + node.String(),
+			to:   &url.URL{Scheme: "https", Host: addr, Path: servicesPrefix + r.URL.Path},
+			next: callsTo{node: node, next: c.h3.Client.Transport},
+			header: func(h http.Header) {
 				h.Del(services.TokenHeader)
 				h.Del(services.TargetNodeHeader)
-			})
+			},
+			failed: func(err error) { failures.Failed(node, "daemon: the services' calls to a node fail", err) },
+			worked: func() { failures.Recovered(node, "daemon: the services' calls to a node work again") },
+		})
 	})
 }
 
@@ -100,8 +109,11 @@ func (c *Core) fromServices() http.Handler {
 // (transport.RequireNode), which name the caller. The call goes to the
 // services through their port's client, which sends the token, naming the
 // caller in services.CallerNodeHeader. A call of any other service is
-// PermissionDenied; one the services can't be reached for, Unavailable.
+// PermissionDenied; one the services can't be reached for, Unavailable,
+// and logged once until its error changes, and again once a call is
+// answered.
 func (c *Core) intoServices() http.Handler {
+	failures := failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, "")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		procedure := strings.TrimPrefix(r.URL.Path, servicesPrefix)
 		if !mirrorProcedure(procedure) {
@@ -113,39 +125,51 @@ func (c *Core) intoServices() http.Handler {
 			writeError(w, r, connect.NewError(connect.CodeInternal, "daemon: a call to the services names no calling node: it must be served behind transport.RequireNode"))
 			return
 		}
-		to, err := url.Parse(c.cfg.Services.URL())
-		if err != nil {
-			writeError(w, r, connect.Errorf(connect.CodeInternal, "daemon: the services' URL %q: %v", c.cfg.Services.URL(), err))
-			return
-		}
-		to.Path = procedure
-		forward(w, r, c, "node "+caller.String()+"'s call to the services", to, c.cfg.Services.HTTP().Transport,
-			func(h http.Header) {
+		forward(w, r, forwarding{
+			what: "node " + caller.String() + "'s call to the services",
+			to:   &url.URL{Scheme: c.servicesURL.Scheme, Host: c.servicesURL.Host, Path: procedure},
+			next: c.cfg.Services.HTTP().Transport,
+			header: func(h http.Header) {
 				h.Del(services.TokenHeader)
 				h.Set(services.CallerNodeHeader, caller.String())
-			})
+			},
+			failed: func(err error) { failures.Failed(struct{}{}, "daemon: calls into the services fail", err) },
+			worked: func() { failures.Recovered(struct{}{}, "daemon: calls into the services work again") },
+		})
 	})
 }
 
-// forward sends r, what, to the URL to through next, with its headers as
-// header leaves them, and copies the answer to w, each of a stream's
-// messages as it comes. A call that can't be made is Unavailable, and is
-// logged at Warn.
-func forward(w http.ResponseWriter, r *http.Request, c *Core, what string, to *url.URL, next http.RoundTripper, header func(http.Header)) {
+// forwarding is where forward sends a call, and how.
+type forwarding struct {
+	what   string            // the call, in an error
+	to     *url.URL          // where it goes
+	next   http.RoundTripper // makes it
+	header func(http.Header) // sets its headers
+	failed func(err error)   // as it can't be made
+	worked func()            // as it is answered
+}
+
+// forward sends r as f says, and copies the answer to w, each of a stream's
+// messages as it comes. A call that can't be made is Unavailable.
+func forward(w http.ResponseWriter, r *http.Request, f forwarding) {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.Out.URL = &url.URL{Scheme: to.Scheme, Host: to.Host, Path: to.Path, RawQuery: pr.In.URL.RawQuery}
+			pr.Out.URL = &url.URL{Scheme: f.to.Scheme, Host: f.to.Host, Path: f.to.Path, RawQuery: pr.In.URL.RawQuery}
 			pr.Out.Host = ""
-			header(pr.Out.Header)
+			f.header(pr.Out.Header)
 		},
-		Transport:     next,
+		Transport:     f.next,
 		FlushInterval: -1, // a stream's messages go on as they come
+		ModifyResponse: func(*http.Response) error {
+			f.worked()
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if r.Context().Err() != nil {
 				return // the caller gave up: no one reads an answer
 			}
-			c.cfg.Log.Warn("daemon: forwarding "+what+" failed", "procedure", r.URL.Path, "err", err)
-			writeError(w, r, connect.Errorf(connect.CodeUnavailable, "daemon: %s failed: %v", what, err))
+			f.failed(err)
+			writeError(w, r, connect.Errorf(connect.CodeUnavailable, "daemon: %s failed: %v", f.what, err))
 		},
 	}
 	proxy.ServeHTTP(w, r)

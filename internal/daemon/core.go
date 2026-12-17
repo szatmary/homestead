@@ -83,6 +83,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -438,6 +439,9 @@ type Core struct {
 	// Synced folder's share, this node's services, which keep the copy in
 	// charge of it.
 	shareRouter *shareRouter
+	// servicesURL is the services' port, Config.Services.URL, through
+	// which the calls of other nodes go to them (intoServices).
+	servicesURL *url.URL
 	// mirrors keeps this node's copies of the Synced folders of containers
 	// that run on other nodes, and serves each copy on the node to the
 	// others of its list to catch up from (MirrorService), until Run ends.
@@ -516,6 +520,9 @@ func NewCore(cfg Config) (*Core, error) {
 	// Only a node that may lead has a folder checked, as a share is saved.
 	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), func(node uuid.UUID) bool { return c.view.ranked(node) }, cfg.Log)
 	c.shareRouter = newShareRouter(c.shares, cfg.Services)
+	if c.servicesURL, err = url.Parse(cfg.Services.URL()); err != nil {
+		return nil, fmt.Errorf("daemon: the services' URL, %q: %w", cfg.Services.URL(), err)
+	}
 	c.shareFolders = newShareFolders(c)
 	c.secretValues = newSecretValues(c, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, c.secretValues, cfg.Clock, cfg.Log)

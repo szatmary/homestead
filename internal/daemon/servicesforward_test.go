@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/services"
@@ -149,15 +151,28 @@ func asServices(t *testing.T, r *running, set map[string]string) pbconnect.Mirro
 }
 
 // twoMembers runs a leader and a leader-eligible member of its cluster,
-// whose services the test serves with fakes, until the test ends. It
-// returns once the leader knows the member's address, and the member,
-// settled as a holder of the store (settledHolder), answers the leader's
-// calls under /services/.
+// whose services the test serves with fakes, until the test ends
+// (settledMembers).
 func twoMembers(t *testing.T) (leader, member *running, leaderServices, memberServices *fakeServices) {
 	t.Helper()
-	leader = startDaemon(t, daemonConfig(t, shortDir(t), "node-a", clock.Real()))
+	leader, member = settledMembers(t, slog.New(slog.DiscardHandler), slog.New(slog.DiscardHandler))
+	return leader, member, serveFakeServices(t, leader), serveFakeServices(t, member)
+}
+
+// settledMembers runs a leader and a leader-eligible member of its
+// cluster, which log to leaderLog and memberLog, until the test ends. It
+// returns once the leader knows the member's address, and the member,
+// settled as a holder of the store (settledHolder), answers the leader's
+// calls under /services/. The test serves neither's services.
+func settledMembers(t *testing.T, leaderLog, memberLog *slog.Logger) (leader, member *running) {
+	t.Helper()
+	leaderCfg := daemonConfig(t, shortDir(t), "node-a", clock.Real())
+	leaderCfg.Log = leaderLog
+	leader = startDaemon(t, leaderCfg)
 	leader.initialized(t)
-	member = joinedDaemon(t, leader, daemonConfig(t, shortDir(t), "node-b", clock.Real()), pb.Priority_PRIORITY_NORMAL)
+	memberCfg := daemonConfig(t, shortDir(t), "node-b", clock.Real())
+	memberCfg.Log = memberLog
+	member = joinedDaemon(t, leader, memberCfg, pb.Priority_PRIORITY_NORMAL)
 	leader.await(t, "the leader knows the member's address", func() bool {
 		_, known := leader.member(t).addressOf(member.member(t).ID())
 		return known
@@ -169,7 +184,7 @@ func twoMembers(t *testing.T) (leader, member *running, leaderServices, memberSe
 		_, err := status.Status(ctx, &pb.ServicesStatusRequest{})
 		return connect.CodeOf(err) == connect.CodePermissionDenied
 	})
-	return leader, member, serveFakeServices(t, leader), serveFakeServices(t, member)
+	return leader, member
 }
 
 // servicesUnder is the transport of from's calls, over HTTP/3, to to's
@@ -215,12 +230,14 @@ func TestServicesCallsNeedTheToken(t *testing.T) {
 }
 
 // Another node's MirrorService call under /services/ goes to this node's
-// services, which hear the node that made it, and the services' token; no
-// other service of theirs is reached that way.
+// services, which hear the node that made it, whatever node the call
+// itself names, and the services' token; no other service of theirs is
+// reached that way.
 func TestPeerMirrorCallsAreForwardedToTheServices(t *testing.T) {
 	leader, member, _, memberServices := twoMembers(t)
 	from := leader.member(t)
-	client := pbconnect.NewMirrorServiceClient(connect.NewClient(servicesUnder(t, leader, member)))
+	forging := &http.Client{Transport: headers{set: map[string]string{services.CallerNodeHeader: uuid.NewString()}, next: from.h3.Client.Transport}}
+	client := pbconnect.NewMirrorServiceClient(connect.NewClient(connecthttp.NewTransport(forging, "https://"+member.cfg.ListenAddr+servicesPrefix)))
 	ctx := transport.WithPeer(t.Context(), member.member(t).ID())
 	resp, err := client.Read(ctx, &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"})
 	if err != nil {
@@ -342,5 +359,69 @@ func TestSyncedShareCallsGoToTheServices(t *testing.T) {
 	}
 	if len(local.calls()) != 1 || len(served.calls()) != 1 {
 		t.Errorf("another share's Open reached the services: %d calls there, %d here", len(served.calls()), len(local.calls()))
+	}
+}
+
+// countLines returns how many of lines begin with prefix.
+func countLines(lines []string, prefix string) int {
+	n := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+// A peer's call that can't reach this node's services is logged once,
+// however often it is made, until it is answered again, which is logged
+// too; the caller is told each time.
+func TestCallsIntoTheServicesFailingAreLoggedOnce(t *testing.T) {
+	lines := &logtest.Lines{}
+	leader, member := settledMembers(t, slog.New(slog.DiscardHandler), slog.New(lines))
+	client := pbconnect.NewMirrorServiceClient(connect.NewClient(servicesUnder(t, leader, member)))
+	ctx := transport.WithPeer(t.Context(), member.member(t).ID())
+	read := &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"}
+	lines.Take()
+	for range 3 {
+		if _, err := client.Read(ctx, read); connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Fatalf("Read with the services down = %v, want Unavailable", err)
+		}
+	}
+	serveFakeServices(t, member)
+	if _, err := client.Read(ctx, read); err != nil {
+		t.Fatal(err)
+	}
+	got := lines.Take()
+	if n := countLines(got, "WARN daemon: calls into the services fail"); n != 1 {
+		t.Errorf("logged %d lines of the failing calls, want 1: %q", n, got)
+	}
+	if n := countLines(got, "INFO daemon: calls into the services work again"); n != 1 {
+		t.Errorf("logged %d lines of the calls working again, want 1: %q", n, got)
+	}
+}
+
+// The services' calls to a node that can't be reached are logged once,
+// however often they are made; the services are told each time.
+func TestServicesCallsFailingAreLoggedOnce(t *testing.T) {
+	lines := &logtest.Lines{}
+	leader, member := settledMembers(t, slog.New(lines), slog.New(slog.DiscardHandler))
+	client := asServices(t, leader, map[string]string{
+		services.TokenHeader:      servicesOf(leader).Token(),
+		services.TargetNodeHeader: member.member(t).ID().String(),
+	})
+	if err := member.shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	lines.Take()
+	for range 2 { // each waits for the QUIC handshake to time out
+		_, err := client.Read(t.Context(), &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"})
+		if connect.CodeOf(err) != connect.CodeUnavailable {
+			t.Fatalf("Read to a node stopped = %v, want Unavailable", err)
+		}
+	}
+	got := lines.Take()
+	if n := countLines(got, "WARN daemon: the services' calls to a node fail"); n != 1 {
+		t.Errorf("logged %d lines of the failing calls, want 1: %q", n, got)
 	}
 }
