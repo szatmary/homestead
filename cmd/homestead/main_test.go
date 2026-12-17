@@ -10,7 +10,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
 // asHomestead, set to 1 in a run of this test binary's environment, makes the
@@ -141,6 +145,63 @@ func TestDaemonPrintsItsExitErrorWithNoLogFile(t *testing.T) {
 	code, _, stderr := homestead(t, "daemon", "--data-dir", dataDir, "--listen", "127.0.0.1:0")
 	if code != 1 || strings.Count(stderr, dataDir) != 1 || !strings.Contains(stderr, "homestead: ") {
 		t.Errorf("the daemon exited %d, printing %q; want 1, printing its error once", code, stderr)
+	}
+}
+
+// The daemon makes a data directory that is missing, mode 0700, before
+// anything is written in it, the services' token included: it starts, and
+// serves its local socket there, until it is terminated.
+func TestDaemonMakesAMissingDataDir(t *testing.T) {
+	// The socket's path must be short enough for a Unix socket: a test's own
+	// temporary directory may not be.
+	parent, err := os.MkdirTemp("", "hs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(parent); err != nil {
+			t.Error(err)
+		}
+	})
+	dataDir := filepath.Join(parent, "data")
+	cmd := exec.Command(os.Args[0], "daemon", "--data-dir", dataDir, "--listen", "127.0.0.1:0")
+	cmd.Env = append(os.Environ(), asHomestead+"=1")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	deadline := time.After(time.Minute)
+	for socket := nodefiles.SocketPath(dataDir); ; {
+		if _, err := os.Stat(socket); err == nil {
+			break
+		}
+		select {
+		case err := <-exited:
+			t.Fatalf("the daemon on a missing data directory exited (%v) before it served its socket, printing %q", err, stderr.String())
+		case <-deadline:
+			_ = cmd.Process.Kill()
+			<-exited
+			t.Fatalf("the daemon on a missing data directory served no socket within a minute, printing %q", stderr.String())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	for path, want := range map[string]os.FileMode{dataDir: os.ModeDir | 0o700, filepath.Join(dataDir, "services.token"): 0o600} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode() & (os.ModeType | os.ModePerm); got != want {
+			t.Errorf("%s has mode %v, want %v", path, got, want)
+		}
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-exited; err != nil {
+		t.Errorf("the daemon, terminated, exited with %v, printing %q; want 0", err, stderr.String())
 	}
 }
 

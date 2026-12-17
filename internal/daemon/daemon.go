@@ -103,9 +103,9 @@ func (d *Daemon) State() State {
 	return d.state
 }
 
-// Run runs the daemon until ctx ends. It makes the data directory if there
-// is none (nodefiles.PrepareDir), listens on the local socket in it, and
-// loads the node from its files (NewCore): a member runs (Core.Run), and an
+// Run runs the daemon until ctx ends. It listens on the local socket in the
+// data directory, which its caller has made (Config.DataDir), and loads the
+// node from its files (NewCore): a member runs (Core.Run), and an
 // uninitialized node waits for Init or Join; each says which it is, at Info
 // (become, logInNoCluster). The files a join leaves until it is approved are
 // abandoned first (abandonInterruptedJoin). Any of those failing is an error
@@ -119,9 +119,6 @@ func (d *Daemon) State() State {
 // member, then the local socket's calls, and then the member's store
 // (Core.Close), which no call can then reach.
 func (d *Daemon) Run(ctx context.Context) error {
-	if err := nodefiles.PrepareDir(d.cfg.DataDir); err != nil {
-		return err
-	}
 	// The socket first: a daemon that already serves this directory is
 	// refused before its store is opened.
 	ln, err := listenLocal(d.cfg.DataDir)

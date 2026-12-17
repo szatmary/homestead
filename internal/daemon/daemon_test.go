@@ -359,25 +359,19 @@ func TestStartsUninitialized(t *testing.T) {
 	}
 }
 
-// The local socket is root's alone: mode 0600, in a data directory of mode
-// 0700, which the daemon makes if it is missing.
+// The local socket is root's alone: mode 0600, in the data directory, mode
+// 0700, which homestead daemon makes before the daemon runs (its test is
+// cmd/homestead's TestDaemonMakesAMissingDataDir).
 func TestSocketMode0600(t *testing.T) {
-	dir := filepath.Join(shortDir(t), "d")
+	dir := shortDir(t)
 	startDaemon(t, daemonConfig(t, dir, "node", clock.NewFake(time.Now())))
-	for _, c := range []struct {
-		path string
-		want os.FileMode
-	}{
-		{nodefiles.SocketPath(dir), os.ModeSocket | 0o600},
-		{dir, os.ModeDir | 0o700},
-	} {
-		info, err := os.Lstat(c.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := info.Mode() & (os.ModeType | os.ModePerm); got != c.want {
-			t.Errorf("%s has mode %v, want %v", c.path, got, c.want)
-		}
+	path := nodefiles.SocketPath(dir)
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := info.Mode()&(os.ModeType|os.ModePerm), os.ModeSocket|0o600; got != want {
+		t.Errorf("%s has mode %v, want %v", path, got, want)
 	}
 }
 

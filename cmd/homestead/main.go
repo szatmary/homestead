@@ -131,6 +131,11 @@ func runDaemon(args []string) (err error) {
 		return err
 	}
 	log.Info("starting", "version", version)
+	// The data directory before anything that reads it or writes in it: the
+	// facts' disk probe, the services' token, the daemon's files.
+	if err := nodefiles.PrepareDir(dataDir); err != nil {
+		return err
+	}
 	host, err := os.Hostname()
 	if err != nil {
 		return fmt.Errorf("read the machine's hostname: %w", err)
@@ -158,7 +163,7 @@ func runDaemon(args []string) (err error) {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return fmt.Errorf("find the daemon's own executable: %w", err)
 	}
-	services, err := servicesctl.New(dataDir, servicesctl.Binary(exe), servicesctl.NewRunner(), log)
+	supervisor, err := servicesctl.New(dataDir, servicesctl.Binary(exe), servicesctl.NewRunner(), log)
 	if err != nil {
 		return fmt.Errorf("set up the services container: %w", err)
 	}
@@ -180,7 +185,7 @@ func runDaemon(args []string) (err error) {
 		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
 		StorageClient: storage.NewLocalClient(dataDir),
 		FixHelper:     daemon.RunFixHelper,
-		Services:      services,
+		Services:      supervisor,
 		Log:           log,
 	})
 	if err != nil {

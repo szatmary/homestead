@@ -112,7 +112,9 @@ import (
 
 // Config is what a node is run with. Every field is required.
 type Config struct {
-	// DataDir holds the node's files (nodefiles).
+	// DataDir holds the node's files (nodefiles): a directory that
+	// nodefiles.PrepareDir made, or checked, before anything was written in
+	// it, as homestead daemon does first.
 	DataDir string
 	// ListenAddr is the address the node's one port listens on, host:port,
 	// as homestead daemon's --listen gives it. Its host is an IPv4 address,

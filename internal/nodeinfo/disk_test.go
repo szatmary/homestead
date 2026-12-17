@@ -1,8 +1,6 @@
 package nodeinfo
 
 import (
-	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,21 +121,6 @@ func TestDiskEncryptionLoop(t *testing.T) {
 	wantDisk(t, walkSysfs(f.root, 253, 0), pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED, "")
 }
 
-func TestNearestExisting(t *testing.T) {
-	root := t.TempDir()
-	got, err := nearestExisting(filepath.Join(root, "a", "b"))
-	if err != nil || got != root {
-		t.Fatalf("got %q, %v, want %q", got, err, root)
-	}
-	file := filepath.Join(root, "f")
-	if err := os.WriteFile(file, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := nearestExisting(filepath.Join(file, "data")); err != nil || got != root {
-		t.Fatalf("got %q, %v, want %q", got, err, root)
-	}
-}
-
 func TestParseDiskutilFileVault(t *testing.T) {
 	plist := func(body string) []byte {
 		return []byte(`<?xml version="1.0" encoding="UTF-8"?>
@@ -164,21 +147,5 @@ func TestParseDiskutilFileVault(t *testing.T) {
 	}
 	if _, err := parseDiskutil([]byte("not xml <")); err == nil {
 		t.Fatal("want an error for malformed plist")
-	}
-}
-
-func TestNearestExistingStatError(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read any directory")
-	}
-	root := t.TempDir()
-	locked := filepath.Join(root, "locked")
-	if err := os.Mkdir(locked, 0o000); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(locked, 0o755) })
-	_, err := nearestExisting(filepath.Join(locked, "data"))
-	if err == nil || !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), filepath.Join(locked, "data")) {
-		t.Fatalf("got %v, want a wrapped permission error naming the path", err)
 	}
 }

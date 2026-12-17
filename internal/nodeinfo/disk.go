@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
@@ -31,29 +30,6 @@ func DiskStateOf(f *pb.Facts) DiskState {
 
 func unknownDisk(format string, args ...any) DiskState {
 	return DiskState{pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, fmt.Sprintf(format, args...)}
-}
-
-// nearestExisting returns dir, or its nearest ancestor that is an existing
-// directory. The daemon reads its facts before it creates its data
-// directory, and the directory will be on its nearest existing ancestor's
-// filesystem.
-func nearestExisting(dir string) (string, error) {
-	for {
-		info, err := os.Stat(dir)
-		if err == nil && info.IsDir() {
-			return dir, nil
-		}
-		parent := filepath.Dir(dir)
-		switch {
-		case err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
-			return "", fmt.Errorf("stat %s: %w", dir, err)
-		case parent == dir && err != nil:
-			return "", fmt.Errorf("no existing directory at or above %s: %w", dir, err)
-		case parent == dir:
-			return "", fmt.Errorf("%s is not a directory, and has no parent to try", dir)
-		}
-		dir = parent
-	}
 }
 
 // cryptUUIDPrefix starts the device-mapper UUID of every dm-crypt (LUKS,

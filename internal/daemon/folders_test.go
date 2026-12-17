@@ -862,7 +862,11 @@ func TestBrowseShareFolderOnAnotherNode(t *testing.T) {
 	leader := startDaemon(t, daemonConfig(t, shortDir(t), "leader", c))
 	leader.initialized(t)
 	home := shortDir(t)
-	joiner := joinedDaemon(t, leader, daemonConfig(t, filepath.Join(home, "data"), "joiner", c), pb.Priority_PRIORITY_NORMAL)
+	data := filepath.Join(home, "data")
+	if err := nodefiles.PrepareDir(data); err != nil {
+		t.Fatal(err)
+	}
+	joiner := joinedDaemon(t, leader, daemonConfig(t, data, "joiner", c), pb.Priority_PRIORITY_NORMAL)
 	core := leader.member(t)
 	other := joiner.member(t)
 	joiner.settledHolder(t)
