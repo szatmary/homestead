@@ -1,0 +1,105 @@
+package servicesctl
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/szatmary/homestead/internal/rootfix"
+)
+
+// On a Mac, Podman runs its containers in a Linux VM, its machine: the
+// daemon's account has its own, homestead, which the supervisor makes,
+// and starts, as the services need it. podman runs as the daemon runs,
+// under launchd, with the account's own TMPDIR, where Podman keeps the
+// machine's sockets.
+
+// podmanPath is the podman of Podman's official installer, which
+// homestead fix installs.
+const podmanPath = rootfix.MacPodmanPath
+
+// machineName names the account's machine, and the connection to it that
+// machine init makes.
+const machineName = "homestead"
+
+// podmanArgs returns args as podman is run with them: on the machine's
+// connection, but for the machine's own commands, which name the machine,
+// and run before its connection exists.
+func podmanArgs(args []string) []string {
+	if len(args) > 0 && args[0] == "machine" {
+		return args
+	}
+	return append([]string{"--connection", machineName}, args...)
+}
+
+// checkEnvironment refuses to run podman without the account's own TMPDIR:
+// Podman keeps the machine's sockets there, and the shared /tmp may hold
+// another account's Podman, which this one could not use.
+func checkEnvironment() error {
+	tmp := os.Getenv("TMPDIR")
+	switch filepath.Clean(tmp) {
+	case ".", "/tmp", "/private/tmp":
+		if tmp == "" {
+			tmp = "unset"
+		}
+		return errors.New("servicesctl: podman runs only with this account's own TMPDIR, as launchd sets it, and TMPDIR is " + tmp + ": run the daemon from launchd")
+	}
+	return nil
+}
+
+// machineState returns the state of the account's machine, as podman
+// machine inspect gives it: "running", "stopped", or another; "" if there
+// is none.
+func (s *Supervisor) machineState(ctx context.Context) (string, error) {
+	out, err := s.podman(ctx, "inspect the machine", nil, nil, "machine", "inspect", machineName, "--format", "{{.State}}")
+	if err != nil {
+		if strings.Contains(string(out), "VM does not exist") {
+			return "", nil
+		}
+		return "", err
+	}
+	return finalLine(out), nil
+}
+
+// ensureMachine makes the account's machine if there is none, and starts it
+// unless it runs.
+func (s *Supervisor) ensureMachine(ctx context.Context) error {
+	state, err := s.machineState(ctx)
+	if err != nil {
+		return err
+	}
+	switch state {
+	case "running":
+		return nil
+	case "":
+		if _, err := s.podman(ctx, "make the machine", nil, nil, "machine", "init", "--cpus", "2", "--memory", "2048", "--disk-size", "100", machineName); err != nil {
+			return err
+		}
+	case "stopped":
+	default:
+		return &podmanError{what: "the machine", line: "machine " + state}
+	}
+	_, err = s.podman(ctx, "start the machine", nil, nil, "machine", "start", machineName)
+	return err
+}
+
+// machineHolds reports whether the account's machine may hold the
+// services' container, for Remove: not if there is none. A machine that
+// does not run runs no container, so a removal that keeps the volume leaves
+// it be; one that removes the volume, in the machine, starts it.
+func (s *Supervisor) machineHolds(ctx context.Context, keepVolume bool) (bool, error) {
+	state, err := s.machineState(ctx)
+	switch {
+	case err != nil:
+		return false, err
+	case state == "":
+		return false, nil
+	case state == "running":
+		return true, nil
+	case keepVolume:
+		return false, nil
+	}
+	return true, s.ensureMachine(ctx)
+}

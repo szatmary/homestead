@@ -184,6 +184,9 @@ func LocalPath(dir string) string { return nodeJSONFile.in(dir) }
 // NodeCertPath is the path of node.crt, the node certificate, in dir.
 func NodeCertPath(dir string) string { return nodeCertFile.in(dir) }
 
+// CACertPath is the path of ca.crt, the cluster CA certificate, in dir.
+func CACertPath(dir string) string { return caCertFile.in(dir) }
+
 // SocketPath is the location of the control socket inside dir.
 func SocketPath(dir string) string { return socketFile.in(dir) }
 

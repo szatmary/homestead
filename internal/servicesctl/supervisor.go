@@ -1,0 +1,283 @@
+// Package servicesctl is the daemon's side of the services container (spec
+// §5.1, §5.2): on a leader-eligible node, the daemon runs one container,
+// homestead-services, made from its own binary, running `homestead
+// services` (package services), and calls it on 127.0.0.1:7444 with a
+// token. It drives the container with the podman command, on Linux and on a
+// Mac alike, where Podman runs it in a Linux VM of the account's own.
+//
+// The files split it:
+//   - supervisor.go: the Supervisor, which makes the container, keeps it
+//     running, and removes it;
+//   - image.go: the image, made of the binary, and its tag;
+//   - token.go: the token every call to the services carries;
+//   - runner.go: running podman;
+//   - machine_darwin.go, machine_other.go: Podman's machine on a Mac, and
+//     what stands in for it elsewhere;
+//   - check.go: the Doctor's Services row.
+package servicesctl
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/services"
+	"github.com/szatmary/homestead/internal/workload"
+)
+
+const (
+	// containerName names the services' container, and volumeName the
+	// named volume that holds their data, which outlasts the container.
+	containerName = "homestead-services"
+	volumeName    = "homestead-services"
+	// port is the services' port in the container, which it publishes on
+	// the machine's 127.0.0.1 alone.
+	port = "7444"
+)
+
+// Supervisor makes the services' container on this node, keeps it running
+// with the image of the binary it imports, and removes it.
+type Supervisor struct {
+	dataDir string
+	binary  string // the binary the image is made of
+	run     Runner
+	log     *slog.Logger
+	token   string
+	client  pbconnect.ServicesServiceClient
+	now     func() time.Time
+
+	mu        sync.Mutex
+	tag       string    // the binary's image tag, once read
+	lastStart time.Time // of the container: its last run or start
+	failure   string    // why the last Ensure failed, as the Doctor's row says it; "" if it worked
+}
+
+// New returns the Supervisor of the services of the node whose data
+// directory is dataDir, whose image is made of binary: on Linux the
+// daemon's own, on a Mac the Linux binary beside it, which the container
+// runs in Podman's machine. It reads the token from dataDir, and makes it
+// first if it is missing (loadToken). run runs podman: NewRunner's, but in
+// tests.
+func New(dataDir, binary string, run Runner, log *slog.Logger) (*Supervisor, error) {
+	token, err := loadToken(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	return &Supervisor{
+		dataDir: dataDir,
+		binary:  binary,
+		run:     run,
+		log:     log,
+		token:   token,
+		client:  newClient("http://127.0.0.1:"+port, token),
+		now:     time.Now,
+	}, nil
+}
+
+// newClient returns a client of the services at baseURL that sends token
+// with every call.
+func newClient(baseURL, token string) pbconnect.ServicesServiceClient {
+	withToken := func(next connect.ClientFunc) connect.ClientFunc {
+		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+			info, ok := connect.CallInfoForClientContext(ctx)
+			if !ok {
+				return nil, fmt.Errorf("servicesctl: the call to %s has no call information to send the token in", spec.Procedure)
+			}
+			info.RequestHeader().Set(services.TokenHeader, token)
+			return next(ctx, spec)
+		}
+	}
+	return pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(&http.Client{}, baseURL), withToken))
+}
+
+// Client returns the client of the services, at 127.0.0.1:7444, which sends
+// the token with every call.
+func (s *Supervisor) Client() pbconnect.ServicesServiceClient { return s.client }
+
+// Token returns the token, which the services' calls to the daemon carry.
+func (s *Supervisor) Token() string { return s.token }
+
+// Ensure has the services run: on a Mac, it makes Podman's machine if there
+// is none and starts it if it is stopped; it imports the image of the
+// binary's tag if it is missing; it replaces a container of another image
+// with one of this one; and it starts a container that stopped, at most once
+// a workload.StartLimit. A container that runs with this image is left
+// running: it never stops the container. Why it failed is the Doctor's row
+// until an Ensure works (Check).
+func (s *Supervisor) Ensure(ctx context.Context) error {
+	err := s.ensure(ctx)
+	failure := ""
+	if err != nil {
+		failure = err.Error()
+		if p, ok := errors.AsType[*podmanError](err); ok {
+			failure = p.line
+		}
+	}
+	s.mu.Lock()
+	s.failure = failure
+	s.mu.Unlock()
+	return err
+}
+
+func (s *Supervisor) ensure(ctx context.Context) error {
+	if err := s.ensureMachine(ctx); err != nil {
+		return err
+	}
+	tag, err := s.imageTag()
+	if err != nil {
+		return fmt.Errorf("servicesctl: the tag of the services' image: %w", err)
+	}
+	image := imageOf(tag)
+	if err := s.ensureImage(ctx, image); err != nil {
+		return err
+	}
+	status, running, exists, err := s.container(ctx)
+	switch {
+	case err != nil:
+		return err
+	case !exists:
+		return s.runContainer(ctx, image)
+	case running != image:
+		if _, err := s.podman(ctx, "remove the container of another image", nil, nil, "rm", "--force", "--ignore", containerName); err != nil {
+			return err
+		}
+		return s.runContainer(ctx, image)
+	case status == "running":
+		return nil
+	case !s.mayStart():
+		return nil
+	}
+	s.started()
+	_, err = s.podman(ctx, "start the container", nil, nil, "start", containerName)
+	return err
+}
+
+// imageTag returns the tag of the binary's image, which it reads once.
+func (s *Supervisor) imageTag() (string, error) {
+	s.mu.Lock()
+	tag := s.tag
+	s.mu.Unlock()
+	if tag != "" {
+		return tag, nil
+	}
+	tag, err := ImageTag(s.binary)
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	s.tag = tag
+	s.mu.Unlock()
+	return tag, nil
+}
+
+// ensureImage imports image from the binary unless podman has it. A check
+// that fails for another reason than a missing image is answered by the
+// import's own failure.
+func (s *Supervisor) ensureImage(ctx context.Context, image string) error {
+	if _, err := s.podman(ctx, "look for the image", nil, nil, "image", "exists", image); err == nil {
+		return nil
+	}
+	archive, err := imageArchive(s.binary)
+	if err != nil {
+		return fmt.Errorf("servicesctl: import the services' image: %w", err)
+	}
+	defer archive.Close()
+	_, err = s.podman(ctx, "import the image", nil, archive, "import", "--change", `ENTRYPOINT ["/homestead"]`, "-", image)
+	return err
+}
+
+// container returns the status of the services' container, and its image,
+// if it exists. A container that podman cannot inspect is taken as missing:
+// the run that follows says why, if it is there.
+func (s *Supervisor) container(ctx context.Context) (status, image string, exists bool, err error) {
+	out, err := s.podman(ctx, "inspect the container", nil, nil, "container", "inspect", "--format", "{{.State.Status}} {{.ImageName}}", containerName)
+	if err != nil {
+		return "", "", false, nil
+	}
+	f := strings.Fields(finalLine(out))
+	if len(f) != 2 {
+		return "", "", false, fmt.Errorf("servicesctl: podman container inspect said %q, not the container's status and image", finalLine(out))
+	}
+	return f[0], f[1], true, nil
+}
+
+// runContainer runs the services' container of image: as its own user
+// namespace, with its volume, its port on 127.0.0.1 alone, and the token
+// and the cluster CA certificate in the environment, which podman hands
+// it: never in an argument, which every account on the machine may read.
+// The image is never pulled: it is the node's own.
+func (s *Supervisor) runContainer(ctx context.Context, image string) error {
+	ca, err := os.ReadFile(nodefiles.CACertPath(s.dataDir))
+	if err != nil {
+		return fmt.Errorf("servicesctl: read the cluster CA certificate for the services: %w", err)
+	}
+	env := []string{"HOMESTEAD_SERVICES_TOKEN=" + s.token, "HOMESTEAD_CLUSTER_CA=" + string(ca)}
+	s.started()
+	_, err = s.podman(ctx, "run the container", env, nil, "run", "-d", "--name", containerName,
+		"--userns=auto", "--pull=never",
+		"-p", "127.0.0.1:"+port+":"+port,
+		"-v", volumeName+":/data:U",
+		"--env", "HOMESTEAD_SERVICES_TOKEN", "--env", "HOMESTEAD_CLUSTER_CA",
+		image, "services", "--data-dir", "/data", "--listen", ":"+port)
+	return err
+}
+
+// mayStart reports whether the container may be started now: a
+// workload.StartLimit or more after its last run or start.
+func (s *Supervisor) mayStart() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastStart.IsZero() || s.now().Sub(s.lastStart) >= workload.StartLimit
+}
+
+// started records a run or start of the container, now.
+func (s *Supervisor) started() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastStart = s.now()
+}
+
+// Remove removes the services' container, and unless keepVolume is set,
+// its volume, with the services' data. Where no Podman is installed, or on
+// a Mac no machine holds it (machineHolds), there is nothing to remove.
+func (s *Supervisor) Remove(ctx context.Context, keepVolume bool) error {
+	err := s.remove(ctx, keepVolume)
+	if errors.Is(err, errNoPodman) {
+		return nil
+	}
+	return err
+}
+
+func (s *Supervisor) remove(ctx context.Context, keepVolume bool) error {
+	holds, err := s.machineHolds(ctx, keepVolume)
+	if err != nil || !holds {
+		return err
+	}
+	if _, err := s.podman(ctx, "remove the container", nil, nil, "rm", "--force", "--ignore", containerName); err != nil {
+		return err
+	}
+	if keepVolume {
+		return nil
+	}
+	out, err := s.podman(ctx, "list the volumes", nil, nil, "volume", "ls", "--quiet")
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(strings.Fields(string(out)), volumeName) {
+		return nil
+	}
+	_, err = s.podman(ctx, "remove the volume", nil, nil, "volume", "rm", volumeName)
+	return err
+}
