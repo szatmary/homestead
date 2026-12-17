@@ -39,6 +39,13 @@ func (f *Fake) Now() time.Time {
 	return f.wall
 }
 
+// Elapsed is the time Advance has moved the clock by, since NewFake.
+func (f *Fake) Elapsed() time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.elapsed
+}
+
 func (f *Fake) NewTicker(d time.Duration) Ticker {
 	if d <= 0 {
 		panic("clock: non-positive interval for NewTicker")

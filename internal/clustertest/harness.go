@@ -663,6 +663,7 @@ type nodeClock struct {
 }
 
 func (c *nodeClock) Now() time.Time                         { return c.fake.Now().Add(time.Duration(c.offset.Load())) }
+func (c *nodeClock) Elapsed() time.Duration                 { return c.fake.Elapsed() }
 func (c *nodeClock) NewTicker(d time.Duration) clock.Ticker { return c.fake.NewTicker(d) }
 func (c *nodeClock) After(d time.Duration) <-chan time.Time { return c.fake.After(d) }
 

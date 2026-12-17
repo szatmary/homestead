@@ -140,6 +140,22 @@ func TestSetBackwards(t *testing.T) {
 	}
 }
 
+// Elapsed follows Advance only: a jump of the wall time, either way,
+// doesn't move it.
+func TestElapsedFollowsAdvanceNotSet(t *testing.T) {
+	f := NewFake(start)
+	before := f.Elapsed()
+	f.Advance(3 * time.Second)
+	if got := f.Elapsed() - before; got != 3*time.Second {
+		t.Fatalf("after Advance(3s), Elapsed moved %v, want 3s", got)
+	}
+	f.Set(start.Add(-time.Hour))
+	f.Set(start.Add(24 * time.Hour))
+	if got := f.Elapsed() - before; got != 3*time.Second {
+		t.Fatalf("after the wall time jumped back and ahead, Elapsed moved %v since the start, want 3s", got)
+	}
+}
+
 func TestSetDoesNotFireTimers(t *testing.T) {
 	f := NewFake(start)
 	ch := f.After(time.Second)

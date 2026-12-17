@@ -4,9 +4,13 @@ package clock
 
 import "time"
 
-// Clock supplies the wall-clock time and timers.
+// Clock supplies the wall-clock time, the time elapsed, and timers.
 type Clock interface {
 	Now() time.Time
+	// Elapsed is the time elapsed since a moment of the clock's own, which
+	// a jump of the wall time doesn't move: the difference of two readings
+	// is the time between them, never negative.
+	Elapsed() time.Duration
 	NewTicker(d time.Duration) Ticker
 	After(d time.Duration) <-chan time.Time
 }
@@ -22,7 +26,12 @@ func Real() Clock { return realClock{} }
 
 type realClock struct{}
 
+// origin is the moment the real clock's Elapsed counts from, with Go's
+// monotonic reading, which time.Since uses.
+var origin = time.Now()
+
 func (realClock) Now() time.Time                         { return time.Now() }
+func (realClock) Elapsed() time.Duration                 { return time.Since(origin) }
 func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 func (realClock) NewTicker(d time.Duration) Ticker       { return realTicker{time.NewTicker(d)} }
 
