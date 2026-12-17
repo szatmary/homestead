@@ -13,6 +13,8 @@
 //   - credentials.go: the token every call to the services carries, and
 //     the certificate of their port;
 //   - runner.go: running podman, and what its failures say;
+//   - lastlines.go: the services' last log lines, which the daemon's log
+//     gets when they fail;
 //   - machine_darwin.go, machine_other.go: Podman's machine on a Mac, and
 //     what stands in for it elsewhere;
 //   - check.go: the Doctor's Services row.
@@ -72,6 +74,12 @@ type Supervisor struct {
 	tag       string    // the binary's image tag, once read
 	lastStart time.Time // of the container: its last run or start
 	failure   error     // why the last Ensure failed; nil if it worked
+	// stopLogged says the services' last lines were copied into the
+	// daemon's log since the container last ran (noteStopped); silence is
+	// what the Services row said as they were copied since the services
+	// last answered (noteSilent), "" for nothing.
+	stopLogged bool
+	silence    string
 }
 
 // New returns the Supervisor of the services of the node whose data
@@ -146,8 +154,10 @@ func (s *Supervisor) ensure(ctx context.Context) error {
 	case err != nil:
 		return err
 	case current && c.status == "running":
+		s.noteRunning()
 		return nil
 	case current:
+		s.noteStopped(ctx, c.status)
 		return s.start(ctx, image)
 	}
 	if err := s.ensureImage(ctx, image); err != nil {
@@ -161,6 +171,7 @@ func (s *Supervisor) ensure(ctx context.Context) error {
 	if err := s.runContainer(ctx, image); err != nil {
 		return err
 	}
+	s.noteRunning()
 	switch {
 	case exists && c.image == image:
 		s.log.Info("replaced the services container: it had another token or certificate", "image", image)
@@ -265,6 +276,7 @@ func (s *Supervisor) start(ctx context.Context, image string) error {
 	if _, err := s.podman(ctx, "start the container", nil, nil, "start", containerName); err != nil {
 		return err
 	}
+	s.noteRunning()
 	s.log.Info("started the services container", "image", image)
 	return nil
 }
@@ -303,7 +315,8 @@ func (s *Supervisor) removeOldImages(ctx context.Context, image string) error {
 }
 
 // runContainer runs the services' container of image: as its own user
-// namespace, with its volume, its port on 127.0.0.1 alone, and the token,
+// namespace, with its volume, its log kept as a workload's, its port on
+// 127.0.0.1 alone, and the token,
 // the port's certificate and key, and the cluster CA certificate in the
 // environment, which podman hands it: never in an argument, which every
 // account on the machine may read. Its label holds the digest of the token
@@ -323,6 +336,7 @@ func (s *Supervisor) runContainer(ctx context.Context, image string) error {
 	_, err = s.podman(ctx, "run the container", env, nil, "run", "-d", "--name", containerName,
 		"--userns=auto", "--pull=never",
 		"--label", credentialsLabel+"="+s.creds.digest(),
+		"--log-driver=k8s-file", "--log-opt=max-size="+logMaxSize,
 		"-p", "127.0.0.1:"+port+":"+port,
 		"-v", volumeName+":/data:U",
 		"--env", "HOMESTEAD_SERVICES_TOKEN", "--env", "HOMESTEAD_SERVICES_TLS", "--env", "HOMESTEAD_CLUSTER_CA",

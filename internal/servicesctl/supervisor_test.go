@@ -890,3 +890,86 @@ func TestCredentialsMadeAnewReplaceTheContainer(t *testing.T) {
 		})
 	}
 }
+
+// servicesLines are what the services wrote last, as podman logs gives
+// them: the daemon's log gets them when the services fail.
+const servicesLines = "time=2026-12-16T12:00:00Z level=INFO msg=\"the services listen\"\ntime=2026-12-16T12:00:01Z level=ERROR msg=\"services: something broke\"\n"
+
+// copied returns how many times the daemon's log holds the services' last
+// lines, each with what it says of them, why.
+func copied(logs, why string) int {
+	return strings.Count(logs, "msg=\"the services container "+why+": its last log lines follow\"")
+}
+
+// Services that stop leave their last lines in the daemon's log, where the
+// Services row points: once each time the container is found stopped after
+// it ran, whether it is started again at once or waits for StartLimit.
+func TestStoppedServicesLeaveTheirLastLinesInTheDaemonsLog(t *testing.T) {
+	s := newSupervised(t)
+	s.podman.images[testImage] = true
+	s.podman.container = s.current("exited")
+	s.podman.answers["logs --tail 20 homestead-services"] = fakeAnswer{out: servicesLines}
+	ensure := func(status string) int {
+		t.Helper()
+		s.podman.container.status = status
+		if err := s.Ensure(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return copied(s.logs.String(), "stopped")
+	}
+	if n := ensure("exited"); n != 1 || !strings.Contains(s.logs.String(), "services: something broke") {
+		t.Fatalf("the daemon's log after the container was found stopped = %q, want the services' last lines, once", s.logs)
+	}
+	if n := ensure("exited"); n != 2 {
+		t.Errorf("the services' last lines are in the daemon's log %d times after it stopped again once started; want 2", n)
+	}
+	if n := ensure("exited"); n != 2 {
+		t.Errorf("the services' last lines are in the daemon's log %d times after it was found stopped again, waiting for StartLimit; want still 2", n)
+	}
+	s.now = s.now.Add(workload.StartLimit)
+	if n := ensure("exited"); n != 2 { // started again
+		t.Errorf("the services' last lines are in the daemon's log %d times as it is started after StartLimit; want still 2", n)
+	}
+	if n := ensure("exited"); n != 3 {
+		t.Errorf("the services' last lines are in the daemon's log %d times after it stopped again once started; want 3", n)
+	}
+}
+
+// Services that don't answer leave their last lines in the daemon's log,
+// where the Services row points: once until they answer again.
+func TestSilentServicesLeaveTheirLastLinesInTheDaemonsLog(t *testing.T) {
+	s := newSupervised(t)
+	s.podman.answers["logs --tail 20 homestead-services"] = fakeAnswer{out: servicesLines}
+	s.client = fakeServices{err: errors.New("connection refused")}
+	s.Check(t.Context())
+	logs := s.logs.String()
+	if copied(logs, "doesn't answer") != 1 || !strings.Contains(logs, "services: something broke") || !strings.Contains(logs, "connection refused") {
+		t.Fatalf("the daemon's log after the services didn't answer = %q, want why, and their last lines, once", logs)
+	}
+	s.Check(t.Context())
+	if n := copied(s.logs.String(), "doesn't answer"); n != 1 {
+		t.Errorf("the services' last lines are in the daemon's log %d times after a second Check; want 1", n)
+	}
+	s.client = fakeServices{tag: testTag}
+	s.Check(t.Context())
+	s.client = fakeServices{err: errors.New("connection refused")}
+	s.Check(t.Context())
+	if n := copied(s.logs.String(), "doesn't answer"); n != 2 {
+		t.Errorf("the services' last lines are in the daemon's log %d times after they answered, then didn't; want 2", n)
+	}
+}
+
+// The services' container keeps its log as a workload's is kept: podman's
+// k8s-file, capped at 1 MB, which podman logs reads.
+func TestEnsureKeepsTheServicesLogLikeAWorkloads(t *testing.T) {
+	s := newSupervised(t)
+	if err := s.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(named(s.podman.take(), "run")[0].args, " ")
+	for _, want := range []string{"--log-driver=k8s-file", "--log-opt=max-size=1mb"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the run's args %q hold no %q", args, want)
+		}
+	}
+}

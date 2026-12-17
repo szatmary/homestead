@@ -165,3 +165,17 @@ func TestMachineStartRunsInAProcessGroupOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// On a Mac the services' last lines are read as every podman call runs: on
+// the machine's connection, with the daemon's own environment, and so the
+// TMPDIR launchd set, where Podman keeps the machine's sockets.
+func TestServicesLogIsReadOnTheMachinesConnection(t *testing.T) {
+	t.Setenv("TMPDIR", "/var/folders/xy/homestead/T/")
+	cmd := podmanCommand(t.Context(), podmanPath, nil, nil, []string{"logs", "--tail", "20", "homestead-services"})
+	if want := []string{podmanPath, "--connection", "homestead", "logs", "--tail", "20", "homestead-services"}; !slices.Equal(cmd.Args, want) {
+		t.Errorf("the command that reads the services' log = %q, want %q", cmd.Args, want)
+	}
+	if !slices.Contains(cmd.Env, "TMPDIR=/var/folders/xy/homestead/T/") {
+		t.Errorf("the command that reads the services' log runs without the daemon's TMPDIR: %q", cmd.Env)
+	}
+}
