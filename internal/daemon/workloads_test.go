@@ -523,8 +523,8 @@ func TestAssignedToCarriesPorts(t *testing.T) {
 func TestAssignedToCarriesDevices(t *testing.T) {
 	me := uuid.New()
 	gpu := devices.Share{Name: "gpu", Node: me, Path: "pci0000:00/0000:00:02.0", Many: true}
-	ws := []records.Workload{{Name: "jellyfin", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Devices: []string{"gpu"}}}
-	got := assignedTo(me, ws, []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}}, nil)
+	ws := []records.Workload{{Name: "mediaserver", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Devices: []string{"gpu"}}}
+	got := assignedTo(me, ws, []records.Assignment{{Name: "mediaserver", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}}, nil)
 	if len(got) != 1 || !slices.Equal(got[0].Devices, []devices.Share{gpu}) {
 		t.Errorf("assignedTo = %+v, want one spec with the device %+v", got, gpu)
 	}
@@ -552,28 +552,28 @@ func secretFile(name, target string) []byte {
 // knows no version of has none.
 func TestAssignedToCarriesSecrets(t *testing.T) {
 	me := uuid.New()
-	file := []byte("[Container]\nImage=x\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\nSecret=jellyfin/API_KEY,target=API_KEY,type=env\n")
-	ws := []records.Workload{{Name: "jellyfin", Rec: &pb.WorkloadRecord{File: file}, Secrets: []quadlet.SecretUse{
-		{Name: "jellyfin/PLEX_CLAIM", Target: "PLEX_CLAIM"},
-		{Name: "jellyfin/API_KEY", Target: "API_KEY"},
+	file := []byte("[Container]\nImage=x\nSecret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\nSecret=mediaserver/API_KEY,target=API_KEY,type=env\n")
+	ws := []records.Workload{{Name: "mediaserver", Rec: &pb.WorkloadRecord{File: file}, Secrets: []quadlet.SecretUse{
+		{Name: "mediaserver/CLAIM_TOKEN", Target: "CLAIM_TOKEN"},
+		{Name: "mediaserver/API_KEY", Target: "API_KEY"},
 	}}}
-	as := []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}}}
-	got := assignedTo(me, ws, as, map[string]string{"jellyfin/PLEX_CLAIM": "7.0.a"})
+	as := []records.Assignment{{Name: "mediaserver", Nodes: []uuid.UUID{me}}}
+	got := assignedTo(me, ws, as, map[string]string{"mediaserver/CLAIM_TOKEN": "7.0.a"})
 	if len(got) != 1 {
 		t.Fatalf("assignedTo = %+v, want one spec", got)
 	}
 	wantSecrets := []workload.SecretUse{
-		{Name: "jellyfin/PLEX_CLAIM", Target: "PLEX_CLAIM", Version: "7.0.a"},
-		{Name: "jellyfin/API_KEY", Target: "API_KEY"},
+		{Name: "mediaserver/CLAIM_TOKEN", Target: "CLAIM_TOKEN", Version: "7.0.a"},
+		{Name: "mediaserver/API_KEY", Target: "API_KEY"},
 	}
 	if !slices.Equal(got[0].Secrets, wantSecrets) {
 		t.Errorf("the spec's secrets are %+v, want %+v", got[0].Secrets, wantSecrets)
 	}
-	want := "[Container]\nImage=x\nSecret=" + workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "7.0.a") + ",type=env,target=PLEX_CLAIM\nSecret=" + workload.PodmanSecretName("jellyfin/API_KEY", "") + ",target=API_KEY,type=env\n"
+	want := "[Container]\nImage=x\nSecret=" + workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "7.0.a") + ",type=env,target=CLAIM_TOKEN\nSecret=" + workload.PodmanSecretName("mediaserver/API_KEY", "") + ",target=API_KEY,type=env\n"
 	if string(got[0].Quadlet) != want {
 		t.Errorf("the spec's file is %q, want %q", got[0].Quadlet, want)
 	}
-	newer := assignedTo(me, ws, as, map[string]string{"jellyfin/PLEX_CLAIM": "8.0.a"})
+	newer := assignedTo(me, ws, as, map[string]string{"mediaserver/CLAIM_TOKEN": "8.0.a"})
 	if bytes.Equal(newer[0].Quadlet, got[0].Quadlet) {
 		t.Errorf("with a new version of its secret, the spec's file is the same: %q", newer[0].Quadlet)
 	}
@@ -588,38 +588,38 @@ func TestStoreNodeRunsAContainerOnceItsSecretIsStored(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		core, _ := bootstrapped(t, clock.NewFake(start))
 		e := engineOf(core)
-		writeWorkload(t, core, "jellyfin", secretFile("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
-		writeAssignment(t, core, "jellyfin", core.ID())
+		writeWorkload(t, core, "mediaserver", secretFile("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
+		writeAssignment(t, core, "mediaserver", core.ID())
 		runWorkloadTasks(t, core)
 		synctest.Wait()
-		waiting := []workload.Status{{Name: "jellyfin", State: workload.StateBlocked, Detail: "waiting for a secret"}}
+		waiting := []workload.Status{{Name: "mediaserver", State: workload.StateBlocked, Detail: "waiting for a secret"}}
 		if got := core.reconciler.Statuses(); !reflect.DeepEqual(got, waiting) {
-			t.Errorf("with no value for its secret, jellyfin is %+v, want %+v", got, waiting)
+			t.Errorf("with no value for its secret, mediaserver is %+v, want %+v", got, waiting)
 		}
-		if _, ok := e.Files()["jellyfin"]; ok {
-			t.Error("with no value for its secret, jellyfin's file is written")
+		if _, ok := e.Files()["mediaserver"]; ok {
+			t.Error("with no value for its secret, mediaserver's file is written")
 		}
 
 		wantRunsWith := func(version string) {
 			t.Helper()
-			want := secretFile(workload.PodmanSecretName("jellyfin/PLEX_CLAIM", version), "PLEX_CLAIM")
-			if got := e.Files()["jellyfin"]; !bytes.Equal(got, want) {
-				t.Errorf("jellyfin's file is %q, want %q", got, want)
+			want := secretFile(workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", version), "CLAIM_TOKEN")
+			if got := e.Files()["mediaserver"]; !bytes.Equal(got, want) {
+				t.Errorf("mediaserver's file is %q, want %q", got, want)
 			}
-			if u := e.Unit("jellyfin"); u.Active != "active" {
-				t.Errorf("jellyfin is %+v, want running", u)
+			if u := e.Unit("mediaserver"); u.Active != "active" {
+				t.Errorf("mediaserver is %+v, want running", u)
 			}
 		}
-		writeSecret(t, core, "jellyfin/PLEX_CLAIM", "claim-4471")
+		writeSecret(t, core, "mediaserver/CLAIM_TOKEN", "claim-4471")
 		synctest.Wait()
-		wantRunsWith(secretVersion(t, core, "jellyfin/PLEX_CLAIM"))
+		wantRunsWith(secretVersion(t, core, "mediaserver/CLAIM_TOKEN"))
 
 		e.Take()
-		writeSecret(t, core, "jellyfin/PLEX_CLAIM", "claim-5582")
+		writeSecret(t, core, "mediaserver/CLAIM_TOKEN", "claim-5582")
 		synctest.Wait()
-		wantRunsWith(secretVersion(t, core, "jellyfin/PLEX_CLAIM"))
-		if calls := e.Take(); !slices.Contains(calls, "Restart jellyfin") {
-			t.Errorf("with a new value, the node called %q, want jellyfin started again", calls)
+		wantRunsWith(secretVersion(t, core, "mediaserver/CLAIM_TOKEN"))
+		if calls := e.Take(); !slices.Contains(calls, "Restart mediaserver") {
+			t.Errorf("with a new value, the node called %q, want mediaserver started again", calls)
 		}
 	})
 }
@@ -634,29 +634,29 @@ func TestWorkerRunsAContainerOnceItsListCarriesItsSecret(t *testing.T) {
 		worker, _ := newWorker(t, first, fake)
 		e := engineOf(worker)
 		runWorkloadTasks(t, worker)
-		writeWorkload(t, first, "jellyfin", secretFile("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
-		writeAssignment(t, first, "jellyfin", worker.ID())
+		writeWorkload(t, first, "mediaserver", secretFile("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
+		writeAssignment(t, first, "mediaserver", worker.ID())
 		list := memberListOf(t, first)
 		if err := worker.takeMembers(list); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		waiting := []workload.Status{{Name: "jellyfin", State: workload.StateBlocked, Detail: "waiting for a secret"}}
+		waiting := []workload.Status{{Name: "mediaserver", State: workload.StateBlocked, Detail: "waiting for a secret"}}
 		if got := worker.reconciler.Statuses(); !reflect.DeepEqual(got, waiting) {
-			t.Errorf("with no value for its secret, jellyfin is %+v, want %+v", got, waiting)
+			t.Errorf("with no value for its secret, mediaserver is %+v, want %+v", got, waiting)
 		}
 
-		list.SecretValues = map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": {Value: []byte("claim-4471"), Version: "7.0.a"}}
+		list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), Version: "7.0.a"}}
 		if err := worker.takeMembers(list); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
-		want := secretFile(workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "7.0.a"), "PLEX_CLAIM")
-		if got := e.Files()["jellyfin"]; !bytes.Equal(got, want) {
-			t.Errorf("jellyfin's file is %q, want %q", got, want)
+		want := secretFile(workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "7.0.a"), "CLAIM_TOKEN")
+		if got := e.Files()["mediaserver"]; !bytes.Equal(got, want) {
+			t.Errorf("mediaserver's file is %q, want %q", got, want)
 		}
-		if u := e.Unit("jellyfin"); u.Active != "active" {
-			t.Errorf("once its list carries the value, jellyfin is %+v, want running", u)
+		if u := e.Unit("mediaserver"); u.Active != "active" {
+			t.Errorf("once its list carries the value, mediaserver is %+v, want running", u)
 		}
 	})
 }
@@ -795,7 +795,7 @@ func TestLocalDevicesListsShares(t *testing.T) {
 	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
 	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
 	r.member(t).reconciler.SetList([]workload.Spec{
-		{Name: "jellyfin", Devices: []devices.Share{gpu}},
+		{Name: "mediaserver", Devices: []devices.Share{gpu}},
 		{Name: "adsb", Devices: []devices.Share{sdr, gpu}},
 	})
 	if got, want := shares(), []devices.Share{gpu, sdr}; !slices.Equal(got, want) {
@@ -847,7 +847,7 @@ func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
 			t.Errorf("with no share in the list, the Doctor's checks are %+v, want %+v", got, want)
 		}
 		gpu := devices.Share{Name: "gpu", Node: core.ID(), Path: "pci0000:00/0000:00:02.0", Many: true}
-		core.reconciler.SetList([]workload.Spec{{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpu}}})
+		core.reconciler.SetList([]workload.Spec{{Name: "mediaserver", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpu}}})
 		fake.Advance(doctorInterval)
 		synctest.Wait()
 		want := slices.Concat(workloadtest.CanRun, noLowPorts, []doctor.Check{{Name: "Devices", OK: true, Found: "gpu"}})
@@ -857,13 +857,13 @@ func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
 		engineOf(core).SetFailingShares("gpu")
 		fake.Advance(doctorInterval)
 		synctest.Wait()
-		failed := doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand, Containers: []string{"jellyfin"}}
+		failed := doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand, Containers: []string{"mediaserver"}}
 		checks := core.latestChecks()
 		if got := checks[len(checks)-1]; !got.Equal(failed) {
 			t.Errorf("with the gpu failing, the Doctor's Devices check is %+v, want %+v", got, failed)
 		}
 		if blocking, ok := doctor.Blocking(checks); ok {
-			t.Errorf("the node is blocked by %+v, want only jellyfin held back", blocking)
+			t.Errorf("the node is blocked by %+v, want only mediaserver held back", blocking)
 		}
 	})
 }

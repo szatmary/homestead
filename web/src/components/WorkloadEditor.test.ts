@@ -467,13 +467,13 @@ describe("WorkloadEditor", () => {
   });
 
   describe("secrets", () => {
-    const IMAGE = "jellyfin/jellyfin";
+    const IMAGE = "mediaserver/mediaserver";
     // A value the user types for a secret.
     const TYPED = "claim-8d2f";
     const encoded = (value: string) => new TextEncoder().encode(value);
     // What the page shows in place of a secret's stored value.
     const DOTS = "••••••••";
-    const JELLYFIN_FILE = `[Container]\nImage=${IMAGE}\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\n`;
+    const MEDIASERVER_FILE = `[Container]\nImage=${IMAGE}\nSecret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\n`;
 
     // FileFromFields as the server answers the fields these tests send: the
     // image, then a line for each variable, a Secret= line for one that names
@@ -488,16 +488,16 @@ describe("WorkloadEditor", () => {
       return { file: `${lines.join("\n")}\n` };
     }
 
-    // jellyfin, stored, its variable PLEX_CLAIM taken from the secret
-    // jellyfin/PLEX_CLAIM.
-    function jellyfin() {
+    // mediaserver, stored, its variable CLAIM_TOKEN taken from the secret
+    // mediaserver/CLAIM_TOKEN.
+    function mediaserver() {
       const fields = create(WorkloadFieldsSchema, {
         image: IMAGE,
         allNodes: true,
         failover: Failover.MOVE,
-        environment: [{ key: "PLEX_CLAIM", secret: "jellyfin/PLEX_CLAIM" }],
+        environment: [{ key: "CLAIM_TOKEN", secret: "mediaserver/CLAIM_TOKEN" }],
       });
-      return container("jellyfin", IMAGE, [RUNNING], { file: JELLYFIN_FILE, fields });
+      return container("mediaserver", IMAGE, [RUNNING], { file: MEDIASERVER_FILE, fields });
     }
 
     function valueBox(i: number): HTMLInputElement {
@@ -534,10 +534,10 @@ describe("WorkloadEditor", () => {
     it("turns a variable's value into a password field once Secret is ticked; Create stores the value as the secret the file names", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
       renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall });
-      await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "jellyfin" } });
+      await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "mediaserver" } });
       await fireEvent.input(imageBox(), { target: { value: IMAGE } });
       await fireEvent.click(screen.getByRole("button", { name: "Add a variable" }));
-      await fireEvent.input(screen.getByLabelText("Variable 1 name"), { target: { value: "PLEX_CLAIM" } });
+      await fireEvent.input(screen.getByLabelText("Variable 1 name"), { target: { value: "CLAIM_TOKEN" } });
       expect(secretBox(1).checked).toBe(false);
       expect(valueBox(1).type).toBe("text");
       await fireEvent.click(secretBox(1));
@@ -546,22 +546,22 @@ describe("WorkloadEditor", () => {
       await fireEvent.click(saveButton());
       await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
       const req = createCall.mock.calls[0]?.[0];
-      expect(req?.source?.source).toEqual({ case: "file", value: JELLYFIN_FILE });
-      expect(req?.secretValues).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+      expect(req?.source?.source).toEqual({ case: "file", value: MEDIASERVER_FILE });
+      expect(req?.secretValues).toEqual({ "mediaserver/CLAIM_TOKEN": encoded(TYPED) });
     });
 
     it("names a new value's secret after the container's name as it is saved", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
       renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall });
-      await newSecret("jelly", "PLEX_CLAIM");
+      await newSecret("videos", "CLAIM_TOKEN");
       await fireEvent.input(valueBox(1), { target: { value: TYPED } });
-      await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "jellyfin" } });
+      await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "mediaserver" } });
       await fireEvent.click(saveButton());
       await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
       const req = createCall.mock.calls[0]?.[0];
-      expect(req?.name).toBe("jellyfin");
-      expect(req?.source?.source).toEqual({ case: "file", value: JELLYFIN_FILE });
-      expect(req?.secretValues).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+      expect(req?.name).toBe("mediaserver");
+      expect(req?.source?.source).toEqual({ case: "file", value: MEDIASERVER_FILE });
+      expect(req?.secretValues).toEqual({ "mediaserver/CLAIM_TOKEN": encoded(TYPED) });
     });
 
     it("sends a value typed in no call but Create, through both tabs", async () => {
@@ -569,22 +569,22 @@ describe("WorkloadEditor", () => {
       renderEditor("#/workloads/new", viewOf(), {
         fileFromFields: written,
         fieldsFromFile: () => ({
-          fields: { image: IMAGE, allNodes: true, failover: Failover.MOVE, environment: [{ key: "PLEX_CLAIM", secret: "jellyfin/PLEX_CLAIM" }] },
+          fields: { image: IMAGE, allNodes: true, failover: Failover.MOVE, environment: [{ key: "CLAIM_TOKEN", secret: "mediaserver/CLAIM_TOKEN" }] },
         }),
         create: createCall,
       });
-      await newSecret("jellyfin", "PLEX_CLAIM");
+      await newSecret("mediaserver", "CLAIM_TOKEN");
       await fireEvent.input(valueBox(1), { target: { value: TYPED } });
       await fireEvent.click(tab("File"));
-      await vi.waitFor(() => expect(fileBox().value).toBe(JELLYFIN_FILE));
-      await typeFile(`# jellyfin\n${JELLYFIN_FILE}`);
+      await vi.waitFor(() => expect(fileBox().value).toBe(MEDIASERVER_FILE));
+      await typeFile(`# mediaserver\n${MEDIASERVER_FILE}`);
       await fireEvent.click(tab("Form"));
-      await vi.waitFor(() => expect(picker(1).value).toBe("jellyfin/PLEX_CLAIM"));
+      await vi.waitFor(() => expect(picker(1).value).toBe("mediaserver/CLAIM_TOKEN"));
       expect(valueBox(1).value).toBe(TYPED);
       await fireEvent.click(saveButton());
       await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
 
-      expect(createCall.mock.calls[0]?.[0].secretValues).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+      expect(createCall.mock.calls[0]?.[0].secretValues).toEqual({ "mediaserver/CLAIM_TOKEN": encoded(TYPED) });
       const others = sent.filter((s) => s.method !== "Create");
       expect(others.map((s) => s.method)).toContain("FileFromFields");
       expect(others.map((s) => s.method)).toContain("FieldsFromFile");
@@ -593,47 +593,47 @@ describe("WorkloadEditor", () => {
 
     it("shows a saved secret as dots over an empty password field; Save keeps its value, and a value typed replaces it", async () => {
       const update = vi.fn((req: WorkloadsServiceUpdateRequest) => ({ version: req.version === "v1" ? "v2" : "v3" }));
-      renderEditor("#/workloads/jellyfin", viewOf(jellyfin()), { fileFromFields: written, update }, {}, {
-        listNames: () => ({ names: ["immich-server/DB_PASSWORD", "jellyfin/PLEX_CLAIM"] }),
+      renderEditor("#/workloads/mediaserver", viewOf(mediaserver()), { fileFromFields: written, update }, {}, {
+        listNames: () => ({ names: ["immich-server/DB_PASSWORD", "mediaserver/CLAIM_TOKEN"] }),
       });
       await vi.waitFor(() => expect(valueBox(1).placeholder).toBe(DOTS));
       expect(secretBox(1).checked).toBe(true);
       expect(valueBox(1).type).toBe("password");
       expect(valueBox(1).value).toBe("");
-      expect(picker(1).value).toBe("jellyfin/PLEX_CLAIM");
+      expect(picker(1).value).toBe("mediaserver/CLAIM_TOKEN");
 
       await fireEvent.click(saveButton());
       await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-      expect(update.mock.calls[0]?.[0].source?.source).toEqual({ case: "file", value: JELLYFIN_FILE });
+      expect(update.mock.calls[0]?.[0].source?.source).toEqual({ case: "file", value: MEDIASERVER_FILE });
       expect(update.mock.calls[0]?.[0].secretValues).toEqual({});
 
       await vi.waitFor(() => expect(saveButton().disabled).toBe(false));
       await fireEvent.input(valueBox(1), { target: { value: TYPED } });
       await fireEvent.click(saveButton());
       await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-      expect(update.mock.calls[1]?.[0].source?.source).toEqual({ case: "file", value: JELLYFIN_FILE });
-      expect(update.mock.calls[1]?.[0].secretValues).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+      expect(update.mock.calls[1]?.[0].source?.source).toEqual({ case: "file", value: MEDIASERVER_FILE });
+      expect(update.mock.calls[1]?.[0].secretValues).toEqual({ "mediaserver/CLAIM_TOKEN": encoded(TYPED) });
       await vi.waitFor(() => expect(valueBox(1).value).toBe(""));
       expect(valueBox(1).placeholder).toBe(DOTS);
     });
 
     it("shows a value saved as dots, once the cluster lists its secret", async () => {
       let names: string[] = [];
-      const plain = container("jellyfin", IMAGE, [RUNNING]);
-      renderEditor("#/workloads/jellyfin", viewOf(plain), { fileFromFields: written, update: () => ({ version: "v2" }) }, {}, {
+      const plain = container("mediaserver", IMAGE, [RUNNING]);
+      renderEditor("#/workloads/mediaserver", viewOf(plain), { fileFromFields: written, update: () => ({ version: "v2" }) }, {}, {
         listNames: () => ({ names }),
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
       await fireEvent.click(screen.getByRole("button", { name: "Add a variable" }));
-      await fireEvent.input(screen.getByLabelText("Variable 1 name"), { target: { value: "PLEX_CLAIM" } });
+      await fireEvent.input(screen.getByLabelText("Variable 1 name"), { target: { value: "CLAIM_TOKEN" } });
       await fireEvent.click(secretBox(1));
       await fireEvent.input(valueBox(1), { target: { value: TYPED } });
       expect(valueBox(1).placeholder).toBe("");
-      names = ["jellyfin/PLEX_CLAIM"];
+      names = ["mediaserver/CLAIM_TOKEN"];
       await fireEvent.click(saveButton());
       await vi.waitFor(() => expect(valueBox(1).placeholder).toBe(DOTS));
       expect(valueBox(1).value).toBe("");
-      expect(picker(1).value).toBe("jellyfin/PLEX_CLAIM");
+      expect(picker(1).value).toBe("mediaserver/CLAIM_TOKEN");
     });
 
     it("shows dots on a new value whose secret exists already", async () => {
@@ -666,7 +666,7 @@ describe("WorkloadEditor", () => {
 
     it("unticked, a saved secret's variable asks for a plain value", async () => {
       const fileFromFields = vi.fn(written);
-      renderEditor("#/workloads/jellyfin", viewOf(jellyfin()), { fileFromFields });
+      renderEditor("#/workloads/mediaserver", viewOf(mediaserver()), { fileFromFields });
       await vi.waitFor(() => expect(secretBox(1).checked).toBe(true));
       await fireEvent.click(secretBox(1));
       expect(valueBox(1).type).toBe("text");
@@ -676,13 +676,13 @@ describe("WorkloadEditor", () => {
       await fireEvent.click(tab("File"));
       await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalled());
       expect(fileFromFields.mock.lastCall?.[0].fields?.environment).toMatchObject([
-        { key: "PLEX_CLAIM", value: "claim-in-the-clear", secret: "" },
+        { key: "CLAIM_TOKEN", value: "claim-in-the-clear", secret: "" },
       ]);
     });
 
     it("clears a value typed for a secret once Secret is unticked", async () => {
       renderEditor("#/workloads/new", viewOf());
-      await newSecret("jellyfin", "PLEX_CLAIM");
+      await newSecret("mediaserver", "CLAIM_TOKEN");
       await fireEvent.input(valueBox(1), { target: { value: TYPED } });
       await fireEvent.click(secretBox(1));
       expect(valueBox(1).type).toBe("text");

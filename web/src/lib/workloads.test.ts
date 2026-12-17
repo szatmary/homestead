@@ -205,11 +205,11 @@ describe("the contract", () => {
             image: "busybox",
             allNodes: true,
             failover: Failover.MOVE,
-            environment: [{ key: "PLEX_CLAIM", value: "claim-8d2f", secret: "hello/PLEX_CLAIM" }],
+            environment: [{ key: "CLAIM_TOKEN", value: "claim-8d2f", secret: "hello/CLAIM_TOKEN" }],
           }),
         }),
       ],
-      "the variable PLEX_CLAIM of hello names a secret and has a value",
+      "the variable CLAIM_TOKEN of hello names a secret and has a value",
     ],
     [
       "rows before its image's platforms are read",

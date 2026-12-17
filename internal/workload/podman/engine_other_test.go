@@ -22,7 +22,7 @@ func TestRemoveAllOffLinuxIsNil(t *testing.T) {
 // one, so SyncSecrets returns nil, as a list that names some calls it.
 func TestSyncSecretsOffLinuxIsNil(t *testing.T) {
 	e := mustNew(t)
-	if err := e.SyncSecrets(t.Context(), map[string]string{workload.PodmanSecretName("jellyfin/PLEX_CLAIM", "1"): "jellyfin/PLEX_CLAIM"}); err != nil {
+	if err := e.SyncSecrets(t.Context(), map[string]string{workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "1"): "mediaserver/CLAIM_TOKEN"}); err != nil {
 		t.Fatalf("SyncSecrets = %v, want nil", err)
 	}
 }

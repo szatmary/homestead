@@ -20,7 +20,7 @@ function held(withFolders: boolean, synced: string[] = [], secret = ""): HeldWor
     synced,
     environment: [
       { key: "TZ", value: "Europe/London" },
-      ...(secret === "" ? [] : [{ key: "PLEX_CLAIM", secret }]),
+      ...(secret === "" ? [] : [{ key: "CLAIM_TOKEN", secret }]),
     ],
   });
   return { ...container("web", "nginx", [WorkloadState.RUNNING], { fields }), fields };
@@ -66,7 +66,7 @@ describe("RemoveWorkloadDialog", () => {
   });
 
   it("offers the box for a container with secrets only, whose secrets it deletes", async () => {
-    const p = props(held(false, [], "web/PLEX_CLAIM"));
+    const p = props(held(false, [], "web/CLAIM_TOKEN"));
     render(RemoveWorkloadDialog, { props: p });
     await fireEvent.click(screen.getByRole("checkbox", { name: BOX }));
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));

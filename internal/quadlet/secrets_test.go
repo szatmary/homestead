@@ -12,14 +12,14 @@ import (
 // syntax, with type=env and target= in either order after the name.
 func TestSecretLines(t *testing.T) {
 	file := containerWith(
-		"Secret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM",
+		"Secret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN",
 		"Secret=x,target=VAR,type=env",
 	)
-	def, err := Check("jellyfin", file)
+	def, err := Check("mediaserver", file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []SecretUse{{Name: "jellyfin/PLEX_CLAIM", Target: "PLEX_CLAIM"}, {Name: "x", Target: "VAR"}}
+	want := []SecretUse{{Name: "mediaserver/CLAIM_TOKEN", Target: "CLAIM_TOKEN"}, {Name: "x", Target: "VAR"}}
 	if !reflect.DeepEqual(def.Secrets, want) {
 		t.Errorf("Secrets = %+v, want %+v", def.Secrets, want)
 	}
@@ -61,17 +61,17 @@ func TestSecretRefusals(t *testing.T) {
 // A variable is set once: by one Secret= line, or by Environment=.
 func TestSecretTargetSetTwice(t *testing.T) {
 	problemAt(t, containerWith(
-		"Secret=a,type=env,target=PLEX_CLAIM",
-		"Secret=b,type=env,target=PLEX_CLAIM",
-	), 4, "PLEX_CLAIM is set twice")
+		"Secret=a,type=env,target=CLAIM_TOKEN",
+		"Secret=b,type=env,target=CLAIM_TOKEN",
+	), 4, "CLAIM_TOKEN is set twice")
 	problemAt(t, containerWith(
-		"Environment=TZ=UTC PLEX_CLAIM=x",
-		"Secret=a,type=env,target=PLEX_CLAIM",
-	), 4, "PLEX_CLAIM is set twice")
+		"Environment=TZ=UTC CLAIM_TOKEN=x",
+		"Secret=a,type=env,target=CLAIM_TOKEN",
+	), 4, "CLAIM_TOKEN is set twice")
 	problemAt(t, containerWith(
-		"Secret=a,type=env,target=PLEX_CLAIM",
-		"Environment=PLEX_CLAIM=x",
-	), 4, "PLEX_CLAIM is set twice")
+		"Secret=a,type=env,target=CLAIM_TOKEN",
+		"Environment=CLAIM_TOKEN=x",
+	), 4, "CLAIM_TOKEN is set twice")
 	// Environment= may set a variable twice, as systemd allows.
 	if _, err := Check("x", containerWith("Environment=A=1", "Environment=A=2")); err != nil {
 		t.Errorf("Check of a variable set twice by Environment= = %v, want nil", err)
@@ -98,11 +98,11 @@ func TestLeaveOutRefusesASecretFile(t *testing.T) {
 // The form reads a Secret= line as a variable that takes its value from
 // the secret, with no value: the rows keep the file's order.
 func TestFieldsFromFileReadsSecretRows(t *testing.T) {
-	f, settings, err := FieldsFromFile([]byte(hs + "[Container]\nImage=r.io/x\nEnvironment=TZ=UTC\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\nEnvironment=A=1 B=2\n"))
+	f, settings, err := FieldsFromFile([]byte(hs + "[Container]\nImage=r.io/x\nEnvironment=TZ=UTC\nSecret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\nEnvironment=A=1 B=2\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []EnvVar{{Key: "TZ", Value: "UTC"}, {Key: "PLEX_CLAIM", Secret: "jellyfin/PLEX_CLAIM"}, {Key: "A", Value: "1"}, {Key: "B", Value: "2"}}
+	want := []EnvVar{{Key: "TZ", Value: "UTC"}, {Key: "CLAIM_TOKEN", Secret: "mediaserver/CLAIM_TOKEN"}, {Key: "A", Value: "1"}, {Key: "B", Value: "2"}}
 	if !reflect.DeepEqual(f.Environment, want) {
 		t.Errorf("environment = %+v, want %+v", f.Environment, want)
 	}
@@ -114,9 +114,9 @@ func TestFieldsFromFileReadsSecretRows(t *testing.T) {
 // A secret row is written as a Secret= line, and a file edited keeps every
 // line the change does not touch, Secret= lines as written included.
 func TestFileFromFieldsWritesSecretRows(t *testing.T) {
-	f := Fields{Image: "r.io/x", AllNodes: true, Environment: []EnvVar{{Key: "TZ", Value: "UTC"}, {Key: "PLEX_CLAIM", Secret: "jellyfin/PLEX_CLAIM"}}}
+	f := Fields{Image: "r.io/x", AllNodes: true, Environment: []EnvVar{{Key: "TZ", Value: "UTC"}, {Key: "CLAIM_TOKEN", Secret: "mediaserver/CLAIM_TOKEN"}}}
 	file := newFileOf(t, f)
-	want := hs + "\n[Container]\nImage=r.io/x\nEnvironment=TZ=UTC\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\n"
+	want := hs + "\n[Container]\nImage=r.io/x\nEnvironment=TZ=UTC\nSecret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\n"
 	if string(file) != want {
 		t.Errorf("new file = %q, want %q", file, want)
 	}
@@ -167,7 +167,7 @@ func TestSecretRowRefusals(t *testing.T) {
 		env  []EnvVar
 		want string
 	}{
-		{"a value", []EnvVar{{Key: "PLEX_CLAIM", Value: value, Secret: "jellyfin/PLEX_CLAIM"}}, "a secret's value goes in secret_values"},
+		{"a value", []EnvVar{{Key: "CLAIM_TOKEN", Value: value, Secret: "mediaserver/CLAIM_TOKEN"}}, "a secret's value goes in secret_values"},
 		{"a system secret", []EnvVar{{Key: "X", Secret: "system/ca"}}, "the cluster's own"},
 		{"a bad name", []EnvVar{{Key: "X", Secret: "a b"}}, `the secret's name "a b"`},
 		{"a bad variable", []EnvVar{{Key: "1X", Secret: "x"}}, "1X"},
@@ -188,13 +188,13 @@ func TestSecretRowRefusals(t *testing.T) {
 // RenameSecrets changes the name of each Secret= line, and no other byte;
 // Quadlet keeps the lines as written.
 func TestRenameSecrets(t *testing.T) {
-	file := []byte(hs + "[Container]\r\nImage=r.io/x\r\nSecret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\r\n# Secret=not,type=env,target=A\r\nEnvironment=B=Secret=c\r\nSecret=x,target=VAR,type=env")
+	file := []byte(hs + "[Container]\r\nImage=r.io/x\r\nSecret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\r\n# Secret=not,type=env,target=A\r\nEnvironment=B=Secret=c\r\nSecret=x,target=VAR,type=env")
 	got := RenameSecrets(file, func(name string) string { return "homestead-" + strings.ReplaceAll(name, "/", "-") })
-	want := hs + "[Container]\r\nImage=r.io/x\r\nSecret=homestead-jellyfin-PLEX_CLAIM,type=env,target=PLEX_CLAIM\r\n# Secret=not,type=env,target=A\r\nEnvironment=B=Secret=c\r\nSecret=homestead-x,target=VAR,type=env"
+	want := hs + "[Container]\r\nImage=r.io/x\r\nSecret=homestead-mediaserver-CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\r\n# Secret=not,type=env,target=A\r\nEnvironment=B=Secret=c\r\nSecret=homestead-x,target=VAR,type=env"
 	if string(got) != want {
 		t.Errorf("RenameSecrets = %q, want %q", got, want)
 	}
-	if q := Quadlet(file); !bytes.Contains(q, []byte("Secret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM\r\n")) || !bytes.HasSuffix(q, []byte("Secret=x,target=VAR,type=env")) {
+	if q := Quadlet(file); !bytes.Contains(q, []byte("Secret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\r\n")) || !bytes.HasSuffix(q, []byte("Secret=x,target=VAR,type=env")) {
 		t.Errorf("Quadlet = %q, want the Secret= lines as written", q)
 	}
 }

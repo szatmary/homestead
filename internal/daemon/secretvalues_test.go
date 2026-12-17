@@ -75,24 +75,24 @@ func TestWorkerKeepsTheValuesOfItsLatestList(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
-	wantNoValue(t, worker, "jellyfin/PLEX_CLAIM")
+	wantNoValue(t, worker, "mediaserver/CLAIM_TOKEN")
 
 	list := memberListOf(t, first)
 	list.SecretValues = map[string]join.SecretValue{
-		"jellyfin/PLEX_CLAIM":       {Value: []byte("claim-4471"), Version: "1"},
+		"mediaserver/CLAIM_TOKEN":   {Value: []byte("claim-4471"), Version: "1"},
 		"immich-server/DB_PASSWORD": {Value: []byte("db-9902"), Version: "1"},
 	}
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}
-	wantValue(t, worker, "jellyfin/PLEX_CLAIM", "claim-4471", "1")
+	wantValue(t, worker, "mediaserver/CLAIM_TOKEN", "claim-4471", "1")
 	wantValue(t, worker, "immich-server/DB_PASSWORD", "db-9902", "1")
 
-	list.SecretValues = map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": {Value: []byte("claim-5582"), Version: "2"}}
+	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-5582"), Version: "2"}}
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}
-	wantValue(t, worker, "jellyfin/PLEX_CLAIM", "claim-5582", "2")
+	wantValue(t, worker, "mediaserver/CLAIM_TOKEN", "claim-5582", "2")
 	wantNoValue(t, worker, "immich-server/DB_PASSWORD")
 }
 
@@ -108,7 +108,7 @@ func TestWorkerSavesNoValueInItsMemberList(t *testing.T) {
 	}
 	const value = "zebra-quartz-7731"
 	list := memberListOf(t, first)
-	list.SecretValues = map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": {Value: []byte(value), Version: "1"}}
+	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte(value), Version: "1"}}
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestWorkerSavesNoValueInItsMemberList(t *testing.T) {
 			t.Errorf("members.json holds the value, as %q:\n%s", encoded, saved)
 		}
 	}
-	if bytes.Contains(saved, []byte("jellyfin/PLEX_CLAIM")) {
+	if bytes.Contains(saved, []byte("mediaserver/CLAIM_TOKEN")) {
 		t.Errorf("members.json names the secret:\n%s", saved)
 	}
 }
@@ -135,10 +135,10 @@ func TestWorkerSavesNoValueInItsMemberList(t *testing.T) {
 // one with no record.
 func TestStoreNodeOpensEachValueAtTheCall(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
-	writeSecret(t, core, "jellyfin/PLEX_CLAIM", "claim-4471")
-	wantValue(t, core, "jellyfin/PLEX_CLAIM", "claim-4471", secretVersion(t, core, "jellyfin/PLEX_CLAIM"))
-	writeSecret(t, core, "jellyfin/PLEX_CLAIM", "claim-5582")
-	wantValue(t, core, "jellyfin/PLEX_CLAIM", "claim-5582", secretVersion(t, core, "jellyfin/PLEX_CLAIM"))
+	writeSecret(t, core, "mediaserver/CLAIM_TOKEN", "claim-4471")
+	wantValue(t, core, "mediaserver/CLAIM_TOKEN", "claim-4471", secretVersion(t, core, "mediaserver/CLAIM_TOKEN"))
+	writeSecret(t, core, "mediaserver/CLAIM_TOKEN", "claim-5582")
+	wantValue(t, core, "mediaserver/CLAIM_TOKEN", "claim-5582", secretVersion(t, core, "mediaserver/CLAIM_TOKEN"))
 
 	k, rec, err := secrets.SealRecord(secrets.NewDataKey(), "immich-server/DB_PASSWORD", []byte("db-9902"))
 	if err != nil {
@@ -213,7 +213,7 @@ func TestPromotedWorkerDropsItsValues(t *testing.T) {
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
 	change := promotion(t, first, worker)
-	worker.secretValues.take(map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": {Value: []byte("claim-4471"), Version: "1"}})
+	worker.secretValues.take(map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), Version: "1"}})
 	if err := change.make(); err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func wantSecretValueError(t *testing.T, client secretValuer, name string, code c
 // member, which runs no container.
 func TestLocalSecretValueOfANodeNotAMember(t *testing.T) {
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
-	wantSecretValueError(t, r.client, "jellyfin/PLEX_CLAIM", connect.CodeNotFound, "no container on this node uses jellyfin/PLEX_CLAIM")
+	wantSecretValueError(t, r.client, "mediaserver/CLAIM_TOKEN", connect.CodeNotFound, "no container on this node uses mediaserver/CLAIM_TOKEN")
 }
 
 // A node that holds a store gives the value of a secret that a container in
@@ -276,16 +276,16 @@ func TestLocalSecretValueOfANodeNotAMember(t *testing.T) {
 func TestLocalSecretValueOnAStoreNode(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	l := localService{&Daemon{state: Member, core: core}}
-	writeWorkload(t, core, "jellyfin", secretFile("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
-	writeAssignment(t, core, "jellyfin", core.ID())
-	writeSecret(t, core, "jellyfin/PLEX_CLAIM", "claim-4471\n ")
+	writeWorkload(t, core, "mediaserver", secretFile("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
+	writeAssignment(t, core, "mediaserver", core.ID())
+	writeSecret(t, core, "mediaserver/CLAIM_TOKEN", "claim-4471\n ")
 	writeSecret(t, core, "immich-server/DB_PASSWORD", "db-9902")
-	wantSecretValue(t, l, "jellyfin/PLEX_CLAIM", "claim-4471\n ")
+	wantSecretValue(t, l, "mediaserver/CLAIM_TOKEN", "claim-4471\n ")
 	wantSecretValueError(t, l, "immich-server/DB_PASSWORD", connect.CodeNotFound, "no container on this node uses immich-server/DB_PASSWORD")
 	wantSecretValueError(t, l, secrets.SecretSetupCode, connect.CodeNotFound, "no container on this node uses "+secrets.SecretSetupCode)
 
-	writeAssignment(t, core, "jellyfin", uuid.New())
-	wantSecretValueError(t, l, "jellyfin/PLEX_CLAIM", connect.CodeNotFound, "no container on this node uses jellyfin/PLEX_CLAIM")
+	writeAssignment(t, core, "mediaserver", uuid.New())
+	wantSecretValueError(t, l, "mediaserver/CLAIM_TOKEN", connect.CodeNotFound, "no container on this node uses mediaserver/CLAIM_TOKEN")
 }
 
 // A member with no list of its containers yet, as just after the daemon
@@ -297,19 +297,19 @@ func TestLocalSecretValueOnAWorker(t *testing.T) {
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
 	l := localService{&Daemon{state: Member, core: worker}}
-	wantSecretValueError(t, l, "jellyfin/PLEX_CLAIM", connect.CodeUnavailable, "no list of containers yet")
+	wantSecretValueError(t, l, "mediaserver/CLAIM_TOKEN", connect.CodeUnavailable, "no list of containers yet")
 
-	writeWorkload(t, first, "jellyfin", secretFile("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
-	writeAssignment(t, first, "jellyfin", worker.ID())
+	writeWorkload(t, first, "mediaserver", secretFile("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
+	writeAssignment(t, first, "mediaserver", worker.ID())
 	list := memberListOf(t, first)
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}
-	wantSecretValueError(t, l, "jellyfin/PLEX_CLAIM", connect.CodeFailedPrecondition, "no value yet for jellyfin/PLEX_CLAIM")
+	wantSecretValueError(t, l, "mediaserver/CLAIM_TOKEN", connect.CodeFailedPrecondition, "no value yet for mediaserver/CLAIM_TOKEN")
 
-	list.SecretValues = map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": {Value: []byte("claim-4471"), Version: "7.0.a"}}
+	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), Version: "7.0.a"}}
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}
-	wantSecretValue(t, l, "jellyfin/PLEX_CLAIM", "claim-4471")
+	wantSecretValue(t, l, "mediaserver/CLAIM_TOKEN", "claim-4471")
 }

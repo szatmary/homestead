@@ -441,21 +441,21 @@ describe("a draft's secrets", () => {
   const TYPED = "claim-8d2f";
   const encoded = (value: string) => new TextEncoder().encode(value);
 
-  // The fields of jellyfin, its variable PLEX_CLAIM taken from secret.
+  // The fields of mediaserver, its variable CLAIM_TOKEN taken from secret.
   function fieldsNaming(secret: string): FieldsAnswer {
     return {
       fields: {
-        image: "jellyfin/jellyfin",
+        image: "mediaserver/mediaserver",
         allNodes: true,
         failover: Failover.MOVE,
-        environment: [{ key: "PLEX_CLAIM", secret }],
+        environment: [{ key: "CLAIM_TOKEN", secret }],
       },
     };
   }
 
-  // Ticks Secret on a new variable, PLEX_CLAIM, and types its value.
+  // Ticks Secret on a new variable, CLAIM_TOKEN, and types its value.
   function typed(h: Harness): void {
-    h.draft.form.environment.push({ key: "PLEX_CLAIM", value: TYPED, secret: true, secretName: NEW_VALUE });
+    h.draft.form.environment.push({ key: "CLAIM_TOKEN", value: TYPED, secret: true, secretName: NEW_VALUE });
     h.draft.formEdited();
   }
 
@@ -467,17 +467,17 @@ describe("a draft's secrets", () => {
   }
 
   it("gives the values typed by the secret's name, as UTF-8, and none for a secret left alone", () => {
-    const h = harness("jellyfin");
+    const h = harness("mediaserver");
     h.draft.form.environment.push(
-      { key: "PLEX_CLAIM", value: "claim-ü", secret: true, secretName: NEW_VALUE },
+      { key: "CLAIM_TOKEN", value: "claim-ü", secret: true, secretName: NEW_VALUE },
       { key: "DB_PASSWORD", value: "", secret: true, secretName: "immich-server/DB_PASSWORD" },
       { key: "TZ", value: "Europe/London", secret: false, secretName: NEW_VALUE },
     );
-    expect(h.draft.secretValues()).toEqual({ "jellyfin/PLEX_CLAIM": encoded("claim-ü") });
+    expect(h.draft.secretValues()).toEqual({ "mediaserver/CLAIM_TOKEN": encoded("claim-ü") });
   });
 
   it("refuses two different values typed for one secret", () => {
-    const h = harness("jellyfin");
+    const h = harness("mediaserver");
     h.draft.form.environment.push(
       { key: "DB_PASSWORD", value: "one", secret: true, secretName: "immich-server/DB_PASSWORD" },
       { key: "DB_PASS", value: "two", secret: true, secretName: "immich-server/DB_PASSWORD" },
@@ -486,53 +486,53 @@ describe("a draft's secrets", () => {
   });
 
   it("keeps a value typed when a read of the file replaces the form, while the file names its secret", async () => {
-    const h = harness("jellyfin");
+    const h = harness("mediaserver");
     typed(h);
     await fileWritten(h, 0);
     h.draft.editFile("the file, edited");
     h.draft.show("form");
-    (await asked(h.fileCalls, 0)).answer.resolve(fieldsNaming("jellyfin/PLEX_CLAIM"));
+    (await asked(h.fileCalls, 0)).answer.resolve(fieldsNaming("mediaserver/CLAIM_TOKEN"));
     await vi.waitFor(() => expect(h.draft.edited).toBeNull());
     expect(h.draft.form.environment).toEqual([
-      { key: "PLEX_CLAIM", value: TYPED, secret: true, secretName: "jellyfin/PLEX_CLAIM" },
+      { key: "CLAIM_TOKEN", value: TYPED, secret: true, secretName: "mediaserver/CLAIM_TOKEN" },
     ]);
 
     h.draft.show("file");
     h.draft.editFile("the file, naming another secret");
     h.draft.show("form");
-    (await asked(h.fileCalls, 1)).answer.resolve(fieldsNaming("jellyfin/PLEX_TOKEN"));
+    (await asked(h.fileCalls, 1)).answer.resolve(fieldsNaming("mediaserver/SERVER_TOKEN"));
     await vi.waitFor(() => expect(h.draft.edited).toBeNull());
     expect(h.draft.form.environment[0]?.value).toBe("");
     expect(h.draft.secretValues()).toEqual({});
   });
 
   it("reads the File tab's text before a save while a value is typed, so that a value goes only with a file that names its secret", async () => {
-    const h = harness("jellyfin");
+    const h = harness("mediaserver");
     typed(h);
     await fileWritten(h, 0);
-    h.draft.editFile("[Container]\nImage=jellyfin/jellyfin\n");
+    h.draft.editFile("[Container]\nImage=mediaserver/mediaserver\n");
     const saved = h.draft.fileToSave();
-    (await asked(h.fileCalls, 0)).answer.resolve(fieldsWith("jellyfin/jellyfin"));
-    expect(await saved).toBe("[Container]\nImage=jellyfin/jellyfin\n");
+    (await asked(h.fileCalls, 0)).answer.resolve(fieldsWith("mediaserver/mediaserver"));
+    expect(await saved).toBe("[Container]\nImage=mediaserver/mediaserver\n");
     expect(h.draft.secretValues()).toEqual({});
   });
 
   it("names a new value's secret after the container's name, and writes the file again when it changes", async () => {
-    const h = harness("jelly");
+    const h = harness("videos");
     typed(h);
     h.draft.show("file");
     expect((await asked(h.formCalls, 0)).req.fields?.environment).toMatchObject([
-      { key: "PLEX_CLAIM", value: "", secret: "jelly/PLEX_CLAIM" },
+      { key: "CLAIM_TOKEN", value: "", secret: "videos/CLAIM_TOKEN" },
     ]);
-    nth(h.formCalls, 0).answer.resolve({ file: "the file for jelly" });
+    nth(h.formCalls, 0).answer.resolve({ file: "the file for videos" });
     await vi.waitFor(() => expect(h.draft.edited).toBeNull());
-    h.draft.rename("jellyfin");
-    expect(h.draft.name).toBe("jellyfin");
+    h.draft.rename("mediaserver");
+    expect(h.draft.name).toBe("mediaserver");
     h.draft.show("file");
     expect((await asked(h.formCalls, 1)).req.fields?.environment).toMatchObject([
-      { key: "PLEX_CLAIM", value: "", secret: "jellyfin/PLEX_CLAIM" },
+      { key: "CLAIM_TOKEN", value: "", secret: "mediaserver/CLAIM_TOKEN" },
     ]);
-    expect(h.draft.secretValues()).toEqual({ "jellyfin/PLEX_CLAIM": encoded(TYPED) });
+    expect(h.draft.secretValues()).toEqual({ "mediaserver/CLAIM_TOKEN": encoded(TYPED) });
   });
 
   it("writes nothing on a rename while no new value waits for the name, or while the file has problems", async () => {
@@ -547,27 +547,27 @@ describe("a draft's secrets", () => {
     h.draft.show("form");
     (await asked(h.fileCalls, 0)).answer.resolve({ problems: [{ line: 1, message: "not a section" }] });
     await vi.waitFor(() => expect(h.draft.edited).toBeNull());
-    h.draft.rename("jellyfin");
+    h.draft.rename("mediaserver");
     expect(h.draft.edited).toBeNull();
     expect(h.draft.file).toBe("broken");
   });
 
   it("carries no value typed over to a file loaded in place of the definition", async () => {
-    const h = harness("jellyfin");
+    const h = harness("mediaserver");
     typed(h);
-    h.draft.loadFile("the jellyfin file, dropped");
-    (await asked(h.fileCalls, 0)).answer.resolve(fieldsNaming("jellyfin/PLEX_CLAIM"));
+    h.draft.loadFile("the mediaserver file, dropped");
+    (await asked(h.fileCalls, 0)).answer.resolve(fieldsNaming("mediaserver/CLAIM_TOKEN"));
     await vi.waitFor(() => expect(h.draft.edited).toBeNull());
     expect(h.draft.form.environment[0]?.value).toBe("");
     expect(h.draft.secretValues()).toEqual({});
   });
 
   it("once saved, forgets the values typed, and names each new value's secret as it was saved", () => {
-    const h = harness("jellyfin");
+    const h = harness("mediaserver");
     typed(h);
     h.draft.saved();
     expect(h.draft.form.environment).toEqual([
-      { key: "PLEX_CLAIM", value: "", secret: true, secretName: "jellyfin/PLEX_CLAIM" },
+      { key: "CLAIM_TOKEN", value: "", secret: true, secretName: "mediaserver/CLAIM_TOKEN" },
     ]);
     expect(h.draft.secretValues()).toEqual({});
   });
@@ -705,32 +705,32 @@ describe("the form's fields", () => {
 
   it("round-trip a variable that names a secret, which has no value either way", () => {
     const fields = create(WorkloadFieldsSchema, {
-      image: "jellyfin/jellyfin",
+      image: "mediaserver/mediaserver",
       copies: 1,
       failover: Failover.MOVE,
       environment: [
         { key: "TZ", value: "Europe/London" },
-        { key: "PLEX_CLAIM", secret: "jellyfin/PLEX_CLAIM" },
+        { key: "CLAIM_TOKEN", secret: "mediaserver/CLAIM_TOKEN" },
       ],
     });
     const form = formOf(fields);
     expect(form.environment).toEqual([
       { key: "TZ", value: "Europe/London", secret: false, secretName: NEW_VALUE },
-      { key: "PLEX_CLAIM", value: "", secret: true, secretName: "jellyfin/PLEX_CLAIM" },
+      { key: "CLAIM_TOKEN", value: "", secret: true, secretName: "mediaserver/CLAIM_TOKEN" },
     ]);
-    expect(fieldsOf(form, "jellyfin")).toEqual(fields);
+    expect(fieldsOf(form, "mediaserver")).toEqual(fields);
   });
 
   it("send the name of a secret and never a value typed for it, naming a new value's secret after the container and the variable", () => {
     const form = blankForm();
-    form.image = "jellyfin/jellyfin";
+    form.image = "mediaserver/mediaserver";
     form.environment = [
-      { key: "PLEX_CLAIM", value: "claim-8d2f", secret: true, secretName: NEW_VALUE },
+      { key: "CLAIM_TOKEN", value: "claim-8d2f", secret: true, secretName: NEW_VALUE },
       { key: "DB_PASSWORD", value: "hunter2", secret: true, secretName: "immich-server/DB_PASSWORD" },
     ];
-    expect(fieldsOf(form, "jellyfin")).toMatchObject({
+    expect(fieldsOf(form, "mediaserver")).toMatchObject({
       environment: [
-        { key: "PLEX_CLAIM", value: "", secret: "jellyfin/PLEX_CLAIM" },
+        { key: "CLAIM_TOKEN", value: "", secret: "mediaserver/CLAIM_TOKEN" },
         { key: "DB_PASSWORD", value: "", secret: "immich-server/DB_PASSWORD" },
       ],
     });
@@ -738,23 +738,23 @@ describe("the form's fields", () => {
 
   it("name a new value's secret only once the container has a name", () => {
     const form = blankForm();
-    form.environment = [{ key: "PLEX_CLAIM", value: "", secret: true, secretName: NEW_VALUE }];
+    form.environment = [{ key: "CLAIM_TOKEN", value: "", secret: true, secretName: NEW_VALUE }];
     const result = fieldsOf(form, "");
     if (!Array.isArray(result)) throw new Error("expected problems");
     expect(result.map((p) => [p.line, p.message])).toEqual([[0, "name the container first: new secrets take its name"]]);
-    form.environment = [{ key: "PLEX_CLAIM", value: "", secret: true, secretName: "immich-server/DB_PASSWORD" }];
+    form.environment = [{ key: "CLAIM_TOKEN", value: "", secret: true, secretName: "immich-server/DB_PASSWORD" }];
     expect(fieldsOf(form, "")).toMatchObject({ environment: [{ secret: "immich-server/DB_PASSWORD" }] });
   });
 
   it("break the contract with a variable that names a secret and has a value", () => {
     const fields = create(WorkloadFieldsSchema, {
-      image: "jellyfin/jellyfin",
+      image: "mediaserver/mediaserver",
       allNodes: true,
       failover: Failover.MOVE,
-      environment: [{ key: "PLEX_CLAIM", value: "claim-8d2f", secret: "jellyfin/PLEX_CLAIM" }],
+      environment: [{ key: "CLAIM_TOKEN", value: "claim-8d2f", secret: "mediaserver/CLAIM_TOKEN" }],
     });
     expect(() => formOf(fields)).toThrow(
-      "The server broke the API's contract: the variable PLEX_CLAIM names a secret and has a value.",
+      "The server broke the API's contract: the variable CLAIM_TOKEN names a secret and has a value.",
     );
   });
 

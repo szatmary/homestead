@@ -387,7 +387,7 @@ func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, error) {
 // or its group, for anyone on the node who can reach it. A folder keeps the
 // setgid asked for, which runs nothing: it gives what is made in it the
 // folder's group, and apps that share a folder among their accounts check
-// for it (GitLab's repositories are 2770). Through a mount, which is nosuid,
+// for it (a git server's repositories are 2770). Through a mount, which is nosuid,
 // a file's setuid or setgid does nothing. os.Root and os.File spell sticky
 // and setgid with bits of their own.
 func fileMode(mode uint32, dir bool) os.FileMode {

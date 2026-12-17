@@ -162,7 +162,7 @@ No call returns a secret's value.
 | `WorkloadsService/ImageFolders`   | write  | Lists the folders an image names as its volumes.                                          |
 
 A container's environment variable can take its value from a secret: the
-file's line `Secret=jellyfin/PLEX_CLAIM,type=env,target=PLEX_CLAIM`.
+file's line `Secret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN`.
 
 - In the fields, that variable is a row with `secret` set to the secret's
   name, and `value` empty. No answer carries a secret's value.

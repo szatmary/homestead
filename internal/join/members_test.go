@@ -651,12 +651,12 @@ func sentValues(msg *pb.MembersResponse) []string {
 // gets the values by name.
 func TestMemberListCarriesTheCallersSecretValues(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
-	writeSecret(t, l.core, "jellyfin/PLEX_CLAIM", "claim-4471")
+	writeSecret(t, l.core, "mediaserver/CLAIM_TOKEN", "claim-4471")
 	writeSecret(t, l.core, "immich-server/DB_PASSWORD", "db-9902")
 	writeSecret(t, l.core, "unused", "nobody-1234")
-	writeWorkloadFile(t, l.core, "jellyfin", usingSecret("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
+	writeWorkloadFile(t, l.core, "mediaserver", usingSecret("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
 	writeWorkloadFile(t, l.core, "immich-server", usingSecret("immich-server/DB_PASSWORD", "DB_PASSWORD"))
-	writeAssignment(t, l.core, "jellyfin", l.worker.ID)
+	writeAssignment(t, l.core, "mediaserver", l.worker.ID)
 	writeAssignment(t, l.core, "immich-server", l.server.ID)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -666,17 +666,17 @@ func TestMemberListCarriesTheCallersSecretValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := sentValues(msg), []string{"jellyfin/PLEX_CLAIM=claim-4471@" + secretVersion(t, l.core, "jellyfin/PLEX_CLAIM")}; !slices.Equal(got, want) {
+	if got, want := sentValues(msg), []string{"mediaserver/CLAIM_TOKEN=claim-4471@" + secretVersion(t, l.core, "mediaserver/CLAIM_TOKEN")}; !slices.Equal(got, want) {
 		t.Fatalf("the list carries the values %q, want %q", got, want)
 	}
 
-	first := secretVersion(t, l.core, "jellyfin/PLEX_CLAIM")
-	writeSecret(t, l.core, "jellyfin/PLEX_CLAIM", "claim-5582")
+	first := secretVersion(t, l.core, "mediaserver/CLAIM_TOKEN")
+	writeSecret(t, l.core, "mediaserver/CLAIM_TOKEN", "claim-5582")
 	if msg, err = stream.Receive(); err != nil {
 		t.Fatal(err)
 	}
-	second := secretVersion(t, l.core, "jellyfin/PLEX_CLAIM")
-	if got, want := sentValues(msg), []string{"jellyfin/PLEX_CLAIM=claim-5582@" + second}; second == first || !slices.Equal(got, want) {
+	second := secretVersion(t, l.core, "mediaserver/CLAIM_TOKEN")
+	if got, want := sentValues(msg), []string{"mediaserver/CLAIM_TOKEN=claim-5582@" + second}; second == first || !slices.Equal(got, want) {
 		t.Fatalf("the list after a new value carries %q, want %q, at a new version", got, want)
 	}
 
@@ -684,7 +684,7 @@ func TestMemberListCarriesTheCallersSecretValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": {Value: []byte("claim-5582"), Version: second}}
+	want := map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-5582"), Version: second}}
 	if !reflect.DeepEqual(list.SecretValues, want) {
 		t.Fatalf("MemberList.SecretValues = %v, want %v", list.SecretValues, want)
 	}
@@ -695,20 +695,20 @@ func TestMemberListCarriesTheCallersSecretValues(t *testing.T) {
 // caller, and the record's arrival sends the list again, with its value.
 func TestMembersSendsAValueOnceItsRecordComes(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
-	writeWorkloadFile(t, l.core, "jellyfin", usingSecret("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
-	writeAssignment(t, l.core, "jellyfin", l.worker.ID)
+	writeWorkloadFile(t, l.core, "mediaserver", usingSecret("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
+	writeAssignment(t, l.core, "mediaserver", l.worker.ID)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	stream := l.members(t, ctx)
 	if msg, err := stream.Receive(); err != nil || len(msg.GetSecretValues()) != 0 {
 		t.Fatalf("the list before the secret's record: %q, %v; want no value", sentValues(msg), err)
 	}
-	writeSecret(t, l.core, "jellyfin/PLEX_CLAIM", "claim-4471")
+	writeSecret(t, l.core, "mediaserver/CLAIM_TOKEN", "claim-4471")
 	msg, err := stream.Receive()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := sentValues(msg), []string{"jellyfin/PLEX_CLAIM=claim-4471@" + secretVersion(t, l.core, "jellyfin/PLEX_CLAIM")}; !slices.Equal(got, want) {
+	if got, want := sentValues(msg), []string{"mediaserver/CLAIM_TOKEN=claim-4471@" + secretVersion(t, l.core, "mediaserver/CLAIM_TOKEN")}; !slices.Equal(got, want) {
 		t.Fatalf("the list once the record came carries %q, want %q", got, want)
 	}
 }
@@ -718,17 +718,17 @@ func TestMembersSendsAValueOnceItsRecordComes(t *testing.T) {
 // the list again later, or from another node.
 func TestMembersEndsAtAValueItCannotOpen(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
-	k, rec, err := secrets.SealRecord(secrets.NewDataKey(), "jellyfin/PLEX_CLAIM", []byte("claim-4471"))
+	k, rec, err := secrets.SealRecord(secrets.NewDataKey(), "mediaserver/CLAIM_TOKEN", []byte("claim-4471"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := l.core.Write(k, rec); err != nil {
 		t.Fatal(err)
 	}
-	writeWorkloadFile(t, l.core, "jellyfin", usingSecret("jellyfin/PLEX_CLAIM", "PLEX_CLAIM"))
-	writeAssignment(t, l.core, "jellyfin", l.worker.ID)
+	writeWorkloadFile(t, l.core, "mediaserver", usingSecret("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
+	writeAssignment(t, l.core, "mediaserver", l.worker.ID)
 	_, err = l.members(t, t.Context()).Receive()
-	wantCode(t, err, connect.CodeUnavailable, "jellyfin/PLEX_CLAIM")
+	wantCode(t, err, connect.CodeUnavailable, "mediaserver/CLAIM_TOKEN")
 }
 
 // FollowMembers ends with an error at a list that carries a secret value it
@@ -741,7 +741,7 @@ func TestCheckListRefusesBadSecretValues(t *testing.T) {
 	good := func(name string) *pb.SecretValue {
 		return &pb.SecretValue{Name: name, Value: []byte(value), Version: "1765900000000.0." + l.server.ID.String()}
 	}
-	empty, large, unversioned := good("jellyfin/PLEX_CLAIM"), good("jellyfin/PLEX_CLAIM"), good("jellyfin/PLEX_CLAIM")
+	empty, large, unversioned := good("mediaserver/CLAIM_TOKEN"), good("mediaserver/CLAIM_TOKEN"), good("mediaserver/CLAIM_TOKEN")
 	empty.Value = nil
 	large.Value = []byte(strings.Repeat(value, records.MaxSecretBytes/len(value)+1))
 	unversioned.Version = ""
@@ -750,11 +750,11 @@ func TestCheckListRefusesBadSecretValues(t *testing.T) {
 		secret string
 	}{
 		"the cluster's own":     {[]*pb.SecretValue{good("system/ca-key")}, "system/ca-key"},
-		"a name the rule bars":  {[]*pb.SecretValue{good("jellyfin//PLEX_CLAIM")}, "jellyfin//PLEX_CLAIM"},
-		"an empty value":        {[]*pb.SecretValue{empty}, "jellyfin/PLEX_CLAIM"},
-		"a value too large":     {[]*pb.SecretValue{large}, "jellyfin/PLEX_CLAIM"},
-		"no version":            {[]*pb.SecretValue{unversioned}, "jellyfin/PLEX_CLAIM"},
-		"a secret listed twice": {[]*pb.SecretValue{good("jellyfin/PLEX_CLAIM"), good("jellyfin/PLEX_CLAIM")}, "jellyfin/PLEX_CLAIM"},
+		"a name the rule bars":  {[]*pb.SecretValue{good("mediaserver//CLAIM_TOKEN")}, "mediaserver//CLAIM_TOKEN"},
+		"an empty value":        {[]*pb.SecretValue{empty}, "mediaserver/CLAIM_TOKEN"},
+		"a value too large":     {[]*pb.SecretValue{large}, "mediaserver/CLAIM_TOKEN"},
+		"no version":            {[]*pb.SecretValue{unversioned}, "mediaserver/CLAIM_TOKEN"},
+		"a secret listed twice": {[]*pb.SecretValue{good("mediaserver/CLAIM_TOKEN"), good("mediaserver/CLAIM_TOKEN")}, "mediaserver/CLAIM_TOKEN"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			addr := servePeer(t, l.server, withWorkloads{core: l.core, secretValues: tc.sent})
@@ -778,7 +778,7 @@ func TestSecretValueNeverPrintsItsValue(t *testing.T) {
 			t.Errorf("fmt %s shows %q, which holds the value", verb, got)
 		}
 	}
-	if got := fmt.Sprintf("%v", map[string]join.SecretValue{"jellyfin/PLEX_CLAIM": v}); strings.Contains(got, "claim-4471") {
+	if got := fmt.Sprintf("%v", map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": v}); strings.Contains(got, "claim-4471") {
 		t.Errorf("a map of values prints as %q, which holds the value", got)
 	}
 	var logged strings.Builder

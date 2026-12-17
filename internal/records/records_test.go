@@ -637,8 +637,8 @@ func TestSecretRuleErrors(t *testing.T) {
 // typed in the container form is named <container>/<VARIABLE>. The rest of
 // the rule stands, and its error lists the characters a name takes.
 func TestCheckSecretNameAllowsCapitals(t *testing.T) {
-	if err := CheckSecretName("jellyfin/PLEX_CLAIM"); err != nil {
-		t.Errorf("CheckSecretName(jellyfin/PLEX_CLAIM) = %v, want nil", err)
+	if err := CheckSecretName("mediaserver/CLAIM_TOKEN"); err != nil {
+		t.Errorf("CheckSecretName(mediaserver/CLAIM_TOKEN) = %v, want nil", err)
 	}
 	for _, name := range []string{"a b", "/x", "x//y"} {
 		if err := CheckSecretName(name); !errors.Is(err, ErrInvalidName) {

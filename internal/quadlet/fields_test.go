@@ -56,7 +56,7 @@ func TestFieldsFromWhoami(t *testing.T) {
 	want := Fields{
 		Image:       "docker.io/traefik/whoami:latest",
 		Ports:       []Port{{8089, 80, "tcp"}},
-		Environment: []EnvVar{{Key: "TZ", Value: "America/Los_Angeles"}},
+		Environment: []EnvVar{{Key: "TZ", Value: "Europe/Lisbon"}},
 		AllNodes:    true,
 	}
 	if !reflect.DeepEqual(f, want) {
@@ -232,7 +232,7 @@ func TestNewFile(t *testing.T) {
 		Image:       "docker.io/traefik/whoami:latest",
 		Command:     "--port 80",
 		Ports:       []Port{{8089, 80, "tcp"}, {53, 53, "udp"}},
-		Environment: []EnvVar{{Key: "TZ", Value: "America/Los_Angeles"}},
+		Environment: []EnvVar{{Key: "TZ", Value: "Europe/Lisbon"}},
 		AllNodes:    true,
 	}
 	got, err := FileFromFields(f, nil)
@@ -240,7 +240,7 @@ func TestNewFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/traefik/whoami:latest\n" +
-		"Exec=--port 80\nPublishPort=8089:80\nPublishPort=53:53/udp\nEnvironment=TZ=America/Los_Angeles\n"
+		"Exec=--port 80\nPublishPort=8089:80\nPublishPort=53:53/udp\nEnvironment=TZ=Europe/Lisbon\n"
 	if string(got) != want {
 		t.Errorf("got %q\nwant %q", got, want)
 	}

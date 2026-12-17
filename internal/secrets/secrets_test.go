@@ -250,7 +250,7 @@ func TestSealRefusesAMalformedName(t *testing.T) {
 			t.Errorf("SealRecord of a secret named %q = %v, want records.ErrInvalidName", name, err)
 		}
 	}
-	for _, name := range []string{SecretCAKey, SecretWebCAKey, SecretAdminPassword, SecretSetupCode, "app/db.password_2-x", "jellyfin/PLEX_CLAIM"} {
+	for _, name := range []string{SecretCAKey, SecretWebCAKey, SecretAdminPassword, SecretSetupCode, "app/db.password_2-x", "mediaserver/CLAIM_TOKEN"} {
 		if _, err := Open(dk, name, mustSeal(t, dk, name, "x")); err != nil {
 			t.Errorf("a secret named %q does not seal and open: %v", name, err)
 		}
