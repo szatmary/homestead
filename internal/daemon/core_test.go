@@ -33,6 +33,7 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -69,6 +70,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Registry:      newFakeRegistry(),
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     noFixHelper,
+		Services:      servicestest.New(),
 		Log:           slog.New(slog.DiscardHandler),
 	}
 }

@@ -78,6 +78,11 @@ message JoinStartRequest {
   string hostname = 6; // as NodeRecord.hostname
   Facts facts = 7;
   bytes commit = 8; // joincode.Commit of the joining node's nonce, 32 bytes
+  // The joining node's Podman check, which its PENDING record keeps
+  // (NodeRecord.pending_podman). Unset when its Doctor has no Podman check,
+  // as on an OS Homestead runs no Podman on: such a node may be approved as a
+  // worker only.
+  PodmanCheck podman = 9;
 }
 
 message JoinStartResponse {

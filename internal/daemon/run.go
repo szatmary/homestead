@@ -34,8 +34,10 @@ import (
 // platforms of their images, and claims the cluster's name, while it leads
 // (housekeep, runPlacer, runPlatformReader, holdClusterName), keeps what it
 // holds in memory in step with its store, watches its own role (watchRole),
-// and seals its store once it holds the data key (sealStore); a worker
-// follows the member list instead (followMembers). Run returns nil once ctx
+// and seals its store once it holds the data key (sealStore), and runs the
+// services container (runServices); a worker follows the member list
+// instead (followMembers), and removes the services container
+// (removeServices). Run returns nil once ctx
 // has ended and everything it started has stopped, the calls it was serving
 // included; its containers run on (spec §6.4, "Leaving").
 //
@@ -158,7 +160,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("saving peer addresses", func() error { return c.savePeers(ctx) })
 	tasks.start("certificate renewal", func() error { return c.renewCerts(ctx) })
 	tasks.start("discovery", func() error { return c.findPeers(ctx) })
-	tasks.start("the doctor", func() error { return c.runDoctor(ctx) })
+	tasks.start("the doctor", func() error { return c.runDoctor(ctx, h != nil) })
 	tasks.start("share folders", func() error { return c.shareFolders.run(ctx) })
 	tasks.start("root's jobs", func() error { return c.runFixes(ctx) })
 	tasks.start("the storage-client's shares", func() error { return c.folders.watchShares(ctx) })
@@ -182,8 +184,10 @@ func (c *Core) runRole(ctx context.Context) error {
 		}
 		tasks.start("the role watch", func() error { return c.watchRole(ctx, h) })
 		tasks.start("sealing the store", func() error { return c.sealStore(ctx, h) })
+		tasks.start("the services container", func() error { return c.runServices(ctx) })
 	} else {
 		tasks.start("the member list", func() error { return c.followMembers(ctx) })
+		tasks.start("the services container", func() error { return c.removeServices(ctx) })
 	}
 
 	<-ctx.Done()

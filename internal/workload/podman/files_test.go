@@ -3,6 +3,7 @@ package podman
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -420,5 +421,34 @@ func TestPodmanCheck(t *testing.T) {
 	}
 	if got := podmanCheck("", missing, nil); got.Fix != "install Podman 4.9 or later" {
 		t.Errorf("missing on an unknown OS = %+v, want the general fix", got)
+	}
+}
+
+// A Mac's Podman is the one Podman's own installer puts at
+// rootfix.MacPodmanPath, which homestead fix installs: missing, its fix is
+// FixCommand. The services container's machine needs Podman 5.0 or later.
+// A Mac runs no container of its own, so a failure holds none back.
+func TestMacPodmanCheck(t *testing.T) {
+	missing := &fs.PathError{Op: "fork/exec", Path: "/opt/podman/bin/podman", Err: fs.ErrNotExist}
+	for _, tc := range []struct {
+		name string
+		out  string
+		err  error
+		want doctor.Check
+	}{
+		{"missing", "", missing, doctor.Check{Name: doctor.PodmanCheck, Found: "not installed", Fix: doctor.FixCommand, Contained: true}},
+		{"too old", "podman version 4.9.3\n", nil, doctor.Check{Name: doctor.PodmanCheck, Found: "4.9.3", Fix: "the services need Podman 5.0 or later; this node has 4.9.3", Contained: true}},
+		{"minimum", "podman version 5.0.0\n", nil, doctor.Check{Name: doctor.PodmanCheck, OK: true, Found: "5.0.0"}},
+		{"newer", "podman version 5.8.9\n", nil, doctor.Check{Name: doctor.PodmanCheck, OK: true, Found: "5.8.9"}},
+	} {
+		if got := macPodmanCheck(tc.out, tc.err); !got.Equal(tc.want) {
+			t.Errorf("%s: macPodmanCheck = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	if got := macPodmanCheck("", errors.New("exit status 125")); got.OK || got.Found == "" || got.Fix == "" || !got.Contained {
+		t.Errorf("a failing podman = %+v, want a failed check saying what happened, holding no container back", got)
+	}
+	if got := macPodmanCheck("hello", nil); got.OK || got.Found == "" || got.Fix != "install Podman 5.0 or later" {
+		t.Errorf("unreadable version = %+v, want a failed check, with the general fix", got)
 	}
 }

@@ -47,9 +47,11 @@ const removeWorkloadsTimeout = 30 * time.Second
 
 // runDoctor runs the Doctor's checks on this node (workload.Engine.Checks) at
 // once, and then every doctorInterval, and as doctorDue wakes it, until ctx
-// ends, and takes in the results of each run (takeChecks). A run that ctx
-// ends is not taken in: what it found is the end of ctx, not the node.
-func (c *Core) runDoctor(ctx context.Context) error {
+// ends, and takes in the results of each run (takeChecks). On a node that
+// holds a store, the checks include the services container's
+// (ServicesSupervisor.Check). A run that ctx ends is not taken in: what it
+// found is the end of ctx, not the node.
+func (c *Core) runDoctor(ctx context.Context, holds bool) error {
 	tick := c.cfg.Clock.NewTicker(doctorInterval)
 	defer tick.Stop()
 	for {
@@ -59,6 +61,9 @@ func (c *Core) runDoctor(ctx context.Context) error {
 		default:
 		}
 		checks := append(c.cfg.Engine.Checks(ctx), c.reconciler.LowPortsCheck(ctx))
+		if holds {
+			checks = append(checks, c.cfg.Services.Check(ctx))
+		}
 		if devs, shown := c.reconciler.DevicesCheck(ctx); shown {
 			checks = append(checks, devs)
 		}

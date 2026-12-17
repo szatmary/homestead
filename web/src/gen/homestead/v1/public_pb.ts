@@ -555,7 +555,8 @@ export type Node = Message<"homestead.v1.Node"> & {
 
   /**
    * The priority the Approve dialog offers first: NEVER for a machine with a
-   * battery, otherwise NORMAL. UNSPECIFIED unless PENDING.
+   * battery, a disk that isn't encrypted, or a Podman check that did not
+   * pass (checks), otherwise NORMAL. UNSPECIFIED unless PENDING.
    *
    * @generated from field: homestead.v1.Priority default_priority = 18;
    */
@@ -564,9 +565,11 @@ export type Node = Message<"homestead.v1.Node"> & {
   /**
    * The node's latest Doctor checks: what it found of what it needs to run
    * containers, in the order it reports them. For the answering node, its own
-   * latest; for another, those in its latest heartbeat. Empty for a PENDING
-   * node, for one the answering node has not heard from since it started, and
-   * until the node's Doctor has run.
+   * latest; for another, those in its latest heartbeat. For a PENDING node,
+   * its Podman check alone, as it reported it when it asked to join, which
+   * tells whether it may be approved leader-eligible; none from a node that
+   * sent none. Empty for an APPROVED node the answering node has
+   * not heard from since it started, and until the node's Doctor has run.
    *
    * @generated from field: repeated homestead.v1.DoctorCheck checks = 20;
    */
@@ -3533,7 +3536,8 @@ export const NodesService: GenService<{
    * Approve admits a PENDING node with the priority the user chose: the leader
    * signs its certificates and the node becomes a member. Access: write.
    * InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
-   * has the id.
+   * has the id; FailedPrecondition, "needs Podman", for a priority other than
+   * NEVER when the node's Podman check (Node.checks) did not pass.
    *
    * @generated from rpc homestead.v1.NodesService.Approve
    */
@@ -3592,6 +3596,8 @@ export const NodesService: GenService<{
    *   the leader's demotion is written, not yet confirmed   OK, confirmed false
    *   the hand-off timed out: nothing changed; may retry    Aborted
    *   it would make the last leader-eligible node a worker  FailedPrecondition
+   *   it would make a worker leader-eligible, and the       FailedPrecondition,
+   *     worker's latest Podman check did not pass             "needs Podman"
    *   no APPROVED node has the id                           NotFound
    *   a malformed request: an id that is not a canonical    InvalidArgument
    *     UUID, a malformed name, an UNSPECIFIED priority,

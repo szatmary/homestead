@@ -731,7 +731,10 @@ export const LocalService: GenService<{
    * leader. The cluster has no admin password: its web page is open until
    * one is set there (spec §15, "Setup and login"). The daemon names the node after
    * the machine's hostname, as Join does; the user can rename it later with
-   * NodesService.Update. Refused unless the daemon is UNINITIALIZED.
+   * NodesService.Update. Refused unless the daemon is UNINITIALIZED; and,
+   * as the first node is leader-eligible, which needs Podman, with
+   * FailedPrecondition, "needs Podman", unless the Doctor's Podman check
+   * passes on this machine.
    *
    * @generated from rpc homestead.v1.LocalService.Init
    */

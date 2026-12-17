@@ -66,18 +66,20 @@ func TestDefaultPriority(t *testing.T) {
 		name    string
 		battery bool
 		disk    pb.DiskEncryption
+		podman  bool
 		want    pb.Priority
 	}{
-		{"battery and an encrypted disk", true, pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED, pb.Priority_PRIORITY_NEVER},
-		{"an encrypted disk", false, pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED, pb.Priority_PRIORITY_NORMAL},
-		{"a disk that is not encrypted", false, pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED, pb.Priority_PRIORITY_NEVER},
-		{"a disk that can't be told", false, pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, pb.Priority_PRIORITY_NEVER},
-		{"a node too old to report its disk", false, pb.DiskEncryption_DISK_ENCRYPTION_UNSPECIFIED, pb.Priority_PRIORITY_NEVER},
+		{"battery and an encrypted disk", true, pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED, true, pb.Priority_PRIORITY_NEVER},
+		{"an encrypted disk", false, pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED, true, pb.Priority_PRIORITY_NORMAL},
+		{"an encrypted disk, and no Podman", false, pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED, false, pb.Priority_PRIORITY_NEVER},
+		{"a disk that is not encrypted", false, pb.DiskEncryption_DISK_ENCRYPTION_NOT_ENCRYPTED, true, pb.Priority_PRIORITY_NEVER},
+		{"a disk that can't be told", false, pb.DiskEncryption_DISK_ENCRYPTION_UNKNOWN, true, pb.Priority_PRIORITY_NEVER},
+		{"a node too old to report its disk", false, pb.DiskEncryption_DISK_ENCRYPTION_UNSPECIFIED, true, pb.Priority_PRIORITY_NEVER},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := DefaultPriority(tt.battery, tt.disk); got != tt.want {
-				t.Errorf("DefaultPriority(%v, %v) = %v, want %v", tt.battery, tt.disk, got, tt.want)
+			if got := DefaultPriority(tt.battery, tt.disk, tt.podman); got != tt.want {
+				t.Errorf("DefaultPriority(%v, %v, %v) = %v, want %v", tt.battery, tt.disk, tt.podman, got, tt.want)
 			}
 		})
 	}

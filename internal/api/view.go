@@ -12,6 +12,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/devices"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
@@ -186,7 +187,13 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 	if rec.GetState() == pb.NodeState_NODE_STATE_PENDING {
 		n.DiskEncryption, n.DiskEncryptionReason = diskStateOf(nodeinfo.DiskStateOf(rec.GetFacts()))
 		n.JoinCode = rec.GetJoinCode()
-		n.DefaultPriority = rank.DefaultPriority(rec.GetFacts().GetBattery(), rec.GetFacts().GetDiskEncryption())
+		podman := rec.GetPendingPodman()
+		n.DefaultPriority = rank.DefaultPriority(rec.GetFacts().GetBattery(), rec.GetFacts().GetDiskEncryption(), podman.GetOk())
+		// A PENDING node sends no heartbeat: its checks are the Podman check
+		// it reported with its join, which Approve gates leader-eligible on.
+		if podman != nil {
+			n.Checks = []*pb.DoctorCheck{{Name: doctor.PodmanCheck, Ok: podman.GetOk(), Found: podman.GetFound(), Fix: podman.GetFix()}}
+		}
 		return n, nil
 	}
 	// records.Nodes checked that the id is a UUID in canonical form.

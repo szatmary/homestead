@@ -300,8 +300,9 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     three of the node's public keys, which signing its certificates,
 //     checking its peers, and wrapping the data key for it need, each
 //     parsing as its kind. A PENDING record carries its join code, six
-//     decimal digits, and the time it was written, pending_since; an
-//     APPROVED record carries neither.
+//     decimal digits, and the time it was written, pending_since, and may
+//     carry the joining node's Podman check, pending_podman; an APPROVED
+//     record carries none of the three.
 //   - setting: its name is one of the cluster's settings, and its value
 //     follows that setting's rule: probation-seconds as Probation reads it,
 //     current-data-key a data key's ID.
@@ -469,8 +470,8 @@ func checkNode(id string, n *pb.NodeRecord) error {
 		}
 		return checkMachine(n)
 	case pb.NodeState_NODE_STATE_APPROVED:
-		if n.GetJoinCode() != "" || n.GetPendingSince() != nil {
-			return errors.New("an APPROVED record carries the join_code and pending_since of a pending join")
+		if n.GetJoinCode() != "" || n.GetPendingSince() != nil || n.GetPendingPodman() != nil {
+			return errors.New("an APPROVED record carries the join_code, pending_since or pending_podman of a pending join")
 		}
 		return checkMachine(n)
 	}

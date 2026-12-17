@@ -89,6 +89,19 @@ message NodeRecord {
   // When the node was removed. Removal trims a record to its id, its three
   // public keys, its state and this (spec section 5.5).
   google.protobuf.Timestamp removed_at = 12;
+  // A PENDING record's Podman check, as the joining node's Doctor found it
+  // when it asked to join: a PENDING node sends no heartbeat, and only a node
+  // whose Podman works may be approved leader-eligible. Unset once the node
+  // is approved, and for a joining node that sent none.
+  PodmanCheck pending_podman = 13;
+}
+
+// PodmanCheck is a joining node's Doctor check of Podman, as it reports it
+// with its join (JoinStartRequest), and its PENDING record keeps it.
+message PodmanCheck {
+  bool ok = 1; // Podman works there
+  string found = 2; // what was found: "5.4.2", "not installed"
+  string fix = 3; // for a failure, the check's one-line fix; empty when ok
 }
 
 message SecretRecord {

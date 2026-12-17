@@ -19,11 +19,13 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/join"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
 // memberListOf returns the member list that core serves (join.Server.Members):
@@ -61,11 +63,13 @@ func memberListOf(t *testing.T, core *Core) join.MemberList {
 	return list
 }
 
-// promotion has first, which leads, rank worker AVOID, and returns the
-// promotion that worker's taking of first's member list calls for, not yet
-// made.
+// promotion has first, which leads, rank worker AVOID, once it heard that
+// the worker's Podman works, which a leader-eligible node needs, and returns
+// the promotion that worker's taking of first's member list calls for, not
+// yet made.
 func promotion(t *testing.T, first, worker *Core) *roleChange {
 	t.Helper()
+	first.Table().Observe(membership.Heartbeat{From: worker.ID(), Report: membership.Report{Tier: 3, Checks: workloadtest.CanRun}, Wall: first.cfg.Clock.Now()})
 	if err := first.UpdateMember(worker.ID(), MemberChange{Priority: new(pb.Priority_PRIORITY_AVOID)}); err != nil {
 		t.Fatal(err)
 	}

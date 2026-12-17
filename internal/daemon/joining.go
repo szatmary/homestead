@@ -106,6 +106,7 @@ func (d *Daemon) joinCluster(ctx context.Context, addr string, send func(*pb.Loc
 		Hostname: d.cfg.Hostname,
 		Addr:     addr,
 		Facts:    d.cfg.Facts,
+		Podman:   join.PodmanOf(d.cfg.Engine.Checks(ctx)),
 		Dialer:   d.cfg.Dialer,
 		Clock:    d.cfg.Clock,
 		Log:      d.cfg.Log,

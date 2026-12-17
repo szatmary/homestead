@@ -262,6 +262,9 @@ func TestCheckNodeRecords(t *testing.T) {
 	withPendingSince := func(ts *timestamppb.Timestamp) func(*pb.NodeRecord) {
 		return func(n *pb.NodeRecord) { n.PendingSince = ts }
 	}
+	withPendingPodman := func(c *pb.PodmanCheck) func(*pb.NodeRecord) {
+		return func(n *pb.NodeRecord) { n.PendingPodman = c }
+	}
 
 	runCheckCases(t, map[string]checkCase{
 		"approved":                {r: approved(keep)},
@@ -332,8 +335,10 @@ func TestCheckNodeRecords(t *testing.T) {
 			r:       pending(withPendingSince(&timestamppb.Timestamp{Seconds: 1, Nanos: -1})),
 			wantErr: "pending_since",
 		},
-		"approved, with a join code":     {r: approved(withJoinCode("123456")), wantErr: "join_code"},
-		"approved, with a pending_since": {r: approved(withPendingSince(timestamppb.New(time.Unix(0, 0)))), wantErr: "pending_since"},
+		"approved, with a join code":      {r: approved(withJoinCode("123456")), wantErr: "join_code"},
+		"approved, with a pending_since":  {r: approved(withPendingSince(timestamppb.New(time.Unix(0, 0)))), wantErr: "pending_since"},
+		"approved, with a pending_podman": {r: approved(withPendingPodman(&pb.PodmanCheck{Ok: true, Found: "5.4.2"})), wantErr: "pending_podman"},
+		"pending, with a pending_podman":  {r: pending(withPendingPodman(&pb.PodmanCheck{Found: "not installed", Fix: "sudo homestead fix"}))},
 	})
 }
 

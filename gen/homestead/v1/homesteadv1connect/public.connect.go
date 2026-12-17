@@ -731,7 +731,8 @@ type NodesServiceClient interface {
 	// Approve admits a PENDING node with the priority the user chose: the leader
 	// signs its certificates and the node becomes a member. Access: write.
 	// InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
-	// has the id.
+	// has the id; FailedPrecondition, "needs Podman", for a priority other than
+	// NEVER when the node's Podman check (Node.checks) did not pass.
 	Approve(context.Context, *v1.NodesServiceApproveRequest) (*v1.NodesServiceApproveResponse, error)
 	// Reject refuses a PENDING node: its record is deleted, the joining machine
 	// is told, and its id can never join. Access: write. NotFound when no PENDING
@@ -766,6 +767,8 @@ type NodesServiceClient interface {
 	//   the leader's demotion is written, not yet confirmed   OK, confirmed false
 	//   the hand-off timed out: nothing changed; may retry    Aborted
 	//   it would make the last leader-eligible node a worker  FailedPrecondition
+	//   it would make a worker leader-eligible, and the       FailedPrecondition,
+	//     worker's latest Podman check did not pass             "needs Podman"
 	//   no APPROVED node has the id                           NotFound
 	//   a malformed request: an id that is not a canonical    InvalidArgument
 	//     UUID, a malformed name, an UNSPECIFIED priority,
@@ -878,7 +881,8 @@ type NodesServiceHandler interface {
 	// Approve admits a PENDING node with the priority the user chose: the leader
 	// signs its certificates and the node becomes a member. Access: write.
 	// InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
-	// has the id.
+	// has the id; FailedPrecondition, "needs Podman", for a priority other than
+	// NEVER when the node's Podman check (Node.checks) did not pass.
 	Approve(context.Context, *v1.NodesServiceApproveRequest) (*v1.NodesServiceApproveResponse, error)
 	// Reject refuses a PENDING node: its record is deleted, the joining machine
 	// is told, and its id can never join. Access: write. NotFound when no PENDING
@@ -913,6 +917,8 @@ type NodesServiceHandler interface {
 	//   the leader's demotion is written, not yet confirmed   OK, confirmed false
 	//   the hand-off timed out: nothing changed; may retry    Aborted
 	//   it would make the last leader-eligible node a worker  FailedPrecondition
+	//   it would make a worker leader-eligible, and the       FailedPrecondition,
+	//     worker's latest Podman check did not pass             "needs Podman"
 	//   no APPROVED node has the id                           NotFound
 	//   a malformed request: an id that is not a canonical    InvalidArgument
 	//     UUID, a malformed name, an UNSPECIFIED priority,

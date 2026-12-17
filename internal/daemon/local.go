@@ -158,7 +158,8 @@ func localError(err error) error {
 	switch {
 	case errors.As(err, &state),
 		errors.Is(err, ErrNotLeaderEligible),
-		errors.Is(err, ErrNoStore):
+		errors.Is(err, ErrNoStore),
+		errors.Is(err, join.ErrNeedsPodman):
 		code = connect.CodeFailedPrecondition
 	case errors.Is(err, ErrLastEligible):
 		code = connect.CodePermissionDenied

@@ -362,7 +362,7 @@ func TestCoreRunsTheFixHelper(t *testing.T) {
 	}
 	engine := cfg.Engine.(*workloadtest.Engine)
 	engine.SetChecks([]doctor.Check{systemdOK, noPodman})
-	runTask(t, "the doctor", core.runDoctor)
+	runTask(t, "the doctor", doctorOf(core))
 	runTask(t, "root's jobs", core.runFixes)
 	for range 3 {
 		clk.Advance(membership.Interval)

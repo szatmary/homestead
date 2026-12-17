@@ -106,3 +106,11 @@ func TestRemoveWithNoMachineRunningRemovesNothing(t *testing.T) {
 		}
 	}
 }
+
+// A Mac's services run a Linux build of Homestead, homestead-linux, which
+// the deploy and the installer put beside the daemon's own.
+func TestBinaryIsTheLinuxBuildBesideTheDaemon(t *testing.T) {
+	if got, want := Binary("/opt/homestead/bin/homestead"), "/opt/homestead/bin/homestead-linux"; got != want {
+		t.Errorf("Binary = %q, want %q", got, want)
+	}
+}

@@ -28,6 +28,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -94,8 +95,15 @@ func runTask(t *testing.T, name string, task func(ctx context.Context) error) {
 // each run of its tasks does (runRole).
 func runWorkloadTasks(t *testing.T, core *Core) {
 	t.Helper()
-	runTask(t, "the doctor", core.runDoctor)
+	runTask(t, "the doctor", doctorOf(core))
 	runTask(t, "workloads", core.runWorkloads)
+}
+
+// doctorOf returns core's Doctor as a run of its tasks runs it: with the
+// Services row if the node holds a store (runRole).
+func doctorOf(core *Core) func(context.Context) error {
+	holds := core.held.Load() != nil
+	return func(ctx context.Context) error { return core.runDoctor(ctx, holds) }
 }
 
 // awaitRunning fails the test unless the unit of the container name, on the
@@ -301,7 +309,7 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 		core.setUsage(nodeinfo.Usage{At: start, CPUPercent: 7})
 
 		hb := core.heartbeatStatus()
-		if want := slices.Concat(workloadtest.CanRun, noLowPorts); !reflect.DeepEqual(hb.Checks, want) {
+		if want := slices.Concat(workloadtest.CanRun, noLowPorts, servicesRunning); !reflect.DeepEqual(hb.Checks, want) {
 			t.Errorf("the heartbeat carries the checks %+v, want %+v", hb.Checks, want)
 		}
 		running := []workload.Status{{Name: "hello", State: workload.StateRunning, RunningSince: start}}
@@ -317,7 +325,7 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 		fake.Advance(doctorInterval)
 		synctest.Wait()
 		hb = core.heartbeatStatus()
-		if want := slices.Concat(noPodman, noLowPorts); !reflect.DeepEqual(hb.Checks, want) {
+		if want := slices.Concat(noPodman, noLowPorts, servicesRunning); !reflect.DeepEqual(hb.Checks, want) {
 			t.Errorf("after the Doctor's next run, the heartbeat carries the checks %+v, want %+v", hb.Checks, want)
 		}
 		blocked := []workload.Status{{Name: "hello", State: workload.StateBlocked, Detail: "Podman: not installed"}}
@@ -331,18 +339,22 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 // limit on them.
 var noLowPorts = []doctor.Check{{Name: "Low ports", OK: true, Found: "0"}}
 
+// servicesRunning is the Doctor's Services row of a node that holds a store,
+// whose services container runs.
+var servicesRunning = []doctor.Check{servicestest.Running}
+
 // The Doctor runs its checks as it starts, and every doctorInterval.
 func TestDoctorRunsAtStartAndEveryInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
 		core, _ := bootstrapped(t, fake)
 		e := engineOf(core)
-		runTask(t, "the doctor", core.runDoctor)
+		runTask(t, "the doctor", doctorOf(core))
 		synctest.Wait()
 		if calls := e.Take(); !slices.Equal(calls, []string{"Checks"}) {
 			t.Errorf("as the Doctor starts, the engine is called %q, want its checks", calls)
 		}
-		if got, want := core.latestChecks(), slices.Concat(workloadtest.CanRun, noLowPorts); !reflect.DeepEqual(got, want) {
+		if got, want := core.latestChecks(), slices.Concat(workloadtest.CanRun, noLowPorts, servicesRunning); !reflect.DeepEqual(got, want) {
 			t.Errorf("the Doctor's latest checks are %+v, want %+v", got, want)
 		}
 		fake.Advance(doctorInterval - time.Nanosecond)
@@ -841,16 +853,16 @@ func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
 		core, _ := bootstrapped(t, fake)
-		runTask(t, "the doctor", core.runDoctor)
+		runTask(t, "the doctor", doctorOf(core))
 		synctest.Wait()
-		if got, want := core.latestChecks(), slices.Concat(workloadtest.CanRun, noLowPorts); !reflect.DeepEqual(got, want) {
+		if got, want := core.latestChecks(), slices.Concat(workloadtest.CanRun, noLowPorts, servicesRunning); !reflect.DeepEqual(got, want) {
 			t.Errorf("with no share in the list, the Doctor's checks are %+v, want %+v", got, want)
 		}
 		gpu := devices.Share{Name: "gpu", Node: core.ID(), Path: "pci0000:00/0000:00:02.0", Many: true}
 		core.reconciler.SetList([]workload.Spec{{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpu}}})
 		fake.Advance(doctorInterval)
 		synctest.Wait()
-		want := slices.Concat(workloadtest.CanRun, noLowPorts, []doctor.Check{{Name: "Devices", OK: true, Found: "gpu"}})
+		want := slices.Concat(workloadtest.CanRun, noLowPorts, servicesRunning, []doctor.Check{{Name: "Devices", OK: true, Found: "gpu"}})
 		if got := core.latestChecks(); !reflect.DeepEqual(got, want) {
 			t.Errorf("with a share in the list, the Doctor's checks are %+v, want %+v", got, want)
 		}

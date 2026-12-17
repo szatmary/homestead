@@ -33,8 +33,6 @@ const (
 
 	noSuchUnit = "org.freedesktop.systemd1.NoSuchUnit"
 
-	versionTimeout = 10 * time.Second
-
 	// userGeneratorPath is Podman's quadlet generator for a user's manager.
 	userGeneratorPath = "/usr/lib/systemd/user-generators/podman-user-generator"
 	// dryRunTimeout bounds the generator's dry run.

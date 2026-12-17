@@ -8,6 +8,11 @@ import "context"
 // the daemon's own account, whose rootless Podman runs the services.
 const podmanPath = "podman"
 
+// Binary returns the file the supervisor imports into the services' image
+// (New), on a machine whose daemon's resolved executable is exe: on Linux,
+// exe itself.
+func Binary(exe string) string { return exe }
+
 // podmanArgs returns args as podman is run with them: on Linux, as they are.
 func podmanArgs(args []string) []string { return args }
 

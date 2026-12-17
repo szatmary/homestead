@@ -151,6 +151,17 @@ func runDaemon(args []string) (err error) {
 	if err != nil {
 		return fmt.Errorf("set up the container engine: %w", err)
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find the daemon's own executable: %w", err)
+	}
+	if exe, err = filepath.EvalSymlinks(exe); err != nil {
+		return fmt.Errorf("find the daemon's own executable: %w", err)
+	}
+	services, err := servicesctl.New(dataDir, servicesctl.Binary(exe), servicesctl.NewRunner(), log)
+	if err != nil {
+		return fmt.Errorf("set up the services container: %w", err)
+	}
 	d, err := daemon.New(daemon.Config{
 		DataDir:    dataDir,
 		ListenAddr: listen,
@@ -169,6 +180,7 @@ func runDaemon(args []string) (err error) {
 		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
 		StorageClient: storage.NewLocalClient(dataDir),
 		FixHelper:     daemon.RunFixHelper,
+		Services:      services,
 		Log:           log,
 	})
 	if err != nil {

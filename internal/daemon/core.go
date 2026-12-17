@@ -58,6 +58,8 @@
 //     the placer places containers by;
 //   - workloads.go: this node's containers: the Doctor, the reconciler and
 //     its list, and the removal of every container as the node leaves;
+//   - services.go: the services container, which a node that holds a store
+//     runs, and the Podman a leader-eligible node needs for it;
 //   - secretvalues.go: the values of the secrets this node's containers
 //     name: opened from its store, or, on a worker, its member list's;
 //   - folders.go: the folders of this node's containers, which the
@@ -162,7 +164,11 @@ type Config struct {
 	// (fixes.go), and returns the last of its output, and its failure.
 	// The daemon passes RunFixHelper; tests pass their own.
 	FixHelper func() ([]byte, error)
-	Log       *slog.Logger
+	// Services keeps the node's services container (services.go). The
+	// daemon passes a *servicesctl.Supervisor; tests pass one in memory
+	// (servicestest).
+	Services ServicesSupervisor
+	Log      *slog.Logger
 }
 
 // check returns the IP and the port that ListenAddr names (listenAddrOf);
@@ -189,6 +195,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"Registry", cfg.Registry == nil},
 		{"StorageClient", cfg.StorageClient == nil},
 		{"FixHelper", cfg.FixHelper == nil},
+		{"Services", cfg.Services == nil},
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {

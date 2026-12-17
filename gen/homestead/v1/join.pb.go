@@ -86,6 +86,11 @@ type JoinStartRequest struct {
 	Hostname      string `protobuf:"bytes,6,opt,name=hostname,proto3" json:"hostname,omitempty"`                                  // as NodeRecord.hostname
 	Facts         *Facts `protobuf:"bytes,7,opt,name=facts,proto3" json:"facts,omitempty"`
 	Commit        []byte `protobuf:"bytes,8,opt,name=commit,proto3" json:"commit,omitempty"` // joincode.Commit of the joining node's nonce, 32 bytes
+	// The joining node's Podman check, which its PENDING record keeps
+	// (NodeRecord.pending_podman). Unset when its Doctor has no Podman check,
+	// as on an OS Homestead runs no Podman on: such a node may be approved as a
+	// worker only.
+	Podman        *PodmanCheck `protobuf:"bytes,9,opt,name=podman,proto3" json:"podman,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -172,6 +177,13 @@ func (x *JoinStartRequest) GetFacts() *Facts {
 func (x *JoinStartRequest) GetCommit() []byte {
 	if x != nil {
 		return x.Commit
+	}
+	return nil
+}
+
+func (x *JoinStartRequest) GetPodman() *PodmanCheck {
+	if x != nil {
+		return x.Podman
 	}
 	return nil
 }
@@ -473,7 +485,7 @@ var File_homestead_v1_join_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_join_proto_rawDesc = "" +
 	"\n" +
-	"\x17homestead/v1/join.proto\x12\fhomestead.v1\x1a\x17homestead/v1/peer.proto\x1a\x1ahomestead/v1/records.proto\"\x94\x02\n" +
+	"\x17homestead/v1/join.proto\x12\fhomestead.v1\x1a\x17homestead/v1/peer.proto\x1a\x1ahomestead/v1/records.proto\"\xc7\x02\n" +
 	"\x10JoinStartRequest\x12\x17\n" +
 	"\ajoin_id\x18\x01 \x01(\tR\x06joinId\x12&\n" +
 	"\x0fcert_public_key\x18\x02 \x01(\fR\rcertPublicKey\x12&\n" +
@@ -482,7 +494,8 @@ const file_homestead_v1_join_proto_rawDesc = "" +
 	"\x04name\x18\x05 \x01(\tR\x04name\x12\x1a\n" +
 	"\bhostname\x18\x06 \x01(\tR\bhostname\x12)\n" +
 	"\x05facts\x18\a \x01(\v2\x13.homestead.v1.FactsR\x05facts\x12\x16\n" +
-	"\x06commit\x18\b \x01(\fR\x06commit\"}\n" +
+	"\x06commit\x18\b \x01(\fR\x06commit\x121\n" +
+	"\x06podman\x18\t \x01(\v2\x19.homestead.v1.PodmanCheckR\x06podman\"}\n" +
 	"\x11JoinStartResponse\x12\x1e\n" +
 	"\vca_cert_pem\x18\x01 \x01(\fR\tcaCertPem\x12%\n" +
 	"\x0fweb_ca_cert_pem\x18\x02 \x01(\fR\fwebCaCertPem\x12!\n" +
@@ -537,23 +550,25 @@ var file_homestead_v1_join_proto_goTypes = []any{
 	(*JoinAwaitRequest)(nil),   // 5: homestead.v1.JoinAwaitRequest
 	(*JoinAwaitResponse)(nil),  // 6: homestead.v1.JoinAwaitResponse
 	(*Facts)(nil),              // 7: homestead.v1.Facts
-	(*Record)(nil),             // 8: homestead.v1.Record
+	(*PodmanCheck)(nil),        // 8: homestead.v1.PodmanCheck
+	(*Record)(nil),             // 9: homestead.v1.Record
 }
 var file_homestead_v1_join_proto_depIdxs = []int32{
 	7, // 0: homestead.v1.JoinStartRequest.facts:type_name -> homestead.v1.Facts
-	0, // 1: homestead.v1.JoinAwaitResponse.state:type_name -> homestead.v1.JoinState
-	8, // 2: homestead.v1.JoinAwaitResponse.members:type_name -> homestead.v1.Record
-	1, // 3: homestead.v1.JoinService.JoinStart:input_type -> homestead.v1.JoinStartRequest
-	3, // 4: homestead.v1.JoinService.JoinReveal:input_type -> homestead.v1.JoinRevealRequest
-	5, // 5: homestead.v1.JoinService.JoinAwait:input_type -> homestead.v1.JoinAwaitRequest
-	2, // 6: homestead.v1.JoinService.JoinStart:output_type -> homestead.v1.JoinStartResponse
-	4, // 7: homestead.v1.JoinService.JoinReveal:output_type -> homestead.v1.JoinRevealResponse
-	6, // 8: homestead.v1.JoinService.JoinAwait:output_type -> homestead.v1.JoinAwaitResponse
-	6, // [6:9] is the sub-list for method output_type
-	3, // [3:6] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	8, // 1: homestead.v1.JoinStartRequest.podman:type_name -> homestead.v1.PodmanCheck
+	0, // 2: homestead.v1.JoinAwaitResponse.state:type_name -> homestead.v1.JoinState
+	9, // 3: homestead.v1.JoinAwaitResponse.members:type_name -> homestead.v1.Record
+	1, // 4: homestead.v1.JoinService.JoinStart:input_type -> homestead.v1.JoinStartRequest
+	3, // 5: homestead.v1.JoinService.JoinReveal:input_type -> homestead.v1.JoinRevealRequest
+	5, // 6: homestead.v1.JoinService.JoinAwait:input_type -> homestead.v1.JoinAwaitRequest
+	2, // 7: homestead.v1.JoinService.JoinStart:output_type -> homestead.v1.JoinStartResponse
+	4, // 8: homestead.v1.JoinService.JoinReveal:output_type -> homestead.v1.JoinRevealResponse
+	6, // 9: homestead.v1.JoinService.JoinAwait:output_type -> homestead.v1.JoinAwaitResponse
+	7, // [7:10] is the sub-list for method output_type
+	4, // [4:7] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_join_proto_init() }

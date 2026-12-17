@@ -39,6 +39,7 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
@@ -120,6 +121,7 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		Registry:      newFakeRegistry(),
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     noFixHelper,
+		Services:      servicestest.New(),
 		Log:           slog.New(slog.DiscardHandler),
 	}
 }

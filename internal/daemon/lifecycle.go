@@ -112,7 +112,10 @@ func (m MemberChange) check() error {
 // leads, it is made only after a hand-off (handOff), which may fail with
 // ErrHandoffTimeout or ErrHandoffUnconfirmed. The node deletes its store once
 // a leader-eligible peer confirms the change, and the leader's housekeeping
-// deletes its wrap. Setting a rank on a worker promotes it (takeMembers).
+// deletes its wrap. Setting a rank on a worker promotes it (takeMembers),
+// unless its latest Doctor check of Podman did not pass: a leader-eligible
+// node runs the services container, with Podman, so that is refused with
+// join.ErrNeedsPodman (checkPodman).
 func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 	c.requireMember("UpdateMember")
 	if err := change.check(); err != nil {
@@ -129,6 +132,12 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 			current.Name = *change.Name
 		}
 		if change.Priority != nil {
+			promotes := current.GetPriority() == pb.Priority_PRIORITY_NEVER && *change.Priority != pb.Priority_PRIORITY_NEVER
+			if promotes {
+				if err := c.checkPodman(id); err != nil {
+					return nil, fmt.Errorf("daemon: update node %s: %w", id, err)
+				}
+			}
 			current.Priority = *change.Priority
 		}
 		return current, nil

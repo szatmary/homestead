@@ -24,6 +24,12 @@ const podmanPath = rootfix.MacPodmanPath
 // machine init makes.
 const machineName = "homestead"
 
+// Binary returns the file the supervisor imports into the services' image
+// (New), on a machine whose daemon's resolved executable is exe: on a Mac,
+// homestead-linux beside it, a Linux build for the machine, which the
+// deploy and the installer put there.
+func Binary(exe string) string { return filepath.Join(filepath.Dir(exe), "homestead-linux") }
+
 // podmanArgs returns args as podman is run with them: on the machine's
 // connection, but for the machine's own commands, which name the machine,
 // and run before its connection exists.

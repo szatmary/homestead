@@ -1044,13 +1044,16 @@ type Node struct {
 	// compare. Empty unless PENDING.
 	JoinCode string `protobuf:"bytes,17,opt,name=join_code,json=joinCode,proto3" json:"join_code,omitempty"`
 	// The priority the Approve dialog offers first: NEVER for a machine with a
-	// battery, otherwise NORMAL. UNSPECIFIED unless PENDING.
+	// battery, a disk that isn't encrypted, or a Podman check that did not
+	// pass (checks), otherwise NORMAL. UNSPECIFIED unless PENDING.
 	DefaultPriority Priority `protobuf:"varint,18,opt,name=default_priority,json=defaultPriority,proto3,enum=homestead.v1.Priority" json:"default_priority,omitempty"`
 	// The node's latest Doctor checks: what it found of what it needs to run
 	// containers, in the order it reports them. For the answering node, its own
-	// latest; for another, those in its latest heartbeat. Empty for a PENDING
-	// node, for one the answering node has not heard from since it started, and
-	// until the node's Doctor has run.
+	// latest; for another, those in its latest heartbeat. For a PENDING node,
+	// its Podman check alone, as it reported it when it asked to join, which
+	// tells whether it may be approved leader-eligible; none from a node that
+	// sent none. Empty for an APPROVED node the answering node has
+	// not heard from since it started, and until the node's Doctor has run.
 	Checks []*DoctorCheck `protobuf:"bytes,20,rep,name=checks,proto3" json:"checks,omitempty"`
 	// The Homestead build the node runs, as Go records it in the binary
 	// (Main.Version from runtime/debug.ReadBuildInfo), such as

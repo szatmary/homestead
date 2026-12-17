@@ -43,14 +43,11 @@ func (s *Supervisor) Check(ctx context.Context) doctor.Check {
 	case resp.GetImageTag() != tag:
 		return failed("old version", "see the daemon's log")
 	}
-	return doctor.Check{Name: checkName, OK: true, Found: "running"}
+	return doctor.Check{Name: doctor.ServicesCheck, OK: true, Found: "running"}
 }
-
-// checkName is the name of the Services row.
-const checkName = "Services"
 
 // failed is the Services row of a failure: found, with its fix. It holds
 // back no container.
 func failed(found, fix string) doctor.Check {
-	return doctor.Check{Name: checkName, Found: found, Fix: fix, Contained: true}
+	return doctor.Check{Name: doctor.ServicesCheck, Found: found, Fix: fix, Contained: true}
 }

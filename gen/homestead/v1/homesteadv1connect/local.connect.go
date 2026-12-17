@@ -116,7 +116,10 @@ type LocalServiceClient interface {
 	// leader. The cluster has no admin password: its web page is open until
 	// one is set there (spec §15, "Setup and login"). The daemon names the node after
 	// the machine's hostname, as Join does; the user can rename it later with
-	// NodesService.Update. Refused unless the daemon is UNINITIALIZED.
+	// NodesService.Update. Refused unless the daemon is UNINITIALIZED; and,
+	// as the first node is leader-eligible, which needs Podman, with
+	// FailedPrecondition, "needs Podman", unless the Doctor's Podman check
+	// passes on this machine.
 	Init(context.Context, *v1.LocalServiceInitRequest) (*v1.LocalServiceInitResponse, error)
 	// Join asks to join a cluster (spec §11) and streams how the join goes.
 	// The daemon names the node after the machine's hostname, as Init does;
@@ -250,7 +253,10 @@ type LocalServiceHandler interface {
 	// leader. The cluster has no admin password: its web page is open until
 	// one is set there (spec §15, "Setup and login"). The daemon names the node after
 	// the machine's hostname, as Join does; the user can rename it later with
-	// NodesService.Update. Refused unless the daemon is UNINITIALIZED.
+	// NodesService.Update. Refused unless the daemon is UNINITIALIZED; and,
+	// as the first node is leader-eligible, which needs Podman, with
+	// FailedPrecondition, "needs Podman", unless the Doctor's Podman check
+	// passes on this machine.
 	Init(context.Context, *v1.LocalServiceInitRequest) (*v1.LocalServiceInitResponse, error)
 	// Join asks to join a cluster (spec §11) and streams how the join goes.
 	// The daemon names the node after the machine's hostname, as Init does;

@@ -43,6 +43,7 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/joincode"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -230,8 +231,9 @@ func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time, log *slo
 		WrapPublicKey: req.GetWrapPublicKey(),
 		WebPublicKey:  req.GetWebPublicKey(),
 		State:         pb.NodeState_NODE_STATE_PENDING,
-		Priority:      rank.DefaultPriority(facts.GetBattery(), facts.GetDiskEncryption()),
+		Priority:      rank.DefaultPriority(facts.GetBattery(), facts.GetDiskEncryption(), req.GetPodman().GetOk()),
 		Facts:         facts,
+		PendingPodman: req.GetPodman(),
 	}
 	candidate, err := proto.Marshal(ex.pendingRecord(codeStandIn, sinceStandIn))
 	if err != nil {
@@ -548,7 +550,9 @@ func (s *Server) approval(id uuid.UUID, rec *pb.NodeRecord) (*pb.JoinAwaitRespon
 
 // Approve makes the pending join of node id an approved member, with
 // priority p, which may be any valid priority, NEVER included; any other is
-// ErrInvalidPriority. It writes no key wrap and issues no certificate: the
+// ErrInvalidPriority. A priority other than NEVER makes the node
+// leader-eligible, which needs the Podman check of its join to have passed
+// (ErrNeedsPodman). It writes no key wrap and issues no certificate: the
 // leader's housekeeping wraps the data key for a leader-eligible node, and
 // JoinAwait issues the certificates as it delivers the approval. Only the
 // leader approves: Deps.UpdateNode refuses any other node, naming the
@@ -561,7 +565,20 @@ func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
 		if err := checkPending(rec); err != nil {
 			return nil, err
 		}
-		rec.State, rec.Priority, rec.JoinCode, rec.PendingSince = pb.NodeState_NODE_STATE_APPROVED, p, "", nil
+		// The Podman check is the joining node's own report, which the
+		// leader takes as it is: the gate keeps a user from approving a
+		// machine that can't run the services as leader-eligible, for
+		// usability, not for security. A node that reports a Podman it
+		// doesn't have fails its Services row once it is admitted.
+		if p != pb.Priority_PRIORITY_NEVER {
+			podman := rec.GetPendingPodman()
+			reported := doctor.Check{Name: doctor.PodmanCheck, OK: podman.GetOk(), Found: podman.GetFound(), Fix: podman.GetFix()}
+			if err := CheckPodman(reported, podman != nil); err != nil {
+				return nil, err
+			}
+		}
+		rec.State, rec.Priority = pb.NodeState_NODE_STATE_APPROVED, p
+		rec.JoinCode, rec.PendingSince, rec.PendingPodman = "", nil, nil
 		return rec, nil
 	})
 	if err != nil {
@@ -621,6 +638,27 @@ func expired(rec *pb.NodeRecord, now time.Time) bool {
 // ErrNotPending means Approve or Reject named a node that is not a pending
 // join: the store holds no PENDING record of it.
 var ErrNotPending = errors.New("join: not a pending join: the store holds no PENDING record of the node")
+
+// ErrNeedsPodman means a change would make a node leader-eligible whose
+// Podman doesn't work, as its latest Doctor check of it says: a
+// leader-eligible node runs the services container, with Podman. Approve
+// refuses it, and so does the daemon's change of a worker's priority, and
+// its Init.
+var ErrNeedsPodman = errors.New("needs Podman")
+
+// CheckPodman returns nil if c, a node's Doctor check of Podman, passed;
+// otherwise an error that satisfies errors.Is(err, ErrNeedsPodman), saying
+// what the check found, and its fix. ok is false for a node whose Doctor has
+// no Podman check, as doctor.Podman returns it.
+func CheckPodman(c doctor.Check, ok bool) error {
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: the node reports no Podman check", ErrNeedsPodman)
+	case !c.OK:
+		return fmt.Errorf("%w: Podman %s; fix: %s", ErrNeedsPodman, c.Found, c.Fix)
+	}
+	return nil
+}
 
 // ErrInvalidPriority means Approve was given a priority that no node may
 // have (rank.PriorityValue): UNSPECIFIED, or one that is unknown.

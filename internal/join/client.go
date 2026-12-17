@@ -21,6 +21,7 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/joincode"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -38,7 +39,7 @@ const retryInterval = 2 * time.Second
 // expired before the user decided.
 var ErrRejected = errors.New("join: the cluster rejected this node, or its join expired")
 
-// Config is what Join is run with. Every field is required.
+// Config is what Join is run with. Every field is required, but Podman.
 type Config struct {
 	// Dir is the node's data directory (nodefiles). It must hold no
 	// identity, and no store.
@@ -54,12 +55,26 @@ type Config struct {
 	// Facts are the machine's fixed facts, as nodeinfo.ReadFacts reads
 	// them.
 	Facts *pb.Facts
+	// Podman is the node's Doctor check of Podman, as PodmanOf gives it,
+	// which its PENDING record keeps: only a node whose Podman works may be
+	// approved leader-eligible. nil when its Doctor has none.
+	Podman *pb.PodmanCheck
 	// Dialer and Clock are the network and the time. The daemon passes the
 	// real ones; tests pass an in-memory network and a fake clock.
 	Dialer transport.Dialer
 	Clock  clock.Clock
 	// Log receives what Join logs.
 	Log *slog.Logger
+}
+
+// PodmanOf returns the Podman check that a node whose Doctor found checks
+// sends with its join (Config.Podman): nil if they hold none.
+func PodmanOf(checks []doctor.Check) *pb.PodmanCheck {
+	c, ok := doctor.Podman(checks)
+	if !ok {
+		return nil
+	}
+	return &pb.PodmanCheck{Ok: c.OK, Found: c.Found, Fix: c.Fix}
 }
 
 // check returns an error naming the first field of cfg that is unset or
@@ -293,6 +308,7 @@ func (j *joiner) exchange(ctx context.Context, bootstrap *http.Client, sent *tru
 			Name:          j.cfg.Name,
 			Hostname:      j.cfg.Hostname,
 			Facts:         j.cfg.Facts,
+			Podman:        j.cfg.Podman,
 			Commit:        commit[:],
 		})
 		return err

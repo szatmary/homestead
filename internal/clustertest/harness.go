@@ -38,6 +38,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -88,10 +89,13 @@ type Node struct {
 	// storage is the machine's storage-client, in memory, which outlasts
 	// the node's restarts too.
 	storage *storageClient
-	clock   *nodeClock
-	log     *nodeLog
-	stop    context.CancelFunc // nil while the node is stopped
-	done    chan error         // Run's result
+	// services is the machine's services container, in memory, which
+	// outlasts the node's restarts too.
+	services *servicestest.Supervisor
+	clock    *nodeClock
+	log      *nodeLog
+	stop     context.CancelFunc // nil while the node is stopped
+	done     chan error         // Run's result
 
 	// listenHost is the host of the node's listen address: none, as a
 	// daemon's by default, which listens on every address of the machine
@@ -206,6 +210,7 @@ func (c *Cluster) join(ctx context.Context, n *Node, addr string) (<-chan join.P
 		Hostname: n.hostname,
 		Addr:     addr,
 		Facts:    n.facts,
+		Podman:   join.PodmanOf(n.engine.Checks(ctx)),
 		Dialer:   c.net.dialer(n.addr),
 		Clock:    n.clock,
 		Log:      n.logger(),
@@ -288,6 +293,7 @@ func (c *Cluster) newNode(tier int) *Node {
 		log:      &nodeLog{t: c.t},
 	}
 	n.engine = workloadtest.New(n.clock)
+	n.services = servicestest.New()
 	n.storage = &storageClient{clock: n.clock, elsewhere: func(container string) bool { return c.runsElsewhere(n, container) }}
 	c.lan.assign(n)
 	c.place(n)
@@ -346,6 +352,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Registry:      everyImage{},
 		StorageClient: n.storage.client(),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // a test node has no root's jobs
+		Services:      n.services,
 		Log:           n.logger(),
 	}
 }

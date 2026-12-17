@@ -89,6 +89,17 @@ func TestBlockingSkipsAContainedCheck(t *testing.T) {
 	}
 }
 
+// Podman finds the Podman check among a node's, wherever it is, and says
+// when there is none.
+func TestPodmanFindsTheCheck(t *testing.T) {
+	if c, ok := Podman([]Check{systemdOK, podmanMissing}); !ok || !c.Equal(podmanMissing) {
+		t.Errorf("Podman = %+v, %v; want %+v, true", c, ok, podmanMissing)
+	}
+	if c, ok := Podman([]Check{notLinux}); ok || c.OK {
+		t.Errorf("Podman of a node with no Podman check = %+v, %v; want none, false", c, ok)
+	}
+}
+
 func TestCheckEqual(t *testing.T) {
 	for _, tc := range []struct {
 		name string

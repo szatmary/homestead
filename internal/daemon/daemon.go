@@ -10,6 +10,8 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/devices"
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -291,7 +293,7 @@ func (d *Daemon) member(call string) (*Core, error) {
 // cause. The cluster has no admin password: its page is open until one is
 // set there.
 func (d *Daemon) initialize(ctx context.Context) error {
-	core, err := d.bootstrap()
+	core, err := d.bootstrap(ctx)
 	if err != nil {
 		return err
 	}
@@ -299,15 +301,21 @@ func (d *Daemon) initialize(ctx context.Context) error {
 }
 
 // bootstrap makes this uninitialized node the first member of a new
-// cluster, and the daemon's member, which the run loop then runs. A
-// bootstrap that fails deletes what it wrote, so the node is uninitialized
-// again; if that fails too, the node is in no state the daemon can serve,
-// and the daemon ends (fail).
-func (d *Daemon) bootstrap() (*Core, error) {
+// cluster, and the daemon's member, which the run loop then runs. The first
+// node is leader-eligible, and runs the services container, with Podman: on
+// a machine whose Podman doesn't work, as the Doctor's check of it finds,
+// bootstrap writes nothing, and returns an error that satisfies
+// errors.Is(err, join.ErrNeedsPodman). A bootstrap that fails deletes what
+// it wrote, so the node is uninitialized again; if that fails too, the node
+// is in no state the daemon can serve, and the daemon ends (fail).
+func (d *Daemon) bootstrap(ctx context.Context) (*Core, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.state != Uninitialized {
 		return nil, stateError{call: "init", state: d.state, want: Uninitialized}
+	}
+	if err := join.CheckPodman(doctor.Podman(d.cfg.Engine.Checks(ctx))); err != nil {
+		return nil, fmt.Errorf("daemon: init: the first node of a cluster runs its services, and %w", err)
 	}
 	core, err := NewCore(d.cfg)
 	if err != nil {

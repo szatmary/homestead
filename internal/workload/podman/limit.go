@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+// versionTimeout bounds a run of podman --version, for the Doctor's Podman
+// check.
+const versionTimeout = 10 * time.Second
+
 // limitError is the end of a command run within withLimit's bound once its
 // limit, a whole number of seconds, passed and killed it: a few words with
 // the limit, for a check's Found and a refusal's error.

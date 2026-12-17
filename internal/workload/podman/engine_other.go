@@ -5,10 +5,12 @@ package podman
 import (
 	"context"
 	"errors"
+	"os/exec"
 	"runtime"
 
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/rootfix"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -21,8 +23,24 @@ type engine struct{}
 // quadlet file, so it holds the data directory to no rule: macOS's has a space.
 func New(string) (workload.Engine, error) { return engine{}, nil }
 
-func (engine) Checks(context.Context) []doctor.Check {
-	return []doctor.Check{{Name: "Linux", Found: runtime.GOOS, Fix: errNotLinux.Error(), Note: true}}
+// Checks says the node runs no containers; a Mac checks its Podman too,
+// which runs the services container on a leader-eligible Mac
+// (macPodmanCheck).
+func (engine) Checks(ctx context.Context) []doctor.Check {
+	checks := []doctor.Check{{Name: "Linux", Found: runtime.GOOS, Fix: errNotLinux.Error(), Note: true}}
+	if runtime.GOOS == "darwin" {
+		checks = append(checks, runMacPodmanCheck(ctx))
+	}
+	return checks
+}
+
+// runMacPodmanCheck runs rootfix.MacPodmanPath --version, within
+// versionTimeout, for macPodmanCheck.
+func runMacPodmanCheck(ctx context.Context) doctor.Check {
+	ctx, cancel := withLimit(ctx, versionTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, rootfix.MacPodmanPath, "--version").Output()
+	return macPodmanCheck(string(out), endOf(ctx, err))
 }
 
 // Installed returns no names and no error: a node that is not Linux writes no

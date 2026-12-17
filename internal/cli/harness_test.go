@@ -35,6 +35,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -118,6 +119,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		Registry:      noRegistry{},
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
+		Services:      servicestest.New(),
 		Log:           slog.New(slog.DiscardHandler),
 	}
 }

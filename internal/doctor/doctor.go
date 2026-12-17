@@ -21,6 +21,15 @@ const (
 // fix's lines for it start with it.
 const ShareFoldersCheck = "Share folders"
 
+// PodmanCheck is the name of the check of the node's Podman, on Linux and on
+// a Mac. A leader-eligible node runs the services container with it, so a
+// node whose check fails is a worker only (Podman).
+const PodmanCheck = "Podman"
+
+// ServicesCheck is the name of the check of the services container, which a
+// node that holds a store runs.
+const ServicesCheck = "Services"
+
 // FullDiskAccess is the fix of a share's folder that macOS keeps from
 // Homestead, which no command gives: a person grants it in the Mac's
 // settings.
@@ -28,7 +37,7 @@ const FullDiskAccess = "System Settings › Privacy & Security › Full Disk Acc
 
 // Check is the result of one of the Doctor's checks on a node.
 type Check struct {
-	Name  string // what was checked: "Podman", "systemd", "Linux"
+	Name  string // what was checked: PodmanCheck, "systemd", "Linux"
 	OK    bool   // whether it passed
 	Found string // what was found: "5.4.2", "not installed"
 	Fix   string // for a failure, a one-line fix: FixCommand, InstallCommand, or text; for a note, what the note says; empty when OK
@@ -96,4 +105,15 @@ func Blocking(checks []Check) (c Check, ok bool) {
 		}
 	}
 	return Check{}, false
+}
+
+// Podman returns the PodmanCheck among checks, a node's, and whether they
+// hold one: a node on an OS Homestead runs no Podman on holds none. A node
+// may be leader-eligible only if the check is there and passed.
+func Podman(checks []Check) (c Check, ok bool) {
+	i := slices.IndexFunc(checks, func(c Check) bool { return c.Name == PodmanCheck })
+	if i < 0 {
+		return Check{}, false
+	}
+	return checks[i], true
 }

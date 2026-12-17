@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -330,8 +331,13 @@ const (
 	minMinor = 9
 )
 
-// installPodman is the fix for a node with no Podman that Homestead runs.
-var installPodman = fmt.Sprintf("install Podman %d.%d or later", minMajor, minMinor)
+// macMinMajor and macMinMinor are the oldest Podman a Mac runs the services
+// container with, in its Podman machine: 5.0, whose machines this build's
+// commands drive.
+const (
+	macMinMajor = 5
+	macMinMinor = 0
+)
 
 // parsePodmanVersion reads the output of `podman --version`:
 // "podman version 4.9.3".
@@ -350,16 +356,43 @@ func parsePodmanVersion(out string) (major, minor, patch int, err error) {
 // running `podman --version` and the content of /etc/os-release. A run that
 // outlived its limit, a *limitError, says so, with the limit.
 func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
-	c := doctor.Check{Name: "Podman"}
-	if runErr != nil {
-		if errors.Is(runErr, exec.ErrNotFound) {
-			c.Found = "not installed"
-			c.Fix = installPodman
-			if _, ok := rootfix.InstallCommands(osRelease, rootfix.Podman); ok {
-				c.Fix = doctor.FixCommand
-			}
-			return c
+	if errors.Is(runErr, exec.ErrNotFound) {
+		c := doctor.Check{Name: doctor.PodmanCheck, Found: "not installed", Fix: installFix(minMajor, minMinor)}
+		if _, ok := rootfix.InstallCommands(osRelease, rootfix.Podman); ok {
+			c.Fix = doctor.FixCommand
 		}
+		return c
+	}
+	return versionCheck(out, runErr, minMajor, minMinor, "quadlets")
+}
+
+// macPodmanCheck is a Mac's Doctor check of Podman, from the output and the
+// error of running rootfix.MacPodmanPath --version: the Podman of Podman's
+// own installer, which homestead fix installs. A Mac runs no container of
+// its own, so a failure holds none back: it keeps the node a worker only
+// (doctor.PodmanCheck).
+func macPodmanCheck(out string, runErr error) doctor.Check {
+	if errors.Is(runErr, fs.ErrNotExist) {
+		return doctor.Check{Name: doctor.PodmanCheck, Found: "not installed", Fix: doctor.FixCommand, Contained: true}
+	}
+	c := versionCheck(out, runErr, macMinMajor, macMinMinor, "the services")
+	c.Contained = !c.OK
+	return c
+}
+
+// installFix is the fix of a node with no Podman of major.minor or later
+// that homestead fix can install.
+func installFix(major, minor int) string {
+	return fmt.Sprintf("install Podman %d.%d or later", major, minor)
+}
+
+// versionCheck is a Podman check from the output and the error of a run of
+// `podman --version`, which passes for major.minor or later; what needs that
+// version names what an older one fails, as its fix says. A run that
+// outlived its limit, a *limitError, says so, with the limit.
+func versionCheck(out string, runErr error, major, minor int, needs string) doctor.Check {
+	c := doctor.Check{Name: doctor.PodmanCheck}
+	if runErr != nil {
 		c.Found = "podman --version failed: " + runErr.Error()
 		if _, slow := errors.AsType[*limitError](runErr); slow {
 			c.Found = "podman --version " + runErr.Error()
@@ -367,15 +400,15 @@ func podmanCheck(out string, runErr error, osRelease []byte) doctor.Check {
 		c.Fix = "run podman --version on this node to see why it fails"
 		return c
 	}
-	major, minor, patch, err := parsePodmanVersion(out)
+	gotMajor, gotMinor, patch, err := parsePodmanVersion(out)
 	if err != nil {
 		c.Found = err.Error()
-		c.Fix = installPodman
+		c.Fix = installFix(major, minor)
 		return c
 	}
-	c.Found = fmt.Sprintf("%d.%d.%d", major, minor, patch)
-	if major < minMajor || (major == minMajor && minor < minMinor) {
-		c.Fix = fmt.Sprintf("quadlets need Podman %d.%d or later; this node has %s", minMajor, minMinor, c.Found)
+	c.Found = fmt.Sprintf("%d.%d.%d", gotMajor, gotMinor, patch)
+	if gotMajor < major || (gotMajor == major && gotMinor < minor) {
+		c.Fix = fmt.Sprintf("%s need Podman %d.%d or later; this node has %s", needs, major, minor, c.Found)
 		return c
 	}
 	c.OK = true

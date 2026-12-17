@@ -32,6 +32,7 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -97,6 +98,7 @@ func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake
 		Registry:      noRegistry{},
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
+		Services:      servicestest.New(),
 		Log:           slog.New(log),
 	})
 	if err != nil {
@@ -146,6 +148,7 @@ func (j *joiner) startRequest() *pb.JoinStartRequest {
 		Name:          "the joiner",
 		Hostname:      "joiner",
 		Facts:         j.facts,
+		Podman:        &pb.PodmanCheck{Ok: true, Found: "5.4.2"}, // it may be approved leader-eligible
 		Commit:        commit[:],
 	}
 }
@@ -238,6 +241,7 @@ func TestRevealWritesThePendingRecord(t *testing.T) {
 		State:         pb.NodeState_NODE_STATE_PENDING,
 		Priority:      pb.Priority_PRIORITY_NEVER, // the joiner has a battery
 		Facts:         j.facts,
+		PendingPodman: &pb.PodmanCheck{Ok: true, Found: "5.4.2"}, // as the joiner reported it
 		JoinCode:      joincode.Code(j.keys.Cert, j.keys.Wrap, j.keys.Web, caFP, webCAFP, j.nonce, joincode.Nonce(resp.GetLeaderNonce())),
 	}
 	if got, want := rec.GetPendingSince().AsTime(), start.Add(time.Minute); !got.Equal(want) {
@@ -575,7 +579,8 @@ func TestApprove(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := proto.Clone(pending).(*pb.NodeRecord)
-	want.State, want.Priority, want.JoinCode, want.PendingSince = pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID, "", nil
+	want.State, want.Priority = pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_AVOID
+	want.JoinCode, want.PendingSince, want.PendingPodman = "", nil, nil
 	if !proto.Equal(got, want) {
 		t.Errorf("the approved record is %v, want %v", got, want)
 	}
