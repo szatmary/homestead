@@ -60,10 +60,11 @@ type Config struct {
 	Log       *slog.Logger
 }
 
-// check returns an error naming the first field of cfg that is unset: the
+// check returns the daemon's host:port, which cfg.DaemonURL names, or an
+// error naming the first field of cfg that is unset, or malformed: the
 // token and the CA by the environment variables the container is handed
 // them in.
-func (cfg Config) check() error {
+func (cfg Config) check() (daemonAddr string, err error) {
 	for _, f := range []struct {
 		name  string
 		unset bool
@@ -72,7 +73,7 @@ func (cfg Config) check() error {
 		{"HOMESTEAD_CLUSTER_CA", len(cfg.ClusterCA) == 0},
 	} {
 		if f.unset {
-			return fmt.Errorf("services: %s is not set", f.name)
+			return "", fmt.Errorf("services: %s is not set", f.name)
 		}
 	}
 	for _, f := range []struct {
@@ -86,15 +87,9 @@ func (cfg Config) check() error {
 		{"Log", cfg.Log == nil},
 	} {
 		if f.unset {
-			return fmt.Errorf("services: Config.%s is required", f.name)
+			return "", fmt.Errorf("services: Config.%s is required", f.name)
 		}
 	}
-	_, err := cfg.daemonAddr()
-	return err
-}
-
-// daemonAddr returns the host:port of cfg.DaemonURL, or why it names none.
-func (cfg Config) daemonAddr() (string, error) {
 	u, err := url.Parse(cfg.DaemonURL)
 	if err != nil {
 		return "", fmt.Errorf("services: Config.DaemonURL: %w", err)
@@ -110,7 +105,8 @@ func (cfg Config) daemonAddr() (string, error) {
 // daemon, at cfg.DaemonURL, which they check against cfg.ClusterCA
 // (transport.ServicesClient).
 func Run(ctx context.Context, cfg Config) error {
-	if err := cfg.check(); err != nil {
+	daemonAddr, err := cfg.check()
+	if err != nil {
 		return err
 	}
 	daemon, err := transport.ServicesClient(&net.Dialer{}, cfg.ClusterCA, time.Now)
@@ -121,20 +117,16 @@ func Run(ctx context.Context, cfg Config) error {
 	if err != nil {
 		return fmt.Errorf("services: listen on %s: %w", cfg.Listen, err)
 	}
-	return serve(ctx, ln, cfg, daemon.Transport)
+	return serve(ctx, ln, cfg, daemonAddr, daemon.Transport)
 }
 
 // serve serves the services on ln until ctx ends, and closes ln: behind the
 // token check, ServicesService, and for the nodes the daemon names as
 // callers (requireCaller), MirrorService and ShareService, whose streams
 // may be compressed with zstd (transport.NodeCompression). Their calls to
-// other nodes go through toDaemon, their daemon's client (throughDaemon).
-// cfg is checked.
-func serve(ctx context.Context, ln net.Listener, cfg Config, toDaemon http.RoundTripper) error {
-	daemonAddr, err := cfg.daemonAddr()
-	if err != nil {
-		return err
-	}
+// other nodes go through toDaemon, their daemon's client (throughDaemon),
+// at daemonAddr, its host:port. cfg is checked.
+func serve(ctx context.Context, ln net.Listener, cfg Config, daemonAddr string, toDaemon http.RoundTripper) error {
 	synced := newSynced(cfg.DataDir, daemonAddr, &http.Client{Transport: throughDaemon{token: cfg.Token, next: toDaemon}}, cfg.Log)
 	api := connect.NewServer(requireToken(cfg.Token))
 	pbconnect.RegisterServicesServiceHandler(api, server{tag: cfg.ImageTag, synced: synced})

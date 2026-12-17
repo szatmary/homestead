@@ -26,16 +26,19 @@ type inCharge struct {
 	s          *synced
 	key        folderKey
 	generation uint64
-	log        *slog.Logger
-	waits      *failurelog.Log[struct{}] // of the opens that wait
-	failures   *failurelog.Log[struct{}] // of the opens that fail
+	// copyLog is the log the copy is opened with, which names the
+	// generation: the copy names its container and folder itself. log
+	// names all three, for the runner's own lines.
+	copyLog  *slog.Logger
+	log      *slog.Logger
+	waits    *failurelog.Log[struct{}] // of the opens that wait
+	failures *failurelog.Log[struct{}] // of the opens that fail
 	// ctx is the context of the copy's calls to other nodes, which ends as
 	// the runner does, or as it is stopped while no copy is open: a
 	// takeover then ends at once.
 	ctx    context.Context
 	cancel context.CancelFunc
 	wake   chan struct{} // a step is due
-	done   chan struct{} // closed as the runner ends
 
 	// Under s.mu:
 	want     syncedFolder
@@ -47,15 +50,16 @@ type inCharge struct {
 // s.mu is held.
 func (s *synced) startInCharge(f syncedFolder) *inCharge {
 	ctx, cancel := context.WithCancel(context.Background())
-	log := s.log.With("container", f.key.container, "folder", f.key.path, "generation", f.generation)
+	copyLog := s.log.With("generation", f.generation)
+	log := copyLog.With("container", f.key.container, "folder", f.key.path)
 	r := &inCharge{
-		s: s, key: f.key, generation: f.generation, log: log,
+		s: s, key: f.key, generation: f.generation, copyLog: copyLog, log: log,
 		waits:    failurelog.New[struct{}](log, slog.LevelInfo, ""),
 		failures: failurelog.New[struct{}](log, slog.LevelWarn, ""),
-		ctx:      ctx, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{}),
+		ctx:      ctx, cancel: cancel, wake: make(chan struct{}, 1),
 		want: f,
 	}
-	go r.run()
+	s.runners.Go(r.run)
 	return r
 }
 
@@ -84,7 +88,6 @@ func (r *inCharge) poke() {
 }
 
 func (r *inCharge) run() {
-	defer close(r.done)
 	defer r.cancel()
 	for {
 		r.s.mu.Lock()
@@ -107,7 +110,7 @@ func (r *inCharge) run() {
 		}
 		var retry <-chan time.Time
 		if again {
-			retry = time.After(retryPause)
+			retry = r.s.clock.After(retryPause)
 		}
 		select {
 		case <-r.wake:
@@ -120,7 +123,7 @@ func (r *inCharge) run() {
 // the runner stops. An open that waits is logged at Info, and one that
 // fails at Warn, each once until its error changes.
 func (r *inCharge) open(want syncedFolder) bool {
-	opened, err := storage.OpenCopyInCharge(r.s.dir, r.key.container, r.key.path, r.s.storageSynced(want), r.s.nodes, r.ctx, r.s.clock, r.s.log, r.poke)
+	opened, err := storage.OpenCopyInCharge(r.s.dir, r.key.container, r.key.path, r.s.storageSynced(want), r.s.nodes, r.ctx, r.s.clock, r.copyLog, r.poke)
 	switch {
 	case err != nil && r.ctx.Err() != nil:
 		return true

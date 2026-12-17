@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -75,6 +74,11 @@ type synced struct {
 	mirrors  *storage.MirrorServer // made as the first SetSynced names self
 	inCharge map[folderKey]*inCharge
 	closed   bool
+	// runners counts the runners of copies in charge (inCharge) under
+	// way: those inCharge holds, and those a SetSynced stopped, which may
+	// still be closing their copies. Each starts under mu before closed is
+	// set.
+	runners sync.WaitGroup
 }
 
 // newSynced returns the Synced folders of services that keep their data in
@@ -233,22 +237,19 @@ func (s *synced) positions() []*pb.HeartbeatMirror {
 	return out
 }
 
-// close lets go of every copy in charge, each closed once its calls end and
-// its log has drained, and closes the copies kept. Every SetSynced after it
-// is refused.
+// close lets go of every copy in charge, and returns once each closed, its
+// calls ended and its log drained, as have those a SetSynced let go of
+// before; then closes the copies kept. Every SetSynced after it is refused.
 func (s *synced) close() {
 	s.mu.Lock()
 	s.closed = true
-	running := slices.Collect(maps.Values(s.inCharge))
-	for _, r := range running {
+	for _, r := range s.inCharge {
 		r.stop()
 	}
 	clear(s.inCharge)
 	mirrors := s.mirrors
 	s.mu.Unlock()
-	for _, r := range running {
-		<-r.done
-	}
+	s.runners.Wait()
 	s.publishShares()
 	if mirrors != nil {
 		mirrors.Close()

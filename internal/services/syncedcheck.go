@@ -106,10 +106,10 @@ func sameContainer(a, b *pb.ServicesSynced) bool {
 }
 
 // canonical returns the node that s, the field what, names as canonical
-// UUID text.
+// UUID text. The nil UUID names no node.
 func canonical(what, s string) (uuid.UUID, error) {
 	id, err := uuid.Parse(s)
-	if err != nil || id.String() != s {
+	if err != nil || id.String() != s || id == uuid.Nil {
 		return uuid.Nil, fmt.Errorf("%s is %q, not a node's ID as canonical UUID text", what, s)
 	}
 	return id, nil

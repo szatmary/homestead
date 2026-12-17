@@ -19,6 +19,8 @@ import (
 const (
 	testToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	testTag   = "ba7816bf8f01cfea"
+	// testDaemonAddr is the daemon's host:port, as testConfig names it.
+	testDaemonAddr = "host.containers.internal:7443"
 )
 
 // testConfig is the configuration of services that these tests run.
@@ -28,7 +30,7 @@ func testConfig(t *testing.T) Config {
 		Listen:    "127.0.0.1:0",
 		Token:     testToken,
 		ImageTag:  testTag,
-		DaemonURL: "https://host.containers.internal:7443",
+		DaemonURL: "https://" + testDaemonAddr,
 		ClusterCA: []byte("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"),
 		Log:       slog.New(slog.DiscardHandler),
 	}
@@ -44,7 +46,7 @@ func running(t *testing.T, cfg Config, token string) pbconnect.ServicesServiceCl
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, cfg, noDaemon{}) }()
+	go func() { done <- serve(ctx, ln, cfg, testDaemonAddr, noDaemon{}) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {

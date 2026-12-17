@@ -84,7 +84,7 @@ func (n *testNodes) start(t *testing.T, id uuid.UUID, dir string) *testNode {
 	cfg.DataDir = dir
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, cfg, forwarder{nodes: n, from: id}) }()
+	go func() { done <- serve(ctx, ln, cfg, testDaemonAddr, forwarder{nodes: n, from: id}) }()
 	n.mu.Lock()
 	n.running[id] = ln.Addr().String()
 	n.mu.Unlock()
@@ -473,6 +473,13 @@ func TestSetSyncedChecksWhatItIsTold(t *testing.T) {
 		{"a previous gone with none named", func(f *pb.ServicesSynced) { f.PreviousGone = true }},
 		{"a copy twice", func(f *pb.ServicesSynced) { f.Copies = append(f.Copies, f.Owner) }},
 		{"a caller not in canonical form", func(f *pb.ServicesSynced) { f.Callers = []string{strings.ToUpper(other.String())} }},
+		{"no owner", func(f *pb.ServicesSynced) {
+			f.Owner = uuid.Nil.String()
+			f.Copies = append(f.Copies, uuid.Nil.String())
+		}},
+		{"no previous", func(f *pb.ServicesSynced) { f.Previous = uuid.Nil.String() }},
+		{"no node as a copy", func(f *pb.ServicesSynced) { f.Copies = append(f.Copies, uuid.Nil.String()) }},
+		{"no node as a caller", func(f *pb.ServicesSynced) { f.Callers = []string{uuid.Nil.String()} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := valid()
@@ -483,6 +490,12 @@ func TestSetSyncedChecksWhatItIsTold(t *testing.T) {
 			}
 		})
 	}
+	t.Run("no node as self", func(t *testing.T) {
+		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: uuid.Nil.String(), Folders: []*pb.ServicesSynced{valid()}})
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("SetSynced = %v, want InvalidArgument", err)
+		}
+	})
 	t.Run("a folder twice", func(t *testing.T) {
 		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{valid(), valid()}})
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
@@ -501,5 +514,60 @@ func TestSetSyncedChecksWhatItIsTold(t *testing.T) {
 	_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: other.String()})
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Errorf("SetSynced naming another node = %v, want FailedPrecondition", err)
+	}
+}
+
+// A copy still listed that was down comes back as a plain copy, not in
+// charge, and takes the calls it missed from the log of the copy in
+// charge, rather than being compared with it.
+func TestCopyBackFromDownCatchesUp(t *testing.T) {
+	nodes := newTestNodes()
+	a, b, c := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id, c.id}, []uuid.UUID{worker})
+	for _, n := range []*testNode{a, b, c} {
+		n.setSynced(t, folder)
+	}
+	s := a.openShare(t, worker)
+	s.writeFile("before.txt", "before")
+	b.holds(t, "before.txt", "before")
+	b.stop()
+	s.writeFile("away.txt", "while b was down")
+	c.holds(t, "away.txt", "while b was down")
+
+	b = nodes.start(t, b.id, b.dir)
+	b.setSynced(t, folder)
+	b.holds(t, "away.txt", "while b was down")
+	if got := b.file(t, "before.txt"); got != "before" {
+		t.Errorf("the copy back from down holds %q in before.txt, want %q", got, "before")
+	}
+	if nodes.called(b.id, a.id, pbconnect.MirrorServiceListingProcedure) {
+		t.Error("the copy back from down was compared with the copy in charge, rather than take its log")
+	}
+}
+
+// The services stop only once each copy in charge they let go of has
+// closed cleanly, its log drained to the copies connected: even one a
+// SetSynced let go of just before.
+func TestStopWaitsForTheCopiesLetGo(t *testing.T) {
+	nodes := newTestNodes()
+	nodes.slowApply = 100 * time.Millisecond
+	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
+	a.setSynced(t, folder)
+	b.setSynced(t, folder)
+	s := a.openShare(t, worker)
+	eventually(t, "the copy in charge reaches the other copy", func() bool {
+		p := a.position(t)
+		return p != nil && !p.GetNotSynced()
+	})
+	for i := range 5 {
+		s.writeFile(fmt.Sprintf("file%d.txt", i), "written")
+	}
+	a.setSynced(t)
+	a.stop()
+	if got := b.file(t, "file4.txt"); got != "written" {
+		t.Errorf("as the services stopped, the other copy held %q in file4.txt, want %q: the copy let go of hadn't drained its log", got, "written")
 	}
 }
