@@ -318,6 +318,8 @@ message ShareBrowseFolder {
 }
 
 // StorageShare is a share as a node mounts it: a folder on the share's node.
+// A Synced folder is mounted as a share too: the copy of it in charge, in
+// the services of its node, which its daemon serves them through.
 message StorageShare {
   string id = 1; // canonical UUID text
   string name = 2; // what the page calls it
@@ -330,6 +332,9 @@ message StorageShare {
     string address = 6; // the share's node's host:port
   }
   bool read_only = 7; // mounted read only, and its node refuses every change
+  // A Synced folder's: the generation of its SyncedRecord, whose copy in
+  // charge is node_id's; 0 for a share. A new one mounts it afresh.
+  uint64 generation = 8;
 }
 
 // StorageClientService is the storage-client's local socket, storage.sock in
@@ -354,28 +359,16 @@ service StorageClientService {
   // old mount has ended; one that failed is tried again a second later. A
   // share's new name or address is used as it is next mounted.
   //
-  // A Synced folder's log is opened as it is mounted; its senders call the
-  // other nodes of its list at the mirrors' latest addresses.
+  // A Synced folder is mounted as a share is, from its copy in charge
+  // (StorageMount.synced): a new copy in charge, or generation, mounts it
+  // afresh.
   //
   //   Refusal                                                Code
-  //   a container name, path, share or mirror isn't         InvalidArgument
-  //     valid, a mount names no path or one twice, a
-  //     container has two mounts, or a share is given two
-  //     ways
+  //   a container name, path or share isn't valid, a        InvalidArgument
+  //     mount names no path or one twice, a container has
+  //     two mounts, or a share is given two ways
   //   the client is stopping                                 Unavailable
   rpc Sync(StorageClientServiceSyncRequest) returns (StorageClientServiceSyncResponse);
-
-  // Hold holds the changing calls of a Synced folder mounted here, as its
-  // owner's, while the stream is open, for at most 2 s, as the daemon's
-  // MirrorService.Hold asks for a node that catches up (peer.proto). It
-  // answers once they are held, with the folder as they find it, and the
-  // stream ends as the hold does.
-  //
-  //   Refusal                                                Code
-  //   no Synced folder of that path and container is         NotFound
-  //     mounted here
-  //   the folder broke: a call couldn't be logged            FailedPrecondition
-  rpc Hold(StorageClientServiceHoldRequest) returns (stream StorageClientServiceHoldResponse);
 
   // Status answers at once with the status of every mount the client has,
   // as Sync does, and changes nothing: the daemon asks it once a
@@ -384,15 +377,6 @@ service StorageClientService {
   //   Refusal                                                Code
   //   the client is stopping                                 Unavailable
   rpc Status(StorageClientServiceStatusRequest) returns (StorageClientServiceStatusResponse);
-}
-
-message StorageClientServiceHoldRequest {
-  string container = 1;
-  string path = 2; // the folder's path in the container
-}
-
-message StorageClientServiceHoldResponse {
-  MirrorHold held = 1;
 }
 
 // MirrorHold is a copy of a Synced folder as a hold of its changing calls
@@ -445,23 +429,27 @@ message StorageClientServiceSyncResponse {
 message StorageMount {
   string container = 1;
   repeated string local = 2; // the paths in the container of its Local folders
+  reserved 4;
   repeated StorageRemote remote = 3; // its Remote folders
-  StorageSynced synced = 4; // its Synced folders; unset for none
+  // Its Synced folders: each a share of the copy of it in charge, of the
+  // ID records.SyncedShareID gives it, named by its path, with the
+  // generation of its SyncedRecord.
+  repeated StorageRemote synced = 5;
 }
 
-// StorageSynced is the Synced folders of a container on the node that runs
-// it, their owner: each changing call is applied to this node's copy, logged
-// in synced-log in the data directory, and sent to every other node of the
-// container's list. A sync returns once this node's copy is synced and one of
-// those nodes has applied everything up to it, or, while none is connected,
-// once this node's copy alone is synced.
+// StorageSynced is a Synced folder of a container as the services open the
+// copy of it in charge (storage.OpenCopyInCharge): each changing call is
+// applied to this node's copy, logged in its log, and sent to every other
+// copy. A sync returns once this node's copy is synced and one other copy
+// has applied everything up to it, or, while none is connected, once this
+// node's copy alone is synced.
 message StorageSynced {
   repeated string paths = 1; // in the container
   uint64 generation = 2; // as the container's SyncedRecord holds it
-  repeated StorageMirror mirrors = 3; // the other nodes of its list
-  string owner_id = 4; // this node, their owner, as the SyncedRecord names it: canonical UUID text
-  // previous is the node of the list that owned them at the generation
-  // before, whose calls this node's copy takes as it starts owning them
+  repeated StorageMirror mirrors = 3; // the other copies
+  string owner_id = 4; // this node, whose copy is in charge, as the SyncedRecord names it: canonical UUID text
+  // previous is the node whose copy was in charge at the generation
+  // before, whose calls this node's copy takes as it goes in charge
   // (MirrorService.Log); unset for none, or when it is this node.
   StorageMirror previous = 5;
   // previous_gone is set while the cluster counts previous gone, as
@@ -473,22 +461,22 @@ message StorageSynced {
 }
 
 // StorageMirror is a node that keeps a copy of a container's Synced folders,
-// as the storage-client calls it: as a node, with this node's certificate,
-// at its address, where the certificate that answers must name node_id.
+// as the copy in charge calls it: as a node, at its address, where the
+// certificate that answers must name node_id.
 message StorageMirror {
   string node_id = 1; // canonical UUID text
   string address = 2; // host:port, as transport.ParseNodeAddr reads it; empty while this node knows none
   string node_name = 3; // as the page names the node: a mount that waits for it says so
 }
 
-// StorageSyncedPosition is how far the log of a Synced folder of a mount has
-// come.
+// StorageSyncedPosition is how far the log of a copy in charge of a Synced
+// folder has come.
 message StorageSyncedPosition {
   string path = 1; // in the container
   uint64 generation = 2;
   uint64 last = 3; // the sequence of the last call logged; 0 for none
-  bool not_synced = 4; // no other node of its list is connected: a sync returns once this node's copy alone is synced
-  uint64 log_number = 5; // of the log: 1 for the owner's first of the generation, and one more for each it begins after
+  bool not_synced = 4; // no other copy is connected: a sync returns once this node's copy alone is synced
+  uint64 log_number = 5; // of the log: 1 for the copy in charge's first of the generation, and one more for each it begins after
 }
 
 // StorageRemote is a Remote folder: a whole share at a path in the
@@ -519,6 +507,7 @@ message StorageMountStatus {
   StorageMountState state = 2;
   string detail = 3; // FAILED: why, in a few words
   google.protobuf.Timestamp ready_since = 4; // since when every path is mounted under the same mounts; unset until READY
+  reserved 6;
+  reserved "synced";
   repeated StorageShareProblem shares = 5; // FAILED: the shares it can't use, and why
-  repeated StorageSyncedPosition synced = 6; // its Synced folders mounted, in order of path
 }

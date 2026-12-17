@@ -13,8 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
-
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/failurelog"
@@ -28,17 +26,16 @@ import (
 // The folders of this node's containers: folderStorage is the reconciler's
 // workload.Storage. Each pass, it has the storage-client, a process of its
 // own, mount the folders of this node's containers, Remote folders with
-// where their shares are, and deletes the Local folders of the containers
+// where their shares are, and Synced folders with where their copies in
+// charge are (synced.go), and deletes the Local folders of the containers
 // removed with their data (the erase records) that it no longer mounts. The
 // shares the client can't use, and why, go into this node's heartbeats: the
 // client is asked how they stand once a heartbeat too (watchShares), so
 // that a share that can be used again shows so within one, not at the
 // next pass.
 //
-// A container's Local folders are in one folder (nodefiles.LocalDir), and
-// this node's copies of its Synced folders in another (nodefiles.SyncedDir),
-// with their logs beside it (nodefiles.SyncedLogDir), which go with it: each
-// is marked with the creation of the container it is of, and claimed as
+// A container's Local folders are in one folder (nodefiles.LocalDir),
+// marked with the creation of the container it is of, and claimed as
 // storage.ClaimFolders states, with the erase records as the creations
 // whose folders are marked for deletion.
 
@@ -55,12 +52,12 @@ const (
 	waitsShare    = "waiting for its share"
 	waitsRemoved  = "its share's node was removed"
 	waitsErasing  = "waiting for its old data to be deleted"
-	waitsOwner    = "waiting to own its Synced folders"
+	waitsSynced   = "waiting for its Synced folders"
 )
 
 // folderStorage is the Core's workload.Storage: the storage-client
 // (Config.StorageClient), the containers whose Local folders are
-// marked for deletion, and the shares.
+// marked for deletion, the shares, and the synced records.
 type folderStorage struct {
 	c      *Core
 	client pbconnect.StorageClientServiceClient
@@ -72,13 +69,9 @@ type folderStorage struct {
 	// mu serializes Mount and release: no Sync comes between the one whose
 	// answer says a container's folders aren't mounted and their deletion.
 	mu     sync.Mutex
-	erased []records.Erase            // the marks of the folders to delete
-	shares map[string]records.Share   // by ID
-	synced map[string]syncedContainer // the containers with Synced folders, by name
-	copies storage.MirrorView         // the copies of Synced folders this node keeps
-	// positions are how far the logs of the Synced folders mounted have
-	// come, by the client's last answer.
-	positions []membership.MirrorPosition
+	erased []records.Erase           // the marks of the folders to delete
+	shares map[string]records.Share  // by ID
+	synced map[string]records.Synced // by container name
 
 	problemsMu sync.Mutex
 	problems   []membership.ShareProblem // the shares the client can't use, by its last answer, in order of ID
@@ -105,21 +98,17 @@ func (f *folderStorage) setErased(marks []records.Erase) {
 	f.erased = marks
 }
 
-// setSynced sets the containers with Synced folders, whose folders the
-// next Mount mounts on their owner, and the copies of Synced folders this
-// node keeps, which erase leaves.
-func (f *folderStorage) setSynced(synced map[string]syncedContainer, copies storage.MirrorView) {
+// setSynced sets the synced records, which name the copy in charge of each
+// container's Synced folders, for the Synced folders the next Mount
+// mounts.
+func (f *folderStorage) setSynced(synced []records.Synced) {
+	byName := make(map[string]records.Synced, len(synced))
+	for _, r := range synced {
+		byName[r.Name] = r
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.synced, f.copies = synced, copies
-}
-
-// syncedPositions returns how far the logs of the Synced folders mounted
-// have come, by the storage-client's last answer.
-func (f *folderStorage) syncedPositions() []membership.MirrorPosition {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.positions)
+	f.synced = byName
 }
 
 // setShares sets the shares, for the Remote folders the next Mount mounts.
@@ -188,10 +177,10 @@ func (f *folderStorage) askShares(ctx context.Context) {
 
 // Mount has the storage-client mount the folders of each container in list
 // that has some, and let go of every other mount, and returns the state of
-// each such container. A container whose Local folders, or copies of its
-// Synced ones, aren't ready to mount (claimFolders), or with a Remote folder
-// whose share can't be found, or Synced folders this node doesn't own
-// (mountOf), isn't mounted: it waits. It then deletes the folders marked
+// each such container. A container whose Local folders aren't ready to
+// mount (claimLocal), or with a Remote folder whose share can't be found,
+// or Synced folders with no copy in charge it can reach (mountOf), isn't
+// mounted: it waits. It then deletes the folders marked
 // for deletion that the client doesn't mount (erase). A node with no folders and
 // no storage-client runs no client. Otherwise the client is started, unless
 // it runs this program, which returns once the client that runs now answers,
@@ -210,7 +199,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		if len(s.Folders()) == 0 {
 			continue
 		}
-		wait, err := f.claimFolders(s)
+		wait, err := f.claimLocal(s)
 		if err != nil {
 			failing[s.Name], wait = err, waitsMounting
 		}
@@ -233,7 +222,6 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		if !running {
 			f.erase(list, nil)
 			f.setProblems(nil)
-			f.positions = nil
 			return states, nil
 		}
 	}
@@ -250,7 +238,6 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 	}
 	f.erase(list, resp.GetMounts())
 	f.setProblems(problemsOf(resp.GetMounts()))
-	f.positions = positionsOf(f.c.id.ID, resp.GetMounts())
 	statuses := make(map[string]*pb.StorageMountStatus, len(resp.GetMounts()))
 	for _, st := range resp.GetMounts() {
 		statuses[st.GetContainer()] = st
@@ -267,42 +254,22 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 	return states, nil
 }
 
-// claimFolders makes the folder of the Local folders of s, and that of its
-// copies of its Synced folders, ready to mount, each that it has (claim,
-// claimSyncedDir), and returns "" once they are, or why s waits.
-func (f *folderStorage) claimFolders(s workload.Spec) (wait string, err error) {
-	if len(s.Local) > 0 {
-		if wait, err := f.claim(nodefiles.LocalDir(f.c.cfg.DataDir, s.Name), s.Name, s.Created); wait != "" || err != nil {
-			return wait, err
-		}
+// claimLocal makes the folder of the Local folders of s, if it has some,
+// ready to mount, as of its creation (storage.ClaimFolders), and returns
+// "" once it is, or why s waits: for the folders of an earlier creation,
+// which an erase record marks for deletion, to be deleted. f.mu is held.
+func (f *folderStorage) claimLocal(s workload.Spec) (wait string, err error) {
+	if len(s.Local) == 0 {
+		return "", nil
 	}
-	if len(s.Synced) > 0 {
-		return f.claimSyncedDir(s.Name, s.Created)
-	}
-	return "", nil
-}
-
-// claim makes dir, the folder of the Local folders, or of the copies of the
-// Synced folders, of container name, created then, ready to use, as of its
-// creation (storage.ClaimFolders), and returns "" once it is, or why the
-// container waits: for the folders of an earlier creation, which an erase
-// record marks for deletion, to be deleted. f.mu is held.
-func (f *folderStorage) claim(dir, name string, created time.Time) (wait string, err error) {
-	c, err := storage.ClaimFolders(dir, created, f.erasedOf(name))
-	return f.claimed(name, c, err)
-}
-
-// claimed returns, for a claim of the folders of container name that came
-// to c, or failed with err, "" or why the container waits, as claim does,
-// and logs a claim that took an earlier creation's folders.
-func (f *folderStorage) claimed(name string, c storage.Claim, err error) (wait string, _ error) {
+	c, err := storage.ClaimFolders(nodefiles.LocalDir(f.c.cfg.DataDir, s.Name), s.Created, f.erasedOf(s.Name))
 	switch {
 	case err != nil:
 		return "", err
 	case c == storage.ClaimWaits:
 		return waitsErasing, nil
 	case c == storage.ClaimedKept:
-		f.c.cfg.Log.Info("a container takes the folders kept from an earlier one of its name", "container", name)
+		f.c.cfg.Log.Info("a container takes the folders kept from an earlier one of its name", "container", s.Name)
 	}
 	return "", nil
 }
@@ -319,44 +286,19 @@ func (f *folderStorage) erasedOf(name string) []time.Time {
 	return out
 }
 
-// claimSynced is the mirror server's claim (storage.MirrorConfig): it
-// makes the folder of this node's copies of the Synced folders of container,
-// created then, ready to keep (claimSyncedDir), and returns why it can't
-// be, or nil.
-func (f *folderStorage) claimSynced(container string, created time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	wait, err := f.claimSyncedDir(container, created)
-	if err != nil {
-		return err
-	}
-	if wait != "" {
-		return errors.New(wait)
-	}
-	return nil
-}
-
-// claimSyncedDir makes the folder of this node's copies of the Synced
-// folders of container name, created then, ready to use
-// (storage.ClaimSyncedCopies), as claim does. f.mu is held.
-func (f *folderStorage) claimSyncedDir(name string, created time.Time) (wait string, err error) {
-	c, err := storage.ClaimSyncedCopies(f.c.cfg.DataDir, name, created, f.erasedOf(name))
-	return f.claimed(name, c, err)
-}
-
 // mountOf returns the mount of the folders of s, each Remote folder with
-// where its share is (storageShare), and its Synced folders with the other
-// nodes of its list (storageSynced), or why s waits: for a share this node
+// where its share is (storageShare), and each Synced folder with where its
+// copy in charge is (storageSynced), or why s waits: for a share this node
 // has no record of, or one whose node was removed or has no address known;
-// or for its synced record to name this node as their owner.
+// or for a copy in charge of its Synced folders it can reach.
 func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 	m := &pb.StorageMount{Container: s.Name, Local: s.Local}
-	if len(s.Synced) > 0 {
-		sc, ok := f.synced[s.Name]
-		if !ok || sc.record.Owner != f.c.id.ID {
-			return nil, waitsOwner
+	for _, p := range s.Synced {
+		synced, wait := f.storageSynced(s.Name, p)
+		if wait != "" {
+			return nil, wait
 		}
-		m.Synced = f.storageSynced(s.Synced, sc)
+		m.Synced = append(m.Synced, synced)
 	}
 	for _, r := range s.Remote {
 		sh, ok := f.shares[r.Share]
@@ -372,31 +314,34 @@ func (f *folderStorage) mountOf(s workload.Spec) (*pb.StorageMount, string) {
 	return m, ""
 }
 
-// storageSynced returns the Synced folders at paths of sc, a container this
-// node owns them of, as this node mounts them: each other node of its list
-// is a mirror (storageNode); the previous owner its synced record names,
-// listed or not, as after a list edit that dropped it, is the node this
-// node's copy takes the calls it lacks from, unless the cluster counts it
-// gone (gone). It keeps its copy for that meanwhile (copiesOn).
-func (f *folderStorage) storageSynced(paths []string, sc syncedContainer) *pb.StorageSynced {
-	out := &pb.StorageSynced{Paths: paths, Generation: sc.record.Generation, OwnerId: sc.record.Owner.String()}
-	for _, id := range sc.nodes {
-		if id != f.c.id.ID {
-			out.Mirrors = append(out.Mirrors, f.storageNode(id))
-		}
+// storageSynced returns the Synced folder at path of the container name as
+// this node mounts it: a share of its own (records.SyncedShareID), named by
+// its path, of the copy in charge its synced record names, at the
+// generation it names, at that node's address, which serves it from its
+// services; this node's own port, for a copy in charge here
+// (Core.portAddr). Or it returns why the container waits: for a synced
+// record, which the leader writes as it places the container, or for a
+// copy in charge on a node not removed, with an address known.
+func (f *folderStorage) storageSynced(name, path string) (*pb.StorageRemote, string) {
+	r, ok := f.synced[name]
+	if !ok {
+		return nil, waitsSynced
 	}
-	if p := sc.record.Previous; p != uuid.Nil {
-		out.Previous, out.PreviousGone = f.storageNode(p), f.c.gone(p)
+	if state, _ := f.c.view.state(r.Owner); state == pb.NodeState_NODE_STATE_REMOVED {
+		return nil, waitsSynced
 	}
-	return out
-}
-
-// storageNode is node id as the storage-client is told of another node that
-// keeps a copy of Synced folders: by its name, at its address, or none
-// while none is known.
-func (f *folderStorage) storageNode(id uuid.UUID) *pb.StorageMirror {
-	addr, _ := f.c.addressOf(id)
-	return &pb.StorageMirror{NodeId: id.String(), Address: addr, NodeName: f.c.nodeLabel(id)}
+	node := f.c.nodeLabel(r.Owner)
+	addr, ok := f.c.addressOf(r.Owner)
+	if r.Owner == f.c.id.ID {
+		addr, ok = f.c.portAddr()
+	}
+	if !ok {
+		return nil, node + " is offline"
+	}
+	return &pb.StorageRemote{Path: path, Share: &pb.StorageShare{
+		Id: records.SyncedShareID(name, path).String(), Name: path, NodeId: r.Owner.String(), NodeName: node,
+		At: &pb.StorageShare_Address{Address: addr}, Generation: r.Generation,
+	}}, ""
 }
 
 // storageShare returns sh as this node mounts it, read only or not: its
@@ -437,21 +382,6 @@ func problemsOf(mounts []*pb.StorageMountStatus) []membership.ShareProblem {
 	return out
 }
 
-// positionsOf returns how far the logs of the Synced folders of mounts, the
-// storage-client's statuses on node self, their owner, have come.
-func positionsOf(self uuid.UUID, mounts []*pb.StorageMountStatus) []membership.MirrorPosition {
-	var out []membership.MirrorPosition
-	for _, st := range mounts {
-		for _, p := range st.GetSynced() {
-			out = append(out, membership.MirrorPosition{
-				Container: st.GetContainer(), Folder: p.GetPath(), Owner: self, Generation: p.GetGeneration(), LogNumber: p.GetLogNumber(),
-				Applied: p.GetLast(), NotSynced: p.GetNotSynced(),
-			})
-		}
-	}
-	return out
-}
-
 // stateOf returns the state of a container's folders by st, the
 // storage-client's status of its mount. A status that breaks the client's
 // own rules is an error.
@@ -473,14 +403,13 @@ func stateOf(st *pb.StorageMountStatus) (workload.StorageState, error) {
 	return workload.StorageState{}, fmt.Errorf("daemon: the storage-client gives the mount of %s the state %v", st.GetContainer(), st.GetState())
 }
 
-// erase deletes the Local folders, and the copies of Synced folders with
-// their logs, of each creation marked for deletion, unless list names that
-// creation, or mounted, the storage-client's mounts, has a mount of its name
-// that isn't READY: one READY serves the folders list wants of the name, of
-// a creation of its own, and its container has let go of the old ones. The
-// copies the mirror server keeps of that creation stay too. Folders of
-// another creation of the name stay. A deletion that fails is logged, and
-// tried again by the next pass.
+// erase deletes the Local folders of each creation marked for deletion,
+// unless list names that creation, or mounted, the storage-client's
+// mounts, has a mount of its name that isn't READY: one READY serves the
+// folders list wants of the name, of a creation of its own, and its
+// container has let go of the old ones. Folders of another creation of the
+// name stay. A deletion that fails is logged, and tried again by the next
+// pass. The services delete the copies of the Synced folders (synced.go).
 func (f *folderStorage) erase(list []workload.Spec, mounted []*pb.StorageMountStatus) {
 	failing := map[string]error{}
 	for _, e := range f.erased {
@@ -490,13 +419,7 @@ func (f *folderStorage) erase(list []workload.Spec, mounted []*pb.StorageMountSt
 			}) {
 			continue
 		}
-		dd := f.c.cfg.DataDir
-		deleted, err := eraseCreation(e, nodefiles.LocalDir(dd, e.Name))
-		if mc, kept := f.copies[e.Name]; err == nil && !(kept && mc.Created.Equal(e.Created)) {
-			var copies bool
-			copies, err = eraseCreation(e, nodefiles.SyncedDir(dd, e.Name), nodefiles.SyncedLogDir(dd, e.Name))
-			deleted = deleted || copies
-		}
+		deleted, err := eraseCreation(e, nodefiles.LocalDir(f.c.cfg.DataDir, e.Name))
 		if err != nil {
 			failing[e.Name] = err
 			continue
@@ -508,21 +431,12 @@ func (f *folderStorage) erase(list []workload.Spec, mounted []*pb.StorageMountSt
 	f.erases.Settle(failing, "deleting the folders of a removed container failed", "deleting the folders of a removed container works again")
 }
 
-// eraseCreation deletes dir, and first each of with that is there, if dir
-// is marked with e's creation (storage.CreationMark), and reports whether
-// it did.
-func eraseCreation(e records.Erase, dir string, with ...string) (bool, error) {
+// eraseCreation deletes dir if it is marked with e's creation
+// (storage.CreationMark), and reports whether it did.
+func eraseCreation(e records.Erase, dir string) (bool, error) {
 	created, ok, err := storage.CreationOf(dir)
 	if err != nil || !ok || !created.Equal(e.Created) {
 		return false, err
-	}
-	for _, d := range with {
-		if _, err := os.Lstat(d); errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err := removeFolders(d); err != nil {
-			return false, err
-		}
 	}
 	if err := removeFolders(dir); err != nil {
 		return false, err
@@ -530,11 +444,11 @@ func eraseCreation(e records.Erase, dir string, with ...string) (bool, error) {
 	return true, nil
 }
 
-// removeFolders removes dir, a container's Local folders or copies of
-// Synced folders, and all in it. A folder its container made read-only
-// would refuse the removal of what it holds, so each folder is first given
-// its owner's read, write and search bits, as the walk comes to it: the
-// files are the account's own, and no container runs on them.
+// removeFolders removes dir, a container's Local folders, and all in it. A
+// folder its container made read-only would refuse the removal of what it
+// holds, so each folder is first given its owner's read, write and search
+// bits, as the walk comes to it: the files are the account's own, and no
+// container runs on them.
 func removeFolders(dir string) error {
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
@@ -576,7 +490,6 @@ func (f *folderStorage) release(ctx context.Context) error {
 		return fmt.Errorf("daemon: have the storage-client let go of every mount: %w", err)
 	}
 	f.setProblems(nil)
-	f.positions = nil
 	return nil
 }
 

@@ -218,28 +218,19 @@ func (p *placementReader) syncedPaths() []string {
 }
 
 // syncedProblems returns why the file's placement can't keep its Synced
-// folders, once every line is read: the container runs one copy, and every
-// other node of its list, two nodes at least, keeps a copy of each folder.
+// folders, once every line is read: the container runs one copy, the one
+// whose calls the copy in charge takes, on any node.
 func (p *placementReader) syncedProblems() Problems {
-	if p.synced == 0 {
+	if p.synced == 0 || !p.manyCopies() {
 		return nil
 	}
-	var problems Problems
-	if p.manyCopies() {
-		problems = append(problems, Problem{p.copies, syncedOneCopy})
-	}
-	if len(p.placement.Nodes) < 2 {
-		problems = append(problems, Problem{p.synced, syncedTwoNodes})
-	}
-	return problems
+	return Problems{{p.copies, syncedOneCopy}}
 }
 
-// The problems of a placement that can't keep a Synced folder, in a file
-// (syncedProblems) and in the form's fields (checkFolderFields).
-const (
-	syncedOneCopy  = "Synced needs one copy"
-	syncedTwoNodes = "Synced needs two or more nodes"
-)
+// syncedOneCopy is the problem of a placement that can't keep a Synced
+// folder, in a file (syncedProblems) and in the form's fields
+// (checkFolderFields).
+const syncedOneCopy = "Synced needs one copy"
 
 // remotes returns the file's Remote folders, in file order.
 func (p *placementReader) remotes() []Remote {

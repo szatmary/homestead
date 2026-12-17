@@ -77,18 +77,17 @@ func (TokenScope) EnumDescriptor() ([]byte, []int) {
 }
 
 // SyncedState is how a node's copy of a Synced folder stands against the
-// copy of the node the container runs on, the owner, as the owner last
-// reported it, or, with no report of the owner's, against the furthest copy
-// reported.
+// copy in charge, as its node last reported it, or, with no report of it,
+// against the furthest copy reported.
 type SyncedState int32
 
 const (
 	SyncedState_SYNCED_STATE_UNSPECIFIED SyncedState = 0
-	SyncedState_SYNCED_STATE_IN_SYNC     SyncedState = 1 // the copy holds every call the owner's holds; the owner's own copy is in sync unless NOT_SYNCED
+	SyncedState_SYNCED_STATE_IN_SYNC     SyncedState = 1 // the copy holds every call the copy in charge holds; the copy in charge is in sync unless NOT_SYNCED
 	SyncedState_SYNCED_STATE_BEHIND      SyncedState = 2 // the node is connected, and its copy holds fewer calls
-	SyncedState_SYNCED_STATE_CATCHING_UP SyncedState = 3 // the copy differs, is partly copied, or holds calls of a later generation than the owner's record: it catches up by comparison, or waits to
+	SyncedState_SYNCED_STATE_CATCHING_UP SyncedState = 3 // the copy differs, is partly copied, or holds calls of a later generation than the synced record's: it catches up by comparison, or waits to
 	SyncedState_SYNCED_STATE_DOWN        SyncedState = 4 // the node is not connected
-	SyncedState_SYNCED_STATE_NOT_SYNCED  SyncedState = 5 // the owner's own copy, while no other node of the list is connected: a sync returns once that copy alone is synced
+	SyncedState_SYNCED_STATE_NOT_SYNCED  SyncedState = 5 // the copy in charge, while no other copy is connected: a sync returns once that copy alone is synced
 )
 
 // Enum value maps for SyncedState.
@@ -4654,9 +4653,9 @@ type Workload struct {
 	// been read, and while the assignment predates the list.
 	Spares *WorkloadSpares `protobuf:"bytes,14,opt,name=spares,proto3" json:"spares,omitempty"`
 	// Each node's copy of each Synced folder: folder by folder, in the order
-	// of the Synced= lines, and for each, the APPROVED nodes of its list, with
-	// the node it runs on if that is not listed, ordered as nodes is. None
-	// for a container without Synced folders.
+	// of the Synced= lines, and for each, the leader-eligible nodes, whose
+	// services keep the copies, wherever the container runs, ordered as
+	// nodes is. None for a container without Synced folders.
 	Synced        []*SyncedCopy `protobuf:"bytes,15,rep,name=synced,proto3" json:"synced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

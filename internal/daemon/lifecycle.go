@@ -164,10 +164,11 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 // the store holds no record of; and a PENDING one, which is not a member:
 // its join is rejected instead (join.Server.Reject).
 //
-// Unless force is set, a connected node's Synced containers first move off
-// it as planned moves (moveSyncedOff), which may fail the removal with
-// join.ErrNotMoved; with force, the node is removed at once, and they move
-// after as from a node gone.
+// Unless force is set, the charge of each Synced container whose copy in
+// charge is a connected node's first moves to another copy, as a planned
+// move (moveSyncedOff), which may fail the removal with join.ErrNotMoved;
+// with force, the node is removed at once, and the charge moves after as
+// from a node gone.
 func (c *Core) RemoveNode(id uuid.UUID, force bool) error {
 	c.requireMember("RemoveNode")
 	return c.removeNode(context.Background(), id, force)
@@ -205,10 +206,11 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID, force bool) error {
 	return c.endEligibility(ctx, id, removal)
 }
 
-// MoveSyncedOff moves each Synced container node id owns off it as planned
-// moves, and returns once each has started on its new node, or a
-// *join.NotMovedError (moveSyncedOff): as a removal does first, for a node
-// that leaves, and asks it before it departs (Leave). It is join.Server's.
+// MoveSyncedOff moves the charge of each Synced container whose copy in
+// charge is node id's to another copy, as planned moves, and returns once
+// each new copy in charge has started in charge, or a *join.NotMovedError
+// (moveSyncedOff): as a removal does first, for a node that leaves, and
+// asks it before it departs (Leave). It is join.Server's.
 func (c *Core) MoveSyncedOff(ctx context.Context, id uuid.UUID) error {
 	c.requireMember("MoveSyncedOff")
 	return c.moveSyncedOff(ctx, id)
@@ -464,16 +466,17 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // ErrHandoffUnconfirmed again, as its removal is still written and not
 // confirmed (removalWritten).
 //
-// Without force, each Synced container this node owns first moves off it,
-// and starts on its new node, so that the new owner takes the calls this
-// node wrote. A leader moves them itself (removeNode). Any other node asks
-// the leader to (join.MoveSyncedOff) before it asks to leave, as a member
-// still: it departs only once the leader answers that they moved, so it
-// follows the store, which moves them, until then, and serves its copies
-// to the new owners. One that doesn't move leaves the node a member, and
-// Leave returns an error that wraps a *join.NotMovedError; any other
+// Without force, the charge of each Synced container whose copy in charge
+// is this node's first moves to another copy, which takes the calls this
+// node's copy holds before it starts in charge. A leader moves it itself
+// (removeNode). Any other node asks the leader to (join.MoveSyncedOff)
+// before it asks to leave, as a member still: it departs only once the
+// leader answers that the charge moved, so until then it follows the
+// store, which moves it, and its services serve its copies to the new
+// copies in charge. A charge that doesn't move leaves the node a member,
+// and Leave returns an error that wraps a *join.NotMovedError; any other
 // failure of that ask says its own cause (movesOffError). With force, the
-// node doesn't wait for them.
+// node doesn't wait for the moves.
 //
 // If no leader answers, Leave returns an error that satisfies errors.Is(err,
 // ErrNoLeaderAnswered), and the node keeps its files. Whether
@@ -548,10 +551,11 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 	return true, nil
 }
 
-// movesOffError is the error of a leave whose ask for its Synced
-// containers' moves (join.MoveSyncedOff) failed with err, other than as
-// the node is removed, by its own cause; the node is still a member. The
-// leader's refusal as they didn't move (join.NotMovedError) is as it is;
+// movesOffError is the error of a leave whose ask for the charge of its
+// Synced containers to move (join.MoveSyncedOff) failed with err, other
+// than as the node is removed, by its own cause; the node is still a
+// member. The leader's refusal as it didn't move (join.NotMovedError) is
+// as it is;
 // a leave that ended first, as when its caller went away, is its context's
 // error; the leader's refusal of another kind (join.RefusedError) keeps
 // its code; and otherwise no leader answered (ErrNoLeaderAnswered).

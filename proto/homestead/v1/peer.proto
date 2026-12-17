@@ -76,18 +76,20 @@ service PeerService {
   // identity, from its certificate, is what it asks about: any other node
   // refuses it with FailedPrecondition and a NotLeader detail. A caller
   // already removed is refused as removed. Unless force is set, the leader
-  // first moves each Synced container the caller owns off it, as Remove
-  // does: one that doesn't move is Aborted, with a NotMoved detail, naming
-  // it, and the caller stays.
+  // first moves the charge of each Synced container whose copy in charge is
+  // the caller's to another copy, as Remove does: one whose charge doesn't
+  // move is Aborted, with a NotMoved detail, naming it, and the caller
+  // stays.
   rpc Leave(LeaveRequest) returns (LeaveResponse);
 
-  // MoveSyncedOff asks the leader to move each Synced container the caller
-  // owns off it, as Leave does first, and answers once each has started on
-  // its new node. A worker that leaves asks it before Leave, as a member
-  // still, which follows the store and serves its copies to the new owners
-  // (spec §12, "Leaving and removal"). One that doesn't move is Aborted,
-  // with a NotMoved detail, naming it; what moved stays where it went. Only
-  // the leader answers, as with Leave.
+  // MoveSyncedOff asks the leader to move the charge of each Synced
+  // container whose copy in charge is the caller's to another copy, as
+  // Leave does first, and answers once each new copy in charge has started
+  // in charge. A node that leaves asks it before Leave, as a member still,
+  // which follows the store, and whose services serve its copies to the new
+  // copies in charge (spec §12, "Leaving and removal"). One whose charge
+  // doesn't move is Aborted, with a NotMoved detail, naming it; what moved
+  // stays where it went. Only the leader answers, as with Leave.
   rpc MoveSyncedOff(MoveSyncedOffRequest) returns (MoveSyncedOffResponse);
 
   // IssueSetupCode issues a new setup code, replacing any earlier one, with
@@ -430,12 +432,12 @@ message Heartbeat {
   // field.
   repeated Device devices = 16;
   repeated HeartbeatShare shares = 17; // the shares the sender's containers use that it can't use now, and those on it whose folders can't be used as the shares need; empty from a daemon built before this field
-  repeated HeartbeatMirror mirrors = 18; // the sender's copies of Synced folders; empty from a daemon built before this field
+  repeated HeartbeatMirror mirrors = 18; // the copies of Synced folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
 }
 
 // HeartbeatMirror is how far the sender's copy of a Synced folder has come:
-// on its owner, the folder's log; on any other node of its list, the calls
-// it has applied. Copies order by generation, then log number, then
+// the copy in charge's, the folder's log; any other's, the calls it has
+// applied. Copies order by generation, then log number, then
 // applied, with a copy that holds no call below every copy that holds any,
 // and a copy that differs below one that doesn't only at the same three
 // (membership.MirrorPosition.Compare).
@@ -444,11 +446,11 @@ message HeartbeatMirror {
   string folder = 2; // the path in the container; never empty
   uint64 generation = 3; // of the calls the copy holds
   uint64 applied = 4; // the sequence of the last call, in the log log_number names; 0 for none
-  bool not_synced = 5; // on the owner: no other node of the list is connected, and a sync returns once its own copy alone is synced
-  string owner_id = 6; // the node whose calls the copy holds, canonical UUID text; empty for none
-  bool differs = 7; // the copy differs from its owner's: it waits for a catch-up
-  uint64 log_number = 8; // of the owner's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
-  bool catching_up = 9; // the copy catches up from its owner by comparison, or a comparison left it partly copied: it is incomplete
+  bool not_synced = 5; // on the copy in charge: no other copy is connected, and a sync returns once its own copy alone is synced
+  string owner_id = 6; // the node of the copy in charge whose calls the copy holds, canonical UUID text; empty for none
+  bool differs = 7; // the copy differs from the copy in charge's: it waits for a catch-up
+  uint64 log_number = 8; // of the copy in charge's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
+  bool catching_up = 9; // the copy catches up from the copy in charge by comparison, or a comparison left it partly copied: it is incomplete
 }
 
 // HeartbeatShare is why the sender can't use a share now.

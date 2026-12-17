@@ -15,33 +15,34 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/placement"
 	"github.com/szatmary/homestead/internal/records"
-	"github.com/szatmary/homestead/internal/workload"
 )
 
 // A node leaving loses nothing (the spec's "Synced: mirror mode"): before
-// the leader removes a connected node, it moves each Synced container the
-// node owns as a planned move, and removes the node only once each has
-// started on its new node. The node still runs the container as it moves:
-// its storage-client drains its last calls to the nodes connected as the
-// container stops there, and the new owner takes what its copy still lacks
-// from the leaving node's copy before it starts. For that the leaving node
-// must still follow the store, which moves the container, and serve its
-// copy: a node that leaves asks the leader for the moves (MoveSyncedOff)
-// before it departs (Leave). A move that didn't start in time is still a
-// move off the node, which a retry waits for as well (movesOff).
+// the leader removes a connected node, it moves the charge of each Synced
+// container whose copy in charge is the node's to another copy, as a
+// planned move, and removes the node only once each new copy in charge has
+// started in charge. The new copy in charge takes what its copy still
+// lacks from the node's before it opens, and the containers' calls wait
+// for it meanwhile. For that the leaving node must still follow the store,
+// which moves the charge, and run its services: a node that leaves asks
+// the leader for the moves (MoveSyncedOff) before it departs (Leave). A
+// move that didn't finish in time is still a move off the node, which a
+// retry waits for as well (movesOff). The containers themselves move off
+// the node as from any node removed: their folders don't stay with it.
 
 // RemovalMoveTimeout bounds the planned moves a removal, or a
 // MoveSyncedOff, makes (moveSyncedOff), all of them together.
 const RemovalMoveTimeout = 2 * time.Minute
 
-// moveSyncedOff makes a planned move of each Synced container node id owns,
-// if id is connected (see above), and returns once each container moving
-// off id (movesOff) has started on its new node, by that node's state of
-// it, within RemovalMoveTimeout or until ctx ends. A container no other
-// node can take, or one that doesn't start in time, is a
-// *join.NotMovedError, naming it; what moved stays where it went. A node
-// that isn't connected moves nothing here: its containers move as from a
-// node gone, once it is removed.
+// moveSyncedOff moves the charge of each Synced container whose copy in
+// charge is node id's off it, if id is connected (see above), and returns
+// once each container whose charge moves off id (movesOff) has a copy in
+// charge elsewhere that started in charge (dropMoved), within
+// RemovalMoveTimeout or until ctx ends. A container no other copy can
+// take charge of, or one whose new copy in charge doesn't start in time,
+// is a *join.NotMovedError, naming it; what moved stays where it went. A
+// node that isn't connected moves nothing here: the charge moves off it as
+// from a node gone, once it is removed.
 func (c *Core) moveSyncedOff(ctx context.Context, id uuid.UUID) error {
 	moving, err := c.movesOff(id)
 	if err != nil || len(moving) == 0 {
@@ -52,7 +53,9 @@ func (c *Core) moveSyncedOff(ctx context.Context, id uuid.UUID) error {
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
 	for {
-		maps.DeleteFunc(moving, func(name string, to uuid.UUID) bool { return c.runsOn(to, name) })
+		if err := c.dropMoved(id, moving); err != nil {
+			return err
+		}
 		if len(moving) == 0 {
 			return nil
 		}
@@ -71,13 +74,14 @@ func (c *Core) moveSyncedOff(ctx context.Context, id uuid.UUID) error {
 	}
 }
 
-// movesOff returns each Synced container moving off node id, if id is
-// connected, with the node it moves to, by name: each id owns, by its
-// synced record, which it takes off id in one placement pass; and each an
-// earlier move took off id whose new owner hasn't started as owner
-// (startedAsOwner), as when that move didn't start in time. Its record
-// names id as previous, and the new owner may still be taking id's calls,
-// so the move isn't done. One that no other node can take is a
+// movesOff returns each Synced container whose charge moves off node id,
+// if id is connected, with the node whose copy it moves to, by name: each
+// whose copy in charge is id's, by its synced record, whose charge it
+// moves in one placement pass; and each an earlier move took off id whose
+// new copy in charge hasn't started in charge (startedInCharge), as when
+// that move didn't finish in time. Its record names id as previous, and
+// the new copy in charge may still be taking id's calls, so the move isn't
+// done. One that no other copy can take charge of is a
 // *join.NotMovedError, naming it.
 func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 	all, err := records.SyncedAll(c.Store())
@@ -106,25 +110,25 @@ func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 		switch {
 		case r.Owner == id:
 			owned = append(owned, w.Name)
-		case r.Previous == id && !startedAsOwner(r, in.positions):
+		case r.Previous == id && !startedInCharge(r, in.positions):
 			moving[w.Name] = r.Owner
 		}
 	}
 	if len(owned) == 0 {
 		return moving, nil
 	}
-	decisions, err := c.placeAll(in, moveOff{names: owned, from: id})
+	_, charges, err := c.placeAll(in, moveOff{}, moveOff{names: owned, from: id})
 	if err != nil {
 		return nil, err
 	}
 	var stuck []string
 	for _, name := range owned {
-		d := decisions[name]
-		if len(d.Nodes) != 1 || d.Nodes[0] == id {
+		to, ok := charges[name]
+		if !ok || to == id {
 			stuck = append(stuck, name+" didn't move")
 			continue
 		}
-		moving[name] = d.Nodes[0]
+		moving[name] = to
 	}
 	if len(stuck) > 0 {
 		return nil, &join.NotMovedError{Words: strings.Join(stuck, ", ")}
@@ -132,14 +136,24 @@ func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 	return moving, nil
 }
 
-// runsOn reports whether node runs the container name: by this node's own
-// state of it, or by a peer's latest heartbeat.
-func (c *Core) runsOn(node uuid.UUID, name string) bool {
-	var statuses []workload.Status
-	if node == c.id.ID {
-		statuses = c.reconciler.Statuses()
-	} else if p, heard := c.table.Peer(node); heard {
-		statuses = p.Workloads
+// dropMoved drops from moving each container whose charge has moved off
+// node id: its synced record names a copy in charge other than id's that
+// started in charge, by the copies' latest positions (startedInCharge), or
+// it has none, its container gone.
+func (c *Core) dropMoved(id uuid.UUID, moving map[string]uuid.UUID) error {
+	s := c.Store()
+	all, err := records.SyncedAll(s)
+	if err != nil {
+		return fmt.Errorf("daemon: load the synced records: %w", err)
 	}
-	return slices.ContainsFunc(statuses, func(s workload.Status) bool { return s.Name == name && s.State == workload.StateRunning })
+	copies, err := leaderEligible(s)
+	if err != nil {
+		return err
+	}
+	positions := c.copyPositions(copies)
+	maps.DeleteFunc(moving, func(name string, _ uuid.UUID) bool {
+		i := slices.IndexFunc(all, func(r records.Synced) bool { return r.Name == name })
+		return i < 0 || all[i].Owner != id && startedInCharge(all[i], positions)
+	})
+	return nil
 }

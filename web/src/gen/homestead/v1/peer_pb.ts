@@ -1051,7 +1051,7 @@ export type Heartbeat = Message<"homestead.v1.Heartbeat"> & {
   shares: HeartbeatShare[];
 
   /**
-   * the sender's copies of Synced folders; empty from a daemon built before this field
+   * the copies of Synced folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
    *
    * @generated from field: repeated homestead.v1.HeartbeatMirror mirrors = 18;
    */
@@ -1067,8 +1067,8 @@ export const HeartbeatSchema: GenMessage<Heartbeat> = /*@__PURE__*/
 
 /**
  * HeartbeatMirror is how far the sender's copy of a Synced folder has come:
- * on its owner, the folder's log; on any other node of its list, the calls
- * it has applied. Copies order by generation, then log number, then
+ * the copy in charge's, the folder's log; any other's, the calls it has
+ * applied. Copies order by generation, then log number, then
  * applied, with a copy that holds no call below every copy that holds any,
  * and a copy that differs below one that doesn't only at the same three
  * (membership.MirrorPosition.Compare).
@@ -1105,35 +1105,35 @@ export type HeartbeatMirror = Message<"homestead.v1.HeartbeatMirror"> & {
   applied: bigint;
 
   /**
-   * on the owner: no other node of the list is connected, and a sync returns once its own copy alone is synced
+   * on the copy in charge: no other copy is connected, and a sync returns once its own copy alone is synced
    *
    * @generated from field: bool not_synced = 5;
    */
   notSynced: boolean;
 
   /**
-   * the node whose calls the copy holds, canonical UUID text; empty for none
+   * the node of the copy in charge whose calls the copy holds, canonical UUID text; empty for none
    *
    * @generated from field: string owner_id = 6;
    */
   ownerId: string;
 
   /**
-   * the copy differs from its owner's: it waits for a catch-up
+   * the copy differs from the copy in charge's: it waits for a catch-up
    *
    * @generated from field: bool differs = 7;
    */
   differs: boolean;
 
   /**
-   * of the owner's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
+   * of the copy in charge's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
    *
    * @generated from field: uint64 log_number = 8;
    */
   logNumber: bigint;
 
   /**
-   * the copy catches up from its owner by comparison, or a comparison left it partly copied: it is incomplete
+   * the copy catches up from the copy in charge by comparison, or a comparison left it partly copied: it is incomplete
    *
    * @generated from field: bool catching_up = 9;
    */
@@ -1524,9 +1524,10 @@ export const PeerService: GenService<{
    * identity, from its certificate, is what it asks about: any other node
    * refuses it with FailedPrecondition and a NotLeader detail. A caller
    * already removed is refused as removed. Unless force is set, the leader
-   * first moves each Synced container the caller owns off it, as Remove
-   * does: one that doesn't move is Aborted, with a NotMoved detail, naming
-   * it, and the caller stays.
+   * first moves the charge of each Synced container whose copy in charge is
+   * the caller's to another copy, as Remove does: one whose charge doesn't
+   * move is Aborted, with a NotMoved detail, naming it, and the caller
+   * stays.
    *
    * @generated from rpc homestead.v1.PeerService.Leave
    */
@@ -1536,13 +1537,14 @@ export const PeerService: GenService<{
     output: typeof LeaveResponseSchema;
   },
   /**
-   * MoveSyncedOff asks the leader to move each Synced container the caller
-   * owns off it, as Leave does first, and answers once each has started on
-   * its new node. A worker that leaves asks it before Leave, as a member
-   * still, which follows the store and serves its copies to the new owners
-   * (spec §12, "Leaving and removal"). One that doesn't move is Aborted,
-   * with a NotMoved detail, naming it; what moved stays where it went. Only
-   * the leader answers, as with Leave.
+   * MoveSyncedOff asks the leader to move the charge of each Synced
+   * container whose copy in charge is the caller's to another copy, as
+   * Leave does first, and answers once each new copy in charge has started
+   * in charge. A node that leaves asks it before Leave, as a member still,
+   * which follows the store, and whose services serve its copies to the new
+   * copies in charge (spec §12, "Leaving and removal"). One whose charge
+   * doesn't move is Aborted, with a NotMoved detail, naming it; what moved
+   * stays where it went. Only the leader answers, as with Leave.
    *
    * @generated from rpc homestead.v1.PeerService.MoveSyncedOff
    */

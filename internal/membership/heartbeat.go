@@ -440,28 +440,40 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 		}
 		hb.Shares = append(hb.Shares, ShareProblem{Share: sh.GetShareId(), Problem: sh.GetProblem()})
 	}
-	for i, p := range m.GetMirrors() {
-		switch {
-		case p.GetContainer() == "":
-			return Heartbeat{}, nil, fieldError(fmt.Sprintf("mirrors[%d].container", i), errors.New("empty"))
-		case p.GetFolder() == "":
-			return Heartbeat{}, nil, fieldError(fmt.Sprintf("mirrors[%d].folder", i), errors.New("empty"))
-		}
-		var owner uuid.UUID
-		if id := p.GetOwnerId(); id != "" {
-			if owner, err = uuid.Parse(id); err != nil {
-				return Heartbeat{}, nil, fieldError(fmt.Sprintf("mirrors[%d].owner_id", i), err)
-			}
-		}
-		hb.Mirrors = append(hb.Mirrors, MirrorPosition{
-			Container: p.GetContainer(), Folder: p.GetFolder(), Owner: owner, Generation: p.GetGeneration(), LogNumber: p.GetLogNumber(),
-			Applied: p.GetApplied(), NotSynced: p.GetNotSynced(), Differs: p.GetDiffers(), CatchingUp: p.GetCatchingUp(),
-		})
+	if hb.Mirrors, err = DecodeMirrors(m.GetMirrors()); err != nil {
+		return Heartbeat{}, nil, err
 	}
 	if err := hb.check(); err != nil {
 		return Heartbeat{}, nil, err
 	}
 	return hb, unknown, nil
+}
+
+// DecodeMirrors returns the positions ms carry, as a heartbeat's mirrors
+// field holds them, and as the services' Status answers them: each names
+// its container and folder, and its owner, if any, by its ID.
+func DecodeMirrors(ms []*pb.HeartbeatMirror) ([]MirrorPosition, error) {
+	var out []MirrorPosition
+	for i, p := range ms {
+		switch {
+		case p.GetContainer() == "":
+			return nil, fieldError(fmt.Sprintf("mirrors[%d].container", i), errors.New("empty"))
+		case p.GetFolder() == "":
+			return nil, fieldError(fmt.Sprintf("mirrors[%d].folder", i), errors.New("empty"))
+		}
+		var owner uuid.UUID
+		if id := p.GetOwnerId(); id != "" {
+			var err error
+			if owner, err = uuid.Parse(id); err != nil {
+				return nil, fieldError(fmt.Sprintf("mirrors[%d].owner_id", i), err)
+			}
+		}
+		out = append(out, MirrorPosition{
+			Container: p.GetContainer(), Folder: p.GetFolder(), Owner: owner, Generation: p.GetGeneration(), LogNumber: p.GetLogNumber(),
+			Applied: p.GetApplied(), NotSynced: p.GetNotSynced(), Differs: p.GetDiffers(), CatchingUp: p.GetCatchingUp(),
+		})
+	}
+	return out, nil
 }
 
 // decodeCheck returns the Doctor check that m carries, which the heartbeat

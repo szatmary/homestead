@@ -66,9 +66,6 @@ func (c *Core) Run(ctx context.Context) (err error) {
 		return errors.New("daemon: run: this node is not initialized: Bootstrap it, or join it to a cluster, first")
 	}
 	defer func() {
-		// The copies' positions are saved synced, as the system may be
-		// shutting down.
-		c.mirrors.Close()
 		if closeErr := c.h3.Close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("daemon: close the QUIC client: %w", closeErr))
 		}
@@ -129,6 +126,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(fmt.Errorf("daemon: run: listen for QUIC on %s: %w", ln.Addr(), err), ln.Close())
 	}
+	c.setPortAddr(boundPort)
 	c.listening.happened()
 
 	// The port serves from as soon as it listens, and waits for nothing
@@ -185,6 +183,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("the role watch", func() error { return c.watchRole(ctx, h) })
 		tasks.start("sealing the store", func() error { return c.sealStore(ctx, h) })
 		tasks.start("the services container", func() error { return c.runServices(ctx) })
+		tasks.start("the services' Synced folders", func() error { return c.runSyncedFeed(ctx) })
 	} else {
 		tasks.start("the member list", func() error { return c.followMembers(ctx) })
 		tasks.start("the services container", func() error { return c.removeServices(ctx) })
@@ -218,6 +217,28 @@ func (c *Core) boundPort(ln net.Listener) (uint16, error) {
 	return uint16(port), nil
 }
 
+// setPortAddr keeps the address this node's storage-client reaches its
+// port at, at port, where it listens (portAddr): the IP Config.ListenAddr
+// names, or loopback's, if it names none.
+func (c *Core) setPortAddr(port uint16) {
+	host := "127.0.0.1"
+	if c.listenIP != nil && !c.listenIP.IsUnspecified() {
+		host = c.listenIP.String()
+	}
+	addr := net.JoinHostPort(host, strconv.Itoa(int(port)))
+	c.ownAddr.Store(&addr)
+}
+
+// portAddr returns the address setPortAddr keeps, and false before this
+// node's port first listens.
+func (c *Core) portAddr() (string, bool) {
+	addr := c.ownAddr.Load()
+	if addr == nil {
+		return "", false
+	}
+	return *addr, true
+}
+
 // awaitPort returns once this node's port listens, and so serves, as it
 // does as the node's first run of its tasks begins (runRole), or, if ctx
 // ends first, ctx's cause: the daemon's run ending, with its error, or the
@@ -238,11 +259,9 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //   - A node connection's goes to the node services, behind the peer
 //     checks (transport.RequireNode): PeerService; ShareService, which
 //     serves the shares on this node (c.shares), and those of the Synced
-//     folders, which this node's services keep (c.shareRouter);
-//     MirrorService, which keeps this node's copies of other nodes' Synced
-//     folders (c.mirrors), and whose streams are compressed with zstd
-//     (transport.NodeCompression); the services' MirrorService, under
-//     servicesPrefix (intoServices); and then the public services, which a
+//     folders, which this node's services keep (c.shareRouter), compressed
+//     with zstd (transport.NodeCompression); the services' MirrorService,
+//     under servicesPrefix (intoServices); and then the public services, which a
 //     member reaches the leader's through, to relay a joining node's calls
 //     (join.Server), and to forward a public API call (api.Forwarder).
 //   - A connection of this node's services, which send
@@ -274,7 +293,6 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
 	pbconnect.RegisterShareServiceHandler(node, c.shareRouter)
-	pbconnect.RegisterMirrorServiceHandler(node, c.mirrors)
 	services := http.NewServeMux()
 	connecthttp.Mount(services, node, transport.NodeCompression())
 	services.Handle("/", publicMux)
@@ -520,8 +538,8 @@ func (c *Core) SelfReport() membership.Report {
 // run of the fix helper failed with, if it did (fixes.go), the state of each
 // of its containers (workloads.go), the shares they can't use
 // (folders.go), or whose folders here can't be used (sharefolders.go), and
-// how far its copies of Synced folders have come (mirrorPositions); its
-// version;
+// how far its services' copies of Synced folders have come
+// (servicesPositions); its version;
 // and whether its store's clock is ahead (aheadOfWall): its peers then treat
 // the pair as skewed until it resyncs (resync.go); and the encryption of its
 // disk, as its facts say.
@@ -541,14 +559,16 @@ func (c *Core) selfStatus() membership.Status {
 	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)
 	s.Devices = c.latestDevices()
 	s.Shares = mergedShareProblems(c.shareFolders.problems(), c.folders.shareProblems())
-	s.Mirrors = c.mirrorPositions()
+	s.Mirrors = c.servicesPositions()
 	return s
 }
 
 // watchStore takes in every record stored while the node runs (applied),
 // until ctx ends. It wakes housekeeping after each change to a node record
-// or a key wrap, and the placer after each change to a workload, node,
-// assignment or device record. A record it cannot take
+// or a key wrap; the placer after each change to a workload, node,
+// assignment or device record; and the feed of the services' Synced
+// folders after each change to a workload, node, assignment, synced or
+// erase record (wakeSyncedFeed). A record it cannot take
 // in is an error: the node's member view, keyring, or probation period would
 // no longer match its store.
 func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
@@ -567,10 +587,16 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 			case store.KindNode:
 				c.wakeHousekeeping()
 				c.wakePlacer()
+				c.wakeSyncedFeed()
 			case store.KindKeyWrap:
 				c.wakeHousekeeping()
-			case store.KindWorkload, store.KindAssignment, store.KindDevice:
+			case store.KindWorkload, store.KindAssignment:
 				c.wakePlacer()
+				c.wakeSyncedFeed()
+			case store.KindDevice:
+				c.wakePlacer()
+			case store.KindSynced, store.KindErase:
+				c.wakeSyncedFeed()
 			}
 		}
 	}

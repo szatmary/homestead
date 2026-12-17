@@ -1,6 +1,8 @@
 package placement
 
 import (
+	"bytes"
+	"cmp"
 	"slices"
 
 	"github.com/google/uuid"
@@ -8,42 +10,101 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 )
 
-// copyProblem says why node id can't take c's copy, by its copies of c's
-// Synced folders, or "" when it can: one is incomplete, as a catch-up or a
-// takeover that stopped midway left it partly copied, or holds no call
-// while another node's copy of that folder holds some. Nothing then starts
-// on mixed data, or on none, while real data is elsewhere. A new
-// container's copies all hold no call: any node can take it. A node c runs
-// on keeps it, as its own copy is incomplete or holds no call only while
-// its takeover from the previous owner completes it; unless that owner is
-// gone (PreviousGone) and the copy is incomplete, which nothing can then
-// complete.
-func copyProblem(id uuid.UUID, c Container) string {
+// The copy in charge of a container's Synced folders (spec §5.5): every
+// leader-eligible node keeps a copy of them in its services, and one, which
+// the leader picks, is in charge, wherever the container runs. A container
+// places as any other: its folders are reached over the network.
+
+// Charge is what the leader picks the copy in charge of a container's
+// Synced folders by (CopyInCharge).
+type Charge struct {
+	Folders []string // the paths of the container's Synced folders
+	// Current is the node whose copy is in charge now, as the container's
+	// synced record names it; uuid.Nil while it has none.
+	Current uuid.UUID
+	// Exclude is a node the copy in charge is to leave, as a removal of it
+	// takes it off; uuid.Nil for none.
+	Exclude uuid.UUID
+	// Positions are how far each node's copies of the folders have come,
+	// by node, as the nodes report them: a node with no position of a
+	// folder holds no copy of it.
+	Positions map[uuid.UUID][]membership.MirrorPosition
+	// PreviousGone says the copy in charge before Current, as the synced
+	// record names it, is gone by the cluster's view (removed, or not heard
+	// from for MoveAfter), or that it names none: Current's copy, if a
+	// takeover left it partly copied, can then never be completed.
+	PreviousGone bool
+}
+
+// CopyInCharge returns the node whose copy of the Synced folders c
+// describes is to be in charge, of copies, the leader-eligible nodes, each
+// of which keeps one; false if none can be.
+//
+// Current stays in charge unless it isn't among copies, Exclude names it,
+// it has been disconnected for MoveAfter, or its copy is incomplete and
+// nothing can complete it: a node that restarts, or is away for less than
+// MoveAfter, keeps charge, and the folders stall meanwhile. Otherwise the
+// copy furthest along goes in charge (copyOrder), of the nodes connected,
+// not blocked, not left out by Exclude, whose copy is whole and holds what
+// the others hold (canTakeCharge), lowest ID first among level ones.
+func CopyInCharge(copies []Node, c Charge) (uuid.UUID, bool) {
+	if i := slices.IndexFunc(copies, func(n Node) bool { return n.ID == c.Current }); i >= 0 && keepsCharge(copies[i], c) {
+		return c.Current, true
+	}
+	var candidates []uuid.UUID
+	for _, n := range copies {
+		if n.Connected && n.Blocked == "" && n.ID != c.Exclude && canTakeCharge(n.ID, c) {
+			candidates = append(candidates, n.ID)
+		}
+	}
+	if len(candidates) == 0 {
+		return uuid.Nil, false
+	}
+	order := newCopyOrder(c)
+	slices.SortFunc(candidates, func(a, b uuid.UUID) int { return cmp.Or(order.compare(b, a), bytes.Compare(a[:], b[:])) })
+	return candidates[0], true
+}
+
+// keepsCharge reports whether n, the node whose copy is in charge of c's
+// folders, keeps charge, as CopyInCharge states.
+func keepsCharge(n Node, c Charge) bool {
+	gone := !n.Connected && n.DisconnectedFor >= MoveAfter
+	return !gone && n.ID != c.Exclude && !(c.PreviousGone && incomplete(n.ID, c))
+}
+
+// canTakeCharge reports whether node id's copies of c's folders may go in
+// charge of them: none is incomplete, as a catch-up or a takeover that
+// stopped midway leaves one partly copied, and none holds no call while
+// another node's copy of the folder holds some. Nothing then serves mixed
+// data, or none, while real data is elsewhere. A new container's copies
+// all hold no call: any may take charge.
+func canTakeCharge(id uuid.UUID, c Charge) bool {
+	if incomplete(id, c) {
+		return false
+	}
+	own := ownPositions(id, c)
+	return !slices.ContainsFunc(c.Folders, func(folder string) bool { return own[folder].LogNumber == 0 && anyCopyHolds(c, folder) })
+}
+
+// incomplete reports whether node id's copy of any of c's folders is
+// incomplete: catching up, or left partly copied.
+func incomplete(id uuid.UUID, c Charge) bool {
+	own := ownPositions(id, c)
+	return slices.ContainsFunc(c.Folders, func(folder string) bool { return own[folder].CatchingUp })
+}
+
+// ownPositions returns node id's positions of c's folders, by folder.
+func ownPositions(id uuid.UUID, c Charge) map[string]membership.MirrorPosition {
 	own := map[string]membership.MirrorPosition{}
 	for _, p := range c.Positions[id] {
 		own[p.Folder] = p
 	}
-	incomplete := slices.ContainsFunc(c.Synced, func(folder string) bool { return own[folder].CatchingUp })
-	if slices.Contains(c.Assigned, id) {
-		if incomplete && c.PreviousGone {
-			return "copy incomplete"
-		}
-		return ""
-	}
-	if incomplete {
-		return "copy incomplete"
-	}
-	for _, folder := range c.Synced {
-		if own[folder].LogNumber == 0 && anyCopyHolds(c, folder) {
-			return "copy empty"
-		}
-	}
-	return ""
+	return own
 }
 
 // anyCopyHolds reports whether any node's copy of c's Synced folder holds a
 // call.
-func anyCopyHolds(c Container, folder string) bool {
+func anyCopyHolds(c Charge, folder string) bool {
 	for _, ps := range c.Positions {
 		if slices.ContainsFunc(ps, func(p membership.MirrorPosition) bool { return p.Folder == folder && p.LogNumber != 0 }) {
 			return true
@@ -52,10 +113,9 @@ func anyCopyHolds(c Container, folder string) bool {
 	return false
 }
 
-// copyOrder orders the nodes of a container with Synced folders by how far
-// their copies of the folders have come: a copy that moves goes to the node
-// whose copies are furthest along (the spec's "Synced: mirror mode",
-// Moves).
+// copyOrder orders the nodes that keep copies of a container's Synced
+// folders by how far their copies have come: charge goes to the node
+// whose copies are furthest along (the spec's "Synced: mirror mode").
 type copyOrder struct {
 	folders   []string                                           // the container's Synced folders, in order of path
 	positions map[uuid.UUID]map[string]membership.MirrorPosition // by node, then folder
@@ -65,11 +125,11 @@ type copyOrder struct {
 	twoOwners map[string]map[uint64]bool
 }
 
-// newCopyOrder returns the order of c's nodes by its copies: none for a
-// container with no Synced folders.
-func newCopyOrder(c Container) copyOrder {
+// newCopyOrder returns the order of the nodes by their copies of c's
+// folders.
+func newCopyOrder(c Charge) copyOrder {
 	o := copyOrder{
-		folders:   slices.Sorted(slices.Values(c.Synced)),
+		folders:   slices.Sorted(slices.Values(c.Folders)),
 		positions: map[uuid.UUID]map[string]membership.MirrorPosition{},
 		twoOwners: map[string]map[uint64]bool{},
 	}

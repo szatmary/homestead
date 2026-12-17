@@ -28,6 +28,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/shares"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -38,13 +39,12 @@ import (
 // mounts each Local folder with FUSE at its mount point (mount.go), and each
 // share the containers use once, at the share's mount point (sharemount.go):
 // a container's file binds the mount point of each Local folder, and of
-// each share it uses. Every file operation passes through the
-// FUSE layer (fuse.go) to a backend, its fileServer: for a Local folder, a
-// folder in the data directory (folder); for a Synced folder, this node's
-// copy, whose changing calls are logged and streamed to the other nodes of
-// the container's list (mirroredFolder); for a share, its folder, if it is
-// on this node, or else a session of it at its node, over HTTP/3
-// (remoteShare).
+// each share it uses. A Synced folder is a share of its own
+// (records.SyncedShareID): the copy of it in charge, in the services of its
+// node. Every file operation passes through the FUSE layer (fuse.go) to a
+// backend, its fileServer: for a Local folder, a folder in the data
+// directory (folder); for a share, its folder, if it is on this node, or
+// else a session of it at its node, over HTTP/3 (remoteShare).
 
 // retryPause is the pause before a step of a mount that failed is tried
 // again.
@@ -164,14 +164,13 @@ func readDirIfAny(dir string) ([]string, error) {
 // container, and the shares they use.
 type client struct {
 	dir     string
-	h3      *http.Client // calls the nodes of shares, and of Synced folders' copies (transport.NodeH3Client)
+	h3      *http.Client // calls the nodes of shares (transport.NodeH3Client)
 	clock   clock.Clock
 	log     *slog.Logger
 	handles *handleSource // of the files open in the folders
 
-	// calls is the context of every call to the nodes of shares, and of
-	// every stream to those of Synced folders' copies, which lasts as long
-	// as the client.
+	// calls is the context of every call to the nodes of shares, which
+	// lasts as long as the client.
 	calls    context.Context
 	endCalls context.CancelFunc
 
@@ -282,53 +281,6 @@ func (c *client) statuses() []*pb.StorageMountStatus {
 	return out
 }
 
-// Hold holds the changing calls of a Synced folder mounted here, as
-// storage.proto states, for at most maxHold.
-func (c *client) Hold(ctx context.Context, req *pb.StorageClientServiceHoldRequest, stream pbconnect.StorageClientServiceHoldServerStream) error {
-	f := c.syncedFolder(req.GetContainer(), req.GetPath())
-	if f == nil {
-		return connect.Errorf(connect.CodeNotFound, "storage: no Synced folder %s of %s is mounted here", req.GetPath(), req.GetContainer())
-	}
-	return holdFor(ctx, f, c.clock, func(held *pb.MirrorHold) error {
-		return stream.Send(&pb.StorageClientServiceHoldResponse{Held: held})
-	})
-}
-
-// holdFor holds f's changing calls (hold), sends the folder as they find
-// it, and lets them go once ctx ends, or maxHold after they were held, by
-// clk, however long the send took. A folder that broke is
-// FailedPrecondition.
-func holdFor(ctx context.Context, f *mirroredFolder, clk clock.Clock, send func(*pb.MirrorHold) error) error {
-	held, release, err := f.hold()
-	if err != nil {
-		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
-	}
-	defer release()
-	expired := clk.After(maxHold)
-	if err := send(held); err != nil {
-		return err
-	}
-	select {
-	case <-ctx.Done():
-	case <-expired:
-	}
-	return nil
-}
-
-// syncedFolder returns the Synced folder at path of container's mount, or
-// nil if none is mounted.
-func (c *client) syncedFolder(container, path string) *mirroredFolder {
-	c.mu.Lock()
-	m := c.mounts[container]
-	c.mu.Unlock()
-	if m == nil {
-		return nil
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.synced[path]
-}
-
 // startMount starts the mount w asks for. c.mu is held.
 func (c *client) startMount(w wantedMount) {
 	m := c.newMount(w)
@@ -399,42 +351,32 @@ type wantedMount struct {
 	folders   []wantedFolder // sorted by path
 }
 
-// wantedFolder is a folder of a mount: a Local folder; with remote set, a
-// Remote one; or, with synced set, a Synced one, of the container's Synced
-// folders as synced gives them.
+// wantedFolder is a folder of a mount: a Local folder; or, with remote set,
+// a Remote or Synced one, on its share.
 type wantedFolder struct {
 	path   string // in the container
 	remote *pb.StorageRemote
-	synced *pb.StorageSynced
 }
 
 // sameFolder reports whether a and b are the same folder, the same share's
-// name and place, or the same mirrors, included.
+// name and place included.
 func sameFolder(a, b wantedFolder) bool {
-	return a.path == b.path && proto.Equal(a.remote, b.remote) && proto.Equal(a.synced, b.synced)
+	return a.path == b.path && proto.Equal(a.remote, b.remote)
 }
 
 // sameMount reports whether what is mounted for a serves b too: the same
-// Local folder, the same share, or the same Synced folder of the same
-// generation, whose mirrors the mount takes as they change
-// (mirroredFolder.setMirrors). Whether the share's mount serves it is the
-// share's to say (shareMount.want).
+// Local folder, or the same share. Whether the share's mount serves it is
+// the share's to say (shareMount.want).
 func sameMount(a, b wantedFolder) bool {
-	if a.path != b.path || (a.remote == nil) != (b.remote == nil) || (a.synced == nil) != (b.synced == nil) {
+	if a.path != b.path || (a.remote == nil) != (b.remote == nil) {
 		return false
 	}
-	switch {
-	case a.remote != nil:
-		return a.remote.GetShare().GetId() == b.remote.GetShare().GetId()
-	case a.synced != nil:
-		return a.synced.GetGeneration() == b.synced.GetGeneration()
-	}
-	return true
+	return a.remote == nil || a.remote.GetShare().GetId() == b.remote.GetShare().GetId()
 }
 
 // checkMount returns m, checked: a container name, and its folders' paths in
 // the container, each once, each Remote folder's share by the rules of
-// shares, and its Synced folders' generation and mirrors (checkSynced).
+// shares (checkRemote), and each Synced folder's (checkSynced).
 func checkMount(m *pb.StorageMount) (wantedMount, error) {
 	invalid := func(format string, args ...any) (wantedMount, error) {
 		return wantedMount{}, connect.Errorf(connect.CodeInvalidArgument, "storage: "+format, args...)
@@ -452,13 +394,11 @@ func checkMount(m *pb.StorageMount) (wantedMount, error) {
 		}
 		folders = append(folders, wantedFolder{path: r.GetPath(), remote: r})
 	}
-	if synced := m.GetSynced(); synced != nil {
-		if err := checkSynced(synced); err != nil {
-			return invalid("the Synced folders of %s: %v", m.GetContainer(), err)
+	for _, r := range m.GetSynced() {
+		if err := checkSynced(m.GetContainer(), r); err != nil {
+			return invalid("the Synced folder at %s: %v", r.GetPath(), err)
 		}
-		for _, p := range synced.GetPaths() {
-			folders = append(folders, wantedFolder{path: p, synced: synced})
-		}
+		folders = append(folders, wantedFolder{path: r.GetPath(), remote: r})
 	}
 	if len(folders) == 0 {
 		return invalid("the mount of %s names no path", m.GetContainer())
@@ -476,9 +416,9 @@ func checkMount(m *pb.StorageMount) (wantedMount, error) {
 }
 
 // checkRemote returns why r is no Remote folder, or nil: its share needs a
-// canonical ID, a name by the rules of shares, a node's canonical ID and
-// name, and either its folder, by the rules of shares, or its node's
-// address (transport.ParseNodeAddr).
+// canonical ID, a name by the rules of shares, no generation, a node
+// (checkShareNode), and either its folder, by the rules of shares, or its
+// node's address (transport.ParseNodeAddr).
 func checkRemote(r *pb.StorageRemote) error {
 	sh := r.GetShare()
 	if err := checkCanonical("the share's ID", sh.GetId()); err != nil {
@@ -487,11 +427,11 @@ func checkRemote(r *pb.StorageRemote) error {
 	if err := shares.CheckName(sh.GetName()); err != nil {
 		return err
 	}
-	if err := checkCanonical("the share's node", sh.GetNodeId()); err != nil {
-		return err
+	if sh.GetGeneration() != 0 {
+		return errors.New("the share has a generation, as only a Synced folder's has")
 	}
-	if sh.GetNodeName() == "" {
-		return errors.New("the share's node has no name")
+	if err := checkShareNode(sh); err != nil {
+		return err
 	}
 	switch at := sh.GetAt().(type) {
 	case *pb.StorageShare_Folder:
@@ -508,59 +448,43 @@ func checkRemote(r *pb.StorageRemote) error {
 	return nil
 }
 
-// checkSynced returns why s is no container's Synced folders, or nil: it
-// needs a path, a generation, from 1, its owner's canonical ID, and mirrors
-// each named by another node's canonical ID, once, with an address, if any,
-// that transport.ParseNodeAddr reads; its previous owner, if any, is another
-// node, by its canonical ID, with a name, and an address as a mirror's, a
-// mirror or not, as once the list no longer names it; and one counted gone
-// is named.
-func checkSynced(s *pb.StorageSynced) error {
-	if len(s.GetPaths()) == 0 {
-		return errors.New("they name no path")
+// checkSynced returns why r is no Synced folder of container, or nil: its
+// share is the folder's own, of the ID records.SyncedShareID gives it,
+// named by its path, with a generation, from 1, on a node
+// (checkShareNode), at that node's address (transport.ParseNodeAddr):
+// the copy in charge is in its services, which no folder on this node
+// holds. It is never read only.
+func checkSynced(container string, r *pb.StorageRemote) error {
+	sh := r.GetShare()
+	if want := records.SyncedShareID(container, r.GetPath()).String(); sh.GetId() != want {
+		return fmt.Errorf("its share's ID is %q, not %s, the folder's own", sh.GetId(), want)
 	}
-	if s.GetGeneration() == 0 {
-		return errors.New("their generation is 0: generations count from 1")
+	if sh.GetName() != r.GetPath() {
+		return fmt.Errorf("its share is named %q, not its path", sh.GetName())
 	}
-	if err := checkCanonical("their owner", s.GetOwnerId()); err != nil {
+	if sh.GetGeneration() == 0 {
+		return errors.New("its generation is 0: generations count from 1")
+	}
+	if sh.GetReadOnly() {
+		return errors.New("it is read only, as no Synced folder is")
+	}
+	if err := checkShareNode(sh); err != nil {
 		return err
 	}
-	seen := map[string]bool{}
-	for _, m := range s.GetMirrors() {
-		if err := checkCanonical("a mirror's node", m.GetNodeId()); err != nil {
-			return err
-		}
-		if m.GetNodeId() == s.GetOwnerId() {
-			return fmt.Errorf("node %s owns them, and is a mirror too", m.GetNodeId())
-		}
-		if seen[m.GetNodeId()] {
-			return fmt.Errorf("node %s is a mirror twice", m.GetNodeId())
-		}
-		seen[m.GetNodeId()] = true
-		if addr := m.GetAddress(); addr != "" {
-			if _, err := transport.ParseNodeAddr(addr); err != nil {
-				return err
-			}
-		}
+	if _, err := transport.ParseNodeAddr(sh.GetAddress()); err != nil {
+		return fmt.Errorf("its copy in charge's address: %w", err)
 	}
-	if s.GetPreviousGone() && s.GetPrevious() == nil {
-		return errors.New("their previous owner is gone, and none is named")
+	return nil
+}
+
+// checkShareNode returns why sh's node isn't named, or nil: by its
+// canonical ID, and a name.
+func checkShareNode(sh *pb.StorageShare) error {
+	if err := checkCanonical("the share's node", sh.GetNodeId()); err != nil {
+		return err
 	}
-	if p := s.GetPrevious(); p != nil {
-		if err := checkCanonical("their previous owner", p.GetNodeId()); err != nil {
-			return err
-		}
-		if p.GetNodeId() == s.GetOwnerId() {
-			return fmt.Errorf("node %s owns them, and owned them before", p.GetNodeId())
-		}
-		if p.GetNodeName() == "" {
-			return fmt.Errorf("their previous owner %s has no name", p.GetNodeId())
-		}
-		if addr := p.GetAddress(); addr != "" {
-			if _, err := transport.ParseNodeAddr(addr); err != nil {
-				return err
-			}
-		}
+	if sh.GetNodeName() == "" {
+		return errors.New("the share's node has no name")
 	}
 	return nil
 }

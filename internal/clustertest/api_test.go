@@ -337,7 +337,7 @@ func TestStoredTokenThatFailsItsCheckIsInternal(t *testing.T) {
 		public := c.publicAPI(t, browserAddr, leader)
 		read := withToken(t.Context(), newToken(t, leader, auth.ScopeRead))
 		const id = "corrupt-token"
-		bad, err := proto.Marshal(&pb.TokenRecord{Id: id, Name: "", Scope: records.ScopeRead, Sha256: make([]byte, 32), Created: timestamppb.New(start)})
+		bad, err := proto.Marshal(&pb.TokenRecord{Id: id, Name: "", Scope: records.ScopeRead, Sha256: make([]byte, 32), Created: timestamppb.New(c.clock.Now())})
 		if err != nil {
 			t.Fatal(err)
 		}

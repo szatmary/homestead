@@ -51,11 +51,11 @@ func (s *Server) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResp
 	}
 }
 
-// MoveSyncedOff moves each Synced container the calling node owns off it
-// (Deps.MoveSyncedOff): see peer.proto. Only the leader answers; any other
-// node refuses with notLeader. It must be served behind
-// transport.RequireNode. A container that doesn't move is NotMovedError's
-// answer.
+// MoveSyncedOff moves the charge of each Synced container whose copy in
+// charge is the calling node's to another copy (Deps.MoveSyncedOff): see
+// peer.proto. Only the leader answers; any other node refuses with
+// notLeader. It must be served behind transport.RequireNode. A charge that
+// doesn't move is NotMovedError's answer.
 func (s *Server) MoveSyncedOff(ctx context.Context, _ *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
@@ -81,10 +81,11 @@ var ErrRemovedAlready = errors.New("join: the node is REMOVED already")
 var ErrNotMoved = errors.New("not removed")
 
 // NotMovedError is a removal refused as its planned moves didn't complete:
-// a Synced container the node owns can't move off it, or didn't start on
-// its new node in time. The node isn't removed, though what moved stays
-// where it went; a removal by force removes it anyway. Words are the
-// refusal's few words, as "web didn't move".
+// the charge of a Synced container whose copy in charge is the node's
+// can't move to another copy, or the new copy in charge didn't start in
+// charge in time. The node isn't removed, though what moved stays where it
+// went; a removal by force removes it anyway. Words are the refusal's few
+// words, as "web didn't move".
 type NotMovedError struct {
 	Words string
 }
@@ -145,10 +146,11 @@ func Leave(ctx context.Context, self uuid.UUID, force bool, peers []membership.P
 	return nil
 }
 
-// MoveSyncedOff asks the leader to move each Synced container this node
-// owns off it, with MoveSyncedOff, asking peers in turn, as Leave does. It
-// returns nil once each has started on its new node. A container that
-// doesn't move ends the asking: the error then wraps a *NotMovedError. A
+// MoveSyncedOff asks the leader to move the charge of each Synced
+// container whose copy in charge is this node's to another copy, with
+// MoveSyncedOff, asking peers in turn, as Leave does. It returns nil once
+// each new copy in charge has started in charge. A charge that doesn't
+// move ends the asking: the error then wraps a *NotMovedError. A
 // peer refusing this node as removed ends it too: the error then satisfies
 // errors.Is(err, transport.ErrRemoved). The leader's refusal of another
 // kind doesn't end it, as a peer may name a newer leader; if none answers,

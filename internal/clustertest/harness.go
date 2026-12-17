@@ -44,9 +44,6 @@ import (
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
-// start is the fake clock's time when a Cluster is made.
-var start = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-
 // testVersion is the Homestead version of every node of a Cluster.
 const testVersion = "v0.0.0-test"
 
@@ -126,7 +123,10 @@ func NewOnLAN(t *testing.T) *Cluster {
 func newCluster(t *testing.T, multicast bool) *Cluster {
 	t.Helper()
 	synctest.Wait() // panics outside a bubble, here rather than at the first Advance
-	fake := clock.NewFake(start)
+	// The fake clock starts at the bubble's time, which Advance moves on with
+	// it, as one wall clock: the services, which read the bubble's, then
+	// take the certificates the daemons issue by the fake one.
+	fake := clock.NewFake(time.Now())
 	return &Cluster{t: t, clock: fake, net: newNetwork(), lan: newLAN(fake, multicast)}
 }
 
@@ -294,7 +294,7 @@ func (c *Cluster) newNode(tier int) *Node {
 	}
 	n.engine = workloadtest.New(n.clock)
 	n.services = newServicesContainer(c.net, n)
-	n.storage = &storageClient{clock: n.clock, elsewhere: func(container string) bool { return c.runsElsewhere(n, container) }}
+	n.storage = &storageClient{clock: n.clock}
 	c.lan.assign(n)
 	c.place(n)
 	c.nodes = append(c.nodes, n)
@@ -312,12 +312,6 @@ func (c *Cluster) newNode(tier int) *Node {
 		}
 	})
 	return n
-}
-
-// runsElsewhere reports whether a node of c other than n runs the
-// container name, by its machine's containers.
-func (c *Cluster) runsElsewhere(n *Node, name string) bool {
-	return slices.ContainsFunc(c.nodes, func(o *Node) bool { return o != n && o.engine.Unit(name).Active == "active" })
 }
 
 // place makes n, which is not running, listen and dial at its machine's

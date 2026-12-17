@@ -28,6 +28,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -91,6 +92,16 @@ const miniID = "8c1d4e7f-2a5b-4c9d-a0e3-6f2b8d1c5a49"
 func remoteFolder(path string) *pb.StorageRemote {
 	return &pb.StorageRemote{Path: path, Share: &pb.StorageShare{
 		Id: mediaID, Name: "Media", NodeId: hubID, NodeName: "hub1", At: &pb.StorageShare_Address{Address: "hub1.local:7443"},
+	}}
+}
+
+// syncedFolder is the Synced folder at path in container, as the
+// storage-client mounts it: a share of its own, of its copy in charge on
+// node mini, at mini.local:7443, of generation 1.
+func syncedFolder(container, path string) *pb.StorageRemote {
+	return &pb.StorageRemote{Path: path, Share: &pb.StorageShare{
+		Id: records.SyncedShareID(container, path).String(), Name: path, NodeId: miniID, NodeName: "mini",
+		At: &pb.StorageShare_Address{Address: "mini.local:7443"}, Generation: 1,
 	}}
 }
 

@@ -957,11 +957,12 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 		// view takes it in after the store, in a goroutine of its own
 		// (watchStore). The leader calls again once the clock moves, and the
 		// refusal ends its run, whose end waits, for the shutdown limit, for
-		// the calls its port serves, and then for the role. So this moves
-		// the clock a second at a time, each once the nodes have settled,
-		// so that each move follows what the nodes did with the last, and
-		// not the passing of real time: at most moveLimit, well within the
-		// hand-off's timeout, which the leave still runs under.
+		// the calls its port serves, for its services' removal, and then for
+		// the role. So this moves the clock a second at a time, each once
+		// the nodes have settled, so that each move follows what the nodes
+		// did with the last, and not the passing of real time: at most
+		// moveLimit, well within the hand-off's timeout, which the leave
+		// still runs under.
 		var moved time.Duration
 		spin("the end of the leader's run to wait for the role in daemon.Core.release, as releaseWaits finds it in the goroutines' stacks", releaseWaits, func() {
 			if !settled() || releaseWaits() {
@@ -997,8 +998,9 @@ const spinLimit = time.Minute
 
 // moveLimit is how far TestLeaderLeaveHoldsItsRoleThroughTheHandoff moves
 // the clock while it spins: ten rounds of heartbeats, two thirds of the
-// hand-off's timeout, and more than a round and the shutdown limit, which
-// the end of the leader's run needs.
+// hand-off's timeout, and more than a round, the shutdown limit, and the
+// stop timeout of the services' removal (podmanStopTimeout), which the end
+// of the leader's run needs.
 const moveLimit = 10 * oneRound
 
 // realTick is the period of realTicks.
@@ -1243,28 +1245,6 @@ func TestLeaveUnreachableNeedsForce(t *testing.T) {
 	})
 }
 
-// syncedOwner is a cluster of a leader and two workers, whose container db,
-// with the Synced folder /data, runs on owner, one of the workers: other
-// is the second.
-func syncedOwner(t *testing.T) (c *Cluster, leader, owner, other *Node) {
-	t.Helper()
-	c = New(t)
-	leader = c.Init()
-	x := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
-	y := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
-	c.Advance(oneRound)
-	c.Eventually(leads(leader, leader, x, y), "the first node does not lead")
-	file := fmt.Sprintf("[Homestead]\nCopies=1\nFailover=stay\nNodes=%s %s\nSynced=/data\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", x.Core.ID(), y.Core.ID())
-	writeWorkload(t, leader, "db", []byte(file))
-	c.Eventually(func() bool { return len(assignedTo(t, leader, "db")) == 1 }, "the leader does not place db")
-	owner, other = x, y
-	if assignedTo(t, leader, "db")[0] == y.Core.ID() {
-		owner, other = y, x
-	}
-	c.Eventually(runs(owner, "db"), owner.Name+" does not run db")
-	return c, leader, owner, other
-}
-
 // leaveOutcome is what came of a node's leave.
 type leaveOutcome struct {
 	forced bool
@@ -1307,139 +1287,171 @@ func (c *Cluster) leaveWaiting(t *testing.T, n *Node) (forced bool, err error) {
 	return o.forced, o.err
 }
 
-// assignedAlone returns a condition: that leader assigns the container
-// name to node n alone.
-func assignedAlone(t *testing.T, leader *Node, name string, n *Node) func() bool {
-	return func() bool { return slices.Equal(assignedTo(t, leader, name), []uuid.UUID{n.Core.ID()}) }
+// syncedCharge is a cluster of a leader, two more leader-eligible nodes,
+// hub and spare, and a worker that runs db, a container with the Synced
+// folder /data, whose copy in charge is hub's (putInCharge). The worker
+// has written the file note in the folder, and every copy holds it.
+func syncedCharge(t *testing.T) (c *Cluster, leader, hub, spare, worker *Node) {
+	t.Helper()
+	c = New(t)
+	leader = c.Init()
+	hub = c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
+	spare = c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
+	worker = c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+	c.Advance(oneRound)
+	c.Eventually(leads(leader, leader, hub, spare, worker), "the first node does not lead")
+	putInCharge(t, leader, "db", hub)
+	writeWorkload(t, leader, "db", syncedFile(worker))
+	c.Eventually(runs(worker, "db"), worker.Name+" does not run db")
+	c.openSynced(t, worker, leader, "db", "/data").write("note", []byte("written before"))
+	c.waitLevel(t, leader, "db", leader, hub, spare)
+	return c, leader, hub, spare, worker
 }
 
-// A worker that owns a Synced container leaves on the first try: it stays a
-// member, following the store, as the leader moves the container off it,
-// so it stops the container there; the new owner, whose mount waits for
-// that (storageClient), as the real one takes the last calls the leaving
-// node sends, starts it. Only then is the worker removed.
-func TestWorkerLeavesOnceItsSyncedContainerMoved(t *testing.T) {
+// chargeOn returns a condition: that leader's synced record of the
+// container name puts n's copy in charge.
+func chargeOn(t *testing.T, leader *Node, name string, n *Node) func() bool {
+	return func() bool {
+		r, ok := syncedRecord(t, leader, name)
+		return ok && r.Owner == n.Core.ID()
+	}
+}
+
+// A leader-eligible node in charge of a Synced folder leaves on the first
+// try: it stays a member, following the store and running its services,
+// as the leader moves the charge to another copy, which takes what it
+// lacks from the node's before it opens. Only then is the node removed.
+// The container, which ran on, reads what it wrote before.
+func TestNodeLeavesOnceItsChargeMoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, owner, other := syncedOwner(t)
-		if forced, err := c.leaveWaiting(t, owner); err != nil || forced {
+		c, leader, hub, spare, worker := syncedCharge(t)
+		if forced, err := c.leaveWaiting(t, hub); err != nil || forced {
 			t.Fatalf("leaving = forced %v, %v; want the cluster to record the removal, and no error", forced, err)
 		}
-		if err := c.stoppedOnItsOwn(owner); !errors.Is(err, daemon.ErrNodeRemoved) {
+		if err := c.stoppedOnItsOwn(hub); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
 		}
-		c.Eventually(runs(other, "db"), other.Name+" does not run db, which moved to it")
-		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_REMOVED {
+		if s := recordOf(t, leader, hub.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_REMOVED {
 			t.Errorf("the leader records the node that left as %v, want REMOVED", s)
+		}
+		r, _ := syncedRecord(t, leader, "db")
+		if r.Owner == hub.Core.ID() || r.Previous != hub.Core.ID() {
+			t.Fatalf("db's synced record is %+v, want its charge moved off the node that left", r)
+		}
+		if got := c.openSynced(t, worker, spare, "db", "/data").read("note"); string(got) != "written before" {
+			t.Errorf("after the node in charge left, db reads %q, want what it wrote before", got)
 		}
 	})
 }
 
-// A worker whose Synced container no other node can take, as the other is
-// off, isn't removed, and stays a member that runs it; with force, it
-// leaves all the same, and the leader records its removal.
-func TestWorkerLeaveWaitsForItsSyncedContainerUnlessForced(t *testing.T) {
+// A node whose charge of a Synced folder no other copy can take, as the
+// leader's Podman doesn't work and the other copy's node is off, isn't
+// removed, and stays a member, in charge; with force, it leaves all the
+// same, and the leader records its removal.
+func TestNodeLeaveWaitsForItsChargeUnlessForced(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, owner, other := syncedOwner(t)
-		c.Stop(other)
+		c, leader, hub, spare, _ := syncedCharge(t)
+		c.block(t, leader, leader)
+		c.Stop(spare)
 		c.Advance(11 * time.Second)
-		_, err := c.leaveWaiting(t, owner)
+		_, err := c.leaveWaiting(t, hub)
 		if nm, ok := errors.AsType[*join.NotMovedError](err); !ok || nm.Words != "db didn't move" {
 			t.Fatalf("leaving = %v, want a join.NotMovedError saying %q", err, "db didn't move")
 		}
 		c.Advance(oneRound)
-		stillRunning(t, owner)
-		if !runs(owner, "db")() {
-			t.Errorf("%s stopped db, which didn't move", owner.Name)
+		stillRunning(t, hub)
+		if !chargeOn(t, leader, "db", hub)() {
+			t.Errorf("db's charge moved off %s, which no other copy could take", hub.Name)
 		}
-		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
+		if s := recordOf(t, leader, hub.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
 			t.Fatalf("the leader records the node that didn't leave as %v, want APPROVED", s)
 		}
-		if forced, err := owner.Core.Leave(t.Context(), true, false); err != nil || forced {
+		if forced, err := hub.Core.Leave(t.Context(), true, false); err != nil || forced {
 			t.Fatalf("leaving with force = forced %v, %v; want the cluster to record the removal, and no error", forced, err)
 		}
-		if err := c.stoppedOnItsOwn(owner); !errors.Is(err, daemon.ErrNodeRemoved) {
+		if err := c.stoppedOnItsOwn(hub); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
 		}
-		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_REMOVED {
+		if s := recordOf(t, leader, hub.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_REMOVED {
 			t.Errorf("the leader records the node that left by force as %v, want REMOVED", s)
 		}
 	})
 }
 
-// A worker whose Synced container moves off it, but doesn't start on its
-// new node in time, as its mount there waits, isn't removed: the leave
-// says so at once, and doesn't go on to ask for its removal. The worker
-// stays a member.
-func TestWorkerLeaveFailsWhileItsMovedContainerDoesntStart(t *testing.T) {
+// A node whose charge of a Synced folder moves to another copy, which
+// doesn't start in charge in time, as it can't reach the node to take
+// what it lacks, isn't removed: the leave says so at once, and doesn't go
+// on to ask for its removal. The node stays a member.
+func TestNodeLeaveFailsWhileItsNewCopyInChargeDoesntStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, owner, other := syncedOwner(t)
-		other.storage.keepPending("db")
-		_, err := c.leaveWaiting(t, owner)
-		want := "db didn't start on " + recordOf(t, leader, other.Core.ID()).GetName()
+		c, leader, hub, spare, _ := syncedCharge(t)
+		c.block(t, leader, leader)
+		c.Cut(hub, spare)
+		_, err := c.leaveWaiting(t, hub)
+		want := "db didn't start on " + recordOf(t, leader, spare.Core.ID()).GetName()
 		if nm, ok := errors.AsType[*join.NotMovedError](err); !ok || nm.Words != want {
 			t.Fatalf("leaving = %v, want a join.NotMovedError saying %q", err, want)
 		}
 		c.Advance(oneRound)
-		stillRunning(t, owner)
-		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
+		stillRunning(t, hub)
+		if s := recordOf(t, leader, hub.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
 			t.Fatalf("the leader records the node that didn't leave as %v, want APPROVED", s)
 		}
 	})
 }
 
-// A Synced container placed on a worker while the leader moves its others
-// off it, one no other node can take, as the other of its list is off,
-// keeps it a member: the worker departs once its moves are done, but its
-// removal, which the leader then refuses, naming the container, doesn't
-// come. The worker stays, and follows its cluster again.
-func TestWorkerStaysWhenItsRemovalIsRefusedAfterItsMoves(t *testing.T) {
+// A Synced folder put in a node's charge while the leader moves its others
+// off it, one no other copy can take, as the other copies' nodes are
+// blocked, keeps it a member: the node departs once its moves are done,
+// but its removal, which the leader then refuses, naming the container,
+// doesn't come. The node stays, and follows its cluster again.
+func TestNodeStaysWhenItsRemovalIsRefusedAfterItsMoves(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, owner, other := syncedOwner(t)
-		off := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
-		c.Advance(oneRound)
-		c.Stop(off)
-		c.Advance(11 * time.Second)
-		release := other.storage.keepPending("db")
-		left := startLeave(t.Context(), owner)
-		c.Eventually(assignedAlone(t, leader, "db", other), "db does not move off the worker that leaves")
-		cache := fmt.Sprintf("[Homestead]\nCopies=1\nFailover=stay\nNodes=%s %s\nSynced=/data\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", owner.Core.ID(), off.Core.ID())
-		writeWorkload(t, leader, "cache", []byte(cache))
-		c.Eventually(assignedAlone(t, leader, "cache", owner), "the leader does not place cache on the worker that leaves")
-		release()
-		o := c.awaitLeave(t, owner, left)
+		c, leader, hub, spare, worker := syncedCharge(t)
+		c.block(t, leader, leader)
+		c.Cut(hub, spare)
+		left := startLeave(t.Context(), hub)
+		c.Eventually(chargeOn(t, leader, "db", spare), "db's charge does not move off the node that leaves")
+		putInCharge(t, leader, "cache", hub)
+		writeWorkload(t, leader, "cache", syncedFile(worker))
+		c.Eventually(runs(worker, "cache"), worker.Name+" does not run cache")
+		c.block(t, leader, spare)
+		c.Heal(hub, spare)
+		o := c.awaitLeave(t, hub, left)
 		if nm, ok := errors.AsType[*join.NotMovedError](o.err); !ok || nm.Words != "cache didn't move" || errors.Is(o.err, daemon.ErrNoLeaderAnswered) {
 			t.Fatalf("leaving = %v, want the leader's join.NotMovedError saying %q, as it is", o.err, "cache didn't move")
 		}
 		c.Advance(oneRound)
-		stillRunning(t, owner)
-		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
+		stillRunning(t, hub)
+		if s := recordOf(t, leader, hub.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
 			t.Fatalf("the leader records the node that didn't leave as %v, want APPROVED", s)
 		}
-		web := fmt.Sprintf("[Homestead]\nNodes=%s\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", owner.Core.ID())
+		web := fmt.Sprintf("[Homestead]\nNodes=%s\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", hub.Core.ID())
 		writeWorkload(t, leader, "web", []byte(web))
 		c.Advance(oneRound)
-		c.Eventually(runs(owner, "web"), owner.Name+" does not run web, placed on it after its removal was refused")
+		c.Eventually(runs(hub, "web"), hub.Name+" does not run web, placed on it after its removal was refused")
 	})
 }
 
-// A worker's leave that ends as its Synced containers move off it, as when
-// its caller goes away, says so: no leader failed to answer. The worker
-// stays a member.
-func TestWorkerLeaveCancelledAsItsContainersMove(t *testing.T) {
+// A node's leave that ends as the charge of its Synced folders moves off
+// it, as when its caller goes away, says so: no leader failed to answer.
+// The node stays a member.
+func TestNodeLeaveCancelledAsItsChargeMoves(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, owner, other := syncedOwner(t)
-		other.storage.keepPending("db")
+		c, leader, hub, spare, _ := syncedCharge(t)
+		c.block(t, leader, leader)
+		c.Cut(hub, spare)
 		ctx, cancel := context.WithCancel(t.Context())
-		left := startLeave(ctx, owner)
-		c.Eventually(assignedAlone(t, leader, "db", other), "db does not move off the worker that leaves")
+		left := startLeave(ctx, hub)
+		c.Eventually(chargeOn(t, leader, "db", spare), "db's charge does not move off the node that leaves")
 		cancel()
-		o := c.awaitLeave(t, owner, left)
+		o := c.awaitLeave(t, hub, left)
 		if !errors.Is(o.err, context.Canceled) || errors.Is(o.err, daemon.ErrNoLeaderAnswered) {
-			t.Fatalf("a leave cancelled as its containers moved = %v, want context.Canceled, and not daemon.ErrNoLeaderAnswered", o.err)
+			t.Fatalf("a leave cancelled as its charge moved = %v, want context.Canceled, and not daemon.ErrNoLeaderAnswered", o.err)
 		}
 		c.Advance(oneRound)
-		stillRunning(t, owner)
-		if s := recordOf(t, leader, owner.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
+		stillRunning(t, hub)
+		if s := recordOf(t, leader, hub.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_APPROVED {
 			t.Fatalf("the leader records the node whose leave was cancelled as %v, want APPROVED", s)
 		}
 	})

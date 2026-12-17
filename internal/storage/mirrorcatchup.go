@@ -894,31 +894,6 @@ func (s *MirrorServer) holdOwn(ctx context.Context, key mirrorKey, stream pbconn
 	return nil
 }
 
-// ClientHold is the Hold of a MirrorConfig whose node's storage-client
-// holds the copies in charge, as it mounts them: it asks local, the
-// storage-client, to hold them (StorageClientService.Hold), and relays
-// what it sends.
-func ClientHold(local pbconnect.StorageClientServiceClient) func(ctx context.Context, container, folder string, send func(*pb.MirrorHold) error) error {
-	return func(ctx context.Context, container, folder string, send func(*pb.MirrorHold) error) error {
-		stream, err := local.Hold(ctx, &pb.StorageClientServiceHoldRequest{Container: container, Path: folder})
-		if err != nil {
-			return err
-		}
-		defer func() { _ = stream.Close() }()
-		resp, err := stream.Receive()
-		if err != nil {
-			return err
-		}
-		if err := send(resp.GetHeld()); err != nil {
-			return err
-		}
-		if _, err := stream.Receive(); !errors.Is(err, io.EOF) && ctx.Err() == nil {
-			return err
-		}
-		return nil
-	}
-}
-
 // keptPosition returns the position of the copy key, which this node keeps
 // for another: of a copy open, as of its last call; of any other, as its
 // position file holds it. One the storage-client has open is Unavailable.

@@ -85,15 +85,29 @@ func (c *CopyInCharge) Position() *pb.StorageSyncedPosition { return c.f.positio
 func (c *CopyInCharge) Problem() error { return c.f.problem() }
 
 // Hold holds the copy's changing calls for a catch-up of another copy, as
-// the storage-client's Hold does (holdFor): it sends the copy as they find
-// it, and lets them go once ctx ends, or maxHold after they were held. A
-// copy closed is Unavailable.
+// MirrorService.Hold asks (peer.proto): it sends the copy as they find it,
+// and lets them go once ctx ends, or maxHold after they were held, by the
+// copy's clock, however long the send took. A copy closed is Unavailable;
+// one that broke, FailedPrecondition.
 func (c *CopyInCharge) Hold(ctx context.Context, send func(*pb.MirrorHold) error) error {
 	if !c.enter() {
 		return connect.NewError(connect.CodeUnavailable, "storage: the copy in charge is closed")
 	}
 	defer c.calls.Done()
-	return holdFor(ctx, c.f, c.clock, send)
+	held, release, err := c.f.hold()
+	if err != nil {
+		return connect.NewError(connect.CodeFailedPrecondition, err.Error())
+	}
+	defer release()
+	expired := c.clock.After(maxHold)
+	if err := send(held); err != nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+	case <-expired:
+	}
+	return nil
 }
 
 // enter counts a call under way, unless the copy is closed, and reports

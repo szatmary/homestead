@@ -443,10 +443,16 @@ type Core struct {
 	// servicesURL is the services' port, Config.Services.URL, through
 	// which the calls of other nodes go to them (intoServices).
 	servicesURL *url.URL
-	// mirrors keeps this node's copies of the Synced folders of containers
-	// that run on other nodes, and serves each copy on the node to the
-	// others of its list to catch up from (MirrorService), until Run ends.
-	mirrors *storage.MirrorServer
+	// synced is what this node's services last said of the copies of the
+	// Synced folders they keep (synced.go); syncedFeedDue wakes the feed
+	// that tells them the folders, as a store change may change them
+	// (wakeSyncedFeed).
+	synced        *syncedFeed
+	syncedFeedDue chan struct{}
+	// ownAddr is the address this node's storage-client reaches its port
+	// at, for a Synced folder whose copy in charge is here: set as the
+	// port first listens (setPortAddr).
+	ownAddr atomic.Pointer[string]
 	// shareFolders checks the folders of the shares on this node once a
 	// heartbeat, for its heartbeats and the Doctor.
 	shareFolders *shareFolders
@@ -505,6 +511,7 @@ func NewCore(cfg Config) (*Core, error) {
 		placerDue:         make(chan struct{}, 1),
 		platformReaderDue: make(chan struct{}, 1),
 		sealDue:           make(chan struct{}, 1),
+		syncedFeedDue:     make(chan struct{}, 1),
 		listening:         newEvent(),
 		sampled:           newEvent(),
 		devicesRead:       newEvent(),
@@ -524,6 +531,7 @@ func NewCore(cfg Config) (*Core, error) {
 	if c.servicesURL, err = url.Parse(cfg.Services.URL()); err != nil {
 		return nil, fmt.Errorf("daemon: the services' URL, %q: %w", cfg.Services.URL(), err)
 	}
+	c.synced = newSyncedFeed(c)
 	c.shareFolders = newShareFolders(c)
 	c.secretValues = newSecretValues(c, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, c.secretValues, cfg.Clock, cfg.Log)
@@ -695,10 +703,6 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.eligibility = membership.NewEligibility(c.cfg.Clock)
 	c.client = transport.NodeClient(c.cfg.Dialer, c.nodeCertificate, m.verify)
 	c.h3 = transport.NodeH3Client(c.cfg.Dialer, c.listenUDP, c.nodeCertificate, m.verify)
-	c.mirrors = storage.NewMirrorServer(storage.MirrorConfig{
-		Dir: c.cfg.DataDir, Self: id.ID, Claim: c.folders.claimSynced, Hold: storage.ClientHold(c.folders.client),
-		Nodes: c.h3.Client, AddressOf: c.addressOf, Clock: c.cfg.Clock, Log: c.cfg.Log,
-	})
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
 	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)

@@ -14,6 +14,7 @@ import (
 	"github.com/szatmary/homestead/examples"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/quadlet"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -93,9 +94,11 @@ func TestRenderKeepsCRLF(t *testing.T) {
 	}
 }
 
-// Each Local and Synced folder is bound from its own mount point, and each
-// Remote folder from its share's one mount point, read-only for a read-only
-// folder. The container's unit is bound to the storage-client's: a client
+// Each Local folder is bound from its own mount point, each Remote folder
+// from its share's one mount point, read-only for a read-only folder, and
+// each Synced folder from the mount point of its share
+// (records.SyncedShareID), as the storage-client mounts it from its copy
+// in charge. The container's unit is bound to the storage-client's: a client
 // that stops stops the container first, and one that starts is started
 // before it.
 func TestRenderFolders(t *testing.T) {
@@ -112,7 +115,7 @@ func TestRenderFolders(t *testing.T) {
 		"Volume=/var/lib/homestead/mounts/web/2f7661722f6c69622f6d792d617070:/var/lib/my-app",
 		"Volume=/var/lib/homestead/shares/" + share + ":/movies",
 		"Volume=/var/lib/homestead/shares/" + share + ":/media:ro",
-		"Volume=/var/lib/homestead/mounts/web/2f636f6e666967:/config",
+		"Volume=/var/lib/homestead/shares/" + records.SyncedShareID("web", "/config").String() + ":/config",
 		"BindsTo=homestead_storage.service",
 		"After=homestead_storage.service",
 	} {

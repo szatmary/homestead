@@ -2,12 +2,14 @@ package clustertest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -22,6 +24,10 @@ const servicesPort = "7444"
 // servicesImageTag is the tag of the image a machine's services run from,
 // as their Status answers it.
 const servicesImageTag = "0123456789abcdef"
+
+// podmanStopTimeout is how long podman waits for a container it stops to
+// end, before it kills it: its default stop timeout.
+const podmanStopTimeout = 10 * time.Second
 
 // servicesContainer is a machine's services container
 // (daemon.ServicesSupervisor), which outlasts the node's restarts, as the
@@ -42,6 +48,10 @@ type servicesContainer struct {
 	at      string             // where the running services listen; "" while none run
 	stopRun context.CancelFunc // ends the running services' run
 	done    chan error         // their run's result
+	// killed holds the results of the runs that didn't end within
+	// podmanStopTimeout as they were stopped (stopLocked), which stop
+	// waits for.
+	killed []chan error
 }
 
 // newServicesContainer returns n's services container, on net, asked
@@ -136,23 +146,50 @@ func (s *servicesContainer) Remove(ctx context.Context, keepVolume bool) error {
 	return os.RemoveAll(s.volume())
 }
 
-// stop stops the services, if they run, as the machine shuts down: the
-// end of the test.
+// stop stops the services, if they run, as the machine shuts down at the
+// end of the test, and waits for every run of theirs to end, those killed
+// included.
 func (s *servicesContainer) stop() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.stopLocked()
+	if s.at != "" {
+		s.stopRun()
+		s.killed = append(s.killed, s.done)
+		s.at, s.stopRun, s.done = "", nil, nil
+	}
+	var errs []error
+	for _, done := range s.killed {
+		errs = append(errs, s.ended(<-done))
+	}
+	s.killed = nil
+	return errors.Join(errs...)
 }
 
-// stopLocked stops the services, if they run, and returns the error their
-// run ended with. s.mu is held.
+// stopLocked stops the services, if they run, as podman does: it waits for
+// their run to end for podmanStopTimeout of the node's clock at most, and
+// returns the error it ended with; one that doesn't end by then is killed,
+// and runs on in the test, apart from the machine, until stop. A test that
+// moves the node's clock alone, while the bubble's time stands still, so
+// sees the services end, as the services' own end waits by the bubble's
+// time (http.Server.Shutdown). s.mu is held.
 func (s *servicesContainer) stopLocked() error {
 	if s.at == "" {
 		return nil
 	}
 	s.stopRun()
-	err := <-s.done
+	done := s.done
 	s.at, s.stopRun, s.done = "", nil, nil
+	select {
+	case err := <-done:
+		return s.ended(err)
+	case <-s.node.clock.After(podmanStopTimeout):
+		s.killed = append(s.killed, done)
+		return nil
+	}
+}
+
+// ended returns the error of the services whose run ended with err.
+func (s *servicesContainer) ended(err error) error {
 	if err != nil {
 		return fmt.Errorf("clustertest: the services of %s stopped with an error: %w", s.node.Name, err)
 	}

@@ -2476,9 +2476,9 @@ export type Workload = Message<"homestead.v1.Workload"> & {
 
   /**
    * Each node's copy of each Synced folder: folder by folder, in the order
-   * of the Synced= lines, and for each, the APPROVED nodes of its list, with
-   * the node it runs on if that is not listed, ordered as nodes is. None
-   * for a container without Synced folders.
+   * of the Synced= lines, and for each, the leader-eligible nodes, whose
+   * services keep the copies, wherever the container runs, ordered as
+   * nodes is. None for a container without Synced folders.
    *
    * @generated from field: repeated homestead.v1.SyncedCopy synced = 15;
    */
@@ -3246,9 +3246,8 @@ export const TokenScopeSchema: GenEnum<TokenScope> = /*@__PURE__*/
 
 /**
  * SyncedState is how a node's copy of a Synced folder stands against the
- * copy of the node the container runs on, the owner, as the owner last
- * reported it, or, with no report of the owner's, against the furthest copy
- * reported.
+ * copy in charge, as its node last reported it, or, with no report of it,
+ * against the furthest copy reported.
  *
  * @generated from enum homestead.v1.SyncedState
  */
@@ -3259,7 +3258,7 @@ export enum SyncedState {
   UNSPECIFIED = 0,
 
   /**
-   * the copy holds every call the owner's holds; the owner's own copy is in sync unless NOT_SYNCED
+   * the copy holds every call the copy in charge holds; the copy in charge is in sync unless NOT_SYNCED
    *
    * @generated from enum value: SYNCED_STATE_IN_SYNC = 1;
    */
@@ -3273,7 +3272,7 @@ export enum SyncedState {
   BEHIND = 2,
 
   /**
-   * the copy differs, is partly copied, or holds calls of a later generation than the owner's record: it catches up by comparison, or waits to
+   * the copy differs, is partly copied, or holds calls of a later generation than the synced record's: it catches up by comparison, or waits to
    *
    * @generated from enum value: SYNCED_STATE_CATCHING_UP = 3;
    */
@@ -3287,7 +3286,7 @@ export enum SyncedState {
   DOWN = 4,
 
   /**
-   * the owner's own copy, while no other node of the list is connected: a sync returns once that copy alone is synced
+   * the copy in charge, while no other copy is connected: a sync returns once that copy alone is synced
    *
    * @generated from enum value: SYNCED_STATE_NOT_SYNCED = 5;
    */

@@ -240,10 +240,10 @@ type MemberList struct {
 	// that becomes leader-eligible seeds its store with.
 	Shares []store.Record
 	// Synced are the live synced records the list carried, with their
-	// stamps, in the order they were carried: which node owns the Synced
-	// folders of each container, which the worker keeps copies of or sends
-	// its changes from, and what a worker that becomes leader-eligible seeds
-	// its store with.
+	// stamps, in the order they were carried: which node's copy is in
+	// charge of the Synced folders of each container, which the worker's
+	// containers mount them from, and what a worker that becomes
+	// leader-eligible seeds its store with.
 	Synced []store.Record
 	// SecretValues are the values of the secrets that the worker's own
 	// containers name, opened, by name: what the worker keeps in memory

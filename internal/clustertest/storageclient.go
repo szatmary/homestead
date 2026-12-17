@@ -2,11 +2,13 @@ package clustertest
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connectinprocess"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -15,38 +17,17 @@ import (
 )
 
 // storageClient is a node's storage-client, in memory: it mounts each
-// container's folders at once, ready from the first Sync that names them,
-// and keeps no copy of Synced folders, so it reports no position. A
-// container with Synced folders that another node still runs waits,
-// PENDING, as the real one waits for the node the container moves from:
-// that node's storage-client sends its last calls as the container stops
-// there (the spec's "Synced: mirror mode"). So does one a test keeps
-// waiting (keepPending), as when the new owner's takeover takes long.
+// container's folders at once, ready from the first Sync that names them.
+// It opens no session of a share: it keeps the mounts the last Sync asked
+// for, so that a test opens one where the real storage-client would
+// (syncedShare).
 type storageClient struct {
 	pbconnect.UnimplementedStorageClientServiceHandler
 	clock clock.Clock
-	// elsewhere reports whether another node runs the container named.
-	elsewhere func(container string) bool
 
-	mu      sync.Mutex
-	ready   map[string]time.Time // since when each container's mount is ready
-	pending map[string]bool      // the containers with Synced folders kept waiting (keepPending)
-}
-
-// keepPending keeps the mount of the container name, which has Synced
-// folders, PENDING until the function returned is called.
-func (s *storageClient) keepPending(name string) (release func()) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.pending == nil {
-		s.pending = map[string]bool{}
-	}
-	s.pending[name] = true
-	return func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		delete(s.pending, name)
-	}
+	mu     sync.Mutex
+	ready  map[string]time.Time // since when each container's mount is ready
+	mounts []*pb.StorageMount   // the last Sync's
 }
 
 // client is s, as the node's daemon calls it (daemon.Config.StorageClient).
@@ -63,10 +44,6 @@ func (s *storageClient) Sync(_ context.Context, req *pb.StorageClientServiceSync
 	resp := &pb.StorageClientServiceSyncResponse{}
 	for _, m := range req.GetMounts() {
 		name := m.GetContainer()
-		if m.GetSynced() != nil && (s.pending[name] || s.elsewhere(name)) {
-			resp.Mounts = append(resp.Mounts, &pb.StorageMountStatus{Container: name, State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING})
-			continue
-		}
 		since, ok := s.ready[name]
 		if !ok {
 			since = s.clock.Now()
@@ -74,6 +51,24 @@ func (s *storageClient) Sync(_ context.Context, req *pb.StorageClientServiceSync
 		ready[name] = since
 		resp.Mounts = append(resp.Mounts, &pb.StorageMountStatus{Container: name, State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, ReadySince: timestamppb.New(since)})
 	}
-	s.ready = ready
+	s.ready, s.mounts = ready, req.GetMounts()
 	return resp, nil
+}
+
+// syncedShare returns the share the last Sync asked to mount the Synced
+// folder path of the container name from: the copy in charge, at its
+// node's address. ok is false if it asked for none.
+func (s *storageClient) syncedShare(container, path string) (share *pb.StorageShare, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.mounts, func(m *pb.StorageMount) bool { return m.GetContainer() == container })
+	if i < 0 {
+		return nil, false
+	}
+	synced := s.mounts[i].GetSynced()
+	j := slices.IndexFunc(synced, func(r *pb.StorageRemote) bool { return r.GetPath() == path })
+	if j < 0 {
+		return nil, false
+	}
+	return proto.CloneOf(synced[j].GetShare()), true
 }

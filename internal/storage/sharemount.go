@@ -13,9 +13,10 @@ import (
 
 // shareMount is the FUSE mount of one share on this node: the whole share,
 // at its mount point (nodefiles.ShareMountPoint), which each container that
-// uses the share binds. A share on this node is its
-// folder; one on another node is one session of it there (remoteShare), so
-// locks hold among this node's containers. The share is mounted as the
+// uses the share binds. A share on this node is its folder; one on another
+// node is one session of it there (remoteShare), so locks hold among this
+// node's containers. A Synced folder is a session of its copy in charge, at
+// its node, this node too. The share is mounted as the
 // first container wants it, and unmounted once none does. A session that
 // breaks is unmounted at once: the containers that use the share wait, are
 // stopped, and let go of it, and it is mounted afresh then. A read-only
@@ -82,13 +83,17 @@ func (s *shareMount) poke() {
 
 // want reports whether the mount serves sh, its share as it is now: it
 // isn't leaving, and sh is on the same node, in the same folder if that is
-// this one, read only or not as before. If it does, its next mount is of
-// sh, with its name and address: a folder that changes on another node ends
-// the session there, which breaks it.
+// this one, read only or not as before, and, for a Synced folder, of the
+// same generation: a new copy in charge, or a new generation of the same,
+// mounts it afresh. If it does, its next mount is of sh, with its name and
+// address: a folder that changes on another node ends the session there,
+// which breaks it.
 func (s *shareMount) want(sh *pb.StorageShare) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.leaving || sh.GetNodeId() != s.share.GetNodeId() || sh.GetFolder() != s.share.GetFolder() || sh.GetReadOnly() != s.share.GetReadOnly() {
+	old := s.share
+	if s.leaving || sh.GetNodeId() != old.GetNodeId() || sh.GetFolder() != old.GetFolder() || sh.GetReadOnly() != old.GetReadOnly() ||
+		sh.GetGeneration() != old.GetGeneration() {
 		return false
 	}
 	s.share = sh

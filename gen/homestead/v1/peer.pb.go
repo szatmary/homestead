@@ -1888,7 +1888,7 @@ type Heartbeat struct {
 	// field.
 	Devices       []*Device          `protobuf:"bytes,16,rep,name=devices,proto3" json:"devices,omitempty"`
 	Shares        []*HeartbeatShare  `protobuf:"bytes,17,rep,name=shares,proto3" json:"shares,omitempty"`   // the shares the sender's containers use that it can't use now, and those on it whose folders can't be used as the shares need; empty from a daemon built before this field
-	Mirrors       []*HeartbeatMirror `protobuf:"bytes,18,rep,name=mirrors,proto3" json:"mirrors,omitempty"` // the sender's copies of Synced folders; empty from a daemon built before this field
+	Mirrors       []*HeartbeatMirror `protobuf:"bytes,18,rep,name=mirrors,proto3" json:"mirrors,omitempty"` // the copies of Synced folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2050,8 +2050,8 @@ func (x *Heartbeat) GetMirrors() []*HeartbeatMirror {
 }
 
 // HeartbeatMirror is how far the sender's copy of a Synced folder has come:
-// on its owner, the folder's log; on any other node of its list, the calls
-// it has applied. Copies order by generation, then log number, then
+// the copy in charge's, the folder's log; any other's, the calls it has
+// applied. Copies order by generation, then log number, then
 // applied, with a copy that holds no call below every copy that holds any,
 // and a copy that differs below one that doesn't only at the same three
 // (membership.MirrorPosition.Compare).
@@ -2061,11 +2061,11 @@ type HeartbeatMirror struct {
 	Folder        string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"`                            // the path in the container; never empty
 	Generation    uint64                 `protobuf:"varint,3,opt,name=generation,proto3" json:"generation,omitempty"`                   // of the calls the copy holds
 	Applied       uint64                 `protobuf:"varint,4,opt,name=applied,proto3" json:"applied,omitempty"`                         // the sequence of the last call, in the log log_number names; 0 for none
-	NotSynced     bool                   `protobuf:"varint,5,opt,name=not_synced,json=notSynced,proto3" json:"not_synced,omitempty"`    // on the owner: no other node of the list is connected, and a sync returns once its own copy alone is synced
-	OwnerId       string                 `protobuf:"bytes,6,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`           // the node whose calls the copy holds, canonical UUID text; empty for none
-	Differs       bool                   `protobuf:"varint,7,opt,name=differs,proto3" json:"differs,omitempty"`                         // the copy differs from its owner's: it waits for a catch-up
-	LogNumber     uint64                 `protobuf:"varint,8,opt,name=log_number,json=logNumber,proto3" json:"log_number,omitempty"`    // of the owner's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
-	CatchingUp    bool                   `protobuf:"varint,9,opt,name=catching_up,json=catchingUp,proto3" json:"catching_up,omitempty"` // the copy catches up from its owner by comparison, or a comparison left it partly copied: it is incomplete
+	NotSynced     bool                   `protobuf:"varint,5,opt,name=not_synced,json=notSynced,proto3" json:"not_synced,omitempty"`    // on the copy in charge: no other copy is connected, and a sync returns once its own copy alone is synced
+	OwnerId       string                 `protobuf:"bytes,6,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`           // the node of the copy in charge whose calls the copy holds, canonical UUID text; empty for none
+	Differs       bool                   `protobuf:"varint,7,opt,name=differs,proto3" json:"differs,omitempty"`                         // the copy differs from the copy in charge's: it waits for a catch-up
+	LogNumber     uint64                 `protobuf:"varint,8,opt,name=log_number,json=logNumber,proto3" json:"log_number,omitempty"`    // of the copy in charge's log the calls are of: 1 for its first of the generation, and one more for each it begins after; 0 for none
+	CatchingUp    bool                   `protobuf:"varint,9,opt,name=catching_up,json=catchingUp,proto3" json:"catching_up,omitempty"` // the copy catches up from the copy in charge by comparison, or a comparison left it partly copied: it is incomplete
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

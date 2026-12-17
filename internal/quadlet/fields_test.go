@@ -759,7 +759,7 @@ func TestFieldsSyncedRoundTrip(t *testing.T) {
 
 // Fields with a Synced folder are refused as a file with its line is: a
 // path that is no folder's, or one another folder has, and a placement that
-// keeps no copy on two or more nodes, or runs more than one copy.
+// runs more than one copy. One node is enough.
 func TestCheckFieldsSynced(t *testing.T) {
 	f, _, err := FieldsFromFile([]byte("[Homestead]\n" + twoNodes + "[Container]\nImage=r.io/x\n"))
 	if err != nil {
@@ -774,14 +774,17 @@ func TestCheckFieldsSynced(t *testing.T) {
 		{"white space", "Synced=/data  has white space", func(g *Fields) { g.Synced = []string{"/data "} }},
 		{"two copies", "Synced needs one copy", func(g *Fields) { g.Synced, g.Copies = []string{"/data"}, 2 }},
 		{"every node", "Synced needs one copy", func(g *Fields) { g.Synced, g.Copies, g.AllNodes = []string{"/data"}, 0, true }},
-		{"one node", "Synced needs two or more nodes", func(g *Fields) { g.Synced, g.Nodes = []string{"/data"}, g.Nodes[:1] }},
-		{"one node twice", "Synced needs two or more nodes", func(g *Fields) { g.Synced, g.Nodes = []string{"/data"}, []string{g.Nodes[0], g.Nodes[0]} }},
 	} {
 		g := f
 		tc.edit(&g)
 		if _, err := FileFromFields(g, nil); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: FileFromFields(%+v) = %v; want a problem saying %q", tc.name, g, err, tc.want)
 		}
+	}
+	g := f
+	g.Synced, g.Nodes = []string{"/data"}, g.Nodes[:1]
+	if _, err := FileFromFields(g, nil); err != nil {
+		t.Errorf("FileFromFields of one node = %v; want none", err)
 	}
 }
 

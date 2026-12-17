@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,10 +21,10 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
-// moveTest is a Synced folder whose owner moves between the two nodes of
-// its list, a and b. Each runs a daemon's MirrorServer, which keeps the
-// node's copy for the other node and serves it, and a storage-client, which
-// holds the copy while the node owns the folder.
+// moveTest is a Synced folder whose copy in charge moves between the two
+// nodes of its list, a and b. Each runs the services' MirrorServer, which
+// keeps the node's copy for the other node and serves it, and holds the
+// copy in charge while the node's is (holdOf).
 type moveTest struct {
 	cluster *testCluster
 	a, b    *moveNode
@@ -32,8 +33,8 @@ type moveTest struct {
 // moveNode is a node of a moveTest.
 type moveNode struct {
 	*testNode
-	name   string  // as the page names it
-	client *client // its storage-client
+	name   string                         // as the page names it
+	held   atomic.Pointer[mirroredFolder] // its copy in charge, open; nil while it isn't
 	server *MirrorServer
 	addr   string      // where its server is served, as long as the test runs
 	port   *testPort   // that serves it now
@@ -53,14 +54,12 @@ func newMoveTest(t *testing.T) *moveTest {
 	}
 	for name, at := range map[string]**moveNode{"hub1": &m.a, "nuc-office": &m.b} {
 		n := &moveNode{testNode: m.cluster.node(t), name: name}
-		var local pbconnect.StorageClientServiceClient
-		n.client, local = storageClientAt(t, n.dir, n.h3Client())
 		n.server = NewMirrorServer(MirrorConfig{
 			Dir: n.dir, Self: n.id,
 			Claim: func(container string, _ time.Time) error {
 				return os.MkdirAll(nodefiles.SyncedDir(n.dir, container), 0o700)
 			},
-			Hold: ClientHold(local), Nodes: n.h3Client(), AddressOf: addressOf, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
+			Hold: holdOf(n.held.Load), Nodes: n.h3Client(), AddressOf: addressOf, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
 		})
 		t.Cleanup(n.server.Close)
 		m.serve(t, n)
@@ -139,22 +138,17 @@ func (m *moveTest) synced(n *moveNode, generation uint64, previous previousOwner
 	return s
 }
 
-// open opens n's copy, as its mount does once n owns the folder at
-// generation (synced), which passes the mount's check. n's storage-client
-// holds the folder, which closes as the test ends, unless close closed it
-// first.
+// open opens n's copy, as its services do once n's is in charge of the
+// folder at generation (synced), and holds it, until it closes as the
+// test ends, unless close closed it first.
 func (m *moveTest) open(t *testing.T, n *moveNode, generation uint64, previous previousOwner) (f *mirroredFolder, close func() error, err error) {
 	t.Helper()
-	synced := m.synced(n, generation, previous)
-	if err := checkSynced(synced); err != nil {
-		t.Fatalf("the mount's check refuses %v: %v", synced, err)
-	}
-	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), synced, clock.Real()); err != nil {
+	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), m.synced(n, generation, previous), clock.Real()); err != nil {
 		return nil, nil, err
 	}
-	mountSynced(n.client, f)
+	n.held.Store(f)
 	close = sync.OnceValue(func() error {
-		mountSynced(n.client, nil)
+		n.held.Store(nil)
 		return f.close()
 	})
 	t.Cleanup(func() {
@@ -175,22 +169,25 @@ func (m *moveTest) mustOpen(t *testing.T, n *moveNode, generation uint64, previo
 	return f, close
 }
 
-// step has n's storage-client take one step of a mount of the folder, as
-// once n owns it at generation (synced), and returns the mount's status
-// then. It is for a mount that waits: a copy that opens is mounted.
-func (m *moveTest) step(t *testing.T, n *moveNode, generation uint64, previous previousOwner) *pb.StorageMountStatus {
+// tryOpen tries to open n's copy in charge, as its services do once n's
+// is in charge of the folder at generation (synced), with calls the
+// context of its calls to other nodes, and returns why it didn't open. It
+// is for an open that waits: a copy that opens fails the test.
+func (m *moveTest) tryOpen(t *testing.T, n *moveNode, generation uint64, previous previousOwner, calls context.Context) error {
 	t.Helper()
-	mount := n.client.newMount(wantedMount{container: mirroredContainer, folders: []wantedFolder{{path: mirroredPath, synced: m.synced(n, generation, previous)}}})
-	mount.step()
-	return mount.status()
+	c, err := OpenCopyInCharge(n.dir, mirroredContainer, mirroredPath, m.synced(n, generation, previous), n.h3Client(), calls, clock.Real(), slog.New(slog.DiscardHandler), func() {})
+	if err == nil {
+		t.Fatalf("node %s's copy in charge opened, want it to wait (close: %v)", n.name, c.Close())
+	}
+	return err
 }
 
-// wantWaiting fails the test unless st, a mount's status, is PENDING, with
-// detail.
-func wantWaiting(t *testing.T, st *pb.StorageMountStatus, detail string) {
+// wantWaiting fails the test unless err, of an open of a copy in charge,
+// waits (Waiting), as detail says.
+func wantWaiting(t *testing.T, err error, detail string) {
 	t.Helper()
-	if st.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING || st.GetDetail() != detail {
-		t.Fatalf("the mount is %v, %q; want PENDING, %q", st.GetState(), st.GetDetail(), detail)
+	if wait, ok := errors.AsType[*waitError](err); !ok || wait.detail != detail {
+		t.Fatalf("the open = %v; want it to wait, %q", err, detail)
 	}
 }
 
@@ -354,7 +351,7 @@ func TestNewOwnerWaitsWhileThePreviousOwnerHasItsCopy(t *testing.T) {
 	_, _, closeA := m.start(t)
 	m.cutOff()
 	m.view(m.a, m.b, 2)
-	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "waiting for hub1")
+	wantWaiting(t, m.tryOpen(t, m.b, 2, otherPrevious, t.Context()), "waiting for hub1")
 	m.letGo(t, closeA)
 	m.mustOpen(t, m.b, 2, otherPrevious)
 	wantSameTree(t, m.a.copyDir(), m.b.copyDir())
@@ -372,9 +369,9 @@ func TestNewOwnerDoesntCompareWhileThePreviousOwnerRuns(t *testing.T) {
 	setState(t, positionPath(m.b.dir), copyDiffers)
 	before := m.positionOn(t, m.b)
 
-	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "waiting for hub1")
+	wantWaiting(t, m.tryOpen(t, m.b, 2, otherPrevious, t.Context()), "waiting for hub1")
 	m.view(m.a, m.b, 2)
-	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "waiting for hub1")
+	wantWaiting(t, m.tryOpen(t, m.b, 2, otherPrevious, t.Context()), "waiting for hub1")
 	if got := m.positionOn(t, m.b); got != before {
 		t.Fatalf("b's copy is at %+v after its takeover waited, want %+v, as it was", got, before)
 	}
@@ -415,7 +412,7 @@ func TestNewOwnerRetriesAPreviousOwnerItCantReach(t *testing.T) {
 	m.letGo(t, closeA)
 	m.a.port.stop()
 
-	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "can't reach hub1")
+	wantWaiting(t, m.tryOpen(t, m.b, 2, otherPrevious, t.Context()), "can't reach hub1")
 	if pos := m.positionOn(t, m.b); pos.owner == m.b.id {
 		t.Fatalf("b's copy is at %+v, as its own, with its previous owner not reached", pos)
 	}
@@ -457,11 +454,11 @@ func TestTakeoverCutOffMidwayLeavesItsCopyIncomplete(t *testing.T) {
 	m.letGo(t, closeA)
 	m.cutMidway(m.a)
 
-	wantWaiting(t, m.step(t, m.b, 2, otherPrevious), "can't reach hub1")
+	wantWaiting(t, m.tryOpen(t, m.b, 2, otherPrevious, t.Context()), "can't reach hub1")
 	if pos := m.positionOn(t, m.b); pos.state != copyPartial || pos.owner != m.a.id {
 		t.Fatalf("b's copy is at %+v after its comparison was cut off, want a's calls, partial", pos)
 	}
-	wantWaiting(t, m.step(t, m.b, 2, otherGone), "copy incomplete")
+	wantWaiting(t, m.tryOpen(t, m.b, 2, otherGone, t.Context()), "copy incomplete")
 	if pos := m.positionOn(t, m.b); pos.state != copyPartial || pos.owner != m.a.id {
 		t.Fatalf("b's copy is at %+v with its previous owner gone, want it still partial", pos)
 	}
@@ -488,14 +485,15 @@ func TestTakeoverStoppedMidwayLeavesItsCopyIncomplete(t *testing.T) {
 	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: 4, Data: []byte(" and more")})
 	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
 	m.letGo(t, closeA)
+	calls, endCalls := context.WithCancel(t.Context())
 	m.a.calls.setOnRead(func(ctx context.Context, _ *pb.MirrorServiceReadRequest) error {
-		m.b.client.endCalls()
+		endCalls()
 		<-ctx.Done()
 		return ctx.Err()
 	})
 
-	if st := m.step(t, m.b, 2, otherPrevious); st.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING {
-		t.Fatalf("the mount is %v, %q, as its storage-client stopped, want PENDING", st.GetState(), st.GetDetail())
+	if err := m.tryOpen(t, m.b, 2, otherPrevious, calls); !Waiting(err) {
+		t.Fatalf("the open = %v, as its services stopped, want it to wait", err)
 	}
 	if pos := m.positionOn(t, m.b); pos.state != copyPartial || pos.owner != m.a.id {
 		t.Fatalf("b's copy is at %+v after its storage-client stopped, want a's calls, partial", pos)

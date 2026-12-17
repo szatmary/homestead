@@ -103,7 +103,7 @@ func (c *Core) place() error {
 	if err != nil {
 		return err
 	}
-	_, err = c.placeAll(in, moveOff{})
+	_, _, err = c.placeAll(in, moveOff{}, moveOff{})
 	return err
 }
 
@@ -131,7 +131,7 @@ func (c *Core) MoveCopy(_ context.Context, name string, from uuid.UUID) error {
 	if err := c.checkMove(in, name, from); err != nil {
 		return err
 	}
-	decisions, err := c.placeAll(in, moveOff{names: []string{name}, from: from})
+	decisions, _, err := c.placeAll(in, moveOff{names: []string{name}, from: from}, moveOff{})
 	if err != nil {
 		return err
 	}
@@ -199,6 +199,7 @@ type placementInput struct {
 	workloads   []records.Workload                        // every container, by name
 	assignments map[string]records.Assignment             // the assignment record of each container that has one, and of any that is gone, by name
 	nodes       []placement.Node                          // the approved nodes (placementNodes)
+	copies      []placement.Node                          // the leader-eligible ones, which keep the copies of the Synced folders
 	removed     map[uuid.UUID]bool                        // the IDs of the REMOVED nodes
 	shares      map[string]devices.Share                  // every share, by name
 	listings    []devices.Listing                         // the devices of the nodes (deviceListings)
@@ -238,6 +239,11 @@ func (c *Core) readPlacementInput() (placementInput, error) {
 	if err != nil {
 		return placementInput{}, err
 	}
+	eligible, err := leaderEligible(s)
+	if err != nil {
+		return placementInput{}, err
+	}
+	copies := slices.DeleteFunc(slices.Clone(nodes), func(n placement.Node) bool { return !slices.Contains(eligible, n.ID) })
 	ds, err := records.Devices(s)
 	if err != nil {
 		return placementInput{}, fmt.Errorf("daemon: load the device records: %w", err)
@@ -255,39 +261,9 @@ func (c *Core) readPlacementInput() (placementInput, error) {
 		synced[r.Name] = r
 	}
 	return placementInput{
-		now: now, workloads: ws, assignments: assignments, nodes: nodes, removed: removed,
-		shares: shares, listings: c.deviceListings(nodes), synced: synced, positions: c.copyPositions(nodes),
+		now: now, workloads: ws, assignments: assignments, nodes: nodes, copies: copies, removed: removed,
+		shares: shares, listings: c.deviceListings(nodes), synced: synced, positions: c.copyPositions(eligible),
 	}, nil
-}
-
-// copyPositions returns how far the copies of Synced folders on nodes have
-// come, by node: this node's as it reads them now (mirrorPositions), and a
-// peer's as its latest heartbeat reports them, whether it is still
-// connected or not. A peer never heard from reports none.
-func (c *Core) copyPositions(nodes []placement.Node) map[uuid.UUID][]membership.MirrorPosition {
-	out := make(map[uuid.UUID][]membership.MirrorPosition, len(nodes))
-	for _, n := range nodes {
-		if n.ID == c.id.ID {
-			out[n.ID] = c.mirrorPositions()
-		} else if p, heard := c.table.Peer(n.ID); heard {
-			out[n.ID] = p.Mirrors
-		}
-	}
-	return out
-}
-
-// positionsOfContainer returns the positions, by node, of the copies of
-// the Synced folders of the container name, of all in positions.
-func positionsOfContainer(name string, positions map[uuid.UUID][]membership.MirrorPosition) map[uuid.UUID][]membership.MirrorPosition {
-	out := map[uuid.UUID][]membership.MirrorPosition{}
-	for node, ps := range positions {
-		for _, p := range ps {
-			if p.Container == name {
-				out[node] = append(out[node], p)
-			}
-		}
-	}
-	return out
 }
 
 // forgetLeading drops what this node knows only while it leads: when it began
@@ -362,9 +338,10 @@ func blockedBy(checks []doctor.Check) string {
 	return ""
 }
 
-// moveOff is the copies a pass takes off a node, as Move takes one, and a
-// removal those of the Synced containers the node owns: the containers'
-// names, and the node. The zero moveOff is none.
+// moveOff is the copies a pass takes off a node, as Move takes one, or the
+// charge of the Synced folders whose copy in charge is the node's, as a
+// removal takes it: the containers' names, and the node. The zero moveOff
+// is none.
 type moveOff struct {
 	names []string
 	from  uuid.UUID
@@ -373,21 +350,19 @@ type moveOff struct {
 // placeAll is one pass, from in (spec §5.2–§5.5). It places every container
 // (placement.Place), with move's copy left off its node, by the platforms its
 // assignment record holds, or by the read of its image's that is done since
-// (nextPlatforms), by where its devices are (placementDevices), and by how
-// far the nodes' copies of its Synced folders have come; writes
+// (nextPlatforms), and by where its devices are (placementDevices); writes
 // each container's assignment record whose content changed, with the shares
 // its Device= lines name; deletes each assignment record whose container is
 // gone; and asks for the reads of image platforms that are due
 // (platformsDue), which it does not wait for. A container with Synced
-// folders whose one copy goes to a node its synced record doesn't name as
-// owner has the record written first, naming it (records.NextSynced): the
-// node mounts the folders only as their owner. It returns the decisions, by
-// container name.
+// folders has their copy in charge picked, with charge's left off its node
+// (pickCopyInCharge). It returns the decisions, by container name, and the node
+// whose copy is in charge of each container's Synced folders that has one.
 //
 // A write that fails, as one does once this node no longer leads, ends the
 // pass, with its error: the next pass writes what is left, the reads this one
 // was to write among them.
-func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.Decision, error) {
+func (c *Core) placeAll(in placementInput, move, charge moveOff) (map[string]placement.Decision, map[string]uuid.UUID, error) {
 	inUse := make(map[string]bool, len(in.workloads))
 	for _, w := range in.workloads {
 		inUse[w.Image] = true
@@ -417,11 +392,6 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 			Assigned:       current.Nodes,
 			Devices:        placementDevices(w.Devices, in.shares, in.listings, c.nodeLabel),
 		}
-		if len(w.Synced) > 0 {
-			containers[i].Synced, containers[i].Positions = w.Synced, positionsOfContainer(w.Name, in.positions)
-			r, ok := in.synced[w.Name]
-			containers[i].PreviousGone = !ok || r.Previous == uuid.Nil || c.gone(r.Previous)
-		}
 		if slices.Contains(move.names, w.Name) {
 			containers[i].Exclude = move.from
 		}
@@ -434,6 +404,7 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 	}
 	decisions := placement.Place(in.nodes, containers)
 
+	charges := map[string]uuid.UUID{}
 	for _, w := range in.workloads {
 		rec := next[w.Name]
 		d := decisions[w.Name]
@@ -461,18 +432,26 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 				rec.Devices = append(rec.Devices, devices.ShareToProto(s))
 			}
 		}
-		if err := c.writeOwner(w, d, in.synced, in.positions); err != nil {
-			return nil, err
+		var off uuid.UUID
+		if slices.Contains(charge.names, w.Name) {
+			off = charge.from
+		}
+		inCharge, err := c.pickCopyInCharge(w, in, off)
+		if err != nil {
+			return nil, nil, err
+		}
+		if inCharge != uuid.Nil {
+			charges[w.Name] = inCharge
 		}
 		if current, ok := in.assignments[w.Name]; ok && proto.Equal(rec, current.Rec) {
 			continue
 		}
 		r, err := records.AssignmentRecord(w.Name, rec)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := c.Write(r.Key, r.Value); err != nil {
-			return nil, fmt.Errorf("daemon: write the assignment of %s: %w", w.Name, err)
+			return nil, nil, fmt.Errorf("daemon: write the assignment of %s: %w", w.Name, err)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(in.assignments)) {
@@ -480,54 +459,11 @@ func (c *Core) placeAll(in placementInput, move moveOff) (map[string]placement.D
 			continue
 		}
 		if err := c.Delete(store.Key{Kind: store.KindAssignment, ID: name}); err != nil {
-			return nil, fmt.Errorf("daemon: delete the assignment of %s, which no container has: %w", name, err)
+			return nil, nil, fmt.Errorf("daemon: delete the assignment of %s, which no container has: %w", name, err)
 		}
 	}
 	c.platformReads.written(reads)
-	return decisions, nil
-}
-
-// writeOwner writes the synced record of w, a container with Synced
-// folders, if d, its decision, places its one copy on a node the record of
-// it in synced doesn't name as owner, or if it has none: with the owner it
-// names as previous if that node started as owner, by positions
-// (startedAsOwner), and the previous owner it names otherwise
-// (records.NextSynced).
-func (c *Core) writeOwner(w records.Workload, d placement.Decision, synced map[string]records.Synced, positions map[uuid.UUID][]membership.MirrorPosition) error {
-	if len(w.Synced) == 0 || len(d.Nodes) != 1 {
-		return nil
-	}
-	current, ok := synced[w.Name]
-	if ok && current.Owner == d.Nodes[0] {
-		return nil
-	}
-	r, err := records.NextSynced(w.Name, current, ok, d.Nodes[0], ok && startedAsOwner(current, positions))
-	if err != nil {
-		return err
-	}
-	if err := c.Write(r.Key, r.Value); err != nil {
-		return fmt.Errorf("daemon: write the synced record of %s: %w", w.Name, err)
-	}
-	return nil
-}
-
-// startedAsOwner reports whether the owner r names started its container
-// as the owner of its Synced folders, at r's generation, by positions, the
-// latest each node reported, connected or not: some node's copy holds the
-// owner's own log of that generation, its own or a mirror's, which takes
-// that log only once the owner starts. A removed owner's reports are gone,
-// as are those of one unheard since this node began leading, but its
-// mirrors' still say. One whose takeover waits, or was cut off, has no log
-// of its own: its container never ran there as r's.
-func startedAsOwner(r records.Synced, positions map[uuid.UUID][]membership.MirrorPosition) bool {
-	for _, ps := range positions {
-		if slices.ContainsFunc(ps, func(p membership.MirrorPosition) bool {
-			return p.Container == r.Name && p.Owner == r.Owner && p.Generation == r.Generation && p.LogNumber != 0
-		}) {
-			return true
-		}
-	}
-	return false
+	return decisions, charges, nil
 }
 
 // sortedIDs returns the node IDs that m is keyed by, in node-ID order.

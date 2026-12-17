@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connectinprocess"
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -27,8 +26,8 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// catchUpTest is a Synced folder that node owner owns: its storage-client
-// mounts the copy in its data directory (ownedFolder), and its daemon's
+// catchUpTest is a Synced folder whose copy in charge is node owner's: its
+// services open the copy in their data directory (ownedFolder), and their
 // MirrorServer serves it to the other node of the list, node behind, which
 // keeps a copy in copyDir that catches up from it.
 type catchUpTest struct {
@@ -61,14 +60,14 @@ func newCatchUpTest(t *testing.T) *catchUpTest {
 	return m
 }
 
-// ownerServer is the owner's MirrorServer, as its daemon runs it: the
-// owner owns the folder at generation 1, and holds f's changing calls
-// through its storage-client.
+// ownerServer is the owner's MirrorServer, as its services run it: the
+// owner's copy is in charge of the folder at generation 1, and the
+// services hold f's changing calls (holdOf).
 func (m *catchUpTest) ownerServer(t *testing.T, f *mirroredFolder) *MirrorServer {
 	t.Helper()
 	s := NewMirrorServer(MirrorConfig{
 		Dir: m.owner.dir, Self: m.owner.id, Claim: func(string, time.Time) error { return nil },
-		Hold: ClientHold(holdingClient(t, f)), Nodes: m.owner.h3Client(), AddressOf: noAddresses, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
+		Hold: holdOf(func() *mirroredFolder { return f }), Nodes: m.owner.h3Client(), AddressOf: noAddresses, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler),
 	})
 	t.Cleanup(s.Close)
 	s.SetView(MirrorView{mirroredContainer: {Owner: m.owner.id, Generation: 1, Folders: []string{mirroredPath}, Nodes: []uuid.UUID{m.owner.id, m.behind.id}}})
@@ -78,48 +77,17 @@ func (m *catchUpTest) ownerServer(t *testing.T, f *mirroredFolder) *MirrorServer
 // noAddresses knows no node's address.
 func noAddresses(uuid.UUID) (string, bool) { return "", false }
 
-// holdingClient is a client of a storage-client whose one mount is of f,
-// the Synced folder at mirroredPath of mirroredContainer, as the daemon's
-// MirrorServer calls it to hold f's changing calls.
-func holdingClient(t *testing.T, f *mirroredFolder) pbconnect.StorageClientServiceClient {
-	t.Helper()
-	c, client := storageClientOf(t)
-	mountSynced(c, f)
-	return client
-}
-
-// storageClientOf returns a storage-client that mounts nothing, and a
-// client of it, as the daemon's MirrorServer calls it.
-func storageClientOf(t *testing.T) (*client, pbconnect.StorageClientServiceClient) {
-	t.Helper()
-	return storageClientAt(t, t.TempDir(), nil)
-}
-
-// storageClientAt returns the storage-client of the node whose data
-// directory is dir, which calls other nodes through h3, or through none if
-// it is nil, and a client of it, as the daemon's MirrorServer calls it.
-func storageClientAt(t *testing.T, dir string, h3 *http.Client) (*client, pbconnect.StorageClientServiceClient) {
-	t.Helper()
-	c := newClient(dir, failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
-	if h3 != nil {
-		c.h3 = h3
+// holdOf is the Hold of a MirrorConfig whose node's copy in charge is the
+// one open returns, as the services hold theirs (CopyInCharge.Hold): with
+// none open, a Hold is NotFound.
+func holdOf(open func() *mirroredFolder) func(context.Context, string, string, func(*pb.MirrorHold) error) error {
+	return func(ctx context.Context, _, _ string, send func(*pb.MirrorHold) error) error {
+		f := open()
+		if f == nil {
+			return connect.NewError(connect.CodeNotFound, "storage: no copy in charge is open")
+		}
+		return (&CopyInCharge{f: f, clock: clock.Real()}).Hold(ctx, send)
 	}
-	t.Cleanup(c.endCalls)
-	rpc := connect.NewServer()
-	pbconnect.RegisterStorageClientServiceHandler(rpc, c)
-	return c, pbconnect.NewStorageClientServiceClient(connect.NewClient(connectinprocess.New(rpc)))
-}
-
-// mountSynced gives c a mount of mirroredContainer whose one folder is f,
-// the Synced folder at mirroredPath; nil for none.
-func mountSynced(c *client, f *mirroredFolder) {
-	m := c.newMount(wantedMount{container: mirroredContainer})
-	if f != nil {
-		m.synced[mirroredPath] = f
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.mounts[mirroredContainer] = m
 }
 
 // mirrorCalls counts the calls of the kinds a test watches that a
@@ -769,7 +737,7 @@ func TestHoldEndsMaxHoldAfterItHolds(t *testing.T) {
 	fake := clock.NewFake(time.Now())
 	done := make(chan error, 1)
 	go func() {
-		done <- holdFor(t.Context(), m.folder, fake, func(*pb.MirrorHold) error {
+		done <- (&CopyInCharge{f: m.folder, clock: fake}).Hold(t.Context(), func(*pb.MirrorHold) error {
 			fake.Advance(maxHold)
 			return nil
 		})

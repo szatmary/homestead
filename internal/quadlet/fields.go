@@ -355,14 +355,8 @@ func checkFolderFields(f Fields, add func(format string, args ...any)) {
 			add("%s", problem.Message)
 		}
 	}
-	if len(f.Synced) == 0 {
-		return
-	}
-	if f.AllNodes || f.Copies != 1 {
+	if len(f.Synced) > 0 && (f.AllNodes || f.Copies != 1) {
 		add("%s", syncedOneCopy)
-	}
-	if len(withoutDuplicates(f.Nodes)) < 2 {
-		add("%s", syncedTwoNodes)
 	}
 }
 

@@ -141,45 +141,45 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 			m.Remote = []*pb.StorageRemote{remoteFolder("/data")}
 		},
 		"a path Local and Synced": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, OwnerId: miniID}
+			m.Synced = []*pb.StorageRemote{syncedFolder("db", "/data")}
 		},
-		"Synced with no path": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Generation: 1, OwnerId: miniID}
+		"a Synced folder of another share": func(m *pb.StorageMount) {
+			r := syncedFolder("db", "/config")
+			r.Share.Id = mediaID
+			m.Synced = []*pb.StorageRemote{r}
 		},
-		"Synced of generation 0": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, OwnerId: miniID}
+		"a Synced folder of another container's share": func(m *pb.StorageMount) {
+			m.Synced = []*pb.StorageRemote{syncedFolder("web", "/config")}
 		},
-		"Synced with no owner": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1}
+		"a Synced folder named otherwise": func(m *pb.StorageMount) {
+			r := syncedFolder("db", "/config")
+			r.Share.Name = "Config"
+			m.Synced = []*pb.StorageRemote{r}
 		},
-		"a mirror with no node": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{}}}
+		"a Synced folder of generation 0": func(m *pb.StorageMount) {
+			r := syncedFolder("db", "/config")
+			r.Share.Generation = 0
+			m.Synced = []*pb.StorageRemote{r}
 		},
-		"a mirror twice": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: hubID}, {NodeId: hubID}}}
+		"a Synced folder read only": func(m *pb.StorageMount) {
+			r := syncedFolder("db", "/config")
+			r.Share.ReadOnly = true
+			m.Synced = []*pb.StorageRemote{r}
 		},
-		"the owner a mirror": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: miniID}}}
+		"a Synced folder in a folder on this node": func(m *pb.StorageMount) {
+			r := syncedFolder("db", "/config")
+			r.Share.At = &pb.StorageShare_Folder{Folder: "/srv/config"}
+			m.Synced = []*pb.StorageRemote{r}
 		},
-		"a mirror at hub1": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 1, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: hubID, Address: "hub1"}}}
+		"a Synced folder with no node": func(m *pb.StorageMount) {
+			r := syncedFolder("db", "/config")
+			r.Share.NodeId = ""
+			m.Synced = []*pb.StorageRemote{r}
 		},
-		"a previous owner that owns them": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID, Previous: &pb.StorageMirror{NodeId: miniID, NodeName: "mini"}}
-		},
-		"a previous owner with no node": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID, Previous: &pb.StorageMirror{NodeName: "hub1"}}
-		},
-		"a previous owner at hub1": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID,
-				Mirrors: []*pb.StorageMirror{{NodeId: hubID}}, Previous: &pb.StorageMirror{NodeId: hubID, Address: "hub1", NodeName: "hub1"}}
-		},
-		"a previous owner with no name": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID,
-				Mirrors: []*pb.StorageMirror{{NodeId: hubID}}, Previous: &pb.StorageMirror{NodeId: hubID}}
-		},
-		"a previous owner gone, and none named": func(m *pb.StorageMount) {
-			m.Synced = &pb.StorageSynced{Paths: []string{"/config"}, Generation: 2, OwnerId: miniID, Mirrors: []*pb.StorageMirror{{NodeId: hubID}}, PreviousGone: true}
+		"a Remote folder with a generation": func(m *pb.StorageMount) {
+			r := remoteFolder("/media")
+			r.Share.Generation = 1
+			m.Remote = []*pb.StorageRemote{r}
 		},
 		"a Remote path media/": func(m *pb.StorageMount) {
 			m.Remote = []*pb.StorageRemote{remoteFolder("/media/")}
@@ -352,6 +352,10 @@ func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
 	moved.NodeId = uuid.NewString()
 	readOnly := remoteFolder("/media").GetShare()
 	readOnly.ReadOnly = true
+	readdressed := syncedFolder("db", "/config").GetShare()
+	readdressed.At = &pb.StorageShare_Address{Address: "mini.local:7444"}
+	nextGeneration := syncedFolder("db", "/config").GetShare()
+	nextGeneration.Generation++
 	for _, tc := range []struct {
 		what     string
 		from, to *pb.StorageShare
@@ -363,6 +367,8 @@ func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
 		{"the share come to this node", remoteFolder("/media").GetShare(), local("/srv/media"), false},
 		{"the share turned read only", remoteFolder("/media").GetShare(), readOnly, false},
 		{"the share turned writable", readOnly, remoteFolder("/media").GetShare(), false},
+		{"a Synced folder at a new address", syncedFolder("db", "/config").GetShare(), readdressed, true},
+		{"a Synced folder's next generation", syncedFolder("db", "/config").GetShare(), nextGeneration, false},
 	} {
 		if got := c.newShareMount(tc.from).want(tc.to); got != tc.want {
 			t.Errorf("want of %s = %v, want %v", tc.what, got, tc.want)

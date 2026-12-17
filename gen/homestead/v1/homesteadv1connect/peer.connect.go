@@ -179,17 +179,19 @@ type PeerServiceClient interface {
 	// identity, from its certificate, is what it asks about: any other node
 	// refuses it with FailedPrecondition and a NotLeader detail. A caller
 	// already removed is refused as removed. Unless force is set, the leader
-	// first moves each Synced container the caller owns off it, as Remove
-	// does: one that doesn't move is Aborted, with a NotMoved detail, naming
-	// it, and the caller stays.
+	// first moves the charge of each Synced container whose copy in charge is
+	// the caller's to another copy, as Remove does: one whose charge doesn't
+	// move is Aborted, with a NotMoved detail, naming it, and the caller
+	// stays.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
-	// MoveSyncedOff asks the leader to move each Synced container the caller
-	// owns off it, as Leave does first, and answers once each has started on
-	// its new node. A worker that leaves asks it before Leave, as a member
-	// still, which follows the store and serves its copies to the new owners
-	// (spec §12, "Leaving and removal"). One that doesn't move is Aborted,
-	// with a NotMoved detail, naming it; what moved stays where it went. Only
-	// the leader answers, as with Leave.
+	// MoveSyncedOff asks the leader to move the charge of each Synced
+	// container whose copy in charge is the caller's to another copy, as
+	// Leave does first, and answers once each new copy in charge has started
+	// in charge. A node that leaves asks it before Leave, as a member still,
+	// which follows the store, and whose services serve its copies to the new
+	// copies in charge (spec §12, "Leaving and removal"). One whose charge
+	// doesn't move is Aborted, with a NotMoved detail, naming it; what moved
+	// stays where it went. Only the leader answers, as with Leave.
 	MoveSyncedOff(context.Context, *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error)
 	// IssueSetupCode issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec
@@ -307,17 +309,19 @@ type PeerServiceHandler interface {
 	// identity, from its certificate, is what it asks about: any other node
 	// refuses it with FailedPrecondition and a NotLeader detail. A caller
 	// already removed is refused as removed. Unless force is set, the leader
-	// first moves each Synced container the caller owns off it, as Remove
-	// does: one that doesn't move is Aborted, with a NotMoved detail, naming
-	// it, and the caller stays.
+	// first moves the charge of each Synced container whose copy in charge is
+	// the caller's to another copy, as Remove does: one whose charge doesn't
+	// move is Aborted, with a NotMoved detail, naming it, and the caller
+	// stays.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
-	// MoveSyncedOff asks the leader to move each Synced container the caller
-	// owns off it, as Leave does first, and answers once each has started on
-	// its new node. A worker that leaves asks it before Leave, as a member
-	// still, which follows the store and serves its copies to the new owners
-	// (spec §12, "Leaving and removal"). One that doesn't move is Aborted,
-	// with a NotMoved detail, naming it; what moved stays where it went. Only
-	// the leader answers, as with Leave.
+	// MoveSyncedOff asks the leader to move the charge of each Synced
+	// container whose copy in charge is the caller's to another copy, as
+	// Leave does first, and answers once each new copy in charge has started
+	// in charge. A node that leaves asks it before Leave, as a member still,
+	// which follows the store, and whose services serve its copies to the new
+	// copies in charge (spec §12, "Leaving and removal"). One whose charge
+	// doesn't move is Aborted, with a NotMoved detail, naming it; what moved
+	// stays where it went. Only the leader answers, as with Leave.
 	MoveSyncedOff(context.Context, *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error)
 	// IssueSetupCode issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec

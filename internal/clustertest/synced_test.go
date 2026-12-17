@@ -1,0 +1,278 @@
+package clustertest
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/placement"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/storage"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// syncedFile is the file of a container of one copy, placed on one of
+// nodes, with the Synced folder /data.
+func syncedFile(nodes ...*Node) []byte {
+	ids := make([]string, len(nodes))
+	for i, n := range nodes {
+		ids[i] = n.Core.ID().String()
+	}
+	return fmt.Appendf(nil, "[Homestead]\nCopies=1\nNodes=%s\nSynced=/data\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", strings.Join(ids, " "))
+}
+
+// syncedRecord returns the synced record of the container name in n's
+// store, and false if it holds none.
+func syncedRecord(t *testing.T, n *Node, name string) (records.Synced, bool) {
+	t.Helper()
+	all, err := records.SyncedAll(n.Core.Store())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(all, func(r records.Synced) bool { return r.Name == name })
+	if i < 0 {
+		return records.Synced{}, false
+	}
+	return all[i], true
+}
+
+// putInCharge has leader write the synced record of the container name,
+// which has none yet, putting owner's copy in charge of its Synced
+// folders: the leader keeps it there while owner is connected.
+func putInCharge(t *testing.T, leader *Node, name string, owner *Node) {
+	t.Helper()
+	r, err := records.NextSynced(name, records.Synced{}, false, owner.Core.ID(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := leader.Core.Write(r.Key, r.Value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// syncedSession is a session of a container's Synced folder, as a node's
+// storage-client opens it (openSynced).
+type syncedSession struct {
+	t       *testing.T
+	share   pbconnect.ShareServiceClient
+	node    uuid.UUID // the copy in charge's
+	id      string    // the share's
+	session string
+	last    uint64 // the number of the last call made
+}
+
+// openSynced opens a session of the Synced folder path of the container
+// name, as n's storage-client does: over QUIC, at the copy in charge that
+// the last mount n's daemon asked for names (storageClient.syncedShare).
+// It waits until the daemon has asked for one, and the copy in charge's
+// services let n in, logging each new refusal, for a test that fails.
+// checker's member list checks the copy in charge's node.
+func (c *Cluster) openSynced(t *testing.T, n, checker *Node, name, path string) *syncedSession {
+	t.Helper()
+	h3 := c.h3Client(t, n, checker).Client
+	var s *syncedSession
+	var refused string
+	c.Eventually(func() bool {
+		share, ok := n.storage.syncedShare(name, path)
+		if !ok {
+			return false
+		}
+		node := uuid.MustParse(share.GetNodeId())
+		client := storage.NewShareClient(h3, "https://"+share.GetAddress())
+		resp, err := client.Open(transport.WithPeer(t.Context(), node), &pb.ShareServiceOpenRequest{ShareId: share.GetId()})
+		if err != nil {
+			if err.Error() != refused {
+				refused = err.Error()
+				t.Logf("%s's session of %s's %s at %s: %v", n.Name, name, path, share.GetAddress(), err)
+			}
+			return false
+		}
+		s = &syncedSession{t: t, share: client, node: node, id: share.GetId(), session: resp.GetSession()}
+		return true
+	}, n.Name+" opens no session of "+name+"'s "+path)
+	return s
+}
+
+// call runs req in the session, and returns its result, failing the test
+// if it doesn't run, or fails.
+func (s *syncedSession) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+	s.t.Helper()
+	s.last++
+	resp, err := s.share.Call(transport.WithPeer(s.t.Context(), s.node), &pb.ShareServiceCallRequest{ShareId: s.id, Session: s.session, Call: req, Number: s.last})
+	if err != nil {
+		s.t.Fatalf("%v %s: %v", req.GetOp(), req.GetPath(), err)
+	}
+	if errno := resp.GetResult().GetErrno(); errno != 0 {
+		s.t.Fatalf("%v %s: errno %d", req.GetOp(), req.GetPath(), errno)
+	}
+	return resp.GetResult()
+}
+
+// write makes the file name in the folder, with data, and syncs it: FSYNC
+// returns once another copy holds it too.
+func (s *syncedSession) write(name string, data []byte) {
+	s.t.Helper()
+	h := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: name, Flags: &pb.FileOpenFlags{Write: true, Exclusive: true}, Mode: 0o644}).GetHandle()
+	if written := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: h, Data: data}).GetWritten(); int(written) != len(data) {
+		s.t.Fatalf("WRITE %s wrote %d bytes of %d", name, written, len(data))
+	}
+	s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: h})
+	s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: h})
+}
+
+// read returns what the file name in the folder holds.
+func (s *syncedSession) read(name string) []byte {
+	s.t.Helper()
+	h := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: name, Flags: &pb.FileOpenFlags{}}).GetHandle()
+	data := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READ, Handle: h, Size: 4096}).GetData()
+	s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: h})
+	return data
+}
+
+// A container on a worker, which keeps no copy, uses its Synced folder
+// over the network, at the copy in charge on a leader-eligible node: what
+// it writes on one worker it reads back once it has moved to another, as
+// the first went away.
+func TestContainerOnAWorkerUsesItsSyncedFolder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		hub := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
+		first := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		second := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, leader, hub, first, second), "the first node does not lead")
+		writeWorkload(t, leader, "db", syncedFile(first, second))
+		c.Eventually(func() bool { return len(assignedTo(t, leader, "db")) == 1 }, "the leader does not place db")
+		if assignedTo(t, leader, "db")[0] == second.Core.ID() {
+			first, second = second, first
+		}
+		c.Eventually(runs(first, "db"), first.Name+" does not run db")
+		if r, ok := syncedRecord(t, leader, "db"); !ok || (r.Owner != leader.Core.ID() && r.Owner != hub.Core.ID()) {
+			t.Fatalf("db's synced record is %+v (%v), want its copy in charge on a leader-eligible node", r, ok)
+		}
+
+		c.openSynced(t, first, leader, "db", "/data").write("note", []byte("written on the first worker"))
+		c.Stop(first)
+		c.Advance(placement.MoveAfter + 2*oneRound)
+		c.Eventually(runs(second, "db"), second.Name+" does not run db, which moved to it")
+		if got := c.openSynced(t, second, leader, "db", "/data").read("note"); string(got) != "written on the first worker" {
+			t.Errorf("on the second worker, db reads %q, want what it wrote on the first", got)
+		}
+	})
+}
+
+// The copy in charge of a container's Synced folder going away moves the
+// charge, once it has been gone for placement.MoveAfter, to another copy,
+// which holds what it synced; the container's node then mounts the folder
+// from there, at the next generation, and reads what it wrote before, with
+// no hand work.
+func TestSyncedMountFollowsTheNewCopyInCharge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		hubs := []*Node{c.AddMember(pb.Priority_PRIORITY_NORMAL, 3), c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)}
+		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, leader, hubs[0], hubs[1], worker), "the first node does not lead")
+		writeWorkload(t, leader, "db", syncedFile(worker))
+		c.Eventually(runs(worker, "db"), worker.Name+" does not run db")
+		c.openSynced(t, worker, leader, "db", "/data").write("note", []byte("written before"))
+
+		r, ok := syncedRecord(t, leader, "db")
+		if !ok {
+			t.Fatal("the leader holds no synced record of db")
+		}
+		copies := append([]*Node{leader}, hubs...)
+		i := slices.IndexFunc(copies, func(n *Node) bool { return n.Core.ID() == r.Owner })
+		if i < 0 {
+			t.Fatalf("db's copy in charge is on node %s, want a leader-eligible one", r.Owner)
+		}
+		gone := copies[i]
+		left := slices.Delete(slices.Clone(copies), i, i+1)
+		c.Stop(gone)
+		c.Advance(placement.MoveAfter + 2*oneRound)
+		c.Eventually(func() bool {
+			share, ok := worker.storage.syncedShare("db", "/data")
+			return ok && share.GetNodeId() != gone.Core.ID().String() && share.GetGeneration() == 2
+		}, worker.Name+" does not mount db's /data from a new copy in charge")
+		if got := c.openSynced(t, worker, left[0], "db", "/data").read("note"); string(got) != "written before" {
+			t.Errorf("from the new copy in charge, db reads %q, want what it wrote before", got)
+		}
+	})
+}
+
+// positionsHeard returns how far n's copies of Synced folders have come, as
+// leader last heard it: from its own services if n is leader, and from
+// n's latest heartbeat otherwise.
+func positionsHeard(leader, n *Node) []membership.MirrorPosition {
+	if n == leader {
+		return leader.Core.SelfReport().Mirrors
+	}
+	p, ok := leader.Core.Table().Peer(n.Core.ID())
+	if !ok {
+		return nil
+	}
+	return p.Mirrors
+}
+
+// waitLevel waits, as the cluster's clock moves on, until leader hears
+// that the copy of each of copies of the container name's Synced folder
+// /data holds what the copy in charge's does, a log of calls, with none
+// catching up or differing: any of them may then take charge.
+func (c *Cluster) waitLevel(t *testing.T, leader *Node, name string, copies ...*Node) {
+	t.Helper()
+	level := func() bool {
+		var first membership.MirrorPosition
+		for i, n := range copies {
+			ps := positionsHeard(leader, n)
+			j := slices.IndexFunc(ps, func(p membership.MirrorPosition) bool { return p.Container == name && p.Folder == "/data" })
+			if j < 0 || ps[j].LogNumber == 0 || ps[j].CatchingUp || ps[j].Differs {
+				return false
+			}
+			if i == 0 {
+				first = ps[j]
+			} else if ps[j].Compare(first) != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	for waited := time.Duration(0); waited < placement.MoveAfter; waited += oneRound {
+		c.Advance(oneRound)
+		if level() {
+			return
+		}
+	}
+	t.Fatalf("the copies of %s's /data are not level, as %s hears them", name, leader.Name)
+}
+
+// block has n's Doctor find that its Podman doesn't work, as on a machine
+// whose Podman broke, and waits until leader, which places the containers
+// and the charge of the Synced folders, finds it so: neither goes to n
+// then.
+func (c *Cluster) block(t *testing.T, leader, n *Node) {
+	t.Helper()
+	n.engine.SetChecks(noPodman)
+	for waited := time.Duration(0); waited < placement.MoveAfter; waited += oneRound {
+		c.Advance(oneRound)
+		checks := leader.Core.SelfReport().Checks
+		if n != leader {
+			p, _ := leader.Core.Table().Peer(n.Core.ID())
+			checks = p.Checks
+		}
+		if _, blocked := doctor.Blocking(checks); blocked {
+			return
+		}
+	}
+	t.Fatalf("%s does not find %s blocked", leader.Name, n.Name)
+}

@@ -3,7 +3,6 @@
 package storage
 
 import (
-	"bytes"
 	"errors"
 	"log/slog"
 	"net"
@@ -136,95 +135,6 @@ func TestSyncMountsLocal(t *testing.T) {
 	if mountedDev, parentDev := deviceAt(t, nodefiles.MountPoint(dir, "db", "/logs")), deviceAt(t, nodefiles.MountsDir(dir)); mountedDev == parentDev {
 		t.Error("the path added isn't mounted")
 	}
-}
-
-// A Synced folder is mounted from this node's copy, made as it is first
-// mounted: what is written through the mount is in the copy, and logged.
-// With no mirror connected, its position reads not synced. A change of its
-// mirrors alone doesn't mount it anew.
-func TestSyncMountsSynced(t *testing.T) {
-	needFUSE(t)
-	dir := shortDir(t)
-	client := runClient(t, dir, failingDialer{})
-	synced := func(mirrors ...*pb.StorageMirror) *pb.StorageMount {
-		return &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, Mirrors: mirrors, OwnerId: miniID}}
-	}
-	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, synced(&pb.StorageMirror{NodeId: hubID})).GetReadySince().AsTime()
-	writeThrough(t, dir)
-	if data, err := os.ReadFile(filepath.Join(nodefiles.SyncedFolder(dir, "db", "/data"), "file")); err != nil || string(data) != "kept" {
-		t.Errorf("the copy holds %q (%v), want the file written through the mount", data, err)
-	}
-	st := status(t, syncMounts(t, client, synced(&pb.StorageMirror{NodeId: hubID, Address: "hub1.local:7443"})))
-	if got := st.GetSynced(); len(got) != 1 || got[0].GetPath() != "/data" || got[0].GetGeneration() != 1 || got[0].GetLast() == 0 || !got[0].GetNotSynced() {
-		t.Errorf("the mount's Synced positions are %v, want /data's, logged, not synced", got)
-	}
-	if !st.GetReadySince().AsTime().Equal(first) {
-		t.Errorf("a change of mirrors mounted the folder anew, READY since %v, not %v", st.GetReadySince().AsTime(), first)
-	}
-}
-
-// A Synced folder whose log can't take a call is unmounted, and its mount
-// FAILED, never in sync, until it can be mounted afresh, with a new log.
-func TestSyncFailsABrokenSyncedFolder(t *testing.T) {
-	needFUSE(t)
-	dir := shortDir(t)
-	client := runClient(t, dir, failingDialer{})
-	synced := &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, OwnerId: miniID}}
-	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, synced).GetReadySince().AsTime()
-	logDir := nodefiles.SyncedLog(dir, "db", "/data")
-	id, err := os.ReadFile(filepath.Join(logDir, mirrorLogFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	repair := breakLog(t, logDir)
-	// Past a segment: the call that starts the next can't be logged, and
-	// the calls after it fail.
-	big := make([]byte, mirrorSegmentBytes+2*maxRead)
-	if err := os.WriteFile(filepath.Join(nodefiles.MountPoint(dir, "db", "/data"), "big"), big, 0o600); err == nil {
-		t.Fatal("writing past a segment of a log that can't start one succeeded")
-	}
-	eventually(t, "the mount is FAILED", func() bool {
-		st := status(t, syncMounts(t, client, synced))
-		for _, p := range st.GetSynced() {
-			if !p.GetNotSynced() {
-				t.Fatalf("the broken folder's position is %v, want it not synced", p)
-			}
-		}
-		return st.GetState() == pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED
-	})
-	repair()
-	again := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, synced)
-	if !again.GetReadySince().AsTime().After(first) {
-		t.Errorf("the folder is READY since %v, not after it broke", again.GetReadySince().AsTime())
-	}
-	if now, err := os.ReadFile(filepath.Join(logDir, mirrorLogFile)); err != nil || bytes.Equal(now, id) {
-		t.Errorf("the log after the folder broke is %x (%v), want a new one, not %x", now, err, id)
-	}
-}
-
-// A Synced folder whose copy is still open elsewhere on this node, as the
-// daemon's MirrorServer keeps it until it lets go after this node became the
-// folder's owner, waits for it: the mount is PENDING, never FAILED, and
-// READY once the copy is let go.
-func TestSyncWaitsForASyncedCopyInUse(t *testing.T) {
-	needFUSE(t)
-	dir := shortDir(t)
-	held, _, err := openPositionFile(nodefiles.SyncedLog(dir, "db", "/data"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := runClient(t, dir, failingDialer{})
-	synced := &pb.StorageMount{Container: "db", Synced: &pb.StorageSynced{Paths: []string{"/data"}, Generation: 1, OwnerId: miniID}}
-	// Past the first try and the next.
-	for end := time.Now().Add(retryPause * 3 / 2); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if st := status(t, syncMounts(t, client, synced)); st.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING {
-			t.Fatalf("with the copy in use, the mount is %v, want it PENDING", st)
-		}
-	}
-	if err := held.close(); err != nil {
-		t.Fatal(err)
-	}
-	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, synced)
 }
 
 // A path whose mount ended, as one unmounted from outside, is mounted afresh,

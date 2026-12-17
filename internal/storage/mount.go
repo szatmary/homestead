@@ -3,7 +3,6 @@ package storage
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,10 +18,9 @@ import (
 )
 
 // mount is the folders of one container on this node: the FUSE mount of
-// each Local and Synced folder, and the shares of its Remote folders, which
+// each Local folder, and the shares of its Remote and Synced folders, which
 // their own mounts serve (shareMount). Its run does the mounting and
-// unmounting, and keeps its status, which its container starts by, with how
-// far each Synced folder's log has come.
+// unmounting, and keeps its status, which its container starts by.
 type mount struct {
 	c         *client
 	container string
@@ -33,26 +31,23 @@ type mount struct {
 	gen     uint64         // counts the changes of folders, and of their shares' mounts
 	leaving bool
 	st      *pb.StorageMountStatus
-	synced  map[string]*mirroredFolder // the Synced folders mounted, by path, as run mounts and unmounts them
 
-	mounted map[string]*mountedPath // the Local and Synced folders, by path; only run uses it
+	mounted map[string]*mountedPath // the Local folders, by path; only run uses it
 	// shareGens holds, by path, the share mount (shareState.gen) each Remote
-	// folder was last found on. Only run uses it.
+	// or Synced folder was last found on. Only run uses it.
 	shareGens map[string]uint64
 	// mountedAnew is whether a folder has been mounted since the mount was
 	// last READY. Only run uses it.
 	mountedAnew bool
 }
 
-// mountedPath is the FUSE mount of one Local or Synced folder.
+// mountedPath is the FUSE mount of one Local folder.
 type mountedPath struct {
 	folder     wantedFolder // as it was mounted
 	point      string
 	server     *fuse.Server
-	files      fileServer      // the backend it serves: closed once the server ends
-	mirrored   *mirroredFolder // files, of a Synced folder; nil for a Local one
+	files      fileServer // the backend it serves: closed once the server ends
 	unmounting bool
-	broken     *failure      // why it is unmounting, if its folder broke
 	ended      chan struct{} // closed once the server has ended
 }
 
@@ -67,34 +62,16 @@ func (c *client) newMount(w wantedMount) *mount {
 		wake:      make(chan struct{}, 1),
 		folders:   w.folders,
 		st:        &pb.StorageMountStatus{Container: w.container, State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING},
-		synced:    map[string]*mirroredFolder{},
 		mounted:   map[string]*mountedPath{},
 		shareGens: map[string]uint64{},
 	}
 }
 
-// status returns the mount's status, with the position of each Synced
-// folder mounted, in order of path.
+// status returns the mount's status.
 func (m *mount) status() *pb.StorageMountStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := proto.CloneOf(m.st)
-	for _, p := range slices.Sorted(maps.Keys(m.synced)) {
-		st.Synced = append(st.Synced, m.synced[p].position())
-	}
-	return st
-}
-
-// setSynced records f as the Synced folder mounted at path, or, if f is
-// nil, that none is.
-func (m *mount) setSynced(path string, f *mirroredFolder) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if f == nil {
-		delete(m.synced, path)
-		return
-	}
-	m.synced[path] = f
+	return proto.CloneOf(m.st)
 }
 
 // poke tells run it has work.
@@ -190,11 +167,9 @@ func (m *mount) ready(gen uint64) {
 }
 
 // run mounts and unmounts as the mount is wanted, until it has been left
-// out and let go: every Local folder's server has ended. A Remote folder
-// whose share's session breaks makes the mount FAILED until the share is
-// mounted afresh, once its containers have let go of it. So does a Synced
-// folder that broke, as a call couldn't be logged: it is unmounted, and
-// mounted afresh once its server has ended, with a new log.
+// out and let go: every Local folder's server has ended. A Remote or Synced
+// folder whose share's session breaks makes the mount FAILED until the
+// share is mounted afresh, once its containers have let go of it.
 func (m *mount) run() {
 	for {
 		done, again := m.step()
@@ -226,14 +201,7 @@ func (m *mount) step() (done, again bool) {
 			continue
 		default:
 		}
-		if p.unmounting {
-			continue
-		}
-		var broken error
-		if p.mirrored != nil {
-			broken = p.mirrored.problem()
-		}
-		if !leaving && p.serves(folders) && broken == nil {
+		if p.unmounting || (!leaving && p.serves(folders)) {
 			continue
 		}
 		if err := detach(p.point, m.c.log); err != nil {
@@ -242,9 +210,6 @@ func (m *mount) step() (done, again bool) {
 			continue
 		}
 		p.unmounting = true
-		if broken != nil {
-			p.broken = &failure{detail: "can't log " + path, err: broken}
-		}
 	}
 	if leaving {
 		return len(m.mounted) == 0, again
@@ -265,26 +230,14 @@ func (m *mount) step() (done, again bool) {
 		p := m.mounted[w.path]
 		if p != nil && p.unmounting {
 			// Mounted again once the old mount has ended.
-			if p.broken != nil {
-				m.failed(p.broken)
-				return false, true
-			}
 			m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, "", nil)
 			return false, again
 		}
 		if p != nil {
-			if p.mirrored != nil {
-				p.mirrored.setMirrors(w.synced.GetMirrors())
-			}
 			continue
 		}
-		wait, f := m.mountPath(w)
-		switch {
-		case f != nil:
+		if f := m.mountPath(w); f != nil {
 			m.failed(f)
-			return false, true
-		case wait != nil:
-			m.waiting(wait)
 			return false, true
 		}
 	}
@@ -292,8 +245,8 @@ func (m *mount) step() (done, again bool) {
 	return false, again
 }
 
-// shareReady reports whether the Remote folder w is ready: its share is
-// mounted. If it isn't, f says why, or is nil while the share is still to
+// shareReady reports whether the Remote or Synced folder w is ready: its
+// share is mounted. If it isn't, f says why, or is nil while the share is still to
 // be mounted.
 func (m *mount) shareReady(w wantedFolder) (ready bool, f *failure) {
 	s := m.c.shareMount(w.remote.GetShare().GetId())
@@ -328,70 +281,32 @@ func (m *mount) failed(f *failure) {
 	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, f.detail, shares)
 }
 
-// waiting makes the mount PENDING, as wait says. Its error is logged
-// whenever the mount's detail changes.
-func (m *mount) waiting(wait *waitError) {
-	m.mu.Lock()
-	changed := m.st.State != pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING || m.st.Detail != wait.detail
-	m.mu.Unlock()
-	if changed {
-		m.c.log.Info("storage: a mount waits: "+wait.detail, "container", m.container, "why", wait.err)
-	}
-	m.set(pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING, wait.detail, nil)
-}
-
-// mountPath mounts the Local or Synced folder w at its mount point: its
-// folder in the data directory, made, 0700, if it isn't there; for a Synced
-// folder, this node's copy, logged and mirrored (openMirroredFolder). If it
-// can't, it returns why; or what it waits for, while the copy is open
-// elsewhere on this node, as the daemon's MirrorServer keeps it until it
-// lets go after this node became the folder's owner, or while its takeover
-// waits (waitError).
-func (m *mount) mountPath(w wantedFolder) (wait *waitError, f *failure) {
+// mountPath mounts the Local folder w at its mount point: its folder in the
+// data directory, made, 0700, if it isn't there. If it can't, it returns
+// why.
+func (m *mount) mountPath(w wantedFolder) *failure {
 	dir := nodefiles.LocalFolder(m.c.dir, m.container, w.path)
-	if w.synced != nil {
-		dir = nodefiles.SyncedFolder(m.c.dir, m.container, w.path)
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, &failure{detail: "can't make the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
+		return &failure{detail: "can't make the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
 	}
-	local, err := openFolder(dir, m.c.handles)
+	files, err := openFolder(dir, m.c.handles)
 	if err != nil {
-		return nil, &failure{detail: "can't open the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
-	}
-	var files fileServer = local
-	var mirrored *mirroredFolder
-	if w.synced != nil {
-		logDir := nodefiles.SyncedLog(m.c.dir, m.container, w.path)
-		if mirrored, err = openMirroredFolder(local, logDir, m.container, w.path, w.synced, m.c.h3, m.c.calls, m.c.clock, m.c.log, m.poke); err != nil {
-			closeErr := local.close()
-			if wait, ok := errors.AsType[*waitError](err); ok && closeErr == nil {
-				return wait, nil
-			}
-			if errors.Is(err, errCopyInUse) && closeErr == nil {
-				return &waitError{detail: "copy in use", err: err}, nil
-			}
-			return nil, &failure{detail: "can't open the log of " + w.path, err: errors.Join(err, closeErr)}
-		}
-		files = mirrored
+		return &failure{detail: "can't open the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
 	}
 	point := nodefiles.MountPoint(m.c.dir, m.container, w.path)
 	server, err := mountAt(point, files, mountOptions{}, m.c.log)
 	if err != nil {
-		return nil, &failure{detail: "can't set up the folder for " + w.path, err: errors.Join(err, files.close())}
+		return &failure{detail: "can't set up the folder for " + w.path, err: errors.Join(err, files.close())}
 	}
-	p := &mountedPath{folder: w, point: point, server: server, files: files, mirrored: mirrored, ended: make(chan struct{})}
+	p := &mountedPath{folder: w, point: point, server: server, files: files, ended: make(chan struct{})}
 	m.mounted[w.path] = p
-	if mirrored != nil {
-		m.setSynced(w.path, mirrored)
-	}
 	m.mountedAnew = true
 	go func() {
 		server.Wait()
 		close(p.ended)
 		m.poke()
 	}()
-	return nil, nil
+	return nil
 }
 
 // unmounted forgets the mount of path, whose server has ended: it closes the
@@ -399,9 +314,6 @@ func (m *mount) mountPath(w wantedFolder) (wait *waitError, f *failure) {
 // was detached.
 func (m *mount) unmounted(path string, p *mountedPath) {
 	delete(m.mounted, path)
-	if p.mirrored != nil {
-		m.setSynced(path, nil)
-	}
 	err := p.files.close()
 	if rmErr := os.Remove(p.point); !errors.Is(rmErr, os.ErrNotExist) {
 		err = errors.Join(err, rmErr)
