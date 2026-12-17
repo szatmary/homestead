@@ -51,7 +51,7 @@ func TestRenderAddsTheEnginesKeys(t *testing.T) {
 		t.Errorf("render starts %q, want the Header first", got[:min(len(got), 60)])
 	}
 	for _, line := range []string{
-		"UserNS=auto",
+		"UserNS=auto:size=65536",
 		"LogDriver=k8s-file",
 		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/hello.log --log-opt=max-size=1mb",
 		"StandardOutput=append:/var/lib/homestead/logs/hello.podman.log",
@@ -163,7 +163,7 @@ func TestRenderDevices(t *testing.T) {
 	const gpu = "nvidia.com/gpu=GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
 	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testDataDir, testRunDir, []string{gpu, "/dev/bus/usb/001/004"}, 1)
 	want := []string{
-		"UserNS=auto:gidmapping=1023:1:1",
+		"UserNS=auto:size=65536,gidmapping=1023:1:1",
 		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb --group-add=1023",
 		"AddDevice=" + gpu,
 		"AddDevice=/dev/bus/usb/001/004",
@@ -178,7 +178,7 @@ func TestRenderDevices(t *testing.T) {
 func TestRenderWithoutDevices(t *testing.T) {
 	for _, h := range []uint32{0, 1} {
 		got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testDataDir, testRunDir, nil, h)
-		want := []string{"UserNS=auto", "PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb"}
+		want := []string{"UserNS=auto:size=65536", "PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb"}
 		if keys := containerKeys(got); !slices.Equal(keys, want) {
 			t.Errorf("with h %d, render's [Container] keys are %q, want %q", h, keys, want)
 		}
