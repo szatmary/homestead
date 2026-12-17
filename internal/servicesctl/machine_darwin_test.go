@@ -114,3 +114,20 @@ func TestBinaryIsTheLinuxBuildBesideTheDaemon(t *testing.T) {
 		t.Errorf("Binary = %q, want %q", got, want)
 	}
 }
+
+// machine start leaves the machine's processes, gvproxy and vfkit, in its
+// own process group, which launchd kills, with the daemon's job, as the
+// daemon exits: so it runs in a group of its own, and the machine, and the
+// services in it, outlast a daemon's restart. Every other podman runs in the
+// daemon's group, and ends with it.
+func TestMachineStartRunsInAProcessGroupOfItsOwn(t *testing.T) {
+	start := podmanCommand(t.Context(), podmanPath, nil, nil, []string{"machine", "start", "homestead"})
+	if a := start.SysProcAttr; a == nil || !a.Setpgid {
+		t.Errorf("machine start runs with %+v, want Setpgid", a)
+	}
+	for _, args := range [][]string{{"machine", "init", "homestead"}, {"container", "inspect", "homestead-services"}} {
+		if a := podmanCommand(t.Context(), podmanPath, nil, nil, args).SysProcAttr; a != nil && a.Setpgid {
+			t.Errorf("podman %q runs with Setpgid, want it in the daemon's process group", args)
+		}
+	}
+}

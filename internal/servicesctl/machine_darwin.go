@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/szatmary/homestead/internal/rootfix"
 )
@@ -51,6 +52,19 @@ func checkEnvironment() error {
 			tmp = "unset"
 		}
 		return errors.New("servicesctl: podman runs only with this account's own TMPDIR, as launchd sets it, and TMPDIR is " + tmp + ": run the daemon from launchd")
+	}
+	return nil
+}
+
+// sysProcAttr returns the attributes of the process that runs podman with
+// args: machine start runs in a process group of its own. It leaves the
+// machine's processes, gvproxy and vfkit, in its group, and launchd kills
+// the daemon's job's process group as the daemon exits: in the daemon's
+// group, every restart of the daemon would stop the machine, and the
+// services in it. Every other podman runs in the daemon's group.
+func sysProcAttr(args []string) *syscall.SysProcAttr {
+	if len(args) > 1 && args[0] == "machine" && args[1] == "start" {
+		return &syscall.SysProcAttr{Setpgid: true}
 	}
 	return nil
 }

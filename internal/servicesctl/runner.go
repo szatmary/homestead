@@ -41,10 +41,18 @@ func (execRunner) Podman(ctx context.Context, env []string, stdin io.Reader, arg
 	if err != nil {
 		return nil, fmt.Errorf("find podman: %w", err)
 	}
+	return podmanCommand(ctx, path, env, stdin, args).CombinedOutput()
+}
+
+// podmanCommand returns the command that runs the podman at path with args,
+// the daemon's own environment and env, and stdin, with the process
+// attributes that args need (sysProcAttr).
+func podmanCommand(ctx context.Context, path string, env []string, stdin io.Reader, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, path, podmanArgs(args)...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin = stdin
-	return cmd.CombinedOutput()
+	cmd.SysProcAttr = sysProcAttr(args)
+	return cmd
 }
 
 // podmanError is a podman command that failed, as what names it, with the
