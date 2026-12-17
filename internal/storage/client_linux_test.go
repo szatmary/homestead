@@ -65,7 +65,7 @@ func TestClearDeadMountsRemovesLeftoverPoints(t *testing.T) {
 	})
 
 	lines := &logtest.Lines{}
-	if err := clearDeadMounts(dir, slog.New(lines)); err != nil {
+	if err := clearDeadMounts(testRunDir(dir), slog.New(lines)); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{left, shareLeft} {
