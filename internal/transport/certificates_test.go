@@ -113,7 +113,7 @@ func TestServerChoosesCertificateByServerNameAlone(t *testing.T) {
 	c := newCluster(t)
 	n := c.join(t, c.now)
 	config := c.serverTLS(t, n)
-	want := map[string]*tls.Certificate{NodeServerName: n.cert.Load(), toolServerName: n.cert.Load()}
+	want := map[string]*tls.Certificate{NodeServerName: n.cert.Load(), toolServerName: n.cert.Load(), ServicesServerName: n.cert.Load()}
 	for _, serverName := range otherServerNames {
 		want[serverName] = n.webCert.Load()
 	}
@@ -133,17 +133,21 @@ func TestToolNameServesNodeCertificate(t *testing.T) {
 	c := newCluster(t)
 	n := c.join(t, c.now)
 	srv := c.daemon(t, n)
-	for name, client := range map[string]*http.Client{
-		"public":    c.publicClient(t),
-		"bootstrap": BootstrapClient(&net.Dialer{}),
+	for name, tc := range map[string]struct {
+		client     *http.Client
+		serverName string
+	}{
+		"public":    {c.publicClient(t), toolServerName},
+		"bootstrap": {BootstrapClient(&net.Dialer{}), toolServerName},
+		"services":  {c.servicesClient(t), ServicesServerName},
 	} {
 		t.Run(name, func(t *testing.T) {
-			resp, body := get(t, t.Context(), client, srv.url+"/public")
+			resp, body := get(t, t.Context(), tc.client, srv.url+"/public")
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("GET /public = %d %q, want 200", resp.StatusCode, body)
 			}
-			if resp.TLS.ServerName != toolServerName {
-				t.Errorf("the client sent server name %q, want %q", resp.TLS.ServerName, toolServerName)
+			if resp.TLS.ServerName != tc.serverName {
+				t.Errorf("the client sent server name %q, want %q", resp.TLS.ServerName, tc.serverName)
 			}
 			wantNodeCertificate(t, resp.TLS.PeerCertificates[0], n)
 		})

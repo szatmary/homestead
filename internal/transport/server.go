@@ -6,6 +6,10 @@
 //   - toolServerName means one of Homestead's own programs that is not acting
 //     as a node, such as the command-line tool. It presents no certificate,
 //     and is shown the node certificate.
+//   - ServicesServerName means the node's own services container, which
+//     calls other nodes through its daemon. It presents no certificate, and
+//     is shown the node certificate, as the command-line tool is; the
+//     daemon checks the token its calls carry.
 //   - Any other name, or none, gets ordinary HTTPS with no certificate
 //     request, as browsers and scripts expect, and is shown the node's ECDSA
 //     web certificate.
@@ -36,6 +40,13 @@ const NodeServerName = "node.homestead.internal"
 // running the join exchange. For this name a daemon shows its ML-DSA node
 // certificate and asks for no client certificate.
 const toolServerName = "tool.homestead.internal"
+
+// ServicesServerName is the TLS server name the services container
+// (package services) sends as it calls its daemon: for this name a daemon
+// shows its node certificate, asks for no client certificate, and serves
+// the services' calls to other nodes, each of which carries the services'
+// token.
+const ServicesServerName = "services.homestead.internal"
 
 // DefaultPort is the one TCP port a daemon listens on.
 const DefaultPort = 7443
@@ -129,8 +140,8 @@ var nextProtos = []string{"h2", "http/1.1"}
 // session would carry the certificate from the first handshake without
 // checking it again.
 //
-// A client that sends toolServerName is shown the node certificate, and is
-// asked for no certificate.
+// A client that sends toolServerName or ServicesServerName is shown the
+// node certificate, and is asked for no certificate.
 //
 // Any other server name, or none, gets ordinary HTTPS with no certificate
 // request, so browsers never show a certificate prompt, and is shown the web
@@ -178,7 +189,7 @@ func ServerTLS(node, web CertSource, chain ChainVerifier, log *slog.Logger, c cl
 			switch hello.ServerName {
 			case NodeServerName:
 				return nodeConfig, nil
-			case toolServerName:
+			case toolServerName, ServicesServerName:
 				return toolConfig, nil
 			}
 			return webConfig, nil
@@ -216,9 +227,18 @@ func RequireNode(verify PeerVerifier, allowExpired bool, next http.Handler) http
 // NodeFromContext returns the UUID of the node that made the request whose
 // context ctx is, for handlers such as Connect's that see the context but not
 // the *http.Request. ok is true only inside a handler wrapped by RequireNode,
-// so a handler can never learn a caller's identity without the caller passing
-// the peer checks for that request.
+// or under a context WithCallingNode made, so a handler can never learn a
+// caller's identity without the caller passing the peer checks for that
+// request.
 func NodeFromContext(ctx context.Context) (id uuid.UUID, ok bool) {
 	id, ok = ctx.Value(nodePeerKey{}).(uuid.UUID)
 	return id, ok
+}
+
+// WithCallingNode names id as the node that made the call whose context
+// ctx is, as RequireNode does, in a process that a daemon serves nodes'
+// calls to once they passed its peer checks: the services container, whose
+// daemon names the caller in a header that the services' token guards.
+func WithCallingNode(ctx context.Context, id uuid.UUID) context.Context {
+	return context.WithValue(ctx, nodePeerKey{}, id)
 }

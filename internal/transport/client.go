@@ -127,6 +127,14 @@ func WithPeer(ctx context.Context, id uuid.UUID) context.Context {
 	return context.WithValue(ctx, expectedPeerKey{}, id)
 }
 
+// PeerOf returns the node that WithPeer named in ctx, if it named one: the
+// services container's client sends it to its daemon, which makes the call
+// to that node.
+func PeerOf(ctx context.Context) (uuid.UUID, bool) {
+	id, ok := ctx.Value(expectedPeerKey{}).(uuid.UUID)
+	return id, ok && id != uuid.Nil
+}
+
 // ErrUnexpectedPeer means that a NodeClient call was answered by a member
 // other than the node it named with WithPeer: the address it called was a
 // stale hint, such as one that DHCP has since given to another machine, or
@@ -273,15 +281,29 @@ func unsent(req *http.Request, err error) error {
 // caCertPEM must be the cluster CA, which ca.ParseClusterCA accepts, not the
 // web CA, which signs only what browsers are shown.
 func PublicClient(d Dialer, caCertPEM []byte, now func() time.Time) (*http.Client, error) {
+	return pinnedClient("public client", toolServerName, d, caCertPEM, now)
+}
+
+// ServicesClient returns the client that the services container uses to
+// call its daemon, over HTTP/2, which forwards its calls to other nodes.
+// It checks the daemon as PublicClient does, against caCertPEM, the
+// cluster CA, but sends ServicesServerName.
+func ServicesClient(d Dialer, caCertPEM []byte, now func() time.Time) (*http.Client, error) {
+	return pinnedClient("services client", ServicesServerName, d, caCertPEM, now)
+}
+
+// pinnedClient is the client PublicClient describes, which what names in
+// an error, sending serverName.
+func pinnedClient(what, serverName string, d Dialer, caCertPEM []byte, now func() time.Time) (*http.Client, error) {
 	verify, err := ca.VerifyServer(caCertPEM, now)
 	if err != nil {
-		return nil, fmt.Errorf("transport: public client: %w", err)
+		return nil, fmt.Errorf("transport: %s: %w", what, err)
 	}
 	return newClient(newTransport(d, &tls.Config{
-		ServerName: toolServerName,
-		// Go's own check would demand a certificate for toolServerName,
-		// which no certificate carries; VerifyConnection applies
-		// ca.VerifyServer instead, on every handshake.
+		ServerName: serverName,
+		// Go's own check would demand a certificate for serverName, which
+		// no certificate carries; VerifyConnection applies ca.VerifyServer
+		// instead, on every handshake.
 		InsecureSkipVerify: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			return verify(rawCertificates(cs.PeerCertificates))

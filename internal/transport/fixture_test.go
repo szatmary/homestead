@@ -206,6 +206,15 @@ func (c *cluster) publicClient(t *testing.T) *http.Client {
 	return client
 }
 
+func (c *cluster) servicesClient(t *testing.T) *http.Client {
+	t.Helper()
+	client, err := ServicesClient(&net.Dialer{}, c.caPEM, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
 // everyClient returns one client of each kind, all dialing with d.
 func (c *cluster) everyClient(t *testing.T, d Dialer) map[string]*http.Client {
 	t.Helper()

@@ -171,11 +171,12 @@ func TestPublicConnectionSendsNoCertificateRequest(t *testing.T) {
 	srv := c.daemon(t, c.join(t, c.now))
 	member := c.join(t, c.now)
 	for serverName, want := range map[string]bool{
-		toolServerName:    false,
-		ca.ClusterDNSName: false,
-		"kitchen.local":   false,
-		"":                false, // a client that dials an IP address sends no server name
-		NodeServerName:    true,  // shows that the probe sees a request when there is one
+		toolServerName:     false,
+		ServicesServerName: false,
+		ca.ClusterDNSName:  false,
+		"kitchen.local":    false,
+		"":                 false, // a client that dials an IP address sends no server name
+		NodeServerName:     true,  // shows that the probe sees a request when there is one
 	} {
 		if got := certificateRequested(t, srv.addr, serverName, member); got != want {
 			t.Errorf("server name %q: certificate requested = %v, want %v", serverName, got, want)
@@ -807,6 +808,40 @@ func TestPublicClientAcceptsPinnedCA(t *testing.T) {
 	}
 	if resp.TLS.ServerName != toolServerName {
 		t.Errorf("server name %q, want %q", resp.TLS.ServerName, toolServerName)
+	}
+}
+
+// The services' client checks its daemon as the command line's does,
+// against the pinned cluster CA, and sends the services' own server name.
+func TestServicesClientAcceptsPinnedCAOnly(t *testing.T) {
+	c := newCluster(t)
+	srv := c.daemon(t, c.join(t, c.now))
+	resp, body := get(t, t.Context(), c.servicesClient(t), srv.url+"/public")
+	if resp.StatusCode != http.StatusOK || body != "none" {
+		t.Fatalf("GET /public = %d %q, want 200 and no node", resp.StatusCode, body)
+	}
+	if resp.TLS.ServerName != ServicesServerName {
+		t.Errorf("server name %q, want %q", resp.TLS.ServerName, ServicesServerName)
+	}
+	_, _, err := fetch(t.Context(), newCluster(t).servicesClient(t), srv.url+"/public")
+	var unknown x509.UnknownAuthorityError
+	if !errors.As(err, &unknown) {
+		t.Fatalf("a daemon of another cluster: err = %v, want x509.UnknownAuthorityError", err)
+	}
+}
+
+// PeerOf reads the node a call is meant for, as WithPeer names it; and a
+// context WithCallingNode makes names its caller, as RequireNode does.
+func TestPeerOfAndCallingNode(t *testing.T) {
+	if _, ok := PeerOf(t.Context()); ok {
+		t.Error("PeerOf found a node in a context that names none")
+	}
+	id := uuid.New()
+	if got, ok := PeerOf(WithPeer(t.Context(), id)); !ok || got != id {
+		t.Errorf("PeerOf(WithPeer(%v)) = %v, %v", id, got, ok)
+	}
+	if got, ok := NodeFromContext(WithCallingNode(t.Context(), id)); !ok || got != id {
+		t.Errorf("NodeFromContext(WithCallingNode(%v)) = %v, %v", id, got, ok)
 	}
 }
 
