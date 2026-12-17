@@ -19,11 +19,14 @@ import (
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/storage"
 )
 
 // patience is how long a test waits for what happens in the background.
@@ -162,18 +165,22 @@ func (b slowBody) Read(p []byte) (int, error) {
 	return b.ReadCloser.Read(p)
 }
 
-// The Synced folder these tests keep: /data in the container app1.
+// The Synced folder these tests keep: /data in the container app1,
+// created at testCreated.
 const (
 	testContainer = "app1"
 	testPath      = "/data"
 )
 
-// testFolder is /data in app1, in charge on owner at generation, kept on
-// copies, used by callers.
+var testCreated = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+
+// testFolder is /data in app1, created at testCreated, in charge on owner
+// at generation, kept on copies, used by callers.
 func testFolder(owner uuid.UUID, generation uint64, copies, callers []uuid.UUID) *pb.ServicesSynced {
 	return &pb.ServicesSynced{
 		Container: testContainer, Path: testPath, ShareId: records.SyncedShareID(testContainer, testPath).String(),
 		Owner: owner.String(), Generation: generation, Copies: ids(copies), Callers: ids(callers),
+		Created: timestamppb.New(testCreated),
 	}
 }
 
@@ -480,6 +487,7 @@ func TestSetSyncedChecksWhatItIsTold(t *testing.T) {
 		{"no previous", func(f *pb.ServicesSynced) { f.Previous = uuid.Nil.String() }},
 		{"no node as a copy", func(f *pb.ServicesSynced) { f.Copies = append(f.Copies, uuid.Nil.String()) }},
 		{"no node as a caller", func(f *pb.ServicesSynced) { f.Callers = []string{uuid.Nil.String()} }},
+		{"no creation", func(f *pb.ServicesSynced) { f.Created = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := valid()
@@ -492,6 +500,30 @@ func TestSetSyncedChecksWhatItIsTold(t *testing.T) {
 	}
 	t.Run("no node as self", func(t *testing.T) {
 		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: uuid.Nil.String(), Folders: []*pb.ServicesSynced{valid()}})
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("SetSynced = %v, want InvalidArgument", err)
+		}
+	})
+	for _, tc := range []struct {
+		name   string
+		erased []*pb.ServicesErased
+	}{
+		{"an erased container with a slash", []*pb.ServicesErased{{Container: "../app1", Created: timestamppb.New(testCreated)}}},
+		{"an erased container with no creation", []*pb.ServicesErased{{Container: testContainer}}},
+		{"an erased creation twice", []*pb.ServicesErased{{Container: "app2", Created: timestamppb.New(testCreated)}, {Container: "app2", Created: timestamppb.New(testCreated)}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{valid()}, Erased: tc.erased})
+			if connect.CodeOf(err) != connect.CodeInvalidArgument {
+				t.Errorf("SetSynced = %v, want InvalidArgument", err)
+			}
+		})
+	}
+	t.Run("folders of a container made at different times", func(t *testing.T) {
+		second := valid()
+		second.Path, second.ShareId = "/config", records.SyncedShareID(testContainer, "/config").String()
+		second.Created = timestamppb.New(testCreated.Add(time.Hour))
+		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{valid(), second}})
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Errorf("SetSynced = %v, want InvalidArgument", err)
 		}
@@ -570,4 +602,118 @@ func TestStopWaitsForTheCopiesLetGo(t *testing.T) {
 	if got := b.file(t, "file4.txt"); got != "written" {
 		t.Errorf("as the services stopped, the other copy held %q in file4.txt, want %q: the copy let go of hadn't drained its log", got, "written")
 	}
+}
+
+// madeAgain is folder as the container made again under its name, at
+// created, names it.
+func madeAgain(folder *pb.ServicesSynced, created time.Time) *pb.ServicesSynced {
+	again := proto.Clone(folder).(*pb.ServicesSynced)
+	again.Created = timestamppb.New(created)
+	return again
+}
+
+// setSyncedErased tells n's services the Synced folders, and the creations
+// of containers removed with their data, which must be taken.
+func (n *testNode) setSyncedErased(t *testing.T, erased []*pb.ServicesErased, folders ...*pb.ServicesSynced) {
+	t.Helper()
+	if _, err := n.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: n.id.String(), Folders: folders, Erased: erased}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wantMarked fails the test unless n's copies of app1's Synced folders are
+// marked with created.
+func (n *testNode) wantMarked(t *testing.T, created time.Time) {
+	t.Helper()
+	marked, ok, err := storage.CreationOf(nodefiles.SyncedDir(n.dir, testContainer))
+	if err != nil || !ok || !marked.Equal(created) {
+		t.Errorf("node %s's copies of app1 are marked %v (%v, %v), want %v", n.id, marked, ok, err, created)
+	}
+}
+
+// A container made again under its name, after the earlier one was
+// removed with its data, gets fresh copies of its Synced folders: none of
+// the earlier one's files, nor its log. Its copies wait while the earlier
+// one's are still there, and never take them.
+func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
+	nodes := newTestNodes()
+	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
+	a.setSynced(t, folder)
+	b.setSynced(t, folder)
+	a.openShare(t, worker).writeFile("old.txt", "the earlier container's")
+	b.holds(t, "old.txt", "the earlier container's")
+
+	later := testCreated.Add(24 * time.Hour)
+	again := madeAgain(folder, later)
+	again.Generation = 2
+	erased := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated)}}
+	a.setSyncedErased(t, erased, again)
+	b.setSyncedErased(t, erased, again)
+	eventually(t, "the earlier copy in charge closes", func() bool { return a.position(t) == nil })
+	open := &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(testContainer, testPath).String()}
+	if _, err := a.shareClient(worker).Open(t.Context(), open); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("Open while the earlier container's copies are there = %v, want NotFound: no copy in charge", err)
+	}
+	a.wantMarked(t, testCreated)
+	if got := a.file(t, "old.txt"); got != "the earlier container's" {
+		t.Errorf("the copies waiting hold %q in old.txt, want the earlier container's, untouched", got)
+	}
+
+	// The earlier container's copies go, as the erase of its data deletes
+	// them; a log left behind goes with the copies made anew.
+	for _, n := range []*testNode{a, b} {
+		n.stop()
+		if err := os.RemoveAll(nodefiles.SyncedDir(n.dir, testContainer)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := filepath.Join(nodefiles.SyncedLogDir(a.dir, testContainer), "left-behind")
+	if err := os.WriteFile(left, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, b = nodes.start(t, a.id, a.dir), nodes.start(t, b.id, b.dir)
+	a.setSyncedErased(t, erased, again)
+	b.setSyncedErased(t, erased, again)
+	s := a.openShare(t, worker)
+	s.writeFile("new.txt", "the container made again")
+	b.holds(t, "new.txt", "the container made again")
+	for _, n := range []*testNode{a, b} {
+		if got := n.file(t, "old.txt"); got != "" {
+			t.Errorf("node %s's fresh copy holds %q in old.txt, want no such file", n.id, got)
+		}
+		n.wantMarked(t, later)
+	}
+	if _, err := os.Lstat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the log left behind is still there (%v), want it gone with the copies made anew", err)
+	}
+}
+
+// A container made again under its name, after the earlier one was removed
+// keeping its data, takes the copies the earlier one kept, as a daemon
+// takes its Local folders.
+func TestContainerMadeAgainTakesTheCopiesKept(t *testing.T) {
+	nodes := newTestNodes()
+	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
+	a.setSynced(t, folder)
+	b.setSynced(t, folder)
+	a.openShare(t, worker).writeFile("kept.txt", "kept")
+	b.holds(t, "kept.txt", "kept")
+
+	later := testCreated.Add(24 * time.Hour)
+	again := madeAgain(folder, later)
+	again.Generation = 2
+	a.setSynced(t, again)
+	b.setSynced(t, again)
+	s := a.openShare(t, worker)
+	if got := s.read("kept.txt"); got != "kept" {
+		t.Errorf("the container made again reads %q in kept.txt, want the copy kept", got)
+	}
+	s.writeFile("new.txt", "the container made again")
+	b.holds(t, "new.txt", "the container made again")
+	a.wantMarked(t, later)
+	b.wantMarked(t, later)
 }

@@ -47,10 +47,12 @@ type CopyInCharge struct {
 // is called once a call can't be logged: the copy is then of no more use
 // (Problem), and must be closed, and opened anew. An error that waits
 // (Waiting) passes, as the copy is in use on this node, or its takeover
-// waits for the previous copy in charge.
+// waits for the previous copy in charge. The folder of the container's
+// copies must be claimed (ClaimSyncedCopies): the copy's own is made in it
+// if it isn't there.
 func OpenCopyInCharge(dir, container, path string, synced *pb.StorageSynced, nodes *http.Client, calls context.Context, clk clock.Clock, log *slog.Logger, broke func()) (*CopyInCharge, error) {
 	at := nodefiles.SyncedFolder(dir, container, path)
-	if err := os.MkdirAll(at, 0o700); err != nil {
+	if err := os.Mkdir(at, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
 	files, err := openFolder(at, newHandleSource())

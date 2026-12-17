@@ -60,6 +60,12 @@ type ServicesServiceClient interface {
 	// a folder it no longer names is let go. The first names the node the
 	// services run for, and every later one must name the same.
 	//
+	// The copies of a container are in one folder, marked with the
+	// container's creation: a container made again under a name takes the
+	// copies an earlier one kept, as a daemon takes its Local folders, unless
+	// erased names that earlier creation: then its copies wait until those
+	// are gone.
+	//
 	//   Refusal                                                Code
 	//   a field breaks the rules below                         InvalidArgument
 	//   self_node isn't the node an earlier call named         FailedPrecondition
@@ -84,6 +90,12 @@ type ServicesServiceHandler interface {
 	// applying what the copy in charge streams. Each call replaces the last:
 	// a folder it no longer names is let go. The first names the node the
 	// services run for, and every later one must name the same.
+	//
+	// The copies of a container are in one folder, marked with the
+	// container's creation: a container made again under a name takes the
+	// copies an earlier one kept, as a daemon takes its Local folders, unless
+	// erased names that earlier creation: then its copies wait until those
+	// are gone.
 	//
 	//   Refusal                                                Code
 	//   a field breaks the rules below                         InvalidArgument

@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package homestead.v1;
 
+import "google/protobuf/timestamp.proto";
 import "homestead/v1/peer.proto";
 
 // ServicesService is the services container's API: `homestead services`,
@@ -34,6 +35,12 @@ service ServicesService {
   // a folder it no longer names is let go. The first names the node the
   // services run for, and every later one must name the same.
   //
+  // The copies of a container are in one folder, marked with the
+  // container's creation: a container made again under a name takes the
+  // copies an earlier one kept, as a daemon takes its Local folders, unless
+  // erased names that earlier creation: then its copies wait until those
+  // are gone.
+  //
   //   Refusal                                                Code
   //   a field breaks the rules below                         InvalidArgument
   //   self_node isn't the node an earlier call named         FailedPrecondition
@@ -57,6 +64,15 @@ message ServicesStatusResponse {
 message SetSyncedRequest {
   string self_node = 1; // the node the services run for: canonical UUID text
   repeated ServicesSynced folders = 2; // each (container, path) once
+  repeated ServicesErased erased = 3; // each (container, created) once
+}
+
+// ServicesErased is a creation of a container that was removed with its
+// data, as the cluster's erase records hold it: its copies are to be
+// deleted, and are never taken by a container made again under its name.
+message ServicesErased {
+  string container = 1; // the container's name
+  google.protobuf.Timestamp created = 2; // the creation removed: set
 }
 
 message SetSyncedResponse {}
@@ -80,4 +96,5 @@ message ServicesSynced {
   bool previous_gone = 7;
   repeated string copies = 8; // the leader-eligible nodes, each of which keeps a copy: canonical UUID text, each once
   repeated string callers = 9; // the nodes the container is assigned to, which may open share sessions of it: canonical UUID text
+  google.protobuf.Timestamp created = 10; // the container's creation, as its workload record holds it: set
 }

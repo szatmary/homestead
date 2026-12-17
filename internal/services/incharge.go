@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -18,14 +19,18 @@ import (
 const retryPause = time.Second
 
 // inCharge runs this node's copy in charge of one Synced folder, at one
-// generation: it opens it, waiting as the copy is still in use on this
-// node, or its takeover waits for the previous copy in charge; keeps its
+// generation of one creation of its container: it claims the folder of the
+// container's copies (synced.claim) and opens it, waiting while an earlier
+// creation's copies, removed with their data, are there, the copy is still
+// in use on this node, or its takeover waits for the previous copy in
+// charge; keeps its
 // mirrors as SetSynced lists the folder's copies; opens it anew once it
 // broke, as a call couldn't be logged; and closes it once it is stopped.
 type inCharge struct {
 	s          *synced
 	key        folderKey
 	generation uint64
+	created    time.Time // the container's
 	// copyLog is the log the copy is opened with, which names the
 	// generation: the copy names its container and folder itself. log
 	// names all three, for the runner's own lines.
@@ -53,7 +58,7 @@ func (s *synced) startInCharge(f syncedFolder) *inCharge {
 	copyLog := s.log.With("generation", f.generation)
 	log := copyLog.With("container", f.key.container, "folder", f.key.path)
 	r := &inCharge{
-		s: s, key: f.key, generation: f.generation, copyLog: copyLog, log: log,
+		s: s, key: f.key, generation: f.generation, created: f.created, copyLog: copyLog, log: log,
 		waits:    failurelog.New[struct{}](log, slog.LevelInfo, ""),
 		failures: failurelog.New[struct{}](log, slog.LevelWarn, ""),
 		ctx:      ctx, cancel: cancel, wake: make(chan struct{}, 1),
@@ -64,7 +69,7 @@ func (s *synced) startInCharge(f syncedFolder) *inCharge {
 }
 
 // set takes f, the folder as SetSynced names it now, at the runner's
-// generation. s.mu is held.
+// generation and creation. s.mu is held.
 func (r *inCharge) set(f syncedFolder) {
 	r.want = f
 	r.poke()
@@ -119,15 +124,19 @@ func (r *inCharge) run() {
 	}
 }
 
-// open opens the copy in charge of want, and reports whether it did, or
-// the runner stops. An open that waits is logged at Info, and one that
+// open claims the folder of the container's copies, opens the copy in
+// charge of want, and reports whether it did, or the runner stops. An open that waits is logged at Info, and one that
 // fails at Warn, each once until its error changes.
 func (r *inCharge) open(want syncedFolder) bool {
-	opened, err := storage.OpenCopyInCharge(r.s.dir, r.key.container, r.key.path, r.s.storageSynced(want), r.s.nodes, r.ctx, r.s.clock, r.copyLog, r.poke)
+	var opened *storage.CopyInCharge
+	err := r.s.claim(r.key.container, r.created)
+	if err == nil {
+		opened, err = storage.OpenCopyInCharge(r.s.dir, r.key.container, r.key.path, r.s.storageSynced(want), r.s.nodes, r.ctx, r.s.clock, r.copyLog, r.poke)
+	}
 	switch {
 	case err != nil && r.ctx.Err() != nil:
 		return true
-	case err != nil && storage.Waiting(err):
+	case err != nil && (errors.Is(err, errOldCopiesErased) || storage.Waiting(err)):
 		r.waits.Failed(struct{}{}, "services: a Synced folder's copy in charge waits to open", err)
 		return false
 	case err != nil:

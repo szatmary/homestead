@@ -4,6 +4,8 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { HeartbeatMirror } from "./peer_pb";
 import { file_homestead_v1_peer } from "./peer_pb";
 import type { Message } from "@bufbuild/protobuf";
@@ -12,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/services.proto.
  */
 export const file_homestead_v1_services: GenFile = /*@__PURE__*/
-  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QiXQoWU2VydmljZXNTdGF0dXNSZXNwb25zZRIRCglpbWFnZV90YWcYASABKAkSMAoJcG9zaXRpb25zGAIgAygLMh0uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdE1pcnJvciJUChBTZXRTeW5jZWRSZXF1ZXN0EhEKCXNlbGZfbm9kZRgBIAEoCRItCgdmb2xkZXJzGAIgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3luY2VkIhMKEVNldFN5bmNlZFJlc3BvbnNlIrABCg5TZXJ2aWNlc1N5bmNlZBIRCgljb250YWluZXIYASABKAkSDAoEcGF0aBgCIAEoCRIQCghzaGFyZV9pZBgDIAEoCRINCgVvd25lchgEIAEoCRISCgpnZW5lcmF0aW9uGAUgASgEEhAKCHByZXZpb3VzGAYgASgJEhUKDXByZXZpb3VzX2dvbmUYByABKAgSDgoGY29waWVzGAggAygJEg8KB2NhbGxlcnMYCSADKAkytAEKD1NlcnZpY2VzU2VydmljZRJTCgZTdGF0dXMSIy5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXF1ZXN0GiQuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USTAoJU2V0U3luY2VkEh4uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlcXVlc3QaHy5ob21lc3RlYWQudjEuU2V0U3luY2VkUmVzcG9uc2VCrgEKEGNvbS5ob21lc3RlYWQudjFCDVNlcnZpY2VzUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_homestead_v1_peer]);
+  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QiXQoWU2VydmljZXNTdGF0dXNSZXNwb25zZRIRCglpbWFnZV90YWcYASABKAkSMAoJcG9zaXRpb25zGAIgAygLMh0uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdE1pcnJvciKCAQoQU2V0U3luY2VkUmVxdWVzdBIRCglzZWxmX25vZGUYASABKAkSLQoHZm9sZGVycxgCIAMoCzIcLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N5bmNlZBIsCgZlcmFzZWQYAyADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNFcmFzZWQiUAoOU2VydmljZXNFcmFzZWQSEQoJY29udGFpbmVyGAEgASgJEisKB2NyZWF0ZWQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIhMKEVNldFN5bmNlZFJlc3BvbnNlIt0BCg5TZXJ2aWNlc1N5bmNlZBIRCgljb250YWluZXIYASABKAkSDAoEcGF0aBgCIAEoCRIQCghzaGFyZV9pZBgDIAEoCRINCgVvd25lchgEIAEoCRISCgpnZW5lcmF0aW9uGAUgASgEEhAKCHByZXZpb3VzGAYgASgJEhUKDXByZXZpb3VzX2dvbmUYByABKAgSDgoGY29waWVzGAggAygJEg8KB2NhbGxlcnMYCSADKAkSKwoHY3JlYXRlZBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAytAEKD1NlcnZpY2VzU2VydmljZRJTCgZTdGF0dXMSIy5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXF1ZXN0GiQuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USTAoJU2V0U3luY2VkEh4uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlcXVlc3QaHy5ob21lc3RlYWQudjEuU2V0U3luY2VkUmVzcG9uc2VCrgEKEGNvbS5ob21lc3RlYWQudjFCDVNlcnZpY2VzUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_homestead_v1_peer]);
 
 /**
  * @generated from message homestead.v1.ServicesStatusRequest
@@ -75,6 +77,13 @@ export type SetSyncedRequest = Message<"homestead.v1.SetSyncedRequest"> & {
    * @generated from field: repeated homestead.v1.ServicesSynced folders = 2;
    */
   folders: ServicesSynced[];
+
+  /**
+   * each (container, created) once
+   *
+   * @generated from field: repeated homestead.v1.ServicesErased erased = 3;
+   */
+  erased: ServicesErased[];
 };
 
 /**
@@ -83,6 +92,36 @@ export type SetSyncedRequest = Message<"homestead.v1.SetSyncedRequest"> & {
  */
 export const SetSyncedRequestSchema: GenMessage<SetSyncedRequest> = /*@__PURE__*/
   messageDesc(file_homestead_v1_services, 2);
+
+/**
+ * ServicesErased is a creation of a container that was removed with its
+ * data, as the cluster's erase records hold it: its copies are to be
+ * deleted, and are never taken by a container made again under its name.
+ *
+ * @generated from message homestead.v1.ServicesErased
+ */
+export type ServicesErased = Message<"homestead.v1.ServicesErased"> & {
+  /**
+   * the container's name
+   *
+   * @generated from field: string container = 1;
+   */
+  container: string;
+
+  /**
+   * the creation removed: set
+   *
+   * @generated from field: google.protobuf.Timestamp created = 2;
+   */
+  created?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.ServicesErased.
+ * Use `create(ServicesErasedSchema)` to create a new message.
+ */
+export const ServicesErasedSchema: GenMessage<ServicesErased> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 3);
 
 /**
  * @generated from message homestead.v1.SetSyncedResponse
@@ -95,7 +134,7 @@ export type SetSyncedResponse = Message<"homestead.v1.SetSyncedResponse"> & {
  * Use `create(SetSyncedResponseSchema)` to create a new message.
  */
 export const SetSyncedResponseSchema: GenMessage<SetSyncedResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 3);
+  messageDesc(file_homestead_v1_services, 4);
 
 /**
  * ServicesSynced is one Synced folder of a container, as the cluster's
@@ -171,6 +210,13 @@ export type ServicesSynced = Message<"homestead.v1.ServicesSynced"> & {
    * @generated from field: repeated string callers = 9;
    */
   callers: string[];
+
+  /**
+   * the container's creation, as its workload record holds it: set
+   *
+   * @generated from field: google.protobuf.Timestamp created = 10;
+   */
+  created?: Timestamp | undefined;
 };
 
 /**
@@ -178,7 +224,7 @@ export type ServicesSynced = Message<"homestead.v1.ServicesSynced"> & {
  * Use `create(ServicesSyncedSchema)` to create a new message.
  */
 export const ServicesSyncedSchema: GenMessage<ServicesSynced> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 4);
+  messageDesc(file_homestead_v1_services, 5);
 
 /**
  * ServicesService is the services container's API: `homestead services`,
@@ -221,6 +267,12 @@ export const ServicesService: GenService<{
    * applying what the copy in charge streams. Each call replaces the last:
    * a folder it no longer names is let go. The first names the node the
    * services run for, and every later one must name the same.
+   *
+   * The copies of a container are in one folder, marked with the
+   * container's creation: a container made again under a name takes the
+   * copies an earlier one kept, as a daemon takes its Local folders, unless
+   * erased names that earlier creation: then its copies wait until those
+   * are gone.
    *
    *   Refusal                                                Code
    *   a field breaks the rules below                         InvalidArgument

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -14,42 +15,62 @@ import (
 )
 
 // The checks of what SetSynced names (services.proto): each folder, and
-// the folders of each container, which must agree.
+// the folders of each container, which must agree, and each creation of a
+// container removed with its data.
 
-// checkSetSynced returns the node req names, and its folders, checked, as
-// services.proto states.
-func checkSetSynced(req *pb.SetSyncedRequest) (uuid.UUID, []syncedFolder, error) {
+// toldSynced is what a SetSyncedRequest names, checked.
+type toldSynced struct {
+	self    uuid.UUID
+	folders []syncedFolder
+	erased  map[string][]time.Time // by container: its creations removed with their data
+}
+
+// checkSetSynced returns what req names, checked, as services.proto states.
+func checkSetSynced(req *pb.SetSyncedRequest) (toldSynced, error) {
 	self, err := canonical("self_node", req.GetSelfNode())
 	if err != nil {
-		return uuid.Nil, nil, fmt.Errorf("services: %w", err)
+		return toldSynced{}, fmt.Errorf("services: %w", err)
 	}
-	var folders []syncedFolder
+	told := toldSynced{self: self, erased: map[string][]time.Time{}}
 	seen := map[folderKey]bool{}
 	byContainer := map[string]*pb.ServicesSynced{}
 	for _, f := range req.GetFolders() {
 		checked, err := checkFolder(f)
 		if err != nil {
-			return uuid.Nil, nil, fmt.Errorf("services: the Synced folder %q in %q: %w", f.GetPath(), f.GetContainer(), err)
+			return toldSynced{}, fmt.Errorf("services: the Synced folder %q in %q: %w", f.GetPath(), f.GetContainer(), err)
 		}
 		if seen[checked.key] {
-			return uuid.Nil, nil, fmt.Errorf("services: the Synced folder %s in %s is named twice", f.GetPath(), f.GetContainer())
+			return toldSynced{}, fmt.Errorf("services: the Synced folder %s in %s is named twice", f.GetPath(), f.GetContainer())
 		}
 		seen[checked.key] = true
 		if first, ok := byContainer[f.GetContainer()]; ok && !sameContainer(first, f) {
-			return uuid.Nil, nil, fmt.Errorf("services: the Synced folders of %s disagree on their copy in charge, generation, previous one, copies or callers", f.GetContainer())
+			return toldSynced{}, fmt.Errorf("services: the Synced folders of %s disagree on their copy in charge, generation, previous one, copies, callers or creation", f.GetContainer())
 		}
 		byContainer[f.GetContainer()] = f
-		folders = append(folders, checked)
+		told.folders = append(told.folders, checked)
 	}
-	return self, folders, nil
+	for _, e := range req.GetErased() {
+		if err := quadlet.CheckName(e.GetContainer()); err != nil {
+			return toldSynced{}, fmt.Errorf("services: an erased container: %w", err)
+		}
+		if err := e.GetCreated().CheckValid(); err != nil {
+			return toldSynced{}, fmt.Errorf("services: the erased container %s: its creation isn't a time: %w", e.GetContainer(), err)
+		}
+		created := e.GetCreated().AsTime()
+		if slices.ContainsFunc(told.erased[e.GetContainer()], created.Equal) {
+			return toldSynced{}, fmt.Errorf("services: the erased container %s, created %s, is named twice", e.GetContainer(), created.Format(time.RFC3339Nano))
+		}
+		told.erased[e.GetContainer()] = append(told.erased[e.GetContainer()], created)
+	}
+	return told, nil
 }
 
 // checkFolder returns f checked: a container's name, and a path in it,
 // absolute and clean, other than /; their share ID (records.SyncedShareID);
 // a generation, from 1; its copies, each once, among which the copy in
 // charge; the previous one, if any, another node; previous_gone only with
-// a previous one; and its callers, each once. Every node is canonical UUID
-// text.
+// a previous one; its callers, each once; and its container's creation.
+// Every node is canonical UUID text.
 func checkFolder(f *pb.ServicesSynced) (syncedFolder, error) {
 	if err := quadlet.CheckName(f.GetContainer()); err != nil {
 		return syncedFolder{}, err
@@ -80,9 +101,12 @@ func checkFolder(f *pb.ServicesSynced) (syncedFolder, error) {
 	if err != nil {
 		return syncedFolder{}, err
 	}
+	if err := f.GetCreated().CheckValid(); err != nil {
+		return syncedFolder{}, fmt.Errorf("the container's creation isn't a time: %w", err)
+	}
 	out := syncedFolder{
 		key: folderKey{container: f.GetContainer(), path: p}, shareID: shareID, owner: owner, generation: f.GetGeneration(),
-		previousGone: f.GetPreviousGone(), copies: copies, callers: callers,
+		previousGone: f.GetPreviousGone(), copies: copies, callers: callers, created: f.GetCreated().AsTime(),
 	}
 	switch {
 	case f.GetPrevious() != "":
@@ -102,7 +126,8 @@ func checkFolder(f *pb.ServicesSynced) (syncedFolder, error) {
 // on every field but their path and share ID.
 func sameContainer(a, b *pb.ServicesSynced) bool {
 	return a.GetOwner() == b.GetOwner() && a.GetGeneration() == b.GetGeneration() && a.GetPrevious() == b.GetPrevious() &&
-		a.GetPreviousGone() == b.GetPreviousGone() && slices.Equal(a.GetCopies(), b.GetCopies()) && slices.Equal(a.GetCallers(), b.GetCallers())
+		a.GetPreviousGone() == b.GetPreviousGone() && slices.Equal(a.GetCopies(), b.GetCopies()) && slices.Equal(a.GetCallers(), b.GetCallers()) &&
+		a.GetCreated().AsTime().Equal(b.GetCreated().AsTime())
 }
 
 // canonical returns the node that s, the field what, names as canonical

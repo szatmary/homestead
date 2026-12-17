@@ -3,10 +3,10 @@ package services
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"slices"
 	"sync"
 	"time"
@@ -17,7 +17,6 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
-	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/storage"
 )
 
@@ -49,6 +48,7 @@ type syncedFolder struct {
 	previousGone bool
 	copies       []uuid.UUID
 	callers      []uuid.UUID
+	created      time.Time // the container's creation
 }
 
 // synced is the Synced folders the services keep, as SetSynced last named
@@ -64,15 +64,18 @@ type synced struct {
 	shares     *storage.ShareServer
 
 	// setting serializes the SetSynced calls (set), so that the last
-	// MirrorServer view made is the last one set; and publishing the
-	// updates of the share view (publishShares), likewise.
+	// MirrorServer view made is the last one set; publishing the updates
+	// of the share view (publishShares), likewise; and claiming the claims
+	// of the folders of the copies (claim).
 	setting    sync.Mutex
 	publishing sync.Mutex
+	claiming   sync.Mutex
 
 	mu       sync.Mutex
 	self     uuid.UUID             // the node the services run for; uuid.Nil until the first SetSynced
 	mirrors  *storage.MirrorServer // made as the first SetSynced names self
 	inCharge map[folderKey]*inCharge
+	erased   map[string][]time.Time // by container: its creations removed with their data
 	closed   bool
 	// runners counts the runners of copies in charge (inCharge) under
 	// way: those inCharge holds, and those a SetSynced stopped, which may
@@ -100,10 +103,11 @@ func newSynced(dir, daemonAddr string, nodes *http.Client, log *slog.Logger) *sy
 // in charge of before, runs a copy in charge of each this node is in charge
 // of, and lets go of every other.
 func (s *synced) set(req *pb.SetSyncedRequest) error {
-	self, folders, err := checkSetSynced(req)
+	told, err := checkSetSynced(req)
 	if err != nil {
 		return connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
+	self := told.self
 	s.setting.Lock()
 	defer s.setting.Unlock()
 	s.mu.Lock()
@@ -122,12 +126,13 @@ func (s *synced) set(req *pb.SetSyncedRequest) error {
 		s.mu.Unlock()
 		return connect.Errorf(connect.CodeFailedPrecondition, "services: they run for node %s, not %s: a node's services serve that node alone", s.self, self)
 	}
+	s.erased = told.erased
 	view := storage.MirrorView{}
 	owned := map[folderKey]syncedFolder{}
-	for _, f := range folders {
+	for _, f := range told.folders {
 		if slices.Contains(f.copies, self) || f.previous == self {
 			mc := view[f.key.container]
-			mc.Owner, mc.Generation, mc.Nodes = f.owner, f.generation, f.copies
+			mc.Owner, mc.Generation, mc.Created, mc.Nodes = f.owner, f.generation, f.created, f.copies
 			mc.Folders = append(mc.Folders, f.key.path)
 			view[f.key.container] = mc
 		}
@@ -136,7 +141,7 @@ func (s *synced) set(req *pb.SetSyncedRequest) error {
 		}
 	}
 	for key, r := range s.inCharge {
-		if f, ok := owned[key]; ok && f.generation == r.generation {
+		if f, ok := owned[key]; ok && f.generation == r.generation && f.created.Equal(r.created) {
 			r.set(f)
 			delete(owned, key)
 			continue
@@ -154,11 +159,28 @@ func (s *synced) set(req *pb.SetSyncedRequest) error {
 	return nil
 }
 
-// claim makes the folder of container's copies, as the MirrorServer opens
-// the first of them.
-func (s *synced) claim(container string, _ time.Time) error {
-	if err := os.MkdirAll(nodefiles.SyncedDir(s.dir, container), 0o700); err != nil {
-		return fmt.Errorf("services: make the folder of the Synced copies of %s: %w", container, err)
+// errOldCopiesErased is claim's error while the copies of an earlier
+// creation of a container, removed with its data, are still there.
+var errOldCopiesErased = errors.New("services: the copies of an earlier container of the name, removed with its data, are still to be deleted")
+
+// claim makes the folder of the copies of container, created then, ready
+// to keep, as a copy in charge or another copy of it opens
+// (storage.ClaimSyncedCopies): the copies an earlier creation kept are
+// taken, unless SetSynced names it erased: then it is errOldCopiesErased.
+func (s *synced) claim(container string, created time.Time) error {
+	s.mu.Lock()
+	erased := s.erased[container]
+	s.mu.Unlock()
+	s.claiming.Lock()
+	defer s.claiming.Unlock()
+	c, err := storage.ClaimSyncedCopies(s.dir, container, created, erased)
+	switch {
+	case err != nil:
+		return err
+	case c == storage.ClaimWaits:
+		return errOldCopiesErased
+	case c == storage.ClaimedKept:
+		s.log.Info("services: a container takes the Synced copies kept from an earlier one of its name", "container", container)
 	}
 	return nil
 }
