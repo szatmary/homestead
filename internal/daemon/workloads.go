@@ -84,20 +84,19 @@ func (c *Core) runDoctor(ctx context.Context, holds bool) error {
 }
 
 // workerChecks returns checks, a worker's, with a Podman check that fails
-// and holds back no container as a note: Podman that runs the services
-// alone, as a Mac's does, is no problem of a node that runs none. The check
-// still keeps the node from being made leader-eligible (doctor.Podman).
+// and holds back no container as a note, its fix and all else kept: Podman
+// that runs the services alone, as a Mac's does, is no problem of a node
+// that runs none. The check still keeps the node from being made
+// leader-eligible (doctor.Podman), and the refusal says its fix
+// (join.CheckPodman).
 func workerChecks(checks []doctor.Check) []doctor.Check {
 	for i, c := range checks {
 		if c.Name == doctor.PodmanCheck && !c.OK && c.Contained {
-			checks[i] = doctor.Check{Name: c.Name, Found: c.Found, Fix: podmanNote, Note: true}
+			checks[i].Note = true
 		}
 	}
 	return checks
 }
-
-// podmanNote is what a worker's note of its Podman says.
-const podmanNote = "needed to store the CA"
 
 // takeChecks keeps checks, the results of a run of the Doctor, as its latest,
 // which the heartbeats carry, and gives them to the reconciler unless they

@@ -12,6 +12,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
 )
 
@@ -51,10 +52,11 @@ func TestInitNeedsPodman(t *testing.T) {
 
 // On a worker, a Podman check that fails and holds back no container, as
 // a Mac's, which runs Podman for the services alone, is a note: the worker
-// runs no services, so it is no problem of the node's. It still keeps the
-// node from being made leader-eligible (doctor.Podman). On a node that
-// holds a store, it is a problem; and a Podman check that blocks the
-// node's containers, as Linux's, is one on a worker too.
+// runs no services, so it is no problem of the node's. It keeps its fix,
+// and holds back no container still; and it still keeps the node from
+// being made leader-eligible (doctor.Podman), with a refusal that says the
+// fix. On a node that holds a store, it is a problem; and a Podman check
+// that blocks the node's containers, as Linux's, is one on a worker too.
 func TestDoctorNotesAWorkersPodmanNeededForTheServicesAlone(t *testing.T) {
 	macNoPodman := doctor.Check{Name: doctor.PodmanCheck, Found: "not installed", Fix: doctor.FixCommand, Contained: true}
 	linuxNoPodman := doctor.Check{Name: doctor.PodmanCheck, Found: "not installed", Fix: doctor.FixCommand}
@@ -78,8 +80,16 @@ func TestDoctorNotesAWorkersPodmanNeededForTheServicesAlone(t *testing.T) {
 				if n := doctor.Problems(checks); n != c.problems {
 					t.Errorf("the Doctor's checks %+v count %d problems, want %d", checks, n, c.problems)
 				}
-				if podman, ok := doctor.Podman(checks); !ok || podman.OK {
+				podman, ok := doctor.Podman(checks)
+				if !ok || podman.OK {
 					t.Errorf("the Doctor's Podman check is %+v, want one that keeps the node a worker", podman)
+				}
+				if podman.Fix != doctor.FixCommand || podman.Contained != c.podman.Contained {
+					t.Errorf("the Doctor's Podman check is %+v, want its fix, %q, and Contained %v kept", podman, doctor.FixCommand, c.podman.Contained)
+				}
+				const refusal = "needs Podman: Podman not installed; fix: sudo homestead fix"
+				if err := join.CheckPodman(podman, ok); err == nil || err.Error() != refusal {
+					t.Errorf("the refusal to make the node leader-eligible is %v, want %q", err, refusal)
 				}
 			})
 		})

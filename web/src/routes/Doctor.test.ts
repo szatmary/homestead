@@ -188,6 +188,25 @@ describe("Doctor, a fix to type at the node", () => {
     expect(within(leader).queryByRole("button")).toBeNull();
   });
 
+  it("shows a note's fix to type at the node as a command to copy, still a note", async () => {
+    // As a worker on a Mac reports Podman it needs only to store the CA.
+    const podman = create(DoctorCheckSchema, {
+      name: "Podman",
+      ok: false,
+      found: "not installed",
+      fix: "sudo homestead fix",
+      note: true,
+      contained: true,
+    });
+    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [podman])));
+    await screen.findByRole("heading", { name: "Doctor" });
+    expect(within(garage()).getByRole("img", { name: "note" })).toBeTruthy();
+    expect(within(garage()).getByText("sudo homestead fix").tagName).toBe("CODE");
+    expect(within(garage()).getByRole("button", { name: "Copy the Podman fix for pi-garage" })).toBeTruthy();
+    const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(names).toEqual(["nuc-office", "pi-garage"]);
+  });
+
   it("says when it could not copy", async () => {
     const writeText = vi.fn().mockRejectedValue(new Error("not allowed"));
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });

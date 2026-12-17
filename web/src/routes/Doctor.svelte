@@ -1,10 +1,9 @@
 <!-- The Doctor (spec §6.8): for each APPROVED node, what it checked of what it
      needs to run containers. Nodes with a failed check come first. A failure
-     shows its fix: a command typed at the node as code, saying on which
-     node, with a button that copies it; any other fix, as where to set
-     something, as plain text, as a note shows what it says. An
-     offline node shows only that it is offline: its last results are
-     stale. -->
+     or a note shows its fix: a command typed at the node as code, saying on
+     which node, with a button that copies it; any other fix, as where to
+     set something, or what a note says, as plain text. An offline node
+     shows only that it is offline: its last results are stale. -->
 <script lang="ts">
   import { problemsOf } from "../lib/doctor";
   import { offline, version } from "../lib/format";
@@ -68,10 +67,8 @@
             {/if}
             <span class="name"><bdi>{check.name}</bdi></span>
             <span class="found"><bdi>{check.found}</bdi></span>
-            {#if check.note}
-              <bdi class="says">{check.fix}</bdi>
-            {:else if !check.ok}
-              {#if check.containers.length > 0}
+            {#if check.note || !check.ok}
+              {#if !check.note && check.containers.length > 0}
                 <bdi class="affects">Affects: {check.containers.join(", ")}</bdi>
               {/if}
               {@const command = TYPED_AT_NODE.find((c) => c === check.fix)}
