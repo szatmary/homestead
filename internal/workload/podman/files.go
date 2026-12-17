@@ -145,7 +145,7 @@ func render(s workload.Spec, dataDir, runDir string, devs []string, h uint32) []
 		eol = "\r\n"
 	}
 	dir := logDir(dataDir)
-	userNS, podmanArgs := "auto", "--log-opt=path="+containerLogPath(dir, name)+" --log-opt=max-size=1mb"
+	userNS, podmanArgs := userNSAuto, "--log-opt=path="+containerLogPath(dir, name)+" --log-opt=max-size=1mb"
 	if len(devs) > 0 {
 		userNS, podmanArgs = deviceUserNS(h), podmanArgs+fmt.Sprintf(" --group-add=%d", devices.G)
 	}
@@ -178,11 +178,24 @@ func render(s workload.Spec, dataDir, runDir string, devs []string, h uint32) []
 	return append([]byte(Header+eol), quadlet.WithDefault(file, "Service", "TimeoutStartSec", startTimeout)...)
 }
 
+const (
+	// containerIDs is the size of a container's user namespace: the IDs
+	// 0-65535 a Linux image expects, nobody (65534) and nogroup included.
+	// Without a size Podman estimates one from the image and gives most
+	// 1024 IDs, so anything that switches to nobody or nogroup fails. The
+	// account's sub-ID range, subIDCount, is 64 times this: at most 64
+	// containers on a node.
+	containerIDs = 65536
+)
+
+// userNSAuto is the user namespace of a container without devices.
+var userNSAuto = fmt.Sprintf("auto:size=%d", containerIDs)
+
 // deviceUserNS is the user namespace of a container that holds the device
-// group, whose ID in the account's namespace is h: Podman's own range, with h
-// at devices.G.
+// group, whose ID in the account's namespace is h: Podman's own range of
+// containerIDs, with h at devices.G.
 func deviceUserNS(h uint32) string {
-	return fmt.Sprintf("auto:gidmapping=%d:%d:1", devices.G, h)
+	return fmt.Sprintf("auto:size=%d,gidmapping=%d:%d:1", containerIDs, devices.G, h)
 }
 
 // fileNeeds says what the file of the container name in dir needs that

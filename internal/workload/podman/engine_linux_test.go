@@ -533,7 +533,7 @@ func TestWriteFollowsReplug(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"UserNS=auto:gidmapping=1023:5000:1",
+		"UserNS=auto:size=65536,gidmapping=1023:5000:1",
 		"PodmanArgs=--log-opt=path=" + e.logDir + "/adsb.log --log-opt=max-size=1mb --group-add=1023",
 		"AddDevice=/dev/bus/usb/001/004",
 	}

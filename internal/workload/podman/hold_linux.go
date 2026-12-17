@@ -3,6 +3,7 @@ package podman
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 
@@ -31,7 +32,13 @@ func (e *engine) ensureHold(ctx context.Context, h uint32) error {
 		}
 	}
 	return e.podman(ctx, "create", "--name", devices.Hold, "--label", devices.HoldLabel+"="+label,
-		"--userns="+deviceUserNS(h), devices.HoldImage, "/hold")
+		"--userns="+holdUserNS(h), devices.HoldImage, "/hold")
+}
+
+// holdUserNS is the user namespace of the placeholder: Podman's own range,
+// with h at devices.G. It has no size, as the placeholder runs no process.
+func holdUserNS(h uint32) string {
+	return fmt.Sprintf("auto:gidmapping=%d:%d:1", devices.G, h)
 }
 
 // importHoldImage makes the placeholder's image, devices.HoldImage, from an

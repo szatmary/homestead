@@ -21,7 +21,8 @@ import (
 
 const (
 	// subIDCount is the number of sub-user IDs, and of sub-group IDs, that
-	// the account needs for its containers' user namespaces.
+	// the account needs for its containers' user namespaces: 64 of
+	// containerIDs each.
 	subIDCount = 4194304
 
 	namespacesTimeout = 30 * time.Second
