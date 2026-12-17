@@ -10,7 +10,7 @@
 //     running, and removes it;
 //   - image.go: the image, made of the binary, and its tag;
 //   - token.go: the token every call to the services carries;
-//   - runner.go: running podman;
+//   - runner.go: running podman, and what its failures say;
 //   - machine_darwin.go, machine_other.go: Podman's machine on a Mac, and
 //     what stands in for it elsewhere;
 //   - check.go: the Doctor's Services row.
@@ -114,7 +114,8 @@ func (s *Supervisor) Token() string { return s.token }
 // Ensure has the services run. It reads the binary's tag first; on a Mac,
 // it then makes Podman's machine if there is none, and starts it if it is
 // stopped. A container that runs this tag's image is left running: it
-// never stops the container, and that costs one podman call. One of this
+// never stops the container, and that costs one podman call, past a Mac's
+// look at its machine. One of this
 // image that stopped is started again, at most once a workload.StartLimit.
 // Otherwise it imports the image if podman has not got it, replaces a
 // container of another image, or runs one where there is none, and removes
