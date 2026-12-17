@@ -69,8 +69,12 @@ func TestUmaskIgnoredUnderADefaultACL(t *testing.T) {
 	if _, err := files.mkdir("asked", 0o2755, 0o022); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Lstat(filepath.Join(dir, "asked")); err != nil || info.Mode()&os.ModeSetgid == 0 {
-		t.Errorf("a folder made asking for setgid under a default ACL is %v (%v), want it setgid", info.Mode(), err)
+	asked, err := os.Lstat(filepath.Join(dir, "asked"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.Mode()&os.ModeSetgid == 0 {
+		t.Errorf("a folder made asking for setgid under a default ACL is %v, want it setgid", asked.Mode())
 	}
 	for name, want := range map[string]os.FileMode{"made": 0o664, "dir": os.ModeDir | os.ModeSticky | 0o775} {
 		info, err := os.Lstat(filepath.Join(dir, name))
