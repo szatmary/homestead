@@ -29,9 +29,11 @@ const servicesImageTag = "0123456789abcdef"
 // answers it.
 const servicesVersion = "v0.0.0-20261201090000-0123456789ab"
 
-// podmanStopTimeout is how long podman waits for a container it stops to
-// end, before it kills it: its default stop timeout.
-const podmanStopTimeout = 10 * time.Second
+// podmanStopTimeout is how long podman waits for the services to end, as
+// it stops their container to replace or remove it, before it kills them:
+// the stop timeout the supervisor gives it (servicesctl). A removal that
+// deletes their data kills them at once.
+const podmanStopTimeout = 60 * time.Second
 
 // servicesContainer is a machine's services container
 // (daemon.ServicesSupervisor), which outlasts the node's restarts, as the
@@ -112,7 +114,7 @@ func (s *servicesContainer) Ensure(ctx context.Context) error {
 	if s.at == at {
 		return nil
 	}
-	if err := s.stopLocked(); err != nil {
+	if err := s.stopLocked(podmanStopTimeout); err != nil {
 		return err
 	}
 	certs, err := nodefiles.LoadCerts(s.node.dir)
@@ -151,22 +153,23 @@ func (s *servicesContainer) breakDown() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.broken = true
-	return s.stopLocked()
+	return s.stopLocked(podmanStopTimeout)
 }
 
 // Remove records the removal, stops the services, if they run, and
-// deletes their volume, unless keepVolume.
+// deletes their volume, unless keepVolume: then they are killed at once,
+// as podman kills them (podmanStopTimeout).
 func (s *servicesContainer) Remove(ctx context.Context, keepVolume bool) error {
 	if err := s.Supervisor.Remove(ctx, keepVolume); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.stopLocked(); err != nil {
-		return err
-	}
 	if keepVolume {
-		return nil
+		return s.stopLocked(podmanStopTimeout)
+	}
+	if err := s.stopLocked(0); err != nil {
+		return err
 	}
 	return os.RemoveAll(s.volume())
 }
@@ -191,23 +194,27 @@ func (s *servicesContainer) stop() error {
 }
 
 // stopLocked stops the services, if they run, as podman does: it waits for
-// their run to end for podmanStopTimeout of the node's clock at most, and
-// returns the error it ended with; one that doesn't end by then is killed,
-// and runs on in the test, apart from the machine, until stop. A test that
-// moves the node's clock alone, while the bubble's time stands still, so
-// sees the services end, as the services' own end waits by the bubble's
-// time (http.Server.Shutdown). s.mu is held.
-func (s *servicesContainer) stopLocked() error {
+// their run to end for wait of the node's clock at most, and returns the
+// error it ended with; one that doesn't end by then is killed, and runs on
+// in the test, apart from the machine, until stop. A wait of 0 kills them
+// at once. A test that moves the node's clock alone, while the bubble's
+// time stands still, so sees the services end, as the services' own end
+// waits by the bubble's time (http.Server.Shutdown). s.mu is held.
+func (s *servicesContainer) stopLocked(wait time.Duration) error {
 	if s.at == "" {
 		return nil
 	}
 	s.stopRun()
 	done := s.done
 	s.at, s.stopRun, s.done = "", nil, nil
+	if wait == 0 {
+		s.killed = append(s.killed, done)
+		return nil
+	}
 	select {
 	case err := <-done:
 		return s.ended(err)
-	case <-s.node.clock.After(podmanStopTimeout):
+	case <-s.node.clock.After(wait):
 		s.killed = append(s.killed, done)
 		return nil
 	}

@@ -509,7 +509,7 @@ func TestRemoveKeepsTheVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := lines(s.podman.take())
-	if !slices.Contains(calls, "rm --force --ignore homestead-services") {
+	if !slices.Contains(calls, "rm --force --time=60 --ignore homestead-services") {
 		t.Errorf("Remove's calls %q remove no container", calls)
 	}
 	if s.podman.container != nil || !s.podman.volume {
@@ -970,6 +970,44 @@ func TestEnsureKeepsTheServicesLogLikeAWorkloads(t *testing.T) {
 	for _, want := range []string{"--log-driver=k8s-file", "--log-opt=max-size=1mb"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("the run's args %q hold no %q", args, want)
+		}
+	}
+}
+
+// Podman gives the services time to stop on their own, above their own
+// bound, before it kills them, as it stops their container to replace or
+// remove it: so they close their copies clean, and the next start needs no
+// catch-up. A removal that deletes their data kills them at once.
+func TestTheServicesGetTimeToStopCleanly(t *testing.T) {
+	s := newSupervised(t)
+	s.podman.images[testImage] = true
+	s.podman.container = &fakeContainer{status: "running", image: "localhost/homestead-services:0123456789abcdef"}
+	if err := s.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	taken := s.podman.take()
+	if calls := lines(taken); !slices.Contains(calls, "rm --force --time=60 --ignore homestead-services") {
+		t.Errorf("the replacement's calls %q remove the old container without --time=60", calls)
+	}
+	if run := strings.Join(named(taken, "run")[0].args, " "); !strings.Contains(run, "--stop-timeout=60") {
+		t.Errorf("the run's args %q hold no --stop-timeout=60", run)
+	}
+	for _, c := range []struct {
+		keepVolume bool
+		rm         string
+	}{
+		{true, "rm --force --time=60 --ignore homestead-services"},
+		{false, "rm --force --time=0 --ignore homestead-services"},
+	} {
+		if err := s.Ensure(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s.podman.take()
+		if err := s.Remove(t.Context(), c.keepVolume); err != nil {
+			t.Fatal(err)
+		}
+		if calls := lines(s.podman.take()); !slices.Contains(calls, c.rm) {
+			t.Errorf("Remove(%v)'s calls %q hold no %q", c.keepVolume, calls, c.rm)
 		}
 	}
 }

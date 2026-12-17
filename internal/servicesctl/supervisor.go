@@ -52,6 +52,12 @@ const (
 	// credentialsLabel is the container's label that holds the digest of
 	// the credentials it was handed (credentials.digest).
 	credentialsLabel = "homestead.credentials"
+	// stopSeconds is how long podman waits for the services to stop, as it
+	// stops their container to replace or remove it, before it kills them:
+	// above their own bound, a copy in charge's drain of its streams (30
+	// s), a hold of its calls (2 s), and the calls' grace (5 s), so that
+	// they close their copies clean, and the next start needs no catch-up.
+	stopSeconds = "60"
 	// port is the services' port in the container, which it publishes on
 	// the machine's 127.0.0.1 alone, and portURL the daemon's URL of it.
 	port    = "7444"
@@ -164,7 +170,7 @@ func (s *Supervisor) ensure(ctx context.Context) error {
 		return err
 	}
 	if exists {
-		if _, err := s.podman(ctx, "remove the container of another image", nil, nil, "rm", "--force", "--ignore", containerName); err != nil {
+		if _, err := s.podman(ctx, "remove the container of another image", nil, nil, "rm", "--force", "--time="+stopSeconds, "--ignore", containerName); err != nil {
 			return err
 		}
 	}
@@ -337,6 +343,7 @@ func (s *Supervisor) runContainer(ctx context.Context, image string) error {
 		"--userns=auto", "--pull=never",
 		"--label", credentialsLabel+"="+s.creds.digest(),
 		"--log-driver=k8s-file", "--log-opt=max-size="+logMaxSize,
+		"--stop-timeout="+stopSeconds,
 		"-p", "127.0.0.1:"+port+":"+port,
 		"-v", volumeName+":/data:U",
 		"--env", "HOMESTEAD_SERVICES_TOKEN", "--env", "HOMESTEAD_SERVICES_TLS", "--env", "HOMESTEAD_CLUSTER_CA",
@@ -361,7 +368,9 @@ func (s *Supervisor) started() {
 
 // Remove removes the services' container, and unless keepVolume is set,
 // its volume, with the services' data. Where no Podman is installed, or on
-// a Mac no machine holds it (machineHolds), there is nothing to remove.
+// a Mac no machine holds it (machineHolds), there is nothing to remove. The
+// services get stopSeconds to stop, unless their data goes with them: then
+// they are killed at once.
 func (s *Supervisor) Remove(ctx context.Context, keepVolume bool) error {
 	err := s.remove(ctx, keepVolume)
 	if errors.Is(err, errNoPodman) {
@@ -375,7 +384,11 @@ func (s *Supervisor) remove(ctx context.Context, keepVolume bool) error {
 	if err != nil || !holds {
 		return err
 	}
-	if _, err := s.podman(ctx, "remove the container", nil, nil, "rm", "--force", "--ignore", containerName); err != nil {
+	stop := stopSeconds
+	if !keepVolume {
+		stop = "0"
+	}
+	if _, err := s.podman(ctx, "remove the container", nil, nil, "rm", "--force", "--time="+stop, "--ignore", containerName); err != nil {
 		return err
 	}
 	if keepVolume {

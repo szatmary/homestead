@@ -998,9 +998,9 @@ const spinLimit = time.Minute
 
 // moveLimit is how far TestLeaderLeaveHoldsItsRoleThroughTheHandoff moves
 // the clock while it spins: ten rounds of heartbeats, two thirds of the
-// hand-off's timeout, and more than a round, the shutdown limit, and the
-// stop timeout of the services' removal (podmanStopTimeout), which the end
-// of the leader's run needs.
+// hand-off's timeout, and more than a round and the shutdown limit, which
+// the end of the leader's run needs. The leave's removal of the services
+// deletes their data, and so kills them at once (podmanStopTimeout).
 const moveLimit = 10 * oneRound
 
 // realTick is the period of realTicks.
