@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // podmanCall is one call a fakePodman was given.
@@ -36,11 +37,18 @@ type fakePodman struct {
 }
 
 // fakeAnswer is what podman writes, and the status it exits with: a call
-// fails unless it is 0.
+// fails unless it is 0. One that hangs, as a podman stuck on a lock or on a
+// Mac's machine whose API doesn't answer, writes nothing until its context
+// ends, which kills it, or hangFor passes.
 type fakeAnswer struct {
-	out  string
-	code int
+	out   string
+	code  int
+	hangs bool
 }
+
+// hangFor is how long a call whose answer hangs takes, unless its context
+// ends first.
+const hangFor = time.Hour
 
 // exitStatus is the error of a podman that exited with a status other than
 // 0, as an *exec.ExitError of NewRunner's is.
@@ -63,7 +71,7 @@ func newFakePodman() *fakePodman {
 	return &fakePodman{images: map[string]bool{}, machine: "running", answers: map[string]fakeAnswer{}}
 }
 
-func (f *fakePodman) Podman(_ context.Context, env []string, stdin io.Reader, args ...string) ([]byte, error) {
+func (f *fakePodman) Podman(ctx context.Context, env []string, stdin io.Reader, args ...string) ([]byte, error) {
 	call := podmanCall{args: slices.Clone(args), env: slices.Clone(env)}
 	if stdin != nil {
 		data, err := io.ReadAll(stdin)
@@ -78,6 +86,16 @@ func (f *fakePodman) Podman(_ context.Context, env []string, stdin io.Reader, ar
 	line := strings.Join(args, " ")
 	for prefix, a := range f.answers {
 		if strings.HasPrefix(line, prefix) {
+			if a.hangs {
+				f.mu.Unlock()
+				defer f.mu.Lock()
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(hangFor):
+					return nil, nil
+				}
+			}
 			if a.code != 0 {
 				return []byte(a.out), exitStatus(a.code)
 			}

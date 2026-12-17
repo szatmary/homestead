@@ -66,10 +66,12 @@ func (s *Supervisor) noteAnswered() {
 
 // copyLog copies the services' last logTail lines into the daemon's log,
 // at Warn, after a line that says what the container does, with attrs. A
-// read of them that fails is logged at Warn in their place. podman logs
-// reads them as every podman call runs: on a Mac, in the machine, with the
-// daemon's own TMPDIR.
+// read of them that fails, or takes longer than logTimeout, is logged at
+// Warn in their place. podman logs reads them as every podman call runs:
+// on a Mac, in the machine, with the daemon's own TMPDIR.
 func (s *Supervisor) copyLog(ctx context.Context, does string, attrs ...any) {
+	ctx, cancel := context.WithTimeout(ctx, logTimeout)
+	defer cancel()
 	out, err := s.podman(ctx, "read the services' log", nil, nil, "logs", "--tail", strconv.Itoa(logTail), containerName)
 	if err != nil {
 		s.log.Warn("the services container "+does+": reading its last log lines failed", append(attrs, "read_err", err)...)

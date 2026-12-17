@@ -16,8 +16,15 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// statusTimeout bounds the Doctor's call to the services.
-const statusTimeout = 5 * time.Second
+const (
+	// statusTimeout bounds the Doctor's call to the services.
+	statusTimeout = 5 * time.Second
+	// logTimeout bounds the read of the services' last log lines
+	// (copyLog), which the Doctor's check makes as the services stop
+	// answering: a podman that hangs, as on a lock, or on a Mac's machine
+	// whose API doesn't answer, holds the Doctor no longer.
+	logTimeout = 10 * time.Second
+)
 
 // Check is the Doctor's Services row: whether the services answer, with the
 // image of the binary the supervisor imports, and if so, their build and
@@ -26,8 +33,9 @@ const statusTimeout = 5 * time.Second
 // or in the supervisor's own words (foundOf); another server on the
 // services' port; the services not answering, or answering from another
 // image. The daemon's log has the rest: a failure of Status puts there why,
-// and the services' last lines (noteSilent). It holds back none of the node's
-// containers, which run without the services.
+// and the services' last lines (noteSilent), read within logTimeout. It
+// holds back none of the node's containers, which run without the
+// services.
 func (s *Supervisor) Check(ctx context.Context) doctor.Check {
 	if _, err := os.Stat(s.binary); errors.Is(err, fs.ErrNotExist) {
 		return failed(filepath.Base(s.binary)+" missing", "reinstall Homestead")

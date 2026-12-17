@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // Runner runs podman with args, the daemon's own environment and env, and
@@ -46,14 +47,21 @@ func (execRunner) Podman(ctx context.Context, env []string, stdin io.Reader, arg
 	return podmanCommand(ctx, path, env, stdin, args).CombinedOutput()
 }
 
+// podmanWaitDelay bounds the wait for a podman killed as its context ended
+// to let go of its output: a process it started may hold it open still. So
+// a podman call's bound, as logTimeout, holds.
+const podmanWaitDelay = 2 * time.Second
+
 // podmanCommand returns the command that runs the podman at path with args,
 // the daemon's own environment and env, and stdin, with the process
-// attributes that args need (sysProcAttr).
+// attributes that args need (sysProcAttr). Once ctx ends, it is killed, and
+// waited for podmanWaitDelay at most.
 func podmanCommand(ctx context.Context, path string, env []string, stdin io.Reader, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, path, podmanArgs(args)...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdin = stdin
 	cmd.SysProcAttr = sysProcAttr(args)
+	cmd.WaitDelay = podmanWaitDelay
 	return cmd
 }
 

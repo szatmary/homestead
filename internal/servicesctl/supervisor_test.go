@@ -21,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -1009,5 +1010,48 @@ func TestTheServicesGetTimeToStopCleanly(t *testing.T) {
 		if calls := lines(s.podman.take()); !slices.Contains(calls, c.rm) {
 			t.Errorf("Remove(%v)'s calls %q hold no %q", c.keepVolume, calls, c.rm)
 		}
+	}
+}
+
+// A podman that hangs as the Doctor's check reads the services' last
+// lines holds the check for logTimeout at most: the row then says the
+// services don't answer, and the daemon's log why their lines are missing.
+func TestCheckIsBoundedWhileTheLogReadHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newSupervised(t)
+		s.podman.answers["logs "] = fakeAnswer{hangs: true}
+		s.client = fakeServices{err: errors.New("connection refused")}
+		start := time.Now()
+		got := s.Check(t.Context())
+		if took := time.Since(start); took > logTimeout {
+			t.Errorf("Check took %v with podman logs hanging, want at most %v", took, logTimeout)
+		}
+		if got.OK || got.Found != "not answering" {
+			t.Errorf("Check() = %+v, want found \"not answering\"", got)
+		}
+		if logs := s.logs.String(); !strings.Contains(logs, "reading its last log lines failed") {
+			t.Errorf("the daemon's log = %q, want why the services' last lines are missing", logs)
+		}
+	})
+}
+
+// A podman killed as its context ends is waited for no longer than
+// podmanWaitDelay past the kill, though a process it started still holds
+// its output open, as rootless podman's own child in the account's user
+// namespace may: so a bound on a podman call, as logTimeout, holds.
+func TestKilledPodmanIsWaitedForAtMostTheWaitDelay(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "podman")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 20 &\nwait\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := podmanCommand(ctx, script, nil, nil, []string{"logs"}).CombinedOutput()
+	if took, limit := time.Since(start), podmanWaitDelay+5*time.Second; took > limit {
+		t.Errorf("the killed podman was waited for %v, want at most %v", took, limit)
+	}
+	if err == nil {
+		t.Error("the killed podman's run succeeded, want it to fail")
 	}
 }
