@@ -869,3 +869,30 @@ func TestStoppingServicesEndTheirStreams(t *testing.T) {
 		t.Errorf("the copy in charge heard %q, want the other copy closed, not a stream cut short", gone)
 	}
 }
+
+// The services look for the copies of a container removed with its data
+// as SetSynced names its creations erased anew, not at every SetSynced,
+// as the daemon calls it every round: a folder of an erased creation that
+// turns up while the creations named stay the same is left for the next
+// change. (No copies are made so: those of an erased creation are made
+// only by a copy open as of it, and they are looked for as it closes. The
+// folder put there by hand stands for every look saved.)
+func TestErasedCopiesAreLookedForOncePerChange(t *testing.T) {
+	nodes := newTestNodes()
+	a := nodes.start(t, uuid.New(), t.TempDir())
+	erased := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated)}}
+	a.setSyncedErased(t, erased)
+	if _, err := storage.ClaimSyncedCopies(a.dir, testContainer, testCreated, nil); err != nil {
+		t.Fatal(err)
+	}
+	a.setSyncedErased(t, erased)
+	if a.copiesGone() {
+		t.Fatal("a SetSynced naming the same erased creations looked for their copies again")
+	}
+
+	again := append(erased, &pb.ServicesErased{Container: testContainer, Created: timestamppb.New(testCreated.Add(time.Hour))})
+	a.setSyncedErased(t, again)
+	if !a.copiesGone() {
+		t.Error("a SetSynced naming another erased creation left the copies")
+	}
+}

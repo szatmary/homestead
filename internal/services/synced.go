@@ -67,14 +67,18 @@ type synced struct {
 	// MirrorServer view made is the last one set; publishing the updates
 	// of the share view (publishShares), likewise; and claiming the claims
 	// of the folders of the copies (claim), their releases, and the start
-	// and end of their deletion (erase), and guards using and erasing. The
-	// deletion itself runs without it.
+	// and end of their deletion (erase), and guards using, erasing and
+	// settled. The deletion itself runs without it.
 	setting    sync.Mutex
 	publishing sync.Mutex
 	claiming   sync.Mutex
 	using      map[string]int  // by container: the claims its copies open hold
 	erasing    map[string]bool // the containers whose copies are being deleted
-	erases     *failurelog.Log[string]
+	// settled holds, by container, the erased creations its last erase
+	// was of, if it left no copy of them: no SetSynced looks for them
+	// again until they change (eraseCopies).
+	settled map[string][]time.Time
+	erases  *failurelog.Log[string]
 
 	mu       sync.Mutex
 	self     uuid.UUID             // the node the services run for; uuid.Nil until the first SetSynced
@@ -102,6 +106,7 @@ func newSynced(dir, daemonAddr string, nodes *http.Client, log *slog.Logger) *sy
 		inCharge: map[folderKey]*inCharge{},
 		using:    map[string]int{},
 		erasing:  map[string]bool{},
+		settled:  map[string][]time.Time{},
 		erases:   failurelog.New[string](log, slog.LevelWarn, "container"),
 	}
 }
@@ -221,14 +226,38 @@ func (s *synced) release(container string) {
 }
 
 // eraseCopies deletes the copies of each container SetSynced names erased
-// that no copy open holds (erase).
+// that no copy open holds (erase), unless its last erase was of the same
+// creations and left none (settled): the daemon calls SetSynced every
+// round, and the erased creations of a container are named for good. A
+// copy of one is made only by a copy open as of it, which erases its
+// copies as it closes (release).
 func (s *synced) eraseCopies() {
 	s.mu.Lock()
-	containers := slices.Collect(maps.Keys(s.erased))
+	erased := maps.Clone(s.erased)
 	s.mu.Unlock()
-	for _, container := range containers {
+	var due []string
+	s.claiming.Lock()
+	maps.DeleteFunc(s.settled, func(container string, _ []time.Time) bool {
+		_, named := erased[container]
+		return !named
+	})
+	for container, creations := range erased {
+		if !sameCreations(s.settled[container], creations) {
+			due = append(due, container)
+		}
+	}
+	s.claiming.Unlock()
+	for _, container := range due {
 		s.erase(container)
 	}
+}
+
+// sameCreations reports whether a and b, each naming a creation at most
+// once, name the same creations.
+func sameCreations(a, b []time.Time) bool {
+	return len(a) == len(b) && !slices.ContainsFunc(a, func(t time.Time) bool {
+		return !slices.ContainsFunc(b, t.Equal)
+	})
 }
 
 // erase deletes this node's copies of the Synced folders of container,
@@ -237,8 +266,8 @@ func (s *synced) eraseCopies() {
 // (storage.SyncedCopiesErased, storage.EraseSyncedCopies). The container
 // is marked erasing meanwhile, which its claims refuse (claim), so the
 // deletion runs without s.claiming, which the claims and releases of the
-// other containers' copies take. One that fails is logged, and the next
-// SetSynced tries again.
+// other containers' copies take. One that leaves no copy of erased is
+// settled; one that fails is logged, and the next SetSynced tries again.
 func (s *synced) erase(container string) {
 	s.mu.Lock()
 	erased := s.erased[container]
@@ -248,6 +277,7 @@ func (s *synced) erase(container string) {
 		s.claiming.Unlock()
 		return
 	}
+	delete(s.settled, container)
 	due, err := storage.SyncedCopiesErased(s.dir, container, erased)
 	if due {
 		s.erasing[container] = true
@@ -264,6 +294,9 @@ func (s *synced) erase(container string) {
 		s.erases.Failed(container, "services: deleting the Synced copies of a container removed with its data failed: the next SetSynced tries again", err)
 		return
 	}
+	s.claiming.Lock()
+	s.settled[container] = erased
+	s.claiming.Unlock()
 	s.erases.Recovered(container, "services: deleting the Synced copies of a container removed with its data works again")
 	if deleted {
 		s.log.Info("services: deleted the Synced copies of a container removed with its data", "container", container)
