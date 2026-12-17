@@ -76,6 +76,12 @@ func newSupervised(t *testing.T) *supervised {
 	return sv
 }
 
+// current returns a container of the services in status, of testImage,
+// handed the credentials s holds: the one s runs.
+func (s *supervised) current(status string) *fakeContainer {
+	return &fakeContainer{status: status, image: testImage, credentials: s.creds.digest()}
+}
+
 func TestImageTagIsTheBinarysHashPrefix(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "homestead")
 	if err := os.WriteFile(path, []byte("abc"), 0o755); err != nil {
@@ -446,7 +452,7 @@ func changesOf(calls []podmanCall) []string {
 func TestEnsureLeavesARunningContainerOfThisTag(t *testing.T) {
 	s := newSupervised(t)
 	s.podman.images[testImage] = true
-	s.podman.container = &fakeContainer{status: "running", image: testImage}
+	s.podman.container = s.current("running")
 	if err := s.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -458,7 +464,7 @@ func TestEnsureLeavesARunningContainerOfThisTag(t *testing.T) {
 			calls = append(calls, l)
 		}
 	}
-	if want := []string{"container inspect --format {{.State.Status}} {{.ImageName}} homestead-services"}; !slices.Equal(calls, want) {
+	if want := []string{"container inspect --format " + inspectFormat + " homestead-services"}; !slices.Equal(calls, want) {
 		t.Errorf("Ensure's calls on a running container of this tag = %q, want %q", calls, want)
 	}
 }
@@ -468,7 +474,7 @@ func TestEnsureLeavesARunningContainerOfThisTag(t *testing.T) {
 func TestEnsureStartsAStoppedContainerAtMostOncePerStartLimit(t *testing.T) {
 	s := newSupervised(t)
 	s.podman.images[testImage] = true
-	s.podman.container = &fakeContainer{status: "exited", image: testImage}
+	s.podman.container = s.current("exited")
 	starts := func() int {
 		if err := s.Ensure(t.Context()); err != nil {
 			t.Fatal(err)
@@ -641,7 +647,7 @@ func TestCheckSaysTheSupervisorsOwnFailuresInAFewWords(t *testing.T) {
 func TestCheckSaysWhyEnsureFailed(t *testing.T) {
 	s := newSupervised(t)
 	s.client = fakeServices{tag: testTag}
-	s.podman.container = &fakeContainer{status: "exited", image: testImage}
+	s.podman.container = s.current("exited")
 	s.podman.images[testImage] = true
 	s.podman.answers["start "] = fakeAnswer{out: "Error: the container's start failed\n", code: 125}
 	if err := s.Ensure(t.Context()); err == nil {
@@ -813,5 +819,46 @@ func TestCheckSaysAnotherServerHoldsThePort(t *testing.T) {
 	s.client = pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), at(t, s, other.addr))))
 	if got := s.Check(t.Context()); got.OK || got.Found != "port 7444 taken" || got.Fix != "see the daemon's log" {
 		t.Errorf("Check() with another server on the port = %+v, want found \"port 7444 taken\", and the daemon's log", got)
+	}
+}
+
+// A token file, or a certificate file, made anew, as after a malformed one
+// was deleted, gives the container the new one: a daemon that starts with
+// it replaces the running container, which was handed the old, and whose
+// services would not answer it, or would show a certificate it refuses.
+func TestCredentialsMadeAnewReplaceTheContainer(t *testing.T) {
+	for _, name := range []string{"services.token", "services.pem"} {
+		t.Run(name, func(t *testing.T) {
+			s := newSupervised(t)
+			if err := s.Ensure(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(s.dataDir, name)); err != nil {
+				t.Fatal(err)
+			}
+			again, err := New(s.dataDir, s.binary, s.podman, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.podman.take()
+			if err := again.Ensure(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			calls := s.podman.take()
+			if changes := changesOf(calls); len(changes) != 2 || !strings.HasPrefix(changes[0], "rm ") || !strings.HasPrefix(changes[1], "run ") {
+				t.Fatalf("Ensure with %s made anew changed %q, want the container removed, then run", name, changes)
+			}
+			env := named(calls, "run")[0].env
+			if handed(t, env, "HOMESTEAD_SERVICES_TOKEN") != again.Token() || handed(t, env, "HOMESTEAD_SERVICES_TLS") != string(again.creds.tls) {
+				t.Errorf("the container run again was not handed the token and certificate the daemon holds now")
+			}
+			s.podman.take()
+			if err := again.Ensure(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if changes := changesOf(s.podman.take()); changes != nil {
+				t.Errorf("the next Ensure changed %q, want nothing: the container has what the daemon holds", changes)
+			}
+		})
 	}
 }

@@ -47,6 +47,9 @@ const (
 	// named volume that holds their data, which outlasts the container.
 	containerName = "homestead-services"
 	volumeName    = "homestead-services"
+	// credentialsLabel is the container's label that holds the digest of
+	// the credentials it was handed (credentials.digest).
+	credentialsLabel = "homestead.credentials"
 	// port is the services' port in the container, which it publishes on
 	// the machine's 127.0.0.1 alone, and portURL the daemon's URL of it.
 	port    = "7444"
@@ -110,15 +113,16 @@ func (s *Supervisor) Token() string { return s.creds.token }
 
 // Ensure has the services run. It reads the binary's tag first; on a Mac,
 // it then makes Podman's machine if there is none, and starts it if it is
-// stopped. A container that runs this tag's image is left running: it
+// stopped. A container that runs this tag's image, handed the token and
+// the certificate the daemon holds (credentialsLabel), is left running: it
 // never stops the container, and that costs one podman call, past a Mac's
-// look at its machine. One of this
-// image that stopped is started again, at most once a workload.StartLimit.
-// Otherwise it imports the image if podman has not got it, replaces a
-// container of another image, or runs one where there is none, and removes
-// the images of the services' older builds. Each run, replacement, start
-// and removal is logged at Info. Why it failed is the Doctor's row until an
-// Ensure works (Check).
+// look at its machine. One of this image and these credentials that
+// stopped is started again, at most once a workload.StartLimit. Otherwise
+// it imports the image if podman has not got it, replaces a container of
+// another image, or handed other credentials, or runs one where there is
+// none, and removes the images of the services' older builds. Each run,
+// replacement, start and removal is logged at Info. Why it failed is the
+// Doctor's row until an Ensure works (Check).
 func (s *Supervisor) Ensure(ctx context.Context) error {
 	err := s.ensure(ctx)
 	s.mu.Lock()
@@ -135,14 +139,15 @@ func (s *Supervisor) ensure(ctx context.Context) error {
 	if err := s.ensureMachine(ctx); err != nil {
 		return err
 	}
-	image := imageOf(tag)
-	status, running, exists, err := s.container(ctx)
+	image, digest := imageOf(tag), s.creds.digest()
+	c, exists, err := s.container(ctx)
+	current := exists && c.image == image && c.credentials == digest
 	switch {
 	case err != nil:
 		return err
-	case exists && running == image && status == "running":
+	case current && c.status == "running":
 		return nil
-	case exists && running == image:
+	case current:
 		return s.start(ctx, image)
 	}
 	if err := s.ensureImage(ctx, image); err != nil {
@@ -156,9 +161,12 @@ func (s *Supervisor) ensure(ctx context.Context) error {
 	if err := s.runContainer(ctx, image); err != nil {
 		return err
 	}
-	if exists {
-		s.log.Info("replaced the services container", "image", image, "was", running)
-	} else {
+	switch {
+	case exists && c.image == image:
+		s.log.Info("replaced the services container: it had another token or certificate", "image", image)
+	case exists:
+		s.log.Info("replaced the services container", "image", image, "was", c.image)
+	default:
 		s.log.Info("ran the services container", "image", image)
 	}
 	return s.removeOldImages(ctx, image)
@@ -216,23 +224,35 @@ func (s *Supervisor) ensureImage(ctx context.Context, image string) error {
 // that the supervisor cannot read.
 const unexpectedOutput = "unexpected podman output"
 
-// container returns the status of the services' container, and its image,
-// if it exists: if it does not, podman says there is no such container.
-// Any other failure of the inspect is an error, as is an answer that is
-// not the status and the image.
-func (s *Supervisor) container(ctx context.Context) (status, image string, exists bool, err error) {
-	out, err := s.podman(ctx, "inspect the container", nil, nil, "container", "inspect", "--format", "{{.State.Status}} {{.ImageName}}", containerName)
+// inspected is the services' container, as podman inspects it.
+type inspected struct {
+	status      string // as podman says it: "running", "exited", or another
+	image       string
+	credentials string // its credentialsLabel: "" for none
+}
+
+// inspectFormat is the format of podman's inspect of the services'
+// container: its status, its image, and its credentialsLabel, after
+// "credentials=", which an empty label leaves alone.
+const inspectFormat = `{{.State.Status}} {{.ImageName}} credentials={{index .Config.Labels "` + credentialsLabel + `"}}`
+
+// container returns the services' container, as podman inspects it, if it
+// exists: if it does not, podman says there is no such container. Any
+// other failure of the inspect is an error, as is an answer that is not
+// the status, the image and the label.
+func (s *Supervisor) container(ctx context.Context) (c inspected, exists bool, err error) {
+	out, err := s.podman(ctx, "inspect the container", nil, nil, "container", "inspect", "--format", inspectFormat, containerName)
 	switch {
 	case err != nil && strings.Contains(string(out), "no such container"):
-		return "", "", false, nil
+		return inspected{}, false, nil
 	case err != nil:
-		return "", "", false, err
+		return inspected{}, false, err
 	}
 	f := strings.Fields(finalLine(out))
-	if len(f) != 2 {
-		return "", "", false, fail(unexpectedOutput, fmt.Errorf("servicesctl: podman container inspect said %q, not the container's status and image", finalLine(out)))
+	if len(f) != 3 || !strings.HasPrefix(f[2], "credentials=") {
+		return inspected{}, false, fail(unexpectedOutput, fmt.Errorf("servicesctl: podman container inspect said %q, not the container's status, image and credentials label", finalLine(out)))
 	}
-	return f[0], f[1], true, nil
+	return inspected{status: f[0], image: f[1], credentials: strings.TrimPrefix(f[2], "credentials=")}, true, nil
 }
 
 // start starts the services' container, of image, which stopped: at most
@@ -286,8 +306,9 @@ func (s *Supervisor) removeOldImages(ctx context.Context, image string) error {
 // namespace, with its volume, its port on 127.0.0.1 alone, and the token,
 // the port's certificate and key, and the cluster CA certificate in the
 // environment, which podman hands it: never in an argument, which every
-// account on the machine may read. The image is never pulled: it is the
-// node's own.
+// account on the machine may read. Its label holds the digest of the token
+// and the certificate (credentialsLabel). The image is never pulled: it is
+// the node's own.
 func (s *Supervisor) runContainer(ctx context.Context, image string) error {
 	ca, err := os.ReadFile(nodefiles.CACertPath(s.dataDir))
 	if err != nil {
@@ -301,6 +322,7 @@ func (s *Supervisor) runContainer(ctx context.Context, image string) error {
 	s.started()
 	_, err = s.podman(ctx, "run the container", env, nil, "run", "-d", "--name", containerName,
 		"--userns=auto", "--pull=never",
+		"--label", credentialsLabel+"="+s.creds.digest(),
 		"-p", "127.0.0.1:"+port+":"+port,
 		"-v", volumeName+":/data:U",
 		"--env", "HOMESTEAD_SERVICES_TOKEN", "--env", "HOMESTEAD_SERVICES_TLS", "--env", "HOMESTEAD_CLUSTER_CA",

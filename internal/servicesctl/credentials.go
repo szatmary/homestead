@@ -2,6 +2,7 @@ package servicesctl
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -30,6 +31,17 @@ type credentials struct {
 	token   string
 	tls     []byte // the port's certificate and its key, PEM
 	certDER []byte // the port's certificate, which the daemon's client pins
+}
+
+// digest returns the sha256 of c, in hex: the label of the container they
+// were handed to (credentialsLabel), so that a container handed others, as
+// before a file was made anew, is replaced.
+func (c credentials) digest() string {
+	h := sha256.New()
+	h.Write([]byte(c.token))
+	h.Write([]byte{0})
+	h.Write(c.tls)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // loadCredentials returns the credentials in dataDir's files, and makes

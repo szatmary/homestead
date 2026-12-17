@@ -54,8 +54,9 @@ func (e exitStatus) ExitCode() int { return int(e) }
 const errExit = exitStatus(125)
 
 type fakeContainer struct {
-	status string // as `podman container inspect` gives .State.Status
-	image  string // as it gives .ImageName
+	status      string // as `podman container inspect` gives .State.Status
+	image       string // as it gives .ImageName
+	credentials string // its label homestead.credentials
 }
 
 func newFakePodman() *fakePodman {
@@ -121,11 +122,11 @@ func (f *fakePodman) Podman(_ context.Context, env []string, stdin io.Reader, ar
 	case args[0] == "import":
 		f.images[args[len(args)-1]] = true
 		return []byte("sha256:0123\n"), nil
-	case line == "container inspect --format {{.State.Status}} {{.ImageName}} homestead-services":
+	case line == "container inspect --format {{.State.Status}} {{.ImageName}} credentials={{index .Config.Labels \"homestead.credentials\"}} homestead-services":
 		if f.container == nil {
 			return []byte("Error: no such container homestead-services\n"), errExit
 		}
-		return []byte(f.container.status + " " + f.container.image + "\n"), nil
+		return []byte(f.container.status + " " + f.container.image + " credentials=" + f.container.credentials + "\n"), nil
 	case line == "rm --force --ignore homestead-services":
 		f.container = nil
 		return nil, nil
@@ -133,7 +134,11 @@ func (f *fakePodman) Podman(_ context.Context, env []string, stdin io.Reader, ar
 		if f.container != nil {
 			return []byte("Error: the container name \"homestead-services\" is already in use\n"), errExit
 		}
-		f.container = &fakeContainer{status: "running", image: args[slices.Index(args, "services")-1]}
+		var credentials string
+		if i := slices.Index(args, "--label"); i >= 0 {
+			credentials = strings.TrimPrefix(args[i+1], "homestead.credentials=")
+		}
+		f.container = &fakeContainer{status: "running", image: args[slices.Index(args, "services")-1], credentials: credentials}
 		f.volume = true
 		return []byte("0123abcd\n"), nil
 	case line == "start homestead-services":
