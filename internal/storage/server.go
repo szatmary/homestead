@@ -110,7 +110,7 @@ func (s *ShareServer) end(sessions []*session) {
 	for _, sess := range sessions {
 		sess.unused.Stop()
 		if err := sess.files.close(); err != nil {
-			s.log.Warn("storage: an ended share session's files didn't all close", "folder", sess.share.Folder, "err", err)
+			s.log.Warn("storage: an ended share session's files didn't all close", "folder", sess.share.where(), "err", err)
 		}
 	}
 }
@@ -156,6 +156,15 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 		s.end([]*session{old})
 	}
 	return &pb.ShareServiceOpenResponse{Session: sess.id}, nil
+}
+
+// where names the folder sh serves, for a log: a folder by its path on
+// this node, a Synced folder by its path in its container.
+func (sh ServedShare) where() string {
+	if sh.Synced != nil {
+		return sh.Synced.f.path + " in " + sh.Synced.f.container
+	}
+	return sh.Folder
 }
 
 // open opens the files of a session of share id, served as sh says.

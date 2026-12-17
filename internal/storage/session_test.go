@@ -165,3 +165,15 @@ func TestSessionRefusesACallNumberedAmiss(t *testing.T) {
 		}
 	}
 }
+
+// A share names its folder in a log: a folder by its path on the node, a
+// Synced folder by its path in its container.
+func TestServedShareNamesItsFolder(t *testing.T) {
+	if got := (ServedShare{Folder: "/srv/films"}).where(); got != "/srv/films" {
+		t.Errorf("a folder's share names %q, want its path", got)
+	}
+	synced := ServedShare{Synced: &CopyInCharge{f: &mirroredFolder{container: "app1", path: "/data"}}}
+	if got := synced.where(); got != "/data in app1" {
+		t.Errorf("a Synced folder's share names %q, want %q", got, "/data in app1")
+	}
+}
