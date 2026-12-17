@@ -237,3 +237,26 @@ func TestRunNeedsTheClusterCA(t *testing.T) {
 		t.Errorf("Run with no cluster CA = %v, want an error saying %q", err, says)
 	}
 }
+
+// A measure of the services' data stops as its context ends, at the next
+// file or folder it comes to, so a stop of the services isn't held by a
+// walk of a large volume.
+func TestMeasureStopsAsItsContextEnds(t *testing.T) {
+	dir := t.TempDir()
+	for _, sub := range []string{"a", "b", "c"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, sub, "file"), []byte("12345"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := measure(t.Context(), dir); err != nil || n != 15 {
+		t.Fatalf("measure = %d, %v; want 15", n, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if n, err := measure(ctx, dir); !errors.Is(err, context.Canceled) {
+		t.Errorf("measure with its context ended = %d, %v; want context.Canceled", n, err)
+	}
+}
