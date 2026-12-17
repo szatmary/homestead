@@ -645,11 +645,6 @@ func TestEveryCopyReportsAPosition(t *testing.T) {
 	}
 }
 
-// TestReceiverWaitsForACopyInUse refuses, for now, a stream to a copy that
-// this node's storage-client has open, as this node's mount does until it
-// lets go of the folder after a move: the two never change it at once. The
-// copy's position, which the storage-client may be saving, isn't read
-// meanwhile: the copy differs.
 // A copy holds the claim of its container's folder of copies while it is
 // open, and lets go of it once it has closed, as the view drops it: its
 // node may then delete the copies.
@@ -666,6 +661,11 @@ func TestCopyHoldsItsClaimWhileOpen(t *testing.T) {
 	}
 }
 
+// TestReceiverWaitsForACopyInUse refuses, for now, a stream to a copy that
+// this node's storage-client has open, as this node's mount does until it
+// lets go of the folder after a move: the two never change it at once. The
+// copy's position, which the storage-client may be saving, isn't read
+// meanwhile: the copy differs.
 func TestReceiverWaitsForACopyInUse(t *testing.T) {
 	m := newMirrorTest(t, 2)
 	_, closeOwned := ownedFolder(t, m.mirror, m.mirror.dir, slog.New(slog.DiscardHandler))

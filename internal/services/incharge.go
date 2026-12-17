@@ -23,9 +23,9 @@ const retryPause = time.Second
 // container's copies (synced.claim) and opens it, waiting while an earlier
 // creation's copies, removed with their data, are there, the copy is still
 // in use on this node, or its takeover waits for the previous copy in
-// charge; keeps its
-// mirrors as SetSynced lists the folder's copies; opens it anew once it
-// broke, as a call couldn't be logged; and closes it once it is stopped.
+// charge; keeps its mirrors as SetSynced lists the folder's copies; opens
+// it anew once it broke, as a call couldn't be logged; and closes it once
+// it is stopped.
 type inCharge struct {
 	s          *synced
 	key        folderKey
@@ -126,8 +126,9 @@ func (r *inCharge) run() {
 }
 
 // open claims the folder of the container's copies, opens the copy in
-// charge of want, and reports whether it did, or the runner stops. An open that waits is logged at Info, and one that
-// fails at Warn, each once until its error changes.
+// charge of want, and reports whether it did, or the runner stops. An open
+// that waits is logged at Info, and one that fails at Warn, each once until
+// its error changes.
 func (r *inCharge) open(want syncedFolder) bool {
 	var opened *storage.CopyInCharge
 	release, err := r.s.claim(r.key.container, r.created)

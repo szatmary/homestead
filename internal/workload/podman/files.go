@@ -125,12 +125,13 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // bound from its own mount point (nodefiles.MountPoint), and each Remote
 // folder from its share's mount point (nodefiles.ShareMountPoint), which
 // every container on the node that uses the share binds, read-only for a
-// read-only folder; each Synced folder is a share of its own
-// (records.SyncedShareID), which the client mounts from its copy in charge: no container may add the capability to remount it
-// writable (quadlet.Allow). A container with folders is bound to the
-// storage-client's unit, and starts after it: a client that stops stops the
-// container first. A restart of the client would restart the container too,
-// so the engine never restarts it (StartStorageClient).
+// read-only folder: no container may add the capability to remount it
+// writable (quadlet.Allow). Each Synced folder is a share of its own
+// (records.SyncedShareID), which the client mounts from its copy in
+// charge. A container with folders is bound to the storage-client's unit,
+// and starts after it: a client that stops stops the container first. A
+// restart of the client would restart the container too, so the engine
+// never restarts it (StartStorageClient).
 //
 // Each of devs, the AddDevice= values that give the container its devices,
 // is a line of its own. A container with any has the device group, whose ID

@@ -329,9 +329,11 @@ func (f *folderStorage) storageSynced(name, path string) (*pb.StorageRemote, str
 		return nil, waitsSynced
 	}
 	node := f.c.nodeLabel(r.Owner)
-	addr, ok := f.c.addressOf(r.Owner)
+	var addr string
 	if r.Owner == f.c.id.ID {
 		addr, ok = f.c.portAddr()
+	} else {
+		addr, ok = f.c.addressOf(r.Owner)
 	}
 	if !ok {
 		return nil, node + " is offline"
