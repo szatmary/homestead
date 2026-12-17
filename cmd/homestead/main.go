@@ -197,13 +197,20 @@ func runDaemon(args []string) (err error) {
 }
 
 // runStorageClient is `homestead storage-client`: it runs the storage-client
-// of the node whose data directory --data-dir names until it is interrupted
-// or terminated (storage.RunClient). The daemon starts it, as a systemd
-// user service of its own, and talks to it on its socket.
+// of the node whose data directory --data-dir names, with its mount points in
+// the run directory --run-dir names, until it is interrupted or terminated
+// (storage.RunClient). The daemon starts it, as a systemd user service of
+// its own, naming both, and talks to it on its socket.
 func runStorageClient(args []string) error {
-	var dataDir string
-	if err := parse("storage-client", args, func(flags *flag.FlagSet) { dataDirFlag(flags, &dataDir) }); err != nil {
+	var dataDir, runDir string
+	if err := parse("storage-client", args, func(flags *flag.FlagSet) {
+		dataDirFlag(flags, &dataDir)
+		flags.StringVar(&runDir, "run-dir", "", "the folder of the mount points, which the daemon names")
+	}); err != nil {
 		return err
+	}
+	if !filepath.IsAbs(runDir) {
+		return fmt.Errorf("storage-client: --run-dir %q is not an absolute path: the daemon names the folder", runDir)
 	}
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -211,7 +218,7 @@ func runStorageClient(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return storage.RunClient(ctx, dataDir, discovery.NewDialer(), slog.New(slog.NewTextHandler(os.Stderr, nil)))
+	return storage.RunClient(ctx, dataDir, runDir, discovery.NewDialer(), slog.New(slog.NewTextHandler(os.Stderr, nil)))
 }
 
 // runServices is `homestead services`: the services of a leader-eligible

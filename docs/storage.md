@@ -66,7 +66,15 @@ real. On the node's disk, the files belong to the `homestead` account.
 
 - The folder is in Homestead's data directory on the node:
   `/var/lib/homestead/local/<container>/<path>`, with the path escaped as
-  `systemd-escape --path` does (`/data/config` is `data-config`).
+  `systemd-escape --path` does (`/data/config` is `data-config`). So a
+  container `app1` with `Local=/var/cache/app1` keeps it in
+  `/var/lib/homestead/local/app1/var-cache-app1`.
+- The data directory and each container's folder in it are mode 0700 and
+  belong to the `homestead` account: only that account and root can read
+  them.
+- The folder is on the disk that holds `/var/lib/homestead`, usually the
+  system disk. To keep a container's data on another disk, use a share.
+- Homestead keeps no other copy of a Local folder.
 - Each node that runs a copy of the container has its own folder. With
   `Copies=2`, the two copies don't see each other's files.
 - **When the container moves,** it gets the new node's folder, empty the
@@ -241,10 +249,11 @@ Under **Synced** on the container page, each folder lists each node's copy:
 
 The Form tab's **Folders** section has a row for each folder: its path in
 the container, and where it is kept.
-- Choose **Local**, **Synced**, or a share by its name. With no shares,
-  **Remote** is greyed, and a link says **Add a share in Storage**.
+- Choose **Local**, **Remote** or **Synced**. **Remote** adds a second
+  list to pick the share; with no shares it is greyed, and a link says
+  **Add a share in Storage**.
 - **Synced** is greyed, saying why, until the container can have it.
-- A share's row has a **Read-only** box.
+- A Remote row has a **Read-only** box.
 - **Add a folder** adds a row, and **Remove** takes one out.
 
 For a new container, the folders the image names as its volumes (a

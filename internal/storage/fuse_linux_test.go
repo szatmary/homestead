@@ -471,3 +471,39 @@ func TestWriteDuringAListingShows(t *testing.T) {
 		t.Errorf("after the write, lstat = %v, %v; want %d bytes", info, err, len("old and recut"))
 	}
 }
+
+// Through a mount, a folder made setgid keeps it, both in the folder and as
+// the mount shows it, as an app that checks for it asks (GitLab's
+// repositories are 2770); a file made setgid doesn't.
+func TestSetgidThroughAMountOnlyOnFolders(t *testing.T) {
+	needFUSE(t)
+	dir := t.TempDir()
+	files, err := openFolder(dir, newHandleSource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { files.close() })
+	mnt := mountTest(t, files)
+	if err := os.Mkdir(filepath.Join(mnt, "repositories"), 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mnt, "tool"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, mode := range map[string]os.FileMode{"repositories": 0o770, "tool": 0o755} {
+		if err := os.Chmod(filepath.Join(mnt, name), os.ModeSetgid|mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]os.FileMode{"repositories": os.ModeDir | os.ModeSetgid | 0o770, "tool": 0o755} {
+		for _, in := range []string{dir, mnt} {
+			info, err := os.Lstat(filepath.Join(in, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode() != want {
+				t.Errorf("%s in %s is %v, want %v", name, in, info.Mode(), want)
+			}
+		}
+	}
+}

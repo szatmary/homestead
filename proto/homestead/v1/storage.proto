@@ -38,7 +38,7 @@ message FileCallRequest {
   string target = 4; // a symbolic link's text, as given
   uint64 handle = 5; // an open file, as OPEN or CREATE answered it
   FileOpenFlags flags = 6;
-  uint32 mode = 7; // the mode bits asked for: setuid and setgid are never set
+  uint32 mode = 7; // the mode bits asked for: setuid is never set, nor setgid on a file
   // CREATE and MKDIR: the umask of the process that makes the file, which
   // mode doesn't take in yet. The backend follows POSIX: in a folder with
   // a default ACL the file takes its ACL from it and from mode, and the
@@ -82,8 +82,8 @@ message FileOpenFlags {
 }
 
 // FileSetattr changes a file's attributes; each field that is set is
-// changed. A file's owner is never changed, and setuid and setgid are never
-// set.
+// changed. A file's owner is never changed, setuid is never set, nor
+// setgid on a file.
 message FileSetattr {
   optional uint32 mode = 1; // the mode bits
   optional uint64 size = 2;

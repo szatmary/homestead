@@ -91,6 +91,9 @@ function givenTwice(name: string): string {
 // Synced folder). A share's ID is a UUID, which neither is.
 export const LOCAL = "local";
 export const SYNCED = "synced";
+// The type of a folder kept on a share, as the form's type select names it;
+// keptOn holds the share's ID.
+export const REMOTE = "remote";
 
 // A folder: its path in the container, and where it is kept: LOCAL, SYNCED,
 // or the ID of the whole share that keeps it (a Remote folder), which the
@@ -99,6 +102,11 @@ export interface FormFolder {
   path: string;
   keptOn: string;
   readOnly: boolean;
+}
+
+// The folder's type: LOCAL, SYNCED, or REMOTE when it is kept on a share.
+export function folderType(folder: FormFolder): string {
+  return isRemote(folder) ? REMOTE : folder.keptOn;
 }
 
 // Whether the folder is kept on a share.

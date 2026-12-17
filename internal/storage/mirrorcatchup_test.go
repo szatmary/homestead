@@ -228,7 +228,8 @@ func TestCatchUpCopiesOnlyDifferingBlocks(t *testing.T) {
 // What the owner's copy no longer has goes from the other: a file, a tree
 // with a folder in it that can't be written, a folder where the owner has
 // a file, and a file linked under a name the owner's isn't. What it has, a
-// symbolic link, a file under two names and modes, comes.
+// symbolic link, a file under two names and modes, a folder's setgid among
+// them, comes.
 func TestCatchUpRemovesWhatTheOwnerNoLongerHas(t *testing.T) {
 	m := newCatchUpTest(t)
 	own := m.ownerDir()
@@ -241,7 +242,7 @@ func TestCatchUpRemovesWhatTheOwnerNoLongerHas(t *testing.T) {
 	if err := os.Symlink("kept/a", filepath.Join(own, "link")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(filepath.Join(own, "kept"), 0o750); err != nil {
+	if err := os.Chmod(filepath.Join(own, "kept"), os.ModeSetgid|0o750); err != nil {
 		t.Fatal(err)
 	}
 
@@ -254,6 +255,10 @@ func TestCatchUpRemovesWhatTheOwnerNoLongerHas(t *testing.T) {
 	writeFile(t, filepath.Join(copied, "was-a-folder/inside"), []byte("x"), 0o600)
 	writeFile(t, filepath.Join(copied, "kept/a"), []byte("a"), 0o604)
 	if err := os.Link(filepath.Join(copied, "kept/a"), filepath.Join(copied, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	// The copy's folder differs from the owner's by its setgid alone.
+	if err := os.Chmod(filepath.Join(copied, "kept"), 0o750); err != nil {
 		t.Fatal(err)
 	}
 	m.catchUp(t)

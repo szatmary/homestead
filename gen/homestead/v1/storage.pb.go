@@ -252,7 +252,7 @@ type FileCallRequest struct {
 	Target  string                 `protobuf:"bytes,4,opt,name=target,proto3" json:"target,omitempty"`                  // a symbolic link's text, as given
 	Handle  uint64                 `protobuf:"varint,5,opt,name=handle,proto3" json:"handle,omitempty"`                 // an open file, as OPEN or CREATE answered it
 	Flags   *FileOpenFlags         `protobuf:"bytes,6,opt,name=flags,proto3" json:"flags,omitempty"`
-	Mode    uint32                 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"` // the mode bits asked for: setuid and setgid are never set
+	Mode    uint32                 `protobuf:"varint,7,opt,name=mode,proto3" json:"mode,omitempty"` // the mode bits asked for: setuid is never set, nor setgid on a file
 	// CREATE and MKDIR: the umask of the process that makes the file, which
 	// mode doesn't take in yet. The backend follows POSIX: in a folder with
 	// a default ACL the file takes its ACL from it and from mode, and the
@@ -541,8 +541,8 @@ func (x *FileOpenFlags) GetAppend() bool {
 }
 
 // FileSetattr changes a file's attributes; each field that is set is
-// changed. A file's owner is never changed, and setuid and setgid are never
-// set.
+// changed. A file's owner is never changed, setuid is never set, nor
+// setgid on a file.
 type FileSetattr struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mode          *uint32                `protobuf:"varint,1,opt,name=mode,proto3,oneof" json:"mode,omitempty"` // the mode bits

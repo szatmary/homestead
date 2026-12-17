@@ -23,7 +23,7 @@ func TestSyncOffLinuxFails(t *testing.T) {
 	if _, err := os.Stat(nodefiles.LocalFolder(dir, "db", "/data")); err != nil {
 		t.Errorf("the folder: %v; want it made", err)
 	}
-	if _, err := os.Lstat(nodefiles.MountPoint(dir, "db", "/data")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(nodefiles.MountPoint(testRunDir(dir), "db", "/data")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the mount point is %v; want none", err)
 	}
 }

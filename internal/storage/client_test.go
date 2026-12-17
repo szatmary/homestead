@@ -23,15 +23,20 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
+// testRunDir is the run directory of the tests' storage-client whose data
+// directory is dir: a folder of its own, so that a mount point made in the
+// data directory fails the test.
+func testRunDir(dir string) string { return filepath.Join(dir, "run") }
+
 // startClient runs the storage-client of the node whose data directory is
-// dir, dialing the nodes of shares with dial, until stop, which returns once
-// it has ended, or the end of the test. It returns its client, which may not
-// answer yet.
+// dir, with its run directory testRunDir(dir), dialing the nodes of shares
+// with dial, until stop, which returns once it has ended, or the end of the
+// test. It returns its client, which may not answer yet.
 func startClient(t *testing.T, dir string, dial transport.Dialer) (client pbconnect.StorageClientServiceClient, stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
-	go func() { ended <- RunClient(ctx, dir, dial, slog.New(slog.DiscardHandler)) }()
+	go func() { ended <- RunClient(ctx, dir, testRunDir(dir), dial, slog.New(slog.DiscardHandler)) }()
 	stop = sync.OnceFunc(func() {
 		cancel()
 		if err := <-ended; err != nil {
@@ -340,7 +345,8 @@ func TestWantIsPendingUntilANewFolderIsMounted(t *testing.T) {
 // once it is on another node, or in another folder on this one, or turned
 // read only or writable.
 func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
-	c := newClient(shortDir(t), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
+	dir := shortDir(t)
+	c := newClient(dir, testRunDir(dir), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
 	local := func(folder string) *pb.StorageShare {
 		sh := remoteFolder("/media").GetShare()
 		sh.At = &pb.StorageShare_Folder{Folder: folder}
@@ -400,7 +406,8 @@ func TestReadyWaitsForFoldersWantedSinceTheStep(t *testing.T) {
 // A share's mount that has been left isn't set by what step found before:
 // a session opened meanwhile isn't given to the containers.
 func TestShareLeftKeepsNoSessionOpenedBefore(t *testing.T) {
-	c := newClient(shortDir(t), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
+	dir := shortDir(t)
+	c := newClient(dir, testRunDir(dir), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
 	s := c.newShareMount(remoteFolder("/media").GetShare())
 	gen := s.status().gen
 	s.leave()

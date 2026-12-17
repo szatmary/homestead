@@ -69,6 +69,7 @@ type engine struct {
 	logDir        string   // where the container logs are
 
 	dataDir    string // the homestead account's home
+	runDir     string // the run directory, of the storage-client's mount points (nodefiles.RunDir)
 	podmanPath string // the podman command
 	binary     string // this program, symlinks resolved, which the storage-client runs
 
@@ -97,11 +98,20 @@ type engine struct {
 
 // New returns the engine for this OS: Podman with systemd, in the manager of
 // the homestead account whose home is dataDir, which connects to its bus on
-// each call that needs it. It is an error if dataDir is not an absolute,
-// clean path of letters, digits, "/", ".", "_" and "-", or if this program
-// can't be found, which the storage-client runs.
+// each call that needs it. The run directory is in the account's runtime
+// folder, $XDG_RUNTIME_DIR, which the daemon's unit sets, as rootless Podman
+// needs it. It is an error if XDG_RUNTIME_DIR is not set, if it or dataDir
+// is not an absolute, clean path of letters, digits, "/", ".", "_" and "-",
+// or if this program can't be found, which the storage-client runs.
 func New(dataDir string) (workload.Engine, error) {
 	if err := validateDataDir(dataDir); err != nil {
+		return nil, err
+	}
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	if runtime == "" {
+		return nil, errors.New("XDG_RUNTIME_DIR is not set: the daemon's unit sets it: " + doctor.InstallCommand)
+	}
+	if err := checkUnitPath("XDG_RUNTIME_DIR", runtime); err != nil {
 		return nil, err
 	}
 	u, err := user.Current()
@@ -115,12 +125,12 @@ func New(dataDir string) (workload.Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find this program: %w", err)
 	}
-	e := newEngine(dataDir)
+	e := newEngine(dataDir, nodefiles.RunDir(runtime))
 	e.account, e.accountUID, e.binary = u.Username, u.Uid, binary
 	return e, nil
 }
 
-func newEngine(dataDir string) *engine {
+func newEngine(dataDir, runDir string) *engine {
 	return &engine{
 		dir: filepath.Join(dataDir, ".config", "containers", "systemd"),
 		connect: func(ctx context.Context) (systemd, error) {
@@ -130,6 +140,7 @@ func newEngine(dataDir string) *engine {
 		generatorArgs: []string{"--user", "--dryrun"},
 		logDir:        logDir(dataDir),
 		dataDir:       dataDir,
+		runDir:        runDir,
 		podmanPath:    "podman",
 		sys:           os.DirFS("/"),
 		acl:           devices.ReadACL,
@@ -247,7 +258,7 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", e.logDir, err)
 	}
-	return writeFile(e.dir, s.Name, render(s, e.dataDir, devs, h))
+	return writeFile(e.dir, s.Name, render(s, e.dataDir, e.runDir, devs, h))
 }
 
 // refuse returns why Write refuses a container, refusal, once its unit is
@@ -511,7 +522,7 @@ func (e *engine) StartStorageClient(ctx context.Context) error {
 	if err := checkUnitPath("the homestead program", e.binary); err != nil {
 		return fmt.Errorf("start the storage-client: %w", err)
 	}
-	changed, err := writeFileAt(filepath.Join(e.dataDir, ".config", "systemd", "user", storageUnitName), storageUnit(e.binary, e.dataDir))
+	changed, err := writeFileAt(filepath.Join(e.dataDir, ".config", "systemd", "user", storageUnitName), storageUnit(e.binary, e.dataDir, e.runDir))
 	if err != nil {
 		return fmt.Errorf("start the storage-client: %w", err)
 	}

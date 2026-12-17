@@ -49,8 +49,8 @@ func makeWithUmask(t *testing.T, mnt string) {
 // with a default ACL take their access from it and the mode asked for, as
 // POSIX has it, the umask ignored: the kernel passes the umask to the
 // folder, which ignores it there. The folder keeps its sticky bit, and not
-// the setgid of the folder above. The test's own folder stands for a
-// share's.
+// the setgid of the folder above; one made asking for setgid keeps it. The
+// test's own folder stands for a share's.
 func TestUmaskIgnoredUnderADefaultACL(t *testing.T) {
 	needFUSE(t)
 	dir := t.TempDir()
@@ -66,6 +66,16 @@ func TestUmaskIgnoredUnderADefaultACL(t *testing.T) {
 	}
 	t.Cleanup(func() { files.close() })
 	makeWithUmask(t, mountTest(t, files))
+	if _, err := files.mkdir("asked", 0o2755, 0o022); err != nil {
+		t.Fatal(err)
+	}
+	asked, err := os.Lstat(filepath.Join(dir, "asked"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked.Mode()&os.ModeSetgid == 0 {
+		t.Errorf("a folder made asking for setgid under a default ACL is %v, want it setgid", asked.Mode())
+	}
 	for name, want := range map[string]os.FileMode{"made": 0o664, "dir": os.ModeDir | os.ModeSticky | 0o775} {
 		info, err := os.Lstat(filepath.Join(dir, name))
 		if err != nil {

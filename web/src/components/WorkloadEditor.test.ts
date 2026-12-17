@@ -1069,7 +1069,12 @@ describe("WorkloadEditor", () => {
       feed.push(watchMessage(view));
       await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
-      expect([...where.options].map((o) => o.text)).toEqual(["Local", "Synced", "Media"]);
+      expect([...where.options].map((o) => [o.text, o.disabled])).toEqual([
+        ["Local", false],
+        ["Remote", false],
+        ["Synced", false],
+      ]);
+      expect(screen.queryByLabelText("Folder 1 share")).toBeNull();
     });
 
     it("offers Remote greyed, with a way to add a share, while there is none", async () => {
@@ -1078,8 +1083,8 @@ describe("WorkloadEditor", () => {
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       expect([...where.options].map((o) => [o.text, o.disabled])).toEqual([
         ["Local", false],
-        ["Synced", false],
         ["Remote", true],
+        ["Synced", false],
       ]);
       expect(screen.getByRole("link", { name: "Add a share in Storage" }).getAttribute("href")).toBe("#/storage");
     });
@@ -1093,7 +1098,8 @@ describe("WorkloadEditor", () => {
       await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
       expect(screen.queryByRole("link", { name: "Add a share in Storage" })).toBeNull();
       await fireEvent.input(folderBox(1), { target: { value: "/media" } });
-      await fireEvent.change(screen.getByLabelText("Folder 1 kept on"), { target: { value: MEDIA_ID } });
+      await fireEvent.change(screen.getByLabelText("Folder 1 kept on"), { target: { value: "remote" } });
+      expect((screen.getByLabelText("Folder 1 share") as HTMLSelectElement).value).toBe(MEDIA_ID);
       await fireEvent.click(tab("File"));
       await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
       expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({
@@ -1125,6 +1131,19 @@ describe("WorkloadEditor", () => {
         return screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       }
 
+      // Keeps folder 1 on the share (the type Remote, then the share), or
+      // Local.
+      async function keepOn(id: string): Promise<void> {
+        if (id === "local") {
+          await fireEvent.change(where(), { target: { value: "local" } });
+          return;
+        }
+        if (where().value !== "remote") {
+          await fireEvent.change(where(), { target: { value: "remote" } });
+        }
+        await fireEvent.change(screen.getByLabelText("Folder 1 share"), { target: { value: id } });
+      }
+
       function readOnlyBox(): HTMLInputElement | null {
         return screen.queryByRole("checkbox", { name: "Folder 1 read-only" }) as HTMLInputElement | null;
       }
@@ -1145,16 +1164,47 @@ describe("WorkloadEditor", () => {
       it("is a box on a Remote folder only", async () => {
         await oneFolder();
         expect(readOnlyBox()).toBeNull();
-        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        await keepOn(MEDIA_ID);
         expect(readOnlyBox()?.checked).toBe(false);
         expect(readOnlyBox()?.disabled).toBe(false);
-        await fireEvent.change(where(), { target: { value: "local" } });
+        await keepOn("local");
         expect(readOnlyBox()).toBeNull();
+      });
+
+      it("shows a Remote folder's type apart from its share", async () => {
+        await oneFolder();
+        await keepOn(MUSIC_ID);
+        expect(where().selectedOptions[0]?.text).toBe("Remote");
+        const share = screen.getByLabelText("Folder 1 share") as HTMLSelectElement;
+        expect(share.selectedOptions[0]?.text).toBe("Music");
+        expect([...share.options].map((o) => o.text)).toEqual(["Media", "Photos", "Music"]);
+      });
+
+      it("hides the share and clears read-only when the folder goes Local", async () => {
+        await oneFolder();
+        await keepOn(MEDIA_ID);
+        await fireEvent.click(readOnlyBox() as HTMLInputElement);
+        await keepOn("local");
+        expect(screen.queryByLabelText("Folder 1 share")).toBeNull();
+        expect(readOnlyBox()).toBeNull();
+        await keepOn(MEDIA_ID);
+        expect(readOnlyBox()?.checked).toBe(false);
+      });
+
+      it("picks the first share when the folder goes Remote, and ticks a read-only one", async () => {
+        const view = viewOf();
+        view.shares = [PHOTOS, MEDIA];
+        renderEditor("#/workloads/new", view);
+        await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
+        await fireEvent.change(where(), { target: { value: "remote" } });
+        expect((screen.getByLabelText("Folder 1 share") as HTMLSelectElement).value).toBe(PHOTOS_ID);
+        expect(readOnlyBox()?.checked).toBe(true);
+        expect(readOnlyBox()?.disabled).toBe(true);
       });
 
       it("ticked, keeps the folder read-only, which the next file carries", async () => {
         const fileFromFields = await oneFolder();
-        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        await keepOn(MEDIA_ID);
         await fireEvent.click(readOnlyBox() as HTMLInputElement);
         await fireEvent.click(tab("File"));
         await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
@@ -1165,20 +1215,20 @@ describe("WorkloadEditor", () => {
 
       it("stays ticked from one writable share to another, and clears off the shares", async () => {
         await oneFolder();
-        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        await keepOn(MEDIA_ID);
         await fireEvent.click(readOnlyBox() as HTMLInputElement);
-        await fireEvent.change(where(), { target: { value: MUSIC_ID } });
+        await keepOn(MUSIC_ID);
         expect(readOnlyBox()?.checked).toBe(true);
-        await fireEvent.change(where(), { target: { value: "local" } });
-        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        await keepOn("local");
+        await keepOn(MEDIA_ID);
         expect(readOnlyBox()?.checked).toBe(false);
       });
 
       it("is checked and greyed on a read-only share, which adds nothing to the line", async () => {
         const fileFromFields = await oneFolder();
-        await fireEvent.change(where(), { target: { value: MEDIA_ID } });
+        await keepOn(MEDIA_ID);
         await fireEvent.click(readOnlyBox() as HTMLInputElement);
-        await fireEvent.change(where(), { target: { value: PHOTOS_ID } });
+        await keepOn(PHOTOS_ID);
         expect(readOnlyBox()?.checked).toBe(true);
         expect(readOnlyBox()?.disabled).toBe(true);
         await fireEvent.click(tab("File"));
@@ -1234,8 +1284,8 @@ describe("WorkloadEditor", () => {
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
         expect([...where(1).options].map((o) => [o.text, o.disabled])).toEqual([
           ["Local", false],
-          ["Synced", false],
           ["Remote", true],
+          ["Synced", false],
         ]);
         expect(screen.getByText("Synced: kept on store nodes")).toBeTruthy();
         await fireEvent.input(folderBox(1), { target: { value: "/config" } });
@@ -1249,24 +1299,24 @@ describe("WorkloadEditor", () => {
       it("is open with one node listed", async () => {
         await editing([WORKER_ID]);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
-        expect(where(1).options[1]?.disabled).toBe(false);
+        expect(where(1).options[2]?.disabled).toBe(false);
         expect(screen.getByText("Synced: kept on store nodes")).toBeTruthy();
       });
 
       it("is open with a non-Linux node checked", async () => {
         await editing([LEADER_ID, WORKER_ID, ELIGIBLE_ID]);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
-        expect(where(1).options[1]?.disabled).toBe(false);
+        expect(where(1).options[2]?.disabled).toBe(false);
         expect(screen.getByText("Synced: kept on store nodes")).toBeTruthy();
       });
 
       it("is greyed, saying why, for more than one copy", async () => {
         await editing([LEADER_ID, WORKER_ID], {}, 2);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
-        expect(where(1).options[1]?.disabled).toBe(true);
+        expect(where(1).options[2]?.disabled).toBe(true);
         expect(screen.getByText(ONE_COPY)).toBeTruthy();
         await fireEvent.input(copiesBox(), { target: { value: "1" } });
-        expect(where(1).options[1]?.disabled).toBe(false);
+        expect(where(1).options[2]?.disabled).toBe(false);
         expect(screen.queryByText(ONE_COPY)).toBeNull();
       });
 
@@ -1303,7 +1353,10 @@ describe("WorkloadEditor", () => {
       renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
-      expect(where.selectedOptions[0]?.text).toBe("Unknown share");
+      expect(where.selectedOptions[0]?.text).toBe("Remote");
+      expect(where.options[1]?.disabled).toBe(false);
+      const share = screen.getByLabelText("Folder 1 share") as HTMLSelectElement;
+      expect(share.selectedOptions[0]?.text).toBe("Unknown share");
     });
 
     it("shows an existing container's folders", async () => {

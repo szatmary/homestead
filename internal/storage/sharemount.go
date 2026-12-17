@@ -60,7 +60,7 @@ type mountedShare struct {
 
 func (c *client) newShareMount(sh *pb.StorageShare) *shareMount {
 	return &shareMount{
-		c: c, id: sh.GetId(), point: nodefiles.ShareMountPoint(c.dir, sh.GetId()),
+		c: c, id: sh.GetId(), point: nodefiles.ShareMountPoint(c.run, sh.GetId()),
 		wake:  make(chan struct{}, 1),
 		share: sh,
 	}

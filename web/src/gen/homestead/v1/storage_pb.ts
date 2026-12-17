@@ -59,7 +59,7 @@ export type FileCallRequest = Message<"homestead.v1.FileCallRequest"> & {
   flags?: FileOpenFlags | undefined;
 
   /**
-   * the mode bits asked for: setuid and setgid are never set
+   * the mode bits asked for: setuid is never set, nor setgid on a file
    *
    * @generated from field: uint32 mode = 7;
    */
@@ -207,8 +207,8 @@ export const FileOpenFlagsSchema: GenMessage<FileOpenFlags> = /*@__PURE__*/
 
 /**
  * FileSetattr changes a file's attributes; each field that is set is
- * changed. A file's owner is never changed, and setuid and setgid are never
- * set.
+ * changed. A file's owner is never changed, setuid is never set, nor
+ * setgid on a file.
  *
  * @generated from message homestead.v1.FileSetattr
  */
