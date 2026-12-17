@@ -307,3 +307,39 @@ func TestViewNoSyncedCopies(t *testing.T) {
 		t.Errorf("the copies = %v, want none", got)
 	}
 }
+
+// A copy whose node is connected, but whose services haven't answered
+// their daemon for membership.DownAfter, as the node's heartbeat says, is
+// down: those services serve nothing, and the Doctor's Services row says
+// so too. This node's own copy is judged by its own report.
+func TestViewSyncedCopyOfSilentServicesIsDown(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	hub1, hub2 := uuid.New(), uuid.New()
+	n.addLeaderEligible(t, hub1, "hub1")
+	n.addLeaderEligible(t, hub2, "hub2")
+	create(t, s, "db", syncedFile(hub1))
+	n.own(t, "db", hub1)
+	at := func(folder string) membership.MirrorPosition {
+		return membership.MirrorPosition{Container: "db", Folder: folder, Owner: hub1, Generation: 1, LogNumber: 1, Applied: 5}
+	}
+	positions := []membership.MirrorPosition{at("/config"), at("/data")}
+	n.hear(hub1, membership.Report{Mirrors: positions})
+	n.hear(hub2, membership.Report{Mirrors: positions, ServicesSilentFor: membership.DownAfter})
+	n.setReport(membership.Report{Mirrors: positions, ServicesSilentFor: membership.DownAfter - time.Second})
+	want := []syncedRow{
+		{"hub1", "/data", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+		{"hub2", "/data", pb.SyncedState_SYNCED_STATE_DOWN},
+		{"self", "/data", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+		{"hub1", "/config", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+		{"hub2", "/config", pb.SyncedState_SYNCED_STATE_DOWN},
+		{"self", "/config", pb.SyncedState_SYNCED_STATE_IN_SYNC},
+	}
+	if got := syncedRows(t, s); !slices.Equal(got, want) {
+		t.Fatalf("with hub2's services silent, the copies = %v\nwant %v", got, want)
+	}
+	n.setReport(membership.Report{Mirrors: positions, ServicesSilentFor: membership.DownAfter})
+	if got := syncedRows(t, s); got[2].state != pb.SyncedState_SYNCED_STATE_DOWN {
+		t.Errorf("with this node's services silent, its copy of /data is %v, want down", got[2].state)
+	}
+}

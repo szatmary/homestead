@@ -3280,7 +3280,7 @@ export enum SyncedState {
   CATCHING_UP = 3,
 
   /**
-   * the node is not connected
+   * the node is not connected, or its services haven't answered its daemon for membership.DownAfter: they serve nothing
    *
    * @generated from enum value: SYNCED_STATE_DOWN = 4;
    */

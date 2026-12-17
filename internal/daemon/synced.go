@@ -351,16 +351,15 @@ func (c *Core) servicesSilentFor() time.Duration {
 
 // servicesSilent returns how long node id's services have gone without
 // answering their daemon, as this node knows at now: its own as its feed
-// says (servicesSilentFor), and a peer's as its latest heartbeat said,
-// plus the time since that heartbeat arrived, if it said they were silent
-// at all. A silence under membership.DownAfter, as rounds come every
-// membership.Interval, is none: the services answer.
+// says (servicesSilentFor), and a peer's as its latest heartbeat says
+// (membership.Peer.ServicesSilent). A silence under membership.DownAfter,
+// as rounds come every membership.Interval, is none: the services answer.
 func (c *Core) servicesSilent(id uuid.UUID, now time.Time) time.Duration {
 	var silent time.Duration
 	if id == c.id.ID {
 		silent = c.servicesSilentFor()
-	} else if p, heard := c.table.Peer(id); heard && p.ServicesSilentFor > 0 {
-		silent = p.ServicesSilentFor + now.Sub(p.LastSeen)
+	} else if p, heard := c.table.Peer(id); heard {
+		silent = p.ServicesSilent(now)
 	}
 	if silent < membership.DownAfter {
 		return 0

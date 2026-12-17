@@ -2,6 +2,7 @@ package api
 
 import (
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -12,11 +13,11 @@ import (
 
 // copySight is what the nodes say of their copies of Synced folders at one
 // moment: this node's own positions and each peer's from its latest
-// heartbeat, connected or not, and which nodes are connected.
+// heartbeat, up or not, and which nodes are up.
 type copySight struct {
-	connected map[uuid.UUID]bool                        // this node, and the peers connected now
-	heard     map[uuid.UUID][]membership.MirrorPosition // by node: each copy's position, as it last reported them
-	charges   map[string]records.Synced                 // the synced record of each container that has one, by name
+	up      map[uuid.UUID]bool                        // the nodes whose copies serve now (servesCopies)
+	heard   map[uuid.UUID][]membership.MirrorPosition // by node: each copy's position, as it last reported them
+	charges map[string]records.Synced                 // the synced record of each container that has one, by name
 }
 
 // newCopySight returns what s's node sees of the copies of every node in
@@ -26,14 +27,15 @@ func (s workloadsService) newCopySight(nodes []*pb.NodeRecord) (copySight, error
 	if err != nil {
 		return copySight{}, err
 	}
-	self, table := s.node.ID(), s.node.Table()
+	self, table, now := s.node.ID(), s.node.Table(), s.node.Clock().Now()
+	report := s.node.SelfReport()
 	sight := copySight{
-		connected: map[uuid.UUID]bool{self: true},
-		heard:     map[uuid.UUID][]membership.MirrorPosition{self: s.node.SelfReport().Mirrors},
-		charges:   map[string]records.Synced{},
+		up:      map[uuid.UUID]bool{self: servesCopies(report.ServicesSilentFor)},
+		heard:   map[uuid.UUID][]membership.MirrorPosition{self: report.Mirrors},
+		charges: map[string]records.Synced{},
 	}
 	for _, p := range table.Connected() {
-		sight.connected[p.From] = true
+		sight.up[p.From] = servesCopies(p.ServicesSilent(now))
 	}
 	for _, rec := range nodes {
 		// records.Nodes checked that the id is a UUID in canonical form.
@@ -47,6 +49,12 @@ func (s workloadsService) newCopySight(nodes []*pb.NodeRecord) (copySight, error
 	}
 	return sight, nil
 }
+
+// servesCopies reports whether a connected node whose services have gone
+// silent for silent serves its copies: not once they have been silent for
+// membership.DownAfter, as the daemon counts a silence (its
+// servicesSilent), for silent services serve nothing.
+func servesCopies(silent time.Duration) bool { return silent < membership.DownAfter }
 
 // copiesOf returns each node's copy of each Synced folder of the container
 // called name, whose fields are fields, as the API reports them: folder by
@@ -94,7 +102,7 @@ func (c copySight) copiesOf(name string, fields *pb.WorkloadFields, nodes map[st
 				NodeId:   rec.GetId(),
 				NodeName: rec.GetName(),
 				Folder:   folder,
-				State:    judge.state(id, c.connected[id], p),
+				State:    judge.state(id, c.up[id], p),
 			})
 		}
 	}
@@ -134,8 +142,9 @@ type yardstick struct {
 	generation uint64                    // the synced record's generation, from 1; 0 with no record
 }
 
-// state returns how p, node's copy, stands: down when node isn't
-// connected; catching up when the copy differs or is partly copied, as only
+// state returns how p, node's copy, stands: down when node isn't up (not
+// connected, or its services silent); catching up when the copy differs or
+// is partly copied, as only
 // a copy not in charge can be, or holds calls of a later generation than
 // the record's, which a catch-up from the copy in charge throws away; for
 // the copy in charge, not synced when it says so, and in sync otherwise;
@@ -146,10 +155,10 @@ type yardstick struct {
 // nodes report at different moments, so a copy that took the calls of the
 // copy in charge since its last report is ahead of it; and in a takeover
 // the copy the copy in charge catches up from is ahead of it.
-func (y yardstick) state(node uuid.UUID, connected bool, p membership.MirrorPosition) pb.SyncedState {
+func (y yardstick) state(node uuid.UUID, up bool, p membership.MirrorPosition) pb.SyncedState {
 	isOwner := y.owner != uuid.Nil && node == y.owner
 	switch {
-	case !connected:
+	case !up:
 		return pb.SyncedState_SYNCED_STATE_DOWN
 	case p.CatchingUp || p.Differs, y.generation > 0 && p.Generation > y.generation:
 		return pb.SyncedState_SYNCED_STATE_CATCHING_UP

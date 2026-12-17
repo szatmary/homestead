@@ -38,6 +38,17 @@ type Peer struct {
 	Ranked bool
 }
 
+// ServicesSilent returns how long p's services have gone without answering
+// their daemon, as this node knows at now: as p's latest heartbeat said,
+// plus the time since that heartbeat arrived, if it said they were silent
+// at all; 0 if it didn't.
+func (p Peer) ServicesSilent(now time.Time) time.Duration {
+	if p.ServicesSilentFor == 0 {
+		return 0
+	}
+	return p.ServicesSilentFor + now.Sub(p.LastSeen)
+}
+
 // storePeer reports whether p, a connected peer, is one this node keeps its
 // store in step with: ranked and not skewed.
 func (p Peer) storePeer() bool { return p.Ranked && !p.Skewed }
