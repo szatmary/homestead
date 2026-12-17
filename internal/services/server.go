@@ -8,6 +8,7 @@
 // The files split it:
 //   - server.go: Run, the server, and ServicesService;
 //   - port.go: the port's certificate, and the token every call carries;
+//   - datasize.go: how much data the services keep, as Status says;
 //   - nodes.go: how the services and other nodes reach each other, through
 //     their daemons;
 //   - synced.go: the Synced folders the services keep, and their
