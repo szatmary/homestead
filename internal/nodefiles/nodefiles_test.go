@@ -1126,3 +1126,16 @@ func TestListenSocketRefusesAFile(t *testing.T) {
 		t.Fatalf("ListenSocket where a file is = %v, want it refused, naming the file", err)
 	}
 }
+
+// A socket whose folder is a file can't be listened on: the error names the
+// path once.
+func TestListenSocketUnderAFileNamesItOnce(t *testing.T) {
+	file := filepath.Join(socketDir(t), "f")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := StorageSocketPath(file)
+	if _, err := ListenSocket(path); err == nil || strings.Count(err.Error(), path) != 1 {
+		t.Fatalf("ListenSocket under a file = %v, want an error naming %s once", err, path)
+	}
+}

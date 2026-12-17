@@ -591,7 +591,8 @@ const socketMode = 0o600
 // ListenSocket listens on the Unix socket at path, mode 0600. A socket left
 // there by a process that stopped without removing it is replaced; one that
 // a process still serves, or a file that is not a socket, is an error naming
-// it.
+// it. Every error names path once: the errors of the calls on it name it
+// already, and are wrapped without it.
 func ListenSocket(path string) (net.Listener, error) {
 	// The kernel's limit, with room for the terminating NUL.
 	if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; len(path) > limit {
@@ -602,10 +603,10 @@ func ListenSocket(path string) (net.Listener, error) {
 	}
 	ln, err := net.Listen("unix", path)
 	if err != nil {
-		return nil, fmt.Errorf("nodefiles: listen on %s: %w", path, err)
+		return nil, fmt.Errorf("nodefiles: %w", err)
 	}
 	if err := os.Chmod(path, socketMode); err != nil {
-		return nil, errors.Join(fmt.Errorf("nodefiles: the socket %s: %w", path, err), ln.Close())
+		return nil, errors.Join(fmt.Errorf("nodefiles: the socket's mode: %w", err), ln.Close())
 	}
 	return ln, nil
 }
@@ -619,7 +620,7 @@ func removeStaleSocket(path string) error {
 	case errors.Is(err, os.ErrNotExist):
 		return nil
 	case err != nil:
-		return fmt.Errorf("nodefiles: the socket %s: %w", path, err)
+		return fmt.Errorf("nodefiles: the socket: %w", err)
 	case info.Mode().Type() != os.ModeSocket:
 		return fmt.Errorf("nodefiles: %s, where a socket goes, is not a socket: move it away", path)
 	}
@@ -628,7 +629,7 @@ func removeStaleSocket(path string) error {
 	case err == nil:
 		return errors.Join(fmt.Errorf("nodefiles: another homestead process serves %s: stop it first", path), conn.Close())
 	case !errors.Is(err, syscall.ECONNREFUSED):
-		return fmt.Errorf("nodefiles: check whether another homestead process serves %s: %w", path, err)
+		return fmt.Errorf("nodefiles: check whether another homestead process serves the socket: %w", err)
 	}
 	if err := os.Remove(path); err != nil {
 		return fmt.Errorf("nodefiles: remove the socket that a stopped process left: %w", err)
