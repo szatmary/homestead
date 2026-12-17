@@ -61,9 +61,11 @@ Only a Remote folder can be read-only.
 In the container, every file in a folder shows as owned by the user and
 group of the process that looks, so the container can use it whatever user
 it runs as. `chown` succeeds and changes nothing. The permission bits are
-real. On the node's disk, the files belong to the `homestead` account. Each
-container has the 65536 user and group IDs of a Linux image, `nobody` and
-`nogroup` included.
+real. On the node's disk, the files belong to the `homestead` account,
+but for Synced copies: they are in the services' volume, owned by one of
+the account's sub-IDs, the services container's. On a Mac, they are inside
+Podman's VM. Each container has the 65536 user and group IDs of a Linux
+image, `nobody` and `nogroup` included.
 
 ## Local folders
 
