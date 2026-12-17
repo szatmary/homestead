@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/hostfolder"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/rootfix"
@@ -323,15 +324,39 @@ func TestFixNeedsRoot(t *testing.T) {
 	}
 }
 
-// On a system that is not Linux, nothing that fix knows of can be wrong: it
-// looks at nothing.
-func TestFixOnASystemThatIsNotLinux(t *testing.T) {
-	m := &machine{} // nothing installed, no os-release
+// On a Mac with Podman, nothing that fix knows of can be wrong: it looks at
+// no package, port or device, which only Linux has.
+func TestFixOnAMacWithPodman(t *testing.T) {
+	m := &machine{files: map[string]string{rootfix.MacPodmanPath: ""}} // no os-release
 	u := fixUser(t, m, []uint32{80}, true, true)
 	u.env.Linux = false
 	r := u.run("y\n", "fix")
 	if r.code != 0 || r.stdout != "Nothing to fix on this machine.\n" || len(m.ran) != 0 {
 		t.Errorf("homestead fix = %v, ran %q; want exit 0, only that nothing is to fix", r, m.ran)
+	}
+}
+
+// On a Mac with no Podman, fix installs it, with Podman's own installer,
+// which runs the services container of a leader-eligible Mac.
+func TestFixInstallsPodmanOnAMac(t *testing.T) {
+	m := &machine{}
+	u := fixUser(t, m, []uint32{80}, true, true)
+	u.env.Linux = false
+	r := u.run("y\n", "fix")
+	var shown []string
+	for _, command := range rootfix.MacPodmanCommands() {
+		shown = append(shown, doctor.CommandLine(command))
+	}
+	want := "Podman: podman is not installed\n  " + strings.Join(shown, "\n  ") + "\nRun these? [y/N] "
+	if r.code != 0 || !strings.HasPrefix(r.stdout, want) {
+		t.Errorf("homestead fix = %v, want exit 0 starting %q", r, want)
+	}
+	var ran []string
+	for _, command := range rootfix.MacPodmanCommands() {
+		ran = append(ran, strings.Join(command, " "))
+	}
+	if !slices.Equal(m.ran, ran) {
+		t.Errorf("ran %q, want %q in order", m.ran, ran)
 	}
 }
 
@@ -1092,7 +1117,7 @@ func TestFixShareFoldersWithoutTheDaemonsList(t *testing.T) {
 // opened. A folder that needs Full Disk Access is said, with where to give
 // it.
 func TestFixShareFoldersOnAMac(t *testing.T) {
-	m := &machine{account: "_homestead", shareFolders: map[string]*fakeFolder{"/Volumes/Media": {path: "/Volumes/Media"}}}
+	m := &machine{account: "_homestead", shareFolders: map[string]*fakeFolder{"/Volumes/Media": {path: "/Volumes/Media"}}, files: map[string]string{rootfix.MacPodmanPath: ""}}
 	m.folders = [][]*pb.LocalShareFolder{
 		{{Path: "/Users/media/Desktop/films", Problem: fullDiskAccess}, {Path: "/Volumes/Media", Problem: cantWrite}},
 		{{Path: "/Users/media/Desktop/films", Problem: fullDiskAccess}, {Path: "/Volumes/Media"}},

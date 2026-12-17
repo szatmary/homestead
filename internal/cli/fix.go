@@ -31,7 +31,8 @@ const nothingToFix = "Nothing to fix on this machine."
 // and writes and runs them once the user agrees, or at once with --yes. It
 // writes and runs only what rootfix builds: the daemon tells it port
 // numbers, devices and folders, which it checks, and nothing else. A
-// machine that is not Linux, a Mac, has only its share folders to fix.
+// machine that is not Linux, a Mac, has only Podman and its share folders
+// to fix.
 func (c *invocation) fix(args []string) error {
 	var yes bool
 	d, _, err := c.localDaemon("fix", args, NoOperand, func(flags *flag.FlagSet) {
@@ -44,13 +45,14 @@ func (c *invocation) fix(args []string) error {
 	if !c.env.Root {
 		return errors.New("homestead fix needs root: run " + doctor.FixCommand)
 	}
-	var said bool
-	var reported error // a step's Reported error: the next step runs all the same
-	if c.env.Linux {
-		if said, err = c.fixSystem(d, yes); err != nil && !errors.Is(err, ErrReported) {
-			return err
-		}
-		reported = err
+	fixes, err := c.systemFixes(d)
+	if err != nil {
+		return err
+	}
+	// A step's Reported error: the next step runs all the same.
+	said, reported := c.applyFixes(fixes, yes)
+	if reported != nil && !errors.Is(reported, ErrReported) {
+		return reported
 	}
 	saidFolders, err := c.fixShareFolders(d, yes)
 	if err != nil && !errors.Is(err, ErrReported) {
@@ -62,18 +64,27 @@ func (c *invocation) fix(args []string) error {
 	return errors.Join(reported, err)
 }
 
-// fixSystem is the fix of what Linux needs: packages, low ports and
-// devices. It reports whether it found anything to say.
-func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
+// systemFixes returns what root can set right on this machine, past its
+// share folders: on Linux, packages, low ports and devices (linuxFixes); on
+// a Mac, Podman (macFixes).
+func (c *invocation) systemFixes(d *daemonClient) ([]rootfix.Fix, error) {
+	if c.env.Linux {
+		return c.linuxFixes(d)
+	}
+	return c.macFixes()
+}
+
+// linuxFixes returns what Linux needs: packages, low ports and devices.
+func (c *invocation) linuxFixes(d *daemonClient) ([]rootfix.Fix, error) {
 	fixes, err := c.packageFixes()
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	ports, err := d.local.Ports(context.Background(), &pb.LocalServicePortsRequest{})
 	if err == nil {
 		more, err := c.portFixes(ports.GetPorts())
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		fixes = append(fixes, more...)
 	} else {
@@ -83,12 +94,33 @@ func (c *invocation) fixSystem(d *daemonClient, yes bool) (bool, error) {
 	if err == nil {
 		more, err := c.deviceFixes(shares.GetShares())
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		fixes = append(fixes, more...)
 	} else {
 		fmt.Fprintf(c.out, "This machine's daemon didn't list its devices (%s), so none are fixed.\n", daemonError(err))
 	}
+	return fixes, nil
+}
+
+// macFixes returns the fix of a Mac with no Podman at rootfix.MacPodmanPath,
+// which runs the services container of a leader-eligible Mac: Podman's own
+// installer (rootfix.MacPodmanCommands).
+func (c *invocation) macFixes() ([]rootfix.Fix, error) {
+	_, err := fs.Stat(c.env.FS, strings.TrimPrefix(rootfix.MacPodmanPath, "/"))
+	switch {
+	case err == nil:
+		return nil, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, fmt.Errorf("look for Podman: %w", err)
+	}
+	return []rootfix.Fix{{Check: doctor.PodmanCheck, Found: "podman is not installed", Commands: rootfix.MacPodmanCommands()}}, nil
+}
+
+// applyFixes shows fixes, and writes their files and runs their commands
+// once the user agrees, or at once with yes. It reports whether it had
+// anything to say.
+func (c *invocation) applyFixes(fixes []rootfix.Fix, yes bool) (bool, error) {
 	if len(fixes) == 0 {
 		return false, nil
 	}
@@ -185,7 +217,7 @@ func (c *invocation) packageFixes() ([]rootfix.Fix, error) {
 		pkg     rootfix.Package
 		check   string
 	}{
-		{"podman", rootfix.Podman, "Podman"},
+		{"podman", rootfix.Podman, doctor.PodmanCheck},
 		{"newuidmap", rootfix.Uidmap, "User namespaces"},
 	} {
 		if _, err := c.env.LookPath(p.program); err == nil {

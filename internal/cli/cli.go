@@ -128,7 +128,7 @@ type Env struct {
 	// secret's value is then read from it with echo off.
 	IsTerminal bool
 	// Linux says that this machine runs Linux; otherwise it is a Mac, on
-	// which homestead fix fixes share folders alone.
+	// which homestead fix fixes Podman and share folders alone.
 	Linux bool
 	// Root says that the tool runs as root, which homestead fix needs.
 	Root bool
@@ -140,7 +140,7 @@ type Env struct {
 	// homestead fix looks at the machine: it reads /etc/os-release, the
 	// lowest port a process without root may listen on, the devices, the
 	// rules file and the mounts, and looks for Podman, newuidmap, setfacl
-	// and nvidia-ctk.
+	// and nvidia-ctk; on a Mac, for Podman at rootfix.MacPodmanPath.
 	FS       fs.FS
 	ACL      func(path string) ([]byte, error)
 	LookPath func(program string) (string, error)
