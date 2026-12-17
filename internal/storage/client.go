@@ -58,9 +58,10 @@ const retryPause = time.Second
 // starts (clearDeadMounts). Once its socket listens, it tells systemd it is
 // ready, if systemd runs it: its unit is Type=notify, so a start of the unit
 // ends only once the client answers.
-// The nodes of shares are dialed with dial.
-func RunClient(ctx context.Context, dataDir string, dial transport.Dialer, log *slog.Logger) error {
-	if err := clearDeadMounts(dataDir, log); err != nil {
+// The nodes of shares are dialed with dial. Its mount points are in the run
+// directory run (nodefiles.RunDir).
+func RunClient(ctx context.Context, dataDir, run string, dial transport.Dialer, log *slog.Logger) error {
+	if err := clearDeadMounts(run, log); err != nil {
 		return err
 	}
 	ln, err := nodefiles.ListenSocket(nodefiles.StorageSocketPath(dataDir))
@@ -70,7 +71,7 @@ func RunClient(ctx context.Context, dataDir string, dial transport.Dialer, log *
 	if _, err := daemon.SdNotify(false, daemon.SdNotifyReady); err != nil {
 		return errors.Join(fmt.Errorf("storage: tell systemd the storage-client is ready: %w", err), ln.Close())
 	}
-	c := newClient(dataDir, dial, clock.Real(), log)
+	c := newClient(dataDir, run, dial, clock.Real(), log)
 	rpc := connect.NewServer()
 	pbconnect.RegisterStorageClientServiceHandler(rpc, c)
 	mux := http.NewServeMux()
@@ -104,17 +105,17 @@ func NewLocalClient(dataDir string) pbconnect.StorageClientServiceClient {
 	return pbconnect.NewStorageClientServiceClient(connect.NewClient(connecthttp.NewTransport(client, "http://homestead")))
 }
 
-// clearDeadMounts clears the mount points in dir that an earlier
-// storage-client left: of containers' Local folders, and of shares. It
-// unmounts each one left mounted as it ended: with no server, it answers
+// clearDeadMounts clears the mount points in run, the run directory, that an
+// earlier storage-client left: of containers' Local folders, and of shares.
+// It unmounts each one left mounted as it ended: with no server, it answers
 // every call with ENOTCONN. It then removes each point that isn't mounted,
 // as one left by a power loss, or one it failed to remove: a unit started
 // outside the reconciler would bind it, and what it wrote there would be
 // hidden under the mount later. Only an empty directory is removed (rmdir),
 // never one mounted: a point that stays is logged.
-func clearDeadMounts(dir string, log *slog.Logger) error {
+func clearDeadMounts(run string, log *slog.Logger) error {
 	var points []string
-	containers, err := readDirIfAny(nodefiles.MountsDir(dir))
+	containers, err := readDirIfAny(nodefiles.MountsDir(run))
 	if err != nil {
 		return err
 	}
@@ -125,7 +126,7 @@ func clearDeadMounts(dir string, log *slog.Logger) error {
 		}
 		points = append(points, paths...)
 	}
-	sharePoints, err := readDirIfAny(nodefiles.SharesDir(dir))
+	sharePoints, err := readDirIfAny(nodefiles.SharesDir(run))
 	if err != nil {
 		return err
 	}
@@ -163,7 +164,8 @@ func readDirIfAny(dir string) ([]string, error) {
 // client is StorageClientService: the mounts the daemon wants, by
 // container, and the shares they use.
 type client struct {
-	dir     string
+	dir     string       // the data directory
+	run     string       // the run directory, of the mount points
 	h3      *http.Client // calls the nodes of shares, and of Synced folders' copies (transport.NodeH3Client)
 	clock   clock.Clock
 	log     *slog.Logger
@@ -184,15 +186,16 @@ type client struct {
 
 var _ pbconnect.StorageClientServiceHandler = (*client)(nil)
 
-// newClient returns the client of the node whose data directory is dir,
-// which calls the nodes of shares with the node certificate there, dialing
+// newClient returns the client of the node whose data directory is dir, and
+// run directory run, which calls the nodes of shares with the node
+// certificate there, dialing
 // them with dial, and keeps time by clk. Its QUIC client is never closed:
 // the storage-client's process ends as RunClient returns.
-func newClient(dir string, dial transport.Dialer, clk clock.Clock, log *slog.Logger) *client {
+func newClient(dir, run string, dial transport.Dialer, clk clock.Clock, log *slog.Logger) *client {
 	creds := &credentials{dir: dir}
 	calls, endCalls := context.WithCancel(context.Background())
 	return &client{
-		dir: dir, h3: transport.NodeH3Client(dial, creds.certificate, creds.verifier).Client, clock: clk, log: log, handles: newHandleSource(),
+		dir: dir, run: run, h3: transport.NodeH3Client(dial, creds.certificate, creds.verifier).Client, clock: clk, log: log, handles: newHandleSource(),
 		calls: calls, endCalls: endCalls,
 		mounts: map[string]*mount{}, shares: map[string]*shareMount{},
 	}

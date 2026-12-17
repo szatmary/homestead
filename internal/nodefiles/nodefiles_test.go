@@ -1049,8 +1049,9 @@ func TestStoragePaths(t *testing.T) {
 		{LocalFolder("/d", "db", "/data/config"), "/d/local/db/data-config"},
 		// A dash in the path is escaped, so the two can't collide.
 		{LocalFolder("/d", "db", "/data-config"), `/d/local/db/data\x2dconfig`},
-		{MountPoint("/d", "db", "/data"), "/d/mounts/db/2f64617461"},
-		{ShareMountPoint("/d", "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"), "/d/shares/7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"},
+		{RunDir("/run/user/990"), "/run/user/990/homestead"},
+		{MountPoint("/r", "db", "/data"), "/r/mounts/db/2f64617461"},
+		{ShareMountPoint("/r", "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"), "/r/shares/7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"},
 	} {
 		if tc.got != tc.want {
 			t.Errorf("got %q, want %q", tc.got, tc.want)

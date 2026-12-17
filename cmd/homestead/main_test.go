@@ -147,8 +147,19 @@ func TestDaemonPrintsItsExitErrorWithNoLogFile(t *testing.T) {
 // daemon does with one it cannot make.
 func TestStorageClientRefusesAMissingDataDir(t *testing.T) {
 	dataDir := failingDataDir(t)
-	code, _, stderr := homestead(t, "storage-client", "--data-dir", dataDir)
+	code, _, stderr := homestead(t, "storage-client", "--data-dir", dataDir, "--run-dir", t.TempDir())
 	if code != 1 || strings.Count(stderr, dataDir) != 1 || !strings.Contains(stderr, "homestead: ") {
 		t.Errorf("the storage-client exited %d, printing %q; want 1, printing its error once", code, stderr)
+	}
+}
+
+// The daemon names the storage-client's run directory: one left out, or not
+// absolute, is an error, and it exits 1.
+func TestStorageClientNeedsAnAbsoluteRunDir(t *testing.T) {
+	for _, runDir := range []string{"", "run"} {
+		code, _, stderr := homestead(t, "storage-client", "--data-dir", t.TempDir(), "--run-dir", runDir)
+		if code != 1 || !strings.Contains(stderr, "homestead: storage-client: --run-dir") {
+			t.Errorf("--run-dir %q: the storage-client exited %d, printing %q; want 1, naming --run-dir", runDir, code, stderr)
+		}
 	}
 }

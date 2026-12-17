@@ -109,7 +109,7 @@ func (f *fakeSystemd) Close() { f.closed = true }
 func testEngine(t *testing.T, dir string, sd *fakeSystemd) *engine {
 	t.Helper()
 	dataDir := t.TempDir()
-	e := newEngine(dataDir)
+	e := newEngine(dataDir, testRunDir)
 	e.dir = dir
 	e.root = t.TempDir()
 	e.sys = os.DirFS(e.root)
@@ -862,7 +862,7 @@ func TestEngineDirectories(t *testing.T) {
 	}
 
 	data := t.TempDir()
-	w := newEngine(data)
+	w := newEngine(data, testRunDir)
 	w.connect = func(context.Context) (systemd, error) { return &fakeSystemd{}, nil }
 	if _, err := w.Write(context.Background(), workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=docker.io/library/nginx\n")}); err != nil {
 		t.Fatal(err)
@@ -945,7 +945,7 @@ func TestStartStorageClientWritesUnit(t *testing.T) {
 		"\n" +
 		"[Service]\n" +
 		"Type=notify\n" +
-		"ExecStart=" + testBinary + " storage-client --data-dir " + e.dataDir + "\n" +
+		"ExecStart=" + testBinary + " storage-client --data-dir " + e.dataDir + " --run-dir " + testRunDir + "\n" +
 		"Restart=always\n" +
 		"RestartSec=2s\n" +
 		"UMask=0077\n"

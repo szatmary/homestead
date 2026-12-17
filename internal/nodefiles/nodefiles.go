@@ -54,12 +54,13 @@ const (
 
 // The folders of containers' storage in the data directory: the Local folders
 // the node keeps for containers, its copies of their Synced folders and
-// those folders' logs, and the mount points of the storage-client: of
-// containers' Local and Synced folders, and of shares.
+// those folders' logs. In the run directory (RunDir): the mount points of the
+// storage-client, of containers' Local and Synced folders, and of shares.
 const (
 	localDir     = "local"
 	syncedDir    = "synced"
 	syncedLogDir = "synced-log"
+	runDir       = "homestead"
 	mountsDir    = "mounts"
 	sharesDir    = "shares"
 )
@@ -232,23 +233,32 @@ func SyncedLog(dir, container, path string) string {
 	return filepath.Join(SyncedLogDir(dir, container), unit.UnitNamePathEscape(path))
 }
 
-// MountsDir is the folder, in dir, of the storage-client's mount points: a
-// folder for each container, holding one for each path.
-func MountsDir(dir string) string { return filepath.Join(dir, mountsDir) }
+// RunDir is Homestead's folder in runtime, the homestead account's runtime
+// folder ($XDG_RUNTIME_DIR): the run directory, of the storage-client's mount
+// points. They aren't in the data directory: AppArmor's profile of
+// fusermount3 (Ubuntu 26.04) refuses a mount under /var/lib, and allows one
+// under /run/user/<uid>. A mount point lasts no longer than the machine runs.
+func RunDir(runtime string) string { return filepath.Join(runtime, runDir) }
 
-// MountPoint is where the storage-client, in dir, mounts path, a Local or
-// Synced path in container: its name is the path's bytes in hex.
-func MountPoint(dir, container, path string) string {
-	return filepath.Join(MountsDir(dir), container, hex.EncodeToString([]byte(path)))
+// MountsDir is the folder, in the run directory run, of the storage-client's
+// mount points: a folder for each container, holding one for each path.
+func MountsDir(run string) string { return filepath.Join(run, mountsDir) }
+
+// MountPoint is where the storage-client, of the run directory run, mounts
+// path, a Local or Synced path in container: its name is the path's bytes in
+// hex.
+func MountPoint(run, container, path string) string {
+	return filepath.Join(MountsDir(run), container, hex.EncodeToString([]byte(path)))
 }
 
-// SharesDir is the folder, in dir, of the storage-client's mount points of
-// shares: one for each share this node's containers use.
-func SharesDir(dir string) string { return filepath.Join(dir, sharesDir) }
+// SharesDir is the folder, in the run directory run, of the storage-client's
+// mount points of shares: one for each share this node's containers use.
+func SharesDir(run string) string { return filepath.Join(run, sharesDir) }
 
-// ShareMountPoint is where the storage-client, in dir, mounts the share whose
-// ID is id, once for every container that uses it: each binds it.
-func ShareMountPoint(dir, id string) string { return filepath.Join(SharesDir(dir), id) }
+// ShareMountPoint is where the storage-client, of the run directory run,
+// mounts the share whose ID is id, once for every container that uses it:
+// each binds it.
+func ShareMountPoint(run, id string) string { return filepath.Join(SharesDir(run), id) }
 
 // NewIdentity generates a fresh identity with a new UUID and new keys.
 func NewIdentity(name string) (*Identity, error) {

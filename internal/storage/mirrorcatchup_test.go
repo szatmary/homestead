@@ -100,7 +100,7 @@ func storageClientOf(t *testing.T) (*client, pbconnect.StorageClientServiceClien
 // it is nil, and a client of it, as the daemon's MirrorServer calls it.
 func storageClientAt(t *testing.T, dir string, h3 *http.Client) (*client, pbconnect.StorageClientServiceClient) {
 	t.Helper()
-	c := newClient(dir, failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
+	c := newClient(dir, testRunDir(dir), failingDialer{}, clock.Real(), slog.New(slog.DiscardHandler))
 	if h3 != nil {
 		c.h3 = h3
 	}

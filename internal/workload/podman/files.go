@@ -52,21 +52,22 @@ const storageUnitName = "homestead_storage.service"
 
 // storageUnit is the content of the storage-client's unit: binary, the
 // homestead program, holding the mounts of the containers' folders on the
-// node whose data directory is dataDir, both of which checkUnitPath passed.
+// node whose data directory is dataDir, with its mount points in the run
+// directory runDir, all of which checkUnitPath passed.
 // It is started once the client answers on its socket, which it tells
 // systemd (Type=notify).
 // systemd starts it again 2 seconds after it ends, however it ends, and it
 // makes its files readable by the account alone. It has no [Install]: the
 // engine starts it (StartStorageClient), as the first container with folders
 // needs it.
-func storageUnit(binary, dataDir string) []byte {
+func storageUnit(binary, dataDir, runDir string) []byte {
 	return []byte(Header + "\n" +
 		"[Unit]\n" +
 		"Description=Homestead storage\n" +
 		"\n" +
 		"[Service]\n" +
 		"Type=notify\n" +
-		"ExecStart=" + binary + " storage-client --data-dir " + dataDir + "\n" +
+		"ExecStart=" + binary + " storage-client --data-dir " + dataDir + " --run-dir " + runDir + "\n" +
 		"Restart=always\n" +
 		"RestartSec=2s\n" +
 		"UMask=0077\n")
@@ -119,11 +120,11 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // The Header ends with q's own line ending, as the lines added do: CRLF if
 // q's first line ends so.
 //
-// The storage-client mounts the container's folders: each Local folder is
-// bound from its own mount point (nodefiles.MountPoint), and each Remote
-// folder from its share's mount point (nodefiles.ShareMountPoint), which
-// every container on the node that uses the share binds, read-only for a
-// read-only folder: no container may add the capability to remount it
+// The storage-client mounts the container's folders, in runDir: each Local
+// folder is bound from its own mount point (nodefiles.MountPoint), and each
+// Remote folder from its share's mount point (nodefiles.ShareMountPoint),
+// which every container on the node that uses the share binds, read-only for
+// a read-only folder: no container may add the capability to remount it
 // writable (quadlet.Allow). A container with folders is bound to the
 // storage-client's unit, and starts after it: a client that stops stops the
 // container first. A restart of the client would restart the container too,
@@ -133,7 +134,7 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // is a line of its own. A container with any has the device group, whose ID
 // in the account's namespace is h, mapped in at devices.G (deviceUserNS),
 // and its processes have G among their groups.
-func render(s workload.Spec, dataDir string, devs []string, h uint32) []byte {
+func render(s workload.Spec, dataDir, runDir string, devs []string, h uint32) []byte {
 	q, name := s.Quadlet, s.Name
 	eol := "\n"
 	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
@@ -151,17 +152,17 @@ func render(s workload.Spec, dataDir string, devs []string, h uint32) []byte {
 	file = quadlet.WithKey(file, "Service", "StandardOutput", "append:"+runLogPath(dir, name))
 	file = quadlet.WithKey(file, "Service", "StandardError", "append:"+runLogPath(dir, name))
 	for _, p := range s.Local {
-		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(dataDir, name, p)+":"+p)
+		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(runDir, name, p)+":"+p)
 	}
 	for _, r := range s.Remote {
-		volume := nodefiles.ShareMountPoint(dataDir, r.Share) + ":" + r.Path
+		volume := nodefiles.ShareMountPoint(runDir, r.Share) + ":" + r.Path
 		if r.ReadOnly {
 			volume += ":ro"
 		}
 		file = quadlet.WithLine(file, "Container", "Volume", volume)
 	}
 	for _, p := range s.Synced {
-		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(dataDir, name, p)+":"+p)
+		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(runDir, name, p)+":"+p)
 	}
 	if len(s.Folders()) > 0 {
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)

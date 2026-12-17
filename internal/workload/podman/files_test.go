@@ -18,6 +18,9 @@ import (
 
 const testDataDir = "/var/lib/homestead"
 
+// testRunDir is the run directory the rendered files bind mount points from.
+const testRunDir = "/run/user/990/homestead"
+
 // count returns how many lines of file are exactly line, ignoring a CR.
 func count(file []byte, line string) int {
 	n := 0
@@ -31,7 +34,7 @@ func count(file []byte, line string) int {
 
 func TestRenderLeavesOutStartOrderLines(t *testing.T) {
 	in := "[Unit]\nDescription=x\nAfter=network-online.target\n[Container]\nImage=x\n[Install]\nWantedBy=default.target\n"
-	got := string(render(workload.Spec{Name: "a", Quadlet: []byte(in)}, testDataDir, nil, 0))
+	got := string(render(workload.Spec{Name: "a", Quadlet: []byte(in)}, testDataDir, testRunDir, nil, 0))
 	for _, gone := range []string{"After=", "[Install]", "WantedBy="} {
 		if strings.Contains(got, gone) {
 			t.Errorf("render holds %s: %q", gone, got)
@@ -43,7 +46,7 @@ func TestRenderLeavesOutStartOrderLines(t *testing.T) {
 }
 
 func TestRenderAddsTheEnginesKeys(t *testing.T) {
-	got := render(workload.Spec{Name: "hello", Quadlet: examples.Hello()}, testDataDir, nil, 0)
+	got := render(workload.Spec{Name: "hello", Quadlet: examples.Hello()}, testDataDir, testRunDir, nil, 0)
 	if !bytes.HasPrefix(got, []byte(Header+"\n")) {
 		t.Errorf("render starts %q, want the Header first", got[:min(len(got), 60)])
 	}
@@ -62,28 +65,28 @@ func TestRenderAddsTheEnginesKeys(t *testing.T) {
 }
 
 func TestRenderAddsTimeoutToExistingService(t *testing.T) {
-	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n[Service]\nRestart=always\n")}, testDataDir, nil, 0)
+	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n[Service]\nRestart=always\n")}, testDataDir, testRunDir, nil, 0)
 	if count(got, "TimeoutStartSec=900") != 1 || count(got, "Restart=always") != 1 || count(got, "[Service]") != 1 {
 		t.Errorf("render = %q, want one [Service] with Restart and the timeout", got)
 	}
 }
 
 func TestRenderKeepsFilesTimeout(t *testing.T) {
-	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n")}, testDataDir, nil, 0)
+	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n")}, testDataDir, testRunDir, nil, 0)
 	if count(got, "TimeoutStartSec=30") != 1 || count(got, "TimeoutStartSec=900") != 0 {
 		t.Errorf("render = %q, want the file's timeout alone", got)
 	}
 }
 
 func TestRenderTimeoutInOtherSectionDoesNotCount(t *testing.T) {
-	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\nTimeoutStartSec=30\n")}, testDataDir, nil, 0)
+	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\nTimeoutStartSec=30\n")}, testDataDir, testRunDir, nil, 0)
 	if count(got, "TimeoutStartSec=900") != 1 {
 		t.Errorf("render = %q, want the timeout in a [Service] section", got)
 	}
 }
 
 func TestRenderKeepsCRLF(t *testing.T) {
-	got := string(render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\r\nImage=x")}, testDataDir, nil, 0))
+	got := string(render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\r\nImage=x")}, testDataDir, testRunDir, nil, 0))
 	if strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
 		t.Errorf("render has a bare LF: %q", got)
 	}
@@ -104,14 +107,14 @@ func TestRenderFolders(t *testing.T) {
 		Local:  []string{"/data", "/var/lib/my-app"},
 		Remote: []quadlet.Remote{{Share: share, Path: "/movies"}, {Share: share, Path: "/media", ReadOnly: true}},
 		Synced: []string{"/config"},
-	}, testDataDir, nil, 0)
+	}, testDataDir, testRunDir, nil, 0)
 	for _, line := range []string{
 		"Volume=/srv/cache:/cache",
-		"Volume=/var/lib/homestead/mounts/web/2f64617461:/data",
-		"Volume=/var/lib/homestead/mounts/web/2f7661722f6c69622f6d792d617070:/var/lib/my-app",
-		"Volume=/var/lib/homestead/shares/" + share + ":/movies",
-		"Volume=/var/lib/homestead/shares/" + share + ":/media:ro",
-		"Volume=/var/lib/homestead/mounts/web/2f636f6e666967:/config",
+		"Volume=/run/user/990/homestead/mounts/web/2f64617461:/data",
+		"Volume=/run/user/990/homestead/mounts/web/2f7661722f6c69622f6d792d617070:/var/lib/my-app",
+		"Volume=/run/user/990/homestead/shares/" + share + ":/movies",
+		"Volume=/run/user/990/homestead/shares/" + share + ":/media:ro",
+		"Volume=/run/user/990/homestead/mounts/web/2f636f6e666967:/config",
 		"BindsTo=homestead_storage.service",
 		"After=homestead_storage.service",
 	} {
@@ -128,7 +131,7 @@ func TestRenderFolders(t *testing.T) {
 // A container without folders is rendered as ever: no mount point, and
 // nothing bound to the storage-client.
 func TestRenderWithoutFolders(t *testing.T) {
-	got := string(render(workload.Spec{Name: "hello", Quadlet: examples.Hello()}, testDataDir, nil, 0))
+	got := string(render(workload.Spec{Name: "hello", Quadlet: examples.Hello()}, testDataDir, testRunDir, nil, 0))
 	for _, gone := range []string{"/mounts/", "homestead_storage"} {
 		if strings.Contains(got, gone) {
 			t.Errorf("render holds %s:\n%s", gone, got)
@@ -158,7 +161,7 @@ func containerKeys(file []byte) []string {
 // its processes have too, and an AddDevice= line for each value, in order.
 func TestRenderDevices(t *testing.T) {
 	const gpu = "nvidia.com/gpu=GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
-	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testDataDir, []string{gpu, "/dev/bus/usb/001/004"}, 1)
+	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testDataDir, testRunDir, []string{gpu, "/dev/bus/usb/001/004"}, 1)
 	want := []string{
 		"UserNS=auto:gidmapping=1023:1:1",
 		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb --group-add=1023",
@@ -174,7 +177,7 @@ func TestRenderDevices(t *testing.T) {
 // in the account's namespace.
 func TestRenderWithoutDevices(t *testing.T) {
 	for _, h := range []uint32{0, 1} {
-		got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testDataDir, nil, h)
+		got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testDataDir, testRunDir, nil, h)
 		want := []string{"UserNS=auto", "PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb"}
 		if keys := containerKeys(got); !slices.Equal(keys, want) {
 			t.Errorf("with h %d, render's [Container] keys are %q, want %q", h, keys, want)
@@ -193,7 +196,7 @@ func TestRenderOfABOMFileHasNoBOM(t *testing.T) {
 	if !bytes.HasPrefix(file, []byte("\xEF\xBB\xBF")) {
 		t.Fatalf("the test file starts %q, not with a BOM", file[:min(len(file), 8)])
 	}
-	if got := render(workload.Spec{Name: "a", Quadlet: quadlet.Quadlet(file)}, testDataDir, nil, 0); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
+	if got := render(workload.Spec{Name: "a", Quadlet: quadlet.Quadlet(file)}, testDataDir, testRunDir, nil, 0); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
 		t.Errorf("render holds a BOM: %q", got)
 	}
 }
@@ -338,7 +341,7 @@ func TestFileNeeds(t *testing.T) {
 		{Name: "db", Quadlet: withSecret, Local: []string{"/data"}},
 		{Name: "api", Quadlet: withSecret},
 	} {
-		if _, err := writeFile(dir, s.Name, render(s, testDataDir, nil, 0)); err != nil {
+		if _, err := writeFile(dir, s.Name, render(s, testDataDir, testRunDir, nil, 0)); err != nil {
 			t.Fatal(err)
 		}
 	}

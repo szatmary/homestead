@@ -36,14 +36,14 @@ func TestClearDeadMountsRemovesLeftoverPoints(t *testing.T) {
 	dir := t.TempDir()
 	point := func(container, name string) string {
 		t.Helper()
-		p := filepath.Join(nodefiles.MountsDir(dir), container, name)
+		p := filepath.Join(nodefiles.MountsDir(testRunDir(dir)), container, name)
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		return p
 	}
 	left, written, mounted := point("web", "left"), point("web", "written"), point("db", "mounted")
-	shareLeft := nodefiles.ShareMountPoint(dir, "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a")
+	shareLeft := nodefiles.ShareMountPoint(testRunDir(dir), "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a")
 	if err := os.MkdirAll(shareLeft, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func deviceAt(t *testing.T, path string) uint64 {
 // and returns the file's path in the mount.
 func writeThrough(t *testing.T, dir string) string {
 	t.Helper()
-	file := filepath.Join(nodefiles.MountPoint(dir, "db", "/data"), "file")
+	file := filepath.Join(nodefiles.MountPoint(testRunDir(dir), "db", "/data"), "file")
 	if err := os.WriteFile(file, []byte("kept"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestSyncMountsLocal(t *testing.T) {
 	wantKept(t, dir)
 
 	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, localMount("/data", "/logs"))
-	if mountedDev, parentDev := deviceAt(t, nodefiles.MountPoint(dir, "db", "/logs")), deviceAt(t, nodefiles.MountsDir(dir)); mountedDev == parentDev {
+	if mountedDev, parentDev := deviceAt(t, nodefiles.MountPoint(testRunDir(dir), "db", "/logs")), deviceAt(t, nodefiles.MountsDir(testRunDir(dir))); mountedDev == parentDev {
 		t.Error("the path added isn't mounted")
 	}
 }
@@ -180,7 +180,7 @@ func TestSyncFailsABrokenSyncedFolder(t *testing.T) {
 	// Past a segment: the call that starts the next can't be logged, and
 	// the calls after it fail.
 	big := make([]byte, mirrorSegmentBytes+2*maxRead)
-	if err := os.WriteFile(filepath.Join(nodefiles.MountPoint(dir, "db", "/data"), "big"), big, 0o600); err == nil {
+	if err := os.WriteFile(filepath.Join(nodefiles.MountPoint(testRunDir(dir), "db", "/data"), "big"), big, 0o600); err == nil {
 		t.Fatal("writing past a segment of a log that can't start one succeeded")
 	}
 	eventually(t, "the mount is FAILED", func() bool {
@@ -235,14 +235,14 @@ func TestSyncRemountsAMountThatEnded(t *testing.T) {
 	client := runClient(t, dir, failingDialer{})
 	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, localMount("/data")).GetReadySince().AsTime()
 	writeThrough(t, dir)
-	if err := unmountLazily(nodefiles.MountPoint(dir, "db", "/data")); err != nil {
+	if err := unmountLazily(nodefiles.MountPoint(testRunDir(dir), "db", "/data")); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the mount is READY anew", func() bool {
 		got := status(t, syncMounts(t, client, localMount("/data")))
 		return got.GetState() == pb.StorageMountState_STORAGE_MOUNT_STATE_READY && got.GetReadySince().AsTime().After(first)
 	})
-	if _, err := os.Stat(filepath.Join(nodefiles.MountPoint(dir, "db", "/data"), "file")); err != nil {
+	if _, err := os.Stat(filepath.Join(nodefiles.MountPoint(testRunDir(dir), "db", "/data"), "file")); err != nil {
 		t.Errorf("the file through the new mount: %v", err)
 	}
 }
@@ -262,7 +262,7 @@ func TestSyncReleasesAfterUnmount(t *testing.T) {
 	if got := status(t, syncMounts(t, client)); got.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING {
 		t.Fatalf("Sync without the mount reported %v, want it RELEASING", got)
 	}
-	point := nodefiles.MountPoint(dir, "db", "/data")
+	point := nodefiles.MountPoint(testRunDir(dir), "db", "/data")
 	eventually(t, "the mount point is unmounted", func() bool {
 		_, err := os.Lstat(filepath.Join(point, "file"))
 		return errors.Is(err, os.ErrNotExist)
@@ -306,15 +306,15 @@ func TestContainersShareTheMountOfAShare(t *testing.T) {
 	s := newShareTest(t)
 	client := runClient(t, s.a.dir, &net.Dialer{})
 	waitAll(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web"), s.onMedia("tv"))
-	point := nodefiles.ShareMountPoint(s.a.dir, mediaID)
-	if deviceAt(t, point) == deviceAt(t, nodefiles.SharesDir(s.a.dir)) {
+	point := nodefiles.ShareMountPoint(testRunDir(s.a.dir), mediaID)
+	if deviceAt(t, point) == deviceAt(t, nodefiles.SharesDir(testRunDir(s.a.dir))) {
 		t.Fatal("the share isn't mounted at its mount point")
 	}
 	if err := os.WriteFile(filepath.Join(point, "file"), []byte("kept"), 0o644); err != nil {
 		t.Error(err)
 	}
 	wantInFolder(t, s.folder, "file", "kept")
-	if _, err := os.Lstat(nodefiles.MountPoint(s.a.dir, "web", "/media")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(nodefiles.MountPoint(testRunDir(s.a.dir), "web", "/media")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a container's own mount point of a Remote folder is %v; want none", err)
 	}
 
@@ -334,7 +334,7 @@ func TestShareFollowsAnOpenFile(t *testing.T) {
 	s := newShareTest(t)
 	client := runClient(t, s.a.dir, &net.Dialer{})
 	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, s.onMedia("web"))
-	point := nodefiles.ShareMountPoint(s.a.dir, mediaID)
+	point := nodefiles.ShareMountPoint(testRunDir(s.a.dir), mediaID)
 
 	draft, err := os.OpenFile(filepath.Join(point, "draft"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
@@ -405,7 +405,7 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 	client := runClient(t, s.a.dir, &net.Dialer{})
 	mount := s.onMedia("web")
 	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, mount).GetReadySince().AsTime()
-	held, err := os.OpenFile(filepath.Join(nodefiles.ShareMountPoint(s.a.dir, mediaID), "held"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+	held, err := os.OpenFile(filepath.Join(nodefiles.ShareMountPoint(testRunDir(s.a.dir), mediaID), "held"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +446,7 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 		got := status(t, syncMounts(t, client, mount))
 		return got.GetState() == pb.StorageMountState_STORAGE_MOUNT_STATE_READY && got.GetReadySince().AsTime().After(first)
 	})
-	if data, err := os.ReadFile(filepath.Join(nodefiles.ShareMountPoint(s.a.dir, mediaID), "held")); err != nil || string(data) != "across" {
+	if data, err := os.ReadFile(filepath.Join(nodefiles.ShareMountPoint(testRunDir(s.a.dir), mediaID), "held")); err != nil || string(data) != "across" {
 		t.Errorf("the file through the new mount holds %q, %v; want \"across\"", data, err)
 	}
 	// Let go while the node is there: the unmount checks the mount point,
@@ -463,7 +463,7 @@ func TestShareOnThisNodeIsItsFolder(t *testing.T) {
 	r := remoteFolder("/media")
 	r.Share.At = &pb.StorageShare_Folder{Folder: folder}
 	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, &pb.StorageMount{Container: "web", Remote: []*pb.StorageRemote{r}})
-	if err := os.WriteFile(filepath.Join(nodefiles.ShareMountPoint(dir, mediaID), "file"), []byte("kept"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(nodefiles.ShareMountPoint(testRunDir(dir), mediaID), "file"), []byte("kept"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	wantInFolder(t, folder, "file", "kept")
@@ -493,7 +493,7 @@ func TestReadOnlyShareIsMountedReadOnly(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			client := runClient(t, tc.dir, tc.dial)
 			waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, tc.mount)
-			point := nodefiles.ShareMountPoint(tc.dir, mediaID)
+			point := nodefiles.ShareMountPoint(testRunDir(tc.dir), mediaID)
 			var st unix.Statfs_t
 			if err := unix.Statfs(point, &st); err != nil || st.Flags&unix.ST_RDONLY == 0 {
 				t.Errorf("the share's mount has flags %#x, %v; want it read only", st.Flags, err)
