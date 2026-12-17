@@ -907,6 +907,7 @@ func TestStartEmptiesTheRunLog(t *testing.T) {
 
 func mustNew(t *testing.T, dataDir string) workload.Engine {
 	t.Helper()
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/990")
 	e, err := New(dataDir)
 	if err != nil {
 		t.Fatal(err)
@@ -915,6 +916,7 @@ func mustNew(t *testing.T, dataDir string) workload.Engine {
 }
 
 func TestNewRefusesAnOddDataDir(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/990")
 	for _, dir := range []string{"relative", "/var/lib/home stead", "/var/%h", "/var/lib/../homestead", "/var/lib/homestead/", ""} {
 		if _, err := New(dir); err == nil {
 			t.Errorf("New(%q) = no error, want one", dir)
@@ -922,6 +924,31 @@ func TestNewRefusesAnOddDataDir(t *testing.T) {
 	}
 	if _, err := New("/var/lib/homestead"); err != nil {
 		t.Errorf("New(/var/lib/homestead) = %v", err)
+	}
+}
+
+// The run directory is in the runtime folder the daemon's unit names: with
+// none, or an odd one, there is no engine; with one, the mount points are in
+// it.
+func TestNewTakesTheRunDirFromTheRuntimeFolder(t *testing.T) {
+	for runtime, want := range map[string]string{
+		"":                 "XDG_RUNTIME_DIR is not set",
+		"run/user/990":     `XDG_RUNTIME_DIR "run/user/990" is not an absolute path`,
+		"/run/user/9 90":   `XDG_RUNTIME_DIR "/run/user/9 90" holds a character`,
+		"/run/user/990/..": `XDG_RUNTIME_DIR "/run/user/990/.." is not a clean path`,
+	} {
+		t.Setenv("XDG_RUNTIME_DIR", runtime)
+		if _, err := New("/var/lib/homestead"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("XDG_RUNTIME_DIR=%q: New = %v, want an error naming %q", runtime, err, want)
+		}
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/990")
+	e, err := New("/var/lib/homestead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.(*engine).runDir; got != "/run/user/990/homestead" {
+		t.Errorf("run directory = %q, want /run/user/990/homestead", got)
 	}
 }
 

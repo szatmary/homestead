@@ -102,10 +102,9 @@ type engine struct {
 // the homestead account whose home is dataDir, which connects to its bus on
 // each call that needs it. The run directory is in the account's runtime
 // folder, $XDG_RUNTIME_DIR, which the daemon's unit sets, as rootless Podman
-// needs it. It is an error if XDG_RUNTIME_DIR is not set, if dataDir or the
-// run directory is not an absolute, clean path of letters, digits, "/", ".",
-// "_" and "-", or if this program can't be found, which the storage-client
-// runs.
+// needs it. It is an error if XDG_RUNTIME_DIR is not set, if it or dataDir
+// is not an absolute, clean path of letters, digits, "/", ".", "_" and "-",
+// or if this program can't be found, which the storage-client runs.
 func New(dataDir string) (workload.Engine, error) {
 	if err := validateDataDir(dataDir); err != nil {
 		return nil, err
@@ -114,8 +113,7 @@ func New(dataDir string) (workload.Engine, error) {
 	if runtime == "" {
 		return nil, errors.New("XDG_RUNTIME_DIR is not set: the daemon's unit sets it: " + doctor.InstallCommand)
 	}
-	runDir := nodefiles.RunDir(runtime)
-	if err := checkUnitPath("the run directory", runDir); err != nil {
+	if err := checkUnitPath("XDG_RUNTIME_DIR", runtime); err != nil {
 		return nil, err
 	}
 	u, err := user.Current()
@@ -129,7 +127,7 @@ func New(dataDir string) (workload.Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find this program: %w", err)
 	}
-	e := newEngine(dataDir, runDir)
+	e := newEngine(dataDir, nodefiles.RunDir(runtime))
 	e.account, e.accountUID, e.binary = u.Username, u.Uid, binary
 	return e, nil
 }

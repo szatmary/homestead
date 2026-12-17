@@ -50,9 +50,10 @@ const Usage = `usage:
   homestead daemon [--data-dir DIR] [--listen IP:PORT] [--log-file FILE]
                                        run this machine's node, logging to stderr,
                                        or to FILE, which it rotates at 10 MiB
-  homestead storage-client [--data-dir DIR]
+  homestead storage-client [--data-dir DIR] --run-dir DIR
                                        mount the folders of the node's
-                                       containers; the daemon starts it
+                                       containers in the run folder DIR;
+                                       the daemon starts it
   sudo homestead install [--data-dir DIR]
                                        make the homestead account, and run the node as
                                        the system service, as that account
