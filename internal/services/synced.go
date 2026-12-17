@@ -3,13 +3,11 @@ package services
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
 	"os"
-	"path"
 	"slices"
 	"sync"
 	"time"
@@ -20,10 +18,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
-	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/nodefiles"
-	"github.com/szatmary/homestead/internal/quadlet"
-	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/storage"
 )
 
@@ -40,10 +35,6 @@ import (
 //
 // Every node is reached through the daemon (nodes.go): the services call
 // each at the daemon's address, which makes the call to the node named.
-
-// retryPause is the pause before a copy in charge that didn't open, or
-// broke, is opened again.
-const retryPause = time.Second
 
 // folderKey is a Synced folder: its path in its container.
 type folderKey struct{ container, path string }
@@ -288,261 +279,6 @@ func (s *synced) mirrorsOf(f syncedFolder) []*pb.StorageMirror {
 // named by its ID, which is all the services know of it.
 func (s *synced) reach(id uuid.UUID) *pb.StorageMirror {
 	return &pb.StorageMirror{NodeId: id.String(), Address: s.daemonAddr, NodeName: id.String()}
-}
-
-// inCharge runs this node's copy in charge of one Synced folder, at one
-// generation: it opens it, waiting as the copy is still in use on this
-// node, or its takeover waits for the previous copy in charge; keeps its
-// mirrors as SetSynced lists the folder's copies; opens it anew once it
-// broke, as a call couldn't be logged; and closes it once it is stopped.
-type inCharge struct {
-	s          *synced
-	key        folderKey
-	generation uint64
-	log        *slog.Logger
-	waits      *failurelog.Log[struct{}] // of the opens that wait
-	failures   *failurelog.Log[struct{}] // of the opens that fail
-	// ctx is the context of the copy's calls to other nodes, which ends as
-	// the runner does, or as it is stopped while no copy is open: a
-	// takeover then ends at once.
-	ctx    context.Context
-	cancel context.CancelFunc
-	wake   chan struct{} // a step is due
-	done   chan struct{} // closed as the runner ends
-
-	// Under s.mu:
-	want     syncedFolder
-	copy     *storage.CopyInCharge // open; nil while it isn't
-	stopping bool
-}
-
-// startInCharge starts the runner of this node's copy in charge of f.
-// s.mu is held.
-func (s *synced) startInCharge(f syncedFolder) *inCharge {
-	ctx, cancel := context.WithCancel(context.Background())
-	log := s.log.With("container", f.key.container, "folder", f.key.path, "generation", f.generation)
-	r := &inCharge{
-		s: s, key: f.key, generation: f.generation, log: log,
-		waits:    failurelog.New[struct{}](log, slog.LevelInfo, ""),
-		failures: failurelog.New[struct{}](log, slog.LevelWarn, ""),
-		ctx:      ctx, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{}),
-		want: f,
-	}
-	go r.run()
-	return r
-}
-
-// set takes f, the folder as SetSynced names it now, at the runner's
-// generation. s.mu is held.
-func (r *inCharge) set(f syncedFolder) {
-	r.want = f
-	r.poke()
-}
-
-// stop has the runner let go of its copy, and end. s.mu is held.
-func (r *inCharge) stop() {
-	r.stopping = true
-	if r.copy == nil {
-		r.cancel()
-	}
-	r.poke()
-}
-
-// poke has the runner step.
-func (r *inCharge) poke() {
-	select {
-	case r.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (r *inCharge) run() {
-	defer close(r.done)
-	defer r.cancel()
-	for {
-		r.s.mu.Lock()
-		want, open, stopping := r.want, r.copy, r.stopping
-		r.s.mu.Unlock()
-		if stopping {
-			r.letGo()
-			return
-		}
-		again := false
-		switch {
-		case open == nil:
-			again = !r.open(want)
-		case open.Problem() != nil:
-			r.log.Warn("services: a Synced folder's copy in charge can't log its calls: it opens anew, and its log begins anew", "err", open.Problem())
-			r.letGo()
-			again = true
-		default:
-			open.SetMirrors(r.s.mirrorsOf(want))
-		}
-		var retry <-chan time.Time
-		if again {
-			retry = time.After(retryPause)
-		}
-		select {
-		case <-r.wake:
-		case <-retry:
-		}
-	}
-}
-
-// open opens the copy in charge of want, and reports whether it did, or
-// the runner stops. An open that waits is logged at Info, and one that
-// fails at Warn, each once until its error changes.
-func (r *inCharge) open(want syncedFolder) bool {
-	opened, err := storage.OpenCopyInCharge(r.s.dir, r.key.container, r.key.path, r.s.storageSynced(want), r.s.nodes, r.ctx, r.s.clock, r.s.log, r.poke)
-	switch {
-	case err != nil && r.ctx.Err() != nil:
-		return true
-	case err != nil && storage.Waiting(err):
-		r.waits.Failed(struct{}{}, "services: a Synced folder's copy in charge waits to open", err)
-		return false
-	case err != nil:
-		r.failures.Failed(struct{}{}, "services: a Synced folder's copy in charge can't open: it is tried again", err)
-		return false
-	}
-	r.waits.Recovered(struct{}{}, "services: a Synced folder's copy in charge opened")
-	r.failures.Recovered(struct{}{}, "services: a Synced folder's copy in charge opened")
-	r.s.mu.Lock()
-	r.copy = opened
-	r.s.mu.Unlock()
-	r.s.publishShares()
-	return true
-}
-
-// letGo ends the sessions of the copy in charge, if one is open, and closes
-// it.
-func (r *inCharge) letGo() {
-	r.s.mu.Lock()
-	open := r.copy
-	r.copy = nil
-	r.s.mu.Unlock()
-	if open == nil {
-		return
-	}
-	r.s.publishShares()
-	if err := open.Close(); err != nil {
-		r.log.Warn("services: a Synced folder's copy in charge didn't close cleanly", "err", err)
-	}
-}
-
-// checkSetSynced returns the node req names, and its folders, checked, as
-// services.proto states.
-func checkSetSynced(req *pb.SetSyncedRequest) (uuid.UUID, []syncedFolder, error) {
-	self, err := canonical("self_node", req.GetSelfNode())
-	if err != nil {
-		return uuid.Nil, nil, fmt.Errorf("services: %w", err)
-	}
-	var folders []syncedFolder
-	seen := map[folderKey]bool{}
-	byContainer := map[string]*pb.ServicesSynced{}
-	for _, f := range req.GetFolders() {
-		checked, err := checkFolder(f)
-		if err != nil {
-			return uuid.Nil, nil, fmt.Errorf("services: the Synced folder %q in %q: %w", f.GetPath(), f.GetContainer(), err)
-		}
-		if seen[checked.key] {
-			return uuid.Nil, nil, fmt.Errorf("services: the Synced folder %s in %s is named twice", f.GetPath(), f.GetContainer())
-		}
-		seen[checked.key] = true
-		if first, ok := byContainer[f.GetContainer()]; ok && !sameContainer(first, f) {
-			return uuid.Nil, nil, fmt.Errorf("services: the Synced folders of %s disagree on their copy in charge, generation, previous one, copies or callers", f.GetContainer())
-		}
-		byContainer[f.GetContainer()] = f
-		folders = append(folders, checked)
-	}
-	return self, folders, nil
-}
-
-// checkFolder returns f checked: a container's name, and a path in it,
-// absolute and clean, other than /; their share ID (records.SyncedShareID);
-// a generation, from 1; its copies, each once, among which the copy in
-// charge; the previous one, if any, another node; previous_gone only with
-// a previous one; and its callers, each once. Every node is canonical UUID
-// text.
-func checkFolder(f *pb.ServicesSynced) (syncedFolder, error) {
-	if err := quadlet.CheckName(f.GetContainer()); err != nil {
-		return syncedFolder{}, err
-	}
-	p := f.GetPath()
-	if !path.IsAbs(p) || path.Clean(p) != p || p == "/" {
-		return syncedFolder{}, errors.New("the path isn't absolute and clean, other than /")
-	}
-	shareID := records.SyncedShareID(f.GetContainer(), p)
-	if f.GetShareId() != shareID.String() {
-		return syncedFolder{}, fmt.Errorf("share_id is %q, not %s, records.SyncedShareID of the container and path", f.GetShareId(), shareID)
-	}
-	if f.GetGeneration() == 0 {
-		return syncedFolder{}, errors.New("generation is 0: generations count from 1")
-	}
-	owner, err := canonical("owner", f.GetOwner())
-	if err != nil {
-		return syncedFolder{}, err
-	}
-	copies, err := canonicalNodes("copies", f.GetCopies())
-	if err != nil {
-		return syncedFolder{}, err
-	}
-	if !slices.Contains(copies, owner) {
-		return syncedFolder{}, fmt.Errorf("the owner, %s, isn't among the copies", owner)
-	}
-	callers, err := canonicalNodes("callers", f.GetCallers())
-	if err != nil {
-		return syncedFolder{}, err
-	}
-	out := syncedFolder{
-		key: folderKey{container: f.GetContainer(), path: p}, shareID: shareID, owner: owner, generation: f.GetGeneration(),
-		previousGone: f.GetPreviousGone(), copies: copies, callers: callers,
-	}
-	switch {
-	case f.GetPrevious() != "":
-		if out.previous, err = canonical("previous", f.GetPrevious()); err != nil {
-			return syncedFolder{}, err
-		}
-		if out.previous == owner {
-			return syncedFolder{}, fmt.Errorf("node %s is both the owner and the previous one", owner)
-		}
-	case f.GetPreviousGone():
-		return syncedFolder{}, errors.New("previous_gone is set, and no previous one is named")
-	}
-	return out, nil
-}
-
-// sameContainer reports whether a and b, folders of one container, agree
-// on every field but their path and share ID.
-func sameContainer(a, b *pb.ServicesSynced) bool {
-	return a.GetOwner() == b.GetOwner() && a.GetGeneration() == b.GetGeneration() && a.GetPrevious() == b.GetPrevious() &&
-		a.GetPreviousGone() == b.GetPreviousGone() && slices.Equal(a.GetCopies(), b.GetCopies()) && slices.Equal(a.GetCallers(), b.GetCallers())
-}
-
-// canonical returns the node that s, the field what, names as canonical
-// UUID text.
-func canonical(what, s string) (uuid.UUID, error) {
-	id, err := uuid.Parse(s)
-	if err != nil || id.String() != s {
-		return uuid.Nil, fmt.Errorf("%s is %q, not a node's ID as canonical UUID text", what, s)
-	}
-	return id, nil
-}
-
-// canonicalNodes returns the nodes that ss, the field what, names, each
-// once, as canonical UUID text.
-func canonicalNodes(what string, ss []string) ([]uuid.UUID, error) {
-	out := make([]uuid.UUID, 0, len(ss))
-	for _, s := range ss {
-		id, err := canonical(what, s)
-		if err != nil {
-			return nil, err
-		}
-		if slices.Contains(out, id) {
-			return nil, fmt.Errorf("%s names node %s twice", what, id)
-		}
-		out = append(out, id)
-	}
-	return out, nil
 }
 
 // mirrorService is MirrorService, as the services serve it to other nodes:

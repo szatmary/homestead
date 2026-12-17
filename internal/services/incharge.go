@@ -1,0 +1,157 @@
+package services
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/szatmary/homestead/internal/failurelog"
+	"github.com/szatmary/homestead/internal/storage"
+)
+
+// The runner of each copy in charge this node keeps (synced.go): it opens
+// the copy, keeps its mirrors, opens it anew once it broke, and closes it
+// once it is stopped.
+
+// retryPause is the pause before a copy in charge that didn't open, or
+// broke, is opened again.
+const retryPause = time.Second
+
+// inCharge runs this node's copy in charge of one Synced folder, at one
+// generation: it opens it, waiting as the copy is still in use on this
+// node, or its takeover waits for the previous copy in charge; keeps its
+// mirrors as SetSynced lists the folder's copies; opens it anew once it
+// broke, as a call couldn't be logged; and closes it once it is stopped.
+type inCharge struct {
+	s          *synced
+	key        folderKey
+	generation uint64
+	log        *slog.Logger
+	waits      *failurelog.Log[struct{}] // of the opens that wait
+	failures   *failurelog.Log[struct{}] // of the opens that fail
+	// ctx is the context of the copy's calls to other nodes, which ends as
+	// the runner does, or as it is stopped while no copy is open: a
+	// takeover then ends at once.
+	ctx    context.Context
+	cancel context.CancelFunc
+	wake   chan struct{} // a step is due
+	done   chan struct{} // closed as the runner ends
+
+	// Under s.mu:
+	want     syncedFolder
+	copy     *storage.CopyInCharge // open; nil while it isn't
+	stopping bool
+}
+
+// startInCharge starts the runner of this node's copy in charge of f.
+// s.mu is held.
+func (s *synced) startInCharge(f syncedFolder) *inCharge {
+	ctx, cancel := context.WithCancel(context.Background())
+	log := s.log.With("container", f.key.container, "folder", f.key.path, "generation", f.generation)
+	r := &inCharge{
+		s: s, key: f.key, generation: f.generation, log: log,
+		waits:    failurelog.New[struct{}](log, slog.LevelInfo, ""),
+		failures: failurelog.New[struct{}](log, slog.LevelWarn, ""),
+		ctx:      ctx, cancel: cancel, wake: make(chan struct{}, 1), done: make(chan struct{}),
+		want: f,
+	}
+	go r.run()
+	return r
+}
+
+// set takes f, the folder as SetSynced names it now, at the runner's
+// generation. s.mu is held.
+func (r *inCharge) set(f syncedFolder) {
+	r.want = f
+	r.poke()
+}
+
+// stop has the runner let go of its copy, and end. s.mu is held.
+func (r *inCharge) stop() {
+	r.stopping = true
+	if r.copy == nil {
+		r.cancel()
+	}
+	r.poke()
+}
+
+// poke has the runner step.
+func (r *inCharge) poke() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (r *inCharge) run() {
+	defer close(r.done)
+	defer r.cancel()
+	for {
+		r.s.mu.Lock()
+		want, open, stopping := r.want, r.copy, r.stopping
+		r.s.mu.Unlock()
+		if stopping {
+			r.letGo()
+			return
+		}
+		again := false
+		switch {
+		case open == nil:
+			again = !r.open(want)
+		case open.Problem() != nil:
+			r.log.Warn("services: a Synced folder's copy in charge can't log its calls: it opens anew, and its log begins anew", "err", open.Problem())
+			r.letGo()
+			again = true
+		default:
+			open.SetMirrors(r.s.mirrorsOf(want))
+		}
+		var retry <-chan time.Time
+		if again {
+			retry = time.After(retryPause)
+		}
+		select {
+		case <-r.wake:
+		case <-retry:
+		}
+	}
+}
+
+// open opens the copy in charge of want, and reports whether it did, or
+// the runner stops. An open that waits is logged at Info, and one that
+// fails at Warn, each once until its error changes.
+func (r *inCharge) open(want syncedFolder) bool {
+	opened, err := storage.OpenCopyInCharge(r.s.dir, r.key.container, r.key.path, r.s.storageSynced(want), r.s.nodes, r.ctx, r.s.clock, r.s.log, r.poke)
+	switch {
+	case err != nil && r.ctx.Err() != nil:
+		return true
+	case err != nil && storage.Waiting(err):
+		r.waits.Failed(struct{}{}, "services: a Synced folder's copy in charge waits to open", err)
+		return false
+	case err != nil:
+		r.failures.Failed(struct{}{}, "services: a Synced folder's copy in charge can't open: it is tried again", err)
+		return false
+	}
+	r.waits.Recovered(struct{}{}, "services: a Synced folder's copy in charge opened")
+	r.failures.Recovered(struct{}{}, "services: a Synced folder's copy in charge opened")
+	r.s.mu.Lock()
+	r.copy = opened
+	r.s.mu.Unlock()
+	r.s.publishShares()
+	return true
+}
+
+// letGo ends the sessions of the copy in charge, if one is open, and closes
+// it.
+func (r *inCharge) letGo() {
+	r.s.mu.Lock()
+	open := r.copy
+	r.copy = nil
+	r.s.mu.Unlock()
+	if open == nil {
+		return
+	}
+	r.s.publishShares()
+	if err := open.Close(); err != nil {
+		r.log.Warn("services: a Synced folder's copy in charge didn't close cleanly", "err", err)
+	}
+}

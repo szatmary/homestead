@@ -9,7 +9,10 @@
 //   - token.go: the token every call carries;
 //   - nodes.go: how the services and other nodes reach each other, through
 //     their daemons;
-//   - synced.go: the Synced folders the services keep.
+//   - synced.go: the Synced folders the services keep, and their
+//     MirrorService and ShareService;
+//   - incharge.go: the runner of each copy in charge they keep;
+//   - syncedcheck.go: the checks of what SetSynced names.
 package services
 
 import (
