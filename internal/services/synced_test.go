@@ -415,6 +415,59 @@ func TestNewCopyInChargeTakesOverFromTheLog(t *testing.T) {
 	}
 }
 
+// A copy in charge that breaks, as a call can't be logged, opens anew once
+// it can, with a log of its own: a new session of the folder works, and
+// its writes reach the other copy.
+func TestBrokenCopyInChargeOpensAnew(t *testing.T) {
+	nodes := newTestNodes()
+	lines := &logtest.Lines{}
+	a := nodes.startLogging(t, uuid.New(), t.TempDir(), slog.New(lines))
+	b := nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
+	a.setSynced(t, folder)
+	b.setSynced(t, folder)
+	s := a.openShare(t, worker)
+	s.writeFile("before.txt", "before")
+	b.holds(t, "before.txt", "before")
+	before := a.position(t).GetLogNumber()
+
+	// The log can't start a segment: its folder is moved, and a file takes
+	// its name. Writes fill the segment it has until one can't be logged.
+	logDir := nodefiles.SyncedLog(a.dir, testContainer, testPath)
+	if err := os.Rename(logDir, logDir+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines.Take()
+	fh := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "big.bin", Flags: &pb.FileOpenFlags{Write: true}, Mode: 0o600}).GetHandle()
+	data := make([]byte, 1<<20) // the most a WRITE carries, as the kernel sends
+	var seen []string // the lines a logged since the log broke
+	logged := func(prefix string) func() bool {
+		return func() bool {
+			seen = append(seen, lines.Take()...)
+			return slices.ContainsFunc(seen, func(l string) bool { return strings.HasPrefix(l, prefix) })
+		}
+	}
+	broke := logged("ERROR storage: a Synced folder's call wasn't logged")
+	for i := 0; !broke(); i++ {
+		if i == 64 {
+			t.Fatal("64 MiB of writes, and none broke the copy in charge")
+		}
+		s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * len(data)), Data: data})
+	}
+	eventually(t, "the copy in charge lets go of the broken copy", logged("WARN services: a Synced folder's copy in charge can't log its calls"))
+	if err := errors.Join(os.Remove(logDir), os.Rename(logDir+".moved", logDir)); err != nil {
+		t.Fatal(err)
+	}
+
+	eventually(t, "the copy in charge opens anew, with a new log", func() bool { return a.position(t).GetLogNumber() > before })
+	a.openShare(t, worker).writeFile("after.txt", "after")
+	b.holds(t, "after.txt", "after")
+}
+
 // A node made a worker removes its services, and keeps their data; made
 // leader-eligible again, its copy catches up from the log of the copy in
 // charge, rather than starting empty.

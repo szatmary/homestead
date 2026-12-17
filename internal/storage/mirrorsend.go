@@ -593,6 +593,7 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) (err error)
 		Generation: s.f.generation, LogId: s.f.log.id[:], LogNumber: s.f.log.number, FromEmpty: s.f.log.fromEmpty, First: s.f.log.first(),
 	}
 	if err := st.Send(hello); err != nil {
+		_ = st.CloseSend() // else Receive may never end, as below
 		_, recvErr := st.Receive()
 		return errors.Join(err, recvErr)
 	}
@@ -653,6 +654,7 @@ func (s *mirrorSender) stream(ctx context.Context, connected func()) (err error)
 		}
 		s.f.sending(s, ops[len(ops)-1].GetSeq())
 		if err := st.Send(&pb.MirrorServiceApplyRequest{Container: s.f.container, Folder: s.f.path, Ops: ops}); err != nil {
+			_ = st.CloseSend() // else the Receive under way may never end, as above
 			<-done
 			return errors.Join(err, recvErr)
 		}
