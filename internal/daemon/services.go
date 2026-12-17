@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"log/slog"
+	"net/http"
 
 	"github.com/google/uuid"
 
@@ -42,6 +43,14 @@ type ServicesSupervisor interface {
 	// Check is the Doctor's Services row: whether the services answer, and
 	// if not, why.
 	Check(ctx context.Context) doctor.Check
+	// Token is what every call to the services carries, and every call of
+	// theirs to the daemon (fromServices).
+	Token() string
+	// URL is the services' port, and HTTP the client of it, which sends the
+	// token with every call, over HTTP/2: the daemon forwards other nodes'
+	// calls to the services through it (intoServices, shareRouter).
+	URL() string
+	HTTP() *http.Client
 }
 
 // runServices has the services container made, or started, at once and

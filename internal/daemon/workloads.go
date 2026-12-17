@@ -190,9 +190,10 @@ type listed struct {
 // (syncedContainers), and the copies of Synced folders this node keeps
 // (copiesOn), which the mirror server is given too; the share
 // server the shares on this node and the nodes that use each
-// (servedShares); the check of share folders the shares; and the
-// reconciler, as its list, the containers that l assigns to this node
-// (assignedTo).
+// (servedShares), and the share router the Synced folders' shares, which
+// the services serve (syncedShareIDs); the check of share folders the
+// shares; and the reconciler, as its list, the containers that l assigns
+// to this node (assignedTo).
 func (c *Core) setWorkloads(l listed) {
 	synced := syncedContainers(l.workloads, l.synced)
 	copies := copiesOn(c.id.ID, synced)
@@ -201,6 +202,7 @@ func (c *Core) setWorkloads(l listed) {
 	c.folders.setSynced(synced, copies)
 	c.mirrors.SetView(copies)
 	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
+	c.shareRouter.setSynced(syncedShareIDs(l.workloads))
 	c.shareFolders.set(l.shares)
 	c.reconciler.SetList(assignedTo(c.id.ID, l.workloads, l.assignments, l.secretVersions))
 }

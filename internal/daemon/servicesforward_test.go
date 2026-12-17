@@ -1,0 +1,346 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/services"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// fakeServices is a node's services, as a test serves them
+// (servicestest.Supervisor.Serve): their MirrorService answers Read with
+// the path it was asked for, and each request of an Apply stream with the
+// sequence of its last call, as it comes; their ShareService answers Open
+// with "synced-session". Each records the headers of each call.
+type fakeServices struct {
+	pbconnect.UnimplementedMirrorServiceHandler
+	pbconnect.UnimplementedShareServiceHandler
+
+	mu    sync.Mutex
+	heard []http.Header
+}
+
+// serveFakeServices has fake services answer the calls to r's services.
+func serveFakeServices(t *testing.T, r *running) *fakeServices {
+	t.Helper()
+	f := &fakeServices{}
+	rpc := connect.NewServer()
+	pbconnect.RegisterMirrorServiceHandler(rpc, f)
+	pbconnect.RegisterShareServiceHandler(rpc, f)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc, transport.NodeCompression())
+	servicesOf(r).Serve(t, mux)
+	return f
+}
+
+// servicesOf returns r's services, as its test supervisor keeps them.
+func servicesOf(r *running) *servicestest.Supervisor {
+	return r.cfg.Services.(*servicestest.Supervisor)
+}
+
+// hear records the headers of the call whose context ctx is: none, for a
+// call made in the process.
+func (f *fakeServices) hear(ctx context.Context) {
+	h := http.Header{}
+	if info, ok := connect.CallInfoForServerContext(ctx); ok {
+		for k, vs := range info.RequestHeader().All() {
+			h[k] = slices.Clone(vs)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.heard = append(f.heard, h)
+}
+
+// calls returns the headers of the calls the services heard, oldest first.
+func (f *fakeServices) calls() []http.Header {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.heard)
+}
+
+func (f *fakeServices) Read(ctx context.Context, req *pb.MirrorServiceReadRequest) (*pb.MirrorServiceReadResponse, error) {
+	f.hear(ctx)
+	return &pb.MirrorServiceReadResponse{Data: []byte(req.GetPath())}, nil
+}
+
+func (f *fakeServices) Apply(ctx context.Context, stream pbconnect.MirrorServiceApplyServerStream) error {
+	f.hear(ctx)
+	for {
+		req, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var applied uint64
+		if ops := req.GetOps(); len(ops) > 0 {
+			applied = ops[len(ops)-1].GetSeq()
+		}
+		if err := stream.Send(&pb.MirrorServiceApplyResponse{Applied: applied}); err != nil {
+			return err
+		}
+	}
+}
+
+func (f *fakeServices) Open(ctx context.Context, req *pb.ShareServiceOpenRequest) (*pb.ShareServiceOpenResponse, error) {
+	f.hear(ctx)
+	return &pb.ShareServiceOpenResponse{Session: "synced-session"}, nil
+}
+
+// headers is a RoundTripper that sets its headers on each call, through
+// next.
+type headers struct {
+	set  map[string]string
+	next http.RoundTripper
+}
+
+func (h headers) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	for k, v := range h.set {
+		req.Header.Set(k, v)
+	}
+	return h.next.RoundTrip(req)
+}
+
+// servicesPort is the transport of a client of r's port as r's services
+// call it: with the TLS server name transport.ServicesServerName, the
+// cluster CA pinned, and the headers set.
+func servicesPort(t *testing.T, r *running, set map[string]string) connect.Transport {
+	t.Helper()
+	caPEM, err := os.ReadFile(nodefiles.CACertPath(r.cfg.DataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := transport.ServicesClient(&net.Dialer{}, caPEM, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.Transport = headers{set: set, next: client.Transport}
+	return connecthttp.NewTransport(client, "https://"+r.cfg.ListenAddr)
+}
+
+// asServices is a client of r's MirrorService as r's services call it
+// (servicesPort).
+func asServices(t *testing.T, r *running, set map[string]string) pbconnect.MirrorServiceClient {
+	t.Helper()
+	return pbconnect.NewMirrorServiceClient(connect.NewClient(servicesPort(t, r, set)))
+}
+
+// twoMembers runs a leader and a leader-eligible member of its cluster,
+// whose services the test serves with fakes, until the test ends. It
+// returns once the leader knows the member's address, and the member,
+// settled as a holder of the store (settledHolder), answers the leader's
+// calls under /services/.
+func twoMembers(t *testing.T) (leader, member *running, leaderServices, memberServices *fakeServices) {
+	t.Helper()
+	leader = startDaemon(t, daemonConfig(t, shortDir(t), "node-a", clock.Real()))
+	leader.initialized(t)
+	member = joinedDaemon(t, leader, daemonConfig(t, shortDir(t), "node-b", clock.Real()), pb.Priority_PRIORITY_NORMAL)
+	leader.await(t, "the leader knows the member's address", func() bool {
+		_, known := leader.member(t).addressOf(member.member(t).ID())
+		return known
+	})
+	member.settledHolder(t)
+	status := pbconnect.NewServicesServiceClient(connect.NewClient(servicesUnder(t, leader, member)))
+	ctx := transport.WithPeer(t.Context(), member.member(t).ID())
+	leader.await(t, "the member's port answers the leader", func() bool {
+		_, err := status.Status(ctx, &pb.ServicesStatusRequest{})
+		return connect.CodeOf(err) == connect.CodePermissionDenied
+	})
+	return leader, member, serveFakeServices(t, leader), serveFakeServices(t, member)
+}
+
+// servicesUnder is the transport of from's calls, over HTTP/3, to to's
+// port under /services/; each call names to with transport.WithPeer.
+func servicesUnder(t *testing.T, from, to *running) connect.Transport {
+	t.Helper()
+	return connecthttp.NewTransport(from.member(t).h3.Client, "https://"+to.cfg.ListenAddr+servicesPrefix)
+}
+
+// A call with the services' TLS server name carries the services' token:
+// with none, or another, it is refused, and so is one that isn't a
+// MirrorService call, or names no member to make it to.
+func TestServicesCallsNeedTheToken(t *testing.T) {
+	r := startDaemon(t, daemonConfig(t, shortDir(t), "node-a", clock.Real()))
+	r.initialized(t)
+	member := uuid.New()
+	read := &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"}
+	for _, c := range []struct {
+		name    string
+		headers map[string]string
+		want    connect.Code
+	}{
+		{"no token", map[string]string{services.TargetNodeHeader: member.String()}, connect.CodeUnauthenticated},
+		{"a wrong token", map[string]string{services.TokenHeader: strings.Repeat("0", 64), services.TargetNodeHeader: member.String()}, connect.CodeUnauthenticated},
+		{"no node", map[string]string{services.TokenHeader: servicesOf(r).Token()}, connect.CodeInvalidArgument},
+		{"a node not in canonical form", map[string]string{services.TokenHeader: servicesOf(r).Token(), services.TargetNodeHeader: strings.ToUpper(member.String())}, connect.CodeInvalidArgument},
+		{"a node that isn't a member", map[string]string{services.TokenHeader: servicesOf(r).Token(), services.TargetNodeHeader: member.String()}, connect.CodeFailedPrecondition},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := asServices(t, r, c.headers).Read(t.Context(), read)
+			if connect.CodeOf(err) != c.want {
+				t.Errorf("Read = %v, want %v", err, c.want)
+			}
+		})
+	}
+	t.Run("not a MirrorService call", func(t *testing.T) {
+		port := servicesPort(t, r, map[string]string{services.TokenHeader: servicesOf(r).Token(), services.TargetNodeHeader: r.member(t).ID().String()})
+		status := pbconnect.NewServicesServiceClient(connect.NewClient(port))
+		if _, err := status.Status(t.Context(), &pb.ServicesStatusRequest{}); connect.CodeOf(err) != connect.CodePermissionDenied {
+			t.Errorf("Status = %v, want PermissionDenied", err)
+		}
+	})
+}
+
+// Another node's MirrorService call under /services/ goes to this node's
+// services, which hear the node that made it, and the services' token; no
+// other service of theirs is reached that way.
+func TestPeerMirrorCallsAreForwardedToTheServices(t *testing.T) {
+	leader, member, _, memberServices := twoMembers(t)
+	from := leader.member(t)
+	client := pbconnect.NewMirrorServiceClient(connect.NewClient(servicesUnder(t, leader, member)))
+	ctx := transport.WithPeer(t.Context(), member.member(t).ID())
+	resp, err := client.Read(ctx, &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(resp.GetData()) != "notes.txt" {
+		t.Errorf("Read answered %q, want the services' answer, %q", resp.GetData(), "notes.txt")
+	}
+	heard := memberServices.calls()
+	if len(heard) != 1 {
+		t.Fatalf("the services heard %d calls, want 1", len(heard))
+	}
+	if got := heard[0].Get(services.CallerNodeHeader); got != from.ID().String() {
+		t.Errorf("the services heard the call from %q, want %s, the node that made it", got, from.ID())
+	}
+	if got := heard[0].Get(services.TokenHeader); got != servicesOf(member).Token() {
+		t.Errorf("the call carried the token %q, want the services' own", got)
+	}
+
+	status := pbconnect.NewServicesServiceClient(connect.NewClient(servicesUnder(t, leader, member)))
+	if _, err := status.Status(ctx, &pb.ServicesStatusRequest{}); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("a peer's ServicesService call = %v, want PermissionDenied", err)
+	}
+	if heard := memberServices.calls(); len(heard) != 1 {
+		t.Errorf("after a peer's ServicesService call, the services heard %d calls, want still 1", len(heard))
+	}
+}
+
+// The services' call to another node goes, through their daemon, to the
+// services of the node it names, which hear the node whose services made
+// it, and their own token; never the target, nor the caller's token.
+func TestServicesCallsReachTheNamedPeer(t *testing.T) {
+	leader, member, _, memberServices := twoMembers(t)
+	client := asServices(t, leader, map[string]string{
+		services.TokenHeader:      servicesOf(leader).Token(),
+		services.TargetNodeHeader: member.member(t).ID().String(),
+	})
+	resp, err := client.Read(t.Context(), &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(resp.GetData()) != "notes.txt" {
+		t.Errorf("Read answered %q, want the member's services' answer, %q", resp.GetData(), "notes.txt")
+	}
+	heard := memberServices.calls()
+	if len(heard) != 1 {
+		t.Fatalf("the member's services heard %d calls, want 1", len(heard))
+	}
+	h := heard[0]
+	if got := h.Get(services.CallerNodeHeader); got != leader.member(t).ID().String() {
+		t.Errorf("the member's services heard the call from %q, want %s", got, leader.member(t).ID())
+	}
+	if got := h.Get(services.TokenHeader); got != servicesOf(member).Token() {
+		t.Errorf("the member's services heard the token %q, want their own", got)
+	}
+	if got := h.Get(services.TargetNodeHeader); got != "" {
+		t.Errorf("the member's services heard %s %q, want none", services.TargetNodeHeader, got)
+	}
+
+	// A stream goes both ways at once: each call is answered before the
+	// next is sent.
+	stream, err := client.Apply(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	for seq := range uint64(3) {
+		req := &pb.MirrorServiceApplyRequest{Container: "app1", Folder: "/data"}
+		if seq > 0 {
+			req.Ops = []*pb.MirrorOp{{Generation: 1, Seq: seq}}
+		}
+		if err := stream.Send(req); err != nil {
+			t.Fatal(err)
+		}
+		resp, err := stream.Receive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.GetApplied() != seq {
+			t.Fatalf("the stream's answer %d applied call %d, want %d", seq, resp.GetApplied(), seq)
+		}
+	}
+	if err := stream.CloseSend(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stream.Receive(); !errors.Is(err, io.EOF) {
+		t.Errorf("the stream's end = %v, want EOF", err)
+	}
+}
+
+// A peer's ShareService call of a Synced folder's share goes to this node's
+// services, naming the caller; every other share is this node's own.
+func TestSyncedShareCallsGoToTheServices(t *testing.T) {
+	supervisor := servicestest.New()
+	local := &fakeServices{}
+	served := &fakeServices{}
+	rpc := connect.NewServer()
+	pbconnect.RegisterShareServiceHandler(rpc, served)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	supervisor.Serve(t, mux)
+	router := newShareRouter(local, supervisor)
+	router.setSynced(syncedShareIDs([]records.Workload{{Name: "app1", Synced: []string{"/data"}}}))
+
+	caller := uuid.New()
+	ctx := transport.WithCallingNode(t.Context(), caller)
+	resp, err := router.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID("app1", "/data").String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.GetSession() != "synced-session" {
+		t.Errorf("Open of the Synced share answered %q, want the services' session", resp.GetSession())
+	}
+	if heard := served.calls(); len(heard) != 1 || heard[0].Get(services.CallerNodeHeader) != caller.String() || heard[0].Get(services.TokenHeader) != supervisor.Token() {
+		t.Errorf("the services heard %v, want one call from %s, with their token", heard, caller)
+	}
+	if _, err := router.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: uuid.NewString()}); err != nil {
+		t.Fatal(err)
+	}
+	if len(local.calls()) != 1 || len(served.calls()) != 1 {
+		t.Errorf("another share's Open reached the services: %d calls there, %d here", len(served.calls()), len(local.calls()))
+	}
+}

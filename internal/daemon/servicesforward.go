@@ -1,0 +1,256 @@
+package daemon
+
+import (
+	"context"
+	"crypto/subtle"
+	"fmt"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/services"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// The services keep the copies of the Synced folders (spec §5.5), and they
+// and other nodes reach each other through their daemons alone
+// (services.proto):
+//   - the services' calls to other nodes come to this node's port with the
+//     TLS server name transport.ServicesServerName, the token, and the node
+//     each is meant for (fromServices); a MirrorService call alone goes, over
+//     the node client, to that node, under servicesPrefix;
+//   - a node's MirrorService call under servicesPrefix, behind the peer
+//     checks, goes to this node's services, naming the caller
+//     (intoServices);
+//   - a node's ShareService call of a Synced folder's share goes to this
+//     node's services too (shareRouter); every other share is this node's
+//     own.
+
+// servicesPrefix is the path under which a node's port serves its services'
+// MirrorService to other nodes: the path of each call is the procedure's
+// after it.
+const servicesPrefix = "/services"
+
+// mirrorService describes MirrorService, whose calls alone the services
+// make to other nodes' services, and take from them.
+var mirrorService = pb.File_homestead_v1_peer_proto.Services().ByName("MirrorService")
+
+// mirrorProcedure reports whether path is the procedure of a method of
+// MirrorService.
+func mirrorProcedure(path string) bool {
+	method, ok := strings.CutPrefix(path, "/"+pbconnect.MirrorServiceName+"/")
+	return ok && mirrorService.Methods().ByName(protoreflect.Name(method)) != nil
+}
+
+// fromServices serves the services' calls to other nodes. Each must carry
+// the token, or is Unauthenticated; be a MirrorService call, or is
+// PermissionDenied; and name a member of the cluster in
+// services.TargetNodeHeader, as canonical UUID text, or is InvalidArgument,
+// or FailedPrecondition for a node that isn't one. It goes, without the
+// token or that header, to the member, at the address this node knows of
+// it, over the node client, under servicesPrefix (intoServices); one that
+// can't be made is Unavailable.
+func (c *Core) fromServices() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := c.cfg.Services.Token()
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get(services.TokenHeader)), []byte(token)) != 1 {
+			writeError(w, r, connect.NewError(connect.CodeUnauthenticated, "daemon: the call carries no services token, or the wrong one"))
+			return
+		}
+		if !mirrorProcedure(r.URL.Path) {
+			writeError(w, r, connect.Errorf(connect.CodePermissionDenied, "daemon: the services call other nodes' MirrorService alone, not %s", r.URL.Path))
+			return
+		}
+		named := r.Header.Get(services.TargetNodeHeader)
+		node, err := uuid.Parse(named)
+		if err != nil || node.String() != named {
+			writeError(w, r, connect.Errorf(connect.CodeInvalidArgument, "daemon: the services' call names no node in %s: %q", services.TargetNodeHeader, named))
+			return
+		}
+		if _, member := c.view.member(node); !member {
+			writeError(w, r, connect.Errorf(connect.CodeFailedPrecondition, "daemon: node %s, which the services' call names, isn't a member of this cluster", node))
+			return
+		}
+		addr, known := c.addressOf(node)
+		if !known {
+			writeError(w, r, connect.Errorf(connect.CodeUnavailable, "daemon: no address is known for node %s, which the services' call names", node))
+			return
+		}
+		forward(w, r, c, "a services' call to node "+node.String(), &url.URL{Scheme: "https", Host: addr, Path: servicesPrefix + r.URL.Path},
+			callsTo{node: node, next: c.h3.Client.Transport},
+			func(h http.Header) {
+				h.Del(services.TokenHeader)
+				h.Del(services.TargetNodeHeader)
+			})
+	})
+}
+
+// intoServices serves another node's MirrorService call to this node's
+// services, under servicesPrefix: it must be served behind the peer checks
+// (transport.RequireNode), which name the caller. The call goes to the
+// services through their port's client, which sends the token, naming the
+// caller in services.CallerNodeHeader. A call of any other service is
+// PermissionDenied; one the services can't be reached for, Unavailable.
+func (c *Core) intoServices() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		procedure := strings.TrimPrefix(r.URL.Path, servicesPrefix)
+		if !mirrorProcedure(procedure) {
+			writeError(w, r, connect.Errorf(connect.CodePermissionDenied, "daemon: a node calls the services' MirrorService alone, not %s", procedure))
+			return
+		}
+		caller, ok := transport.NodeFromContext(r.Context())
+		if !ok {
+			writeError(w, r, connect.NewError(connect.CodeInternal, "daemon: a call to the services names no calling node: it must be served behind transport.RequireNode"))
+			return
+		}
+		to, err := url.Parse(c.cfg.Services.URL())
+		if err != nil {
+			writeError(w, r, connect.Errorf(connect.CodeInternal, "daemon: the services' URL %q: %v", c.cfg.Services.URL(), err))
+			return
+		}
+		to.Path = procedure
+		forward(w, r, c, "node "+caller.String()+"'s call to the services", to, c.cfg.Services.HTTP().Transport,
+			func(h http.Header) {
+				h.Del(services.TokenHeader)
+				h.Set(services.CallerNodeHeader, caller.String())
+			})
+	})
+}
+
+// forward sends r, what, to the URL to through next, with its headers as
+// header leaves them, and copies the answer to w, each of a stream's
+// messages as it comes. A call that can't be made is Unavailable, and is
+// logged at Warn.
+func forward(w http.ResponseWriter, r *http.Request, c *Core, what string, to *url.URL, next http.RoundTripper, header func(http.Header)) {
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL = &url.URL{Scheme: to.Scheme, Host: to.Host, Path: to.Path, RawQuery: pr.In.URL.RawQuery}
+			pr.Out.Host = ""
+			header(pr.Out.Header)
+		},
+		Transport:     next,
+		FlushInterval: -1, // a stream's messages go on as they come
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() != nil {
+				return // the caller gave up: no one reads an answer
+			}
+			c.cfg.Log.Warn("daemon: forwarding "+what+" failed", "procedure", r.URL.Path, "err", err)
+			writeError(w, r, connect.Errorf(connect.CodeUnavailable, "daemon: %s failed: %v", what, err))
+		},
+	}
+	proxy.ServeHTTP(w, r)
+}
+
+// errorWriter writes an error in the protocol the call came in.
+var errorWriter = connecthttp.NewErrorWriter()
+
+// writeError answers r with err, as a Connect handler would have.
+func writeError(w http.ResponseWriter, r *http.Request, err *connect.Error) {
+	// The error, if any, is the caller's connection failing, which no other
+	// answer would reach either.
+	_ = errorWriter.Write(w, r, err)
+}
+
+// shareRouter is ShareService as this node serves it to other nodes: a
+// session of a Synced folder's share goes to this node's services, which
+// keep the copy in charge of it (spec §5.5), naming the caller in
+// services.CallerNodeHeader; every other share is local's, this node's
+// own, as are Check and Browse.
+type shareRouter struct {
+	local    pbconnect.ShareServiceHandler
+	services pbconnect.ShareServiceClient
+
+	mu     sync.Mutex
+	synced map[string]bool // the share IDs of the Synced folders, as canonical UUID text
+}
+
+var _ pbconnect.ShareServiceHandler = (*shareRouter)(nil)
+
+// newShareRouter returns the ShareService of a node whose own shares local
+// serves, and whose services supervisor keeps, which routes no share to
+// the services until setSynced.
+func newShareRouter(local pbconnect.ShareServiceHandler, supervisor ServicesSupervisor) *shareRouter {
+	asCaller := func(next connect.ClientFunc) connect.ClientFunc {
+		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
+			caller, ok := transport.NodeFromContext(ctx)
+			if !ok {
+				return nil, connect.NewError(connect.CodeInternal, "daemon: a share call to the services names no calling node: it must be served behind transport.RequireNode")
+			}
+			info, ok := connect.CallInfoForClientContext(ctx)
+			if !ok {
+				return nil, fmt.Errorf("daemon: the call to %s has no call information to name its caller in", spec.Procedure)
+			}
+			info.RequestHeader().Set(services.CallerNodeHeader, caller.String())
+			return next(ctx, spec)
+		}
+	}
+	client := connect.NewClient(connecthttp.NewTransport(supervisor.HTTP(), supervisor.URL()), asCaller)
+	return &shareRouter{local: local, services: pbconnect.NewShareServiceClient(client), synced: map[string]bool{}}
+}
+
+// setSynced sets the share IDs of the Synced folders, each of which goes
+// to the services.
+func (s *shareRouter) setSynced(ids map[string]bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.synced = ids
+}
+
+// toServices reports whether id is a Synced folder's share, which the
+// services serve.
+func (s *shareRouter) toServices(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.synced[id]
+}
+
+func (s *shareRouter) Open(ctx context.Context, req *pb.ShareServiceOpenRequest) (*pb.ShareServiceOpenResponse, error) {
+	if s.toServices(req.GetShareId()) {
+		return s.services.Open(ctx, req)
+	}
+	return s.local.Open(ctx, req)
+}
+
+func (s *shareRouter) Call(ctx context.Context, req *pb.ShareServiceCallRequest) (*pb.ShareServiceCallResponse, error) {
+	if s.toServices(req.GetShareId()) {
+		return s.services.Call(ctx, req)
+	}
+	return s.local.Call(ctx, req)
+}
+
+func (s *shareRouter) Close(ctx context.Context, req *pb.ShareServiceCloseRequest) (*pb.ShareServiceCloseResponse, error) {
+	if s.toServices(req.GetShareId()) {
+		return s.services.Close(ctx, req)
+	}
+	return s.local.Close(ctx, req)
+}
+
+func (s *shareRouter) Check(ctx context.Context, req *pb.ShareServiceCheckRequest) (*pb.ShareServiceCheckResponse, error) {
+	return s.local.Check(ctx, req)
+}
+
+func (s *shareRouter) Browse(ctx context.Context, req *pb.ShareServiceBrowseRequest) (*pb.ShareServiceBrowseResponse, error) {
+	return s.local.Browse(ctx, req)
+}
+
+// syncedShareIDs returns the share IDs of the Synced folders of ws
+// (records.SyncedShareID), as canonical UUID text.
+func syncedShareIDs(ws []records.Workload) map[string]bool {
+	ids := map[string]bool{}
+	for _, w := range ws {
+		for _, p := range w.Synced {
+			ids[records.SyncedShareID(w.Name, p).String()] = true
+		}
+	}
+	return ids
+}

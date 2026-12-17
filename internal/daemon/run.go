@@ -237,12 +237,17 @@ func (c *Core) awaitPort(ctx context.Context) error {
 // the TLS server name its connection was opened with (spec §10):
 //   - A node connection's goes to the node services, behind the peer
 //     checks (transport.RequireNode): PeerService; ShareService, which
-//     serves the shares on this node (c.shares); MirrorService, which keeps
-//     this node's copies of other nodes' Synced folders (c.mirrors), and
-//     whose streams are compressed with zstd (transport.NodeCompression);
-//     and then the public services, which a member reaches the leader's
-//     through, to relay a joining node's calls (join.Server), and to
-//     forward a public API call (api.Forwarder).
+//     serves the shares on this node (c.shares), and those of the Synced
+//     folders, which this node's services keep (c.shareRouter);
+//     MirrorService, which keeps this node's copies of other nodes' Synced
+//     folders (c.mirrors), and whose streams are compressed with zstd
+//     (transport.NodeCompression); the services' MirrorService, under
+//     servicesPrefix (intoServices); and then the public services, which a
+//     member reaches the leader's through, to relay a joining node's calls
+//     (join.Server), and to forward a public API call (api.Forwarder).
+//   - A connection of this node's services, which send
+//     transport.ServicesServerName, goes to their calls to other nodes
+//     alone (fromServices).
 //   - Any other goes to the public services alone: JoinService, the public
 //     API (mountAPI), and the web page at "/" (webPage). The node-only
 //     services are not served on it.
@@ -268,7 +273,7 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
-	pbconnect.RegisterShareServiceHandler(node, c.shares)
+	pbconnect.RegisterShareServiceHandler(node, c.shareRouter)
 	pbconnect.RegisterMirrorServiceHandler(node, c.mirrors)
 	services := http.NewServeMux()
 	connecthttp.Mount(services, node, transport.NodeCompression())
@@ -276,14 +281,19 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	nodeMux := http.NewServeMux()
 	nodeMux.Handle(pbconnect.PeerServiceRenewCertProcedure, transport.RequireNode(c.verify, true, services))
 	nodeMux.Handle(pbconnect.PeerServiceHeartbeatProcedure, transport.RequireNode(c.verify, false, c.afterHeartbeatReady(services)))
+	nodeMux.Handle(servicesPrefix+"/", transport.RequireNode(c.verify, false, c.intoServices()))
 	nodeMux.Handle("/", transport.RequireNode(c.verify, false, services))
+	fromServices := c.fromServices()
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS != nil && r.TLS.ServerName == transport.NodeServerName {
+		switch {
+		case r.TLS != nil && r.TLS.ServerName == transport.NodeServerName:
 			nodeMux.ServeHTTP(w, r)
-			return
+		case r.TLS != nil && r.TLS.ServerName == transport.ServicesServerName:
+			fromServices.ServeHTTP(w, r)
+		default:
+			publicMux.ServeHTTP(w, r)
 		}
-		publicMux.ServeHTTP(w, r)
 	})
 }
 

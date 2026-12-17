@@ -66,6 +66,8 @@
 //     storage-client mounts, and the deletion of a removed container's;
 //   - shares.go: the shares this node serves, and the check of a share's
 //     folder as it is saved;
+//   - servicesforward.go: the services' calls to other nodes, and other
+//     nodes' calls to the services, which go through the daemon;
 //   - sharefolders.go: the check of the folders of the shares this node
 //     keeps, once a heartbeat, for its heartbeats and the Doctor;
 //   - tls.go: this node's certificates, and the peer checks, for the
@@ -432,6 +434,10 @@ type Core struct {
 	// use them (ShareService), for the Core's life: the sessions open
 	// outlast a role change.
 	shares *storage.ShareServer
+	// shareRouter is ShareService as the port serves it: shares, or, for a
+	// Synced folder's share, this node's services, which keep the copy in
+	// charge of it.
+	shareRouter *shareRouter
 	// mirrors keeps this node's copies of the Synced folders of containers
 	// that run on other nodes, and serves each copy on the node to the
 	// others of its list to catch up from (MirrorService), until Run ends.
@@ -509,6 +515,7 @@ func NewCore(cfg Config) (*Core, error) {
 	c.folders = newFolderStorage(c)
 	// Only a node that may lead has a folder checked, as a share is saved.
 	c.shares = storage.NewShareServer(nodefiles.OwnDirs(cfg.DataDir), func(node uuid.UUID) bool { return c.view.ranked(node) }, cfg.Log)
+	c.shareRouter = newShareRouter(c.shares, cfg.Services)
 	c.shareFolders = newShareFolders(c)
 	c.secretValues = newSecretValues(c, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, c.secretValues, cfg.Clock, cfg.Log)
