@@ -105,6 +105,10 @@ function saveButton(): HTMLButtonElement {
   return screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
 }
 
+function copiesBox(): HTMLInputElement {
+  return screen.getByLabelText("Number of copies") as HTMLInputElement;
+}
+
 async function typeFile(text: string): Promise<void> {
   await fireEvent.input(fileBox(), { target: { value: text } });
 }
@@ -761,10 +765,6 @@ describe("WorkloadEditor", () => {
       return (fileFromFields.mock.calls[0]?.[0] as WorkloadsServiceFileFromFieldsRequest).fields;
     }
 
-    function copiesBox(): HTMLInputElement {
-      return screen.getByLabelText("Number of copies") as HTMLInputElement;
-    }
-
     // A choice of Copies, or of what a copy does when its node goes away.
     function radio(name: "A number" | "Every node" | "Move to another node" | "Wait for it"): HTMLInputElement {
       return screen.getByRole("radio", { name }) as HTMLInputElement;
@@ -1078,7 +1078,7 @@ describe("WorkloadEditor", () => {
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       expect([...where.options].map((o) => [o.text, o.disabled])).toEqual([
         ["Local", false],
-        ["Synced", true],
+        ["Synced", false],
         ["Remote", true],
       ]);
       expect(screen.getByRole("link", { name: "Add a share in Storage" }).getAttribute("href")).toBe("#/storage");
@@ -1190,8 +1190,7 @@ describe("WorkloadEditor", () => {
     });
 
     describe("Synced", () => {
-      const TWO_NODES = "Synced needs two or more nodes";
-      const LINUX = "Synced needs Linux nodes";
+      const ONE_COPY = "Synced needs one copy";
 
       function where(n: number): HTMLSelectElement {
         return screen.getByLabelText(`Folder ${n} kept on`) as HTMLSelectElement;
@@ -1202,23 +1201,24 @@ describe("WorkloadEditor", () => {
         return within(list).getByRole("checkbox", { name }) as HTMLInputElement;
       }
 
-      // The editor of whoami, one copy on the nodes listed, with fields'
-      // folders, whose FileFromFields the returned mock answers as the
-      // server does: with Check's problem for Synced folders on fewer than
-      // two nodes (TestCheckFieldsSynced). pi-garage is a Mac.
-      async function editing(listed: string[], folders: MessageInitShape<typeof WorkloadFieldsSchema> = {}) {
+      // The editor of whoami, of copies copies on the nodes listed, with
+      // fields' folders, whose FileFromFields the returned mock answers as
+      // the server does: with Check's problem for Synced folders of a
+      // container of more than one copy (TestCheckFieldsSynced). pi-garage
+      // is a Mac.
+      async function editing(listed: string[], folders: MessageInitShape<typeof WorkloadFieldsSchema> = {}, copies = 1) {
         const snapshot = fixtureSnapshot();
         for (const node of snapshot.nodes) {
           if (node.id === ELIGIBLE_ID && node.facts) node.facts.os = "darwin";
         }
         const fileFromFields = vi.fn((req: WorkloadsServiceFileFromFieldsRequest) => {
           const fields = req.fields;
-          if (fields !== undefined && fields.synced.length > 0 && new Set(fields.nodes).size < 2) {
-            return { problems: [{ message: TWO_NODES }] };
+          if (fields !== undefined && fields.synced.length > 0 && (fields.allNodes || fields.copies !== 1)) {
+            return { problems: [{ message: ONE_COPY }] };
           }
           return { file: "made" };
         });
-        const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, nodes: listed, ...folders });
+        const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies, failover: Failover.MOVE, nodes: listed, ...folders });
         renderEditor(
           "#/workloads/whoami",
           viewOf(container("whoami", IMAGE, [RUNNING], { fields })),
@@ -1237,7 +1237,7 @@ describe("WorkloadEditor", () => {
           ["Synced", false],
           ["Remote", true],
         ]);
-        expect(screen.getByText("Synced: kept on every node listed")).toBeTruthy();
+        expect(screen.getByText("Synced: kept on store nodes")).toBeTruthy();
         await fireEvent.input(folderBox(1), { target: { value: "/config" } });
         await fireEvent.change(where(1), { target: { value: "synced" } });
         expect(screen.queryByLabelText("Folder 1 in the share")).toBeNull();
@@ -1246,56 +1246,42 @@ describe("WorkloadEditor", () => {
         expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ local: [], remote: [], synced: ["/config"] });
       });
 
-      it("is greyed, saying why, while fewer than two nodes are checked", async () => {
-        await editing([LEADER_ID]);
+      it("is open with one node listed", async () => {
+        await editing([WORKER_ID]);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
-        expect([...where(1).options].map((o) => [o.text, o.disabled])).toEqual([
-          ["Local", false],
-          ["Synced", true],
-          ["Remote", true],
-        ]);
-        expect(screen.getByText(TWO_NODES)).toBeTruthy();
-        await fireEvent.click(nodeBox("pi-attic"));
         expect(where(1).options[1]?.disabled).toBe(false);
-        expect(screen.queryByText(TWO_NODES)).toBeNull();
+        expect(screen.getByText("Synced: kept on store nodes")).toBeTruthy();
+      });
+
+      it("is open with a non-Linux node checked", async () => {
+        await editing([LEADER_ID, WORKER_ID, ELIGIBLE_ID]);
+        await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
+        expect(where(1).options[1]?.disabled).toBe(false);
+        expect(screen.getByText("Synced: kept on store nodes")).toBeTruthy();
       });
 
       it("is greyed, saying why, for more than one copy", async () => {
-        await editing([LEADER_ID, WORKER_ID], { copies: 2 });
+        await editing([LEADER_ID, WORKER_ID], {}, 2);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
         expect(where(1).options[1]?.disabled).toBe(true);
-        expect(screen.getByText("Synced needs one copy")).toBeTruthy();
+        expect(screen.getByText(ONE_COPY)).toBeTruthy();
+        await fireEvent.input(copiesBox(), { target: { value: "1" } });
+        expect(where(1).options[1]?.disabled).toBe(false);
+        expect(screen.queryByText(ONE_COPY)).toBeNull();
       });
 
-      it("chosen with fewer than two nodes checked, says Synced needs two or more nodes, once, and can't be saved", async () => {
+      it("chosen, then with more than one copy, says Synced needs one copy, once, and can't be saved", async () => {
         const fileFromFields = await editing([LEADER_ID, WORKER_ID], { synced: ["/config"] });
         expect(where(1).value).toBe("synced");
-        expect(screen.queryByText(TWO_NODES)).toBeNull();
-        await fireEvent.click(nodeBox("pi-attic"));
+        expect(screen.queryByText(ONE_COPY)).toBeNull();
+        await fireEvent.input(copiesBox(), { target: { value: "2" } });
         expect(where(1).value).toBe("synced");
-        expect(screen.getByText(TWO_NODES)).toBeTruthy();
+        expect(screen.getByText(ONE_COPY).classList.contains("cannot")).toBe(true);
         // The server's answer gives the same problem: the page says it under
         // the folders alone, and Save waits for a fix.
         await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
         await vi.waitFor(() => expect(saveButton().disabled).toBe(true));
-        expect(screen.getAllByText(TWO_NODES)).toHaveLength(1);
-      });
-
-      it("is greyed, saying why, while a non-Linux node is checked", async () => {
-        await editing([LEADER_ID, WORKER_ID, ELIGIBLE_ID]);
-        await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
-        expect(where(1).options[1]?.disabled).toBe(true);
-        expect(screen.getByText(LINUX)).toBeTruthy();
-        await fireEvent.click(nodeBox("pi-garage"));
-        expect(where(1).options[1]?.disabled).toBe(false);
-        expect(screen.queryByText(LINUX)).toBeNull();
-      });
-
-      it("chosen with a non-Linux node checked, says Synced needs Linux nodes", async () => {
-        await editing([LEADER_ID, WORKER_ID, ELIGIBLE_ID], { synced: ["/config"] });
-        expect(where(1).value).toBe("synced");
-        expect(where(1).options[1]?.disabled).toBe(false);
-        expect(screen.getByText(LINUX).classList.contains("cannot")).toBe(true);
+        expect(screen.getAllByText(ONE_COPY)).toHaveLength(1);
       });
 
       it("leaves a non-Linux node greyed, saying it needs Linux", async () => {

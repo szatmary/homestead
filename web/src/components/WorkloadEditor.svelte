@@ -86,7 +86,7 @@
   // The form's problems, as the server gives them, but the one the form
   // says under its folders.
   const formProblems = $derived.by(() => {
-    const said = syncedCannot(draft.form, approved);
+    const said = syncedCannot(draft.form);
     return draft.formProblems.filter((p) => p.message !== said);
   });
 

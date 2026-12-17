@@ -4,9 +4,9 @@
      row for each node it is assigned, with its state, how long it has been
      up, its restarts, links to open it, and Move for a copy that waits for
      its node; below the rows, that the image's platforms are being read, or
-     why they could not be, if so; each Synced folder, with how each node's
-     copy of it stands; and the editor of its definition, which the rest of
-     the page keeps updating around. -->
+     why they could not be, if so; each Synced folder, with how each store
+     node's copy of it stands; and the editor of its definition, which the
+     rest of the page keeps updating around. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { flushSync, onMount } from "svelte";

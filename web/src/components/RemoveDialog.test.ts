@@ -113,7 +113,7 @@ describe("RemoveDialog", () => {
     expect(p.onremoved).not.toHaveBeenCalled();
   });
 
-  it("waits for the node's Synced containers to move first, then removes it", async () => {
+  it("waits for the charge of the node's Synced folders to move first, then removes it", async () => {
     let asked: { force: boolean; timeoutMs: number | undefined } | undefined;
     const { nodes } = createClients(
       fixtureTransport(undefined, {
@@ -133,7 +133,7 @@ describe("RemoveDialog", () => {
     expect(asked?.timeoutMs).toBeGreaterThan(REMOVE_TIMEOUT_MS - 1000);
   });
 
-  it("removes it anyway, with force, once a Synced container didn't move", async () => {
+  it("removes it anyway, with force, once a Synced folder's charge didn't move", async () => {
     const forced: boolean[] = [];
     const remove = (req: { force: boolean }) => {
       forced.push(req.force);

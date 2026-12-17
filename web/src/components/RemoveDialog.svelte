@@ -26,9 +26,9 @@
   // The leader's removal is written, and no other node has confirmed it yet.
   let waiting = $state(false);
 
-  // Without force, the cluster first moves the node's Synced containers off
-  // it; with force, it removes the node at once, as Remove anyway does once
-  // one didn't move.
+  // Without force, the cluster first moves the charge of the Synced folders
+  // whose copy in charge is the node's to other copies; with force, it
+  // removes the node at once, as Remove anyway does once one didn't move.
   function remove(force: boolean): void {
     void call.run(
       () => nodes.remove({ id: node.id, force }, { timeoutMs: REMOVE_TIMEOUT_MS }),

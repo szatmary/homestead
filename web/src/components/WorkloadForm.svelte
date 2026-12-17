@@ -122,8 +122,8 @@
   // Why no folder can be Synced as the form stands, in a few words; empty
   // when one can. A folder Synced already stays so until changed, and the
   // form says why it can't be kept (cannotKeep).
-  const notSynced = $derived(whyNotSynced(fields, approved));
-  const cannotKeep = $derived(syncedCannot(fields, approved));
+  const notSynced = $derived(whyNotSynced(fields));
+  const cannotKeep = $derived(syncedCannot(fields));
 
   // Whether the share whose ID is id is read-only: its Remote folders are,
   // whatever their lines say.
@@ -451,7 +451,7 @@
     <button type="button" onclick={addFolder}>Add a folder</button>
     <p class="hint">Local: on this node only</p>
     {#if notSynced === ""}
-      <p class="hint">Synced: kept on every node listed</p>
+      <p class="hint">Synced: kept on store nodes</p>
     {:else if cannotKeep !== ""}
       <p class="cannot">{cannotKeep}</p>
     {:else if fields.folders.length > 0}
