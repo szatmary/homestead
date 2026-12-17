@@ -4,13 +4,15 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { HeartbeatMirror } from "./peer_pb";
+import { file_homestead_v1_peer } from "./peer_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file homestead/v1/services.proto.
  */
 export const file_homestead_v1_services: GenFile = /*@__PURE__*/
-  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QiKwoWU2VydmljZXNTdGF0dXNSZXNwb25zZRIRCglpbWFnZV90YWcYASABKAkyZgoPU2VydmljZXNTZXJ2aWNlElMKBlN0YXR1cxIjLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N0YXR1c1JlcXVlc3QaJC5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXNwb25zZUKuAQoQY29tLmhvbWVzdGVhZC52MUINU2VydmljZXNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z");
+  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QiXQoWU2VydmljZXNTdGF0dXNSZXNwb25zZRIRCglpbWFnZV90YWcYASABKAkSMAoJcG9zaXRpb25zGAIgAygLMh0uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdE1pcnJvciJUChBTZXRTeW5jZWRSZXF1ZXN0EhEKCXNlbGZfbm9kZRgBIAEoCRItCgdmb2xkZXJzGAIgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3luY2VkIhMKEVNldFN5bmNlZFJlc3BvbnNlIrABCg5TZXJ2aWNlc1N5bmNlZBIRCgljb250YWluZXIYASABKAkSDAoEcGF0aBgCIAEoCRIQCghzaGFyZV9pZBgDIAEoCRINCgVvd25lchgEIAEoCRISCgpnZW5lcmF0aW9uGAUgASgEEhAKCHByZXZpb3VzGAYgASgJEhUKDXByZXZpb3VzX2dvbmUYByABKAgSDgoGY29waWVzGAggAygJEg8KB2NhbGxlcnMYCSADKAkytAEKD1NlcnZpY2VzU2VydmljZRJTCgZTdGF0dXMSIy5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXF1ZXN0GiQuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USTAoJU2V0U3luY2VkEh4uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlcXVlc3QaHy5ob21lc3RlYWQudjEuU2V0U3luY2VkUmVzcG9uc2VCrgEKEGNvbS5ob21lc3RlYWQudjFCDVNlcnZpY2VzUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_homestead_v1_peer]);
 
 /**
  * @generated from message homestead.v1.ServicesStatusRequest
@@ -37,6 +39,16 @@ export type ServicesStatusResponse = Message<"homestead.v1.ServicesStatusRespons
    * @generated from field: string image_tag = 1;
    */
   imageTag: string;
+
+  /**
+   * How far each copy of a Synced folder the services keep has come, in
+   * order of container and folder, as a heartbeat carries them: of the
+   * copies in charge, open, their logs; of every other copy, its position.
+   * None before the first SetSynced.
+   *
+   * @generated from field: repeated homestead.v1.HeartbeatMirror positions = 2;
+   */
+  positions: HeartbeatMirror[];
 };
 
 /**
@@ -47,6 +59,128 @@ export const ServicesStatusResponseSchema: GenMessage<ServicesStatusResponse> = 
   messageDesc(file_homestead_v1_services, 1);
 
 /**
+ * @generated from message homestead.v1.SetSyncedRequest
+ */
+export type SetSyncedRequest = Message<"homestead.v1.SetSyncedRequest"> & {
+  /**
+   * the node the services run for: canonical UUID text
+   *
+   * @generated from field: string self_node = 1;
+   */
+  selfNode: string;
+
+  /**
+   * each (container, path) once
+   *
+   * @generated from field: repeated homestead.v1.ServicesSynced folders = 2;
+   */
+  folders: ServicesSynced[];
+};
+
+/**
+ * Describes the message homestead.v1.SetSyncedRequest.
+ * Use `create(SetSyncedRequestSchema)` to create a new message.
+ */
+export const SetSyncedRequestSchema: GenMessage<SetSyncedRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 2);
+
+/**
+ * @generated from message homestead.v1.SetSyncedResponse
+ */
+export type SetSyncedResponse = Message<"homestead.v1.SetSyncedResponse"> & {
+};
+
+/**
+ * Describes the message homestead.v1.SetSyncedResponse.
+ * Use `create(SetSyncedResponseSchema)` to create a new message.
+ */
+export const SetSyncedResponseSchema: GenMessage<SetSyncedResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 3);
+
+/**
+ * ServicesSynced is one Synced folder of a container, as the cluster's
+ * records hold it. The folders of one container agree on every field but
+ * path and share_id.
+ *
+ * @generated from message homestead.v1.ServicesSynced
+ */
+export type ServicesSynced = Message<"homestead.v1.ServicesSynced"> & {
+  /**
+   * the container's name
+   *
+   * @generated from field: string container = 1;
+   */
+  container: string;
+
+  /**
+   * in the container: absolute and clean, other than /
+   *
+   * @generated from field: string path = 2;
+   */
+  path: string;
+
+  /**
+   * records.SyncedShareID of container and path: canonical UUID text
+   *
+   * @generated from field: string share_id = 3;
+   */
+  shareId: string;
+
+  /**
+   * the node whose copy is in charge: one of copies
+   *
+   * @generated from field: string owner = 4;
+   */
+  owner: string;
+
+  /**
+   * of the container's SyncedRecord: from 1
+   *
+   * @generated from field: uint64 generation = 5;
+   */
+  generation: bigint;
+
+  /**
+   * previous is the node whose copy was in charge at the generation before,
+   * whose calls the copy in charge takes as it starts (MirrorService.Log);
+   * empty for none. It is never owner.
+   *
+   * @generated from field: string previous = 6;
+   */
+  previous: string;
+
+  /**
+   * previous_gone is set while the cluster counts previous gone: the copy
+   * in charge then starts as it is, and what previous wrote past it is
+   * lost. It is set only with previous.
+   *
+   * @generated from field: bool previous_gone = 7;
+   */
+  previousGone: boolean;
+
+  /**
+   * the leader-eligible nodes, each of which keeps a copy: canonical UUID text, each once
+   *
+   * @generated from field: repeated string copies = 8;
+   */
+  copies: string[];
+
+  /**
+   * the nodes the container is assigned to, which may open share sessions of it: canonical UUID text
+   *
+   * @generated from field: repeated string callers = 9;
+   */
+  callers: string[];
+};
+
+/**
+ * Describes the message homestead.v1.ServicesSynced.
+ * Use `create(ServicesSyncedSchema)` to create a new message.
+ */
+export const ServicesSyncedSchema: GenMessage<ServicesSynced> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 4);
+
+/**
  * ServicesService is the services container's API: `homestead services`,
  * which runs in the container homestead-services on each leader-eligible
  * node, from an image made of the node's own binary. Its daemon calls it at
@@ -55,11 +189,22 @@ export const ServicesStatusResponseSchema: GenMessage<ServicesStatusResponse> = 
  * handed the container, in the header Homestead-Services-Token, and a call
  * without it, or with another, is refused with Unauthenticated.
  *
+ * The same port serves MirrorService and ShareService (peer.proto,
+ * storage.proto) for the Synced folders the services keep: other nodes call
+ * them through their daemons and this node's, which names the calling node
+ * in the header Homestead-Caller-Node, and the services answer as a daemon
+ * answers a node whose peer checks passed. A call without that header is
+ * refused with InvalidArgument. The services call other nodes' services the
+ * same way, through their daemon: on its port, with the TLS server name
+ * services.homestead.internal, the token, and the node the call is meant
+ * for in the header Homestead-Target-Node.
+ *
  * @generated from service homestead.v1.ServicesService
  */
 export const ServicesService: GenService<{
   /**
-   * Status says which build of the services answers.
+   * Status says which build of the services answers, and how far each copy
+   * of a Synced folder the services keep has come.
    *
    * @generated from rpc homestead.v1.ServicesService.Status
    */
@@ -67,6 +212,26 @@ export const ServicesService: GenService<{
     methodKind: "unary";
     input: typeof ServicesStatusRequestSchema;
     output: typeof ServicesStatusResponseSchema;
+  },
+  /**
+   * SetSynced tells the services every Synced folder of the cluster, which
+   * they keep a copy of if their node is among its copies: of each it is in
+   * charge of, logging each changing call and streaming it to the other
+   * copies, and serving share sessions of it to its callers; of each other,
+   * applying what the copy in charge streams. Each call replaces the last:
+   * a folder it no longer names is let go. The first names the node the
+   * services run for, and every later one must name the same.
+   *
+   *   Refusal                                                Code
+   *   a field breaks the rules below                         InvalidArgument
+   *   self_node isn't the node an earlier call named         FailedPrecondition
+   *
+   * @generated from rpc homestead.v1.ServicesService.SetSynced
+   */
+  setSynced: {
+    methodKind: "unary";
+    input: typeof SetSyncedRequestSchema;
+    output: typeof SetSyncedResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_homestead_v1_services, 0);

@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package homestead.v1;
 
+import "homestead/v1/peer.proto";
+
 // ServicesService is the services container's API: `homestead services`,
 // which runs in the container homestead-services on each leader-eligible
 // node, from an image made of the node's own binary. Its daemon calls it at
@@ -9,9 +11,33 @@ package homestead.v1;
 // on the machine can reach: so every call carries the token the daemon
 // handed the container, in the header Homestead-Services-Token, and a call
 // without it, or with another, is refused with Unauthenticated.
+//
+// The same port serves MirrorService and ShareService (peer.proto,
+// storage.proto) for the Synced folders the services keep: other nodes call
+// them through their daemons and this node's, which names the calling node
+// in the header Homestead-Caller-Node, and the services answer as a daemon
+// answers a node whose peer checks passed. A call without that header is
+// refused with InvalidArgument. The services call other nodes' services the
+// same way, through their daemon: on its port, with the TLS server name
+// services.homestead.internal, the token, and the node the call is meant
+// for in the header Homestead-Target-Node.
 service ServicesService {
-  // Status says which build of the services answers.
+  // Status says which build of the services answers, and how far each copy
+  // of a Synced folder the services keep has come.
   rpc Status(ServicesStatusRequest) returns (ServicesStatusResponse);
+
+  // SetSynced tells the services every Synced folder of the cluster, which
+  // they keep a copy of if their node is among its copies: of each it is in
+  // charge of, logging each changing call and streaming it to the other
+  // copies, and serving share sessions of it to its callers; of each other,
+  // applying what the copy in charge streams. Each call replaces the last:
+  // a folder it no longer names is let go. The first names the node the
+  // services run for, and every later one must name the same.
+  //
+  //   Refusal                                                Code
+  //   a field breaks the rules below                         InvalidArgument
+  //   self_node isn't the node an earlier call named         FailedPrecondition
+  rpc SetSynced(SetSyncedRequest) returns (SetSyncedResponse);
 }
 
 message ServicesStatusRequest {}
@@ -21,4 +47,37 @@ message ServicesStatusResponse {
   // the sha256 of the homestead binary inside it, which its daemon compares
   // with the binary it imports.
   string image_tag = 1;
+  // How far each copy of a Synced folder the services keep has come, in
+  // order of container and folder, as a heartbeat carries them: of the
+  // copies in charge, open, their logs; of every other copy, its position.
+  // None before the first SetSynced.
+  repeated HeartbeatMirror positions = 2;
+}
+
+message SetSyncedRequest {
+  string self_node = 1; // the node the services run for: canonical UUID text
+  repeated ServicesSynced folders = 2; // each (container, path) once
+}
+
+message SetSyncedResponse {}
+
+// ServicesSynced is one Synced folder of a container, as the cluster's
+// records hold it. The folders of one container agree on every field but
+// path and share_id.
+message ServicesSynced {
+  string container = 1; // the container's name
+  string path = 2; // in the container: absolute and clean, other than /
+  string share_id = 3; // records.SyncedShareID of container and path: canonical UUID text
+  string owner = 4; // the node whose copy is in charge: one of copies
+  uint64 generation = 5; // of the container's SyncedRecord: from 1
+  // previous is the node whose copy was in charge at the generation before,
+  // whose calls the copy in charge takes as it starts (MirrorService.Log);
+  // empty for none. It is never owner.
+  string previous = 6;
+  // previous_gone is set while the cluster counts previous gone: the copy
+  // in charge then starts as it is, and what previous wrote past it is
+  // lost. It is set only with previous.
+  bool previous_gone = 7;
+  repeated string copies = 8; // the leader-eligible nodes, each of which keeps a copy: canonical UUID text, each once
+  repeated string callers = 9; // the nodes the container is assigned to, which may open share sessions of it: canonical UUID text
 }

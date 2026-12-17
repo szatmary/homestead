@@ -1,0 +1,505 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records"
+)
+
+// patience is how long a test waits for what happens in the background.
+const patience = 20 * time.Second
+
+// eventually fails the test unless done holds within patience.
+func eventually(t *testing.T, what string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(patience); !done(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: not within %v", what, patience)
+		}
+	}
+}
+
+// testNodes is the services of several nodes, wired as their daemons wire
+// them: a call of one node's services to another node goes, through a fake
+// of the daemons' forwarders (forwarder), straight to that node's services,
+// with the calling node named. It records every call it forwards.
+type testNodes struct {
+	port *http.Client // calls a node's services, as its daemon does
+
+	mu      sync.Mutex
+	running map[uuid.UUID]string // each node's services' address, while they run
+	calls   []forwarded
+	// slowApply is how long each read of an Apply stream's calls waits.
+	slowApply time.Duration
+}
+
+// forwarded is one call that one node's services made to another's.
+type forwarded struct {
+	procedure string
+	from, to  uuid.UUID
+}
+
+func newTestNodes() *testNodes {
+	return &testNodes{port: PortClient(testToken), running: map[uuid.UUID]string{}}
+}
+
+// testNode is one node's services, which a test runs.
+type testNode struct {
+	id     uuid.UUID
+	dir    string
+	client pbconnect.ServicesServiceClient
+	addr   string
+	stop   func() // stops the services, and waits for them to end
+}
+
+// start runs node id's services, which keep their data in dir, until the
+// test ends or stop is called.
+func (n *testNodes) start(t *testing.T, id uuid.UUID, dir string) *testNode {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := testConfig(t)
+	cfg.DataDir = dir
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, ln, cfg, forwarder{nodes: n, from: id}) }()
+	n.mu.Lock()
+	n.running[id] = ln.Addr().String()
+	n.mu.Unlock()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			n.mu.Lock()
+			delete(n.running, id)
+			n.mu.Unlock()
+			cancel()
+			if err := <-done; err != nil {
+				t.Errorf("serve of node %s returned %v once its context ended, want nil", id, err)
+			}
+		})
+	}
+	t.Cleanup(stop)
+	addr := "http://" + ln.Addr().String()
+	return &testNode{
+		id: id, dir: dir, addr: addr, stop: stop,
+		client: pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(n.port, addr))),
+	}
+}
+
+// called reports whether the services of node from called procedure on
+// node to's.
+func (n *testNodes) called(from, to uuid.UUID, procedure string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Contains(n.calls, forwarded{procedure: procedure, from: from, to: to})
+}
+
+// forwarder is the daemon of node from, as its services call other nodes
+// through it: it checks the token, and sends each call to the services of
+// the node the call names, naming from as the caller, as that node's daemon
+// would.
+type forwarder struct {
+	nodes *testNodes
+	from  uuid.UUID
+}
+
+func (f forwarder) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Header.Get(TokenHeader) != testToken {
+		return nil, errors.New("test daemon: the services' call carries no token, or the wrong one")
+	}
+	to, err := uuid.Parse(req.Header.Get(TargetNodeHeader))
+	if err != nil {
+		return nil, fmt.Errorf("test daemon: the services' call names no node: %w", err)
+	}
+	f.nodes.mu.Lock()
+	addr, ok := f.nodes.running[to]
+	slow := f.nodes.slowApply
+	f.nodes.calls = append(f.nodes.calls, forwarded{procedure: req.URL.Path, from: f.from, to: to})
+	f.nodes.mu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("test daemon: node %s's services don't run", to)
+	}
+	out := req.Clone(req.Context())
+	out.URL.Scheme, out.URL.Host, out.Host = "http", addr, ""
+	out.Header.Del(TargetNodeHeader)
+	out.Header.Set(CallerNodeHeader, f.from.String())
+	if slow > 0 && req.URL.Path == pbconnect.MirrorServiceApplyProcedure && out.Body != nil {
+		out.Body = slowBody{ReadCloser: out.Body, delay: slow}
+	}
+	return f.nodes.port.Transport.RoundTrip(out)
+}
+
+// slowBody waits delay before each read.
+type slowBody struct {
+	io.ReadCloser
+	delay time.Duration
+}
+
+func (b slowBody) Read(p []byte) (int, error) {
+	time.Sleep(b.delay)
+	return b.ReadCloser.Read(p)
+}
+
+// The Synced folder these tests keep: /data in the container app1.
+const (
+	testContainer = "app1"
+	testPath      = "/data"
+)
+
+// testFolder is /data in app1, in charge on owner at generation, kept on
+// copies, used by callers.
+func testFolder(owner uuid.UUID, generation uint64, copies, callers []uuid.UUID) *pb.ServicesSynced {
+	return &pb.ServicesSynced{
+		Container: testContainer, Path: testPath, ShareId: records.SyncedShareID(testContainer, testPath).String(),
+		Owner: owner.String(), Generation: generation, Copies: ids(copies), Callers: ids(callers),
+	}
+}
+
+func ids(nodes []uuid.UUID) []string {
+	var out []string
+	for _, id := range nodes {
+		out = append(out, id.String())
+	}
+	return out
+}
+
+// setSynced tells n's services the Synced folders, which must be taken.
+func (n *testNode) setSynced(t *testing.T, folders ...*pb.ServicesSynced) {
+	t.Helper()
+	if _, err := n.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: n.id.String(), Folders: folders}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// position returns n's services' position of the copy of /data in app1.
+func (n *testNode) position(t *testing.T) *pb.HeartbeatMirror {
+	t.Helper()
+	resp, err := n.client.Status(t.Context(), &pb.ServicesStatusRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range resp.GetPositions() {
+		if p.GetContainer() == testContainer && p.GetFolder() == testPath {
+			return p
+		}
+	}
+	return nil
+}
+
+// file returns what n's copy of /data in app1 holds in name, or "" if it
+// holds no such file.
+func (n *testNode) file(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(nodefiles.SyncedFolder(n.dir, testContainer, testPath), name))
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// shareClient is a client of n's ShareService, as caller calls it through
+// its daemon and n's.
+func (n *testNode) shareClient(caller uuid.UUID) pbconnect.ShareServiceClient {
+	port := PortClient(testToken)
+	port.Transport = callerHeader{caller: caller, next: port.Transport}
+	return pbconnect.NewShareServiceClient(connect.NewClient(connecthttp.NewTransport(port, n.addr)))
+}
+
+// callerHeader names caller in each call, as a daemon names the node that
+// called it; uuid.Nil names none.
+type callerHeader struct {
+	caller uuid.UUID
+	next   http.RoundTripper
+}
+
+func (h callerHeader) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	if h.caller != uuid.Nil {
+		req.Header.Set(CallerNodeHeader, h.caller.String())
+	}
+	return h.next.RoundTrip(req)
+}
+
+// shareSession is caller's session of /data in app1 on a node's services.
+type shareSession struct {
+	t       *testing.T
+	client  pbconnect.ShareServiceClient
+	session string
+	number  uint64
+}
+
+// openShare opens caller's session of /data in app1 on n, once n's copy in
+// charge serves it.
+func (n *testNode) openShare(t *testing.T, caller uuid.UUID) *shareSession {
+	t.Helper()
+	s := &shareSession{t: t, client: n.shareClient(caller)}
+	eventually(t, "the copy in charge opens a session", func() bool {
+		resp, err := s.client.Open(t.Context(), &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(testContainer, testPath).String()})
+		if connect.CodeOf(err) == connect.CodeNotFound {
+			return false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.session = resp.GetSession()
+		return true
+	})
+	return s
+}
+
+// call runs req in the session, which must succeed.
+func (s *shareSession) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+	s.t.Helper()
+	s.number++
+	resp, err := s.client.Call(s.t.Context(), &pb.ShareServiceCallRequest{
+		ShareId: records.SyncedShareID(testContainer, testPath).String(), Session: s.session, Call: req, Number: s.number,
+	})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	if errno := resp.GetResult().GetErrno(); errno != 0 {
+		s.t.Fatalf("%v %s: %v", req.GetOp(), req.GetPath(), syscall.Errno(errno))
+	}
+	return resp.GetResult()
+}
+
+// write makes the file name hold data, and returns its handle, open.
+func (s *shareSession) write(name, data string) uint64 {
+	s.t.Helper()
+	fh := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: name, Flags: &pb.FileOpenFlags{Write: true}, Mode: 0o600}).GetHandle()
+	s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Data: []byte(data)})
+	return fh
+}
+
+// writeFile makes the file name hold data, and closes it.
+func (s *shareSession) writeFile(name, data string) {
+	s.t.Helper()
+	s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: s.write(name, data)})
+}
+
+// read returns what the file name holds, through the session.
+func (s *shareSession) read(name string) string {
+	s.t.Helper()
+	fh := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: name, Flags: &pb.FileOpenFlags{}}).GetHandle()
+	defer s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
+	return string(s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READ, Handle: fh, Size: 1 << 16}).GetData())
+}
+
+// holds waits until n's copy holds data in name.
+func (n *testNode) holds(t *testing.T, name, data string) {
+	t.Helper()
+	eventually(t, fmt.Sprintf("node %s's copy holds %s", n.id, name), func() bool { return n.file(t, name) == data })
+}
+
+// A Synced folder's copies live in the services of every leader-eligible
+// node of its list: a write through the copy in charge reaches the other
+// two.
+func TestEveryLeaderEligibleNodeKeepsACopy(t *testing.T) {
+	nodes := newTestNodes()
+	a, b, c := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id, c.id}, []uuid.UUID{worker})
+	for _, n := range []*testNode{a, b, c} {
+		n.setSynced(t, folder)
+	}
+	a.openShare(t, worker).writeFile("notes.txt", "kept on three nodes")
+	a.holds(t, "notes.txt", "kept on three nodes")
+	b.holds(t, "notes.txt", "kept on three nodes")
+	c.holds(t, "notes.txt", "kept on three nodes")
+}
+
+// A sync through the copy in charge returns once another copy has applied
+// it, however slowly the copies' streams go.
+func TestFsyncWaitsForOneOtherCopy(t *testing.T) {
+	nodes := newTestNodes()
+	nodes.slowApply = 300 * time.Millisecond
+	a, b, c := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id, c.id}, []uuid.UUID{worker})
+	for _, n := range []*testNode{a, b, c} {
+		n.setSynced(t, folder)
+	}
+	s := a.openShare(t, worker)
+	eventually(t, "the copy in charge reaches another copy", func() bool {
+		p := a.position(t)
+		return p != nil && !p.GetNotSynced()
+	})
+	fh := s.write("notes.txt", "synced")
+	began := time.Now()
+	s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
+	if took := time.Since(began); took < nodes.slowApply {
+		t.Errorf("FSYNC returned after %v, before another copy could apply it, after %v", took, nodes.slowApply)
+	}
+	synced := a.position(t)
+	if synced.GetNotSynced() {
+		t.Fatalf("the copy in charge's position is %v, want it synced with another copy", synced)
+	}
+	applied := max(b.position(t).GetApplied(), c.position(t).GetApplied())
+	if applied < synced.GetApplied() {
+		t.Errorf("as FSYNC returned, the other copies had applied call %d at most, want call %d, the FSYNC", applied, synced.GetApplied())
+	}
+}
+
+// A new copy in charge first takes what it lacks from the previous one's
+// log: the calls made while it was away.
+func TestNewCopyInChargeTakesOverFromTheLog(t *testing.T) {
+	nodes := newTestNodes()
+	a, b, c := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	copies := []uuid.UUID{a.id, b.id, c.id}
+	folder := testFolder(a.id, 1, copies, []uuid.UUID{worker})
+	for _, n := range []*testNode{a, b, c} {
+		n.setSynced(t, folder)
+	}
+	s := a.openShare(t, worker)
+	s.writeFile("before.txt", "before")
+	b.holds(t, "before.txt", "before")
+	b.stop()
+	s.writeFile("away.txt", "while b was away")
+	c.holds(t, "away.txt", "while b was away")
+
+	b = nodes.start(t, b.id, b.dir)
+	moved := testFolder(b.id, 2, copies, []uuid.UUID{worker})
+	moved.Previous = a.id.String()
+	for _, n := range []*testNode{a, b, c} {
+		n.setSynced(t, moved)
+	}
+	if got := b.openShare(t, worker).read("away.txt"); got != "while b was away" {
+		t.Errorf("the new copy in charge holds %q in away.txt, want %q", got, "while b was away")
+	}
+	if !nodes.called(b.id, a.id, pbconnect.MirrorServiceLogProcedure) {
+		t.Error("the new copy in charge never read the previous one's log")
+	}
+	if nodes.called(b.id, a.id, pbconnect.MirrorServiceListingProcedure) {
+		t.Error("the new copy in charge compared itself with the previous one, rather than take its log")
+	}
+}
+
+// A node made a worker removes its services, and keeps their data; made
+// leader-eligible again, its copy catches up from the log of the copy in
+// charge, rather than starting empty.
+func TestReturningCopyCatchesUp(t *testing.T) {
+	nodes := newTestNodes()
+	a, b, c := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id, c.id}, []uuid.UUID{worker})
+	for _, n := range []*testNode{a, b, c} {
+		n.setSynced(t, folder)
+	}
+	s := a.openShare(t, worker)
+	s.writeFile("before.txt", "before")
+	c.holds(t, "before.txt", "before")
+
+	withoutC := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
+	a.setSynced(t, withoutC)
+	b.setSynced(t, withoutC)
+	c.stop()
+	s.writeFile("away.txt", "while c was a worker")
+	b.holds(t, "away.txt", "while c was a worker")
+
+	c = nodes.start(t, c.id, c.dir)
+	for _, n := range []*testNode{a, b, c} {
+		n.setSynced(t, folder)
+	}
+	c.holds(t, "away.txt", "while c was a worker")
+	if got := c.file(t, "before.txt"); got != "before" {
+		t.Errorf("the returning copy holds %q in before.txt, want %q", got, "before")
+	}
+	if nodes.called(c.id, a.id, pbconnect.MirrorServiceListingProcedure) {
+		t.Error("the returning copy was compared with the copy in charge, rather than catch up from its log")
+	}
+}
+
+// Only the nodes the container is assigned to may open sessions of its
+// Synced folder; a call that names no calling node is refused too.
+func TestCallsFromNodesNotRunningTheContainerAreRefused(t *testing.T) {
+	nodes := newTestNodes()
+	a := nodes.start(t, uuid.New(), t.TempDir())
+	worker := uuid.New()
+	a.setSynced(t, testFolder(a.id, 1, []uuid.UUID{a.id}, []uuid.UUID{worker}))
+	a.openShare(t, worker)
+	open := &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(testContainer, testPath).String()}
+	if _, err := a.shareClient(uuid.New()).Open(t.Context(), open); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("Open from a node not running the container = %v, want PermissionDenied", err)
+	}
+	if _, err := a.shareClient(uuid.Nil).Open(t.Context(), open); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("Open naming no calling node = %v, want InvalidArgument", err)
+	}
+}
+
+// SetSynced refuses folders that break the rules, and a node other than the
+// one the services run for.
+func TestSetSyncedChecksWhatItIsTold(t *testing.T) {
+	nodes := newTestNodes()
+	a := nodes.start(t, uuid.New(), t.TempDir())
+	other := uuid.New()
+	valid := func() *pb.ServicesSynced { return testFolder(a.id, 1, []uuid.UUID{a.id, other}, nil) }
+	for _, tc := range []struct {
+		name   string
+		folder func(*pb.ServicesSynced)
+	}{
+		{"a container name with a slash", func(f *pb.ServicesSynced) { f.Container = "../app1" }},
+		{"a relative path", func(f *pb.ServicesSynced) { f.Path = "data" }},
+		{"the root", func(f *pb.ServicesSynced) { f.Path = "/" }},
+		{"another folder's share ID", func(f *pb.ServicesSynced) { f.ShareId = records.SyncedShareID(testContainer, "/other").String() }},
+		{"an owner not among the copies", func(f *pb.ServicesSynced) { f.Owner = uuid.NewString() }},
+		{"generation 0", func(f *pb.ServicesSynced) { f.Generation = 0 }},
+		{"the owner as its own previous", func(f *pb.ServicesSynced) { f.Previous = f.Owner }},
+		{"a previous gone with none named", func(f *pb.ServicesSynced) { f.PreviousGone = true }},
+		{"a copy twice", func(f *pb.ServicesSynced) { f.Copies = append(f.Copies, f.Owner) }},
+		{"a caller not in canonical form", func(f *pb.ServicesSynced) { f.Callers = []string{strings.ToUpper(other.String())} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := valid()
+			tc.folder(f)
+			_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{f}})
+			if connect.CodeOf(err) != connect.CodeInvalidArgument {
+				t.Errorf("SetSynced = %v, want InvalidArgument", err)
+			}
+		})
+	}
+	t.Run("a folder twice", func(t *testing.T) {
+		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{valid(), valid()}})
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("SetSynced = %v, want InvalidArgument", err)
+		}
+	})
+	t.Run("folders of a container that disagree", func(t *testing.T) {
+		second := valid()
+		second.Path, second.ShareId, second.Generation = "/config", records.SyncedShareID(testContainer, "/config").String(), 2
+		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{valid(), second}})
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("SetSynced = %v, want InvalidArgument", err)
+		}
+	})
+	a.setSynced(t, valid())
+	_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: other.String()})
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Errorf("SetSynced naming another node = %v, want FailedPrecondition", err)
+	}
+}

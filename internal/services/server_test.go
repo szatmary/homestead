@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -43,7 +44,7 @@ func running(t *testing.T, cfg Config, token string) pbconnect.ServicesServiceCl
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, ln, cfg) }()
+	go func() { done <- serve(ctx, ln, cfg, noDaemon{}) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -61,6 +62,13 @@ func running(t *testing.T, cfg Config, token string) pbconnect.ServicesServiceCl
 		})
 	}
 	return pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, "http://"+ln.Addr().String()), interceptors...))
+}
+
+// noDaemon is the daemon of services that never call another node.
+type noDaemon struct{}
+
+func (noDaemon) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("these services have no daemon to call other nodes through")
 }
 
 // A call that carries no token is refused: the services' port answers every

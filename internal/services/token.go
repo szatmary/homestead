@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"net/http"
 
 	"connectrpc.com/connect/v2"
 )
@@ -30,4 +31,26 @@ func requireToken(token string) connect.ServerInterceptor {
 			return next(ctx, spec, stream)
 		}
 	}
+}
+
+// PortClient returns the client of the services' port that their daemon
+// calls them with: over HTTP/2 with no TLS (h2c), as their streams need, on
+// the machine's loopback alone, sending token with every call.
+func PortClient(token string) *http.Client {
+	var protocols http.Protocols
+	protocols.SetUnencryptedHTTP2(true)
+	return &http.Client{Transport: withToken{token: token, next: &http.Transport{Protocols: &protocols}}}
+}
+
+// withToken is a RoundTripper that sends token with each call, in
+// TokenHeader, through next.
+type withToken struct {
+	token string
+	next  http.RoundTripper
+}
+
+func (t withToken) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	req.Header.Set(TokenHeader, t.token)
+	return t.next.RoundTrip(req)
 }

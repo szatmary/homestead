@@ -45,8 +45,9 @@ const (
 	containerName = "homestead-services"
 	volumeName    = "homestead-services"
 	// port is the services' port in the container, which it publishes on
-	// the machine's 127.0.0.1 alone.
-	port = "7444"
+	// the machine's 127.0.0.1 alone, and portURL the daemon's URL of it.
+	port    = "7444"
+	portURL = "http://127.0.0.1:" + port
 )
 
 // Supervisor makes the services' container on this node, keeps it running
@@ -57,6 +58,7 @@ type Supervisor struct {
 	run     Runner
 	log     *slog.Logger
 	token   string
+	http    *http.Client // calls the services' port with the token (services.PortClient)
 	client  pbconnect.ServicesServiceClient
 	now     func() time.Time
 
@@ -77,36 +79,32 @@ func New(dataDir, binary string, run Runner, log *slog.Logger) (*Supervisor, err
 	if err != nil {
 		return nil, err
 	}
+	portClient := services.PortClient(token)
 	return &Supervisor{
 		dataDir: dataDir,
 		binary:  binary,
 		run:     run,
 		log:     log,
 		token:   token,
-		client:  newClient("http://127.0.0.1:"+port, token),
+		http:    portClient,
+		client:  pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(portClient, portURL))),
 		now:     time.Now,
 	}, nil
 }
 
-// newClient returns a client of the services at baseURL that sends token
-// with every call.
-func newClient(baseURL, token string) pbconnect.ServicesServiceClient {
-	withToken := func(next connect.ClientFunc) connect.ClientFunc {
-		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
-			info, ok := connect.CallInfoForClientContext(ctx)
-			if !ok {
-				return nil, fmt.Errorf("servicesctl: the call to %s has no call information to send the token in", spec.Procedure)
-			}
-			info.RequestHeader().Set(services.TokenHeader, token)
-			return next(ctx, spec)
-		}
-	}
-	return pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(&http.Client{}, baseURL), withToken))
-}
-
-// Client returns the client of the services, at 127.0.0.1:7444, which sends
-// the token with every call.
+// Client returns the client of ServicesService, at 127.0.0.1:7444, which
+// sends the token with every call.
 func (s *Supervisor) Client() pbconnect.ServicesServiceClient { return s.client }
+
+// URL returns the services' port, as the daemon calls it:
+// http://127.0.0.1:7444.
+func (s *Supervisor) URL() string { return portURL }
+
+// HTTP returns the client of the services' port, which sends the token
+// with every call, over HTTP/2 with no TLS (services.PortClient): the
+// daemon calls the services' MirrorService and ShareService for other
+// nodes with it.
+func (s *Supervisor) HTTP() *http.Client { return s.http }
 
 // Token returns the token, which the services' calls to the daemon carry.
 func (s *Supervisor) Token() string { return s.token }

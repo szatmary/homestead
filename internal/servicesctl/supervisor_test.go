@@ -18,7 +18,12 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/services"
 	"github.com/szatmary/homestead/internal/workload"
@@ -514,6 +519,11 @@ func (f fakeServices) Status(context.Context, *pb.ServicesStatusRequest) (*pb.Se
 	return &pb.ServicesStatusResponse{ImageTag: f.tag}, nil
 }
 
+// SetSynced fails: the supervisor never calls it.
+func (fakeServices) SetSynced(context.Context, *pb.SetSyncedRequest) (*pb.SetSyncedResponse, error) {
+	return nil, errors.New("fakeServices: the supervisor called SetSynced")
+}
+
 // The Doctor's Services row says why the services don't serve, in a few
 // words; a failure holds back no container of the node's.
 func TestCheckSaysWhy(t *testing.T) {
@@ -624,12 +634,16 @@ func TestClientCarriesTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newSupervised(t)
+	clusterCA, _, err := ca.Create(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
 		done <- services.Run(ctx, services.Config{
 			DataDir: t.TempDir(), Listen: addr, Token: s.Token(), ImageTag: testTag,
-			DaemonURL: "https://host.containers.internal:7443", ClusterCA: []byte(testCA), Log: slog.New(slog.DiscardHandler),
+			DaemonURL: "https://host.containers.internal:7443", ClusterCA: clusterCA, Log: slog.New(slog.DiscardHandler),
 		})
 	}()
 	t.Cleanup(func() {
@@ -638,7 +652,7 @@ func TestClientCarriesTheToken(t *testing.T) {
 			t.Errorf("services.Run = %v, want nil once its context ended", err)
 		}
 	})
-	client := newClient("http://"+addr, s.Token())
+	client := pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), "http://"+addr)))
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		resp, err := client.Status(t.Context(), &pb.ServicesStatusRequest{})

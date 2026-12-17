@@ -26,6 +26,8 @@ const (
 const (
 	// ServicesServiceStatusProcedure is the procedure name of the ServicesService's Status RPC.
 	ServicesServiceStatusProcedure = "/homestead.v1.ServicesService/Status"
+	// ServicesServiceSetSyncedProcedure is the procedure name of the ServicesService's SetSynced RPC.
+	ServicesServiceSetSyncedProcedure = "/homestead.v1.ServicesService/SetSynced"
 )
 
 var (
@@ -36,12 +38,32 @@ var (
 			Procedure:  ServicesServiceStatusProcedure,
 		}
 	})
+	servicesServiceSetSyncedSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("ServicesService").Methods().ByName("SetSynced"),
+			Procedure:  ServicesServiceSetSyncedProcedure,
+		}
+	})
 )
 
 // ServicesServiceClient is a client for the homestead.v1.ServicesService service.
 type ServicesServiceClient interface {
-	// Status says which build of the services answers.
+	// Status says which build of the services answers, and how far each copy
+	// of a Synced folder the services keep has come.
 	Status(context.Context, *v1.ServicesStatusRequest) (*v1.ServicesStatusResponse, error)
+	// SetSynced tells the services every Synced folder of the cluster, which
+	// they keep a copy of if their node is among its copies: of each it is in
+	// charge of, logging each changing call and streaming it to the other
+	// copies, and serving share sessions of it to its callers; of each other,
+	// applying what the copy in charge streams. Each call replaces the last:
+	// a folder it no longer names is let go. The first names the node the
+	// services run for, and every later one must name the same.
+	//
+	//   Refusal                                                Code
+	//   a field breaks the rules below                         InvalidArgument
+	//   self_node isn't the node an earlier call named         FailedPrecondition
+	SetSynced(context.Context, *v1.SetSyncedRequest) (*v1.SetSyncedResponse, error)
 }
 
 // NewServicesServiceClient constructs a client for the homestead.v1.ServicesService service.
@@ -52,8 +74,21 @@ func NewServicesServiceClient(client *connect.Client) ServicesServiceClient {
 
 // ServicesServiceHandler is an implementation of the homestead.v1.ServicesService service.
 type ServicesServiceHandler interface {
-	// Status says which build of the services answers.
+	// Status says which build of the services answers, and how far each copy
+	// of a Synced folder the services keep has come.
 	Status(context.Context, *v1.ServicesStatusRequest) (*v1.ServicesStatusResponse, error)
+	// SetSynced tells the services every Synced folder of the cluster, which
+	// they keep a copy of if their node is among its copies: of each it is in
+	// charge of, logging each changing call and streaming it to the other
+	// copies, and serving share sessions of it to its callers; of each other,
+	// applying what the copy in charge streams. Each call replaces the last:
+	// a folder it no longer names is let go. The first names the node the
+	// services run for, and every later one must name the same.
+	//
+	//   Refusal                                                Code
+	//   a field breaks the rules below                         InvalidArgument
+	//   self_node isn't the node an earlier call named         FailedPrecondition
+	SetSynced(context.Context, *v1.SetSyncedRequest) (*v1.SetSyncedResponse, error)
 }
 
 // RegisterServicesServiceHandler registers svc as the homestead.v1.ServicesService implementation
@@ -62,6 +97,7 @@ func RegisterServicesServiceHandler(server *connect.Server, svc ServicesServiceH
 	adapter := servicesServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: servicesServiceStatusSpec(), Handler: adapter.status},
+		connect.Method{Spec: servicesServiceSetSyncedSpec(), Handler: adapter.setSynced},
 	)
 }
 
@@ -70,6 +106,10 @@ type UnimplementedServicesServiceHandler struct{}
 
 func (UnimplementedServicesServiceHandler) Status(context.Context, *v1.ServicesStatusRequest) (*v1.ServicesStatusResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ServicesService.Status is not implemented")
+}
+
+func (UnimplementedServicesServiceHandler) SetSynced(context.Context, *v1.SetSyncedRequest) (*v1.SetSyncedResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ServicesService.SetSynced is not implemented")
 }
 
 type servicesServiceClient struct {
@@ -84,6 +124,14 @@ func (c *servicesServiceClient) Status(ctx context.Context, req *v1.ServicesStat
 	return &res, nil
 }
 
+func (c *servicesServiceClient) SetSynced(ctx context.Context, req *v1.SetSyncedRequest) (*v1.SetSyncedResponse, error) {
+	var res v1.SetSyncedResponse
+	if err := c.client.CallUnary(ctx, servicesServiceSetSyncedSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type servicesServiceHandler struct{ svc ServicesServiceHandler }
 
 func (h servicesServiceHandler) status(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
@@ -92,6 +140,18 @@ func (h servicesServiceHandler) status(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.Status(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h servicesServiceHandler) setSynced(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetSyncedRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetSynced(ctx, &req)
 	if err != nil {
 		return err
 	}

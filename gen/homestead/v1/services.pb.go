@@ -62,7 +62,12 @@ type ServicesStatusResponse struct {
 	// The tag of the image the services run from: the first 16 hex digits of
 	// the sha256 of the homestead binary inside it, which its daemon compares
 	// with the binary it imports.
-	ImageTag      string `protobuf:"bytes,1,opt,name=image_tag,json=imageTag,proto3" json:"image_tag,omitempty"`
+	ImageTag string `protobuf:"bytes,1,opt,name=image_tag,json=imageTag,proto3" json:"image_tag,omitempty"`
+	// How far each copy of a Synced folder the services keep has come, in
+	// order of container and folder, as a heartbeat carries them: of the
+	// copies in charge, open, their logs; of every other copy, its position.
+	// None before the first SetSynced.
+	Positions     []*HeartbeatMirror `protobuf:"bytes,2,rep,name=positions,proto3" json:"positions,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -104,16 +109,246 @@ func (x *ServicesStatusResponse) GetImageTag() string {
 	return ""
 }
 
+func (x *ServicesStatusResponse) GetPositions() []*HeartbeatMirror {
+	if x != nil {
+		return x.Positions
+	}
+	return nil
+}
+
+type SetSyncedRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SelfNode      string                 `protobuf:"bytes,1,opt,name=self_node,json=selfNode,proto3" json:"self_node,omitempty"` // the node the services run for: canonical UUID text
+	Folders       []*ServicesSynced      `protobuf:"bytes,2,rep,name=folders,proto3" json:"folders,omitempty"`                   // each (container, path) once
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSyncedRequest) Reset() {
+	*x = SetSyncedRequest{}
+	mi := &file_homestead_v1_services_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSyncedRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSyncedRequest) ProtoMessage() {}
+
+func (x *SetSyncedRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSyncedRequest.ProtoReflect.Descriptor instead.
+func (*SetSyncedRequest) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *SetSyncedRequest) GetSelfNode() string {
+	if x != nil {
+		return x.SelfNode
+	}
+	return ""
+}
+
+func (x *SetSyncedRequest) GetFolders() []*ServicesSynced {
+	if x != nil {
+		return x.Folders
+	}
+	return nil
+}
+
+type SetSyncedResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetSyncedResponse) Reset() {
+	*x = SetSyncedResponse{}
+	mi := &file_homestead_v1_services_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetSyncedResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetSyncedResponse) ProtoMessage() {}
+
+func (x *SetSyncedResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetSyncedResponse.ProtoReflect.Descriptor instead.
+func (*SetSyncedResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{3}
+}
+
+// ServicesSynced is one Synced folder of a container, as the cluster's
+// records hold it. The folders of one container agree on every field but
+// path and share_id.
+type ServicesSynced struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Container  string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`            // the container's name
+	Path       string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`                      // in the container: absolute and clean, other than /
+	ShareId    string                 `protobuf:"bytes,3,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"` // records.SyncedShareID of container and path: canonical UUID text
+	Owner      string                 `protobuf:"bytes,4,opt,name=owner,proto3" json:"owner,omitempty"`                    // the node whose copy is in charge: one of copies
+	Generation uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`         // of the container's SyncedRecord: from 1
+	// previous is the node whose copy was in charge at the generation before,
+	// whose calls the copy in charge takes as it starts (MirrorService.Log);
+	// empty for none. It is never owner.
+	Previous string `protobuf:"bytes,6,opt,name=previous,proto3" json:"previous,omitempty"`
+	// previous_gone is set while the cluster counts previous gone: the copy
+	// in charge then starts as it is, and what previous wrote past it is
+	// lost. It is set only with previous.
+	PreviousGone  bool     `protobuf:"varint,7,opt,name=previous_gone,json=previousGone,proto3" json:"previous_gone,omitempty"`
+	Copies        []string `protobuf:"bytes,8,rep,name=copies,proto3" json:"copies,omitempty"`   // the leader-eligible nodes, each of which keeps a copy: canonical UUID text, each once
+	Callers       []string `protobuf:"bytes,9,rep,name=callers,proto3" json:"callers,omitempty"` // the nodes the container is assigned to, which may open share sessions of it: canonical UUID text
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ServicesSynced) Reset() {
+	*x = ServicesSynced{}
+	mi := &file_homestead_v1_services_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ServicesSynced) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ServicesSynced) ProtoMessage() {}
+
+func (x *ServicesSynced) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ServicesSynced.ProtoReflect.Descriptor instead.
+func (*ServicesSynced) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *ServicesSynced) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *ServicesSynced) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *ServicesSynced) GetShareId() string {
+	if x != nil {
+		return x.ShareId
+	}
+	return ""
+}
+
+func (x *ServicesSynced) GetOwner() string {
+	if x != nil {
+		return x.Owner
+	}
+	return ""
+}
+
+func (x *ServicesSynced) GetGeneration() uint64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *ServicesSynced) GetPrevious() string {
+	if x != nil {
+		return x.Previous
+	}
+	return ""
+}
+
+func (x *ServicesSynced) GetPreviousGone() bool {
+	if x != nil {
+		return x.PreviousGone
+	}
+	return false
+}
+
+func (x *ServicesSynced) GetCopies() []string {
+	if x != nil {
+		return x.Copies
+	}
+	return nil
+}
+
+func (x *ServicesSynced) GetCallers() []string {
+	if x != nil {
+		return x.Callers
+	}
+	return nil
+}
+
 var File_homestead_v1_services_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_services_proto_rawDesc = "" +
 	"\n" +
-	"\x1bhomestead/v1/services.proto\x12\fhomestead.v1\"\x17\n" +
-	"\x15ServicesStatusRequest\"5\n" +
+	"\x1bhomestead/v1/services.proto\x12\fhomestead.v1\x1a\x17homestead/v1/peer.proto\"\x17\n" +
+	"\x15ServicesStatusRequest\"r\n" +
 	"\x16ServicesStatusResponse\x12\x1b\n" +
-	"\timage_tag\x18\x01 \x01(\tR\bimageTag2f\n" +
+	"\timage_tag\x18\x01 \x01(\tR\bimageTag\x12;\n" +
+	"\tpositions\x18\x02 \x03(\v2\x1d.homestead.v1.HeartbeatMirrorR\tpositions\"g\n" +
+	"\x10SetSyncedRequest\x12\x1b\n" +
+	"\tself_node\x18\x01 \x01(\tR\bselfNode\x126\n" +
+	"\afolders\x18\x02 \x03(\v2\x1c.homestead.v1.ServicesSyncedR\afolders\"\x13\n" +
+	"\x11SetSyncedResponse\"\x86\x02\n" +
+	"\x0eServicesSynced\x12\x1c\n" +
+	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\x12\x19\n" +
+	"\bshare_id\x18\x03 \x01(\tR\ashareId\x12\x14\n" +
+	"\x05owner\x18\x04 \x01(\tR\x05owner\x12\x1e\n" +
+	"\n" +
+	"generation\x18\x05 \x01(\x04R\n" +
+	"generation\x12\x1a\n" +
+	"\bprevious\x18\x06 \x01(\tR\bprevious\x12#\n" +
+	"\rprevious_gone\x18\a \x01(\bR\fpreviousGone\x12\x16\n" +
+	"\x06copies\x18\b \x03(\tR\x06copies\x12\x18\n" +
+	"\acallers\x18\t \x03(\tR\acallers2\xb4\x01\n" +
 	"\x0fServicesService\x12S\n" +
-	"\x06Status\x12#.homestead.v1.ServicesStatusRequest\x1a$.homestead.v1.ServicesStatusResponseB\xae\x01\n" +
+	"\x06Status\x12#.homestead.v1.ServicesStatusRequest\x1a$.homestead.v1.ServicesStatusResponse\x12L\n" +
+	"\tSetSynced\x12\x1e.homestead.v1.SetSyncedRequest\x1a\x1f.homestead.v1.SetSyncedResponseB\xae\x01\n" +
 	"\x10com.homestead.v1B\rServicesProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
 var (
@@ -128,19 +363,27 @@ func file_homestead_v1_services_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_services_proto_rawDescData
 }
 
-var file_homestead_v1_services_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_homestead_v1_services_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_homestead_v1_services_proto_goTypes = []any{
 	(*ServicesStatusRequest)(nil),  // 0: homestead.v1.ServicesStatusRequest
 	(*ServicesStatusResponse)(nil), // 1: homestead.v1.ServicesStatusResponse
+	(*SetSyncedRequest)(nil),       // 2: homestead.v1.SetSyncedRequest
+	(*SetSyncedResponse)(nil),      // 3: homestead.v1.SetSyncedResponse
+	(*ServicesSynced)(nil),         // 4: homestead.v1.ServicesSynced
+	(*HeartbeatMirror)(nil),        // 5: homestead.v1.HeartbeatMirror
 }
 var file_homestead_v1_services_proto_depIdxs = []int32{
-	0, // 0: homestead.v1.ServicesService.Status:input_type -> homestead.v1.ServicesStatusRequest
-	1, // 1: homestead.v1.ServicesService.Status:output_type -> homestead.v1.ServicesStatusResponse
-	1, // [1:2] is the sub-list for method output_type
-	0, // [0:1] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	5, // 0: homestead.v1.ServicesStatusResponse.positions:type_name -> homestead.v1.HeartbeatMirror
+	4, // 1: homestead.v1.SetSyncedRequest.folders:type_name -> homestead.v1.ServicesSynced
+	0, // 2: homestead.v1.ServicesService.Status:input_type -> homestead.v1.ServicesStatusRequest
+	2, // 3: homestead.v1.ServicesService.SetSynced:input_type -> homestead.v1.SetSyncedRequest
+	1, // 4: homestead.v1.ServicesService.Status:output_type -> homestead.v1.ServicesStatusResponse
+	3, // 5: homestead.v1.ServicesService.SetSynced:output_type -> homestead.v1.SetSyncedResponse
+	4, // [4:6] is the sub-list for method output_type
+	2, // [2:4] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_services_proto_init() }
@@ -148,13 +391,14 @@ func file_homestead_v1_services_proto_init() {
 	if File_homestead_v1_services_proto != nil {
 		return
 	}
+	file_homestead_v1_peer_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_services_proto_rawDesc), len(file_homestead_v1_services_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
