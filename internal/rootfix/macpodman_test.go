@@ -18,15 +18,17 @@ func TestMacPodmanFix(t *testing.T) {
 		url = "https://github.com/podman-container-tools/podman/releases/download/v5.8.9/podman-installer-macos-universal.pkg"
 		sha = "a0640e4e8ac7c8c092eca33f679e836095c5956b68c17196d3563b17cc2bb4de"
 	)
+	// By absolute path: sudo keeps the caller's PATH on a Mac, which may
+	// name another curl or shasum first.
 	want := [][]string{
-		{"rm", "-rf", dir},
-		{"mkdir", "-m", "700", dir},
-		{"sh", "-c", `printf '%s  %s\n' "$1" "$2" > "$3"`, "sh", sha, pkg, sum},
-		{"curl", "-fsSL", "-o", pkg, url},
-		{"shasum", "-a", "256", "-c", sum},
-		{"pkgutil", "--check-signature", pkg},
-		{"installer", "-pkg", pkg, "-target", "/"},
-		{"rm", "-rf", dir},
+		{"/bin/rm", "-rf", dir},
+		{"/bin/mkdir", "-m", "700", dir},
+		{"/bin/sh", "-c", `printf '%s  %s\n' "$1" "$2" > "$3"`, "sh", sha, pkg, sum},
+		{"/usr/bin/curl", "-fsSL", "-o", pkg, url},
+		{"/usr/bin/shasum", "-a", "256", "-c", sum},
+		{"/usr/sbin/pkgutil", "--check-signature", pkg},
+		{"/usr/sbin/installer", "-pkg", pkg, "-target", "/"},
+		{"/bin/rm", "-rf", dir},
 	}
 	got := MacPodmanCommands()
 	if !reflect.DeepEqual(got, want) {
@@ -36,7 +38,7 @@ func TestMacPodmanFix(t *testing.T) {
 	// such as another account's link made since the rm: nothing is then
 	// written or installed from there.
 	for _, command := range got {
-		if command[0] == "mkdir" && slices.Contains(command, "-p") {
+		if command[0] == "/bin/mkdir" && slices.Contains(command, "-p") {
 			t.Errorf("the fix runs %q, want mkdir without -p", command)
 		}
 	}

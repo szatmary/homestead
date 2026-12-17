@@ -21,17 +21,19 @@ const macPodmanDir = "/private/tmp/homestead-podman"
 // that anything another account put in its place since the removal fails
 // the fix; write the package's pinned sha256 there; download the package;
 // check its sha256 and its signature; install it; and remove the directory.
+// Each names its program by its absolute path, the system's own: sudo keeps
+// the caller's PATH on a Mac, which may name another curl or shasum first.
 func MacPodmanCommands() [][]string {
 	pkg := macPodmanDir + "/podman.pkg"
 	sum := pkg + ".sha256"
 	return [][]string{
-		{"rm", "-rf", macPodmanDir},
-		{"mkdir", "-m", "700", macPodmanDir},
-		{"sh", "-c", `printf '%s  %s\n' "$1" "$2" > "$3"`, "sh", macPodmanSHA256, pkg, sum},
-		{"curl", "-fsSL", "-o", pkg, macPodmanURL},
-		{"shasum", "-a", "256", "-c", sum},
-		{"pkgutil", "--check-signature", pkg},
-		{"installer", "-pkg", pkg, "-target", "/"},
-		{"rm", "-rf", macPodmanDir},
+		{"/bin/rm", "-rf", macPodmanDir},
+		{"/bin/mkdir", "-m", "700", macPodmanDir},
+		{"/bin/sh", "-c", `printf '%s  %s\n' "$1" "$2" > "$3"`, "sh", macPodmanSHA256, pkg, sum},
+		{"/usr/bin/curl", "-fsSL", "-o", pkg, macPodmanURL},
+		{"/usr/bin/shasum", "-a", "256", "-c", sum},
+		{"/usr/sbin/pkgutil", "--check-signature", pkg},
+		{"/usr/sbin/installer", "-pkg", pkg, "-target", "/"},
+		{"/bin/rm", "-rf", macPodmanDir},
 	}
 }
