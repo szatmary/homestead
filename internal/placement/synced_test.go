@@ -82,6 +82,37 @@ func TestCopyInChargeKeepsChargeUntilGone(t *testing.T) {
 	wantCharge(t, []Node{node(1), node(2)}, excluded, 2)
 }
 
+// A copy in charge whose node stays connected, but whose services haven't
+// answered for MoveAfter, loses charge as a node away that long does: its
+// folders stall no longer. Silent for less, it keeps charge, as for a
+// restart of its services.
+func TestCopyInChargeWhoseServicesAreSilentLosesCharge(t *testing.T) {
+	positions := map[uuid.UUID][]membership.MirrorPosition{
+		id(1): {copyOf("/data", 1, 3, 10)},
+		id(2): {copyOf("/data", 1, 3, 10)},
+	}
+	c := Charge{Folders: []string{"/data"}, Current: id(1), Positions: positions}
+	silent := node(1)
+	silent.ServicesSilentFor = MoveAfter - 1
+	wantCharge(t, []Node{silent, node(2)}, c, 1)
+	silent.ServicesSilentFor = MoveAfter
+	wantCharge(t, []Node{silent, node(2)}, c, 2)
+}
+
+// Charge never goes to a node whose services don't answer, however far
+// along its copy: with no other, no copy takes charge, and charge doesn't
+// move from one silent node to another.
+func TestChargePassesOverNodesWhoseServicesAreSilent(t *testing.T) {
+	copies, c := chargeAway([]string{"/data"}, map[uuid.UUID][]membership.MirrorPosition{
+		id(2): {copyOf("/data", 1, 3, 99)},
+		id(3): {copyOf("/data", 1, 3, 10)},
+	})
+	copies[1].ServicesSilentFor = membership.DownAfter
+	wantCharge(t, copies[:3], c, 3)
+	copies[2].ServicesSilentFor = membership.DownAfter
+	wantNoCharge(t, copies[:3], c)
+}
+
 // Charge goes to the copy furthest along, by generation, then by the calls
 // applied.
 func TestChargeMovesToTheFurthestCopy(t *testing.T) {

@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package homestead.v1;
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "homestead/v1/public.proto";
 import "homestead/v1/records.proto";
@@ -433,6 +434,11 @@ message Heartbeat {
   repeated Device devices = 16;
   repeated HeartbeatShare shares = 17; // the shares the sender's containers use that it can't use now, and those on it whose folders can't be used as the shares need; empty from a daemon built before this field
   repeated HeartbeatMirror mirrors = 18; // the copies of Synced folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
+  // How long the sender's services haven't answered its daemon: since their
+  // last answer, or since it began asking them, if they haven't since.
+  // Unset on a node that asks none, a worker, and from a daemon built
+  // before this field. Never negative.
+  google.protobuf.Duration services_silent_for = 19;
 }
 
 // HeartbeatMirror is how far the sender's copy of a Synced folder has come:

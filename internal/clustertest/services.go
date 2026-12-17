@@ -37,7 +37,7 @@ const podmanStopTimeout = 10 * time.Second
 // where they call their daemon, with their data in a folder of the
 // machine's, their volume. It counts the calls that make it run, and
 // records the removals, as servicestest.Supervisor does, whose token it
-// takes.
+// takes. A test may break it (breakDown).
 type servicesContainer struct {
 	*servicestest.Supervisor
 	net  *network
@@ -45,6 +45,7 @@ type servicesContainer struct {
 	http *http.Client // the client of the services' port
 
 	mu      sync.Mutex
+	broken  bool               // the services can't run (breakDown)
 	at      string             // where the running services listen; "" while none run
 	stopRun context.CancelFunc // ends the running services' run
 	done    chan error         // their run's result
@@ -92,13 +93,16 @@ func (s *servicesContainer) HTTP() *http.Client { return s.http }
 
 // Ensure counts the call, and runs the services, unless they run at the
 // machine's address now: ones that run at an address the machine has left
-// stop first.
+// stop first. Once broken (breakDown), it fails.
 func (s *servicesContainer) Ensure(ctx context.Context) error {
 	if err := s.Supervisor.Ensure(ctx); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.broken {
+		return fmt.Errorf("clustertest: the services of %s can't run: the test broke them", s.node.Name)
+	}
 	at := s.addr()
 	if s.at == at {
 		return nil
@@ -127,6 +131,16 @@ func (s *servicesContainer) Ensure(ctx context.Context) error {
 	go func() { done <- services.Serve(run, ln, s.net.dialer(at), cfg) }()
 	s.at, s.stopRun, s.done = at, stop, done
 	return nil
+}
+
+// breakDown stops the services, if they run, and has each Ensure fail
+// from now on, as on a machine whose services container can't start
+// again: the node runs on, connected, but its services don't answer.
+func (s *servicesContainer) breakDown() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.broken = true
+	return s.stopLocked()
 }
 
 // Remove records the removal, stops the services, if they run, and

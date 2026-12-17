@@ -281,7 +281,8 @@ func (c *Core) forgetLeading() {
 //     checks of its latest heartbeat;
 //   - a peer that is not connected has been disconnected since its latest
 //     heartbeat arrived, or, if none has since this process started, since
-//     this node began leading (controller's ruling).
+//     this node began leading (controller's ruling);
+//   - a node's services have been silent as servicesSilent says.
 //
 // An approved node whose facts name no OS or CPU type is an error naming it:
 // a node's approval follows its join, which carries the machine's facts.
@@ -323,6 +324,7 @@ func (c *Core) placementNodes(s *store.Store, now time.Time) ([]placement.Node, 
 			}
 			n.DisconnectedFor = now.Sub(since)
 		}
+		n.ServicesSilentFor = c.servicesSilent(id, now)
 		nodes = append(nodes, n)
 	}
 	return nodes, removed, nil

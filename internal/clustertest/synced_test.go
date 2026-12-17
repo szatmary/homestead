@@ -224,6 +224,31 @@ func TestSyncedMountFollowsTheNewCopyInCharge(t *testing.T) {
 	})
 }
 
+// A copy in charge of a container's Synced folder whose node stays
+// connected, but whose services stop answering, loses the charge once
+// they have been silent for placement.MoveAfter, as one whose node has
+// gone: another copy, which holds what it synced, takes charge, and the
+// container's node mounts the folder from there, at the next generation.
+func TestSyncedMountFollowsTheChargeOffSilentServices(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, leader, hub, _, worker := syncedCharge(t)
+		if err := hub.services.breakDown(); err != nil {
+			t.Fatal(err)
+		}
+		c.Advance(placement.MoveAfter + 2*oneRound)
+		c.Eventually(func() bool {
+			share, ok := worker.storage.syncedShare("db", "/data")
+			return ok && share.GetNodeId() != hub.Core.ID().String() && share.GetGeneration() == 2
+		}, worker.Name+" does not mount db's /data from a new copy in charge")
+		if !slices.ContainsFunc(leader.Core.Table().Connected(), func(p membership.Peer) bool { return p.From == hub.Core.ID() }) {
+			t.Errorf("%s, whose services were silent, is not connected: the test wants it connected", hub.Name)
+		}
+		if got := c.openSynced(t, worker, leader, "db", "/data").read("note"); string(got) != "written before" {
+			t.Errorf("from the new copy in charge, db reads %q, want what it wrote before", got)
+		}
+	})
+}
+
 // A container removed with its data takes the copies of its Synced
 // folders with it, from every leader-eligible node's services; one made
 // again under its name starts with its folders empty.

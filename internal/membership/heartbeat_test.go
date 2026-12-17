@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -216,6 +217,34 @@ func TestHeartbeatCarriesMirrors(t *testing.T) {
 	p.Mirrors[0].Applied = 0
 	if again, _ := tb.Peer(a); again.Mirrors[0].Applied != 42 {
 		t.Fatalf("changing a returned Peer's mirrors changed the table: %+v", again.Mirrors)
+	}
+}
+
+// A heartbeat carries how long the sender's services haven't answered its
+// daemon: none for a sender that asks none. A negative or malformed one is
+// refused.
+func TestHeartbeatCarriesServicesSilence(t *testing.T) {
+	for _, silent := range []time.Duration{0, 1500 * time.Millisecond, 6 * time.Minute} {
+		r := idle
+		r.ServicesSilentFor = silent
+		hb := heartbeat(a, r, start)
+		got, _, err := decodeHeartbeat(wire(hb))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, hb) {
+			t.Fatalf("decoded\n%+v\nwant\n%+v", got, hb)
+		}
+	}
+	for what, d := range map[string]*durationpb.Duration{
+		"negative":  durationpb.New(-time.Second),
+		"malformed": {Seconds: 1, Nanos: -1},
+	} {
+		m := wire(heartbeat(a, idle, start))
+		m.ServicesSilentFor = d
+		if _, _, err := decodeHeartbeat(m); err == nil || !strings.Contains(err.Error(), "services_silent_for") {
+			t.Errorf("a %s silence: err = %v, want one naming services_silent_for", what, err)
+		}
 	}
 }
 

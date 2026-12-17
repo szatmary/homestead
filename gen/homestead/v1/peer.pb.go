@@ -9,6 +9,7 @@ package homesteadv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -1886,11 +1887,16 @@ type Heartbeat struct {
 	// The sender's devices, as it last read them from sysfs, sorted by path.
 	// Empty for a node that isn't Linux, and from a daemon built before this
 	// field.
-	Devices       []*Device          `protobuf:"bytes,16,rep,name=devices,proto3" json:"devices,omitempty"`
-	Shares        []*HeartbeatShare  `protobuf:"bytes,17,rep,name=shares,proto3" json:"shares,omitempty"`   // the shares the sender's containers use that it can't use now, and those on it whose folders can't be used as the shares need; empty from a daemon built before this field
-	Mirrors       []*HeartbeatMirror `protobuf:"bytes,18,rep,name=mirrors,proto3" json:"mirrors,omitempty"` // the copies of Synced folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Devices []*Device          `protobuf:"bytes,16,rep,name=devices,proto3" json:"devices,omitempty"`
+	Shares  []*HeartbeatShare  `protobuf:"bytes,17,rep,name=shares,proto3" json:"shares,omitempty"`   // the shares the sender's containers use that it can't use now, and those on it whose folders can't be used as the shares need; empty from a daemon built before this field
+	Mirrors []*HeartbeatMirror `protobuf:"bytes,18,rep,name=mirrors,proto3" json:"mirrors,omitempty"` // the copies of Synced folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
+	// How long the sender's services haven't answered its daemon: since their
+	// last answer, or since it began asking them, if they haven't since.
+	// Unset on a node that asks none, a worker, and from a daemon built
+	// before this field. Never negative.
+	ServicesSilentFor *durationpb.Duration `protobuf:"bytes,19,opt,name=services_silent_for,json=servicesSilentFor,proto3" json:"services_silent_for,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Heartbeat) Reset() {
@@ -2045,6 +2051,13 @@ func (x *Heartbeat) GetShares() []*HeartbeatShare {
 func (x *Heartbeat) GetMirrors() []*HeartbeatMirror {
 	if x != nil {
 		return x.Mirrors
+	}
+	return nil
+}
+
+func (x *Heartbeat) GetServicesSilentFor() *durationpb.Duration {
+	if x != nil {
+		return x.ServicesSilentFor
 	}
 	return nil
 }
@@ -2658,7 +2671,7 @@ var File_homestead_v1_peer_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\n" +
-	"\x17homestead/v1/peer.proto\x12\fhomestead.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19homestead/v1/public.proto\x1a\x1ahomestead/v1/records.proto\x1a\x1ahomestead/v1/storage.proto\"\x86\x02\n" +
+	"\x17homestead/v1/peer.proto\x12\fhomestead.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x19homestead/v1/public.proto\x1a\x1ahomestead/v1/records.proto\x1a\x1ahomestead/v1/storage.proto\"\x86\x02\n" +
 	"\x19MirrorServiceApplyRequest\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12(\n" +
@@ -2776,7 +2789,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\x125\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"J\n" +
 	"\x11HeartbeatResponse\x125\n" +
-	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xf0\x05\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xbb\x06\n" +
 	"\tHeartbeat\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
 	"\x04tier\x18\x02 \x01(\rR\x04tier\x12\x1a\n" +
@@ -2796,7 +2809,8 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x16disk_encryption_reason\x18\x0f \x01(\tR\x14diskEncryptionReason\x12.\n" +
 	"\adevices\x18\x10 \x03(\v2\x14.homestead.v1.DeviceR\adevices\x124\n" +
 	"\x06shares\x18\x11 \x03(\v2\x1c.homestead.v1.HeartbeatShareR\x06shares\x127\n" +
-	"\amirrors\x18\x12 \x03(\v2\x1d.homestead.v1.HeartbeatMirrorR\amirrors\"\x95\x02\n" +
+	"\amirrors\x18\x12 \x03(\v2\x1d.homestead.v1.HeartbeatMirrorR\amirrors\x12I\n" +
+	"\x13services_silent_for\x18\x13 \x01(\v2\x19.google.protobuf.DurationR\x11servicesSilentFor\"\x95\x02\n" +
 	"\x0fHeartbeatMirror\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x1e\n" +
@@ -2936,7 +2950,8 @@ var file_homestead_v1_peer_proto_goTypes = []any{
 	(*timestamppb.Timestamp)(nil),        // 47: google.protobuf.Timestamp
 	(DiskEncryption)(0),                  // 48: homestead.v1.DiskEncryption
 	(*Device)(nil),                       // 49: homestead.v1.Device
-	(WorkloadState)(0),                   // 50: homestead.v1.WorkloadState
+	(*durationpb.Duration)(nil),          // 50: google.protobuf.Duration
+	(WorkloadState)(0),                   // 51: homestead.v1.WorkloadState
 }
 var file_homestead_v1_peer_proto_depIdxs = []int32{
 	44, // 0: homestead.v1.MirrorServiceApplyRequest.ops:type_name -> homestead.v1.MirrorOp
@@ -2970,47 +2985,48 @@ var file_homestead_v1_peer_proto_depIdxs = []int32{
 	49, // 28: homestead.v1.Heartbeat.devices:type_name -> homestead.v1.Device
 	37, // 29: homestead.v1.Heartbeat.shares:type_name -> homestead.v1.HeartbeatShare
 	36, // 30: homestead.v1.Heartbeat.mirrors:type_name -> homestead.v1.HeartbeatMirror
-	50, // 31: homestead.v1.HeartbeatWorkload.state:type_name -> homestead.v1.WorkloadState
-	47, // 32: homestead.v1.HeartbeatWorkload.running_since:type_name -> google.protobuf.Timestamp
-	47, // 33: homestead.v1.HeartbeatWorkload.next_start:type_name -> google.protobuf.Timestamp
-	47, // 34: homestead.v1.Usage.at:type_name -> google.protobuf.Timestamp
-	42, // 35: homestead.v1.Usage.disks:type_name -> homestead.v1.DiskUsage
-	43, // 36: homestead.v1.Usage.gpu:type_name -> homestead.v1.GPUUsage
-	33, // 37: homestead.v1.PeerService.Heartbeat:input_type -> homestead.v1.HeartbeatRequest
-	24, // 38: homestead.v1.PeerService.Merge:input_type -> homestead.v1.MergeRequest
-	26, // 39: homestead.v1.PeerService.PushRecords:input_type -> homestead.v1.PushRecordsRequest
-	28, // 40: homestead.v1.PeerService.Replicate:input_type -> homestead.v1.ReplicateRequest
-	18, // 41: homestead.v1.PeerService.RenewCert:input_type -> homestead.v1.RenewCertRequest
-	21, // 42: homestead.v1.PeerService.Members:input_type -> homestead.v1.MembersRequest
-	12, // 43: homestead.v1.PeerService.Leave:input_type -> homestead.v1.LeaveRequest
-	14, // 44: homestead.v1.PeerService.MoveSyncedOff:input_type -> homestead.v1.MoveSyncedOffRequest
-	16, // 45: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
-	0,  // 46: homestead.v1.MirrorService.Apply:input_type -> homestead.v1.MirrorServiceApplyRequest
-	1,  // 47: homestead.v1.MirrorService.Listing:input_type -> homestead.v1.MirrorServiceListingRequest
-	3,  // 48: homestead.v1.MirrorService.Blocks:input_type -> homestead.v1.MirrorServiceBlocksRequest
-	5,  // 49: homestead.v1.MirrorService.Read:input_type -> homestead.v1.MirrorServiceReadRequest
-	7,  // 50: homestead.v1.MirrorService.Hold:input_type -> homestead.v1.MirrorServiceHoldRequest
-	9,  // 51: homestead.v1.MirrorService.Log:input_type -> homestead.v1.MirrorServiceLogRequest
-	34, // 52: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
-	25, // 53: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
-	27, // 54: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
-	29, // 55: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
-	19, // 56: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
-	22, // 57: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
-	13, // 58: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
-	15, // 59: homestead.v1.PeerService.MoveSyncedOff:output_type -> homestead.v1.MoveSyncedOffResponse
-	17, // 60: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
-	11, // 61: homestead.v1.MirrorService.Apply:output_type -> homestead.v1.MirrorServiceApplyResponse
-	2,  // 62: homestead.v1.MirrorService.Listing:output_type -> homestead.v1.MirrorServiceListingResponse
-	4,  // 63: homestead.v1.MirrorService.Blocks:output_type -> homestead.v1.MirrorServiceBlocksResponse
-	6,  // 64: homestead.v1.MirrorService.Read:output_type -> homestead.v1.MirrorServiceReadResponse
-	8,  // 65: homestead.v1.MirrorService.Hold:output_type -> homestead.v1.MirrorServiceHoldResponse
-	10, // 66: homestead.v1.MirrorService.Log:output_type -> homestead.v1.MirrorServiceLogResponse
-	52, // [52:67] is the sub-list for method output_type
-	37, // [37:52] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	50, // 31: homestead.v1.Heartbeat.services_silent_for:type_name -> google.protobuf.Duration
+	51, // 32: homestead.v1.HeartbeatWorkload.state:type_name -> homestead.v1.WorkloadState
+	47, // 33: homestead.v1.HeartbeatWorkload.running_since:type_name -> google.protobuf.Timestamp
+	47, // 34: homestead.v1.HeartbeatWorkload.next_start:type_name -> google.protobuf.Timestamp
+	47, // 35: homestead.v1.Usage.at:type_name -> google.protobuf.Timestamp
+	42, // 36: homestead.v1.Usage.disks:type_name -> homestead.v1.DiskUsage
+	43, // 37: homestead.v1.Usage.gpu:type_name -> homestead.v1.GPUUsage
+	33, // 38: homestead.v1.PeerService.Heartbeat:input_type -> homestead.v1.HeartbeatRequest
+	24, // 39: homestead.v1.PeerService.Merge:input_type -> homestead.v1.MergeRequest
+	26, // 40: homestead.v1.PeerService.PushRecords:input_type -> homestead.v1.PushRecordsRequest
+	28, // 41: homestead.v1.PeerService.Replicate:input_type -> homestead.v1.ReplicateRequest
+	18, // 42: homestead.v1.PeerService.RenewCert:input_type -> homestead.v1.RenewCertRequest
+	21, // 43: homestead.v1.PeerService.Members:input_type -> homestead.v1.MembersRequest
+	12, // 44: homestead.v1.PeerService.Leave:input_type -> homestead.v1.LeaveRequest
+	14, // 45: homestead.v1.PeerService.MoveSyncedOff:input_type -> homestead.v1.MoveSyncedOffRequest
+	16, // 46: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
+	0,  // 47: homestead.v1.MirrorService.Apply:input_type -> homestead.v1.MirrorServiceApplyRequest
+	1,  // 48: homestead.v1.MirrorService.Listing:input_type -> homestead.v1.MirrorServiceListingRequest
+	3,  // 49: homestead.v1.MirrorService.Blocks:input_type -> homestead.v1.MirrorServiceBlocksRequest
+	5,  // 50: homestead.v1.MirrorService.Read:input_type -> homestead.v1.MirrorServiceReadRequest
+	7,  // 51: homestead.v1.MirrorService.Hold:input_type -> homestead.v1.MirrorServiceHoldRequest
+	9,  // 52: homestead.v1.MirrorService.Log:input_type -> homestead.v1.MirrorServiceLogRequest
+	34, // 53: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
+	25, // 54: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
+	27, // 55: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
+	29, // 56: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
+	19, // 57: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
+	22, // 58: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
+	13, // 59: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
+	15, // 60: homestead.v1.PeerService.MoveSyncedOff:output_type -> homestead.v1.MoveSyncedOffResponse
+	17, // 61: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
+	11, // 62: homestead.v1.MirrorService.Apply:output_type -> homestead.v1.MirrorServiceApplyResponse
+	2,  // 63: homestead.v1.MirrorService.Listing:output_type -> homestead.v1.MirrorServiceListingResponse
+	4,  // 64: homestead.v1.MirrorService.Blocks:output_type -> homestead.v1.MirrorServiceBlocksResponse
+	6,  // 65: homestead.v1.MirrorService.Read:output_type -> homestead.v1.MirrorServiceReadResponse
+	8,  // 66: homestead.v1.MirrorService.Hold:output_type -> homestead.v1.MirrorServiceHoldResponse
+	10, // 67: homestead.v1.MirrorService.Log:output_type -> homestead.v1.MirrorServiceLogResponse
+	53, // [53:68] is the sub-list for method output_type
+	38, // [38:53] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_peer_proto_init() }

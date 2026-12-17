@@ -27,7 +27,11 @@ type Node struct {
 	OS, Arch        string        // Go's names: "linux", "arm64"
 	Connected       bool          // false when the leader has no connection to it
 	DisconnectedFor time.Duration // 0 when connected
-	Blocked         string        // "" or "<check>: <found>", the Doctor check that blocks containers here
+	// ServicesSilentFor is how long the node's services haven't answered
+	// its daemon, as the leader last heard: 0 while they answer, within
+	// membership.DownAfter, and on a node that runs none.
+	ServicesSilentFor time.Duration
+	Blocked           string // "" or "<check>: <found>", the Doctor check that blocks containers here
 }
 
 // Container is one container to place, with what the rule needs to know.

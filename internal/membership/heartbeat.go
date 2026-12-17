@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -97,6 +98,11 @@ type Report struct {
 	// order of container, then folder. Like Checks, they are no table
 	// change.
 	Mirrors []MirrorPosition
+	// ServicesSilentFor is how long the node's services haven't answered
+	// its daemon: since their last answer, or since it began asking them,
+	// if they haven't since; 0 on a node that asks none, a worker. Never
+	// negative. Like Checks, it is no table change.
+	ServicesSilentFor time.Duration
 }
 
 // ShareProblem is why a node can't use a share now.
@@ -216,6 +222,9 @@ func (hb Heartbeat) check() error {
 	if err := rank.CheckTier(hb.Tier, hb.From); err != nil {
 		return fieldError("tier", err)
 	}
+	if hb.ServicesSilentFor < 0 {
+		return fieldError("services_silent_for", fmt.Errorf("%v is negative", hb.ServicesSilentFor))
+	}
 	return nil
 }
 
@@ -270,6 +279,9 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 			mp.OwnerId = p.Owner.String()
 		}
 		m.Mirrors = append(m.Mirrors, mp)
+	}
+	if hb.ServicesSilentFor != 0 {
+		m.ServicesSilentFor = durationpb.New(hb.ServicesSilentFor)
 	}
 	return m, nil
 }
@@ -442,6 +454,12 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 	}
 	if hb.Mirrors, err = DecodeMirrors(m.GetMirrors()); err != nil {
 		return Heartbeat{}, nil, err
+	}
+	if d := m.GetServicesSilentFor(); d != nil {
+		if err := d.CheckValid(); err != nil {
+			return Heartbeat{}, nil, fieldError("services_silent_for", err)
+		}
+		hb.ServicesSilentFor = d.AsDuration()
 	}
 	if err := hb.check(); err != nil {
 		return Heartbeat{}, nil, err

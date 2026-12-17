@@ -433,6 +433,54 @@ func TestSyncedFeedWarnsOnlyOnceTheServicesAnswered(t *testing.T) {
 	}
 }
 
+// The node's heartbeats say how long its services haven't answered its
+// daemon: since the feed began asking them, while they never have; since
+// their last answer once they have; and nothing while the feed doesn't
+// run, as on a worker. Only elapsed time counts: a jump of the wall clock,
+// either way, doesn't change it.
+func TestHeartbeatSaysHowLongTheServicesAreSilent(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, lines := newLoggingCore(t, t.TempDir(), fake)
+	if err := core.Bootstrap("first"); err != nil {
+		t.Fatal(err)
+	}
+	silent := func() time.Duration { return core.SelfReport().ServicesSilentFor }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- core.runSyncedFeed(ctx) }()
+	waitUntil(t, "a round of the feed fails", func() bool {
+		return slices.ContainsFunc(lines.Take(), func(line string) bool { return strings.HasPrefix(line, "INFO the services don't answer yet") })
+	})
+	fake.Advance(time.Minute)
+	if got := silent(); got != time.Minute {
+		t.Errorf("a minute after the feed began, with no answer, the report says the services are silent for %v, want 1m0s", got)
+	}
+
+	serveSyncedServices(t, core, &syncedServices{})
+	core.wakeSyncedFeed()
+	waitUntil(t, "the report says the services answer", func() bool { return silent() == 0 })
+	fake.Advance(time.Second)
+	if got := silent(); got != time.Second {
+		t.Errorf("a second after their last answer, the report says the services are silent for %v, want 1s", got)
+	}
+	fake.Set(fake.Now().Add(-20 * time.Minute))
+	if got := silent(); got != time.Second {
+		t.Errorf("with the wall clock set 20 minutes back, the report says the services are silent for %v, want 1s", got)
+	}
+	fake.Set(fake.Now().Add(24 * time.Hour))
+	if got := silent(); got != time.Second {
+		t.Errorf("with the wall clock set a day ahead, the report says the services are silent for %v, want 1s", got)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := silent(); got != 0 {
+		t.Errorf("with the feed ended, the report says the services are silent for %v, want nothing", got)
+	}
+}
+
 // The node's heartbeats carry how far the copies in its services have
 // come, as their Status answers, every field of each.
 func TestHeartbeatCarriesTheServicesPositions(t *testing.T) {
@@ -525,8 +573,10 @@ func TestServicesAreToldOnlyFoldersWithACopyInCharge(t *testing.T) {
 // The copy in charge before the current one is gone, as the services are
 // told it, by the cluster's view, as placement counts a node a copy moves
 // from: removed, or disconnected for MoveAfter since its latest heartbeat,
-// or since this node started, if none has come; and once it keeps no copy,
-// as a node made a worker, whose services are removed.
+// or since this node started, if none has come; once its services haven't
+// answered for MoveAfter, connected as it is; and once it keeps no copy,
+// as a node made a worker, whose services are removed. This node itself,
+// whose services answer, is never gone.
 func TestPreviousCopyInChargeIsGoneByTheClustersView(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
@@ -572,6 +622,27 @@ func TestPreviousCopyInChargeIsGoneByTheClustersView(t *testing.T) {
 		if got := previousGone(hub); got != step.gone {
 			t.Errorf("%s: hub1 gone %v, want %v", step.what, got, step.gone)
 		}
+	}
+	for _, step := range []struct {
+		what   string
+		silent time.Duration
+		gone   bool
+	}{
+		{"connected, its services silent for less than MoveAfter", placement.MoveAfter - time.Second, false},
+		{"connected, its services silent for MoveAfter", placement.MoveAfter, true},
+		{"connected, its services answering again", time.Second, false},
+	} {
+		core.Table().Observe(membership.Heartbeat{From: hub, Report: membership.Report{Tier: 3, ServicesSilentFor: step.silent}, Wall: fake.Now()})
+		if got := previousGone(hub); got != step.gone {
+			t.Errorf("%s: hub1 gone %v, want %v", step.what, got, step.gone)
+		}
+	}
+	writeSynced(t, core, records.Synced{Name: "db", Owner: hub, Generation: 3, Previous: core.ID()})
+	if err := core.feedServices(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if folders := services.last(t).GetFolders(); len(folders) != 1 || folders[0].GetPrevious() != core.ID().String() || folders[0].GetPreviousGone() {
+		t.Errorf("with this node the previous copy in charge, a member for %v, the services were told %v, want it not gone", fake.Now().Sub(start), folders)
 	}
 }
 

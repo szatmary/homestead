@@ -41,19 +41,20 @@ type Charge struct {
 // of which keeps one; false if none can be.
 //
 // Current stays in charge unless it isn't among copies, Exclude names it,
-// it has been disconnected for MoveAfter, or its copy is incomplete and
-// nothing can complete it: a node that restarts, or is away for less than
-// MoveAfter, keeps charge, and the folders stall meanwhile. Otherwise the
-// copy furthest along goes in charge (copyOrder), of the nodes connected,
-// not blocked, not left out by Exclude, whose copy is whole and holds what
-// the others hold (canTakeCharge), lowest ID first among level ones.
+// it has been disconnected for MoveAfter, its services haven't answered for
+// MoveAfter, or its copy is incomplete and nothing can complete it: a node
+// that restarts, or is away for less than MoveAfter, keeps charge, and the
+// folders stall meanwhile. Otherwise the copy furthest along goes in charge
+// (copyOrder), of the nodes connected, whose services answer, not blocked,
+// not left out by Exclude, whose copy is whole and holds what the others
+// hold (canTakeCharge), lowest ID first among level ones.
 func CopyInCharge(copies []Node, c Charge) (uuid.UUID, bool) {
 	if i := slices.IndexFunc(copies, func(n Node) bool { return n.ID == c.Current }); i >= 0 && keepsCharge(copies[i], c) {
 		return c.Current, true
 	}
 	var candidates []uuid.UUID
 	for _, n := range copies {
-		if n.Connected && n.Blocked == "" && n.ID != c.Exclude && canTakeCharge(n.ID, c) {
+		if n.Connected && n.ServicesSilentFor == 0 && n.Blocked == "" && n.ID != c.Exclude && canTakeCharge(n.ID, c) {
 			candidates = append(candidates, n.ID)
 		}
 	}
@@ -66,9 +67,10 @@ func CopyInCharge(copies []Node, c Charge) (uuid.UUID, bool) {
 }
 
 // keepsCharge reports whether n, the node whose copy is in charge of c's
-// folders, keeps charge, as CopyInCharge states.
+// folders, keeps charge, as CopyInCharge states: services silent for
+// MoveAfter serve no more than a node gone that long.
 func keepsCharge(n Node, c Charge) bool {
-	gone := !n.Connected && n.DisconnectedFor >= MoveAfter
+	gone := !n.Connected && n.DisconnectedFor >= MoveAfter || n.ServicesSilentFor >= MoveAfter
 	return !gone && n.ID != c.Exclude && !(c.PreviousGone && incomplete(n.ID, c))
 }
 

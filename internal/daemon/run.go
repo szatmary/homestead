@@ -539,7 +539,8 @@ func (c *Core) SelfReport() membership.Report {
 // of its containers (workloads.go), the shares they can't use
 // (folders.go), or whose folders here can't be used (sharefolders.go), and
 // how far its services' copies of Synced folders have come
-// (servicesPositions); its version;
+// (servicesPositions), and how long its services haven't answered
+// (servicesSilentFor); its version;
 // and whether its store's clock is ahead (aheadOfWall): its peers then treat
 // the pair as skewed until it resyncs (resync.go); and the encryption of its
 // disk, as its facts say.
@@ -560,6 +561,7 @@ func (c *Core) selfStatus() membership.Status {
 	s.Devices = c.latestDevices()
 	s.Shares = mergedShareProblems(c.shareFolders.problems(), c.folders.shareProblems())
 	s.Mirrors = c.servicesPositions()
+	s.ServicesSilentFor = c.servicesSilentFor()
 	return s
 }
 

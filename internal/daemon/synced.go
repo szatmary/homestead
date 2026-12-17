@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -15,6 +16,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/placement"
@@ -35,9 +37,10 @@ import (
 // the copy in charge by (feedServices).
 
 // syncedFeed is what the daemon last heard from its services of the
-// copies they keep.
+// copies they keep, and when.
 type syncedFeed struct {
 	client pbconnect.ServicesServiceClient
+	clock  clock.Clock
 	// starting logs the rounds that fail before the services first
 	// answer, at Info: their container starts as the daemon does, and the
 	// Doctor's Services row says why they don't answer if they never do.
@@ -46,11 +49,17 @@ type syncedFeed struct {
 
 	mu        sync.Mutex
 	positions []membership.MirrorPosition // as the services' last Status gave them; none while the feed doesn't run
+	// asking says the feed runs. answered is the clock's Elapsed when the
+	// services last answered a round, or when the feed began, if they
+	// haven't since.
+	asking   bool
+	answered time.Duration
 }
 
 func newSyncedFeed(c *Core) *syncedFeed {
 	return &syncedFeed{
 		client:   pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(c.cfg.Services.HTTP(), c.cfg.Services.URL()))),
+		clock:    c.cfg.Clock,
 		starting: failurelog.New[struct{}](c.cfg.Log, slog.LevelInfo, ""),
 		failures: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
 	}
@@ -61,10 +70,12 @@ func newSyncedFeed(c *Core) *syncedFeed {
 // change that may change them (wakeSyncedFeed), and every
 // membership.Interval, until ctx ends. A round that fails is logged, once
 // until one works again (syncedFeed's starting and failures); the
-// heartbeats carry the last positions heard meanwhile. As it ends, they
-// carry none.
+// heartbeats carry the last positions heard meanwhile, and how long the
+// services have been silent (servicesSilentFor). As it ends, they carry
+// neither.
 func (c *Core) runSyncedFeed(ctx context.Context) error {
-	defer c.synced.setPositions(nil)
+	c.synced.markAnswered() // the silence counts from the feed's start
+	defer c.synced.stop()
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
 	answered := false // a round worked
@@ -83,6 +94,7 @@ func (c *Core) runSyncedFeed(ctx context.Context) error {
 			c.synced.failures.Failed(struct{}{}, "telling the services the Synced folders failed: they keep what they were told last", err)
 		default:
 			answered = true
+			c.synced.markAnswered()
 			c.synced.failures.Recovered(struct{}{}, "telling the services the Synced folders works again")
 		}
 		select {
@@ -308,6 +320,54 @@ func (f *syncedFeed) setPositions(positions []membership.MirrorPosition) {
 	f.positions = positions
 }
 
+// markAnswered notes that the feed asks the services, and that they
+// answer now.
+func (f *syncedFeed) markAnswered() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asking, f.answered = true, f.clock.Elapsed()
+}
+
+// stop forgets the positions and the last answer, as the feed ends.
+func (f *syncedFeed) stop() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.positions, f.asking, f.answered = nil, false, 0
+}
+
+// servicesSilentFor returns how long this node's services haven't
+// answered its feed (syncedFeed's answered), in elapsed time, which a jump
+// of the wall clock doesn't move, as its heartbeats carry it: 0 while the
+// feed doesn't run. The clock is read under the lock, after any answer
+// noted before, so the time is never negative.
+func (c *Core) servicesSilentFor() time.Duration {
+	c.synced.mu.Lock()
+	defer c.synced.mu.Unlock()
+	if !c.synced.asking {
+		return 0
+	}
+	return c.synced.clock.Elapsed() - c.synced.answered
+}
+
+// servicesSilent returns how long node id's services have gone without
+// answering their daemon, as this node knows at now: its own as its feed
+// says (servicesSilentFor), and a peer's as its latest heartbeat said,
+// plus the time since that heartbeat arrived, if it said they were silent
+// at all. A silence under membership.DownAfter, as rounds come every
+// membership.Interval, is none: the services answer.
+func (c *Core) servicesSilent(id uuid.UUID, now time.Time) time.Duration {
+	var silent time.Duration
+	if id == c.id.ID {
+		silent = c.servicesSilentFor()
+	} else if p, heard := c.table.Peer(id); heard && p.ServicesSilentFor > 0 {
+		silent = p.ServicesSilentFor + now.Sub(p.LastSeen)
+	}
+	if silent < membership.DownAfter {
+		return 0
+	}
+	return silent
+}
+
 // servicesPositions returns how far the copies this node's services keep
 // have come, as they last said, in order of container and folder, as its
 // heartbeats carry them: none on a node that runs no services.
@@ -318,18 +378,26 @@ func (c *Core) servicesPositions() []membership.MirrorPosition {
 }
 
 // gone reports whether the cluster counts node id gone, as placement counts
-// a node a copy with Failover=move leaves: removed, or not heard from for
+// a copy in charge that loses charge: removed; its services silent for
+// placement.MoveAfter (servicesSilent); or, for a peer, not heard from for
 // placement.MoveAfter, since its latest heartbeat arrived, or, if none has
 // since this node became a member, since then. A connected node was heard
-// from within membership.DownAfter. A new copy in charge starts without
-// the previous one's calls only then.
+// from within membership.DownAfter, as this node always is by itself. A
+// new copy in charge starts without the previous one's calls only then.
 func (c *Core) gone(id uuid.UUID) bool {
 	if state, _ := c.view.state(id); state == pb.NodeState_NODE_STATE_REMOVED {
 		return true
+	}
+	now := c.cfg.Clock.Now()
+	if c.servicesSilent(id, now) >= placement.MoveAfter {
+		return true
+	}
+	if id == c.id.ID {
+		return false
 	}
 	since := c.memberSince
 	if p, heard := c.table.Peer(id); heard {
 		since = p.LastSeen
 	}
-	return c.cfg.Clock.Now().Sub(since) >= placement.MoveAfter
+	return now.Sub(since) >= placement.MoveAfter
 }
