@@ -7,7 +7,7 @@
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { Priority } from "../gen/homestead/v1/records_pb";
   import { Call } from "../lib/call.svelte";
-  import { UPDATE, unconfirmed } from "../lib/outcomes";
+  import { STORE_CA_ON, UPDATE, unconfirmed } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
   import StoreCaOnNotice from "./StoreCaOnNotice.svelte";
@@ -18,10 +18,10 @@
     onclose,
   }: { node: HeldNode; nodes: Client<typeof NodesService>; onclose: () => void } = $props();
 
-  const call = new Call(UPDATE);
   let frame: ReturnType<typeof CallDialog>;
   // The box as it was when the dialog opened: the change is its opposite.
   const turningOn = untrack(() => node.priority === Priority.NEVER);
+  const call = new Call(turningOn ? STORE_CA_ON : UPDATE);
   // The leader's change is written, and no other node has confirmed it yet.
   let waiting = $state(false);
 

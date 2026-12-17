@@ -74,6 +74,16 @@ describe("StoreCaDialog", () => {
     expect(p.onclose).toHaveBeenCalledTimes(1);
   });
 
+  it("says a refusal to turn it on for want of Podman in a few words, with the server's message", async () => {
+    const wire = "daemon: update node 8b4d2f6a: needs Podman: Podman not installed; fix: sudo homestead fix";
+    const update = () => {
+      throw new ConnectError(wire, Code.FailedPrecondition);
+    };
+    render(StoreCaDialog, { props: props(worker(DiskEncryption.ENCRYPTED), update) });
+    await fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(`Needs Podman. (${wire})`);
+  });
+
   it("shows the refusal to turn off the last node that stores the CA", async () => {
     const update = () => {
       throw new ConnectError(WIRE, Code.FailedPrecondition);

@@ -7,6 +7,7 @@
   import type { NodesService } from "../gen/homestead/v1/public_pb";
   import { Priority } from "../gen/homestead/v1/records_pb";
   import { Call } from "../lib/call.svelte";
+  import { NEEDS_PODMAN, podmanWorks } from "../lib/doctor";
   import { encryption, machine, priorityChoices, priorityMeaning, priorityName } from "../lib/format";
   import { APPROVE_OR_REJECT } from "../lib/outcomes";
   import type { HeldNode } from "../lib/state.svelte";
@@ -23,9 +24,13 @@
   const call = new Call(APPROVE_OR_REJECT);
   const disk = $derived(encryption(node));
   let frame: ReturnType<typeof CallDialog>;
+  // Only a node whose Podman works may store the CA: it runs the services
+  // container. Its box is greyed out otherwise.
+  const canStore = $derived(podmanWorks(node));
   // The dialog offers the server's default first (spec §7.2): Store CA is off
-  // when it is never, and a node turned on from there starts at normal.
-  let stores = $state(untrack(() => node.defaultPriority !== Priority.NEVER));
+  // when it is never, or the node can't store it, and a node turned on from
+  // there starts at normal.
+  let stores = $state(untrack(() => node.defaultPriority !== Priority.NEVER && canStore));
   let priority = $state(untrack(() => (node.defaultPriority === Priority.NEVER ? Priority.NORMAL : node.defaultPriority)));
   // The decision on its way, for its button's label.
   let deciding = $state<"approve" | "reject" | null>(null);
@@ -51,8 +56,9 @@
 
   <p title={disk.title}>Disk encryption: {disk.text}</p>
   <label>
-    <input type="checkbox" aria-label="Store CA" bind:checked={stores} disabled={call.running} />
+    <input type="checkbox" aria-label="Store CA" bind:checked={stores} disabled={call.running || !canStore} />
     Store CA
+    {#if !canStore}<span class="hint">{NEEDS_PODMAN}</span>{/if}
   </label>
   {#if stores}
     <StoreCaOnNotice {node} />

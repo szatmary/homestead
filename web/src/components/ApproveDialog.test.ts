@@ -1,7 +1,8 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
-import type { NodesServiceApproveRequest } from "../gen/homestead/v1/public_pb";
+import { create } from "@bufbuild/protobuf";
+import { DoctorCheckSchema, type NodesServiceApproveRequest } from "../gen/homestead/v1/public_pb";
 import { DiskEncryption, Priority } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { checkedNode } from "../lib/state.svelte";
@@ -66,6 +67,42 @@ describe("ApproveDialog", () => {
     expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByLabelText("Priority")).toBeNull();
     expect(screen.getByText(/has a battery/)).toBeTruthy();
+  });
+
+  it("greys out Store CA, saying it needs Podman, for a node whose Podman doesn't work, and approves it as a worker", async () => {
+    const approve = vi.fn((_req: NodesServiceApproveRequest) => ({}));
+    const { nodes } = createClients(fixtureTransport(undefined, { nodes: { approve } }));
+    const onclose = vi.fn();
+    const noPodman = create(DoctorCheckSchema, { name: "Podman", found: "not installed", fix: "sudo homestead fix" });
+    // The server's default is a worker's then; the box is off whatever it says.
+    const node = checkedNode({ ...pendingNode(), checks: [noPodman], defaultPriority: Priority.NORMAL });
+    render(ApproveDialog, { props: { node, nodes, onclose } });
+    const box = screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement;
+    expect(box.disabled).toBe(true);
+    expect(box.checked).toBe(false);
+    expect(screen.getByText("needs Podman")).toBeTruthy();
+    expect(screen.queryByLabelText("Priority")).toBeNull();
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await vi.waitFor(() => expect(onclose).toHaveBeenCalled());
+    expect(approve.mock.calls[0]?.[0]).toMatchObject({ id: PENDING_ID, priority: Priority.NEVER });
+  });
+
+  it("offers Store CA for a node whose Podman works", () => {
+    const { nodes } = createClients(fixtureTransport());
+    render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose: vi.fn() } });
+    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.queryByText("needs Podman")).toBeNull();
+  });
+
+  it("says a refusal for want of Podman in a few words, with the server's message", async () => {
+    const wire = "join: approve node e1a3: needs Podman: Podman not installed; fix: sudo homestead fix";
+    const approve = () => {
+      throw new ConnectError(wire, Code.FailedPrecondition);
+    };
+    const { nodes } = createClients(fixtureTransport(undefined, { nodes: { approve } }));
+    render(ApproveDialog, { props: { node: checkedNode(pendingNode()), nodes, onclose: vi.fn() } });
+    await fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(`Needs Podman. (${wire})`);
   });
 
   it("approves with never when Store CA is off", async () => {

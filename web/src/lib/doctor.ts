@@ -27,3 +27,18 @@ export function doctorTally(nodes: Iterable<Node>): DoctorTally {
   }
   return tally;
 }
+
+// The name of the Doctor's check of Podman (doctor.PodmanCheck).
+const PODMAN = "Podman";
+
+// What the page says of a node whose Podman doesn't work, where it greys
+// out Store CA.
+export const NEEDS_PODMAN = "needs Podman";
+
+// Whether the node's Podman works, as its latest Podman check says: a node
+// that stores the CA runs the services container with Podman, so only such
+// a node may be turned on. A node that reports no Podman check counts as
+// one whose Podman doesn't work, as it does for the cluster.
+export function podmanWorks(node: Pick<Node, "checks">): boolean {
+  return node.checks.some((c) => c.name === PODMAN && c.ok);
+}

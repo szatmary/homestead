@@ -80,8 +80,14 @@ export const TOKEN_REVOKE: Meanings = {
   [Code.NotFound]: "No token has this id any more.",
 };
 
-// NodesService.Approve and NodesService.Reject.
+// What FailedPrecondition means for a call that would make a node store
+// the CA: its Podman doesn't work.
+const NEEDS_PODMAN = "Needs Podman.";
+
+// NodesService.Approve and NodesService.Reject. Approve's FailedPrecondition
+// is a node approved to store the CA whose Podman doesn't work.
 export const APPROVE_OR_REJECT: Meanings = {
+  [Code.FailedPrecondition]: NEEDS_PODMAN,
   [Code.NotFound]: "This node is no longer waiting for approval.",
 };
 
@@ -141,11 +147,20 @@ export const MOVE: Meanings = {
   [Code.NotFound]: CONTAINER_GONE,
 };
 
+// NodesService.Update. Its FailedPrecondition is the last node that stores
+// the CA turned off; a change that turns it on is STORE_CA_ON.
 export const UPDATE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
   [Code.FailedPrecondition]: "At least one node must store the CA: turn it on for another node first.",
   [Code.NotFound]: NOT_APPROVED,
   [Code.InvalidArgument]: "The cluster refused the name or the priority.",
+};
+
+// NodesService.Update that turns Store CA on for a node: its
+// FailedPrecondition is the node's Podman, which doesn't work.
+export const STORE_CA_ON: Meanings = {
+  ...UPDATE,
+  [Code.FailedPrecondition]: NEEDS_PODMAN,
 };
 
 // What confirmed=false means, for Remove and Update (public.proto): the

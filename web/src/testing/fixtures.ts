@@ -363,6 +363,8 @@ export function pendingNode(): Node {
     joinCode: "482913",
     diskEncryption: DiskEncryption.ENCRYPTED,
     defaultPriority: Priority.NORMAL,
+    // The Podman check it sent with its join: its Podman works.
+    checks: [create(DoctorCheckSchema, { name: "Podman", ok: true, found: "5.8.9" })],
   });
 }
 

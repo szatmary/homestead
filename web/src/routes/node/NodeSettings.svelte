@@ -56,8 +56,6 @@
     bind:value={() => draftName ?? node.name, (v) => (draftName = v)}
     disabled={call.running}
   />
-  <!-- The label is beside the box, not around it: the box's dialog must sit
-       outside any label (StoreCaBox). A click on it clicks the box. -->
   <div class="store-ca">
     <StoreCaBox
       id="{uid}-store-ca"
@@ -66,7 +64,6 @@
       describedby={caOnPlainDisk(node) ? `${uid}-ca-warning` : undefined}
       disabled={call.running}
     />
-    <label for="{uid}-store-ca">Store CA</label>
   </div>
   {#if caOnPlainDisk(node)}
     <div class="banner" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
@@ -101,9 +98,5 @@
 <style>
   .store-ca {
     margin: 0.75rem 0 0.25rem;
-  }
-
-  .store-ca label {
-    display: inline;
   }
 </style>
