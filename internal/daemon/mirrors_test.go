@@ -34,7 +34,7 @@ import (
 // logs.
 func syncedData(t *testing.T, dir, name string, created time.Time) (copies, logs string) {
 	t.Helper()
-	if err := makeMarkedDir(nodefiles.SyncedDir(dir, name), created); err != nil {
+	if err := storage.MakeMarkedDir(nodefiles.SyncedDir(dir, name), created); err != nil {
 		t.Fatal(err)
 	}
 	for _, folder := range []string{nodefiles.SyncedFolder(dir, name, "/data"), nodefiles.SyncedLog(dir, name, "/data")} {
@@ -109,7 +109,7 @@ func TestClaimSyncedSaysWhichMarkItCantRead(t *testing.T) {
 	if err := os.MkdirAll(copies, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(copies, creationMark), []byte("yesterday"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(copies, storage.CreationMark), []byte("yesterday"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := core.folders.claimSynced("db", start)

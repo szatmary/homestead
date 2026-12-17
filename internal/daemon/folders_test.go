@@ -420,7 +420,7 @@ func TestMountWithoutFoldersDoesNothing(t *testing.T) {
 // container's Local folders.
 func localData(t *testing.T, dir, name string, created time.Time) string {
 	t.Helper()
-	if err := makeMarkedDir(nodefiles.LocalDir(dir, name), created); err != nil {
+	if err := storage.MakeMarkedDir(nodefiles.LocalDir(dir, name), created); err != nil {
 		t.Fatal(err)
 	}
 	folder := nodefiles.LocalFolder(dir, name, "/data")
@@ -528,7 +528,7 @@ func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
 // creationIn returns the creation the folders in dir are marked with.
 func creationIn(t *testing.T, dir string) time.Time {
 	t.Helper()
-	created, ok, err := creationOf(dir)
+	created, ok, err := storage.CreationOf(dir)
 	if err != nil || !ok {
 		t.Fatalf("the creation of %s: %v, %v", dir, ok, err)
 	}

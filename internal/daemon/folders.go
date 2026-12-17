@@ -35,13 +35,12 @@ import (
 // that a share that can be used again shows so within one, not at the
 // next pass.
 //
-// A container's Local folders are in one folder (nodefiles.LocalDir), marked
-// with the creation of the container they are of (creationMark): a container
-// made again under a name is a creation of its own. It takes the folders an
-// earlier one kept, unless they are marked for deletion: then it waits for
-// them to go, and gets new ones. This node's copies of a container's Synced
-// folders are in a folder of their own (nodefiles.SyncedDir), marked the same
-// way, with their logs beside it (nodefiles.SyncedLogDir), which go with it.
+// A container's Local folders are in one folder (nodefiles.LocalDir), and
+// this node's copies of its Synced folders in another (nodefiles.SyncedDir),
+// with their logs beside it (nodefiles.SyncedLogDir), which go with it: each
+// is marked with the creation of the container it is of, and claimed as
+// storage.ClaimFolders states, with the erase records as the creations
+// whose folders are marked for deletion.
 
 // storageClientTimeout bounds each call of the storage-client on its socket,
 // which answers at once, from memory (callClient): a hung client holds a
@@ -58,11 +57,6 @@ const (
 	waitsErasing  = "waiting for its old data to be deleted"
 	waitsOwner    = "waiting to own its Synced folders"
 )
-
-// creationMark is the file, in the folder of a container's Local folders or
-// of its copies of Synced folders, that names the creation they are of, as a time in RFC 3339 form. No
-// folder in it has the name: an escaped path never starts with a dot.
-const creationMark = ".created"
 
 // folderStorage is the Core's workload.Storage: the storage-client
 // (Config.StorageClient), the containers whose Local folders are
@@ -290,28 +284,39 @@ func (f *folderStorage) claimFolders(s workload.Spec) (wait string, err error) {
 
 // claim makes dir, the folder of the Local folders, or of the copies of the
 // Synced folders, of container name, created then, ready to use, as of its
-// creation, and returns "" once it is, or why the container waits. With no
-// folder, it makes one, marked with the creation. Folders of an earlier
-// creation are taken, marked anew, unless an erase record marks them for
-// deletion: then the container waits until erase has deleted them. f.mu is
-// held.
+// creation (storage.ClaimFolders), and returns "" once it is, or why the
+// container waits: for the folders of an earlier creation, which an erase
+// record marks for deletion, to be deleted. f.mu is held.
 func (f *folderStorage) claim(dir, name string, created time.Time) (wait string, err error) {
-	marked, ok, err := creationOf(dir)
+	c, err := storage.ClaimFolders(dir, created, f.erasedOf(name))
+	return f.claimed(name, c, err)
+}
+
+// claimed returns, for a claim of the folders of container name that came
+// to c, or failed with err, "" or why the container waits, as claim does,
+// and logs a claim that took an earlier creation's folders.
+func (f *folderStorage) claimed(name string, c storage.Claim, err error) (wait string, _ error) {
 	switch {
 	case err != nil:
 		return "", err
-	case !ok:
-		return "", makeMarkedDir(dir, created)
-	case marked.Equal(created):
-		return "", nil
-	case slices.ContainsFunc(f.erased, func(e records.Erase) bool { return e.Name == name && e.Created.Equal(marked) }):
+	case c == storage.ClaimWaits:
 		return waitsErasing, nil
+	case c == storage.ClaimedKept:
+		f.c.cfg.Log.Info("a container takes the folders kept from an earlier one of its name", "container", name)
 	}
-	if err := markCreation(dir, created); err != nil {
-		return "", err
-	}
-	f.c.cfg.Log.Info("a container takes the folders kept from an earlier one of its name", "container", name)
 	return "", nil
+}
+
+// erasedOf returns the creations of container name whose folders an erase
+// record marks for deletion. f.mu is held.
+func (f *folderStorage) erasedOf(name string) []time.Time {
+	var out []time.Time
+	for _, e := range f.erased {
+		if e.Name == name {
+			out = append(out, e.Created)
+		}
+	}
+	return out
 }
 
 // claimSynced is the mirror server's claim (storage.MirrorConfig): it
@@ -332,75 +337,11 @@ func (f *folderStorage) claimSynced(container string, created time.Time) error {
 }
 
 // claimSyncedDir makes the folder of this node's copies of the Synced
-// folders of container name, created then, ready to use (claim). A folder
-// made anew first drops any log left beside it: its positions are of no
-// copy there. f.mu is held.
+// folders of container name, created then, ready to use
+// (storage.ClaimSyncedCopies), as claim does. f.mu is held.
 func (f *folderStorage) claimSyncedDir(name string, created time.Time) (wait string, err error) {
-	dir := nodefiles.SyncedDir(f.c.cfg.DataDir, name)
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		if err := os.RemoveAll(nodefiles.SyncedLogDir(f.c.cfg.DataDir, name)); err != nil {
-			return "", fmt.Errorf("daemon: %w", err)
-		}
-	}
-	return f.claim(dir, name, created)
-}
-
-// creationOf returns the creation of the container whose folders are in
-// dir, by its mark, with ok false if there is no dir. A dir with no mark is
-// an error: makeMarkedDir never leaves one.
-func creationOf(dir string) (created time.Time, ok bool, err error) {
-	mark, err := os.ReadFile(filepath.Join(dir, creationMark))
-	if errors.Is(err, os.ErrNotExist) {
-		if _, statErr := os.Lstat(dir); errors.Is(statErr, os.ErrNotExist) {
-			return time.Time{}, false, nil
-		}
-	}
-	if err != nil {
-		return time.Time{}, false, fmt.Errorf("daemon: read the creation of the container's folders in %s: %w", dir, err)
-	}
-	if created, err = time.Parse(time.RFC3339Nano, string(mark)); err != nil {
-		return time.Time{}, false, fmt.Errorf("daemon: the creation of the container's folders in %s: %w", dir, err)
-	}
-	return created, true, nil
-}
-
-// makeMarkedDir makes dir, the folder of a container's Local folders or
-// Synced copies, marked with created, the container's creation. It is made
-// and marked under another name, then renamed: dir is never without its
-// mark.
-func makeMarkedDir(dir string, created time.Time) error {
-	made := dir + ".new" // no container's name holds a dot
-	// One a pass left, as it ended before its rename, holds no data.
-	if err := os.RemoveAll(made); err != nil {
-		return fmt.Errorf("daemon: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return fmt.Errorf("daemon: %w", err)
-	}
-	if err := os.Mkdir(made, 0o700); err != nil {
-		return fmt.Errorf("daemon: %w", err)
-	}
-	if err := markCreation(made, created); err != nil {
-		return err
-	}
-	if err := os.Rename(made, dir); err != nil {
-		return fmt.Errorf("daemon: %w", err)
-	}
-	return nil
-}
-
-// markCreation marks the folders in dir with created, the creation of the
-// container they are of. The mark is written under another name, then
-// renamed over the old one.
-func markCreation(dir string, created time.Time) error {
-	mark := filepath.Join(dir, creationMark)
-	if err := os.WriteFile(mark+".new", []byte(created.UTC().Format(time.RFC3339Nano)), 0o600); err != nil {
-		return fmt.Errorf("daemon: %w", err)
-	}
-	if err := os.Rename(mark+".new", mark); err != nil {
-		return fmt.Errorf("daemon: %w", err)
-	}
-	return nil
+	c, err := storage.ClaimSyncedCopies(f.c.cfg.DataDir, name, created, f.erasedOf(name))
+	return f.claimed(name, c, err)
 }
 
 // mountOf returns the mount of the folders of s, each Remote folder with
@@ -568,9 +509,10 @@ func (f *folderStorage) erase(list []workload.Spec, mounted []*pb.StorageMountSt
 }
 
 // eraseCreation deletes dir, and first each of with that is there, if dir
-// is marked with e's creation (creationMark), and reports whether it did.
+// is marked with e's creation (storage.CreationMark), and reports whether
+// it did.
 func eraseCreation(e records.Erase, dir string, with ...string) (bool, error) {
-	created, ok, err := creationOf(dir)
+	created, ok, err := storage.CreationOf(dir)
 	if err != nil || !ok || !created.Equal(e.Created) {
 		return false, err
 	}
