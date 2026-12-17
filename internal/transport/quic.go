@@ -124,8 +124,14 @@ type quicConnections struct {
 	open map[string]map[*quic.Conn]struct{} // by the address dialled
 }
 
+// errDialTimedOut is the cause with which dialTimeout ends a QUIC dial's
+// context, which tells the dial's own bound from its caller's.
+var errDialTimedOut = errors.New("transport: the QUIC dial ran out of time")
+
 // dial is the transport's Dial: it opens a connection to addr, host:port,
-// within dialTimeout, from the client's UDP socket.
+// within dialTimeout, from the client's UDP socket. A handshake that doesn't
+// complete in that time fails with a quic.HandshakeTimeoutError
+// (handshakeTimedOut).
 func (c *quicConnections) dial(ctx context.Context, addr string, config *tls.Config, qc *quic.Config) (*quic.Conn, error) {
 	c.socket.Do(func() {
 		conn, err := c.listenUDP()
@@ -138,13 +144,16 @@ func (c *quicConnections) dial(ctx context.Context, addr string, config *tls.Con
 	if c.udpErr != nil {
 		return nil, c.udpErr
 	}
-	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
+	ctx, cancel := context.WithTimeoutCause(ctx, dialTimeout, errDialTimedOut)
 	defer cancel() // once connected, the connection outlives the context
 	to, err := c.resolve(ctx, addr)
 	if err != nil {
 		return nil, err
 	}
 	conn, err := c.udp.Dial(ctx, net.UDPAddrFromAddrPort(to), config, qc)
+	if handshakeTimedOut(err) {
+		return nil, fmt.Errorf("transport: dial %s: %w", addr, &quic.HandshakeTimeoutError{})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +168,20 @@ func (c *quicConnections) dial(ctx context.Context, addr string, config *tls.Con
 	c.open[addr][conn] = struct{}{}
 	go c.forgetWhenClosed(addr, conn)
 	return conn, nil
+}
+
+// handshakeTimedOut reports whether err, of a QUIC dial's handshake, is its
+// running out of time. Two timers bound the handshake, dialTimeout and
+// quicHandshakeTimeout, which are equal: to a node that answers nothing,
+// both run out together, and load decides which ends the dial. Each says so
+// its own way, errDialTimedOut or a quic.IdleTimeoutError, which would make
+// one fact two errors, and log it twice where a change of error is logged.
+// dial reports both as a quic.HandshakeTimeoutError: a timeout, but no
+// deadline of the caller's, which Connect calls Unavailable, as it does
+// every other failure to reach a node.
+func handshakeTimedOut(err error) bool {
+	_, idle := errors.AsType[*quic.IdleTimeoutError](err)
+	return idle || errors.Is(err, errDialTimedOut)
 }
 
 // resolve returns the address to dial for addr, host:port: the one the

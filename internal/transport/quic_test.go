@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -187,4 +188,96 @@ func TestNodeH3ClientResolvesThroughItsDialer(t *testing.T) {
 	if !slices.Equal(d.networks, []string{"udp"}) {
 		t.Errorf("the dialer dialed %q, want one UDP dial", d.networks)
 	}
+}
+
+// silentSocket is a UDP socket on a network that carries nothing: what it
+// sends is lost, and nothing comes, as from a node that answers nothing. A
+// read waits until the socket closes or its read deadline is set, which
+// quic.Transport does only to stop reading.
+type silentSocket struct {
+	stop     chan struct{} // closed as reads end
+	stopOnce sync.Once
+}
+
+func newSilentSocket() *silentSocket { return &silentSocket{stop: make(chan struct{})} }
+
+func (s *silentSocket) ReadFrom([]byte) (int, net.Addr, error) {
+	<-s.stop
+	return 0, nil, net.ErrClosed
+}
+
+func (s *silentSocket) WriteTo(b []byte, _ net.Addr) (int, error) { return len(b), nil }
+
+func (s *silentSocket) Close() error {
+	s.stopOnce.Do(func() { close(s.stop) })
+	return nil
+}
+
+func (s *silentSocket) LocalAddr() net.Addr {
+	return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}
+}
+
+func (s *silentSocket) SetDeadline(t time.Time) error { return s.SetReadDeadline(t) }
+
+func (s *silentSocket) SetReadDeadline(t time.Time) error {
+	if t.IsZero() {
+		return nil
+	}
+	return s.Close()
+}
+
+func (s *silentSocket) SetWriteDeadline(time.Time) error { return nil }
+
+// SetReadBuffer and SetWriteBuffer do nothing: with them, QUIC takes the
+// socket's buffers as large enough, and logs no warning.
+func (s *silentSocket) SetReadBuffer(int) error  { return nil }
+func (s *silentSocket) SetWriteBuffer(int) error { return nil }
+
+// Two timers end the QUIC dial of a node that answers nothing: the dial's
+// own, dialTimeout, and the handshake's, quicHandshakeTimeout, which are
+// equal, so either may notice first. Whichever does, the dial fails with
+// one error, which is no deadline of the caller's. A caller whose own
+// context ends first keeps its own error.
+func TestQUICDialToSilentNodeFailsOneWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		conns := &quicConnections{dialer: &net.Dialer{}, listenUDP: func() (net.PacketConn, error) { return newSilentSocket(), nil }}
+		defer func() {
+			if err := conns.close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		const addr = "127.0.0.1:7443"
+		// dial dials the silent node within ctx, its handshake's own timer
+		// set to handshakeIdle, and returns how long it took to fail, and
+		// its error.
+		dial := func(ctx context.Context, handshakeIdle time.Duration) (time.Duration, error) {
+			start := time.Now()
+			conn, err := conns.dial(ctx, addr, &tls.Config{ServerName: NodeServerName, NextProtos: []string{http3.NextProtoH3}}, &quic.Config{HandshakeIdleTimeout: handshakeIdle})
+			if err == nil {
+				t.Fatalf("a dial of a silent node connected to %v", conn.RemoteAddr())
+			}
+			return time.Since(start), err
+		}
+
+		// The two timers set apart, so that each notices first in turn.
+		quicWaited, quicNoticed := dial(t.Context(), dialTimeout/2)
+		dialWaited, dialNoticed := dial(t.Context(), 2*dialTimeout)
+		if quicWaited != dialTimeout/2 || dialWaited != dialTimeout {
+			t.Fatalf("the dials failed after %v and %v, want %v as the handshake's timer noticed, and %v as the dial's did", quicWaited, dialWaited, dialTimeout/2, dialTimeout)
+		}
+		if quicNoticed.Error() != dialNoticed.Error() {
+			t.Errorf("the dial failed as %q when the handshake's timer noticed, and as %q when the dial's did; want one error", quicNoticed, dialNoticed)
+		}
+		for who, err := range map[string]error{"the handshake's timer": quicNoticed, "the dial's timer": dialNoticed} {
+			if !errors.As(err, new(*quic.HandshakeTimeoutError)) || errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), addr) {
+				t.Errorf("as %s noticed, the dial failed with %q, want a QUIC handshake timeout naming %s, not a deadline of the caller's", who, err, addr)
+			}
+		}
+
+		ctx, cancel := context.WithTimeout(t.Context(), dialTimeout/2)
+		defer cancel()
+		if _, err := dial(ctx, 2*dialTimeout); err != context.DeadlineExceeded {
+			t.Errorf("a dial whose caller's context ended first failed with %v, want the caller's %v", err, context.DeadlineExceeded)
+		}
+	})
 }
