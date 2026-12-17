@@ -407,7 +407,7 @@ func (c *comparison) round() (differences int, names map[uint64]string, err erro
 			return 0, nil, err
 		}
 		if attrOf(info).GetMode()&0o3777 != e.GetMode()&0o3777 {
-			if err := c.root.Chmod(e.GetPath(), fileMode(e.GetMode(), true)); err != nil {
+			if err := c.root.Chmod(e.GetPath(), fileMode(e.GetMode(), info.IsDir())); err != nil {
 				return 0, nil, err
 			}
 		}

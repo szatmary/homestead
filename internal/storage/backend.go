@@ -388,8 +388,8 @@ func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, error) {
 // setgid asked for, which runs nothing: it gives what is made in it the
 // folder's group, and apps that share a folder among their accounts check
 // for it (GitLab's repositories are 2770). Through a mount, which is nosuid,
-// neither does anything. os.Root and os.File spell sticky and setgid with
-// bits of their own.
+// a file's setuid or setgid does nothing. os.Root and os.File spell sticky
+// and setgid with bits of their own.
 func fileMode(mode uint32, dir bool) os.FileMode {
 	m := os.FileMode(mode & 0o777)
 	if mode&syscall.S_ISVTX != 0 {
@@ -506,11 +506,7 @@ func (f *folder) setattr(path string, fh uint64, sa *pb.FileSetattr) (*pb.FileAt
 		return f.fstat(fh)
 	}
 	if sa.Mode != nil {
-		info, err := f.root.Lstat(path)
-		if err != nil {
-			return nil, err
-		}
-		if err := f.root.Chmod(path, fileMode(sa.GetMode(), info.IsDir())); err != nil {
+		if err := f.chmod(path, sa.GetMode()); err != nil {
 			return nil, err
 		}
 	}
@@ -575,8 +571,8 @@ func (f *folder) truncate(path string, size int64) error {
 // mode without the umask's bits exactly (fileMode), whatever this
 // process's umask: os.Root makes a folder with no more than the permission
 // bits, so they are set afterwards. Either way the setgid a folder gets
-// from one above it is taken away, unless mode asks for it. The runtime makes a nested folder's
-// mount point with mode 01755.
+// from one above it is taken away, unless mode asks for it (chmodFolder).
+// The runtime makes a nested folder's mount point with mode 01755.
 func (f *folder) mkdir(path string, mode, umask uint32) (*pb.FileAttr, error) {
 	inherits, err := f.inheritsACL(path)
 	if err != nil {
@@ -599,10 +595,37 @@ func (f *folder) mkdir(path string, mode, umask uint32) (*pb.FileAttr, error) {
 		}
 		want = info.Mode().Perm() | want&(os.ModeSetgid|os.ModeSticky)
 	}
-	if err := f.root.Chmod(path, want); err != nil {
+	if err := f.chmodFolder(path, want); err != nil {
 		return nil, err
 	}
 	return f.lstat(path)
+}
+
+// chmod sets the mode of the file or folder at path to mode, with a setgid
+// asked for only if it is a folder (fileMode).
+func (f *folder) chmod(path string, mode uint32) error {
+	err := f.chmodFolder(path, fileMode(mode, true))
+	if errors.Is(err, syscall.ENOTDIR) {
+		return f.root.Chmod(path, fileMode(mode, false))
+	}
+	return err
+}
+
+// chmodFolder sets the mode of the folder at path to mode. With setgid, it
+// sets it on the folder opened, so that a file put at path as it runs, by a
+// container or anyone else who writes the folder above, fails it with
+// ENOTDIR and never gets setgid; a folder its owner can't read fails it
+// too. Without setgid, mode fits a file as well, and path is changed
+// whatever it is.
+func (f *folder) chmodFolder(path string, mode os.FileMode) error {
+	if mode&os.ModeSetgid == 0 {
+		return f.root.Chmod(path, mode)
+	}
+	dir, err := f.root.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return err
+	}
+	return errors.Join(dir.Chmod(mode), dir.Close())
 }
 
 // inheritsACL reports whether the folder that holds path has a default

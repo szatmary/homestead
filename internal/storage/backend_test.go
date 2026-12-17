@@ -226,7 +226,7 @@ func TestFolderSetsSetgidOnlyOnFolders(t *testing.T) {
 	if _, err := f.setattr("shared", 0, &pb.FileSetattr{Mode: proto.Uint32(0o6770)}); err != nil {
 		t.Fatal(err)
 	}
-	fh, _, err := f.create("made", writable, 0o4755, 0)
+	fh, _, err := f.create("made", writable, 0o6755, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,6 +261,26 @@ func TestFolderSetsSetgidOnlyOnFolders(t *testing.T) {
 		if info.Mode() != want {
 			t.Errorf("%s on disk is %v, want %v", name, info.Mode(), want)
 		}
+	}
+}
+
+// A folder's setgid is set on the folder opened: a file at the path, as one
+// put there as the call runs would be, fails it with ENOTDIR, and gets
+// nothing.
+func TestChmodFolderRefusesAFile(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	if err := os.WriteFile(filepath.Join(dir, "swapped"), nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.chmodFolder("swapped", os.ModeSetgid|0o770); !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("chmodFolder on a file = %v, want ENOTDIR", err)
+	}
+	info, err := os.Lstat(filepath.Join(dir, "swapped"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode() != 0o755 {
+		t.Errorf("the file is %v, want it left 0755", info.Mode())
 	}
 }
 
