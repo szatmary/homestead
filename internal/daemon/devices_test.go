@@ -124,9 +124,9 @@ func TestPlacerWritesAssignmentDevices(t *testing.T) {
 		startStoreWatch(t, core)
 		startPlacer(t, core)
 
-		writeWorkload(t, core, "jellyfin", containerFile(busybox, "Device=gpu"))
+		writeWorkload(t, core, "mediaserver", containerFile(busybox, "Device=gpu"))
 		synctest.Wait()
-		a := assignmentOf(t, core, "jellyfin")
+		a := assignmentOf(t, core, "mediaserver")
 		if len(a.Nodes) != 0 || a.Devices != nil {
 			t.Errorf("with no share, the container is assigned to %v with the devices %+v, want neither", a.Nodes, a.Devices)
 		}
@@ -137,7 +137,7 @@ func TestPlacerWritesAssignmentDevices(t *testing.T) {
 		gpu := devices.NewShare("gpu", core.ID(), intelGPU, nil)
 		writeDevice(t, core, gpu)
 		synctest.Wait()
-		a = assignmentOf(t, core, "jellyfin")
+		a = assignmentOf(t, core, "mediaserver")
 		if want := []uuid.UUID{core.ID()}; !slices.Equal(a.Nodes, want) {
 			t.Errorf("the container is assigned to %v, want the GPU's node %v", a.Nodes, want)
 		}

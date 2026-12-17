@@ -588,7 +588,7 @@ func TestWriteNotOpen(t *testing.T) {
 	root := deviceRoot()
 	addGPU(root)
 	e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, root, notGranted)
-	_, err := e.Write(t.Context(), workload.Spec{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpuShare}})
+	_, err := e.Write(t.Context(), workload.Spec{Name: "mediaserver", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpuShare}})
 	if err == nil || err.Error() != "can't open gpu: sudo homestead fix" {
 		t.Errorf("Write = %v, want \"can't open gpu: sudo homestead fix\"", err)
 	}
@@ -601,7 +601,7 @@ func TestWriteNoGroup(t *testing.T) {
 	addGPU(root)
 	e := deviceEngine(t, t.TempDir(), &fakeSystemd{}, root, granted)
 	e.h.Store(0)
-	_, err := e.Write(t.Context(), workload.Spec{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpuShare}})
+	_, err := e.Write(t.Context(), workload.Spec{Name: "mediaserver", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpuShare}})
 	if err == nil || err.Error() != "no device group here: sudo homestead install" {
 		t.Errorf("Write = %v, want \"no device group here: sudo homestead install\"", err)
 	}

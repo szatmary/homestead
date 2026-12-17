@@ -521,8 +521,8 @@ func TestAssignedToCarriesPorts(t *testing.T) {
 func TestAssignedToCarriesDevices(t *testing.T) {
 	me := uuid.New()
 	gpu := devices.Share{Name: "gpu", Node: me, Path: "pci0000:00/0000:00:02.0", Many: true}
-	ws := []records.Workload{{Name: "jellyfin", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Devices: []string{"gpu"}}}
-	got := assignedTo(me, ws, []records.Assignment{{Name: "jellyfin", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}})
+	ws := []records.Workload{{Name: "mediaserver", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n")}, Devices: []string{"gpu"}}}
+	got := assignedTo(me, ws, []records.Assignment{{Name: "mediaserver", Nodes: []uuid.UUID{me}, Devices: []devices.Share{gpu}}})
 	if len(got) != 1 || !slices.Equal(got[0].Devices, []devices.Share{gpu}) {
 		t.Errorf("assignedTo = %+v, want one spec with the device %+v", got, gpu)
 	}
@@ -672,7 +672,7 @@ func TestLocalDevicesListsShares(t *testing.T) {
 	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
 	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
 	r.member(t).reconciler.SetList([]workload.Spec{
-		{Name: "jellyfin", Devices: []devices.Share{gpu}},
+		{Name: "mediaserver", Devices: []devices.Share{gpu}},
 		{Name: "adsb", Devices: []devices.Share{sdr, gpu}},
 	})
 	if got, want := shares(), []devices.Share{gpu, sdr}; !slices.Equal(got, want) {
@@ -724,7 +724,7 @@ func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
 			t.Errorf("with no share in the list, the Doctor's checks are %+v, want %+v", got, want)
 		}
 		gpu := devices.Share{Name: "gpu", Node: core.ID(), Path: "pci0000:00/0000:00:02.0", Many: true}
-		core.reconciler.SetList([]workload.Spec{{Name: "jellyfin", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpu}}})
+		core.reconciler.SetList([]workload.Spec{{Name: "mediaserver", Quadlet: []byte("[Container]\nImage=x\n"), Devices: []devices.Share{gpu}}})
 		fake.Advance(doctorInterval)
 		synctest.Wait()
 		want := slices.Concat(workloadtest.CanRun, noLowPorts, []doctor.Check{{Name: "Devices", OK: true, Found: "gpu"}})
@@ -734,13 +734,13 @@ func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
 		engineOf(core).SetFailingShares("gpu")
 		fake.Advance(doctorInterval)
 		synctest.Wait()
-		failed := doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand, Containers: []string{"jellyfin"}}
+		failed := doctor.Check{Name: "Devices", Found: "can't open gpu", Fix: doctor.FixCommand, Containers: []string{"mediaserver"}}
 		checks := core.latestChecks()
 		if got := checks[len(checks)-1]; !got.Equal(failed) {
 			t.Errorf("with the gpu failing, the Doctor's Devices check is %+v, want %+v", got, failed)
 		}
 		if blocking, ok := doctor.Blocking(checks); ok {
-			t.Errorf("the node is blocked by %+v, want only jellyfin held back", blocking)
+			t.Errorf("the node is blocked by %+v, want only mediaserver held back", blocking)
 		}
 	})
 }

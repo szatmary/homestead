@@ -5,10 +5,10 @@
 image = "~/Downloads/2026-10-06-raspios-trixie-arm64-lite.img.xz"
 
 # The one login on every node: SSH with these keys only, passwordless sudo, no password.
-user = "m3u8"
+user = "pi"
 ssh_key = "~/.ssh/id_ed25519.pub"
 
-timezone = "America/Los_Angeles"
+timezone = "Europe/Lisbon"
 
 # The Pi Zero 2 W joins 2.4 GHz networks only, WPA2 or WPA2/WPA3 mixed.
 [wifi]

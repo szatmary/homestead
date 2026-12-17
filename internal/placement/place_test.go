@@ -506,9 +506,9 @@ func TestMoveSpareMustBeHealthy(t *testing.T) {
 
 // A container runs only where its device is: the other nodes say why.
 func TestPlaceFollowsDevice(t *testing.T) {
-	c := ctr("jellyfin", 0, 1)
+	c := ctr("mediaserver", 0, 1)
 	c.Devices = []Device{{Share: "gpu", Node: id(2), Many: true}}
-	d := Place([]Node{node(1), node(2), node(3)}, []Container{c})["jellyfin"]
+	d := Place([]Node{node(1), node(2), node(3)}, []Container{c})["mediaserver"]
 	wantNodes(t, d, 2)
 	wantReason(t, d, 1, "doesn't have the device gpu")
 	wantReason(t, d, 3, "doesn't have the device gpu")
@@ -543,11 +543,11 @@ func TestPlaceOneUseFirstCreated(t *testing.T) {
 // A device many containers may use runs them all.
 func TestPlaceManyShared(t *testing.T) {
 	gpu := []Device{{Share: "gpu", Node: id(1), Many: true}}
-	jellyfin, plex := ctr("jellyfin", 0, 1), ctr("plex", 1, 1)
-	jellyfin.Devices, plex.Devices = gpu, gpu
-	d := Place([]Node{node(1), node(2)}, []Container{jellyfin, plex})
-	wantNodes(t, d["jellyfin"], 1)
-	wantNodes(t, d["plex"], 1)
+	mediaserver, tvserver := ctr("mediaserver", 0, 1), ctr("tvserver", 1, 1)
+	mediaserver.Devices, tvserver.Devices = gpu, gpu
+	d := Place([]Node{node(1), node(2)}, []Container{mediaserver, tvserver})
+	wantNodes(t, d["mediaserver"], 1)
+	wantNodes(t, d["tvserver"], 1)
 }
 
 // copyOf is a copy of the Synced folder path of db that holds the calls of

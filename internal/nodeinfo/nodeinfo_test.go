@@ -557,7 +557,7 @@ func TestParseProcNetRouteNoDefaultRoute(t *testing.T) {
 }
 
 func TestParseRouteGetDefault(t *testing.T) {
-	out := "   route to: default\ndestination: default\n       mask: default\n    gateway: 192.168.0.1\n  interface: en0\n      flags: <UP,GATEWAY>\n"
+	out := "   route to: default\ndestination: default\n       mask: default\n    gateway: 10.0.0.1\n  interface: en0\n      flags: <UP,GATEWAY>\n"
 	if got := parseRouteGetDefault([]byte(out)); got != "en0" {
 		t.Fatalf("got %q, want en0", got)
 	}

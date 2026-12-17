@@ -736,7 +736,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("says to set PGID for a linuxserver.io image once a box is ticked", async () => {
-      await editing("lscr.io/linuxserver/jellyfin:latest", []);
+      await editing("lscr.io/linuxserver/mediaserver:latest", []);
       expect(screen.queryByText(PGID_HINT)).toBeNull();
       await fireEvent.click(deviceBoxes()[0] as HTMLInputElement);
       expect(screen.getByText(PGID_HINT)).toBeTruthy();
@@ -1066,8 +1066,8 @@ describe("WorkloadEditor", () => {
     });
 
     describe("an image entered", () => {
-      const JELLYFIN = "docker.io/jellyfin/jellyfin:latest";
-      const LINUXSERVER = "lscr.io/linuxserver/jellyfin:latest";
+      const MEDIASERVER = "docker.io/example/mediaserver:latest";
+      const LINUXSERVER = "lscr.io/linuxserver/mediaserver:latest";
 
       async function enter(image: string): Promise<void> {
         await fireEvent.input(imageBox(), { target: { value: image } });
@@ -1076,12 +1076,12 @@ describe("WorkloadEditor", () => {
 
       it("adds the folders it names as Local, in place of the ones the image before added", async () => {
         const imageFolders = vi.fn((req: WorkloadsServiceImageFoldersRequest) => ({
-          paths: req.image === JELLYFIN ? ["/cache", "/config"] : ["/config", "/data"],
+          paths: req.image === MEDIASERVER ? ["/cache", "/config"] : ["/config", "/data"],
         }));
         const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
         renderEditor("#/workloads/new", viewOf(), { imageFolders, fileFromFields });
         await screen.findByLabelText("Image");
-        await enter(JELLYFIN);
+        await enter(MEDIASERVER);
         await vi.waitFor(() => expect(folderBox(2).value).toBe("/config"));
         expect(folderBox(1).value).toBe("/cache");
         await fireEvent.input(folderBox(2), { target: { value: "/settings" } });
@@ -1091,7 +1091,7 @@ describe("WorkloadEditor", () => {
         const rows = [1, 2, 3].map((n) => folderBox(n).value);
         expect(rows).toEqual(["/settings", "/config", "/data"]);
         expect(screen.queryByLabelText("Folder 4 in the container")).toBeNull();
-        expect(imageFolders.mock.calls.map(([req]) => req.image)).toEqual([JELLYFIN, LINUXSERVER]);
+        expect(imageFolders.mock.calls.map(([req]) => req.image)).toEqual([MEDIASERVER, LINUXSERVER]);
         await fireEvent.click(tab("File"));
         await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalled());
         expect(fileFromFields.mock.lastCall?.[0].fields).toMatchObject({ local: rows });
@@ -1099,16 +1099,16 @@ describe("WorkloadEditor", () => {
 
       it("says why its folders can't be read, unless the form's problems say it", async () => {
         const imageFolders = vi.fn((req: WorkloadsServiceImageFoldersRequest) => {
-          if (req.image === "jellyfin") throw new ConnectError("image must name its registry host", Code.InvalidArgument);
+          if (req.image === "mediaserver") throw new ConnectError("image must name its registry host", Code.InvalidArgument);
           throw new ConnectError(`reading the folders of ${req.image}: 404 Not Found`, Code.FailedPrecondition);
         });
         renderEditor("#/workloads/new", viewOf(), { imageFolders });
         await screen.findByLabelText("Image");
-        await enter(JELLYFIN);
+        await enter(MEDIASERVER);
         expect(
-          await screen.findByText(`Can't read the image. (reading the folders of ${JELLYFIN}: 404 Not Found)`),
+          await screen.findByText(`Can't read the image. (reading the folders of ${MEDIASERVER}: 404 Not Found)`),
         ).toBeTruthy();
-        await enter("jellyfin");
+        await enter("mediaserver");
         await vi.waitFor(() => expect(imageFolders).toHaveBeenCalledTimes(2));
         await settled();
         expect(screen.queryByText(/Can't read the image/)).toBeNull();
@@ -1118,7 +1118,7 @@ describe("WorkloadEditor", () => {
         const imageFolders = vi.fn((_req: WorkloadsServiceImageFoldersRequest) => ({ paths: ["/config"] }));
         renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING])), { imageFolders });
         await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
-        await enter(JELLYFIN);
+        await enter(MEDIASERVER);
         await settled();
         expect(imageFolders).not.toHaveBeenCalled();
         expect(screen.queryByLabelText("Folder 1 in the container")).toBeNull();
@@ -1139,10 +1139,10 @@ describe("WorkloadEditor", () => {
   });
 
   describe("a file with lines Homestead refuses", () => {
-    const IMAGE = "docker.io/jellyfin/jellyfin:latest";
-    const RAW = `[Container]\nImage=${IMAGE}\nVolume=jellyfin-config:/config\nAddDevice=/dev/dri/renderD128\n`;
+    const IMAGE = "docker.io/example/mediaserver:latest";
+    const RAW = `[Container]\nImage=${IMAGE}\nVolume=mediaserver-config:/config\nAddDevice=/dev/dri/renderD128\n`;
     const LEFT = `[Container]\nImage=${IMAGE}\n\n[Homestead]\nLocal=/config\n`;
-    const MOVED = "Volume=jellyfin-config:/config: moved to Folders";
+    const MOVED = "Volume=mediaserver-config:/config: moved to Folders";
     const PICK = "AddDevice=/dev/dri/renderD128: pick it under Devices";
     const answer = (): FieldsAnswer => ({
       fields: { image: IMAGE, copies: 1, failover: Failover.MOVE, local: ["/config"] },
@@ -1182,7 +1182,7 @@ describe("WorkloadEditor", () => {
     it("saves the file left from the form", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
       renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: answer, create: createCall });
-      await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "jellyfin" } });
+      await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "mediaserver" } });
       await fireEvent.click(tab("File"));
       await typeFile(RAW);
       await fireEvent.click(tab("Form"));

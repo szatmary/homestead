@@ -69,7 +69,7 @@ func started(f *rootFixes, state fixState) bool {
 var (
 	mediaShare     = records.Share{ID: "m", ShareRecord: &pb.ShareRecord{Path: "/srv/media"}}
 	filmsShare     = records.Share{ID: "f", ShareRecord: &pb.ShareRecord{Path: "/srv/films"}}
-	gpuShare       = devices.Share{Name: "jellyfin", Node: uuid.MustParse("00000000-0000-4000-8000-000000000001"), Path: "/sys/devices/pci0000:00/0000:00:02.0"}
+	gpuShare       = devices.Share{Name: "mediaserver", Node: uuid.MustParse("00000000-0000-4000-8000-000000000001"), Path: "/sys/devices/pci0000:00/0000:00:02.0"}
 	systemdOK      = doctor.Check{Name: "systemd", OK: true, Found: "257"}
 	cantWriteMedia = doctor.Check{Name: doctor.ShareFoldersCheck, Found: "Homestead can't write /srv/media", Fix: doctor.FixCommand, Contained: true}
 	noPodman       = doctor.Check{Name: "Podman", Found: "not installed", Fix: doctor.FixCommand}
