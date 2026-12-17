@@ -1368,6 +1368,7 @@ describe("WorkloadEditor", () => {
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       expect(where.selectedOptions[0]?.text).toBe("Remote");
+      expect(where.options[1]?.disabled).toBe(false);
       const share = screen.getByLabelText("Folder 1 share") as HTMLSelectElement;
       expect(share.selectedOptions[0]?.text).toBe("Unknown share");
     });
