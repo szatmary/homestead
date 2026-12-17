@@ -693,10 +693,15 @@ func TestErasedContainersCopiesAreDeleted(t *testing.T) {
 // A container made again under its name, after the earlier one was
 // removed with its data, gets fresh copies of its Synced folders: none of
 // the earlier one's files. Its copies wait while the earlier one's are
-// still there, and never take them.
+// still there, as their deletion fails, and never take them.
 func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes any file: the test needs a deletion that fails")
+	}
 	nodes := newTestNodes()
-	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
+	lines := &logtest.Lines{}
+	a := nodes.startLogging(t, uuid.New(), t.TempDir(), slog.New(lines))
+	b := nodes.start(t, uuid.New(), t.TempDir())
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
 	a.setSynced(t, folder)
@@ -708,8 +713,40 @@ func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
 	again := madeAgain(folder, later)
 	again.Generation = 2
 	erased := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated)}}
+	stuck := filepath.Join(nodefiles.SyncedLogDir(a.dir, testContainer), "stuck")
+	if err := os.Mkdir(stuck, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stuck, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stuck, 0o500); err != nil { // a's deletion of the earlier copies fails
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(stuck, 0o700) })
 	a.setSyncedErased(t, erased, again)
 	b.setSyncedErased(t, erased, again)
+	var failed, waits bool
+	eventually(t, "a's deletion fails, and its copy in charge waits for it", func() bool {
+		for _, l := range lines.Take() {
+			failed = failed || strings.HasPrefix(l, "WARN services: deleting the Synced copies of a container removed with its data failed")
+			waits = waits || strings.HasPrefix(l, "INFO ") && strings.Contains(l, errOldCopiesErased.Error())
+		}
+		return failed && waits
+	})
+	open := &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(testContainer, testPath).String()}
+	if _, err := a.shareClient(worker).Open(t.Context(), open); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("Open while the earlier container's copies are there = %v, want NotFound: no copy in charge", err)
+	}
+	a.wantMarked(t, testCreated)
+	if got := a.file(t, "old.txt"); got != "the earlier container's" {
+		t.Errorf("the copies waiting hold %q in old.txt, want the earlier container's, untouched", got)
+	}
+
+	if err := os.Chmod(stuck, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.setSyncedErased(t, erased, again) // the deletion tried again works
 	s := a.openShare(t, worker)
 	s.writeFile("new.txt", "the container made again")
 	b.holds(t, "new.txt", "the container made again")
