@@ -61,6 +61,8 @@ func TestNodeCommandsParseAsTheToolsDo(t *testing.T) {
 		{args: []string{"daemon", "--help"}, exit: 0, stdout: "usage:\n"},
 		{args: []string{"storage-client", "--bogus"}, exit: 2, stderr: "homestead: storage-client: flag provided but not defined: -bogus\nusage:\n"},
 		{args: []string{"storage-client", "extra"}, exit: 2, stderr: `homestead: storage-client takes no argument "extra"` + "\nusage:\n"},
+		{args: []string{"services", "--bogus"}, exit: 2, stderr: "homestead: services: flag provided but not defined: -bogus\nusage:\n"},
+		{args: []string{"services", "extra"}, exit: 2, stderr: `homestead: services takes no argument "extra"` + "\nusage:\n"},
 	} {
 		code, stdout, stderr := homestead(t, tc.args...)
 		if code != tc.exit || !strings.HasPrefix(stdout, tc.stdout) || !strings.HasPrefix(stderr, tc.stderr) || (tc.stdout == "") != (stdout == "") || (tc.stderr == "") != (stderr == "") {
@@ -150,5 +152,16 @@ func TestStorageClientRefusesAMissingDataDir(t *testing.T) {
 	code, _, stderr := homestead(t, "storage-client", "--data-dir", dataDir)
 	if code != 1 || strings.Count(stderr, dataDir) != 1 || !strings.Contains(stderr, "homestead: ") {
 		t.Errorf("the storage-client exited %d, printing %q; want 1, printing its error once", code, stderr)
+	}
+}
+
+// The services run only with the token their daemon hands the container:
+// with none, homestead services exits 1, naming the variable, and serves
+// nothing.
+func TestServicesNeedTheirToken(t *testing.T) {
+	code, _, stderr := homestead(t, "services", "--data-dir", t.TempDir(), "--listen", "127.0.0.1:0")
+	const says = "HOMESTEAD_SERVICES_TOKEN is not set"
+	if code != 1 || !strings.Contains(stderr, says) {
+		t.Errorf("homestead services with no token = exit %d, stderr %q; want exit 1, saying %q", code, stderr, says)
 	}
 }

@@ -1,7 +1,9 @@
 // Command homestead is the Homestead cluster node and its command-line tool
 // (spec §5). The node's own commands are here: `homestead daemon` runs the
 // node, `homestead storage-client` the process that mounts its containers'
-// folders, which the daemon starts, and `homestead install` and
+// folders, which the daemon starts, `homestead services` the services that
+// the daemon runs in their own container on a leader-eligible node, and
+// `homestead install` and
 // `homestead uninstall` make it this machine's system service, and stop it
 // being one. Every other command line is the tool's, which package cli runs.
 package main
@@ -33,6 +35,8 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/service"
+	"github.com/szatmary/homestead/internal/services"
+	"github.com/szatmary/homestead/internal/servicesctl"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/podman"
@@ -49,6 +53,7 @@ func run(args []string) int {
 	commands := map[string]func([]string) error{
 		"daemon":         runDaemon,
 		"storage-client": runStorageClient,
+		"services":       runServices,
 		"install":        install,
 		"uninstall":      uninstall,
 	}
@@ -190,6 +195,42 @@ func runStorageClient(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return storage.RunClient(ctx, dataDir, discovery.NewDialer(), slog.New(slog.NewTextHandler(os.Stderr, nil)))
+}
+
+// runServices is `homestead services`: the services of a leader-eligible
+// node, which serve on --listen until they are interrupted or terminated
+// (services.Run). The node's daemon runs it in the container
+// homestead-services (servicesctl), from an image made of the daemon's
+// binary, and hands it the token its calls carry and the cluster CA
+// certificate in its environment. The services answer the tag of that
+// image: of this binary.
+func runServices(args []string) error {
+	var dataDir, listen string
+	if err := parse("services", args, func(flags *flag.FlagSet) {
+		flags.StringVar(&dataDir, "data-dir", "/data", "the folder the services keep their data in: the container's volume")
+		flags.StringVar(&listen, "listen", ":7444", "the address the services listen on: IP:PORT, or :PORT for every address")
+	}); err != nil {
+		return err
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("find this binary: %w", err)
+	}
+	tag, err := servicesctl.ImageTag(binary)
+	if err != nil {
+		return fmt.Errorf("the tag of this binary's image: %w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return services.Run(ctx, services.Config{
+		DataDir:   dataDir,
+		Listen:    listen,
+		Token:     os.Getenv("HOMESTEAD_SERVICES_TOKEN"),
+		ImageTag:  tag,
+		DaemonURL: services.DaemonURL,
+		ClusterCA: []byte(os.Getenv("HOMESTEAD_CLUSTER_CA")),
+		Log:       slog.New(slog.NewTextHandler(os.Stderr, nil)),
+	})
 }
 
 // install is `homestead install`: it sets up the homestead account, and makes
