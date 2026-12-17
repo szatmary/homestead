@@ -68,7 +68,7 @@ func (c copySight) copiesOf(name string, fields *pb.WorkloadFields, nodes map[st
 	charge, inCharge := c.charges[name]
 	var holders []*pb.NodeRecord
 	for _, rec := range nodes {
-		if rec.GetState() == pb.NodeState_NODE_STATE_APPROVED && rec.GetPriority() != pb.Priority_PRIORITY_NEVER {
+		if records.IsReplicator(rec) {
 			holders = append(holders, rec)
 		}
 	}

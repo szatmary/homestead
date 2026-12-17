@@ -185,19 +185,17 @@ func (c *Core) syncedFolders(s *store.Store) (*pb.SetSyncedRequest, error) {
 	return req, nil
 }
 
-// leaderEligible returns the nodes of the node records in s that may lead,
-// APPROVED, with a priority other than NEVER, in order of ID: each keeps a
-// copy of every Synced folder in its services.
+// leaderEligible returns the leader-eligible nodes of the node records in s
+// (records.Replicators), in order of ID: each keeps a copy of every Synced
+// folder in its services.
 func leaderEligible(s *store.Store) ([]uuid.UUID, error) {
-	recs, err := records.Nodes(s)
+	recs, err := records.Replicators(s)
 	if err != nil {
 		return nil, fmt.Errorf("daemon: load the node records: %w", err)
 	}
-	var out []uuid.UUID
-	for _, rec := range recs {
-		if rec.GetState() == pb.NodeState_NODE_STATE_APPROVED && rec.GetPriority() != pb.Priority_PRIORITY_NEVER {
-			out = append(out, uuid.MustParse(rec.GetId())) // records.Nodes checked that it is a UUID
-		}
+	out := make([]uuid.UUID, len(recs))
+	for i, rec := range recs {
+		out[i] = uuid.MustParse(rec.GetId()) // records.Nodes checked that it is a UUID
 	}
 	slices.SortFunc(out, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 	return out, nil
