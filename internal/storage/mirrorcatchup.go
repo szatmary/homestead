@@ -406,8 +406,8 @@ func (c *comparison) round() (differences int, names map[uint64]string, err erro
 		if err != nil {
 			return 0, nil, err
 		}
-		if attrOf(info).GetMode()&0o1777 != e.GetMode()&0o1777 {
-			if err := c.root.Chmod(e.GetPath(), fileMode(e.GetMode())); err != nil {
+		if attrOf(info).GetMode()&0o3777 != e.GetMode()&0o3777 {
+			if err := c.root.Chmod(e.GetPath(), fileMode(e.GetMode(), true)); err != nil {
 				return 0, nil, err
 			}
 		}
@@ -421,7 +421,7 @@ func (c *comparison) writable(p string, mode uint32) error {
 	if mode&0o700 == 0o700 {
 		return nil
 	}
-	return c.root.Chmod(p, fileMode(mode|0o700))
+	return c.root.Chmod(p, fileMode(mode|0o700, true))
 }
 
 // listing returns the owner's listing, checked: every path is clean, once,
@@ -610,7 +610,7 @@ func (c *comparison) make(e *pb.MirrorEntry, ours map[string]copyEntry, names ma
 	}
 	if attrOf(info).GetMode()&0o1777 != e.GetMode()&0o1777 {
 		differences++
-		if err := c.root.Chmod(p, fileMode(e.GetMode())); err != nil {
+		if err := c.root.Chmod(p, fileMode(e.GetMode(), false)); err != nil {
 			return 0, err
 		}
 	}
@@ -654,7 +654,7 @@ func (c *comparison) file(e *pb.MirrorEntry, ours copyEntry, present bool) (int,
 		return 0, nil
 	}
 	if present && ours.mode&0o200 == 0 {
-		if err := c.root.Chmod(p, fileMode(ours.mode|0o200)); err != nil {
+		if err := c.root.Chmod(p, fileMode(ours.mode|0o200, false)); err != nil {
 			return 0, err
 		}
 	}
