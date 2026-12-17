@@ -40,8 +40,8 @@ type Check struct {
 	Name  string // what was checked: PodmanCheck, "systemd", "Linux"
 	OK    bool   // whether it passed
 	Found string // what was found: "5.4.2", "not installed"
-	Fix   string // for a failure, a one-line fix: FixCommand, InstallCommand, or text; for a note, what the note says; empty when OK
-	Note  bool   // information the user cannot act on, such as a node that is not Linux; never a problem
+	Fix   string // for a failure, a one-line fix: FixCommand, InstallCommand, or text; for a note, what the note says, or its fix; empty when OK
+	Note  bool   // information, never a problem: a node that is not Linux, or a worker's missing Podman, which only the services need
 	// Containers names the containers a failure affects, when it affects
 	// only those: the node runs the rest.
 	Containers []string
