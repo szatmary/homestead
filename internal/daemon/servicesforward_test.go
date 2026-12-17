@@ -401,6 +401,33 @@ func TestCallsIntoTheServicesFailingAreLoggedOnce(t *testing.T) {
 	}
 }
 
+// An answer that breaks as it is copied, as the services' end of a stream
+// goes away midway, is logged in the daemon's log, as the call it was of.
+func TestAnswerBrokenMidwayIsLoggedByTheDaemon(t *testing.T) {
+	lines := &logtest.Lines{}
+	leader, member := settledMembers(t, slog.New(slog.DiscardHandler), slog.New(lines))
+	servicesOf(member).Serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/proto")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("part of an answer"))
+		http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	client := pbconnect.NewMirrorServiceClient(connect.NewClient(servicesUnder(t, leader, member)))
+	ctx := transport.WithPeer(t.Context(), member.member(t).ID())
+	lines.Take()
+	if _, err := client.Read(ctx, &pb.MirrorServiceReadRequest{Container: "app1", Folder: "/data", Path: "notes.txt"}); err == nil {
+		t.Fatal("Read of an answer broken midway succeeded")
+	}
+	got := lines.Take()
+	if n := countLines(got, "INFO httputil: ReverseProxy read error during body copy"); n != 1 {
+		t.Errorf("logged %d lines of the broken answer, want 1: %q", n, got)
+	}
+	if !slices.ContainsFunc(got, func(l string) bool { return strings.Contains(l, "call=node "+leader.member(t).ID().String()) }) {
+		t.Errorf("the broken answer's line doesn't name the call: %q", got)
+	}
+}
+
 // The services' calls to a node that can't be reached are logged once,
 // however often they are made; the services are told each time.
 func TestServicesCallsFailingAreLoggedOnce(t *testing.T) {

@@ -94,6 +94,7 @@ func (c *Core) fromServices() http.Handler {
 			what: "a services' call to node " + node.String(),
 			to:   &url.URL{Scheme: "https", Host: addr, Path: servicesPrefix + r.URL.Path},
 			next: callsTo{node: node, next: c.h3.Client.Transport},
+			log:  c.cfg.Log,
 			header: func(h http.Header) {
 				h.Del(services.TokenHeader)
 				h.Del(services.TargetNodeHeader)
@@ -129,6 +130,7 @@ func (c *Core) intoServices() http.Handler {
 			what: "node " + caller.String() + "'s call to the services",
 			to:   &url.URL{Scheme: c.servicesURL.Scheme, Host: c.servicesURL.Host, Path: procedure},
 			next: c.cfg.Services.HTTP().Transport,
+			log:  c.cfg.Log,
 			header: func(h http.Header) {
 				h.Del(services.TokenHeader)
 				h.Set(services.CallerNodeHeader, caller.String())
@@ -144,15 +146,20 @@ type forwarding struct {
 	what   string            // the call, in an error
 	to     *url.URL          // where it goes
 	next   http.RoundTripper // makes it
+	log    *slog.Logger      // of an answer that breaks as it is copied
 	header func(http.Header) // sets its headers
 	failed func(err error)   // as it can't be made
 	worked func()            // as it is answered
 }
 
 // forward sends r as f says, and copies the answer to w, each of a stream's
-// messages as it comes. A call that can't be made is Unavailable.
+// messages as it comes. A call that can't be made is Unavailable. An answer
+// that breaks as it is copied, as a stream's other end goes away midway,
+// reaches the caller broken, and is logged at Info, as the call it was of:
+// the caller is told, and tries again as it needs.
 func forward(w http.ResponseWriter, r *http.Request, f forwarding) {
 	proxy := &httputil.ReverseProxy{
+		ErrorLog: slog.NewLogLogger(f.log.With("call", f.what).Handler(), slog.LevelInfo),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL = &url.URL{Scheme: f.to.Scheme, Host: f.to.Host, Path: f.to.Path, RawQuery: pr.In.URL.RawQuery}
 			pr.Out.Host = ""
