@@ -444,7 +444,8 @@ func TestBrokenCopyInChargeOpensAnew(t *testing.T) {
 	lines.Take()
 	fh := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "big.bin", Flags: &pb.FileOpenFlags{Write: true}, Mode: 0o600}).GetHandle()
 	data := make([]byte, 1<<20) // the most a WRITE carries, as the kernel sends
-	var seen []string // the lines a logged since the log broke
+	// seen keeps the lines a logged since the log broke.
+	var seen []string
 	logged := func(prefix string) func() bool {
 		return func() bool {
 			seen = append(seen, lines.Take()...)
