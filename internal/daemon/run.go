@@ -268,13 +268,13 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //   - A connection of this node's services, which send
 //     transport.ServicesServerName, goes to their calls to other nodes
 //     alone (fromServices).
+//   - Any other goes to the public services alone: JoinService, the public
+//     API (mountAPI), and the web page at "/" (webPage). The node-only
+//     services are not served on it.
 //
 // A worker, which h is nil on, runs no services: its ShareService serves
 // its own shares alone, and every call under servicesPrefix, or with
 // transport.ServicesServerName, is refused (noServices).
-//   - Any other goes to the public services alone: JoinService, the public
-//     API (mountAPI), and the web page at "/" (webPage). The node-only
-//     services are not served on it.
 //
 // A peer's Heartbeat waits for what the answer carries
 // (afterHeartbeatReady); no other call does.
