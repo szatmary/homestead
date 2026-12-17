@@ -71,7 +71,7 @@ const USED = create(ShareSchema, {
   nodeId: LEADER_ID,
   nodeName: "nuc-office",
   path: "/srv/media",
-  usedBy: ["jellyfin", "sonarr"],
+  usedBy: ["mediaserver", "sonarr"],
   problems: [{ nodeId: ELIGIBLE_ID, nodeName: "pi-garage", problem: "nuc-office is offline" }],
 });
 
@@ -304,12 +304,12 @@ describe("Storage", () => {
   it("shows the containers that use a share, which can't be removed then, and each node's problem", async () => {
     renderStorage(create(WorkloadsViewSchema, { shares: [USED] }));
     const rows = (await screen.findAllByRole("row")).slice(1);
-    expect(rows[0]?.querySelectorAll("td")[3]?.textContent).toBe("jellyfin, sonarr");
+    expect(rows[0]?.querySelectorAll("td")[3]?.textContent).toBe("mediaserver, sonarr");
     expect(rows[1]?.textContent).toBe("pi-garage: nuc-office is offline");
     const remove = screen.getByRole("button", { name: "Remove Media" }) as HTMLButtonElement;
     expect(remove.disabled).toBe(true);
     // Why it can't be removed is on the page, and is the button's description.
-    expect(screen.getByRole("button", { name: "Remove Media", description: "Used by jellyfin, sonarr" })).toBe(remove);
+    expect(screen.getByRole("button", { name: "Remove Media", description: "Used by mediaserver, sonarr" })).toBe(remove);
   });
 
   it("shows the problem a share's own node reports in its own words, as one that needs the fix there", async () => {

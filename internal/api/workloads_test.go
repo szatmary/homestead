@@ -48,7 +48,7 @@ Copies=all
 [Container]
 Image=docker.io/traefik/whoami:latest
 PublishPort=8089:80
-Environment=TZ=America/Los_Angeles
+Environment=TZ=Europe/Lisbon
 Timezone=local
 
 [Service]
@@ -327,7 +327,7 @@ func TestCreateFromFieldsStoresGeneratedFile(t *testing.T) {
 	version := create(t, s, "whoami", whoami)
 	edited := &pb.WorkloadFields{Image: "docker.io/traefik/whoami:v1.10", AllNodes: true,
 		Ports:       []*pb.WorkloadPort{{Host: 8089, Container: 80, Protocol: "tcp"}},
-		Environment: []*pb.WorkloadEnv{{Key: "TZ", Value: "America/Los_Angeles"}}}
+		Environment: []*pb.WorkloadEnv{{Key: "TZ", Value: "Europe/Lisbon"}}}
 	if _, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "whoami", Version: version, Source: fieldsSource(edited)}); err != nil {
 		t.Fatal(err)
 	}
@@ -1429,16 +1429,16 @@ func TestUpdateRefusesADisallowedKey(t *testing.T) {
 	wantCode(t, "Update with Pod=", err, connect.CodeInvalidArgument, "Pod= is not allowed")
 }
 
-// jellyfin is a usual quadlet file from the internet, with lines Homestead
+// mediaserver is a usual quadlet file from the internet, with lines Homestead
 // refuses: two named volumes and a device.
-const jellyfin = `[Unit]
-Description=Jellyfin media server
+const mediaserver = `[Unit]
+Description=Media server
 
 [Container]
-Image=docker.io/jellyfin/jellyfin:latest
+Image=docker.io/example/mediaserver:latest
 PublishPort=8096:8096
-Volume=jellyfin-config:/config
-Volume=jellyfin-cache:/cache
+Volume=mediaserver-config:/config
+Volume=mediaserver-cache:/cache
 Volume=/srv/media:/media:ro
 AddDevice=/dev/dri/renderD128
 
@@ -1454,29 +1454,29 @@ WantedBy=default.target
 // folders.
 func TestFieldsFromFileLeavesOutRefusedLines(t *testing.T) {
 	s := newFakeNode(t).service(t)
-	resp, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: jellyfin})
+	resp, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: mediaserver})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := resp.GetFields()
-	if len(resp.GetProblems()) != 0 || f.GetImage() != "docker.io/jellyfin/jellyfin:latest" ||
+	if len(resp.GetProblems()) != 0 || f.GetImage() != "docker.io/example/mediaserver:latest" ||
 		!slices.Equal(f.GetLocal(), []string{"/config", "/cache"}) ||
 		len(f.GetPorts()) != 1 || f.GetPorts()[0].GetHost() != 8096 {
-		t.Errorf("FieldsFromFile(jellyfin) = %v, want its image, port 8096 and the paths /config and /cache", resp)
+		t.Errorf("FieldsFromFile(mediaserver) = %v, want its image, port 8096 and the paths /config and /cache", resp)
 	}
 	var leftOut []string
 	for _, p := range resp.GetLeftOut() {
 		leftOut = append(leftOut, fmt.Sprintf("%d %s", p.GetLine(), p.GetMessage()))
 	}
 	if want := []string{
-		"7 Volume=jellyfin-config:/config: moved to Folders",
-		"8 Volume=jellyfin-cache:/cache: moved to Folders",
+		"7 Volume=mediaserver-config:/config: moved to Folders",
+		"8 Volume=mediaserver-cache:/cache: moved to Folders",
 		"10 AddDevice=/dev/dri/renderD128: pick it under Devices",
 	}; !slices.Equal(leftOut, want) {
 		t.Errorf("left out = %q, want %q", leftOut, want)
 	}
 	file := resp.GetFile()
-	if strings.Contains(file, "AddDevice") || strings.Contains(file, "jellyfin-c") || !strings.Contains(file, "\n[Homestead]\nLocal=/config\nLocal=/cache\n") {
+	if strings.Contains(file, "AddDevice") || strings.Contains(file, "mediaserver-c") || !strings.Contains(file, "\n[Homestead]\nLocal=/config\nLocal=/cache\n") {
 		t.Errorf("file = %q, want it without the lines left out, keeping /config and /cache", file)
 	}
 	if err := quadlet.Allow([]byte(file), s.dataDirs...); err != nil {

@@ -7,16 +7,16 @@ import (
 	"testing"
 )
 
-// jellyfin is a usual quadlet file from the internet: two named volumes, a
+// mediaserver is a usual quadlet file from the internet: two named volumes, a
 // bind mount and a device, none of them for Homestead's form.
-const jellyfin = `[Unit]
-Description=Jellyfin media server
+const mediaserver = `[Unit]
+Description=Media server
 
 [Container]
-Image=docker.io/jellyfin/jellyfin:latest
+Image=docker.io/example/mediaserver:latest
 PublishPort=8096:8096
-Volume=jellyfin-config:/config
-Volume=jellyfin-cache:/cache
+Volume=mediaserver-config:/config
+Volume=mediaserver-cache:/cache
 Volume=/srv/media:/media:ro
 AddDevice=/dev/dri/renderD128
 
@@ -41,13 +41,13 @@ func leftFile(t *testing.T, file string) (string, Problems) {
 // The named volumes become Local folders, the device goes, to be chosen
 // under Devices, and every other line stays: a file the form reads, which
 // Allow passes.
-func TestLeaveOutJellyfin(t *testing.T) {
-	out, leftOut := leftFile(t, jellyfin)
+func TestLeaveOutMediaServer(t *testing.T) {
+	out, leftOut := leftFile(t, mediaserver)
 	want := `[Unit]
-Description=Jellyfin media server
+Description=Media server
 
 [Container]
-Image=docker.io/jellyfin/jellyfin:latest
+Image=docker.io/example/mediaserver:latest
 PublishPort=8096:8096
 Volume=/srv/media:/media:ro
 
@@ -62,11 +62,11 @@ Local=/config
 Local=/cache
 `
 	if out != want {
-		t.Errorf("LeaveOut(jellyfin) = %q, want %q", out, want)
+		t.Errorf("LeaveOut(mediaserver) = %q, want %q", out, want)
 	}
 	wantLeftOut := Problems{
-		{7, "Volume=jellyfin-config:/config: moved to Folders"},
-		{8, "Volume=jellyfin-cache:/cache: moved to Folders"},
+		{7, "Volume=mediaserver-config:/config: moved to Folders"},
+		{8, "Volume=mediaserver-cache:/cache: moved to Folders"},
 		{10, "AddDevice=/dev/dri/renderD128: pick it under Devices"},
 	}
 	if !reflect.DeepEqual(leftOut, wantLeftOut) {
@@ -75,7 +75,7 @@ Local=/cache
 	wantAllowed(t, "the file left", []byte(out), dataDir)
 	f, _, err := FieldsFromFile([]byte(out))
 	if err != nil || !reflect.DeepEqual(f.Local, []string{"/config", "/cache"}) ||
-		f.Image != "docker.io/jellyfin/jellyfin:latest" || !reflect.DeepEqual(f.Ports, []Port{{8096, 8096, "tcp"}}) {
+		f.Image != "docker.io/example/mediaserver:latest" || !reflect.DeepEqual(f.Ports, []Port{{8096, 8096, "tcp"}}) {
 		t.Errorf("FieldsFromFile(the file left) = %+v, %v; want its image, port and paths", f, err)
 	}
 }
@@ -83,8 +83,8 @@ Local=/cache
 // The file LeaveOut leaves is a definition Check, which a save makes,
 // passes as it is.
 func TestLeftFileChecks(t *testing.T) {
-	out, _ := leftFile(t, jellyfin)
-	if def, err := Check("jellyfin", []byte(out)); err != nil || !reflect.DeepEqual(def.Local, []string{"/config", "/cache"}) {
+	out, _ := leftFile(t, mediaserver)
+	if def, err := Check("mediaserver", []byte(out)); err != nil || !reflect.DeepEqual(def.Local, []string{"/config", "/cache"}) {
 		t.Errorf("Check(the file left) = %+v, %v; want its two Local folders", def.Local, err)
 	}
 }

@@ -401,20 +401,20 @@ func TestSharesInUse(t *testing.T) {
 	n, s, _, hub := sharesFixture(t)
 	id := save(t, s, media(hub))
 	w := n.service(t)
-	_, err := w.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "jellyfin", Source: fileSource(remoteFile(uuid.NewString()))})
+	_, err := w.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "mediaserver", Source: fileSource(remoteFile(uuid.NewString()))})
 	wantCode(t, "Create naming no share", err, connect.CodeInvalidArgument, "no share has the ID")
-	create(t, w, "jellyfin", remoteFile(id))
-	create(t, w, "plex", remoteFile(id))
+	create(t, w, "mediaserver", remoteFile(id))
+	create(t, w, "tvserver", remoteFile(id))
 	view, err := w.view()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := view.GetShares()[0].GetUsedBy(); len(got) != 2 || got[0] != "jellyfin" || got[1] != "plex" {
-		t.Errorf("used by %q, want jellyfin and plex", got)
+	if got := view.GetShares()[0].GetUsedBy(); len(got) != 2 || got[0] != "mediaserver" || got[1] != "tvserver" {
+		t.Errorf("used by %q, want mediaserver and tvserver", got)
 	}
 	_, err = s.Remove(t.Context(), &pb.SharesServiceRemoveRequest{Id: id})
-	wantCode(t, "Remove", err, connect.CodeFailedPrecondition, "used by jellyfin, plex")
-	for _, name := range []string{"jellyfin", "plex"} {
+	wantCode(t, "Remove", err, connect.CodeFailedPrecondition, "used by mediaserver, tvserver")
+	for _, name := range []string{"mediaserver", "tvserver"} {
 		if _, err := w.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: name}); err != nil {
 			t.Fatal(err)
 		}
@@ -436,12 +436,12 @@ func TestSaveChecksTheShareWithTheWrite(t *testing.T) {
 		}
 	}
 	racing := workloadsService{node: &interleavingNode{fakeNode: n, between: removeShare}}
-	_, err := racing.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "jellyfin", Source: fileSource(remoteFile(id))})
+	_, err := racing.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "mediaserver", Source: fileSource(remoteFile(id))})
 	wantCode(t, "Create as its share is removed", err, connect.CodeInvalidArgument, "no share has the ID")
 
 	id = save(t, s, media(hub))
-	version := create(t, n.service(t), "jellyfin", "[Container]\nImage=docker.io/library/busybox:1.37\n")
-	_, err = racing.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "jellyfin", Version: version, Source: fileSource(remoteFile(id))})
+	version := create(t, n.service(t), "mediaserver", "[Container]\nImage=docker.io/library/busybox:1.37\n")
+	_, err = racing.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "mediaserver", Version: version, Source: fileSource(remoteFile(id))})
 	wantCode(t, "Update as its share is removed", err, connect.CodeInvalidArgument, "no share has the ID")
 }
 

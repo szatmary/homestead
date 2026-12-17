@@ -233,7 +233,7 @@ export function leaderNode(): Node {
   });
 }
 
-// A node's device rows: a GPU shared as gpu and used by jellyfin, a radio
+// A node's device rows: a GPU shared as gpu and used by mediaserver, a radio
 // that can be shared but stays on its port, a watchdog that can't be, and
 // a share whose device is unplugged.
 export function fixtureDevices(): NodeDevice[] {
@@ -252,7 +252,7 @@ export function fixtureDevices(): NodeDevice[] {
         ],
       },
       share: "gpu",
-      usedBy: ["jellyfin", "plex"],
+      usedBy: ["mediaserver", "tvserver"],
     }),
     create(NodeDeviceSchema, {
       device: {

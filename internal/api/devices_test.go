@@ -129,7 +129,7 @@ func TestValueOfUnknownDevice(t *testing.T) {
 	n := newFakeNode(t)
 	s := n.service(t)
 	create := func() error {
-		_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "jellyfin", Source: fileSource("[Homestead]\nDevice=gpu\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")})
+		_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "mediaserver", Source: fileSource("[Homestead]\nDevice=gpu\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")})
 		return err
 	}
 	wantCode(t, "Create naming no share", create(), connect.CodeInvalidArgument, "no device named gpu")
@@ -184,11 +184,11 @@ func TestDeviceRows(t *testing.T) {
 		{Name: "sdr", Node: a, Vendor: "0bda", Product: "2838", Serial: "00000001"},
 		{Name: "tuner", Node: a, Path: "pci0000:00/0000:00:1c.0"},
 	}
-	users := map[string][]string{"gpu": {"jellyfin", "plex"}, "sdr": {"adsb"}, "tuner": {"tv"}}
+	users := map[string][]string{"gpu": {"mediaserver", "tvserver"}, "sdr": {"adsb"}, "tuner": {"tv"}}
 	sdrRow := &pb.NodeDevice{Device: devices.DeviceToProto(rtlSDR), Share: "sdr", UsedBy: []string{"adsb"}, Note: "matches 2 devices: node-a, node-b"}
 
 	wantRows(t, "node-a's rows", deviceRows(a, listings, shares, users, names), []*pb.NodeDevice{
-		{Device: devices.DeviceToProto(intelGPU), Share: "gpu", UsedBy: []string{"jellyfin", "plex"}},
+		{Device: devices.DeviceToProto(intelGPU), Share: "gpu", UsedBy: []string{"mediaserver", "tvserver"}},
 		{Device: devices.DeviceToProto(zigbee), Note: "stays on port 1-3: no serial number of its own"},
 		{Device: devices.DeviceToProto(dog), Note: "can't be used in containers: it can restart this machine"},
 		sdrRow,
@@ -236,7 +236,7 @@ func TestViewShowsDevices(t *testing.T) {
 	n.setReport(membership.Report{Devices: []devices.Device{intelGPU}})
 	n.writeShare(t, devices.NewShare("gpu", n.id, intelGPU, nil))
 	s := n.service(t)
-	for _, name := range []string{"plex", "jellyfin"} {
+	for _, name := range []string{"tvserver", "mediaserver"} {
 		if _, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: fileSource("[Homestead]\nDevice=gpu\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")}); err != nil {
 			t.Fatal(err)
 		}
@@ -246,7 +246,7 @@ func TestViewShowsDevices(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantRows(t, "the rows of this node", v.nodes[0].GetDevices(), []*pb.NodeDevice{
-		{Device: devices.DeviceToProto(intelGPU), Share: "gpu", UsedBy: []string{"jellyfin", "plex"}},
+		{Device: devices.DeviceToProto(intelGPU), Share: "gpu", UsedBy: []string{"mediaserver", "tvserver"}},
 	})
 }
 
