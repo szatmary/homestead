@@ -244,7 +244,7 @@ func TestUnavailableAnswersOfTheCopyInChargeAreLoggedOnce(t *testing.T) {
 func TestTheDaemonsOwnRegistryCallsNeedACopyInCharge(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	_, err := core.registryClient().Get("http://anywhere.test/v2/")
-	if err == nil || !strings.Contains(err.Error(), "no copy of the registry's folder is in charge yet") {
+	if err == nil || !strings.Contains(err.Error(), "no copy of the image registry is in charge yet") {
 		t.Fatalf("a call of the registry with no copy in charge = %v, want an error saying so", err)
 	}
 }

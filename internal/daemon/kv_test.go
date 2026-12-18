@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -28,17 +29,23 @@ var kvModified = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 // kvServices is a node's services as a test serves them: they answer the
 // feed of the Synced folders (syncedServices), and their KVService keeps
-// the files put in memory, each listed at kvModified, and the headers of
-// each call; or answers every call Unavailable, as services whose copy
-// isn't in charge do; or lists a file with no time.
+// the files put in memory, each listed at kvModified, and each call it
+// hears; or answers every call Unavailable, as services whose copy isn't
+// in charge do; or lists a file with no time.
 type kvServices struct {
 	syncedServices
 
 	mu          sync.Mutex
 	files       map[string][]byte
-	heard       []http.Header
+	heard       []kvCall
 	unavailable bool
 	timeless    bool
+}
+
+// kvCall is a call the KV heard: its procedure, the token it carried, and
+// the node its daemon named as the caller, "" for none.
+type kvCall struct {
+	procedure, token, caller string
 }
 
 var _ pbconnect.KVServiceHandler = (*kvServices)(nil)
@@ -56,24 +63,23 @@ func serveKVServices(t *testing.T, r *running) *kvServices {
 	return f
 }
 
-// hear records the call's headers, and returns Unavailable if the
-// services answer so. f.mu is held.
+// hear records the call, and returns Unavailable if the services answer
+// so. f.mu is held.
 func (f *kvServices) hear(ctx context.Context) error {
-	h := http.Header{}
-	if info, ok := connect.CallInfoForServerContext(ctx); ok {
-		for k, vs := range info.RequestHeader().All() {
-			h[k] = slices.Clone(vs)
-		}
-	}
-	f.heard = append(f.heard, h)
+	info, _ := connect.CallInfoForServerContext(ctx) // a Connect handler's context carries it
+	f.heard = append(f.heard, kvCall{
+		procedure: info.Spec.Procedure,
+		token:     info.RequestHeader().Get(services.TokenHeader),
+		caller:    info.RequestHeader().Get(services.CallerNodeHeader),
+	})
 	if f.unavailable {
-		return connect.NewError(connect.CodeUnavailable, "services: the KV's copy in charge is on another node")
+		return connect.NewError(connect.CodeUnavailable, "services: this node's copy of the secret store isn't open in charge")
 	}
 	return nil
 }
 
-// calls returns the headers of the calls the KV heard, oldest first.
-func (f *kvServices) calls() []http.Header {
+// calls returns the calls the KV heard, oldest first.
+func (f *kvServices) calls() []kvCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.heard)
@@ -185,13 +191,17 @@ func TestTheDaemonsKVCallsReachTheCopyInCharge(t *testing.T) {
 	if got := len(served[other.member(t).ID()].calls()); got != 0 {
 		t.Errorf("the services not in charge heard %d calls of the KV, want none", got)
 	}
-	for _, h := range served[owner].calls() {
-		if got, want := h.Get(services.TokenHeader), servicesOf(nodes[owner]).Token(); got != want {
-			t.Errorf("the services in charge heard the token %q, want theirs", got)
-		}
-		if got := h.Get(services.CallerNodeHeader); got != "" && got != other.member(t).ID().String() {
-			t.Errorf("the services in charge heard the caller %q, want the node not in charge, or none", got)
-		}
+	token, from := servicesOf(nodes[owner]).Token(), other.member(t).ID().String()
+	want := []kvCall{
+		{pbconnect.KVServicePutProcedure, token, from},
+		{pbconnect.KVServiceGetProcedure, token, ""},
+		{pbconnect.KVServiceListProcedure, token, from},
+		{pbconnect.KVServiceDeleteProcedure, token, ""},
+		{pbconnect.KVServiceGetProcedure, token, from},
+		{pbconnect.KVServiceDeleteProcedure, token, from},
+	}
+	if got := served[owner].calls(); !slices.Equal(got, want) {
+		t.Errorf("the services in charge heard %+v, want %+v: each with their token, and the node not in charge named as the caller of its own calls", got, want)
 	}
 
 	served[owner].set(true, false)
@@ -210,10 +220,11 @@ func TestTheDaemonsKVCallsReachTheCopyInCharge(t *testing.T) {
 }
 
 // A call of the KV while no copy of its folder is in charge is
-// errKVUnavailable.
+// errKVUnavailable, saying so.
 func TestTheDaemonsKVCallsNeedACopyInCharge(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
-	if _, err := core.kv().Get(t.Context(), "0123456789abcdef0123456789abcdef"); !errors.Is(err, errKVUnavailable) {
-		t.Fatalf("a Get with no copy in charge = %v, want errKVUnavailable", err)
+	_, err := core.kv().Get(t.Context(), "0123456789abcdef0123456789abcdef")
+	if !errors.Is(err, errKVUnavailable) || !strings.Contains(err.Error(), "no copy of the secret store is in charge yet") {
+		t.Fatalf("a Get with no copy in charge = %v, want errKVUnavailable, saying no copy of the secret store is in charge", err)
 	}
 }

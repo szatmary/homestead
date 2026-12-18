@@ -40,11 +40,12 @@ type kvService struct{ synced *synced }
 var _ pbconnect.KVServiceHandler = kvService{}
 
 // files returns the KV's folder in this node's copy in charge of it, or
-// Unavailable while it has none open.
+// Unavailable while it has none open: another node's copy is in charge, or
+// this node's hasn't opened yet.
 func (k kvService) files() (syncedFiles, error) {
 	open := k.synced.copyInCharge(kvKey)
 	if open == nil {
-		return syncedFiles{}, connect.NewError(connect.CodeUnavailable, "services: the KV's copy in charge is on another node")
+		return syncedFiles{}, connect.NewError(connect.CodeUnavailable, "services: this node's copy of the secret store isn't open in charge")
 	}
 	return syncedFiles{key: kvKey, copy: open, synced: k.synced}, nil
 }

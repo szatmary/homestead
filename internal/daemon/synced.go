@@ -5,8 +5,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net/http"
-	"net/url"
 	"slices"
 	"sync"
 	"time"
@@ -36,112 +34,8 @@ import (
 // The daemon of each leader-eligible node tells its services every Synced
 // folder of the cluster, from its store's records, and asks them how far
 // their copies have come, which its heartbeats carry, and the leader picks
-// the copy in charge by (feedServices).
-//
-// The cluster's system folders (records.SystemFolders), the registry's and
-// the KV's, are Synced folders of its own, which no container has: each is
-// fed, and its copy in charge picked and moved, as a container's folders
-// are (syncedHolders), but none is placed, and nothing mounts one. The
-// services in charge of the registry's folder serve the registry
-// (registry.go), and those in charge of the KV's, the KV (kv.go): this
-// node's calls of either go where routeToCopyInCharge says.
-
-// syncedHolders returns ws, the containers, and the system folders after
-// them, each as the workload of no container that keeps it: under its
-// reserved name, with no callers, and with its fixed creation. They are
-// everything whose Synced folders the services keep, and whose copy in
-// charge the leader picks. ws is left as it is.
-func syncedHolders(ws []records.Workload) []records.Workload {
-	out := slices.Clip(ws)
-	for _, f := range records.SystemFolders {
-		out = append(out, records.Workload{Name: f.Name, Synced: []string{f.Folder}, Created: f.Created})
-	}
-	return out
-}
-
-// setSystemOwners keeps the node whose copy of each system folder is in
-// charge, as synced, the synced records this node takes in, name them: a
-// folder that none names has none.
-func (c *Core) setSystemOwners(synced []records.Synced) {
-	owners := map[string]uuid.UUID{}
-	for _, r := range synced {
-		if _, ok := records.SystemFolderNamed(r.Name); ok {
-			owners[r.Name] = r.Owner
-		}
-	}
-	c.systemOwners.Store(&owners)
-}
-
-// systemOwner returns the node whose copy of the system folder name is in
-// charge, as setSystemOwners last kept it; ok is false for none.
-func (c *Core) systemOwner(name string) (owner uuid.UUID, ok bool) {
-	owners := c.systemOwners.Load()
-	if owners == nil {
-		return uuid.Nil, false
-	}
-	owner, ok = (*owners)[name]
-	return owner, ok
-}
-
-// servicesRoute is where a call to the services in charge of a system
-// folder goes from this node: its path, under base's, at base's scheme and
-// host, through next, to the services of owner, the node whose copy of the
-// folder is in charge.
-type servicesRoute struct {
-	here  bool // to this node's own services
-	owner uuid.UUID
-	base  url.URL
-	next  http.RoundTripper
-}
-
-// to returns where a call at path goes.
-func (rt servicesRoute) to(path string) *url.URL {
-	return &url.URL{Scheme: rt.base.Scheme, Host: rt.base.Host, Path: rt.base.Path + path}
-}
-
-// ownServices is the route of a call to this node's services, through
-// their port's client, which sends the token.
-func (c *Core) ownServices() servicesRoute {
-	return servicesRoute{
-		here:  true,
-		owner: c.id.ID,
-		base:  url.URL{Scheme: c.servicesURL.Scheme, Host: c.servicesURL.Host},
-		next:  c.cfg.Services.HTTP().Transport,
-	}
-}
-
-// routeToCopyInCharge returns where a call to the services in charge of
-// the system folder name goes from this node, by the synced records it
-// took in last (setSystemOwners): to its own services, if their copy of
-// the folder is in charge; or else, over the node client, to the node
-// whose copy is, under servicesPrefix, whose daemon sends it on to its
-// services (intoRegistry, intoServices). It is an error while no copy is
-// in charge, or the one in charge is on a node removed, or one whose
-// address isn't known, or on this node while it holds no store, and runs
-// no services.
-func (c *Core) routeToCopyInCharge(name string) (servicesRoute, error) {
-	owner, ok := c.systemOwner(name)
-	switch {
-	case !ok:
-		return servicesRoute{}, fmt.Errorf("daemon: no copy of the %s's folder is in charge yet", name)
-	case owner == c.id.ID && c.held.Load() == nil:
-		return servicesRoute{}, fmt.Errorf("daemon: this node's copy of the %s's folder is in charge, but the node holds no store now, and runs no services", name)
-	case owner == c.id.ID:
-		return c.ownServices(), nil
-	}
-	if state, _ := c.view.state(owner); state == pb.NodeState_NODE_STATE_REMOVED {
-		return servicesRoute{}, fmt.Errorf("daemon: the %s's copy in charge is on %s, which was removed", name, c.nodeLabel(owner))
-	}
-	addr, known := c.addressOf(owner)
-	if !known {
-		return servicesRoute{}, fmt.Errorf("daemon: the %s's copy in charge is on %s, whose address isn't known", name, c.nodeLabel(owner))
-	}
-	return servicesRoute{
-		owner: owner,
-		base:  url.URL{Scheme: "https", Host: addr, Path: servicesPrefix},
-		next:  callsTo{node: owner, next: c.h3.Client.Transport},
-	}, nil
-}
+// the copy in charge by (feedServices). The cluster's system folders are
+// among them (systemfolders.go).
 
 // syncedFeed is what the daemon last heard from its services of the
 // copies they keep, and when.
@@ -247,10 +141,9 @@ func (c *Core) feedServices(ctx context.Context) error {
 // served to the nodes the container is assigned to, with the copy in
 // charge before, and whether it is gone (previousGone); and the creations
 // of the containers removed with their data, whose copies the services
-// delete. A
-// folder whose copy in charge keeps no copy, as on a node made a worker
-// since, is left out: the leader moves its charge (pickCopyInCharge), and
-// the services would refuse it.
+// delete. A folder whose copy in charge keeps no copy, as on a node made a
+// worker since, is left out: the leader moves its charge
+// (pickCopyInCharge), and the services would refuse it.
 func (c *Core) syncedFolders(s *store.Store) (*pb.SetSyncedRequest, error) {
 	ws, err := records.Workloads(s)
 	if err != nil {

@@ -121,7 +121,7 @@ func kvFailed(what string, err error) error {
 	case err == nil:
 		return nil
 	case connect.CodeOf(err) == connect.CodeNotFound:
-		return fmt.Errorf("%w: %s", errKVNoFile, what)
+		return fmt.Errorf("%w: %s: %w", errKVNoFile, what, err)
 	case connect.CodeOf(err) == connect.CodeUnavailable:
 		return fmt.Errorf("%w: %s: %w", errKVUnavailable, what, err)
 	}

@@ -110,7 +110,7 @@ func TestImageRmNeedsATag(t *testing.T) {
 // An image command the cluster answers Unavailable says the registry can't
 // be reached, and why, as the cluster says it: not that no leader is known.
 func TestImageCommandsSayWhyTheRegistryIsUnavailable(t *testing.T) {
-	const why = "no copy of the registry's folder is in charge yet"
+	const why = "no copy of the image registry is in charge yet"
 	u, _ := imagesUser(t, stubImages{err: connect.NewError(connect.CodeUnavailable, why)})
 	want := "homestead: the registry can't be reached now: " + why + "\n"
 	for _, args := range [][]string{{"image", "list"}, {"image", "rm", "team/app:1.0"}} {

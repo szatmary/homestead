@@ -318,7 +318,7 @@ func TestImagesUnavailableWhenTheRegistryIsnt(t *testing.T) {
 		client *http.Client
 		why    string
 	}{
-		"no copy in charge": {&http.Client{Transport: failingTransport{errors.New("no copy of the registry's folder is in charge yet")}}, "no copy of the registry's folder is in charge yet"},
+		"no copy in charge": {&http.Client{Transport: failingTransport{errors.New("no copy of the image registry is in charge yet")}}, "no copy of the image registry is in charge yet"},
 		"answering 503":     {answering.client(), "it answered 503 Service Unavailable"},
 	} {
 		s := imagesFixture(t, tc.client)

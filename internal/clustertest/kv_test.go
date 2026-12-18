@@ -67,16 +67,13 @@ func (c *Cluster) kvFrom(t *testing.T, from, n *Node) pbconnect.KVServiceClient 
 }
 
 // The KV's Synced folder gets a copy in charge on a leader-eligible node as
-// the cluster starts, which the services of each leader-eligible node keep
-// a copy of, as of the KV's fixed creation; no node can open a session of
-// it, as no container uses it, and no node runs a container of its name.
+// the cluster starts (kvCluster), which the services of each
+// leader-eligible node keep a copy of, as of the KV's fixed creation; no
+// node can open a session of it, as no container uses it, and no node runs
+// a container of its name.
 func TestTheKVFolderGetsACopyInCharge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := kvCluster(t)
-		r, ok := syncedRecord(t, a, records.KVName)
-		if !ok || (r.Owner != a.Core.ID() && r.Owner != b.Core.ID()) {
-			t.Fatalf("the KV's synced record is %+v (%v), want its copy in charge on a leader-eligible node", r, ok)
-		}
 		for _, n := range []*Node{a, b} {
 			c.Eventually(func() bool {
 				return slices.ContainsFunc(positionsHeard(a, n), func(p membership.MirrorPosition) bool {

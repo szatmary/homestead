@@ -93,12 +93,16 @@ func NameFromFileName(fileName string) (string, error) {
 // RegistryName and KVName are the names the cluster keeps its system
 // Synced folders under (records.SystemFolders), as a container keeps its
 // own: the registry's, and the KV's, which holds the containers' secret
-// values. No container may take either (CheckWorkloadName), and the
-// records of each folder go by its name.
+// values. The records of each folder go by its name.
 const (
 	RegistryName = "registry"
 	KVName       = "kv"
 )
+
+// SystemFolderNames is the name of every system Synced folder, which no
+// container may take (CheckWorkloadName): records.SystemFolders names
+// these alone.
+var SystemFolderNames = []string{RegistryName, KVName}
 
 // CheckName applies the DNS-label rule to the name of a container, or of
 // what keeps Synced folders as one does: lowercase letters, digits and
@@ -124,12 +128,12 @@ func CheckName(name string) error {
 }
 
 // CheckWorkloadName is CheckName for the name a container is created or
-// defined under: RegistryName and KVName are reserved too.
+// defined under: SystemFolderNames are reserved too.
 func CheckWorkloadName(name string) error {
 	if err := CheckName(name); err != nil {
 		return err
 	}
-	if name == RegistryName || name == KVName {
+	if slices.Contains(SystemFolderNames, name) {
 		return fmt.Errorf("container name %q is reserved: the cluster keeps a folder of its own under it", name)
 	}
 	return nil

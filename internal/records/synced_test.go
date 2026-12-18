@@ -2,12 +2,14 @@ package records
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -92,5 +94,18 @@ func TestSyncedShareIDIsStableAndDistinct(t *testing.T) {
 	}
 	if a, b := SyncedShareID("a", "/b/c"), SyncedShareID("a/b", "/c"); a == b {
 		t.Errorf("SyncedShareID(a, /b/c) = SyncedShareID(a/b, /c) = %v: want them distinct", a)
+	}
+}
+
+// The system folders are named by the names no container may take, each
+// once, and no other: a folder added to one list and not the other is
+// caught here.
+func TestSystemFoldersAreTheReservedNames(t *testing.T) {
+	var names []string
+	for _, f := range SystemFolders {
+		names = append(names, f.Name)
+	}
+	if !slices.Equal(names, quadlet.SystemFolderNames) {
+		t.Errorf("the system folders are named %q, want %q, the names no container may take", names, quadlet.SystemFolderNames)
 	}
 }
