@@ -22,11 +22,7 @@ func TestAddedMemberGetsItsWrapFromHousekeeping(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
 		member := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
-		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
-		if err != nil {
-			t.Fatal(err)
-		}
-		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, member.Core.ID())}
+		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(currentKey(t, leader).ID, member.Core.ID())}
 
 		c.Eventually(holds(t, member, wrap), "the new member's wrap does not reach it")
 		if by := held(t, member, wrap).Stamp.Node; by != leader.Core.ID() {
@@ -71,7 +67,7 @@ func TestMemberKeepsRunningPastAWrapItCannotUnwrap(t *testing.T) {
 		c.Advance(twoRounds)
 		writeSecret(t, leader, "system/after", "v")
 		c.Eventually(c.storesEqual(leader, member), "the member does not go on following the leader")
-		if _, err := member.Core.Keyring().OpenSecret(member.Core.Store(), secrets.SecretCAKey); err != nil {
+		if _, err := openSecret(member, secrets.SecretCAKey); err != nil {
 			t.Errorf("the member cannot open %s beside the wrap it cannot unwrap: %v", secrets.SecretCAKey, err)
 		}
 		c.Stop(member) // fails the test if the member had stopped with an error

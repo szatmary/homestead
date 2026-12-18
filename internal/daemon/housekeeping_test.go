@@ -64,11 +64,7 @@ func startHousekeeping(t *testing.T, core *Core) {
 // node, which core holds.
 func wrapKeyFor(t *testing.T, core *Core, node uuid.UUID) store.Key {
 	t.Helper()
-	dk, err := core.Keyring().Current(core.Store())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, node)}
+	return store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(currentKey(t, core).ID, node)}
 }
 
 // hasRecord reports whether core's store holds a live record at k.

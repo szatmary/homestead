@@ -40,13 +40,6 @@ var errKVUnavailable = errors.New("daemon: " + kvAway)
 // stop answering hold up no lookup, write or sweep for longer.
 const kvTimeout = 10 * time.Second
 
-// kvFile is one file of the KV: the value's ID it is named by, and its time
-// in the copy.
-type kvFile struct {
-	ID       string
-	Modified time.Time
-}
-
 // kvClient is this node's client of the KV (see above).
 type kvClient struct{ c *Core }
 
@@ -98,9 +91,8 @@ func (k kvClient) Delete(ctx context.Context, id string) error {
 	return kvFailed("delete "+id, err)
 }
 
-// List returns every file of the KV, in order of ID. A file listed with no
-// time is an error: it would be as old as time, which no file is.
-func (k kvClient) List(ctx context.Context) ([]kvFile, error) {
+// List returns the ID of every file of the KV, in order.
+func (k kvClient) List(ctx context.Context) ([]string, error) {
 	kv, err := k.service()
 	if err != nil {
 		return nil, err
@@ -109,14 +101,7 @@ func (k kvClient) List(ctx context.Context) ([]kvFile, error) {
 	if err != nil {
 		return nil, kvFailed("list the files", err)
 	}
-	files := make([]kvFile, len(resp.GetFiles()))
-	for i, f := range resp.GetFiles() {
-		if err := f.GetModified().CheckValid(); err != nil {
-			return nil, fmt.Errorf("daemon: the secret store lists the file %s with no time: %w", f.GetId(), err)
-		}
-		files[i] = kvFile{ID: f.GetId(), Modified: f.GetModified().AsTime()}
-	}
-	return files, nil
+	return resp.GetIds(), nil
 }
 
 // kvFailed is err, of the call of the KV that what names, as kvClient

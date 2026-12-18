@@ -135,7 +135,7 @@ service KVService {
   rpc Get(KVGetRequest) returns (KVGetResponse);
   // Delete deletes the file of id.
   rpc Delete(KVDeleteRequest) returns (KVDeleteResponse);
-  // List names every file, with its time in the copy, in order of ID.
+  // List names every file, by its ID, in order.
   rpc List(KVListRequest) returns (KVListResponse);
 }
 
@@ -163,11 +163,5 @@ message KVDeleteResponse {}
 message KVListRequest {}
 
 message KVListResponse {
-  repeated KVFile files = 1; // in order of ID
-}
-
-// KVFile is one file of the KV.
-message KVFile {
-  string id = 1; // the value's ID: its name
-  google.protobuf.Timestamp modified = 2; // its time in the copy: set
+  repeated string ids = 1; // each file's value ID, its name, in order
 }

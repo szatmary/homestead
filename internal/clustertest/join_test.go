@@ -991,10 +991,7 @@ func TestRankedJoinerStartsWithSeededStore(t *testing.T) {
 		}
 
 		c.Start(n)
-		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
-		if err != nil {
-			t.Fatal(err)
-		}
+		dk := currentKey(t, leader)
 		c.Eventually(holds(t, n, store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, id)}), "the new member's wrap does not reach it")
 		if got, want := opened(t, n, secrets.SecretCAKey), opened(t, leader, secrets.SecretCAKey); got != want {
 			t.Fatalf("the new member opens %s to a value other than the leader's", secrets.SecretCAKey)
@@ -1128,7 +1125,7 @@ func TestForgedCertWithMemberUUIDRefused(t *testing.T) {
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, member), "the first node does not lead")
 
-		der, err := leader.Core.Keyring().OpenSecret(leader.Core.Store(), secrets.SecretCAKey)
+		der, err := openSecret(leader, secrets.SecretCAKey)
 		if err != nil {
 			t.Fatal(err)
 		}

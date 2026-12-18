@@ -708,7 +708,7 @@ func (*KVListRequest) Descriptor() ([]byte, []int) {
 
 type KVListResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Files         []*KVFile              `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"` // in order of ID
+	Ids           []string               `protobuf:"bytes,1,rep,name=ids,proto3" json:"ids,omitempty"` // each file's value ID, its name, in order
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -743,62 +743,9 @@ func (*KVListResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_services_proto_rawDescGZIP(), []int{13}
 }
 
-func (x *KVListResponse) GetFiles() []*KVFile {
+func (x *KVListResponse) GetIds() []string {
 	if x != nil {
-		return x.Files
-	}
-	return nil
-}
-
-// KVFile is one file of the KV.
-type KVFile struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`             // the value's ID: its name
-	Modified      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=modified,proto3" json:"modified,omitempty"` // its time in the copy: set
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *KVFile) Reset() {
-	*x = KVFile{}
-	mi := &file_homestead_v1_services_proto_msgTypes[14]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *KVFile) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*KVFile) ProtoMessage() {}
-
-func (x *KVFile) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[14]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use KVFile.ProtoReflect.Descriptor instead.
-func (*KVFile) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{14}
-}
-
-func (x *KVFile) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
-func (x *KVFile) GetModified() *timestamppb.Timestamp {
-	if x != nil {
-		return x.Modified
+		return x.Ids
 	}
 	return nil
 }
@@ -849,12 +796,9 @@ const file_homestead_v1_services_proto_rawDesc = "" +
 	"\x0fKVDeleteRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x12\n" +
 	"\x10KVDeleteResponse\"\x0f\n" +
-	"\rKVListRequest\"<\n" +
-	"\x0eKVListResponse\x12*\n" +
-	"\x05files\x18\x01 \x03(\v2\x14.homestead.v1.KVFileR\x05files\"P\n" +
-	"\x06KVFile\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x126\n" +
-	"\bmodified\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bmodified2\xb4\x01\n" +
+	"\rKVListRequest\"\"\n" +
+	"\x0eKVListResponse\x12\x10\n" +
+	"\x03ids\x18\x01 \x03(\tR\x03ids2\xb4\x01\n" +
 	"\x0fServicesService\x12S\n" +
 	"\x06Status\x12#.homestead.v1.ServicesStatusRequest\x1a$.homestead.v1.ServicesStatusResponse\x12L\n" +
 	"\tSetSynced\x12\x1e.homestead.v1.SetSyncedRequest\x1a\x1f.homestead.v1.SetSyncedResponse2\x97\x02\n" +
@@ -877,7 +821,7 @@ func file_homestead_v1_services_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_services_proto_rawDescData
 }
 
-var file_homestead_v1_services_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_homestead_v1_services_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_homestead_v1_services_proto_goTypes = []any{
 	(*ServicesStatusRequest)(nil),  // 0: homestead.v1.ServicesStatusRequest
 	(*ServicesStatusResponse)(nil), // 1: homestead.v1.ServicesStatusResponse
@@ -893,35 +837,32 @@ var file_homestead_v1_services_proto_goTypes = []any{
 	(*KVDeleteResponse)(nil),       // 11: homestead.v1.KVDeleteResponse
 	(*KVListRequest)(nil),          // 12: homestead.v1.KVListRequest
 	(*KVListResponse)(nil),         // 13: homestead.v1.KVListResponse
-	(*KVFile)(nil),                 // 14: homestead.v1.KVFile
-	(*HeartbeatMirror)(nil),        // 15: homestead.v1.HeartbeatMirror
-	(*timestamppb.Timestamp)(nil),  // 16: google.protobuf.Timestamp
+	(*HeartbeatMirror)(nil),        // 14: homestead.v1.HeartbeatMirror
+	(*timestamppb.Timestamp)(nil),  // 15: google.protobuf.Timestamp
 }
 var file_homestead_v1_services_proto_depIdxs = []int32{
-	15, // 0: homestead.v1.ServicesStatusResponse.positions:type_name -> homestead.v1.HeartbeatMirror
+	14, // 0: homestead.v1.ServicesStatusResponse.positions:type_name -> homestead.v1.HeartbeatMirror
 	5,  // 1: homestead.v1.SetSyncedRequest.folders:type_name -> homestead.v1.ServicesSynced
 	3,  // 2: homestead.v1.SetSyncedRequest.erased:type_name -> homestead.v1.ServicesErased
-	16, // 3: homestead.v1.ServicesErased.created:type_name -> google.protobuf.Timestamp
-	16, // 4: homestead.v1.ServicesSynced.created:type_name -> google.protobuf.Timestamp
-	14, // 5: homestead.v1.KVListResponse.files:type_name -> homestead.v1.KVFile
-	16, // 6: homestead.v1.KVFile.modified:type_name -> google.protobuf.Timestamp
-	0,  // 7: homestead.v1.ServicesService.Status:input_type -> homestead.v1.ServicesStatusRequest
-	2,  // 8: homestead.v1.ServicesService.SetSynced:input_type -> homestead.v1.SetSyncedRequest
-	6,  // 9: homestead.v1.KVService.Put:input_type -> homestead.v1.KVPutRequest
-	8,  // 10: homestead.v1.KVService.Get:input_type -> homestead.v1.KVGetRequest
-	10, // 11: homestead.v1.KVService.Delete:input_type -> homestead.v1.KVDeleteRequest
-	12, // 12: homestead.v1.KVService.List:input_type -> homestead.v1.KVListRequest
-	1,  // 13: homestead.v1.ServicesService.Status:output_type -> homestead.v1.ServicesStatusResponse
-	4,  // 14: homestead.v1.ServicesService.SetSynced:output_type -> homestead.v1.SetSyncedResponse
-	7,  // 15: homestead.v1.KVService.Put:output_type -> homestead.v1.KVPutResponse
-	9,  // 16: homestead.v1.KVService.Get:output_type -> homestead.v1.KVGetResponse
-	11, // 17: homestead.v1.KVService.Delete:output_type -> homestead.v1.KVDeleteResponse
-	13, // 18: homestead.v1.KVService.List:output_type -> homestead.v1.KVListResponse
-	13, // [13:19] is the sub-list for method output_type
-	7,  // [7:13] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	15, // 3: homestead.v1.ServicesErased.created:type_name -> google.protobuf.Timestamp
+	15, // 4: homestead.v1.ServicesSynced.created:type_name -> google.protobuf.Timestamp
+	0,  // 5: homestead.v1.ServicesService.Status:input_type -> homestead.v1.ServicesStatusRequest
+	2,  // 6: homestead.v1.ServicesService.SetSynced:input_type -> homestead.v1.SetSyncedRequest
+	6,  // 7: homestead.v1.KVService.Put:input_type -> homestead.v1.KVPutRequest
+	8,  // 8: homestead.v1.KVService.Get:input_type -> homestead.v1.KVGetRequest
+	10, // 9: homestead.v1.KVService.Delete:input_type -> homestead.v1.KVDeleteRequest
+	12, // 10: homestead.v1.KVService.List:input_type -> homestead.v1.KVListRequest
+	1,  // 11: homestead.v1.ServicesService.Status:output_type -> homestead.v1.ServicesStatusResponse
+	4,  // 12: homestead.v1.ServicesService.SetSynced:output_type -> homestead.v1.SetSyncedResponse
+	7,  // 13: homestead.v1.KVService.Put:output_type -> homestead.v1.KVPutResponse
+	9,  // 14: homestead.v1.KVService.Get:output_type -> homestead.v1.KVGetResponse
+	11, // 15: homestead.v1.KVService.Delete:output_type -> homestead.v1.KVDeleteResponse
+	13, // 16: homestead.v1.KVService.List:output_type -> homestead.v1.KVListResponse
+	11, // [11:17] is the sub-list for method output_type
+	5,  // [5:11] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_services_proto_init() }
@@ -937,7 +878,7 @@ func file_homestead_v1_services_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_services_proto_rawDesc), len(file_homestead_v1_services_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

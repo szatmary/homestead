@@ -170,7 +170,13 @@ func TestRestartOpensSealedStore(t *testing.T) {
 	if got := restarted.probationPeriod(); got != 90*time.Second {
 		t.Errorf("the restarted node's probation period = %v, want the 90s its store holds", got)
 	}
-	if _, holds, err := restarted.Keyring().HeldCurrent(restarted.Store()); err != nil || !holds {
+	var holds bool
+	err = restarted.WithStore(func(s *store.Store, kr *secrets.Keyring) error {
+		var err error
+		_, holds, err = kr.HeldCurrent(s)
+		return err
+	})
+	if err != nil || !holds {
 		t.Errorf("the restarted node holds the current data key: %v, %v; want true", holds, err)
 	}
 }
@@ -287,10 +293,7 @@ func TestSealedStoreNoKeyFailsToLoad(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, dir := bootstrapped(t, fake)
 	writeWorkload(t, first, "sealed", examples.Hello())
-	dk, err := first.Keyring().Current(first.Store())
-	if err != nil {
-		t.Fatal(err)
-	}
+	dk := currentKey(t, first)
 	other, err := nodefiles.NewIdentity("other")
 	if err != nil {
 		t.Fatal(err)

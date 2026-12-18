@@ -24,6 +24,8 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records/recordstest"
+	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -129,25 +131,25 @@ func TestWorkerStartsWithATrimmedRemovedMember(t *testing.T) {
 	}
 }
 
-// A worker holds no store, and no wrap of a data key: asking it for either
-// panics, naming what was asked.
+// A worker holds no store, and no wrap of a data key: Store panics, naming
+// what was asked, and WithStore lends neither.
 func TestWorkerRefusesWhatNeedsAStore(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
-	for name, call := range map[string]func(){
-		"Store":   func() { worker.Store() },
-		"Keyring": func() { worker.Keyring() },
-	} {
-		t.Run(name, func(t *testing.T) {
-			defer func() {
-				if msg := fmt.Sprint(recover()); !strings.Contains(msg, name+" on a worker") {
-					t.Errorf("%s on a worker panics with %q, want a panic naming it", name, msg)
-				}
-			}()
-			call()
-		})
+	err := worker.WithStore(func(*store.Store, *secrets.Keyring) error {
+		t.Error("WithStore on a worker lends a store")
+		return nil
+	})
+	if !errors.Is(err, ErrNoStore) {
+		t.Errorf("WithStore on a worker = %v, want ErrNoStore", err)
 	}
+	defer func() {
+		if msg := fmt.Sprint(recover()); !strings.Contains(msg, "Store on a worker") {
+			t.Errorf("Store on a worker panics with %q, want a panic naming it", msg)
+		}
+	}()
+	worker.Store()
 }
 
 // A member with no store and no members.json is refused: as a worker, its

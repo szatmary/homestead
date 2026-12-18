@@ -222,7 +222,7 @@ type KVServiceClient interface {
 	Get(context.Context, *v1.KVGetRequest) (*v1.KVGetResponse, error)
 	// Delete deletes the file of id.
 	Delete(context.Context, *v1.KVDeleteRequest) (*v1.KVDeleteResponse, error)
-	// List names every file, with its time in the copy, in order of ID.
+	// List names every file, by its ID, in order.
 	List(context.Context, *v1.KVListRequest) (*v1.KVListResponse, error)
 }
 
@@ -243,7 +243,7 @@ type KVServiceHandler interface {
 	Get(context.Context, *v1.KVGetRequest) (*v1.KVGetResponse, error)
 	// Delete deletes the file of id.
 	Delete(context.Context, *v1.KVDeleteRequest) (*v1.KVDeleteResponse, error)
-	// List names every file, with its time in the copy, in order of ID.
+	// List names every file, by its ID, in order.
 	List(context.Context, *v1.KVListRequest) (*v1.KVListResponse, error)
 }
 

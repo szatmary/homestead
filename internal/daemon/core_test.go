@@ -201,10 +201,7 @@ func TestBootstrapMakesTheFirstMember(t *testing.T) {
 		t.Errorf("the first node's record is sticky (%v), which only a removal may be", err)
 	}
 
-	dk, err := core.Keyring().Current(core.Store())
-	if err != nil {
-		t.Fatalf("the first node holds no current data key: %v", err)
-	}
+	dk := currentKey(t, core)
 	if _, ok, err := core.Store().Get(store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, id.ID)}); err != nil || !ok {
 		t.Errorf("no wrap of data key %s for the first node: %v", dk.ID, err)
 	}
@@ -227,11 +224,37 @@ func TestBootstrapMakesTheFirstMember(t *testing.T) {
 	}
 }
 
+// currentKey returns the current data key as core holds it.
+func currentKey(t *testing.T, core *Core) secrets.DataKey {
+	t.Helper()
+	var dk secrets.DataKey
+	err := core.WithStore(func(s *store.Store, kr *secrets.Keyring) error {
+		var err error
+		dk, err = kr.Current(s)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("the node holds no current data key: %v", err)
+	}
+	return dk
+}
+
+// openSecret opens the secret name in core's store.
+func openSecret(core *Core, name string) ([]byte, error) {
+	var value []byte
+	err := core.WithStore(func(s *store.Store, kr *secrets.Keyring) error {
+		var err error
+		value, err = kr.OpenSecret(s, name)
+		return err
+	})
+	return value, err
+}
+
 // checkCAKey checks that the secret called name opens to the private key of
 // the CA certificate caPEM.
 func checkCAKey(t *testing.T, core *Core, name string, caPEM []byte) {
 	t.Helper()
-	keyDER, err := core.Keyring().OpenSecret(core.Store(), name)
+	keyDER, err := openSecret(core, name)
 	if err != nil {
 		t.Fatalf("open secret %s: %v", name, err)
 	}
@@ -890,13 +913,16 @@ func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 	}
 
 	wantOneLogLine(t, lines, "ERROR", bad.ID)
-	if _, err := core.Keyring().OpenSecret(core.Store(), "system/x"); !errors.Is(err, secrets.ErrNoKey) || !strings.Contains(err.Error(), bad.ID) {
+	if _, err := openSecret(core, "system/x"); !errors.Is(err, secrets.ErrNoKey) || !strings.Contains(err.Error(), bad.ID) {
 		t.Errorf("OpenSecret under the key of the bad wrap = %v, want ErrNoKey naming %s", err, bad.ID)
 	}
-	if _, err := core.Keyring().OpenSecret(core.Store(), secrets.SecretCAKey); err != nil {
+	if _, err := openSecret(core, secrets.SecretCAKey); err != nil {
 		t.Errorf("OpenSecret(%s) beside the bad wrap = %v, want the other keys usable", secrets.SecretCAKey, err)
 	}
-	if _, err := core.Keyring().Get(good.ID); err != nil {
+	if err := core.WithStore(func(_ *store.Store, kr *secrets.Keyring) error {
+		_, err := kr.Get(good.ID)
+		return err
+	}); err != nil {
 		t.Errorf("Get(%s) = %v, want the key wrapped after the bad wrap held", good.ID, err)
 	}
 

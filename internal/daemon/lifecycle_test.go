@@ -164,7 +164,7 @@ func TestPromotedNodeIsNotEligibleUntilItsWrapArrives(t *testing.T) {
 	if !worker.status().Eligible {
 		t.Fatal("the promoted worker is not eligible once its wrap arrived, its probation past")
 	}
-	if _, err := worker.Keyring().OpenSecret(worker.Store(), secrets.SecretCAKey); err != nil {
+	if _, err := openSecret(worker, secrets.SecretCAKey); err != nil {
 		t.Fatalf("the promoted worker does not open the CA key with the data key from its wrap: %v", err)
 	}
 }

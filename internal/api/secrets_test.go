@@ -466,3 +466,25 @@ func TestCreateAndUpdateFailWhenTheKVIsAway(t *testing.T) {
 		t.Errorf("the secret app1/DB_PASSWORD = %q, want it unchanged", value)
 	}
 }
+
+// A Create of a name in use is AlreadyExists before the node puts any value
+// in the KV: it puts nothing, and says so while the KV is away too.
+func TestCreateOfANameInUsePutsNoValue(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	createWith(t, s, "app1", app1File, map[string][]byte{"app1/DB_PASSWORD": []byte("old"), "app1/API_KEY": []byte("old")})
+	n.takeEvents()
+	values := map[string][]byte{"app1/DB_PASSWORD": []byte("new")}
+	for what, away := range map[string]bool{"Create of a name in use": false, "Create of a name in use while the KV is away": true} {
+		n.setKVAway(away)
+		_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "app1", Source: fileSource(app1File), SecretValues: values})
+		wantCode(t, what, err, connect.CodeAlreadyExists, "a container called app1 exists")
+		if got := n.takeEvents(); len(got) != 0 {
+			t.Errorf("%s made %q, want nothing", what, got)
+		}
+	}
+	n.setKVAway(false)
+	if value, _ := n.secretValue(t, "app1/DB_PASSWORD"); value != "old" {
+		t.Errorf("the secret app1/DB_PASSWORD = %q, want it unchanged", value)
+	}
+}

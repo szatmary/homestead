@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/services.proto.
  */
 export const file_homestead_v1_services: GenFile = /*@__PURE__*/
-  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QilgEKFlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USEQoJaW1hZ2VfdGFnGAEgASgJEjAKCXBvc2l0aW9ucxgCIAMoCzIdLmhvbWVzdGVhZC52MS5IZWFydGJlYXRNaXJyb3ISDwoHdmVyc2lvbhgDIAEoCRIXCgpkYXRhX2J5dGVzGAQgASgESACIAQFCDQoLX2RhdGFfYnl0ZXMiggEKEFNldFN5bmNlZFJlcXVlc3QSEQoJc2VsZl9ub2RlGAEgASgJEi0KB2ZvbGRlcnMYAiADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNTeW5jZWQSLAoGZXJhc2VkGAMgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzRXJhc2VkIlAKDlNlcnZpY2VzRXJhc2VkEhEKCWNvbnRhaW5lchgBIAEoCRIrCgdjcmVhdGVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCITChFTZXRTeW5jZWRSZXNwb25zZSLdAQoOU2VydmljZXNTeW5jZWQSEQoJY29udGFpbmVyGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIc2hhcmVfaWQYAyABKAkSDQoFb3duZXIYBCABKAkSEgoKZ2VuZXJhdGlvbhgFIAEoBBIQCghwcmV2aW91cxgGIAEoCRIVCg1wcmV2aW91c19nb25lGAcgASgIEg4KBmNvcGllcxgIIAMoCRIPCgdjYWxsZXJzGAkgAygJEisKB2NyZWF0ZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIioKDEtWUHV0UmVxdWVzdBIKCgJpZBgBIAEoCRIOCgZzZWFsZWQYAiABKAwiDwoNS1ZQdXRSZXNwb25zZSIaCgxLVkdldFJlcXVlc3QSCgoCaWQYASABKAkiHwoNS1ZHZXRSZXNwb25zZRIOCgZzZWFsZWQYASABKAwiHQoPS1ZEZWxldGVSZXF1ZXN0EgoKAmlkGAEgASgJIhIKEEtWRGVsZXRlUmVzcG9uc2UiDwoNS1ZMaXN0UmVxdWVzdCI1Cg5LVkxpc3RSZXNwb25zZRIjCgVmaWxlcxgBIAMoCzIULmhvbWVzdGVhZC52MS5LVkZpbGUiQgoGS1ZGaWxlEgoKAmlkGAEgASgJEiwKCG1vZGlmaWVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcDK0AQoPU2VydmljZXNTZXJ2aWNlElMKBlN0YXR1cxIjLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N0YXR1c1JlcXVlc3QaJC5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXNwb25zZRJMCglTZXRTeW5jZWQSHi5ob21lc3RlYWQudjEuU2V0U3luY2VkUmVxdWVzdBofLmhvbWVzdGVhZC52MS5TZXRTeW5jZWRSZXNwb25zZTKXAgoJS1ZTZXJ2aWNlEj4KA1B1dBIaLmhvbWVzdGVhZC52MS5LVlB1dFJlcXVlc3QaGy5ob21lc3RlYWQudjEuS1ZQdXRSZXNwb25zZRI+CgNHZXQSGi5ob21lc3RlYWQudjEuS1ZHZXRSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLktWR2V0UmVzcG9uc2USRwoGRGVsZXRlEh0uaG9tZXN0ZWFkLnYxLktWRGVsZXRlUmVxdWVzdBoeLmhvbWVzdGVhZC52MS5LVkRlbGV0ZVJlc3BvbnNlEkEKBExpc3QSGy5ob21lc3RlYWQudjEuS1ZMaXN0UmVxdWVzdBocLmhvbWVzdGVhZC52MS5LVkxpc3RSZXNwb25zZUKuAQoQY29tLmhvbWVzdGVhZC52MUINU2VydmljZXNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp, file_homestead_v1_peer]);
+  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QilgEKFlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USEQoJaW1hZ2VfdGFnGAEgASgJEjAKCXBvc2l0aW9ucxgCIAMoCzIdLmhvbWVzdGVhZC52MS5IZWFydGJlYXRNaXJyb3ISDwoHdmVyc2lvbhgDIAEoCRIXCgpkYXRhX2J5dGVzGAQgASgESACIAQFCDQoLX2RhdGFfYnl0ZXMiggEKEFNldFN5bmNlZFJlcXVlc3QSEQoJc2VsZl9ub2RlGAEgASgJEi0KB2ZvbGRlcnMYAiADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNTeW5jZWQSLAoGZXJhc2VkGAMgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzRXJhc2VkIlAKDlNlcnZpY2VzRXJhc2VkEhEKCWNvbnRhaW5lchgBIAEoCRIrCgdjcmVhdGVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCITChFTZXRTeW5jZWRSZXNwb25zZSLdAQoOU2VydmljZXNTeW5jZWQSEQoJY29udGFpbmVyGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIc2hhcmVfaWQYAyABKAkSDQoFb3duZXIYBCABKAkSEgoKZ2VuZXJhdGlvbhgFIAEoBBIQCghwcmV2aW91cxgGIAEoCRIVCg1wcmV2aW91c19nb25lGAcgASgIEg4KBmNvcGllcxgIIAMoCRIPCgdjYWxsZXJzGAkgAygJEisKB2NyZWF0ZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIioKDEtWUHV0UmVxdWVzdBIKCgJpZBgBIAEoCRIOCgZzZWFsZWQYAiABKAwiDwoNS1ZQdXRSZXNwb25zZSIaCgxLVkdldFJlcXVlc3QSCgoCaWQYASABKAkiHwoNS1ZHZXRSZXNwb25zZRIOCgZzZWFsZWQYASABKAwiHQoPS1ZEZWxldGVSZXF1ZXN0EgoKAmlkGAEgASgJIhIKEEtWRGVsZXRlUmVzcG9uc2UiDwoNS1ZMaXN0UmVxdWVzdCIdCg5LVkxpc3RSZXNwb25zZRILCgNpZHMYASADKAkytAEKD1NlcnZpY2VzU2VydmljZRJTCgZTdGF0dXMSIy5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXF1ZXN0GiQuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USTAoJU2V0U3luY2VkEh4uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlcXVlc3QaHy5ob21lc3RlYWQudjEuU2V0U3luY2VkUmVzcG9uc2UylwIKCUtWU2VydmljZRI+CgNQdXQSGi5ob21lc3RlYWQudjEuS1ZQdXRSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLktWUHV0UmVzcG9uc2USPgoDR2V0EhouaG9tZXN0ZWFkLnYxLktWR2V0UmVxdWVzdBobLmhvbWVzdGVhZC52MS5LVkdldFJlc3BvbnNlEkcKBkRlbGV0ZRIdLmhvbWVzdGVhZC52MS5LVkRlbGV0ZVJlcXVlc3QaHi5ob21lc3RlYWQudjEuS1ZEZWxldGVSZXNwb25zZRJBCgRMaXN0EhsuaG9tZXN0ZWFkLnYxLktWTGlzdFJlcXVlc3QaHC5ob21lc3RlYWQudjEuS1ZMaXN0UmVzcG9uc2VCrgEKEGNvbS5ob21lc3RlYWQudjFCDVNlcnZpY2VzUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_homestead_v1_peer]);
 
 /**
  * @generated from message homestead.v1.ServicesStatusRequest
@@ -370,11 +370,11 @@ export const KVListRequestSchema: GenMessage<KVListRequest> = /*@__PURE__*/
  */
 export type KVListResponse = Message<"homestead.v1.KVListResponse"> & {
   /**
-   * in order of ID
+   * each file's value ID, its name, in order
    *
-   * @generated from field: repeated homestead.v1.KVFile files = 1;
+   * @generated from field: repeated string ids = 1;
    */
-  files: KVFile[];
+  ids: string[];
 };
 
 /**
@@ -383,34 +383,6 @@ export type KVListResponse = Message<"homestead.v1.KVListResponse"> & {
  */
 export const KVListResponseSchema: GenMessage<KVListResponse> = /*@__PURE__*/
   messageDesc(file_homestead_v1_services, 13);
-
-/**
- * KVFile is one file of the KV.
- *
- * @generated from message homestead.v1.KVFile
- */
-export type KVFile = Message<"homestead.v1.KVFile"> & {
-  /**
-   * the value's ID: its name
-   *
-   * @generated from field: string id = 1;
-   */
-  id: string;
-
-  /**
-   * its time in the copy: set
-   *
-   * @generated from field: google.protobuf.Timestamp modified = 2;
-   */
-  modified?: Timestamp | undefined;
-};
-
-/**
- * Describes the message homestead.v1.KVFile.
- * Use `create(KVFileSchema)` to create a new message.
- */
-export const KVFileSchema: GenMessage<KVFile> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 14);
 
 /**
  * ServicesService is the services container's API: `homestead services`,
@@ -532,7 +504,7 @@ export const KVService: GenService<{
     output: typeof KVDeleteResponseSchema;
   },
   /**
-   * List names every file, with its time in the copy, in order of ID.
+   * List names every file, by its ID, in order.
    *
    * @generated from rpc homestead.v1.KVService.List
    */

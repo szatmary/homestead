@@ -43,12 +43,16 @@ type workloadsService struct {
 }
 
 // Create stores the container's definition, with the new values of its
-// secrets, only if no container has the name: the check and the write are
-// one step under the node's write lock (save).
+// secrets, only if no container has the name. It checks before it has the
+// node put any value in the KV, and checks again with the write, as one step
+// under the node's write lock (save).
 func (s workloadsService) Create(ctx context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
 	name := req.GetName()
 	if err := quadlet.CheckWorkloadName(name); err != nil {
 		return nil, badName(err)
+	}
+	if err := nameFree(s.node.Store(), name); err != nil {
+		return nil, err
 	}
 	file, err := fileOf(req.GetSource(), nil)
 	if err != nil {
@@ -63,19 +67,24 @@ func (s workloadsService) Create(ctx context.Context, req *pb.WorkloadsServiceCr
 		return nil, err
 	}
 	stamp, err := s.save(name, value, def, values, func(st *store.Store) ([]quadlet.SecretUse, error) {
-		_, ok, err := st.Get(records.WorkloadKey(name))
-		switch {
-		case err != nil:
-			return nil, err
-		case ok:
-			return nil, connect.Errorf(connect.CodeAlreadyExists, "a container called %s exists", name)
-		}
-		return nil, nil
+		return nil, nameFree(st, name)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &pb.WorkloadsServiceCreateResponse{Version: records.Version(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
+}
+
+// nameFree returns AlreadyExists if st holds a container called name.
+func nameFree(st *store.Store, name string) error {
+	_, ok, err := st.Get(records.WorkloadKey(name))
+	switch {
+	case err != nil:
+		return err
+	case ok:
+		return connect.Errorf(connect.CodeAlreadyExists, "a container called %s exists", name)
+	}
+	return nil
 }
 
 // Update replaces the container's definition, and stores the new values of

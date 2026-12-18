@@ -11,6 +11,8 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // canary is the value of a workload's environment variable, which no store's
@@ -31,16 +33,18 @@ func writeCanary(t *testing.T, n *Node) {
 func sealedAtRest(t *testing.T, nodes ...*Node) func() bool {
 	return func() bool {
 		for _, n := range nodes {
-			s := n.Core.Store()
-			_, holdsKey, err := n.Core.Keyring().HeldCurrent(s)
-			if err != nil {
-				t.Fatalf("%s: %v", n.Name, err)
-			}
-			due, err := s.CompactionDue()
-			if err != nil {
-				t.Fatalf("%s: %v", n.Name, err)
-			}
-			_, held, err := records.WorkloadNamed(s, "canary")
+			var holdsKey, due, held bool
+			err := n.Core.WithStore(func(s *store.Store, kr *secrets.Keyring) error {
+				var err error
+				if _, holdsKey, err = kr.HeldCurrent(s); err != nil {
+					return err
+				}
+				if due, err = s.CompactionDue(); err != nil {
+					return err
+				}
+				_, held, err = records.WorkloadNamed(s, "canary")
+				return err
+			})
 			if err != nil {
 				t.Fatalf("%s: %v", n.Name, err)
 			}

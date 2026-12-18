@@ -1,178 +1,44 @@
 package daemon
 
 import (
-	"context"
 	"errors"
 	"log/slog"
-	"maps"
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
-	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/records"
-	"github.com/szatmary/homestead/internal/services"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 )
 
-// kvServices is a node's services as a test serves them: they answer the
-// feed of the Synced folders (syncedServices), and their KVService keeps
-// the files put in memory, each at the time of its clock when put, and
-// each call it hears; or answers every call Unavailable, as services whose
-// copy isn't in charge do; or lists a file with no time.
-type kvServices struct {
-	syncedServices
-	clock clock.Clock
-
-	mu          sync.Mutex
-	files       map[string]kvHeld
-	heard       []kvCall
-	unavailable bool
-	timeless    bool
-}
-
-// kvHeld is a file kvServices holds: what was put, and when.
-type kvHeld struct {
-	sealed   []byte
-	modified time.Time
-}
-
-// kvCall is a call the KV heard: its procedure, the token it carried, and
-// the node its daemon named as the caller, "" for none.
-type kvCall struct {
-	procedure, token, caller string
-}
-
-var _ pbconnect.KVServiceHandler = (*kvServices)(nil)
-
-// serveKVServices has KV services, whose files c stamps, answer every call
-// to the services s.
-func serveKVServices(t *testing.T, s *servicestest.Supervisor, c clock.Clock) *kvServices {
+// serveKVServices has the services s answer the feed of the Synced folders
+// (syncedServices), and serve a new KV in memory, which it returns.
+func serveKVServices(t *testing.T, s *servicestest.Supervisor) *servicestest.KV {
 	t.Helper()
-	f := &kvServices{clock: c, files: map[string]kvHeld{}}
+	kv := servicestest.NewKV()
 	rpc := connect.NewServer()
-	pbconnect.RegisterServicesServiceHandler(rpc, &f.syncedServices)
-	pbconnect.RegisterKVServiceHandler(rpc, f)
+	pbconnect.RegisterServicesServiceHandler(rpc, &syncedServices{})
+	pbconnect.RegisterKVServiceHandler(rpc, kv)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
 	s.Serve(t, mux)
-	return f
+	return kv
 }
 
-// serveKV has core's own services serve the KV, whose files its clock
-// stamps, with their copy of its folder in charge.
-func serveKV(t *testing.T, core *Core) *kvServices {
+// serveKV has core's own services serve a new KV in memory, with their copy
+// of its folder in charge, and returns it.
+func serveKV(t *testing.T, core *Core) *servicestest.KV {
 	t.Helper()
-	f := serveKVServices(t, core.cfg.Services.(*servicestest.Supervisor), core.cfg.Clock)
+	kv := serveKVServices(t, core.cfg.Services.(*servicestest.Supervisor))
 	writeSynced(t, core, records.Synced{Name: records.KVName, Owner: core.ID(), Generation: 1})
-	return f
-}
-
-// hear records the call, and returns Unavailable if the services answer
-// so. f.mu is held.
-func (f *kvServices) hear(ctx context.Context) error {
-	info, _ := connect.CallInfoForServerContext(ctx) // a Connect handler's context carries it
-	f.heard = append(f.heard, kvCall{
-		procedure: info.Spec.Procedure,
-		token:     info.RequestHeader().Get(services.TokenHeader),
-		caller:    info.RequestHeader().Get(services.CallerNodeHeader),
-	})
-	if f.unavailable {
-		return connect.NewError(connect.CodeUnavailable, "services: this node's copy of the secret store isn't open in charge")
-	}
-	return nil
-}
-
-// calls returns the calls the KV heard, oldest first.
-func (f *kvServices) calls() []kvCall {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.heard)
-}
-
-func (f *kvServices) Put(ctx context.Context, req *pb.KVPutRequest) (*pb.KVPutResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.hear(ctx); err != nil {
-		return nil, err
-	}
-	f.files[req.GetId()] = kvHeld{sealed: req.GetSealed(), modified: f.clock.Now()}
-	return &pb.KVPutResponse{}, nil
-}
-
-func (f *kvServices) Get(ctx context.Context, req *pb.KVGetRequest) (*pb.KVGetResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.hear(ctx); err != nil {
-		return nil, err
-	}
-	held, ok := f.files[req.GetId()]
-	if !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "services: the KV holds no such value")
-	}
-	return &pb.KVGetResponse{Sealed: held.sealed}, nil
-}
-
-func (f *kvServices) Delete(ctx context.Context, req *pb.KVDeleteRequest) (*pb.KVDeleteResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.hear(ctx); err != nil {
-		return nil, err
-	}
-	if _, ok := f.files[req.GetId()]; !ok {
-		return nil, connect.NewError(connect.CodeNotFound, "services: the KV holds no such value")
-	}
-	delete(f.files, req.GetId())
-	return &pb.KVDeleteResponse{}, nil
-}
-
-func (f *kvServices) List(ctx context.Context, _ *pb.KVListRequest) (*pb.KVListResponse, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if err := f.hear(ctx); err != nil {
-		return nil, err
-	}
-	resp := &pb.KVListResponse{}
-	for _, id := range slices.Sorted(maps.Keys(f.files)) {
-		file := &pb.KVFile{Id: id, Modified: timestamppb.New(f.files[id].modified)}
-		if f.timeless {
-			file.Modified = nil
-		}
-		resp.Files = append(resp.Files, file)
-	}
-	return resp, nil
-}
-
-// remove deletes the file id, as a KV that lost it.
-func (f *kvServices) remove(id string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.files, id)
-}
-
-// ids returns the IDs of the files the KV holds, in order.
-func (f *kvServices) ids() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Sorted(maps.Keys(f.files))
-}
-
-// set has the KV answer every call Unavailable, or list its files with no
-// time, from now on.
-func (f *kvServices) set(unavailable, timeless bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.unavailable, f.timeless = unavailable, timeless
+	return kv
 }
 
 // The daemon's KV client reaches the services in charge of the KV's folder
@@ -180,15 +46,13 @@ func (f *kvServices) set(unavailable, timeless bool) {
 // own, with their token, or another node's, through that node's daemon,
 // which names it as the caller. A value put through either node is got,
 // listed and deleted through the other; a value that is gone is
-// errKVNoFile; services that answer Unavailable are errKVUnavailable; and a
-// file listed with no time is an error, not one as old as time.
+// errKVNoFile; and services that answer Unavailable are errKVUnavailable.
 func TestTheDaemonsKVCallsReachTheCopyInCharge(t *testing.T) {
 	leader, member := settledMembers(t, slog.New(slog.DiscardHandler), slog.New(slog.DiscardHandler))
 	nodes := map[uuid.UUID]*running{leader.member(t).ID(): leader, member.member(t).ID(): member}
-	modified := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	served := map[uuid.UUID]*kvServices{}
+	served := map[uuid.UUID]*servicestest.KV{}
 	for id, r := range nodes {
-		served[id] = serveKVServices(t, servicesOf(r), clock.NewFake(modified))
+		served[id] = serveKVServices(t, servicesOf(r))
 	}
 	owner := copyInChargeOf(t, leader, member, records.KVName)
 	other := leader
@@ -204,9 +68,9 @@ func TestTheDaemonsKVCallsReachTheCopyInCharge(t *testing.T) {
 	if got, err := getter.Get(t.Context(), id); err != nil || string(got) != "sealed" {
 		t.Fatalf("a Get on the node in charge = %q, %v; want the value put", got, err)
 	}
-	files, err := putter.List(t.Context())
-	if err != nil || !slices.Equal(files, []kvFile{{ID: id, Modified: modified}}) {
-		t.Fatalf("a List from the node not in charge = %v, %v; want the file put", files, err)
+	ids, err := putter.List(t.Context())
+	if err != nil || !slices.Equal(ids, []string{id}) {
+		t.Fatalf("a List from the node not in charge = %q, %v; want the file put", ids, err)
 	}
 	if err := getter.Delete(t.Context(), id); err != nil {
 		t.Fatalf("a Delete on the node in charge: %v", err)
@@ -218,34 +82,27 @@ func TestTheDaemonsKVCallsReachTheCopyInCharge(t *testing.T) {
 		t.Errorf("a Delete of a deleted value = %v, want errKVNoFile", err)
 	}
 
-	if got := len(served[other.member(t).ID()].calls()); got != 0 {
+	if got := len(served[other.member(t).ID()].Calls()); got != 0 {
 		t.Errorf("the services not in charge heard %d calls of the KV, want none", got)
 	}
 	token, from := servicesOf(nodes[owner]).Token(), other.member(t).ID().String()
-	want := []kvCall{
-		{pbconnect.KVServicePutProcedure, token, from},
-		{pbconnect.KVServiceGetProcedure, token, ""},
-		{pbconnect.KVServiceListProcedure, token, from},
-		{pbconnect.KVServiceDeleteProcedure, token, ""},
-		{pbconnect.KVServiceGetProcedure, token, from},
-		{pbconnect.KVServiceDeleteProcedure, token, from},
+	want := []servicestest.KVCall{
+		{Procedure: pbconnect.KVServicePutProcedure, Token: token, Caller: from},
+		{Procedure: pbconnect.KVServiceGetProcedure, Token: token, Caller: ""},
+		{Procedure: pbconnect.KVServiceListProcedure, Token: token, Caller: from},
+		{Procedure: pbconnect.KVServiceDeleteProcedure, Token: token, Caller: ""},
+		{Procedure: pbconnect.KVServiceGetProcedure, Token: token, Caller: from},
+		{Procedure: pbconnect.KVServiceDeleteProcedure, Token: token, Caller: from},
 	}
-	if got := served[owner].calls(); !slices.Equal(got, want) {
+	if got := served[owner].Calls(); !slices.Equal(got, want) {
 		t.Errorf("the services in charge heard %+v, want %+v: each with their token, and the node not in charge named as the caller of its own calls", got, want)
 	}
 
-	served[owner].set(true, false)
+	served[owner].SetUnavailable(true)
 	for _, k := range []kvClient{putter, getter} {
 		if err := k.Put(t.Context(), id, []byte("sealed")); !errors.Is(err, errKVUnavailable) {
 			t.Errorf("a Put while the services answer Unavailable = %v, want errKVUnavailable", err)
 		}
-	}
-	served[owner].set(false, true)
-	if err := getter.Put(t.Context(), id, []byte("sealed")); err != nil {
-		t.Fatal(err)
-	}
-	if files, err := putter.List(t.Context()); err == nil {
-		t.Errorf("a List of a file with no time = %v, want an error", files)
 	}
 }
 

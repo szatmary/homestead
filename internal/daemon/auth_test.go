@@ -84,12 +84,11 @@ func TestAuthOnAWorkerIsRefused(t *testing.T) {
 	}
 }
 
-// WithStore lends the store and keyring the node holds, those of Store and
-// Keyring.
+// WithStore lends the store and keyring the node holds.
 func TestWithStoreLendsTheStoreTheNodeHolds(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	err := core.WithStore(func(s *store.Store, kr *secrets.Keyring) error {
-		if s != core.Store() || kr != core.Keyring() {
+		if h := core.held.Load(); s != h.store || kr != h.keyring {
 			t.Error("WithStore lends a store or keyring other than the node's")
 		}
 		return nil

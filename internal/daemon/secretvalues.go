@@ -46,7 +46,7 @@ func valueLost(name string) error { return fmt.Errorf("the value of %s %w", name
 // record is written that names a value the KV lacks. A Put that fails, for
 // any reason, is Unavailable, kvAway, as the API answers it, and is logged
 // at Warn with its cause. A value whose record is never written stays in
-// the KV until the leader's sweep deletes it (sweepKV).
+// the KV until the leader's sweep deletes it (kvSweep.once).
 func (c *Core) storeSecretValue(ctx context.Context, name string, value []byte) (store.Record, error) {
 	var dk secrets.DataKey
 	err := c.WithStore(func(s *store.Store, k *secrets.Keyring) (err error) {
@@ -186,7 +186,7 @@ func (v *secretValues) logLookup(name string, err error) {
 	switch {
 	case err == nil:
 		v.waits.Recovered(name, "the secret's data key came: its value opens")
-		v.lookups.Recovered(name, "the secret's value is had again")
+		v.lookups.Recovered(name, "the secret's value can be read again")
 	case errors.Is(err, errNoSecret), errors.Is(err, ErrNoStore):
 	case errors.Is(err, secrets.ErrNoKey):
 		v.waits.Failed(name, "a secret's value waits for its data key: the containers that name it wait too", err)

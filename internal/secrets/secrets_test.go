@@ -249,8 +249,8 @@ func TestSealRefusesAMalformedName(t *testing.T) {
 		if _, err := Open(dk, name, sealed); !errors.Is(err, records.ErrInvalidName) {
 			t.Errorf("Open of a secret named %q = %v, want records.ErrInvalidName", name, err)
 		}
-		if _, _, err := SealRecord(dk, name, []byte("x")); !errors.Is(err, records.ErrInvalidName) {
-			t.Errorf("SealRecord of a secret named %q = %v, want records.ErrInvalidName", name, err)
+		if _, _, err := SealRecord(dk, "system/"+name, []byte("x")); !errors.Is(err, records.ErrInvalidName) {
+			t.Errorf("SealRecord of a secret named %q = %v, want records.ErrInvalidName", "system/"+name, err)
 		}
 	}
 	for _, name := range []string{SecretCAKey, SecretWebCAKey, SecretAdminPassword, SecretSetupCode, "app/db.password_2-x", "mediaserver/CLAIM_TOKEN"} {
@@ -902,12 +902,8 @@ func TestSealRecordIsTheSecretAKeyringOpens(t *testing.T) {
 		t.Fatalf("OpenSecret = %q, %v", got, err)
 	}
 
-	k, value, err = SealRecord(dk, "app/password", []byte("x"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := records.Check(store.Record{Key: k, Value: value}); err == nil {
-		t.Error("records.Check takes a container's secret sealed into its record")
+	if _, _, err := SealRecord(dk, "app/password", []byte("x")); err == nil || !strings.Contains(err.Error(), `"app/password"`) {
+		t.Errorf("SealRecord of a container's secret = %v, want an error naming it", err)
 	}
 }
 

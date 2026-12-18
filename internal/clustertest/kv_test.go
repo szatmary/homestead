@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -208,6 +209,13 @@ func TestASecretContainerRunsOnAStoreNode(t *testing.T) {
 			if runs(n, name)() {
 				t.Fatalf("%s runs %s before its secret is set", n.Name, name)
 			}
+			if _, ok := n.engine.Files()[name]; ok {
+				t.Errorf("%s wrote the file of %s before its secret is set", n.Name, name)
+			}
+		}
+		waiting := []workload.Status{{Name: "app1", State: workload.StateBlocked, Detail: "waiting for a secret"}}
+		if got := b.Core.SelfReport().Workloads; !reflect.DeepEqual(got, waiting) {
+			t.Errorf("before its secret is set, %s reports %+v, want %+v", b.Name, got, waiting)
 		}
 
 		public := c.publicAPI(t, browserAddr, b)
@@ -222,11 +230,7 @@ func TestASecretContainerRunsOnAStoreNode(t *testing.T) {
 			if err != nil {
 				t.Fatalf("the KV's file of the value ID %s: %v", valueID, err)
 			}
-			dk, err := b.Core.Keyring().Current(b.Core.Store())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if opened, err := secrets.OpenValue(dk, secret, valueID, got.GetSealed()); err != nil || string(opened) != value {
+			if opened, err := secrets.OpenValue(currentKey(t, b), secret, valueID, got.GetSealed()); err != nil || string(opened) != value {
 				t.Fatalf("the KV's file of the value ID %s opens to %q, %v; want %q", valueID, opened, err, value)
 			}
 			podman := workload.PodmanSecretName(secret, valueID)
@@ -262,4 +266,42 @@ func secretValueID(t *testing.T, n *Node, name string) string {
 		t.Fatal(err)
 	}
 	return rec.GetValueId()
+}
+
+// The leader sweeps the KV every ten minutes: a file that no secret record
+// names, found so in one sweep, is kept until the next, where it goes; a
+// file a record names stays.
+func TestTheLeaderSweepsTheKVEveryTenMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, _, _ := kvCluster(t)
+		public := c.publicAPI(t, browserAddr, a)
+		write := withToken(t.Context(), newToken(t, a, auth.ScopeWrite))
+		if _, err := public.secrets.Set(write, &pb.SecretsServiceSetRequest{Name: "app1/DB_PASSWORD", Value: []byte("db-9902")}); err != nil {
+			t.Fatal(err)
+		}
+		named := secretValueID(t, a, "app1/DB_PASSWORD")
+		if _, err := kvHere(a).Put(t.Context(), &pb.KVPutRequest{Id: valueID, Sealed: []byte("a value no record names")}); err != nil {
+			t.Fatal(err)
+		}
+		listed := func() []string {
+			t.Helper()
+			resp, err := kvHere(a).List(t.Context(), &pb.KVListRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return resp.GetIds()
+		}
+		both := []string{named, valueID}
+		slices.Sort(both)
+		c.Advance(10 * time.Minute) // one sweep, which finds the file unnamed
+		if got := listed(); !slices.Equal(got, both) {
+			t.Fatalf("after one sweep the KV holds %q, want %q", got, both)
+		}
+		c.Advance(10 * time.Minute) // the next, which finds it unnamed again
+		c.Eventually(func() bool { return slices.Equal(listed(), []string{named}) }, "the second sweep keeps the file no record names")
+		c.Advance(30 * time.Minute)
+		if got := listed(); !slices.Equal(got, []string{named}) {
+			t.Errorf("three sweeps later the KV holds %q, want %s alone", got, named)
+		}
+	})
 }

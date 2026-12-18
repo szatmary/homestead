@@ -845,11 +845,6 @@ func (c *Core) Store() *store.Store { return c.requireStore("Store").store }
 // Table is what this node knows of its peers.
 func (c *Core) Table() *membership.Table { return c.requireMember("Table").table }
 
-// Keyring holds the data keys this node can unwrap. It panics on a worker,
-// which holds no wrap of a data key (spec §8). It is safe to call, and its
-// keyring to use, only where Store is.
-func (c *Core) Keyring() *secrets.Keyring { return c.requireStore("Keyring").keyring }
-
 // WithStore runs use with this node's store and keyring, and holds the
 // node's role until use returns, so that no role change releases them
 // meanwhile: a demotion, or the end of a removed node, waits for use

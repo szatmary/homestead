@@ -407,7 +407,7 @@ func TestSystemSecretNamesRefused(t *testing.T) {
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
 		caKey := func() []byte {
 			t.Helper()
-			key, err := leader.Core.Keyring().OpenSecret(leader.Core.Store(), secrets.SecretCAKey)
+			key, err := openSecret(leader, secrets.SecretCAKey)
 			if err != nil {
 				t.Fatal(err)
 			}

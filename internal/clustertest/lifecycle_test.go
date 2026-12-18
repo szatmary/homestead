@@ -193,10 +193,7 @@ func TestPromotedWorkerUnwrapsOwnKeyAndCanLead(t *testing.T) {
 		c.Advance(twoRounds) // the promoted node merges with the leader, and follows it
 		c.Advance(workload.PassInterval)
 		keptRunning(t, worker, "hello", since)
-		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
-		if err != nil {
-			t.Fatal(err)
-		}
+		dk := currentKey(t, leader)
 		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, worker.Core.ID())}
 		c.Eventually(holds(t, worker, wrap), "the promoted worker's wrap does not reach it")
 		if got, want := opened(t, worker, secrets.SecretCAKey), opened(t, leader, secrets.SecretCAKey); got != want {
@@ -338,11 +335,7 @@ func TestRemovingEligibleNodeDeletesItsWrap(t *testing.T) {
 		other := c.AddMember(pb.Priority_PRIORITY_AVOID, 3)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, member, other), "the first node does not lead")
-		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
-		if err != nil {
-			t.Fatal(err)
-		}
-		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, member.Core.ID())}
+		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(currentKey(t, leader).ID, member.Core.ID())}
 		c.Eventually(holds(t, other, wrap), "the member's wrap does not reach the other member")
 		cert := nodeCertificate(t, member) // before the member deletes it
 
@@ -473,11 +466,7 @@ func TestDemotedFollowerBecomesAWorker(t *testing.T) {
 		c.Eventually(runs(member, "hello"), "the ranked follower does not run the container the leader wrote")
 		since := member.engine.Unit("hello").ActiveSince
 		member.engine.Take()
-		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
-		if err != nil {
-			t.Fatal(err)
-		}
-		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, member.Core.ID())}
+		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(currentKey(t, leader).ID, member.Core.ID())}
 		c.Eventually(holds(t, leader, wrap), "the leader holds no wrap for the member")
 
 		setPriority(t, leader, member, pb.Priority_PRIORITY_NEVER)
@@ -642,11 +631,7 @@ func TestLeaderHandsOffToTheWorkerItJustPromoted(t *testing.T) {
 		if !leader.Core.IsLeader() {
 			t.Fatal("the leader does not lead once the worker it promoted holds a store")
 		}
-		dk, err := leader.Core.Keyring().Current(leader.Core.Store())
-		if err != nil {
-			t.Fatal(err)
-		}
-		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(dk.ID, worker.Core.ID())}
+		wrap := store.Key{Kind: store.KindKeyWrap, ID: records.KeyWrapID(currentKey(t, leader).ID, worker.Core.ID())}
 		if !holds(t, leader, wrap)() {
 			t.Fatal("the leader's housekeeping has not written the promoted node's wrap")
 		}

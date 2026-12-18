@@ -7,7 +7,6 @@ import (
 	"io/fs"
 
 	"connectrpc.com/connect/v2"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -86,9 +85,8 @@ func (k kvService) Delete(_ context.Context, req *pb.KVDeleteRequest) (*pb.KVDel
 	return &pb.KVDeleteResponse{}, nil
 }
 
-// List names each file of the folder, in order of ID, with its time in the
-// copy. Any entry but a value's file is an error: every file of the folder
-// is the services' own.
+// List names each file of the folder, by its ID, in order. Any entry but a
+// value's file is an error: every file of the folder is the services' own.
 func (k kvService) List(context.Context, *pb.KVListRequest) (*pb.KVListResponse, error) {
 	f, err := k.files()
 	if err != nil {
@@ -98,16 +96,12 @@ func (k kvService) List(context.Context, *pb.KVListRequest) (*pb.KVListResponse,
 	if err != nil {
 		return nil, fileFailed(err)
 	}
-	resp := &pb.KVListResponse{Files: make([]*pb.KVFile, len(entries))}
+	resp := &pb.KVListResponse{Ids: make([]string, len(entries))}
 	for i, e := range entries {
 		if !e.Type().IsRegular() || records.CheckValueID(e.Name()) != nil {
 			return nil, fmt.Errorf("services: the KV's folder holds %q, which is no value's file", e.Name())
 		}
-		info, err := e.Info()
-		if err != nil {
-			return nil, err
-		}
-		resp.Files[i] = &pb.KVFile{Id: e.Name(), Modified: timestamppb.New(info.ModTime())}
+		resp.Ids[i] = e.Name()
 	}
 	return resp, nil
 }

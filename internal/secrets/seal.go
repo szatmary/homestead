@@ -94,9 +94,7 @@ func Seal(dk DataKey, name string, plaintext []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plaintext)+aead.Overhead())
-	rand.Read(out) // never fails; see NewDataKey
-	return aead.Seal(out, out, plaintext, aad), nil
+	return sealWith(aead, aad, plaintext), nil
 }
 
 // Open reverses Seal. It fails if sealed was altered or was sealed under a
@@ -110,29 +108,45 @@ func Open(dk DataKey, name string, sealed []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openWith(aead, aad, sealed, fmt.Sprintf("secret %q", name), dk)
+}
+
+// sealWith seals plaintext with aead, bound to aad, under a new random
+// nonce: nonce || ciphertext.
+func sealWith(aead cipher.AEAD, aad, plaintext []byte) []byte {
+	out := make([]byte, aead.NonceSize(), aead.NonceSize()+len(plaintext)+aead.Overhead())
+	rand.Read(out) // never fails; see NewDataKey
+	return aead.Seal(out, out, plaintext, aad)
+}
+
+// openWith reverses sealWith: it fails if sealed is shorter than a nonce,
+// or was altered, or was sealed with another key or aad. Its errors name
+// what was sealed, as what says, and dk, the data key aead comes from.
+func openWith(aead cipher.AEAD, aad, sealed []byte, what string, dk DataKey) ([]byte, error) {
 	if len(sealed) < aead.NonceSize() {
-		return nil, fmt.Errorf("secrets: sealed secret %q is %d bytes, shorter than its %d-byte nonce", name, len(sealed), aead.NonceSize())
+		return nil, fmt.Errorf("secrets: sealed %s is %d bytes, shorter than its %d-byte nonce", what, len(sealed), aead.NonceSize())
 	}
-	nonce, ciphertext := sealed[:aead.NonceSize()], sealed[aead.NonceSize():]
-	plaintext, err := aead.Open(nil, nonce, ciphertext, aad)
+	plaintext, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], aad)
 	if err != nil {
-		return nil, fmt.Errorf("secrets: open secret %q with data key %s: %w", name, dk.ID, err)
+		return nil, fmt.Errorf("secrets: open %s with data key %s: %w", what, dk.ID, err)
 	}
 	return plaintext, nil
 }
 
-// SealRecord seals value under dk as the secret called name, and returns the
-// secret record that holds it: its store key and its encoded value. The
-// record is a system secret if name begins with secretname.SystemPrefix:
-// only the cluster's own secrets are kept so, and records.Check refuses any
-// other. A container's secret keeps its value in the KV (SealValue), and
-// its record names it (ValueRecord).
+// SealRecord seals value under dk as the cluster's own secret called name,
+// under secretname.SystemPrefix, and returns the secret record that holds
+// it: its store key and its encoded value. Only the cluster's own secrets
+// are kept so: any other name is refused. A container's secret keeps its
+// value in the KV (SealValue), and its record names it (ValueRecord).
 func SealRecord(dk DataKey, name string, value []byte) (store.Key, []byte, error) {
+	if !strings.HasPrefix(name, secretname.SystemPrefix) {
+		return store.Key{}, nil, fmt.Errorf("secrets: %q is not one of the cluster's own secrets, under %q, whose records hold their values: a container's secret's value goes in the KV", name, secretname.SystemPrefix)
+	}
 	sealed, err := Seal(dk, name, value)
 	if err != nil {
 		return store.Key{}, nil, err
 	}
-	rec, err := proto.Marshal(&pb.SecretRecord{Name: name, Sealed: sealed, DataKeyId: dk.ID, System: strings.HasPrefix(name, secretname.SystemPrefix)})
+	rec, err := proto.Marshal(&pb.SecretRecord{Name: name, Sealed: sealed, DataKeyId: dk.ID, System: true})
 	if err != nil {
 		return store.Key{}, nil, fmt.Errorf("secrets: encode the record of secret %q: %w", name, err)
 	}
@@ -173,9 +187,7 @@ func SealValue(dk DataKey, name, valueID string, value []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]byte, aead.NonceSize(), aead.NonceSize()+len(value)+aead.Overhead())
-	rand.Read(out) // never fails; see NewDataKey
-	return aead.Seal(out, out, value, aad), nil
+	return sealWith(aead, aad, value), nil
 }
 
 // OpenValue reverses SealValue. It fails if sealed was altered, or was
@@ -190,15 +202,7 @@ func OpenValue(dk DataKey, name, valueID string, sealed []byte) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	if len(sealed) < aead.NonceSize() {
-		return nil, fmt.Errorf("secrets: the value %s of %q is %d bytes, shorter than its %d-byte nonce", valueID, name, len(sealed), aead.NonceSize())
-	}
-	nonce, ciphertext := sealed[:aead.NonceSize()], sealed[aead.NonceSize():]
-	value, err := aead.Open(nil, nonce, ciphertext, aad)
-	if err != nil {
-		return nil, fmt.Errorf("secrets: open the value %s of %q with data key %s: %w", valueID, name, dk.ID, err)
-	}
-	return value, nil
+	return openWith(aead, aad, sealed, fmt.Sprintf("value %s of %q", valueID, name), dk)
 }
 
 // ValueRecord returns the record of the container's secret name, whose

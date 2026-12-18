@@ -63,32 +63,23 @@ func put(t *testing.T, kv pbconnect.KVServiceClient, id string, sealed []byte) {
 }
 
 // The services whose copy of the KV's folder is in charge keep a file for
-// each value put, by its ID: the list names each with its time in the
-// copy, a get returns its bytes, and once deleted it is gone. A call that
-// names no value's ID, 32 lowercase hex digits, is refused.
+// each value put, by its ID: the list names each, a get returns its bytes,
+// and once deleted it is gone. A call that names no value's ID, 32
+// lowercase hex digits, is refused.
 func TestKVPutGetListDelete(t *testing.T) {
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
 	a.setSynced(t, kvFolder(a.id, 1, a.id))
 	kv := a.kv()
 	waitKVServed(t, kv)
 
-	before := time.Now()
 	put(t, kv, firstValue, []byte("the first sealed value"))
 	put(t, kv, secondValue, []byte("the second sealed value"))
-	after := time.Now()
 
 	resp, err := kv.List(t.Context(), &pb.KVListRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var listed []string
-	for _, f := range resp.GetFiles() {
-		listed = append(listed, f.GetId())
-		if m := f.GetModified().AsTime(); !f.GetModified().IsValid() || m.Before(before.Truncate(time.Second)) || m.After(after) {
-			t.Errorf("the list gives %s the time %v, want one between %v and %v, as it was put", f.GetId(), m, before, after)
-		}
-	}
-	if len(listed) != 2 || listed[0] != firstValue || listed[1] != secondValue {
+	if listed := resp.GetIds(); len(listed) != 2 || listed[0] != firstValue || listed[1] != secondValue {
 		t.Errorf("the list names %q, want %q and %q, in order", listed, firstValue, secondValue)
 	}
 	got, err := kv.Get(t.Context(), &pb.KVGetRequest{Id: secondValue})
@@ -112,8 +103,8 @@ func TestKVPutGetListDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if files := resp.GetFiles(); len(files) != 1 || files[0].GetId() != secondValue {
-		t.Errorf("the list once %s was deleted is %v, want %s alone", firstValue, files, secondValue)
+	if listed := resp.GetIds(); len(listed) != 1 || listed[0] != secondValue {
+		t.Errorf("the list once %s was deleted is %q, want %s alone", firstValue, listed, secondValue)
 	}
 
 	for _, id := range []string{"", "0123456789abcdef", "0123456789ABCDEF0123456789ABCDEF", "0123456789abcdef0123456789abcdeg", "../../../../../../../../etc/pass", firstValue + "0"} {

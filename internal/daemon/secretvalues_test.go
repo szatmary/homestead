@@ -163,8 +163,8 @@ func TestAStoreNodeReadsAValueFromTheKV(t *testing.T) {
 	if got, id, err := core.secretValue(t.Context(), "mediaserver/CLAIM_TOKEN"); err != nil || string(got) != "claim-4471" || id != first {
 		t.Fatalf("secretValue = %q under %q, %v; want %q under %q", got, id, err, "claim-4471", first)
 	}
-	if !slices.Contains(kv.ids(), first) {
-		t.Fatalf("the KV holds %q, want the value's file %s", kv.ids(), first)
+	if !slices.Contains(kv.IDs(), first) {
+		t.Fatalf("the KV holds %q, want the value's file %s", kv.IDs(), first)
 	}
 	writeSecret(t, core, "mediaserver/CLAIM_TOKEN", "claim-5582")
 	second := secretValueID(t, core, "mediaserver/CLAIM_TOKEN")
@@ -199,7 +199,7 @@ func TestALostValueSaysSo(t *testing.T) {
 	}
 	kv := serveKV(t, core)
 	writeSecret(t, core, "app1/DB_PASSWORD", "db-9902")
-	kv.remove(secretValueID(t, core, "app1/DB_PASSWORD"))
+	kv.Remove(secretValueID(t, core, "app1/DB_PASSWORD"))
 	for range 2 {
 		_, _, err := core.secretValue(t.Context(), "app1/DB_PASSWORD")
 		if !errors.Is(err, errValueLost) || err.Error() != "the value of app1/DB_PASSWORD is lost: set it again" {
@@ -214,7 +214,7 @@ func TestALostValueSaysSo(t *testing.T) {
 func TestAValueTheKVCantTakeIsUnavailable(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	kv := serveKV(t, core)
-	kv.set(true, false)
+	kv.SetUnavailable(true)
 	r, err := core.storeSecretValue(t.Context(), "app1/DB_PASSWORD", []byte("db-9902"))
 	var cerr *connect.Error
 	if !errors.As(err, &cerr) || cerr.Code() != connect.CodeUnavailable || cerr.Message() != "the secret store can't be reached now" {

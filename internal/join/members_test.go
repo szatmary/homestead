@@ -626,9 +626,7 @@ func putValue(t *testing.T, kv *servicestest.KV, dk secrets.DataKey, name, value
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := kv.Put(t.Context(), &pb.KVPutRequest{Id: valueID, Sealed: sealed}); err != nil {
-		t.Fatal(err)
-	}
+	kv.Add(valueID, sealed)
 	k, rec, err := secrets.ValueRecord(dk, name, valueID)
 	if err != nil {
 		t.Fatal(err)
@@ -641,7 +639,12 @@ func putValue(t *testing.T, kv *servicestest.KV, dk secrets.DataKey, name, value
 // written.
 func (l *listing) writeSecret(t *testing.T, kv *servicestest.KV, name, value string) {
 	t.Helper()
-	dk, err := l.core.Keyring().Current(l.core.Store())
+	var dk secrets.DataKey
+	err := l.core.WithStore(func(s *store.Store, kr *secrets.Keyring) error {
+		var err error
+		dk, err = kr.Current(s)
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

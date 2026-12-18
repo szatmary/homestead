@@ -1,39 +1,104 @@
 package daemon
 
 import (
+	"errors"
+	"log/slog"
 	"slices"
 	"testing"
-	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
+	"github.com/szatmary/homestead/internal/store"
 )
 
-// The leader's sweep keeps a file of the KV that no secret record names
-// while it is up to ten minutes old, as it may be a value whose record is
-// still to be written, and deletes it once older; a file a record names it
-// keeps however old.
-func TestTheSweepKeepsANewFileTenMinutes(t *testing.T) {
-	fake := clock.NewFake(start)
-	core, _ := bootstrapped(t, fake)
+// The values of files no record names, which these tests put in the KV.
+const (
+	unnamedValueID = "0123456789abcdef0123456789abcdef"
+	laterValueID   = "fedcba9876543210fedcba9876543210"
+)
+
+// sweepOnce runs one sweep of s, and fails the test unless it works and the
+// KV then holds the files want, in any order.
+func sweepOnce(t *testing.T, s *kvSweep, kv *servicestest.KV, want ...string) {
+	t.Helper()
+	if err := s.once(t.Context()); err != nil {
+		t.Fatalf("a sweep: %v", err)
+	}
+	slices.Sort(want)
+	if got := kv.IDs(); !slices.Equal(got, want) {
+		t.Fatalf("after a sweep the KV holds %q, want %q", got, want)
+	}
+}
+
+// The leader's sweep keeps a file that no secret record names until its
+// next sweep, as it may be a value whose record is still to be written, and
+// deletes it there if no record names it then either; a file whose record
+// came by the next sweep it keeps, and a file a record names it keeps
+// however many sweeps go by.
+func TestTheSweepWaitsOneSweep(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
 	kv := serveKV(t, core)
 	writeSecret(t, core, "app1/DB_PASSWORD", "db-9902")
 	named := secretValueID(t, core, "app1/DB_PASSWORD")
-	const unnamed = "0123456789abcdef0123456789abcdef"
-	if err := core.kv().Put(t.Context(), unnamed, []byte("a value whose record never came")); err != nil {
+	for _, id := range []string{unnamedValueID, laterValueID} {
+		if err := core.kv().Put(t.Context(), id, []byte("a value whose record is yet to come")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep := &kvSweep{c: core, s: core.Store()}
+	sweepOnce(t, sweep, kv, named, unnamedValueID, laterValueID)
+
+	var dk secrets.DataKey
+	if err := core.WithStore(func(s *store.Store, k *secrets.Keyring) (err error) {
+		dk, err = k.Current(s)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
-	sweep := func(after time.Duration, want ...string) {
-		t.Helper()
-		fake.Advance(after)
-		if err := core.sweepKV(t.Context(), core.Store()); err != nil {
-			t.Fatalf("sweepKV at %v: %v", fake.Elapsed(), err)
-		}
-		slices.Sort(want)
-		if got := kv.ids(); !slices.Equal(got, want) {
-			t.Fatalf("at %v the KV holds %q, want %q", fake.Elapsed(), got, want)
-		}
+	k, rec, err := secrets.ValueRecord(dk, "app2/API_KEY", laterValueID)
+	if err != nil {
+		t.Fatal(err)
 	}
-	sweep(9*time.Minute, named, unnamed)
-	sweep(2*time.Minute, named)
-	sweep(1000*time.Hour, named)
+	if err := core.Write(k, rec); err != nil {
+		t.Fatal(err)
+	}
+	sweepOnce(t, sweep, kv, named, laterValueID)
+	for range 3 {
+		sweepOnce(t, sweep, kv, named, laterValueID)
+	}
+}
+
+// A node that holds the store but doesn't lead sweeps nothing, and forgets
+// the files its last sweep kept: a node that comes to lead starts with
+// none, and so deletes nothing in its first sweep; a file no record names
+// goes only at its second.
+func TestASweepDeletesNothingWhileItsNodeDoesntLead(t *testing.T) {
+	leader, member := settledMembers(t, slog.New(slog.DiscardHandler), slog.New(slog.DiscardHandler))
+	served := map[uuid.UUID]*servicestest.KV{}
+	for _, r := range []*running{leader, member} {
+		served[r.member(t).ID()] = serveKVServices(t, servicesOf(r))
+	}
+	kv := served[copyInChargeOf(t, leader, member, records.KVName)]
+	if err := leader.member(t).kv().Put(t.Context(), unnamedValueID, []byte("a value no record names")); err != nil {
+		t.Fatal(err)
+	}
+
+	follower := &kvSweep{c: member.member(t), s: member.member(t).Store(), unnamed: map[string]bool{unnamedValueID: true}}
+	if err := follower.once(t.Context()); !errors.Is(err, ErrNotLeader) {
+		t.Fatalf("a sweep on the node that doesn't lead = %v, want ErrNotLeader", err)
+	}
+	if len(follower.unnamed) != 0 {
+		t.Errorf("the node that doesn't lead keeps %v from its last sweep, want none", follower.unnamed)
+	}
+	if got := kv.IDs(); !slices.Equal(got, []string{unnamedValueID}) {
+		t.Fatalf("after a sweep on the node that doesn't lead the KV holds %q, want %s still", got, unnamedValueID)
+	}
+
+	sweep := &kvSweep{c: leader.member(t), s: leader.member(t).Store()} // as a node that comes to lead has it
+	sweepOnce(t, sweep, kv, unnamedValueID)
+	sweepOnce(t, sweep, kv)
 }

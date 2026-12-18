@@ -84,15 +84,37 @@ func hears(n, peer *Node) bool {
 
 func secretKey(name string) store.Key { return store.Key{Kind: store.KindSecret, ID: name} }
 
+// currentKey returns the current data key as n holds it.
+func currentKey(t *testing.T, n *Node) secrets.DataKey {
+	t.Helper()
+	var dk secrets.DataKey
+	err := n.Core.WithStore(func(s *store.Store, kr *secrets.Keyring) error {
+		var err error
+		dk, err = kr.Current(s)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("%s holds no current data key: %v", n.Name, err)
+	}
+	return dk
+}
+
+// openSecret opens the secret name in n's store.
+func openSecret(n *Node, name string) ([]byte, error) {
+	var value []byte
+	err := n.Core.WithStore(func(s *store.Store, kr *secrets.Keyring) error {
+		var err error
+		value, err = kr.OpenSecret(s, name)
+		return err
+	})
+	return value, err
+}
+
 // sealed returns the record of the secret name holding value, sealed with
 // the current data key as n holds it.
 func sealed(t *testing.T, n *Node, name, value string) (store.Key, []byte) {
 	t.Helper()
-	dk, err := n.Core.Keyring().Current(n.Core.Store())
-	if err != nil {
-		t.Fatalf("%s holds no current data key: %v", n.Name, err)
-	}
-	k, rec, err := secrets.SealRecord(dk, name, []byte(value))
+	k, rec, err := secrets.SealRecord(currentKey(t, n), name, []byte(value))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +195,7 @@ func holds(t *testing.T, n *Node, k store.Key) func() bool {
 // opened returns the value of the secret name in n's store.
 func opened(t *testing.T, n *Node, name string) string {
 	t.Helper()
-	v, err := n.Core.Keyring().OpenSecret(n.Core.Store(), name)
+	v, err := openSecret(n, name)
 	if err != nil {
 		t.Fatalf("%s cannot open the secret %s: %v", n.Name, name, err)
 	}
