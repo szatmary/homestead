@@ -151,11 +151,11 @@ No call returns a secret's value.
 
 The images pushed to the cluster's own registry ([Registry](registry.md)).
 Each call is `unavailable` while the registry can't be reached, as while
-its copy in charge moves.
+its copy in charge moves; its message says why.
 
 | Method                   | Access | Does                                                                             |
 | ------------------------ | ------ | -------------------------------------------------------------------------------- |
-| `ImagesService/List`     | read   | Lists each tag, with its image's size, the registry's size, and where to push.   |
+| `ImagesService/List`     | read   | Lists each tag and its size, the registry's size and copies, and where to push.  |
 | `ImagesService/Remove`   | write  | Deletes a tag. The space its image alone used is freed within about an hour.     |
 
 ### WorkloadsService: containers

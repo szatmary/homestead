@@ -8,7 +8,7 @@ other image.
 
 Push to any node at its name under `.local` and port 7443, as
 `node-a.local:7443`. The **Images** tab shows these steps with the address
-of the node that answers.
+of the node that answers: on a worker, the leader.
 
 1. **Trust the web CA for that one address.** Download it under
    **Settings**: **Download the web CA certificate**. Save it as `ca.crt`
@@ -17,19 +17,23 @@ of the node that answers.
    - Podman on a Mac: the same path inside Podman's Linux VM, which
      `podman machine ssh` opens. The VM sees your home folder at the same
      path, so copy the file from there;
-   - Docker: `~/.docker/certs.d/node-a.local:7443/ca.crt`.
+   - Docker on Linux: `/etc/docker/certs.d/node-a.local:7443/ca.crt`, or
+     for rootless Docker,
+     `~/.config/docker/certs.d/node-a.local:7443/ca.crt`;
+   - Docker Desktop: `~/.docker/certs.d/node-a.local:7443/ca.crt`.
 
    Nothing else on your computer trusts the CA: not your browser, nor
    another address.
 2. **Log in, once an admin password is set:**
-   `podman login node-a.local:7443`, or `docker login`, with any user name
-   and the admin password. While the cluster is open, anyone can push.
+   `podman login node-a.local:7443`, or `docker login node-a.local:7443`,
+   with any user name and the admin password. While the cluster is open, anyone can push.
 3. **Push:** `podman push <image> node-a.local:7443/<repo>:<tag>`. With
    Docker, `docker tag <image> node-a.local:7443/<repo>:<tag>`, then
    `docker push node-a.local:7443/<repo>:<tag>`.
 
 - A repository's name is lowercase letters and digits, in parts joined by
-  `/`, as `team/app`. A part may hold `.`, `_`, `__` or `-` between them.
+  `/`, as `team/app`. Within a part, they may be joined by one `.`, one
+  `_`, `__`, or any number of `-`.
 - A tag is 1 to 128 letters, digits, `_`, `.` and `-`, and doesn't start
   with `.` or `-`.
 - **The client must be built with Go 1.24 or later.** Port 7443 accepts
@@ -38,7 +42,10 @@ of the node that answers.
   built with an older Go are refused at the handshake.
 - A push is done when it says so: each layer and manifest it finished is
   synced as a Synced folder's sync is, on another store node too while one
-  is connected.
+  is connected. The **Images** tab marks the size in all **not synced**
+  while a store node's copy isn't in sync, as while no other is connected.
+- A push that fills the disk of the node in charge fails, saying "no space
+  on the node in charge", and what it uploaded is deleted at once.
 
 ## Running it
 
@@ -68,12 +75,15 @@ Image=registry.homestead.internal/team/app:1.0
   that two images share once.
 - `homestead image list` prints the same.
 - **Remove** on the tab, or `homestead image rm team/app:1.0`, deletes a
-  tag.
+  tag. The command takes the name a container file uses too,
+  `registry.homestead.internal/team/app:1.0`.
 - **Deleting a tag frees its space within about an hour.** The tag goes at
   once. The registry looks every 10 minutes for the layers and manifests
   that no tag names, and deletes each once an hour has passed since it was
   written: a push under way uploads its layers before the manifest that
-  names them. An upload left unfinished is deleted after 24 hours.
+  names them. While any push has uploaded within the hour, no layer is
+  deleted: a long push's first layers wait for its manifest too. An upload
+  left unfinished is deleted after 24 hours.
 - A node that pulled the image keeps it.
 - Scripts list and delete images through the API's `ImagesService`
   ([API](api.md)).
