@@ -492,6 +492,57 @@ func TestLoginWithNoPassword(t *testing.T) {
 	wantNoPassword(t, "Login again", err)
 }
 
+// A registry client sends the admin password with each call it makes,
+// several at once: a wrong one is refused, and slows its address down, as
+// at Login; the right one is hashed once, however many calls carry it at
+// once, and taken without a hash from then on, until the password changes.
+func TestCheckAdminPassword(t *testing.T) {
+	f := newFixture(t)
+	wantNoPassword(t, "CheckAdminPassword", f.svc.CheckAdminPassword("anything", addrA))
+	f.setPassword(t, "correct horse")
+	var hashed atomic.Int32
+	f.svc.credentialChecked = func() { hashed.Add(1) }
+
+	wantErr(t, "CheckAdminPassword with a wrong password", f.svc.CheckAdminPassword("battery staple", addrA), ErrBadPassword)
+	wantErr(t, "CheckAdminPassword from the same address at once", f.svc.CheckAdminPassword("correct horse", addrA), ErrRateLimited)
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for range 8 {
+		wg.Go(func() { errs <- f.svc.CheckAdminPassword("correct horse", addrB) })
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("CheckAdminPassword of the right password, 8 at once = %v", err)
+		}
+	}
+	if n := hashed.Load(); n != 1 {
+		t.Fatalf("8 checks of the right password at once ran %d hashes, want 1", n)
+	}
+	for _, addr := range []string{addrA, addrB, addrC} {
+		if err := f.svc.CheckAdminPassword("correct horse", addr); err != nil {
+			t.Fatalf("CheckAdminPassword of the right password from %s = %v", addr, err)
+		}
+	}
+	if n := hashed.Load(); n != 1 {
+		t.Fatalf("checks of the right password once it matched ran %d hashes, want still 1", n)
+	}
+	wantErr(t, "CheckAdminPassword of another wrong password", f.svc.CheckAdminPassword("battery staple!", addrC), ErrBadPassword)
+
+	f.clock.Advance(time.Minute)
+	if err := f.svc.ChangePassword("correct horse", "new password", addrB); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Second)
+	wantErr(t, "CheckAdminPassword of the old password", f.svc.CheckAdminPassword("correct horse", addrB), ErrBadPassword)
+	f.clock.Advance(time.Minute)
+	if err := f.svc.CheckAdminPassword("new password", addrB); err != nil {
+		t.Fatalf("CheckAdminPassword of the new password = %v", err)
+	}
+}
+
 func wantNoPassword(t *testing.T, what string, err error) {
 	t.Helper()
 	if !errors.Is(err, ErrSetupNeeded) || errors.Is(err, ErrBadPassword) || !strings.Contains(err.Error(), "Set password banner") {

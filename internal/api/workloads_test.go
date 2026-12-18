@@ -575,6 +575,8 @@ func TestCreateWithProblems(t *testing.T) {
 	wantCode(t, "Create of fields with no image", err, connect.CodeInvalidArgument, "needs an image")
 	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "Hello", Source: fileSource(whoami)})
 	wantCode(t, "Create of an invalid name", err, connect.CodeInvalidArgument, "Hello")
+	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: records.RegistryName, Source: fileSource(whoami)})
+	wantCode(t, "Create of the registry's reserved name", err, connect.CodeInvalidArgument, "reserved")
 	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello"})
 	wantCode(t, "Create with no source", err, connect.CodeInvalidArgument, "fields or by its file")
 	if got := list(t, s).GetWorkloads(); len(got) != 0 {

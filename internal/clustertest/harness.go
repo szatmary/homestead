@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
@@ -99,6 +100,14 @@ type Node struct {
 	// (listener), unless the test has the node listen on loopback only
 	// (InitOnLoopback).
 	listenHost string
+	// pullsAddr is the address of the node's loopback port, at which its
+	// machine pulls the cluster's images (daemon.Config.RegistryAddr): a
+	// loopback address of its own, as the in-memory network has one
+	// loopback for every machine.
+	pullsAddr string
+	// pulls is the HTTP transport of the machine's own calls to its
+	// loopback port, as the tests make them (pullsAt).
+	pulls *http.Transport
 }
 
 // New returns an empty Cluster, whose nodes' discovery finds nothing: a
@@ -294,6 +303,8 @@ func (c *Cluster) newNode(tier int) *Node {
 	}
 	n.engine = workloadtest.New(n.clock)
 	n.services = newServicesContainer(c.net, n)
+	n.pullsAddr = net.JoinHostPort(fmt.Sprintf("127.0.0.%d", len(c.nodes)+1), loopbackPort)
+	n.pulls = &http.Transport{DialContext: c.net.dialer(n.pullsAddr).DialContext}
 	n.storage = &storageClient{clock: n.clock}
 	c.lan.assign(n)
 	c.place(n)
@@ -310,6 +321,7 @@ func (c *Cluster) newNode(tier int) *Node {
 		if err := n.services.stop(); err != nil {
 			c.t.Error(err)
 		}
+		n.pulls.CloseIdleConnections()
 	})
 	return n
 }
@@ -336,6 +348,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 	return daemon.Config{
 		DataDir:       n.dir,
 		ListenAddr:    net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
+		RegistryAddr:  n.pullsAddr,
 		Hostname:      n.hostname,
 		Facts:         n.facts,
 		Version:       testVersion,
@@ -671,6 +684,10 @@ func (c *nodeClock) After(d time.Duration) <-chan time.Time { return c.fake.Afte
 type noGPU struct{}
 
 func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
+
+// loopbackPort is the port of each node's loopback port, as
+// registry.LoopbackAddr's.
+const loopbackPort = "7445"
 
 // everyImage is the image registry the machines reach: it publishes every
 // image for Linux on both CPU types the machines have (tierFacts), and each

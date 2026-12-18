@@ -53,14 +53,15 @@ var tier2 = &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30}
 // on every address of the machine.
 func testConfig(dir string, c clock.Clock) Config {
 	return Config{
-		DataDir:    dir,
-		ListenAddr: ":7443",
-		Hostname:   "node",
-		Facts:      tier2,
-		Version:    testVersion,
-		Clock:      c,
-		Dialer:     noNetwork{},
-		Listen:     func(addr string) (net.Listener, error) { return nil, errNoNetwork },
+		DataDir:      dir,
+		ListenAddr:   ":7443",
+		RegistryAddr: "127.0.0.1:0",
+		Hostname:     "node",
+		Facts:        tier2,
+		Version:      testVersion,
+		Clock:        c,
+		Dialer:       noNetwork{},
+		Listen:       func(addr string) (net.Listener, error) { return nil, errNoNetwork },
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return nil, errNoNetwork
 		},

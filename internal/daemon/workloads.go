@@ -205,8 +205,9 @@ type listed struct {
 
 // setWorkloads gives the folder storage the marks of the folders to
 // delete, the shares, and the synced records, which name the copy in
-// charge of each container's Synced folders; the share server the shares
-// on this node and the nodes that use each (servedShares), and the share
+// charge of each container's Synced folders, and the calls of the registry
+// the one of its folder (setRegistryOwner); the share server the shares on
+// this node and the nodes that use each (servedShares), and the share
 // router the Synced folders' shares, which the services serve
 // (syncedShareIDs); the check of share folders the shares; and the
 // reconciler, as its list, the containers that l assigns to this node
@@ -215,6 +216,7 @@ func (c *Core) setWorkloads(l listed) {
 	c.folders.setErased(l.erased)
 	c.folders.setShares(l.shares)
 	c.folders.setSynced(l.synced)
+	c.setRegistryOwner(l.synced)
 	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
 	c.shareRouter.setSynced(syncedShareIDs(l.workloads))
 	c.shareFolders.set(l.shares)

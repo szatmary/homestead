@@ -68,6 +68,30 @@ func TestCheckRefusesName(t *testing.T) {
 	}
 }
 
+// No container may be called registry, the name of the registry's Synced
+// folder; the records of that folder, which go by the name too, still pass
+// CheckName.
+func TestRegistryIsAReservedContainerName(t *testing.T) {
+	if err := CheckWorkloadName(RegistryName); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Errorf("CheckWorkloadName(%q) = %v, want it reserved", RegistryName, err)
+	}
+	if err := CheckName(RegistryName); err != nil {
+		t.Errorf("CheckName(%q) = %v, want nil: the registry's own records go by it", RegistryName, err)
+	}
+	if got, err := NameFromFileName(RegistryName + ".container"); err == nil {
+		t.Errorf("NameFromFileName(%q) = %q, nil; want an error", RegistryName+".container", got)
+	}
+	var ps Problems
+	if _, err := Check(RegistryName, []byte(valid)); err == nil || errors.As(err, &ps) {
+		t.Errorf("Check(%q) = %v, want the name refused, not Problems", RegistryName, err)
+	}
+	for _, name := range []string{"registry2", "my-registry", "new"} {
+		if err := CheckWorkloadName(name); (err == nil) != (name != "new") {
+			t.Errorf("CheckWorkloadName(%q) = %v", name, err)
+		}
+	}
+}
+
 const valid = "[Homestead]\nCopies=all\n[Container]\nImage=r.io/x\n"
 
 func TestCheckRefusals(t *testing.T) {

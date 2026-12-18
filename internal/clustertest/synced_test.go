@@ -266,7 +266,7 @@ func TestContainerRemovedWithItsDataLeavesNoCopy(t *testing.T) {
 		writeWorkload(t, leader, "db", syncedFile(worker))
 		c.Eventually(runs(worker, "db"), worker.Name+" does not run db")
 		c.openSynced(t, worker, leader, "db", "/data").write("note", []byte("the first db's"))
-		c.waitLevel(t, leader, "db", leader, hub)
+		c.waitLevel(t, leader, "db", "/data", leader, hub)
 
 		if _, err := public.workloads.Remove(write, &pb.WorkloadsServiceRemoveRequest{Name: "db", DeleteData: true}); err != nil {
 			t.Fatal(err)
@@ -306,16 +306,16 @@ func positionsHeard(leader, n *Node) []membership.MirrorPosition {
 }
 
 // waitLevel waits, as the cluster's clock moves on, until leader hears
-// that the copy of each of copies of the container name's Synced folder
-// /data holds what the copy in charge's does, a log of calls, with none
+// that the copy of each of copies of the container name's Synced folder at
+// path holds what the copy in charge's does, a log of calls, with none
 // catching up or differing: any of them may then take charge.
-func (c *Cluster) waitLevel(t *testing.T, leader *Node, name string, copies ...*Node) {
+func (c *Cluster) waitLevel(t *testing.T, leader *Node, name, path string, copies ...*Node) {
 	t.Helper()
 	level := func() bool {
 		var first membership.MirrorPosition
 		for i, n := range copies {
 			ps := positionsHeard(leader, n)
-			j := slices.IndexFunc(ps, func(p membership.MirrorPosition) bool { return p.Container == name && p.Folder == "/data" })
+			j := slices.IndexFunc(ps, func(p membership.MirrorPosition) bool { return p.Container == name && p.Folder == path })
 			if j < 0 || ps[j].LogNumber == 0 || ps[j].CatchingUp || ps[j].Differs {
 				return false
 			}
@@ -333,7 +333,7 @@ func (c *Cluster) waitLevel(t *testing.T, leader *Node, name string, copies ...*
 			return
 		}
 	}
-	t.Fatalf("the copies of %s's /data are not level, as %s hears them", name, leader.Name)
+	t.Fatalf("the copies of %s's %s are not level, as %s hears them", name, path, leader.Name)
 }
 
 // block has n's Doctor find that its Podman doesn't work, as on a machine

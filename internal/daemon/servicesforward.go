@@ -99,8 +99,9 @@ func (c *Core) fromServices() http.Handler {
 				h.Del(services.TokenHeader)
 				h.Del(services.TargetNodeHeader)
 			},
-			failed: func(err error) { failures.Failed(node, "daemon: the services' calls to a node fail", err) },
-			worked: func() { failures.Recovered(node, "daemon: the services' calls to a node work again") },
+			failed:      func(err error) { failures.Failed(node, "daemon: the services' calls to a node fail", err) },
+			worked:      func() { failures.Recovered(node, "daemon: the services' calls to a node work again") },
+			unavailable: connectUnavailable,
 		})
 	})
 }
@@ -135,8 +136,9 @@ func (c *Core) intoServices() http.Handler {
 				h.Del(services.TokenHeader)
 				h.Set(services.CallerNodeHeader, caller.String())
 			},
-			failed: func(err error) { failures.Failed(struct{}{}, "daemon: calls into the services fail", err) },
-			worked: func() { failures.Recovered(struct{}{}, "daemon: calls into the services work again") },
+			failed:      func(err error) { failures.Failed(struct{}{}, "daemon: calls into the services fail", err) },
+			worked:      func() { failures.Recovered(struct{}{}, "daemon: calls into the services work again") },
+			unavailable: connectUnavailable,
 		})
 	})
 }
@@ -156,13 +158,17 @@ type forwarding struct {
 	header func(http.Header) // sets its headers
 	failed func(err error)   // as it can't be made
 	worked func()            // as it is answered
+	// unavailable answers the call, in its protocol, as one that can't be
+	// made, saying why: connectUnavailable, or registryUnavailable.
+	unavailable func(w http.ResponseWriter, r *http.Request, why string)
 }
 
 // forward sends r as f says, and copies the answer to w, each of a stream's
-// messages as it comes. A call that can't be made is Unavailable. An answer
-// that breaks as it is copied, as a stream's other end goes away midway,
-// reaches the caller broken, and is logged at Info, as the call it was of:
-// the caller is told, and tries again as it needs.
+// messages as it comes. A call that can't be made is answered as
+// f.unavailable says. An answer that breaks as it is copied, as a stream's
+// other end goes away midway, reaches the caller broken, and is logged at
+// Info, as the call it was of: the caller is told, and tries again as it
+// needs.
 func forward(w http.ResponseWriter, r *http.Request, f forwarding) {
 	proxy := &httputil.ReverseProxy{
 		ErrorLog: slog.NewLogLogger(f.log.With("call", f.what).Handler(), slog.LevelInfo),
@@ -182,10 +188,16 @@ func forward(w http.ResponseWriter, r *http.Request, f forwarding) {
 				return // the caller gave up: no one reads an answer
 			}
 			f.failed(err)
-			writeError(w, r, connect.Errorf(connect.CodeUnavailable, "daemon: %s failed: %v", f.what, err))
+			f.unavailable(w, r, fmt.Sprintf("daemon: %s failed: %v", f.what, err))
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+// connectUnavailable answers a Connect call that can't be made, saying
+// why: Unavailable.
+func connectUnavailable(w http.ResponseWriter, r *http.Request, why string) {
+	writeError(w, r, connect.NewError(connect.CodeUnavailable, why))
 }
 
 // errorWriter writes an error in the protocol the call came in.

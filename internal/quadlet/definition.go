@@ -78,19 +78,25 @@ func (p Problems) Error() string {
 }
 
 // NameFromFileName("hello.container") is "hello". Any other suffix, or a
-// name CheckName refuses, is an error saying why.
+// name CheckWorkloadName refuses, is an error saying why.
 func NameFromFileName(fileName string) (string, error) {
 	name, ok := strings.CutSuffix(fileName, fileSuffix)
 	if !ok {
 		return "", fmt.Errorf("file name %q must end in %s", fileName, fileSuffix)
 	}
-	if err := CheckName(name); err != nil {
+	if err := CheckWorkloadName(name); err != nil {
 		return "", err
 	}
 	return name, nil
 }
 
-// CheckName applies the DNS-label rule: lowercase letters, digits and
+// RegistryName is the name the cluster's registry keeps its Synced folder
+// under (records.RegistryName), as a container keeps its own: no container
+// may take it (CheckWorkloadName), and the records of that folder go by it.
+const RegistryName = "registry"
+
+// CheckName applies the DNS-label rule to the name of a container, or of
+// what keeps Synced folders as one does: lowercase letters, digits and
 // hyphens, 1 to 63 characters, starting and ending with a letter or digit.
 // The name "new" is reserved.
 func CheckName(name string) error {
@@ -112,6 +118,18 @@ func CheckName(name string) error {
 	return nil
 }
 
+// CheckWorkloadName is CheckName for the name a container is created or
+// defined under: RegistryName is reserved too.
+func CheckWorkloadName(name string) error {
+	if err := CheckName(name); err != nil {
+		return err
+	}
+	if name == RegistryName {
+		return fmt.Errorf("container name %q is reserved: the cluster's registry keeps its folder under it", name)
+	}
+	return nil
+}
+
 // Definition is what a checked file says of what a container runs, and where
 // and how.
 type Definition struct {
@@ -126,9 +144,9 @@ type Definition struct {
 }
 
 // Check checks file as the definition of the container name (spec §6.1)
-// and returns what it says. Its error is Problems, or CheckName's.
+// and returns what it says. Its error is Problems, or CheckWorkloadName's.
 func Check(name string, file []byte) (Definition, error) {
-	if err := CheckName(name); err != nil {
+	if err := CheckWorkloadName(name); err != nil {
 		return Definition{}, err
 	}
 	_, def, _, problems := checkFile(file)

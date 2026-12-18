@@ -28,7 +28,8 @@ import (
 // the leader for the moves (MoveSyncedOff) before it departs (Leave). A
 // move that didn't finish in time is still a move off the node, which a
 // retry waits for as well (movesOff). The containers themselves move off
-// the node as from any node removed: their folders don't stay with it.
+// the node as from any node removed: their folders don't stay with it. The
+// registry's folder moves as a Synced container's does (syncedHolders).
 
 // RemovalMoveTimeout bounds the planned moves a removal, or a
 // MoveSyncedOff, makes (moveSyncedOff), all of them together.
@@ -102,7 +103,7 @@ func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 	}
 	moving := map[string]uuid.UUID{}
 	var owned []string
-	for _, w := range in.workloads {
+	for _, w := range syncedHolders(in.workloads) {
 		r, ok := in.synced[w.Name]
 		if !ok || len(w.Synced) == 0 {
 			continue

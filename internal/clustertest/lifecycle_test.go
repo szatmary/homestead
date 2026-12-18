@@ -789,6 +789,7 @@ func TestUnconfirmedHandoffKeepsFiles(t *testing.T) {
 				peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
 				c.Advance(probation + oneRound)
 				c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+				c.moveChargeOff(t, leader, leader)
 
 				leader.onLogged(handedOff, func() {
 					if err := c.net.setCut(leader.addr, peer.addr, true); err != nil {
@@ -833,6 +834,7 @@ func TestLeaveAgainBeforeTheRemovalIsConfirmed(t *testing.T) {
 				peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
 				c.Advance(probation + oneRound)
 				c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+				c.moveChargeOff(t, leader, leader)
 
 				leader.onLogged(handedOff, func() {
 					if err := c.net.setCut(leader.addr, peer.addr, true); err != nil {
@@ -902,6 +904,7 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 		peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
 		c.Advance(probation + oneRound)
 		c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+		c.moveChargeOff(t, leader, leader)
 
 		written, proceed := make(chan struct{}), make(chan struct{})
 		defer close(proceed) // so that a failing test leaves no hand-off waiting
@@ -1284,6 +1287,29 @@ func (c *Cluster) awaitLeave(t *testing.T, n *Node, left <-chan leaveOutcome) le
 	return leaveOutcome{}
 }
 
+// moveChargeOff has leader move the charge of each Synced folder in n's
+// charge off n, as planned moves (daemon.Core.MoveSyncedOff), and returns
+// once each new copy in charge has started, as the cluster's clock moves
+// on. The registry's folder is in the first node's charge from the start:
+// a test of what comes after a removal's moves moves it off first, so the
+// removal has no move to wait for.
+func (c *Cluster) moveChargeOff(t *testing.T, leader, n *Node) {
+	t.Helper()
+	done := c.inBackground(func() error { return leader.Core.MoveSyncedOff(t.Context(), n.Core.ID()) })
+	for waited := time.Duration(0); waited <= daemon.RemovalMoveTimeout+time.Minute; waited += time.Second {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("moving the charge off %s: %v", n.Name, err)
+			}
+			return
+		default:
+			c.Advance(time.Second)
+		}
+	}
+	t.Fatalf("the moves of the charge off %s didn't return", n.Name)
+}
+
 // leaveWaiting has n leave, without force, as the cluster's clock moves on,
 // and returns what came of it (awaitLeave).
 func (c *Cluster) leaveWaiting(t *testing.T, n *Node) (forced bool, err error) {
@@ -1309,7 +1335,7 @@ func syncedCharge(t *testing.T) (c *Cluster, leader, hub, spare, worker *Node) {
 	writeWorkload(t, leader, "db", syncedFile(worker))
 	c.Eventually(runs(worker, "db"), worker.Name+" does not run db")
 	c.openSynced(t, worker, leader, "db", "/data").write("note", []byte("written before"))
-	c.waitLevel(t, leader, "db", leader, hub, spare)
+	c.waitLevel(t, leader, "db", "/data", leader, hub, spare)
 	return c, leader, hub, spare, worker
 }
 

@@ -342,8 +342,8 @@ func blockedBy(checks []doctor.Check) string {
 
 // moveOff is the copies a pass takes off a node, as Move takes one, or the
 // charge of the Synced folders whose copy in charge is the node's, as a
-// removal takes it: the containers' names, and the node. The zero moveOff
-// is none.
+// removal takes it: the names of the containers, or of the registry's
+// folder (syncedHolders), and the node. The zero moveOff is none.
 type moveOff struct {
 	names []string
 	from  uuid.UUID
@@ -356,10 +356,12 @@ type moveOff struct {
 // each container's assignment record whose content changed, with the shares
 // its Device= lines name; deletes each assignment record whose container is
 // gone; and asks for the reads of image platforms that are due
-// (platformsDue), which it does not wait for. A container with Synced
-// folders has their copy in charge picked, with charge's left off its node
-// (pickCopyInCharge). It returns the decisions, by container name, and the node
-// whose copy is in charge of each container's Synced folders that has one.
+// (platformsDue), which it does not wait for. Each container with Synced
+// folders, and the registry's folder, which is placed nowhere
+// (syncedHolders), has its copy in charge picked first, with charge's left
+// off its node (pickCopyInCharge). It returns the decisions, by container
+// name, and the node whose copy is in charge of each one's Synced folders,
+// by name.
 //
 // A write that fails, as one does once this node no longer leads, ends the
 // pass, with its error: the next pass writes what is left, the reads this one
@@ -407,6 +409,19 @@ func (c *Core) placeAll(in placementInput, move, charge moveOff) (map[string]pla
 	decisions := placement.Place(in.nodes, containers)
 
 	charges := map[string]uuid.UUID{}
+	for _, w := range syncedHolders(in.workloads) {
+		var off uuid.UUID
+		if slices.Contains(charge.names, w.Name) {
+			off = charge.from
+		}
+		inCharge, err := c.pickCopyInCharge(w, in, off)
+		if err != nil {
+			return nil, nil, err
+		}
+		if inCharge != uuid.Nil {
+			charges[w.Name] = inCharge
+		}
+	}
 	for _, w := range in.workloads {
 		rec := next[w.Name]
 		d := decisions[w.Name]
@@ -433,17 +448,6 @@ func (c *Core) placeAll(in placementInput, move, charge moveOff) (map[string]pla
 			if s, ok := in.shares[name]; ok {
 				rec.Devices = append(rec.Devices, devices.ShareToProto(s))
 			}
-		}
-		var off uuid.UUID
-		if slices.Contains(charge.names, w.Name) {
-			off = charge.from
-		}
-		inCharge, err := c.pickCopyInCharge(w, in, off)
-		if err != nil {
-			return nil, nil, err
-		}
-		if inCharge != uuid.Nil {
-			charges[w.Name] = inCharge
 		}
 		if current, ok := in.assignments[w.Name]; ok && proto.Equal(rec, current.Rec) {
 			continue

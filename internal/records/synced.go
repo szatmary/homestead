@@ -127,11 +127,11 @@ func SyncedShareID(container, path string) uuid.UUID {
 
 // The cluster's registry keeps its files in a Synced folder of its own: the
 // folder RegistryFolder of the reserved name RegistryName, which no
-// container can take, and which no container uses. Its creation is fixed,
-// so that the claims and erase records of its copies work as for a
-// container's folders.
+// container can take (quadlet.CheckWorkloadName), and which no container
+// uses. Its creation is fixed, so that the claims and erase records of its
+// copies work as for a container's folders.
 const (
-	RegistryName   = "registry"
+	RegistryName   = quadlet.RegistryName
 	RegistryFolder = "/images"
 )
 

@@ -41,7 +41,9 @@ a real machine, network or user.
   the `homestead` account and root can open: prefix them with `sudo` too.
   The remote commands (`login`, `nodes`, `node ...`) run as you. The daemon
   itself never runs as root.
-- **Port.** The daemon listens on TCP 7443. Nothing else may hold it.
+- **Ports.** The daemon listens on TCP 7443, and on 127.0.0.1:7445 for the
+  machine's own pulls of the cluster's images. Nothing else may hold
+  either.
 
 ## What `homestead install` changes, and what `uninstall` leaves
 

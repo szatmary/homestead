@@ -32,6 +32,11 @@ var accept = strings.Join([]string{OCIIndex, DockerManifestList, OCIManifest, Do
 // indexes, configuration blobs and token responses are all far smaller.
 const maxBody = 4 << 20
 
+// LoopbackAddr is where each node's daemon serves the cluster's registry
+// to that node alone, for pulls: plain HTTP on loopback, which a Podman
+// built with any Go can reach, and which asks for no login.
+const LoopbackAddr = "127.0.0.1:7445"
+
 // Client reads images from their registries.
 type Client struct {
 	// HTTP makes every request.

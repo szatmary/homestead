@@ -19,9 +19,9 @@ bug bounty.
 
 **A new cluster is open.** Until you set the admin password, anyone who can
 reach port 7443 on any of your machines can manage the cluster. Today that
-also means running containers on every machine in it, and opening any
-folder outside the system's own to Homestead (see "What Homestead does
-not protect against yet").
+also means running containers on every machine in it, pushing images to
+the cluster's registry, and opening any folder outside the system's own
+to Homestead (see "What Homestead does not protect against yet").
 
 Set the password as soon as your first machine is up. The page shows a red
 banner until you do.
@@ -67,6 +67,13 @@ banner until you do.
   token, and so does each of the services' calls to the daemon. The token
   and the certificate's key are in the data directory, which only the
   `homestead` account can read, and in the container's environment.
+- **Registry clients**, with the admin password, in a Basic login under
+  any user name: pushes and pulls of the cluster's images at `/v2/` on
+  port 7443 need it, once it is set.
+- **Every account on a machine can pull the cluster's images**, with no
+  password, from 127.0.0.1:7445, where the `homestead` account's Podman
+  pulls them. Nothing off the machine reaches that port, and it takes
+  pulls alone.
 - **A machine is not the admin.** A machine's certificate can't be used to
   act as the admin.
 

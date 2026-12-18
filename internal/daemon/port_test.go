@@ -67,7 +67,7 @@ func TestPortCutsACallThatOutlastsTheShutdownLimit(t *testing.T) {
 		proceed := make(chan struct{})
 		release := sync.OnceFunc(func() { close(proceed) })
 		defer release() // so that a failing test leaves no call waiting
-		port := core.newPortServer(run, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-proceed }))
+		port := core.newPortServer(run, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-proceed }), http.NotFoundHandler())
 		ln := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 		serving := make(chan error, 1)
 		go func() { serving <- port.srv.ServeTLS(ln, "", "") }()

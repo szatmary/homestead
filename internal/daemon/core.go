@@ -72,6 +72,9 @@
 //     folder as it is saved;
 //   - servicesforward.go: the services' calls to other nodes, and other
 //     nodes' calls to the services, which go through the daemon;
+//   - registry.go: the calls of the cluster's registry, which the port and
+//     the loopback port take, and send on to the services in charge of its
+//     folder;
 //   - sharefolders.go: the check of the folders of the shares this node
 //     keeps, once a heartbeat, for its heartbeats and the Doctor;
 //   - fixes.go: root's jobs on this node, which the fix helper does;
@@ -128,6 +131,13 @@ type Config struct {
 	// every address of the machine (listenAddrOf); it decides where the node
 	// is reached on the local network (lanAddress).
 	ListenAddr string
+	// RegistryAddr is the address of the node's loopback port, host:port,
+	// at which its machine pulls the cluster's images with no login
+	// (registry.go): registry.LoopbackAddr, which the account's Podman is
+	// told of (podman), as homestead daemon gives it; tests give each node
+	// its own. Its host is a loopback IP address: nothing off the machine
+	// may pull without the admin password.
+	RegistryAddr string
 	// Hostname is the machine's hostname, one DNS label (ca.CheckLabel),
 	// which certificates name.
 	Hostname string
@@ -182,7 +192,8 @@ type Config struct {
 
 // check returns the IP and the port that ListenAddr names (listenAddrOf);
 // or an error naming the first required field that is unset, ListenAddr if
-// it names no port, or a host at which the node could not be announced, or
+// it names no port, or a host at which the node could not be announced,
+// RegistryAddr if it names no port, or a host that isn't loopback, or
 // Hostname if it is not one DNS label.
 func (cfg Config) check() (ip net.IP, port string, err error) {
 	for _, f := range []struct {
@@ -191,6 +202,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 	}{
 		{"DataDir", cfg.DataDir == ""},
 		{"ListenAddr", cfg.ListenAddr == ""},
+		{"RegistryAddr", cfg.RegistryAddr == ""},
 		{"Hostname", cfg.Hostname == ""},
 		{"Facts", cfg.Facts == nil},
 		{"Version", cfg.Version == ""},
@@ -215,10 +227,29 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("daemon: Config.ListenAddr: %w", err)
 	}
+	if err := checkLoopbackAddr(cfg.RegistryAddr); err != nil {
+		return nil, "", fmt.Errorf("daemon: Config.RegistryAddr: %w", err)
+	}
 	if err := ca.CheckLabel(cfg.Hostname); err != nil {
 		return nil, "", fmt.Errorf("daemon: Config.Hostname: %w", err)
 	}
 	return ip, port, nil
+}
+
+// checkLoopbackAddr returns an error unless addr, host:port, names a
+// loopback IP address, and a port, which may be 0, for the system to pick.
+func checkLoopbackAddr(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	if port == "" {
+		return fmt.Errorf("%q names no port", addr)
+	}
+	if ip, err := netip.ParseAddr(host); err != nil || !ip.Unmap().IsLoopback() {
+		return fmt.Errorf("%q names the host %q, which is not a loopback IP address", addr, host)
+	}
+	return nil
 }
 
 // listenAddrOf returns the IP and the port of addr, a ListenAddr: ip is nil
@@ -444,8 +475,13 @@ type Core struct {
 	// charge of it.
 	shareRouter *shareRouter
 	// servicesURL is the services' port, Config.Services.URL, through
-	// which the calls of other nodes go to them (intoServices).
+	// which the calls of other nodes go to them (intoServices), and the
+	// calls of the registry (registry.go).
 	servicesURL *url.URL
+	// registryOwner is the node whose copy of the registry's folder is in
+	// charge, as the synced records this node took in last name it
+	// (setRegistryOwner): nil for none.
+	registryOwner atomic.Pointer[uuid.UUID]
 	// synced is what this node's services last said of the copies of the
 	// Synced folders they keep (synced.go); syncedFeedDue wakes the feed
 	// that tells them the folders, as a store change may change them

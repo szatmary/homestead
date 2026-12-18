@@ -14,19 +14,21 @@ import (
 
 // portServer is the servers of this node's one port for one run of the
 // node's tasks (runRole): srv over TCP, and quic over QUIC, on UDP at the
-// same port number. Each call they serve has the run's context, and so ends
-// as the run does. Once the run has ended, stopPort stops them, and served
-// then waits for every call and connection to end, before the node releases
-// its store.
+// same port number; and pulls, of its loopback port, over plain HTTP, which
+// nothing off the machine reaches. Each call they serve has the run's
+// context, and so ends as the run does. Once the run has ended, stopPort
+// stops them, and served then waits for every call and connection to end,
+// before the node releases its store.
 type portServer struct {
 	srv    *http.Server
 	quic   *http3.Server
+	pulls  *http.Server
 	served *inflight
 }
 
 // newPortServer returns the servers of this node's port, serving handler,
-// for a run whose context is ctx.
-func (c *Core) newPortServer(ctx context.Context, handler http.Handler) *portServer {
+// and of its loopback port, serving pulls, for a run whose context is ctx.
+func (c *Core) newPortServer(ctx context.Context, handler, pulls http.Handler) *portServer {
 	served := newInflight()
 	return &portServer{
 		served: served,
@@ -40,6 +42,12 @@ func (c *Core) newPortServer(ctx context.Context, handler http.Handler) *portSer
 			ConnState:   served.connState,
 		},
 		quic: c.newQUICServer(ctx, served.handler(handler)),
+		pulls: &http.Server{
+			Handler:     served.handler(pulls),
+			ErrorLog:    transport.ServerErrorLog(c.cfg.Log, c.cfg.Clock),
+			BaseContext: func(net.Listener) context.Context { return ctx },
+			ConnState:   served.connState,
+		},
 	}
 }
 
@@ -72,13 +80,14 @@ const shutdownLimit = 5 * time.Second
 // shutdownLimit has passed does not heed its context. stopPort then says so
 // at Warn, and cuts every connection (http.Server.Close). The call runs on,
 // and served still waits for it to return. It then closes the QUIC server,
-// and every connection to it at once (http3.Server.Close). Any other failure
-// is an error.
+// and every connection to it at once (http3.Server.Close). It stops the
+// loopback port's server as it does the TCP one. Any other failure is an
+// error.
 func (c *Core) stopPort(p *portServer) error {
-	return errors.Join(c.stopTCP(p.srv), p.quic.Close())
+	return errors.Join(c.stopTCP(p.srv), p.quic.Close(), c.stopTCP(p.pulls))
 }
 
-// stopTCP stops srv, the TCP server of this node's port, as stopPort says.
+// stopTCP stops srv, a TCP server of this node's ports, as stopPort says.
 func (c *Core) stopTCP(srv *http.Server) error {
 	ctx, cancel := c.withTimeout(context.Background(), shutdownLimit)
 	defer cancel()

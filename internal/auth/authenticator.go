@@ -85,6 +85,10 @@ type Service struct {
 	// credential is still the one checked (whileUnchanged), and a new setup
 	// code is written under it too. It is never held during a hash.
 	passwordMu sync.Mutex
+	// matched is the admin password the last check of a registry client's
+	// login found right (CheckAdminPassword), which checkingMu orders.
+	matched    matchedPassword
+	checkingMu sync.Mutex
 	// credentialChecked, if set, runs when a password or a setup code has
 	// matched, after the hashGate is released and before what the match
 	// allows is written (afterCheck). It is a hook for tests, which change the

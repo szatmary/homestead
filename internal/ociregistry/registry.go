@@ -160,7 +160,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		pe = &protocolError{http.StatusServiceUnavailable, CodeUnavailable, err.Error()}
 	default:
 		s.log.Error("registry call failed", "method", r.Method, "path", r.URL.Path, "err", err)
-		pe = &protocolError{http.StatusInternalServerError, codeUnknown, err.Error()}
+		pe = &protocolError{http.StatusInternalServerError, CodeUnknown, err.Error()}
 	}
 	WriteError(w, pe.status, pe.code, pe.message)
 }
@@ -208,15 +208,16 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) error {
 		}
 		return h(s, w, r, repo, ref)
 	}
-	return fail(http.StatusNotFound, codeUnsupported, "no call of the registry is at %s", p)
+	return fail(http.StatusNotFound, CodeUnsupported, "no call of the registry is at %s", p)
 }
 
 func methodNotAllowed(r *http.Request) error {
-	return fail(http.StatusMethodNotAllowed, codeUnsupported, "%s isn't a call of %s", r.Method, r.URL.Path)
+	return fail(http.StatusMethodNotAllowed, CodeUnsupported, "%s isn't a call of %s", r.Method, r.URL.Path)
 }
 
-// The protocol's error codes this server answers with. UNKNOWN is the CNCF
-// registry's, for a failure the OCI distribution spec has no code for.
+// The protocol's error codes this server answers with, beside the ones a
+// caller that answers for it answers with too (CodeUnavailable and the
+// others below).
 const (
 	codeBlobUnknown         = "BLOB_UNKNOWN"
 	codeBlobUploadInvalid   = "BLOB_UPLOAD_INVALID"
@@ -228,8 +229,6 @@ const (
 	codeNameInvalid         = "NAME_INVALID"
 	codeNameUnknown         = "NAME_UNKNOWN"
 	codeSizeInvalid         = "SIZE_INVALID"
-	codeUnsupported         = "UNSUPPORTED"
-	codeUnknown             = "UNKNOWN"
 )
 
 // The codes a caller that answers for the registry answers with too:
@@ -237,10 +236,19 @@ const (
 //     for now, answered 503: while no server serves it, or its folder can't
 //     be reached (ErrUnavailable);
 //   - CodeUnauthorized, for a call refused for want of credentials,
-//     answered 401.
+//     answered 401;
+//   - CodeUnsupported, for a call of a path or a method that isn't served
+//     there, answered 404 or 405;
+//   - CodeTooManyRequests, for a call refused while its caller waits
+//     after a failed login, answered 429;
+//   - CodeUnknown, the CNCF registry's, for a failure the OCI distribution
+//     spec has no code for, answered 500.
 const (
-	CodeUnavailable  = "UNAVAILABLE"
-	CodeUnauthorized = "UNAUTHORIZED"
+	CodeUnavailable     = "UNAVAILABLE"
+	CodeUnauthorized    = "UNAUTHORIZED"
+	CodeUnsupported     = "UNSUPPORTED"
+	CodeTooManyRequests = "TOOMANYREQUESTS"
+	CodeUnknown         = "UNKNOWN"
 )
 
 // protocolError is a failure the protocol has a code for, which the client

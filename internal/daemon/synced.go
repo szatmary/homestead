@@ -35,6 +35,24 @@ import (
 // folder of the cluster, from its store's records, and asks them how far
 // their copies have come, which its heartbeats carry, and the leader picks
 // the copy in charge by (feedServices).
+//
+// The cluster's registry keeps its files in a Synced folder of its own,
+// which no container has (registryFolder): it is fed, and its copy in charge
+// picked and moved, as a container's folders are (syncedHolders), but it is
+// never placed, and nothing mounts it. The services in charge of it serve
+// the registry (registry.go).
+
+// registryFolder is the registry's Synced folder, as the workload of no
+// container that keeps it: under its reserved name, with no callers, and
+// with its fixed creation.
+var registryFolder = records.Workload{Name: records.RegistryName, Synced: []string{records.RegistryFolder}, Created: records.RegistryCreated}
+
+// syncedHolders returns ws, the containers, and the registry's folder after
+// them (registryFolder): everything whose Synced folders the services keep,
+// and whose copy in charge the leader picks. ws is left as it is.
+func syncedHolders(ws []records.Workload) []records.Workload {
+	return append(slices.Clip(ws), registryFolder)
+}
 
 // syncedFeed is what the daemon last heard from its services of the
 // copies they keep, and when.
@@ -135,13 +153,14 @@ func (c *Core) feedServices(ctx context.Context) error {
 
 // syncedFolders returns the SetSynced that tells this node's services the
 // Synced folders of the records in s (services.proto): the folders of each
-// container whose synced record names a copy in charge, each copied on
-// every leader-eligible node, and served to the nodes the container is
-// assigned to, with the copy in charge before, and whether it is gone
-// (previousGone); and the creations of the containers removed with their
-// data, whose copies the services delete. A folder whose copy in charge
-// keeps no copy, as on a node made a worker since, is left out: the leader
-// moves its charge (pickCopyInCharge), and the services would refuse it.
+// container, and the registry's (syncedHolders), whose synced record names
+// a copy in charge, each copied on every leader-eligible node, and served
+// to the nodes the container is assigned to, with the copy in charge
+// before, and whether it is gone (previousGone); and the creations of the
+// containers removed with their data, whose copies the services delete. A
+// folder whose copy in charge keeps no copy, as on a node made a worker
+// since, is left out: the leader moves its charge (pickCopyInCharge), and
+// the services would refuse it.
 func (c *Core) syncedFolders(s *store.Store) (*pb.SetSyncedRequest, error) {
 	ws, err := records.Workloads(s)
 	if err != nil {
@@ -168,7 +187,7 @@ func (c *Core) syncedFolders(s *store.Store) (*pb.SetSyncedRequest, error) {
 		copyIDs[i] = id.String()
 	}
 	req := &pb.SetSyncedRequest{SelfNode: c.id.ID.String()}
-	for _, w := range ws {
+	for _, w := range syncedHolders(ws) {
 		i := slices.IndexFunc(all, func(r records.Synced) bool { return r.Name == w.Name })
 		if len(w.Synced) == 0 || i < 0 || !slices.Contains(copies, all[i].Owner) {
 			continue

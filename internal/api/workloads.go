@@ -48,7 +48,7 @@ type workloadsService struct {
 // one step under the node's write lock (save).
 func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
 	name := req.GetName()
-	if err := quadlet.CheckName(name); err != nil {
+	if err := quadlet.CheckWorkloadName(name); err != nil {
 		return nil, badName(err)
 	}
 	file, err := fileOf(req.GetSource(), nil)
@@ -789,9 +789,9 @@ func currentOf(file string) []byte {
 
 // badDefinition returns err, an error of quadlet or records.WorkloadValue
 // for a definition, as InvalidArgument if it is the user's: Problems, which
-// it lists, or a name quadlet.CheckName refuses (the caller checks names
-// first, and passes that error here). Any other error is a bug, and is
-// returned as it is: Internal.
+// it lists, or a name quadlet.CheckWorkloadName refuses (the caller checks
+// names first, and passes that error here). Any other error is a bug, and
+// is returned as it is: Internal.
 func badDefinition(err error) error {
 	if _, ok := errors.AsType[quadlet.Problems](err); ok {
 		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
@@ -799,7 +799,7 @@ func badDefinition(err error) error {
 	return err
 }
 
-// badName returns err, which quadlet.CheckName returned, as InvalidArgument.
+// badName returns err, a name check's refusal, as InvalidArgument.
 func badName(err error) error {
 	return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
 }

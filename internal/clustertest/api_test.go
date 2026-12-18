@@ -793,6 +793,7 @@ func TestRemoveTheLeaderReportsItsHandOff(t *testing.T) {
 				peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
 				c.Advance(probation + oneRound)
 				c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+				c.moveChargeOff(t, leader, leader)
 				public := c.publicAPI(t, browserAddr, leader)
 				write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
 				tc.fail(c, leader, peer)

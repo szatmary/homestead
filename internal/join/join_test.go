@@ -81,14 +81,15 @@ func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake
 	t.Helper()
 	fake, dir := clock.NewFake(start), t.TempDir()
 	core, err := daemon.NewCore(daemon.Config{
-		DataDir:    dir,
-		ListenAddr: ":7443",
-		Hostname:   "leader",
-		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
-		Version:    testVersion,
-		Clock:      fake,
-		Dialer:     noNetwork{},
-		Listen:     func(string) (net.Listener, error) { return nil, errNoNetwork },
+		DataDir:      dir,
+		ListenAddr:   ":7443",
+		RegistryAddr: "127.0.0.1:0",
+		Hostname:     "leader",
+		Facts:        &pb.Facts{Cores: 4, MemBytes: 4 << 30},
+		Version:      testVersion,
+		Clock:        fake,
+		Dialer:       noNetwork{},
+		Listen:       func(string) (net.Listener, error) { return nil, errNoNetwork },
 		ListenPacket: func(string) (net.PacketConn, error) {
 			return nil, errNoNetwork
 		},

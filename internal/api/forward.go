@@ -149,15 +149,21 @@ func withCaller(ctx context.Context, caller string) context.Context {
 }
 
 // callerAddr returns the address of the caller of the call whose context ctx
-// is, as auth counts the attempts to log in by: its IP address
-// without a port, IPv4 as it is, and IPv6 as the /64 it is in, which a
-// household's devices share. A caller that is not an IP address is an error,
-// as is a call that Forwarder did not serve.
+// is, as auth counts the attempts to log in by (AttemptAddr). A call that
+// Forwarder did not serve is an error.
 func callerAddr(ctx context.Context) (string, error) {
 	caller, ok := ctx.Value(callerKey{}).(string)
 	if !ok {
 		return "", errors.New("api: the call has no caller address: it was not served behind Forwarder")
 	}
+	return AttemptAddr(caller)
+}
+
+// AttemptAddr returns the address that auth counts the attempts to log in
+// of a caller at caller, an IP address without a port, by: IPv4 as it is,
+// and IPv6 as the /64 it is in, which a household's devices share. A caller
+// that is not an IP address is an error.
+func AttemptAddr(caller string) (string, error) {
 	ip, err := netip.ParseAddr(caller)
 	if err != nil {
 		return "", fmt.Errorf("api: the caller's address %q is not an IP address: %w", caller, err)

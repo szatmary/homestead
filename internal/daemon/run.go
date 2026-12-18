@@ -24,7 +24,9 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// Run runs this member until ctx ends: it serves its one port, exchanges
+// Run runs this member until ctx ends: it serves its one port, and its
+// loopback port, at which its machine pulls the registry's images
+// (registry.go), exchanges
 // heartbeats, samples its usage, renews its certificates when they need it
 // (renewCerts), announces itself on the local network, and finds its peers
 // there (findPeers), and runs the Doctor and its containers (runDoctor,
@@ -126,6 +128,10 @@ func (c *Core) runRole(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(fmt.Errorf("daemon: run: listen for QUIC on %s: %w", ln.Addr(), err), ln.Close())
 	}
+	pulls, err := c.cfg.Listen(c.cfg.RegistryAddr)
+	if err != nil {
+		return errors.Join(fmt.Errorf("daemon: run: listen for the registry's pulls on %s: %w", c.cfg.RegistryAddr, err), ln.Close(), pc.Close())
+	}
 	c.setPortAddr(boundPort)
 	c.listening.happened()
 
@@ -138,7 +144,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	// slow.
 	tasks, ctx := newTaskGroup(ctx)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.peerClient, c.heartbeatStatus, c.cfg.Log)
-	port := c.newPortServer(ctx, c.handler(runner, h))
+	port := c.newPortServer(ctx, c.handler(runner, h), c.enterRegistry(originLoopback))
 
 	tasks.start("the server", func() error {
 		if err := port.srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
@@ -149,6 +155,12 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("the QUIC server", func() error {
 		if err := port.quic.Serve(pc); !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("daemon: serve QUIC on %s: %w", c.cfg.ListenAddr, err)
+		}
+		return nil
+	})
+	tasks.start("the loopback server", func() error {
+		if err := port.pulls.Serve(pulls); !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("daemon: serve the registry's pulls on %s: %w", c.cfg.RegistryAddr, err)
 		}
 		return nil
 	})
@@ -261,7 +273,8 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //     serves the shares on this node (c.shares), and those of the Synced
 //     folders, which this node's services keep (c.shareRouter), compressed
 //     with zstd (transport.NodeCompression); the services' MirrorService,
-//     under servicesPrefix (intoServices); and then the public services,
+//     under servicesPrefix (intoServices), and their registry, under it
+//     too (intoRegistry); and then the public services,
 //     which a member reaches the leader's through, to relay a joining
 //     node's calls (join.Server), and to forward a public API call
 //     (api.Forwarder).
@@ -269,12 +282,12 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //     transport.ServicesServerName, goes to their calls to other nodes
 //     alone (fromServices).
 //   - Any other goes to the public services alone: JoinService, the public
-//     API (mountAPI), and the web page at "/" (webPage). The node-only
-//     services are not served on it.
+//     API (mountAPI), the registry at /v2/ (enterRegistry), and the web
+//     page at "/" (webPage). The node-only services are not served on it.
 //
 // A worker, which h is nil on, runs no services: its ShareService serves
 // its own shares alone, and every call under servicesPrefix, or with
-// transport.ServicesServerName, is refused (noServices).
+// transport.ServicesServerName, is refused (noServices, noRegistry).
 //
 // A peer's Heartbeat waits for what the answer carries
 // (afterHeartbeatReady); no other call does.
@@ -293,14 +306,16 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	publicMux := http.NewServeMux()
 	c.joins.Mount(publicMux)
 	c.mountAPI(publicMux, h)
+	publicMux.Handle("/v2/", c.enterRegistry(originPublic))
 	publicMux.Handle("/", webPage)
 
 	// Only a node that holds the store runs the services: a worker's port
-	// takes no call to or from them, and serves no Synced folder's share.
+	// takes no call to or from them, serves no Synced folder's share, and
+	// takes no node's call of the registry.
 	var shares pbconnect.ShareServiceHandler = c.shares
-	intoServices, fromServices := http.Handler(noServices), http.Handler(noServices)
+	intoServices, fromServices, intoRegistry := http.Handler(noServices), http.Handler(noServices), http.Handler(noRegistry)
 	if h != nil {
-		shares, intoServices, fromServices = c.shareRouter, c.intoServices(), c.fromServices()
+		shares, intoServices, fromServices, intoRegistry = c.shareRouter, c.intoServices(), c.fromServices(), c.intoRegistry()
 	}
 	node := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(node, c.peerService(runner, h))
@@ -312,6 +327,7 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	nodeMux.Handle(pbconnect.PeerServiceRenewCertProcedure, transport.RequireNode(c.verify, true, services))
 	nodeMux.Handle(pbconnect.PeerServiceHeartbeatProcedure, transport.RequireNode(c.verify, false, c.afterHeartbeatReady(services)))
 	nodeMux.Handle(servicesPrefix+"/", transport.RequireNode(c.verify, false, intoServices))
+	nodeMux.Handle(servicesPrefix+"/v2/", transport.RequireNode(c.verify, false, intoRegistry))
 	nodeMux.Handle("/", transport.RequireNode(c.verify, false, services))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -77,7 +77,7 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 // checkWorkload applies Check's rules of workload records to w, stored under
 // name, and returns what its file says.
 func checkWorkload(name string, w *pb.WorkloadRecord) (quadlet.Definition, error) {
-	if err := quadlet.CheckName(name); err != nil {
+	if err := quadlet.CheckWorkloadName(name); err != nil {
 		return quadlet.Definition{}, err
 	}
 	if w.GetKind() != WorkloadKindContainer {
@@ -96,7 +96,7 @@ func checkWorkload(name string, w *pb.WorkloadRecord) (quadlet.Definition, error
 // WorkloadValue returns the value of the workload record of the container
 // called name, created at created, whose definition is file, once the file
 // passes quadlet.Check: the error is that of quadlet.Check, Problems or
-// CheckName's, found with errors.As.
+// CheckWorkloadName's, found with errors.As.
 func WorkloadValue(name string, file []byte, created time.Time) ([]byte, error) {
 	if _, err := quadlet.Check(name, file); err != nil {
 		return nil, err

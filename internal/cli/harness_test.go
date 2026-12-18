@@ -102,14 +102,15 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 	t.Helper()
 	c, dir := clock.NewFake(time.Now()), shortDir(t)
 	return daemon.Config{
-		DataDir:    dir,
-		ListenAddr: freeAddr(t),
-		Hostname:   hostname,
-		Facts:      &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
-		Version:    testVersion,
-		Clock:      c,
-		Dialer:     &net.Dialer{},
-		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		DataDir:      dir,
+		ListenAddr:   freeAddr(t),
+		RegistryAddr: "127.0.0.1:0",
+		Hostname:     hostname,
+		Facts:        &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
+		Version:      testVersion,
+		Clock:        c,
+		Dialer:       &net.Dialer{},
+		Listen:       func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},

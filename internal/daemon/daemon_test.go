@@ -39,6 +39,7 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
@@ -104,14 +105,15 @@ func freeAddr(t *testing.T) string {
 // with the real network and clock c.
 func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 	return Config{
-		DataDir:    dir,
-		ListenAddr: freeAddr(t),
-		Hostname:   hostname,
-		Facts:      tier2,
-		Version:    testVersion,
-		Clock:      c,
-		Dialer:     &net.Dialer{},
-		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		DataDir:      dir,
+		ListenAddr:   freeAddr(t),
+		RegistryAddr: "127.0.0.1:0",
+		Hostname:     hostname,
+		Facts:        tier2,
+		Version:      testVersion,
+		Clock:        c,
+		Dialer:       &net.Dialer{},
+		Listen:       func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},
@@ -532,11 +534,25 @@ func TestResetPasswordGivesANewCode(t *testing.T) {
 	}
 }
 
+// registryInCharge waits until r, which leads, has put the registry's
+// folder in charge: its first write as a new cluster's leader.
+func (r *running) registryInCharge(t *testing.T) {
+	t.Helper()
+	r.await(t, "the leader puts the registry's folder in charge", func() bool {
+		all, err := records.SyncedAll(r.member(t).Store())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(all, func(s records.Synced) bool { return s.Name == records.RegistryName })
+	})
+}
+
 // Init and Join on a member are refused, naming the state, and leave every
 // file as it was (Review Focus 4).
 func TestInitWhenMemberRefused(t *testing.T) {
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
 	r.initialized(t)
+	r.registryInCharge(t)
 	before := dirHash(t, r.cfg.DataDir)
 	_, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{})
 	refused(t, "Init on a member", err, Member)
@@ -548,6 +564,7 @@ func TestInitWhenMemberRefused(t *testing.T) {
 func TestJoinWhenMemberRefused(t *testing.T) {
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
 	r.initialized(t)
+	r.registryInCharge(t)
 	before := dirHash(t, r.cfg.DataDir)
 	msgs, err := joined(t.Context(), r.client, freeAddr(t))
 	refused(t, "Join on a member", err, Member)
