@@ -24,6 +24,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/rootfix"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -73,6 +74,26 @@ func storageUnit(binary, dataDir, runDir string) []byte {
 		"Restart=always\n" +
 		"RestartSec=2s\n" +
 		"UMask=0077\n")
+}
+
+// clusterRegistryFile is the account's file that sends its Podman's pulls
+// of the cluster's own images, by the name containers give them
+// (registry.ClusterHost), to this node's loopback port
+// (registry.LoopbackAddr): plain HTTP, which Podman is told to take, on
+// loopback alone. A file in the account's own registries.conf.d adds this
+// one registry to the rest of Podman's configuration, and changes nothing
+// else.
+var clusterRegistryFile = []byte(Header + "\n" +
+	"[[registry]]\n" +
+	"prefix = \"" + registry.ClusterHost + "\"\n" +
+	"location = \"" + registry.LoopbackAddr + "\"\n" +
+	"insecure = true\n")
+
+// mapClusterRegistry writes clusterRegistryFile in the registries.conf.d
+// of the account whose home is home, unless it holds that already: changed
+// says whether it did (writeFileAt).
+func mapClusterRegistry(home string) (changed bool, err error) {
+	return writeFileAt(filepath.Join(home, ".config", "containers", "registries.conf.d", "homestead-registry.conf"), clusterRegistryFile)
 }
 
 // foreignFileError is a file that Homestead did not write, in the way of the

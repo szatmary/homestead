@@ -106,7 +106,8 @@ type Node struct {
 	// loopback for every machine.
 	pullsAddr string
 	// pulls is the HTTP transport of the machine's own calls to its
-	// loopback port, as the tests make them (pullsAt).
+	// loopback port, as its registry client (machineRegistry) and the
+	// tests (pullsAt) make them.
 	pulls *http.Transport
 }
 
@@ -359,7 +360,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Discoverer:    discoverer{lan: c.lan, node: n},
 		GPU:           n.gpu,
 		Engine:        n.engine,
-		Registry:      everyImage{},
+		Registry:      machineRegistry{cluster: &registry.Client{HTTP: &http.Client{Transport: n.pulls}, Cluster: "http://" + n.pullsAddr}},
 		StorageClient: n.storage.client(),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // a test node has no root's jobs
 		Services:      n.services,
@@ -689,9 +690,30 @@ func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.
 // registry.LoopbackAddr's.
 const loopbackPort = "7445"
 
-// everyImage is the image registry the machines reach: it publishes every
-// image for Linux on both CPU types the machines have (tierFacts), and each
-// image names imageFolders.
+// machineRegistry is the image registries a machine reads images from: the
+// cluster's own (registry.ClusterHost), at its node's loopback port,
+// through cluster; and every other, everyImage.
+type machineRegistry struct {
+	cluster *registry.Client
+}
+
+func (m machineRegistry) Platforms(ctx context.Context, image string) ([]registry.Platform, error) {
+	if registry.Host(image) == registry.ClusterHost {
+		return m.cluster.Platforms(ctx, image)
+	}
+	return everyImage{}.Platforms(ctx, image)
+}
+
+func (m machineRegistry) Folders(ctx context.Context, image string) ([]string, error) {
+	if registry.Host(image) == registry.ClusterHost {
+		return m.cluster.Folders(ctx, image)
+	}
+	return everyImage{}.Folders(ctx, image)
+}
+
+// everyImage is the image registry the machines reach, but the cluster's
+// own: it publishes every image for Linux on both CPU types the machines
+// have (tierFacts), and each image names imageFolders.
 type everyImage struct{}
 
 // imageFolders are the folders every image names.

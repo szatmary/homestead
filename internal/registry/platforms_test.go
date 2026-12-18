@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -409,4 +412,50 @@ func TestPlatformsBlobCarriesToken(t *testing.T) {
 	if blobAuth != "Bearer tk" {
 		t.Errorf("blob Authorization = %q", blobAuth)
 	}
+}
+
+// An image of the cluster's own registry, ClusterHost, is read from the
+// Cluster base, which a node's loopback port serves, over plain HTTP: never
+// from the host the name gives, which no DNS knows. Other images still go
+// to their hosts. A client with no Cluster can't read one.
+func TestClusterImagesAreReadFromTheClusterBase(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		writeJSON(w, OCIIndex, indexOf([3]string{"linux", "arm64", ""}))
+	}))
+	t.Cleanup(srv.Close)
+	base, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{HTTP: &http.Client{Transport: onlyTo{host: base.Host}}, Scheme: "https", Cluster: srv.URL}
+	got, err := c.Platforms(context.Background(), ClusterHost+"/team/app:1.0")
+	if want := []Platform{{"linux", "arm64", ""}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("Platforms of a cluster image = %+v, %v; want %+v", got, err, want)
+	}
+	if want := []string{"/v2/team/app/manifests/1.0"}; !slices.Equal(asked, want) {
+		t.Errorf("the cluster base was asked for %q, want %q", asked, want)
+	}
+
+	if _, err := (&Client{HTTP: c.HTTP, Scheme: "https"}).Platforms(context.Background(), ClusterHost+"/team/app:1.0"); err == nil || !strings.Contains(err.Error(), "Cluster") {
+		t.Errorf("Platforms of a cluster image with no Cluster = %v, want an error naming it", err)
+	}
+	if _, err := c.Platforms(context.Background(), "example.test/app:1"); err == nil || !strings.Contains(err.Error(), "https://example.test/v2/app/manifests/1") {
+		t.Errorf("Platforms of a public image = %v, want it asked of its own host", err)
+	}
+	if len(asked) != 1 {
+		t.Errorf("the cluster base was asked for %q, want the cluster image's manifest alone", asked)
+	}
+}
+
+// onlyTo is a RoundTripper that makes calls to host alone, and refuses the
+// others, naming their URL.
+type onlyTo struct{ host string }
+
+func (o onlyTo) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != o.host {
+		return nil, fmt.Errorf("the test reaches %s alone, not %s", o.host, req.URL)
+	}
+	return http.DefaultTransport.RoundTrip(req)
 }

@@ -183,7 +183,7 @@ func runDaemon(args []string) (err error) {
 		Discoverer:    lan,
 		GPU:           nodeinfo.DetectGPU(),
 		Engine:        engine,
-		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
+		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https", Cluster: "http://" + registry.LoopbackAddr},
 		StorageClient: storage.NewLocalClient(dataDir),
 		FixHelper:     daemon.RunFixHelper,
 		Services:      supervisor,

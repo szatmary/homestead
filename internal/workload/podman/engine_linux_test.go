@@ -1,6 +1,7 @@
 package podman
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/binary"
@@ -848,17 +849,23 @@ func TestWriteResolvesBindSources(t *testing.T) {
 }
 
 // The engine's quadlet directory, its generator and its
-// log directory, which Write creates 0700.
+// log directory, which Write creates 0700; and the account's file that has
+// its Podman pull the cluster's images from the loopback port, which New
+// writes.
 func TestEngineDirectories(t *testing.T) {
-	e, ok := mustNew(t, "/d").(*engine)
+	home := t.TempDir()
+	e, ok := mustNew(t, home).(*engine)
 	if !ok {
 		t.Fatal("New does not return the Linux engine")
 	}
-	if e.dir != "/d/.config/containers/systemd" || e.logDir != "/d/logs" {
+	if e.dir != filepath.Join(home, ".config/containers/systemd") || e.logDir != filepath.Join(home, "logs") {
 		t.Errorf("dir = %q, logDir = %q", e.dir, e.logDir)
 	}
 	if e.generatorPath != "/usr/lib/systemd/user-generators/podman-user-generator" || !slices.Equal(e.generatorArgs, []string{"--user", "--dryrun"}) {
 		t.Errorf("generator = %q %q", e.generatorPath, e.generatorArgs)
+	}
+	if got, err := os.ReadFile(filepath.Join(home, ".config/containers/registries.conf.d/homestead-registry.conf")); err != nil || !bytes.Equal(got, clusterRegistryFile) {
+		t.Errorf("the account's registry file holds %q, %v; want %q", got, err, clusterRegistryFile)
 	}
 
 	data := t.TempDir()
@@ -922,8 +929,9 @@ func TestNewRefusesAnOddDataDir(t *testing.T) {
 			t.Errorf("New(%q) = no error, want one", dir)
 		}
 	}
-	if _, err := New("/var/lib/homestead"); err != nil {
-		t.Errorf("New(/var/lib/homestead) = %v", err)
+	home := t.TempDir()
+	if _, err := New(home); err != nil {
+		t.Errorf("New(%s) = %v", home, err)
 	}
 }
 
@@ -931,6 +939,7 @@ func TestNewRefusesAnOddDataDir(t *testing.T) {
 // none, or an odd one, there is no engine; with one, the mount points are in
 // it.
 func TestNewTakesTheRunDirFromTheRuntimeFolder(t *testing.T) {
+	home := t.TempDir()
 	for runtime, want := range map[string]string{
 		"":                 "XDG_RUNTIME_DIR is not set",
 		"run/user/990":     `XDG_RUNTIME_DIR "run/user/990" is not an absolute path`,
@@ -938,12 +947,12 @@ func TestNewTakesTheRunDirFromTheRuntimeFolder(t *testing.T) {
 		"/run/user/990/..": `XDG_RUNTIME_DIR "/run/user/990/.." is not a clean path`,
 	} {
 		t.Setenv("XDG_RUNTIME_DIR", runtime)
-		if _, err := New("/var/lib/homestead"); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := New(home); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("XDG_RUNTIME_DIR=%q: New = %v, want an error naming %q", runtime, err, want)
 		}
 	}
 	t.Setenv("XDG_RUNTIME_DIR", "/run/user/990")
-	e, err := New("/var/lib/homestead")
+	e, err := New(home)
 	if err != nil {
 		t.Fatal(err)
 	}

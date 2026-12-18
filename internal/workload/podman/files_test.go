@@ -286,6 +286,37 @@ func TestWriteFile(t *testing.T) {
 	}
 }
 
+// The account's Podman pulls the cluster's images, by the name containers
+// give them, from the loopback port, over plain HTTP: the file that says
+// so is written once, and left alone while it holds that.
+func TestTheAccountsPodmanMapsTheClusterName(t *testing.T) {
+	home := t.TempDir()
+	changed, err := mapClusterRegistry(home)
+	if err != nil || !changed {
+		t.Fatalf("mapClusterRegistry = %v, %v; want the file written", changed, err)
+	}
+	path := filepath.Join(home, ".config", "containers", "registries.conf.d", "homestead-registry.conf")
+	const want = "# Written by Homestead; changes made here are overwritten.\n" +
+		"[[registry]]\n" +
+		"prefix = \"registry.homestead.internal\"\n" +
+		"location = \"127.0.0.1:7445\"\n" +
+		"insecure = true\n"
+	if got, err := os.ReadFile(path); err != nil || string(got) != want {
+		t.Fatalf("the file holds %q, %v; want %q", got, err, want)
+	}
+	written, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err = mapClusterRegistry(home)
+	if err != nil || changed {
+		t.Fatalf("mapClusterRegistry again = %v, %v; want the file left alone", changed, err)
+	}
+	if again, err := os.Stat(path); err != nil || !os.SameFile(written, again) || !again.ModTime().Equal(written.ModTime()) {
+		t.Errorf("the file was written again: %v, %v", again, err)
+	}
+}
+
 func TestRemoveFile(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "homestead-a.container", Header+"\n")

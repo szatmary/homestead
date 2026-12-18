@@ -102,7 +102,10 @@ type engine struct {
 // folder, $XDG_RUNTIME_DIR, which the daemon's unit sets, as rootless Podman
 // needs it. It is an error if XDG_RUNTIME_DIR is not set, if it or dataDir
 // is not an absolute, clean path of letters, digits, "/", ".", "_" and "-",
-// or if this program can't be found, which the storage-client runs.
+// or if this program can't be found, which the storage-client runs. Once
+// all of that is found, it has the account's Podman pull the cluster's own
+// images from this node's loopback port (mapClusterRegistry), and fails if
+// it can't.
 func New(dataDir string) (workload.Engine, error) {
 	if err := validateDataDir(dataDir); err != nil {
 		return nil, err
@@ -124,6 +127,9 @@ func New(dataDir string) (workload.Engine, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("find this program: %w", err)
+	}
+	if _, err := mapClusterRegistry(dataDir); err != nil {
+		return nil, fmt.Errorf("have the account's Podman pull the cluster's images from this node: %w", err)
 	}
 	e := newEngine(dataDir, nodefiles.RunDir(runtime))
 	e.account, e.accountUID, e.binary = u.Username, u.Uid, binary

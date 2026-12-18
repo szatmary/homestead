@@ -10,6 +10,13 @@ import (
 // docker.io only names the registry.
 const dockerHubAPIHost = "registry-1.docker.io"
 
+// ClusterHost is the host of the cluster's own registry in an image's name,
+// as a container file names one of its images. No DNS knows it: each node
+// reaches the registry on its loopback port (LoopbackAddr), where its
+// Podman is told the name goes, and the leader reads the images there too
+// (Client's Cluster).
+const ClusterHost = "registry.homestead.internal"
+
 // reference is an image name split into the parts a registry request needs.
 type reference struct {
 	// apiHost is the host to send requests to.

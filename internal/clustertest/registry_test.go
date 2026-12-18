@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/daemon"
@@ -376,4 +377,49 @@ func TestAPlannedRemoveMovesTheRegistrysCharge(t *testing.T) {
 		pullsAt(t, b).pulled("team/app", "1.0", img)
 		c.pushesAt(t, w, browserAddr).pulled("team/app", "1.0", img)
 	})
+}
+
+// The leader reads the platforms of a container's image in the cluster's
+// registry through its loopback port: one not pushed yet is an error, and
+// the container waits, unplaced; once an index of it for arm64 and amd64
+// is pushed, the next read finds both, and the container is placed.
+func TestTheLeaderReadsClusterImagesPlatforms(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, _, w := registryCluster(t)
+		writeWorkload(t, a, "app", []byte("[Homestead]\nCopies=1\n\n[Container]\nImage="+registry.ClusterHost+"/team/app:1.0\n"))
+		c.Eventually(func() bool { return platformsError(t, a, "app") != "" }, "the leader records no error reading app's platforms")
+		if got := assignedTo(t, a, "app"); len(got) != 0 {
+			t.Fatalf("app, whose image isn't pushed, is placed on %v", got)
+		}
+
+		c.pushesAt(t, w, browserAddr).pushIndex(t, "team/app", "1.0", map[string]image{
+			"arm64": imageFor(t, "arm64", "the arm64 layer"),
+			"amd64": imageFor(t, "amd64", "the amd64 layer"),
+		})
+		c.Advance(platformsRetry)
+		c.Eventually(func() bool { return len(assignedTo(t, a, "app")) == 1 }, "the leader does not place app once its image is pushed")
+		if got := platformsError(t, a, "app"); got != "" {
+			t.Errorf("app's platforms error is %q once its image is pushed, want none", got)
+		}
+	})
+}
+
+// platformsRetry is how long after a failed read the leader reads an
+// image's platforms again (daemon's platformsRetry), and a round more.
+const platformsRetry = 10*time.Minute + oneRound
+
+// platformsError returns the error of the last read of the platforms of
+// the container name's image, as n's assignment record of it holds it: ""
+// for none, or no record.
+func platformsError(t *testing.T, n *Node, name string) string {
+	t.Helper()
+	all, err := records.Assignments(n.Core.Store())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(all, func(a records.Assignment) bool { return a.Name == name })
+	if i < 0 {
+		return ""
+	}
+	return all[i].Rec.GetPlatformsError()
 }

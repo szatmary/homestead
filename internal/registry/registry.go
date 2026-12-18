@@ -7,6 +7,7 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -43,6 +44,9 @@ type Client struct {
 	HTTP *http.Client
 	// Scheme is "https"; tests serve a registry over "http".
 	Scheme string
+	// Cluster is the base URL that the images of the cluster's own registry
+	// (ClusterHost) are read from: "http://" and this node's LoopbackAddr.
+	Cluster string
 }
 
 // repository is where one image's manifests and blobs are in its registry,
@@ -57,19 +61,34 @@ type repository struct {
 // the manifest image names, and names both in its error.
 func readImage[T any](ctx context.Context, c *Client, image, what string, read func(context.Context, repository, string) (T, error)) (T, error) {
 	var zero T
-	if c.Scheme == "" {
-		return zero, fmt.Errorf("reading the %s of %s: the client has no Scheme", what, image)
-	}
 	ref, err := parseReference(image)
 	if err != nil {
 		return zero, err
 	}
-	r := repository{s: &session{client: c}, base: fmt.Sprintf("%s://%s/v2/%s", c.Scheme, ref.apiHost, ref.repository)}
+	base, err := c.baseOf(ref)
+	if err != nil {
+		return zero, fmt.Errorf("reading the %s of %s: %w", what, image, err)
+	}
+	r := repository{s: &session{client: c}, base: base + "/v2/" + ref.repository}
 	v, err := read(ctx, r, ref.tagOrDigest)
 	if err != nil {
 		return zero, fmt.Errorf("reading the %s of %s: %w", what, image, err)
 	}
 	return v, nil
+}
+
+// baseOf returns the URL of the registry that ref names: Cluster for the
+// cluster's own (ClusterHost), and its host, by Scheme, for any other.
+func (c *Client) baseOf(ref reference) (string, error) {
+	switch {
+	case ref.apiHost == ClusterHost && c.Cluster == "":
+		return "", fmt.Errorf("the client has no Cluster to read %s's images from", ClusterHost)
+	case ref.apiHost == ClusterHost:
+		return c.Cluster, nil
+	case c.Scheme == "":
+		return "", errors.New("the client has no Scheme")
+	}
+	return c.Scheme + "://" + ref.apiHost, nil
 }
 
 // manifest fetches the manifest tagOrDigest names: an index, as index says,
