@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
@@ -38,16 +39,17 @@ import (
 // push waits for the other copies as it goes, not all at its end.
 const SyncEvery = 32 << 20
 
-// BlobGrace is how long a blob or manifest that nothing names is kept after
-// it was written: a push under way uploads its layers before the manifest
-// that names them. A finished blob keeps the age of its upload's last write,
-// as Files can't set a file's time. A push uploads its layers at once, and
-// its small ones finish long before a large one, so no blob is swept while
-// any upload was written within BlobGrace: a registry pushed to with no
-// pause as long frees no blob until one comes. An upload left idle over
-// BlobGrace, then finished with no last chunk, may still be swept before
-// its manifest is put. That push then fails with MANIFEST_BLOB_UNKNOWN, and
-// a retry uploads it again.
+// BlobGrace is how long the registry goes unwritten before the sweep
+// deletes what nothing names. A push under way uploads its layers, and puts
+// an index's manifests, before the manifest or the index that names them;
+// it uploads its layers at once, and its small ones finish long before a
+// large one; and a blob keeps the time of its upload's last write, as Files
+// can't set a file's time. So nothing is deleted while any upload, blob or
+// manifest was written within BlobGrace: a registry pushed to with no pause
+// as long frees nothing until one comes. A push that writes nothing within
+// BlobGrace of its manifest, as one whose layers are all here already, or
+// one idle that long, may have them swept before its manifest is put. It
+// then fails with MANIFEST_BLOB_UNKNOWN, and a retry uploads them again.
 const BlobGrace = time.Hour
 
 // UploadGrace is how long an unfinished upload is kept after its last write.
@@ -143,16 +145,24 @@ var routes = []struct {
 
 // ErrUnavailable, wrapped in the error of a call of Files, says the folder
 // can't be reached through it any more, as when another server serves it
-// now: the client is answered 503 UNAVAILABLE, and retries.
+// now; wrapped in the read error of a call's body, that the server stops:
+// the client is answered 503 UNAVAILABLE, and retries.
 var ErrUnavailable = errors.New("the registry's folder can't be reached here any more")
 
 // ServeHTTP serves /v2/..., answering every failure with the protocol's
 // error. A failure the protocol has no code for is logged, and answered 500
 // saying only "internal error", as the daemon answers its own: the client
-// learns nothing of the node. Neither of these is a failure of the
-// registry's: a folder that can't be reached any more (ErrUnavailable),
-// answered 503; and a body that can't be read (bodyError), its client's,
-// logged at Info, and answered 400.
+// learns nothing of the node. These are no failures of the registry's, and
+// are logged at Info, their answers too saying nothing of the node:
+//   - a folder that can't be reached any more (ErrUnavailable), answered
+//     503;
+//   - a body that can't be read (bodyError), its client's, answered 400.
+//
+// A full disk (ENOSPC) is logged at Warn, whatever the answer, which is 413
+// unless the folder can't be reached either. The distribution spec has no
+// code for it: BLOB_UPLOAD_INVALID says the upload can't go on. 413 says the
+// server can't take what was sent, and is a 4xx: Podman's and Docker's
+// clients show the message of a 4xx alone.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Docker's client reads it to know it talks to a version 2 registry.
 	w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
@@ -161,16 +171,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		return
 	}
+	full := errors.Is(err, syscall.ENOSPC)
+	if full {
+		s.log.Warn("the registry's disk is full", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
 	var pe *protocolError
 	var be *bodyError
 	switch {
 	case errors.As(err, &pe):
 	case errors.Is(err, ErrUnavailable):
-		pe = &protocolError{http.StatusServiceUnavailable, CodeUnavailable, err.Error()}
+		s.log.Info("a registry call was answered unavailable", "method", r.Method, "path", r.URL.Path, "err", err)
+		pe = &protocolError{http.StatusServiceUnavailable, CodeUnavailable, "the registry can't be reached here now: try again"}
+	case full:
+		pe = &protocolError{http.StatusRequestEntityTooLarge, codeBlobUploadInvalid, "no space on the node in charge"}
 	case errors.As(err, &be):
 		s.log.Info("a registry call's body was cut short", "method", r.Method, "path", r.URL.Path, "err", be.err)
 		// SIZE_INVALID, as the body is shorter than its client said it is.
-		pe = &protocolError{http.StatusBadRequest, codeSizeInvalid, be.Error()}
+		pe = &protocolError{http.StatusBadRequest, codeSizeInvalid, "the call's body was cut short"}
 	default:
 		s.log.Error("registry call failed", "method", r.Method, "path", r.URL.Path, "err", err)
 		pe = &protocolError{http.StatusInternalServerError, CodeUnknown, "internal error"}
@@ -179,12 +196,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // clientBody is a call's body, whose read failures are its client's
-// (bodyError): its client went away, or sent the body wrong.
+// (bodyError): its client went away, or sent the body wrong. One that
+// fails unavailable (ErrUnavailable), as the server stops, isn't.
 type clientBody struct{ io.ReadCloser }
 
 func (b clientBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
-	if err != nil && err != io.EOF {
+	if err != nil && err != io.EOF && !errors.Is(err, ErrUnavailable) {
 		err = &bodyError{err}
 	}
 	return n, err

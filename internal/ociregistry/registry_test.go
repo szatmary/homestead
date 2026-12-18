@@ -538,25 +538,34 @@ type goneFile struct{ ReadFile }
 
 func (goneFile) ReadAt([]byte, int64) (int, error) { return 0, errGone }
 
+// unavailableMessage is the message of every 503 the registry answers: it
+// says nothing of the node.
+const unavailableMessage = "the registry can't be reached here now: try again"
+
 // A folder that can't be reached any more is no failure of the registry's:
-// a call is answered 503 UNAVAILABLE, which the client retries, and a blob
-// whose answer it cuts short is logged as that, neither as a failure.
+// a call is answered 503 UNAVAILABLE, which the client retries, saying
+// nothing of why, which is logged; and a blob whose answer it cuts short is
+// logged as that. Each is logged at INFO, neither as a failure.
 func TestAFolderNoLongerReachedIsUnavailable(t *testing.T) {
 	dir := dirFiles(t.TempDir())
 	r, _ := serve(t, dir, clock.Real())
 	d := r.pushBlob("team/app", []byte("0123456789"))
 	lines := &logtest.Lines{}
-	srv := httptest.NewServer(New(goneFiles{dir}, clock.Real(), slog.New(lines)))
-	t.Cleanup(srv.Close)
-	gone := testRegistry{t, srv.URL}
+	gone, _ := loggedRegistry(t, goneFiles{dir}, lines)
 
 	resp, body := gone.call("GET", "/v2/team/app/tags/list", nil)
 	wantError(t, resp, body, http.StatusServiceUnavailable, CodeUnavailable)
+	if got := errorMessage(t, body); got != unavailableMessage {
+		t.Errorf("the 503 says %q, want only %q", got, unavailableMessage)
+	}
 	if _, _, err := gone.send("GET", "/v2/team/app/blobs/"+d, nil); err == nil {
 		t.Errorf("GET of the blob read whole, want it cut short")
 	}
-	if logged := lines.Take(); len(logged) != 1 || !strings.HasPrefix(logged[0], "INFO a blob's answer was cut short") {
-		t.Errorf("logged %q, want the blob's answer cut short alone, at INFO", logged)
+	logged := lines.Take()
+	if len(logged) != 2 ||
+		!strings.HasPrefix(logged[0], "INFO a registry call was answered unavailable") || !strings.Contains(logged[0], "another server serves it") ||
+		!strings.HasPrefix(logged[1], "INFO a blob's answer was cut short") {
+		t.Errorf("logged %q, want the 503 and why, then the blob's answer cut short, each at INFO", logged)
 	}
 }
 
@@ -846,10 +855,18 @@ func errorMessage(t *testing.T, body []byte) string {
 
 // fullDisk is a Files whose disk is full once a file opened to append to
 // holds size bytes: a write past them fails with ENOSPC, as a full disk's
-// does.
+// does. With removeErr set, every Remove fails with it.
 type fullDisk struct {
 	Files
-	size int64
+	size      int64
+	removeErr error
+}
+
+func (d fullDisk) Remove(name string) error {
+	if d.removeErr != nil {
+		return d.removeErr
+	}
+	return d.Files.Remove(name)
 }
 
 func (d fullDisk) Append(name string) (WriteFile, error) {
@@ -880,29 +897,50 @@ func (f *fullFile) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// wantNoSpace checks that resp answered that the disk is full, in the
+// protocol's error, with a status whose message the client shows.
+func wantNoSpace(t *testing.T, resp *http.Response, body []byte) {
+	t.Helper()
+	wantError(t, resp, body, http.StatusRequestEntityTooLarge, "BLOB_UPLOAD_INVALID")
+	if got, want := errorMessage(t, body), "no space on the node in charge"; got != want {
+		t.Errorf("%s %s says %q, want %q", resp.Request.Method, resp.Request.URL.Path, got, want)
+	}
+}
+
+// wantFullDiskLogged checks that lines are calls warning of the full disk,
+// one for each of calls, and nothing else.
+func wantFullDiskLogged(t *testing.T, lines []string, calls int) {
+	t.Helper()
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "WARN the registry's disk is full") || !strings.Contains(line, "no space left on device") {
+			t.Errorf("logged %q, want a warning of the full disk", line)
+		}
+	}
+	if len(lines) != calls {
+		t.Errorf("logged %q, want a warning of the full disk for each of %d calls", lines, calls)
+	}
+}
+
 // An upload that fills the disk is deleted at once, rather than kept a day
-// on every copy of the folder, and its client is told why in the protocol's
-// error, with a status whose message it shows.
+// on every copy of the folder, its client is told why, and the full disk is
+// logged.
 func TestAnUploadThatFillsTheDiskIsDeleted(t *testing.T) {
 	dir := t.TempDir()
 	lines := &logtest.Lines{}
-	r, _ := loggedRegistry(t, fullDisk{dirFiles(dir), 16}, lines)
+	r, _ := loggedRegistry(t, fullDisk{Files: dirFiles(dir), size: 16}, lines)
 
 	location := r.startUpload("team/app")
 	resp, body := r.call("PATCH", location, []byte("ten bytes!"))
 	wantStatus(t, resp, body, http.StatusAccepted)
 	resp, body = r.call("PATCH", location, []byte("ten more.."))
-	wantError(t, resp, body, http.StatusRequestEntityTooLarge, "BLOB_UPLOAD_INVALID")
-	if got, want := errorMessage(t, body), "no space on the node in charge"; got != want {
-		t.Errorf("the full disk's error says %q, want %q", got, want)
-	}
+	wantNoSpace(t, resp, body)
 	resp, body = r.call("GET", location, nil)
 	wantError(t, resp, body, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN")
 
 	// Whole in the POST, too.
 	big := []byte("a blob larger than the disk's room")
 	resp, body = r.call("POST", "/v2/team/app/blobs/uploads/?digest="+sha(big), big)
-	wantError(t, resp, body, http.StatusRequestEntityTooLarge, "BLOB_UPLOAD_INVALID")
+	wantNoSpace(t, resp, body)
 
 	left, err := os.ReadDir(filepath.Join(dir, uploadsDir))
 	if err != nil {
@@ -911,15 +949,71 @@ func TestAnUploadThatFillsTheDiskIsDeleted(t *testing.T) {
 	for _, e := range left {
 		t.Errorf("the full disk left the upload file %s", e.Name())
 	}
-	for _, line := range lines.Take() {
-		if !strings.HasPrefix(line, "WARN an upload filled the registry's disk, and was deleted") {
-			t.Errorf("logged %q, want a warning of the full disk alone", line)
-		}
+	wantFullDiskLogged(t, lines.Take(), 2)
+}
+
+// noRoom is a Files on a disk with no room for another file: a file made
+// anew, or a blob renamed into its folder, fails with ENOSPC.
+type noRoom struct{ Files }
+
+func (noRoom) Create(name string) (WriteFile, error) {
+	return nil, &fs.PathError{Op: "create", Path: name, Err: syscall.ENOSPC}
+}
+
+func (f noRoom) Rename(from, to string) error {
+	if strings.HasPrefix(to, blobsDir+"/") {
+		return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.ENOSPC}
+	}
+	return f.Files.Rename(from, to)
+}
+
+// A disk with no room left fails an upload as it starts, or as it
+// finishes, as it fails a chunk: the client is told the disk is full, the
+// upload that can't finish is deleted, and the full disk is logged.
+func TestAFullDiskFailsAnUploadsStartAndFinish(t *testing.T) {
+	dir := dirFiles(t.TempDir())
+	r, _ := serve(t, dir, clock.Real())
+	layer := []byte("a layer the disk has no room for")
+	location := r.startUpload("team/app")
+	resp, body := r.call("PATCH", location, layer)
+	wantStatus(t, resp, body, http.StatusAccepted)
+
+	lines := &logtest.Lines{}
+	full, _ := loggedRegistry(t, noRoom{dir}, lines)
+	resp, body = full.call("POST", "/v2/team/app/blobs/uploads/", nil)
+	wantNoSpace(t, resp, body)
+	resp, body = full.call("PUT", location+"?digest="+sha(layer), nil)
+	wantNoSpace(t, resp, body)
+	resp, body = r.call("GET", location, nil)
+	wantError(t, resp, body, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN")
+	wantFullDiskLogged(t, lines.Take(), 2)
+}
+
+// A full disk is logged though the upload it failed can't be deleted, as
+// the folder can't be reached any more either: the call is answered 503,
+// which its client retries.
+func TestAFullDiskIsLoggedWhenTheFolderIsGoneToo(t *testing.T) {
+	lines := &logtest.Lines{}
+	r, _ := loggedRegistry(t, fullDisk{Files: dirFiles(t.TempDir()), size: 4, removeErr: errGone}, lines)
+	location := r.startUpload("team/app")
+	resp, body := r.call("PATCH", location, []byte("more than four bytes"))
+	wantError(t, resp, body, http.StatusServiceUnavailable, CodeUnavailable)
+	if got := errorMessage(t, body); got != unavailableMessage {
+		t.Errorf("the 503 says %q, want only %q", got, unavailableMessage)
+	}
+	logged := lines.Take()
+	if len(logged) != 2 {
+		t.Fatalf("logged %q, want the full disk, then the 503", logged)
+	}
+	wantFullDiskLogged(t, logged[:1], 1)
+	if !strings.HasPrefix(logged[1], "INFO a registry call was answered unavailable") {
+		t.Errorf("logged %q, want the 503, at INFO", logged[1])
 	}
 }
 
 // A call whose client goes away while it sends its body is the client's
-// failure, not the registry's: it is logged at INFO, not as an ERROR.
+// failure, not the registry's: it is logged at INFO, not as an ERROR, and
+// its answer says nothing of the read's failure, which the log has.
 func TestABodyCutShortIsTheClients(t *testing.T) {
 	lines := &logtest.Lines{}
 	r, s := loggedRegistry(t, dirFiles(t.TempDir()), lines)
@@ -936,6 +1030,9 @@ func TestABodyCutShortIsTheClients(t *testing.T) {
 		resp := rec.Result()
 		resp.Request = req
 		wantError(t, resp, rec.Body.Bytes(), http.StatusBadRequest, "SIZE_INVALID")
+		if got, want := errorMessage(t, rec.Body.Bytes()), "the call's body was cut short"; got != want {
+			t.Errorf("%s %s says %q, want only %q", req.Method, req.URL.Path, got, want)
+		}
 	}
 	logged := lines.Take()
 	if len(logged) != 2 {
@@ -945,6 +1042,23 @@ func TestABodyCutShortIsTheClients(t *testing.T) {
 		if !strings.HasPrefix(line, "INFO a registry call's body was cut short") || !strings.Contains(line, "the client went away") {
 			t.Errorf("logged %q, want the body cut short, at INFO", line)
 		}
+	}
+}
+
+// A body whose read fails unavailable, as the server stops reading it, is
+// no failure of its client's: the call is answered 503, which the client
+// retries.
+func TestABodyTheServerStopsReadingIsUnavailable(t *testing.T) {
+	lines := &logtest.Lines{}
+	r, s := loggedRegistry(t, dirFiles(t.TempDir()), lines)
+	req := httptest.NewRequest("PATCH", r.startUpload("team/app"), io.MultiReader(strings.NewReader("half a chunk"), iotest.ErrReader(errGone)))
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	resp := rec.Result()
+	resp.Request = req
+	wantError(t, resp, rec.Body.Bytes(), http.StatusServiceUnavailable, CodeUnavailable)
+	if logged := lines.Take(); len(logged) != 1 || !strings.HasPrefix(logged[0], "INFO a registry call was answered unavailable") || strings.Contains(logged[0], "cut short") {
+		t.Errorf("logged %q, want the 503 alone, not a body cut short", logged)
 	}
 }
 

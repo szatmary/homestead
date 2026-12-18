@@ -206,13 +206,14 @@ func randomBytes(n int) []byte {
 // localRegistry is the registry of services that run in the test's own
 // process, whose synced folders and registry the test reaches: SetSynced has
 // made this node the owner of the registry's folder, with no other copy, and
-// the registry is served as the port serves it, behind the token, over TLS
-// and HTTP/2, once its copy in charge is open.
+// the registry is served as the port serves it, its calls kept (calls),
+// behind the token, over TLS and HTTP/2, once its copy in charge is open.
 type localRegistry struct {
 	registryClient
 	self   uuid.UUID
 	synced *synced
 	reg    *clusterRegistry
+	calls  *callsUnderWay
 }
 
 // newLocalRegistry runs the registry of services whose synced folders keep
@@ -222,8 +223,8 @@ func newLocalRegistry(t *testing.T, clk clock.Clock, log *slog.Logger) *localReg
 	s := newSynced(t.TempDir(), testDaemonAddr, &http.Client{Transport: noDaemon{}}, log)
 	s.clock = clk
 	t.Cleanup(s.close)
-	l := &localRegistry{self: uuid.New(), synced: s, reg: newClusterRegistry(s, log)}
-	srv := httptest.NewUnstartedServer(requireRegistryToken(testToken, l.reg))
+	l := &localRegistry{self: uuid.New(), synced: s, reg: newClusterRegistry(s, log), calls: &callsUnderWay{reading: map[*readEnd]struct{}{}}}
+	srv := httptest.NewUnstartedServer(l.calls.track(requireRegistryToken(testToken, l.reg)))
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -366,34 +367,35 @@ func TestAPushFailsCleanlyWhenTheCopyMoves(t *testing.T) {
 	r.wantRead("/v2/team/app/blobs/"+digestOf(layer), layer)
 }
 
-// A PATCH under way as its copy closes, the charge moving to another node,
-// is answered as one after the move is, 503 UNAVAILABLE, which its client
-// retries: it is no failure of the registry's, and nothing logs it as one.
-func TestAPushUnderWayAsItsCopyClosesIsUnavailable(t *testing.T) {
-	lines := &logtest.Lines{}
-	l := newLocalRegistry(t, clock.Real(), slog.New(lines))
-	open := l.synced.copyInCharge(registryKey)
+// patchAnswer is the answer to a PATCH under way.
+type patchAnswer struct {
+	resp *http.Response
+	body []byte
+	err  error
+}
+
+// patchUnderWay starts a PATCH of a new upload to team/app, and returns
+// once its first MiB is in the copy in charge: the rest of its chunk is
+// sent on send, and its answer comes on answered.
+func (l *localRegistry) patchUnderWay() (send *io.PipeWriter, answered <-chan patchAnswer) {
+	t := l.t
+	t.Helper()
 	loc := l.startUpload("team/app")
 	chunks, send := io.Pipe()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPatch, l.addr+loc, chunks)
 	if err != nil {
 		t.Fatal(err)
 	}
-	type answer struct {
-		resp *http.Response
-		body []byte
-		err  error
-	}
-	answered := make(chan answer, 1)
+	answers := make(chan patchAnswer, 1)
 	go func() {
 		resp, err := l.client.Do(req)
 		if err != nil {
-			answered <- answer{err: err}
+			answers <- patchAnswer{err: err}
 			return
 		}
 		defer resp.Body.Close()
 		body, err := io.ReadAll(resp.Body)
-		answered <- answer{resp, body, err}
+		answers <- patchAnswer{resp, body, err}
 	}()
 	// The registry writes a chunk to the copy a MiB at a time: once the
 	// first MiB is in the copy, the PATCH is under way on it.
@@ -405,6 +407,33 @@ func TestAPushUnderWayAsItsCopyClosesIsUnavailable(t *testing.T) {
 		info, err := os.Stat(uploaded)
 		return err == nil && info.Size() == 1<<20
 	})
+	return send, answers
+}
+
+// wantUnavailable checks that a, a PATCH's answer, is 503 UNAVAILABLE, and
+// that lines log no error, nor a body cut short: neither is a failure, the
+// client's nor the registry's.
+func wantUnavailable(t *testing.T, a patchAnswer, lines []string) {
+	t.Helper()
+	if a.err != nil {
+		t.Fatal(a.err)
+	}
+	wantError(t, a.resp, a.body, http.StatusServiceUnavailable, ociregistry.CodeUnavailable)
+	for _, line := range lines {
+		if strings.HasPrefix(line, "ERROR ") || strings.Contains(line, "body was cut short") {
+			t.Errorf("logged %q, want neither an error nor a body cut short", line)
+		}
+	}
+}
+
+// A PATCH under way as its copy closes, the charge moving to another node,
+// is answered as one after the move is, 503 UNAVAILABLE, which its client
+// retries: it is no failure of the registry's, and nothing logs it as one.
+func TestAPushUnderWayAsItsCopyClosesIsUnavailable(t *testing.T) {
+	lines := &logtest.Lines{}
+	l := newLocalRegistry(t, clock.Real(), slog.New(lines))
+	open := l.synced.copyInCharge(registryKey)
+	send, answered := l.patchUnderWay()
 
 	other := uuid.New()
 	moved := registryFolder(other, 2, l.self, other)
@@ -424,16 +453,23 @@ func TestAPushUnderWayAsItsCopyClosesIsUnavailable(t *testing.T) {
 	if err := send.Close(); err != nil {
 		t.Fatal(err)
 	}
+	wantUnavailable(t, <-answered, lines.Take())
+}
+
+// A PATCH under way as the services stop, which end the reading of every
+// call (callsUnderWay.endReading), is answered 503 UNAVAILABLE, which its
+// client retries at the services in charge then: not as a body its client
+// cut short.
+func TestAPushUnderWayAsTheServicesStopIsUnavailable(t *testing.T) {
+	lines := &logtest.Lines{}
+	l := newLocalRegistry(t, clock.Real(), slog.New(lines))
+	send, answered := l.patchUnderWay()
+	l.calls.endReading()
 	a := <-answered
-	if a.err != nil {
-		t.Fatal(a.err)
+	if err := send.Close(); err != nil {
+		t.Fatal(err)
 	}
-	wantError(t, a.resp, a.body, http.StatusServiceUnavailable, ociregistry.CodeUnavailable)
-	for _, line := range lines.Take() {
-		if strings.HasPrefix(line, "ERROR ") {
-			t.Errorf("logged %q, want no error", line)
-		}
-	}
+	wantUnavailable(t, a, lines.Take())
 }
 
 // The services in charge of the registry's folder sweep it as each tick

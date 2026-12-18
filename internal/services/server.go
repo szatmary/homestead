@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -266,13 +267,35 @@ type callsUnderWay struct {
 // readEnd is a call's request body, whose reading the services may end.
 type readEnd struct {
 	io.ReadCloser
-	once sync.Once
-	err  error
+	once  sync.Once
+	err   error
+	ended atomic.Bool // by the services (end)
+}
+
+// errReadingEnded is the read error of a call's body whose reading the
+// services ended as they stop.
+var errReadingEnded = errors.New("services: the services stop, and read no more")
+
+// Read reads the body. A read that fails once the services ended the
+// reading fails with errReadingEnded, which a handler can tell from its
+// caller's failure.
+func (b *readEnd) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF && b.ended.Load() {
+		err = fmt.Errorf("%w: %w", errReadingEnded, err)
+	}
+	return n, err
 }
 
 func (b *readEnd) Close() error {
 	b.once.Do(func() { b.err = b.ReadCloser.Close() })
 	return b.err
+}
+
+// end ends the reading of the body.
+func (b *readEnd) end() {
+	b.ended.Store(true)
+	_ = b.Close()
 }
 
 // track serves each call with next, keeping its request body until it
@@ -287,7 +310,7 @@ func (c *callsUnderWay) track(next http.Handler) http.Handler {
 		}
 		c.mu.Unlock()
 		if ended {
-			_ = body.Close()
+			body.end()
 		}
 		defer func() {
 			c.mu.Lock()
@@ -299,14 +322,14 @@ func (c *callsUnderWay) track(next http.Handler) http.Handler {
 	})
 }
 
-// endReading closes the request body of every call under way, and of
-// every call after: a read of one fails at once.
+// endReading ends the reading of the request body of every call under way,
+// and of every call after (readEnd.end): a read of one fails at once.
 func (c *callsUnderWay) endReading() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ended = true
 	for body := range c.reading {
-		_ = body.Close()
+		body.end()
 	}
 }
 

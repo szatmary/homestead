@@ -3,6 +3,8 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -86,7 +88,22 @@ func (c *clusterRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ociregistry.WriteError(w, http.StatusServiceUnavailable, ociregistry.CodeUnavailable, "the registry's copy in charge is on another node")
 		return
 	}
+	r.Body = registryBody{r.Body}
 	server.ServeHTTP(w, r)
+}
+
+// registryBody is the body of a call to the registry. A read that fails as
+// the services stop (errReadingEnded) fails unavailable
+// (ociregistry.ErrUnavailable): the call is answered 503, and its client
+// calls again, at the services in charge then.
+type registryBody struct{ io.ReadCloser }
+
+func (b registryBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if errors.Is(err, errReadingEnded) {
+		err = fmt.Errorf("%w: %w", ociregistry.ErrUnavailable, err)
+	}
+	return n, err
 }
 
 // sweep sweeps the registry as each tick comes, while this node's copy of

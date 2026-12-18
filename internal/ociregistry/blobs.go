@@ -276,7 +276,7 @@ func (s *Server) uploadSize(u upload) (int64, error) {
 
 // appendBody adds body to the end of u, syncing it each SyncEvery bytes and
 // at the end, and returns how many bytes it added. An upload that fills the
-// disk is deleted (noSpace). u's lock is held, or u is new.
+// disk is deleted (dropIfFull). u's lock is held, or u is new.
 func (s *Server) appendBody(u upload, body io.Reader) (int64, error) {
 	f, err := s.files.Append(u.file())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -294,26 +294,21 @@ func (s *Server) appendBody(u upload, body io.Reader) (int64, error) {
 	if err == nil && sw.unsynced > 0 {
 		err = f.Sync()
 	}
-	err = errors.Join(err, f.Close())
-	if errors.Is(err, syscall.ENOSPC) {
-		return n, s.noSpace(u, err)
-	}
-	return n, err
+	return n, s.dropIfFull(u, errors.Join(err, f.Close()))
 }
 
-// noSpace deletes u, whose write failed with err as the disk is full: kept,
-// it would fill every copy of the folder for UploadGrace, and its client
-// can't finish it. The client is told so in the protocol's error. The
-// distribution spec has no code for a full disk: BLOB_UPLOAD_INVALID says
-// the upload can't go on. 413 says the server can't take what was sent,
-// and is a 4xx: Podman's and Docker's clients show the message of a 4xx
-// alone.
-func (s *Server) noSpace(u upload, err error) error {
-	if rmErr := s.files.Remove(u.file()); rmErr != nil {
-		return errors.Join(err, fmt.Errorf("deleting the upload %s: %w", u, rmErr))
+// dropIfFull deletes u when err, of a change to it, is a full disk's
+// (ENOSPC): kept, it would fill every copy of the folder for UploadGrace,
+// and its client can't finish it, as ServeHTTP answers. It returns err,
+// with the deletion's failure, if it fails.
+func (s *Server) dropIfFull(u upload, err error) error {
+	if !errors.Is(err, syscall.ENOSPC) {
+		return err
 	}
-	s.log.Warn("an upload filled the registry's disk, and was deleted", "upload", u, "err", err)
-	return fail(http.StatusRequestEntityTooLarge, codeBlobUploadInvalid, "no space on the node in charge")
+	if rmErr := s.files.Remove(u.file()); rmErr != nil {
+		return errors.Join(err, fmt.Errorf("deleting the upload %s, which the full disk failed: %w", u, rmErr))
+	}
+	return err
 }
 
 // syncingWriter writes to an upload's file, syncing it each time SyncEvery
@@ -347,7 +342,8 @@ func (w *syncingWriter) Write(p []byte) (int, error) {
 // finish checks that u has the digest d, by reading it back, as an upload
 // outlives the services that took its chunks, and renames it into the blob's
 // place. An upload with another digest is deleted: its client must start
-// again. u's lock is held, or u is new.
+// again; so is one the full disk can't rename (dropIfFull). u's lock is
+// held, or u is new.
 func (s *Server) finish(u upload, d digest) error {
 	got, err := s.fileDigest(u.file())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -364,7 +360,7 @@ func (s *Server) finish(u upload, d digest) error {
 	}
 	s.named.RLock()
 	defer s.named.RUnlock()
-	return s.files.Rename(u.file(), blobFile(d))
+	return s.dropIfFull(u, s.files.Rename(u.file(), blobFile(d)))
 }
 
 // fileDigest is the digest of the file name.

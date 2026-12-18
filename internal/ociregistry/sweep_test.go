@@ -205,3 +205,88 @@ func TestSweepKeepsOldBlobsWhileAnUploadIsWritten(t *testing.T) {
 	resp, body = r.call("GET", location, nil)
 	wantStatus(t, resp, body, http.StatusNoContent)
 }
+
+// backdate sets the times of the files of the layout at names, in dir, to
+// long before clk's time, as a push that began long ago wrote them.
+func backdate(t *testing.T, clk clock.Clock, dir string, names ...string) {
+	t.Helper()
+	long := clk.Now().Add(-2 * BlobGrace)
+	for _, name := range names {
+		if err := os.Chtimes(filepath.Join(dir, filepath.FromSlash(name)), long, long); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// teamApp is the repository team/app.
+func teamApp(t *testing.T) repository {
+	t.Helper()
+	repo, err := parseName("team/app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo
+}
+
+// A push's last layer finishes, and leaves no upload, before its manifest
+// is put: the layers it finished long before are kept while that one is
+// recent, and the manifest is put.
+func TestSweepKeepsAPushsLayersUntilItsManifest(t *testing.T) {
+	dir := t.TempDir()
+	clk := clock.NewFake(time.Now())
+	r, s := serve(t, dirFiles(dir), clk)
+	config, early, last := []byte(`{"os":"linux"}`), []byte("a layer finished long ago"), []byte("the push's last layer")
+	r.pushBlob("team/app", config)
+	r.pushBlob("team/app", early)
+	backdate(t, clk, dir, blobFile(digest(sha(config))), blobFile(digest(sha(early))))
+	r.pushBlob("team/app", last)
+
+	sweep(t, s)
+	resp, body := r.putManifest("team/app", "1.0", registry.OCIManifest, manifestOf(config, early, last))
+	wantStatus(t, resp, body, http.StatusCreated)
+}
+
+// A push for several platforms puts each platform's manifest by its digest,
+// then the index that names them: an earlier platform's, put long before,
+// is kept while the push is recent, with what it names. Once nothing has
+// been written for BlobGrace, everything no tag names goes.
+func TestSweepKeepsAnEarlierPlatformWhileThePushIsRecent(t *testing.T) {
+	dir := t.TempDir()
+	clk := clock.NewFake(time.Now())
+	r, s := serve(t, dirFiles(dir), clk)
+	repo := teamApp(t)
+	amdConfig, amdLayer := []byte(`{"architecture":"amd64"}`), []byte("the amd64 layer")
+	r.pushBlob("team/app", amdConfig)
+	r.pushBlob("team/app", amdLayer)
+	amd := manifestOf(amdConfig, amdLayer)
+	resp, body := r.putManifest("team/app", sha(amd), registry.OCIManifest, amd)
+	wantStatus(t, resp, body, http.StatusCreated)
+	backdate(t, clk, dir,
+		blobFile(digest(sha(amdConfig))), blobFile(digest(sha(amdLayer))),
+		blobFile(digest(sha(amd))), repo.manifestLink(digest(sha(amd))))
+	armConfig, armLayer := []byte(`{"architecture":"arm64"}`), []byte("the arm64 layer")
+	r.pushBlob("team/app", armConfig)
+	r.pushBlob("team/app", armLayer)
+
+	sweep(t, s)
+	arm := manifestOf(armConfig, armLayer)
+	resp, body = r.putManifest("team/app", sha(arm), registry.OCIManifest, arm)
+	wantStatus(t, resp, body, http.StatusCreated)
+	resp, body = r.putManifest("team/app", "1.0", registry.OCIIndex, indexOf(amd, arm))
+	wantStatus(t, resp, body, http.StatusCreated)
+
+	resp, body = r.call("DELETE", "/v2/team/app/manifests/1.0", nil)
+	wantStatus(t, resp, body, http.StatusAccepted)
+	sweep(t, s)
+	r.wantManifest("team/app", sha(amd))
+	clk.Advance(BlobGrace + time.Minute)
+	sweep(t, s)
+	r.wantJSON("/v2/_catalog", `{"repositories":[]}`)
+	left, err := os.ReadDir(filepath.Join(dir, blobsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range left {
+		t.Errorf("the sweep left the blob file %s", e.Name())
+	}
+}

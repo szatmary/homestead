@@ -8,56 +8,35 @@ import (
 	"time"
 )
 
-// Sweep deletes what nothing names:
-//   - the manifests no tag reaches and the blobs no kept manifest names, once
-//     BlobGrace has passed since they were written. A manifest younger than
-//     that is kept with what it names: a push under way puts an index's
-//     manifests before the index that names them. No blob goes while an
-//     upload was written within BlobGrace (uploadRecent).
-//   - the uploads UploadGrace after their last write;
+// Sweep deletes the uploads UploadGrace after their last write, and, once
+// nothing has been written for BlobGrace (recent), what nothing names:
+//   - the manifests no tag reaches, and the blobs no kept manifest names;
 //   - the repositories left with neither tags nor manifests;
-//   - the temporary files a failure left, with the grace of their folder.
+//   - the temporary files a failure left.
 func (s *Server) Sweep(ctx context.Context) error {
 	s.named.Lock()
 	defer s.named.Unlock()
 	w := &sweeping{s: s, ctx: ctx, now: s.clock.Now(), blobs: map[digest]bool{}}
-	pushing, err := w.uploadRecent()
+	recent, err := w.recent()
 	if err != nil {
-		return fmt.Errorf("sweeping the registry's uploads: %w", err)
-	}
-	repos, err := s.repositories()
-	if err != nil {
-		return err
-	}
-	// Every repository is marked before anything is deleted, as any of them
-	// may name a blob.
-	kept := make([]map[digest]bool, len(repos))
-	for i, repo := range repos {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if kept[i], err = w.mark(repo); err != nil {
-			return fmt.Errorf("sweeping the registry: %s: %w", repo.name, err)
-		}
-	}
-	// Each repository's manifests go before the blobs: a manifest's link
-	// never outlives its bytes.
-	for i, repo := range repos {
-		if err := w.sweepRepository(repo, kept[i]); err != nil {
-			return fmt.Errorf("sweeping the registry: %s: %w", repo.name, err)
-		}
+		return fmt.Errorf("sweeping the registry: %w", err)
 	}
 	blobs := 0
-	if !pushing {
-		blobs, err = w.deleteExpired(blobsDir, BlobGrace, func(name string) bool {
-			d, ok := digestOfHex(name)
-			return ok && w.blobs[d]
-		})
-		if err != nil {
-			return fmt.Errorf("sweeping the registry's blobs: %w", err)
+	if !recent {
+		if blobs, err = w.sweepUnnamed(); err != nil {
+			return err
 		}
 	}
-	uploads, err := w.deleteExpired(uploadsDir, UploadGrace, func(string) bool { return false })
+	uploads, err := w.deleteFiles(uploadsDir, func(e fs.DirEntry) (bool, error) {
+		info, err := e.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			return true, nil // cancelled since it was listed: nothing to delete
+		}
+		if err != nil {
+			return false, err
+		}
+		return !w.expired(info, UploadGrace), nil
+	})
 	if err != nil {
 		return fmt.Errorf("sweeping the registry's uploads: %w", err)
 	}
@@ -71,8 +50,7 @@ func (s *Server) Sweep(ctx context.Context) error {
 type sweeping struct {
 	s   *Server
 	ctx context.Context
-	// now is the one time the run ages every file by, so a manifest kept as
-	// young is never deleted as old in the same run.
+	// now is the one time the run ages every file by.
 	now time.Time
 	// blobs are the blobs a kept manifest names, of every repository.
 	blobs map[digest]bool
@@ -80,66 +58,80 @@ type sweeping struct {
 	manifests, repositories int
 }
 
-// uploadRecent reports whether an upload was written within BlobGrace: a
-// push may be under way, whose blobs that finished long before its last
-// one are old, and named by no manifest yet (BlobGrace).
-func (w *sweeping) uploadRecent() (bool, error) {
-	entries, err := w.s.files.ReadDir(uploadsDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	for _, e := range entries {
-		info, err := e.Info()
+// recent reports whether an upload or a blob was written within BlobGrace:
+// a push may be under way (BlobGrace). A manifest's put writes its bytes,
+// a blob, before its link and its tag, so these are never younger than the
+// newest blob but by the moment between. Nothing writes a blob or a
+// manifest while the sweep runs (named), so what it finds of them holds to
+// its end.
+func (w *sweeping) recent() (bool, error) {
+	for _, dir := range []string{uploadsDir, blobsDir} {
+		entries, err := w.s.files.ReadDir(dir)
 		if errors.Is(err, fs.ErrNotExist) {
-			continue // cancelled since it was listed
+			continue
 		}
 		if err != nil {
 			return false, err
 		}
-		if !w.expired(info, BlobGrace) {
-			return true, nil
+		for _, e := range entries {
+			info, err := e.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // an upload cancelled since it was listed
+			}
+			if err != nil {
+				return false, err
+			}
+			if !w.expired(info, BlobGrace) {
+				return true, nil
+			}
 		}
 	}
 	return false, nil
 }
 
-// mark returns the manifests of repo that are kept, those a tag reaches and
-// those younger than BlobGrace, with the manifests they name, and marks the
-// blobs they name, their own bytes too.
+// sweepUnnamed deletes what nothing names, as Sweep says, and returns how
+// many blobs it deleted.
+func (w *sweeping) sweepUnnamed() (int, error) {
+	repos, err := w.s.repositories()
+	if err != nil {
+		return 0, err
+	}
+	// Every repository is marked before anything is deleted, as any of them
+	// may name a blob.
+	kept := make([]map[digest]bool, len(repos))
+	for i, repo := range repos {
+		if err := w.ctx.Err(); err != nil {
+			return 0, err
+		}
+		if kept[i], err = w.mark(repo); err != nil {
+			return 0, fmt.Errorf("sweeping the registry: %s: %w", repo.name, err)
+		}
+	}
+	// Each repository's manifests go before the blobs: a manifest's link
+	// never outlives its bytes.
+	for i, repo := range repos {
+		if err := w.sweepRepository(repo, kept[i]); err != nil {
+			return 0, fmt.Errorf("sweeping the registry: %s: %w", repo.name, err)
+		}
+	}
+	blobs, err := w.deleteFiles(blobsDir, func(e fs.DirEntry) (bool, error) {
+		d, ok := digestOfHex(e.Name())
+		return ok && w.blobs[d], nil
+	})
+	if err != nil {
+		return blobs, fmt.Errorf("sweeping the registry's blobs: %w", err)
+	}
+	return blobs, nil
+}
+
+// mark returns the manifests of repo that are kept, those a tag reaches,
+// with the manifests they name, and marks the blobs they name, their own
+// bytes too.
 func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
-	var roots []digest
 	tags, err := w.s.tags(repo)
 	if err != nil {
 		return nil, err
 	}
-	for _, tag := range tags {
-		d, err := w.s.tagDigest(repo, tag)
-		if err != nil {
-			return nil, err
-		}
-		roots = append(roots, d)
-	}
-	links, err := w.s.files.ReadDir(repo.manifestsDir())
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	for _, l := range links {
-		d, ok := digestOfHex(l.Name())
-		if !ok {
-			continue // a temporary file
-		}
-		info, err := l.Info()
-		if err != nil {
-			return nil, err
-		}
-		if !w.expired(info, BlobGrace) {
-			roots = append(roots, d)
-		}
-	}
-
 	kept := map[digest]bool{}
 	var keep func(d digest, child bool) error
 	keep = func(d digest, child bool) error {
@@ -150,7 +142,7 @@ func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
 		if errors.Is(err, fs.ErrNotExist) && child {
 			// An index may name a manifest since deleted by its digest:
 			// nothing of it is left to keep. A tag's manifest goes only
-			// after the tag, and a young manifest was just listed.
+			// after the tag.
 			return nil
 		}
 		if err != nil {
@@ -176,7 +168,11 @@ func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
 		}
 		return nil
 	}
-	for _, d := range roots {
+	for _, tag := range tags {
+		d, err := w.s.tagDigest(repo, tag)
+		if err != nil {
+			return nil, err
+		}
 		if err := keep(d, false); err != nil {
 			return nil, err
 		}
@@ -185,18 +181,20 @@ func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
 }
 
 // sweepRepository deletes the manifests of repo that aren't kept, and the
-// temporary files among its tags, once BlobGrace has passed, then repo itself
-// when it is left with neither tags nor manifests.
+// temporary files among its tags, then repo itself when it is left with
+// neither tags nor manifests.
 func (w *sweeping) sweepRepository(repo repository, kept map[digest]bool) error {
-	n, err := w.deleteExpired(repo.manifestsDir(), BlobGrace, func(name string) bool {
-		d, ok := digestOfHex(name)
-		return ok && kept[d]
+	n, err := w.deleteFiles(repo.manifestsDir(), func(e fs.DirEntry) (bool, error) {
+		d, ok := digestOfHex(e.Name())
+		return ok && kept[d], nil
 	})
 	w.manifests += n
 	if err != nil {
 		return err
 	}
-	if _, err := w.deleteExpired(repo.tagsDir(), BlobGrace, tagPattern.MatchString); err != nil {
+	if _, err := w.deleteFiles(repo.tagsDir(), func(e fs.DirEntry) (bool, error) {
+		return tagPattern.MatchString(e.Name()), nil
+	}); err != nil {
 		return err
 	}
 	for _, dir := range []string{repo.tagsDir(), repo.manifestsDir()} {
@@ -218,9 +216,9 @@ func (w *sweeping) sweepRepository(repo repository, kept map[digest]bool) error 
 	return nil
 }
 
-// deleteExpired deletes the files of the folder dir that keep doesn't keep
-// and that were last written more than grace ago, and returns how many.
-func (w *sweeping) deleteExpired(dir string, grace time.Duration, keep func(name string) bool) (int, error) {
+// deleteFiles deletes the files of the folder dir that keep doesn't keep,
+// and returns how many.
+func (w *sweeping) deleteFiles(dir string, keep func(fs.DirEntry) (bool, error)) (int, error) {
 	entries, err := w.s.files.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -233,22 +231,16 @@ func (w *sweeping) deleteExpired(dir string, grace time.Duration, keep func(name
 		if err := w.ctx.Err(); err != nil {
 			return deleted, err
 		}
-		if keep(e.Name()) {
-			continue
-		}
-		// Only an upload may go while the sweep runs, finished or cancelled:
-		// every other change waits for it.
-		info, err := e.Info()
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		kept, err := keep(e)
 		if err != nil {
 			return deleted, err
 		}
-		if !w.expired(info, grace) {
+		if kept {
 			continue
 		}
 		err = w.s.files.Remove(dir + "/" + e.Name())
+		// Only an upload may go while the sweep runs, finished or cancelled:
+		// every other change waits for it.
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
