@@ -42,11 +42,14 @@ func (s *Server) Sweep(ctx context.Context) error {
 			return fmt.Errorf("sweeping the registry: %s: %w", repo.name, err)
 		}
 	}
-	blobs, err := w.deleteExpired("blobs/sha256", BlobGrace, func(name string) bool { return w.blobs[digest("sha256:"+name)] })
+	blobs, err := w.deleteExpired(blobsDir, BlobGrace, func(name string) bool {
+		d, ok := digestOfHex(name)
+		return ok && w.blobs[d]
+	})
 	if err != nil {
 		return fmt.Errorf("sweeping the registry's blobs: %w", err)
 	}
-	uploads, err := w.deleteExpired("uploads", UploadGrace, func(string) bool { return false })
+	uploads, err := w.deleteExpired(uploadsDir, UploadGrace, func(string) bool { return false })
 	if err != nil {
 		return fmt.Errorf("sweeping the registry's uploads: %w", err)
 	}
@@ -90,8 +93,8 @@ func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
 		return nil, err
 	}
 	for _, l := range links {
-		d := digest("sha256:" + l.Name())
-		if !digestPattern.MatchString(string(d)) {
+		d, ok := digestOfHex(l.Name())
+		if !ok {
 			continue // a temporary file
 		}
 		info, err := l.Info()
@@ -104,23 +107,24 @@ func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
 	}
 
 	kept := map[digest]bool{}
-	var keep func(d digest) error
-	keep = func(d digest) error {
+	var keep func(d digest, child bool) error
+	keep = func(d digest, child bool) error {
 		if kept[d] {
 			return nil
 		}
 		mediaType, err := w.s.readFile(repo.manifestLink(d))
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) && child {
 			// An index may name a manifest since deleted by its digest:
-			// nothing of it is left to keep.
+			// nothing of it is left to keep. A tag's manifest goes only
+			// after the tag, and a young manifest was just listed.
 			return nil
 		}
 		if err != nil {
-			return err
+			return fmt.Errorf("the manifest %s: %w", d, err)
 		}
 		body, err := w.s.readFile(blobFile(d))
 		if err != nil {
-			return err
+			return fmt.Errorf("the manifest %s: %w", d, err)
 		}
 		kept[d] = true
 		w.blobs[d] = true
@@ -132,14 +136,14 @@ func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
 			w.blobs[b] = true
 		}
 		for _, m := range refs.manifests {
-			if err := keep(m); err != nil {
+			if err := keep(m, true); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	for _, d := range roots {
-		if err := keep(d); err != nil {
+		if err := keep(d, false); err != nil {
 			return nil, err
 		}
 	}
@@ -150,12 +154,15 @@ func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
 // temporary files among its tags, once BlobGrace has passed, then repo itself
 // when it is left with neither tags nor manifests.
 func (w *sweeping) sweepRepository(repo repository, kept map[digest]bool) error {
-	n, err := w.deleteExpired(repo.manifestsDir(), BlobGrace, func(name string) bool { return kept[digest("sha256:"+name)] })
+	n, err := w.deleteExpired(repo.manifestsDir(), BlobGrace, func(name string) bool {
+		d, ok := digestOfHex(name)
+		return ok && kept[d]
+	})
 	w.manifests += n
 	if err != nil {
 		return err
 	}
-	if _, err := w.deleteExpired(repo.tagsDir(), BlobGrace, func(name string) bool { return !isTemp(name) }); err != nil {
+	if _, err := w.deleteExpired(repo.tagsDir(), BlobGrace, tagPattern.MatchString); err != nil {
 		return err
 	}
 	for _, dir := range []string{repo.tagsDir(), repo.manifestsDir()} {

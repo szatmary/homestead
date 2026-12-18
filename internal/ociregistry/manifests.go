@@ -3,7 +3,6 @@ package ociregistry
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +32,7 @@ func parseReference(ref string) (tag string, d digest, err error) {
 		d, err = parseDigest(ref)
 		return "", d, err
 	}
-	if !tagPattern.MatchString(ref) || isTemp(ref) {
+	if !tagPattern.MatchString(ref) {
 		// The OCI distribution spec has no code for a bad tag; this is the
 		// nearest one clients know.
 		return "", "", fail(http.StatusBadRequest, codeManifestInvalid, "%q isn't a tag", ref)
@@ -99,11 +98,7 @@ func (s *Server) putManifest(w http.ResponseWriter, r *http.Request, repo reposi
 			return err
 		}
 	}
-	h := w.Header()
-	h.Set("Location", "/v2/"+repo.name+"/manifests/"+string(d))
-	h.Set("Docker-Content-Digest", string(d))
-	h.Set("Content-Length", "0")
-	w.WriteHeader(http.StatusCreated)
+	created(w, repo.apiPath("manifests/"+string(d)), d)
 	return nil
 }
 
@@ -120,7 +115,7 @@ func (s *Server) mustBePresent(name string, d digest) error {
 // digestOf is the digest of b.
 func digestOf(b []byte) digest {
 	sum := sha256.Sum256(b)
-	return digest("sha256:" + hex.EncodeToString(sum[:]))
+	return sumDigest(sum[:])
 }
 
 // references is what a manifest names: an image's blobs, its configuration
@@ -316,8 +311,8 @@ func (s *Server) listTags(w http.ResponseWriter, _ *http.Request, repo repositor
 	return nil
 }
 
-// tags lists the tags of repo, in order. A temporary file in their folder is
-// a tag being written, or one a failure left.
+// tags lists the tags of repo, in order. A file of their folder that isn't a
+// tag is a temporary file: a tag being written, or one a failure left.
 func (s *Server) tags(repo repository) ([]string, error) {
 	names, err := s.readDirNames(repo.tagsDir())
 	if err != nil {
@@ -325,7 +320,7 @@ func (s *Server) tags(repo repository) ([]string, error) {
 	}
 	tags := []string{}
 	for _, n := range names {
-		if !isTemp(n) {
+		if tagPattern.MatchString(n) {
 			tags = append(tags, n)
 		}
 	}

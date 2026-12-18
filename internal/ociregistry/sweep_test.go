@@ -67,8 +67,8 @@ func TestSweepDeletesWhatNoTagNamesAfterAnHour(t *testing.T) {
 	wantStatus(t, resp, body, http.StatusCreated)
 
 	// What a failure leaves: half-written files of a blob and of a tag.
-	leave(t, dir, "blobs/sha256/"+sha([]byte("half"))[len("sha256:"):]+".tmp-LEFT")
-	leave(t, dir, "repositories/team+app/tags/3.0.tmp-LEFT")
+	leave(t, dir, tempName(blobFile(digestOf([]byte("half")))))
+	leave(t, dir, tempName("repositories/team+app/tags/3.0"))
 	r.wantJSON("/v2/team/app/tags/list", `{"name":"team/app","tags":["1.0","2.0"]}`)
 
 	resp, body = r.call("DELETE", "/v2/team/app/manifests/1.0", nil)
@@ -138,6 +138,26 @@ func TestSweepKeepsWhatANewManifestNames(t *testing.T) {
 	r.wantBlob("team/app", layer)
 	resp, body = r.putManifest("team/app", "1.0", registry.OCIIndex, indexOf(child))
 	wantStatus(t, resp, body, http.StatusCreated)
+}
+
+// A tag's manifest goes only after the tag: a tag without one is a broken
+// folder, and the sweep deletes nothing from it.
+func TestSweepRefusesATagWithoutItsManifest(t *testing.T) {
+	dir := t.TempDir()
+	clk := clock.NewFake(time.Now())
+	r, s := serve(t, dirFiles(dir), clk)
+	config := []byte(`{"os":"linux"}`)
+	manifest := r.pushImage("team/app", "1.0", config)
+	if err := os.Remove(filepath.Join(dir, "repositories", "team+app", "manifests", "sha256", sha(manifest)[len("sha256:"):])); err != nil {
+		t.Fatal(err)
+	}
+
+	clk.Advance(BlobGrace + time.Minute)
+	if err := s.Sweep(t.Context()); err == nil {
+		t.Fatal("Sweep passed a tag without its manifest")
+	}
+	r.wantBlob("team/app", config)
+	r.wantBlob("team/app", manifest)
 }
 
 func TestSweepDeletesUploadsAfterADay(t *testing.T) {

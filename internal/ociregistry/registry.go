@@ -18,6 +18,7 @@ package ociregistry
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,7 +40,10 @@ const SyncEvery = 32 << 20
 
 // BlobGrace is how long a blob or manifest that nothing names is kept after
 // it was written: a push under way uploads its layers before the manifest
-// that names them.
+// that names them. A finished blob keeps the age of its upload's last write,
+// as Files can't set a file's time: an upload left idle over BlobGrace, then
+// finished with no last chunk, may be swept before its manifest is put. That
+// push then fails with MANIFEST_BLOB_UNKNOWN, and a retry uploads it again.
 const BlobGrace = time.Hour
 
 // UploadGrace is how long an unfinished upload is kept after its last write.
@@ -87,12 +91,14 @@ type Server struct {
 	// an upload, putting a manifest and deleting one, and to write by Sweep,
 	// so Sweep never deletes what such a call has just found present.
 	named sync.RWMutex
+	// uploads let one call at a time change an upload.
+	uploads uploadLocks
 }
 
 // New returns the Server of the registry kept in files, which ages what
 // nothing names by clock and logs the failures it answers 500 to log.
 func New(files Files, clock clock.Clock, log *slog.Logger) *Server {
-	return &Server{files: files, clock: clock, log: log}
+	return &Server{files: files, clock: clock, log: log, uploads: uploadLocks{locks: map[upload]*uploadLock{}}}
 }
 
 // A handler answers one call to a route, for the repository and the
@@ -230,6 +236,15 @@ type errorEntry struct {
 	Message string `json:"message"`
 }
 
+// created answers 201 for what is now at location, of digest d.
+func created(w http.ResponseWriter, location string, d digest) {
+	h := w.Header()
+	h.Set("Location", location)
+	h.Set("Docker-Content-Digest", string(d))
+	h.Set("Content-Length", "0")
+	w.WriteHeader(http.StatusCreated)
+}
+
 // writeJSON answers status with v as JSON. It writes only the server's own
 // types, which always encode, and a client gone away can't be answered.
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -244,8 +259,15 @@ type repository struct {
 	dir  string
 }
 
-// repositoriesDir holds a folder for each repository.
-const repositoriesDir = "repositories"
+// The folders of the layout.
+const (
+	// blobsDir holds every blob and every manifest's bytes, by digest.
+	blobsDir = "blobs/sha256"
+	// repositoriesDir holds a folder for each repository.
+	repositoriesDir = "repositories"
+	// uploadsDir holds the uploads under way, by id.
+	uploadsDir = "uploads"
+)
 
 // namePattern is the distribution spec's grammar of a repository's name.
 var namePattern = regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$`)
@@ -260,6 +282,10 @@ func parseName(name string) (repository, error) {
 	}
 	return repository{name: name, dir: repositoriesDir + "/" + strings.ReplaceAll(name, "/", "+")}, nil
 }
+
+// apiPath is the path, in the protocol, of rest in r. A Location is a path
+// alone: the client may reach these services through another node.
+func (r repository) apiPath(rest string) string { return "/v2/" + r.name + "/" + rest }
 
 func (r repository) tagsDir() string              { return r.dir + "/tags" }
 func (r repository) tagFile(tag string) string    { return r.tagsDir() + "/" + tag }
@@ -279,20 +305,32 @@ func parseDigest(s string) (digest, error) {
 	return digest(s), nil
 }
 
-func (d digest) hex() string { return string(d)[len("sha256:"):] }
+// algorithm is the one algorithm of every digest, as a digest spells it.
+const algorithm = "sha256:"
 
-func blobFile(d digest) string { return "blobs/sha256/" + d.hex() }
+func (d digest) hex() string { return string(d)[len(algorithm):] }
 
-// tempMarker marks the temporary name a file is written under. A tag may not
-// hold it, as the files of the tags folder are taken for its tags.
-const tempMarker = ".tmp-"
+// sumDigest is the digest of the sha256 sum.
+func sumDigest(sum []byte) digest { return digest(algorithm + hex.EncodeToString(sum)) }
 
-func isTemp(name string) bool { return strings.Contains(name, tempMarker) }
+// digestOfHex is the digest a file of a folder of digests, named by its hex
+// digits, stands for. A temporary file stands for none.
+func digestOfHex(name string) (digest, bool) {
+	d := digest(algorithm + name)
+	return d, digestPattern.MatchString(string(d))
+}
+
+func blobFile(d digest) string { return blobsDir + "/" + d.hex() }
+
+// tempName is a temporary name for name. Its random part holds "~", which no
+// tag, digest, upload id or repository name holds, so no temporary file is
+// ever taken for a file of the layout.
+func tempName(name string) string { return name + ".tmp-~" + rand.Text() }
 
 // writeFile writes data to name under a temporary name, syncs it and renames
 // it into place. A temporary file a failure leaves is the sweep's to delete.
 func (s *Server) writeFile(name string, data []byte) error {
-	tmp := name + tempMarker + rand.Text()
+	tmp := tempName(name)
 	f, err := s.files.Create(tmp)
 	if err != nil {
 		return err

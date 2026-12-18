@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -16,8 +17,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/registry"
 )
 
@@ -297,8 +300,14 @@ func TestAnUploadSaysWhereItIs(t *testing.T) {
 	wantError(t, resp, body, http.StatusRequestedRangeNotSatisfiable, "BLOB_UPLOAD_INVALID")
 	resp, body = r.call("GET", location, nil)
 	wantStatus(t, resp, body, http.StatusNoContent)
+
+	// So is a chunk whose Content-Length isn't its range's.
+	resp, body = r.call("PATCH", location, []byte("67890"), "Content-Range", "5-14")
+	wantError(t, resp, body, http.StatusBadRequest, "BLOB_UPLOAD_INVALID")
+	resp, body = r.call("GET", location, nil)
+	wantStatus(t, resp, body, http.StatusNoContent)
 	if got := resp.Header.Get("Range"); got != "0-4" {
-		t.Errorf("after the refused chunk the upload's Range is %q, want 0-4", got)
+		t.Errorf("after the refused chunks the upload's Range is %q, want 0-4", got)
 	}
 
 	resp, body = r.call("DELETE", location, nil)
@@ -437,9 +446,11 @@ func TestBadNamesAreRefused(t *testing.T) {
 	wantStatus(t, resp, body, http.StatusCreated)
 	resp, body = r.putManifest("team/app", strings.Repeat("a", 129), registry.OCIManifest, manifest)
 	wantError(t, resp, body, http.StatusBadRequest, "MANIFEST_INVALID")
-	// A tag shaped like the registry's temporary files would be taken for one.
+	// A tag may look like a temporary file's name: those hold a character no
+	// tag can.
 	resp, body = r.putManifest("team/app", "1.0.tmp-x", registry.OCIManifest, manifest)
-	wantError(t, resp, body, http.StatusBadRequest, "MANIFEST_INVALID")
+	wantStatus(t, resp, body, http.StatusCreated)
+	r.wantJSON("/v2/team/app/tags/list", `{"name":"team/app","tags":["1.0.tmp-x","`+strings.Repeat("a", 128)+`"]}`)
 
 	for _, p := range []string{
 		"/v2/team/app/blobs/sha256:abc",
@@ -451,6 +462,115 @@ func TestBadNamesAreRefused(t *testing.T) {
 	}
 	resp, body = r.call("PUT", r.startUpload("team/app")+"?digest=sha256:abc", nil)
 	wantError(t, resp, body, http.StatusBadRequest, "DIGEST_INVALID")
+}
+
+func TestBlobHead(t *testing.T) {
+	r := newRegistry(t)
+	d := r.pushBlob("team/app", []byte("0123456789"))
+	resp, body := r.call("HEAD", "/v2/team/app/blobs/"+d, nil)
+	wantStatus(t, resp, body, http.StatusOK)
+	if resp.ContentLength != 10 || len(body) != 0 {
+		t.Errorf("HEAD of the blob gave the Content-Length %d and %d bytes, want 10 and none", resp.ContentLength, len(body))
+	}
+	if got := resp.Header.Get("Docker-Content-Digest"); got != d {
+		t.Errorf("HEAD of the blob gave the Docker-Content-Digest %q, want %q", got, d)
+	}
+	resp, body = r.call("HEAD", "/v2/team/app/blobs/"+sha([]byte("absent")), nil)
+	wantStatus(t, resp, body, http.StatusNotFound)
+}
+
+// failingBlobs is a Files whose blobs open, then fail to read.
+type failingBlobs struct{ Files }
+
+func (f failingBlobs) Open(name string) (ReadFile, error) {
+	file, err := f.Files.Open(name)
+	if err != nil || !strings.HasPrefix(name, blobsDir+"/") {
+		return file, err
+	}
+	return failingFile{file}, nil
+}
+
+type failingFile struct{ ReadFile }
+
+func (failingFile) ReadAt([]byte, int64) (int, error) { return 0, errors.New("the disk is gone") }
+
+// A blob that fails as it is served has its answer cut short, which the
+// client sees, and its failure logged, which nobody else would.
+func TestABlobsReadFailureIsLogged(t *testing.T) {
+	lines := &logtest.Lines{}
+	srv := httptest.NewServer(New(failingBlobs{dirFiles(t.TempDir())}, clock.Real(), slog.New(lines)))
+	t.Cleanup(srv.Close)
+	r := testRegistry{t, srv.URL}
+	d := r.pushBlob("team/app", []byte("0123456789"))
+
+	if _, _, err := r.send("GET", "/v2/team/app/blobs/"+d, nil); err == nil {
+		t.Errorf("GET of the blob read whole, want it cut short")
+	}
+	logged := lines.Take()
+	if len(logged) != 1 || !strings.HasPrefix(logged[0], "ERROR reading a blob failed as it was served blob="+d+" err=the disk is gone") {
+		t.Errorf("logged %q, want the blob's read failure", logged)
+	}
+}
+
+func TestAManifestIsChecked(t *testing.T) {
+	r := newRegistry(t)
+	config := []byte(`{"os":"linux"}`)
+	r.pushBlob("team/app", config)
+	manifest := manifestOf(config)
+	sha512 := mustJSON(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     registry.OCIManifest,
+		"config":        map[string]any{"digest": "sha512:" + strings.Repeat("a", 128)},
+		"layers":        []any{},
+	})
+	for _, c := range []struct {
+		ref, mediaType string
+		body           []byte
+		status         int
+		code           string
+	}{
+		{"1.0", registry.OCIManifest, bytes.Repeat([]byte(" "), maxManifest+1), http.StatusRequestEntityTooLarge, "SIZE_INVALID"},
+		{"1.0", "application/vnd.example.unknown+json", manifest, http.StatusBadRequest, "MANIFEST_INVALID"},
+		{sha([]byte("another manifest")), registry.OCIManifest, manifest, http.StatusBadRequest, "DIGEST_INVALID"},
+		{"1.0", registry.OCIManifest, sha512, http.StatusBadRequest, "MANIFEST_INVALID"},
+	} {
+		resp, body := r.putManifest("team/app", c.ref, c.mediaType, c.body)
+		wantError(t, resp, body, c.status, c.code)
+	}
+	resp, body := r.call("GET", "/v2/team/app/manifests/1.0", nil)
+	wantError(t, resp, body, http.StatusNotFound, "MANIFEST_UNKNOWN")
+}
+
+func TestDockerMediaTypes(t *testing.T) {
+	r := newRegistry(t)
+	config, layer := []byte(`{"os":"linux"}`), []byte("a layer")
+	r.pushBlob("team/app", config)
+	r.pushBlob("team/app", layer)
+	child := mustJSON(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     registry.DockerManifest,
+		"config":        descriptor("application/vnd.docker.container.image.v1+json", config),
+		"layers":        []any{descriptor("application/vnd.docker.image.rootfs.diff.tar.gzip", layer)},
+	})
+	childDescriptor := descriptor(registry.DockerManifest, child)
+	childDescriptor["platform"] = map[string]any{"os": "linux", "architecture": "arm64"}
+	list := mustJSON(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     registry.DockerManifestList,
+		"manifests":     []any{childDescriptor},
+	})
+	resp, body := r.putManifest("team/app", sha(child), registry.DockerManifest, child)
+	wantStatus(t, resp, body, http.StatusCreated)
+	resp, body = r.putManifest("team/app", "1.0", registry.DockerManifestList, list)
+	wantStatus(t, resp, body, http.StatusCreated)
+
+	for ref, mediaType := range map[string]string{"1.0": registry.DockerManifestList, sha(child): registry.DockerManifest} {
+		resp, body = r.call("GET", "/v2/team/app/manifests/"+ref, nil)
+		wantStatus(t, resp, body, http.StatusOK)
+		if got := resp.Header.Get("Content-Type"); got != mediaType {
+			t.Errorf("the manifest %s has the Content-Type %q, want %q", ref, got, mediaType)
+		}
+	}
 }
 
 func TestBlobRangeReads(t *testing.T) {
@@ -574,4 +694,84 @@ func TestALargeUploadSyncsEvery32MiB(t *testing.T) {
 	if want := []int64{32 << 20, 64 << 20, 70 << 20}; !slices.Equal(got, want) {
 		t.Errorf("the upload was synced at sizes %v, want %v", got, want)
 	}
+}
+
+// raceWait is how long finishRace's read-back waits for a chunk. Only a
+// registry that lets a chunk in while an upload finishes adds one within it,
+// so on a slow machine the wait can miss that fault, never invent it.
+const raceWait = 300 * time.Millisecond
+
+// finishRace is a Files whose read-back of an upload, as it finishes, opens
+// the file, then waits for a chunk to be added to it, or raceWait.
+type finishRace struct {
+	Files
+	opened, appended     sync.Once
+	openedCh, appendedCh chan struct{}
+}
+
+func (f *finishRace) Open(name string) (ReadFile, error) {
+	file, err := f.Files.Open(name)
+	if err != nil || !strings.HasPrefix(name, "uploads/") {
+		return file, err
+	}
+	f.opened.Do(func() { close(f.openedCh) })
+	select {
+	case <-f.appendedCh:
+	case <-time.After(raceWait):
+	}
+	return file, nil
+}
+
+func (f *finishRace) Append(name string) (WriteFile, error) {
+	file, err := f.Files.Append(name)
+	if err != nil {
+		return nil, err
+	}
+	return &raceChunk{WriteFile: file, f: f}, nil
+}
+
+// raceChunk is a chunk being added under a finishRace.
+type raceChunk struct {
+	WriteFile
+	f *finishRace
+}
+
+func (c *raceChunk) Close() error {
+	err := c.WriteFile.Close()
+	select {
+	case <-c.f.openedCh:
+		c.f.appended.Do(func() { close(c.f.appendedCh) })
+	default: // a chunk before the finish began
+	}
+	return err
+}
+
+// A chunk sent while the upload finishes must not land in the blob after its
+// digest was checked.
+func TestAChunkDuringTheFinishStaysOutOfTheBlob(t *testing.T) {
+	files := &finishRace{Files: dirFiles(t.TempDir()), openedCh: make(chan struct{}), appendedCh: make(chan struct{})}
+	r, _ := serve(t, files, clock.Real())
+	data := []byte("the whole blob")
+	resp, body := r.call("PATCH", r.startUpload("team/app"), data)
+	wantStatus(t, resp, body, http.StatusAccepted)
+	location := resp.Header.Get("Location")
+
+	var calls sync.WaitGroup
+	var finished, patched *http.Response
+	var finishErr, patchErr error
+	calls.Go(func() { finished, _, finishErr = r.send("PUT", location+"?digest="+sha(data), nil) })
+	<-files.openedCh
+	calls.Go(func() { patched, _, patchErr = r.send("PATCH", location, []byte(" and more")) })
+	calls.Wait()
+	if finishErr != nil || patchErr != nil {
+		t.Fatalf("the finish failed with %v, the chunk with %v", finishErr, patchErr)
+	}
+
+	if finished.StatusCode != http.StatusCreated {
+		t.Errorf("the finish answered %s, want 201", finished.Status)
+	}
+	if patched.StatusCode != http.StatusNotFound {
+		t.Errorf("the chunk after the finish answered %s, want 404", patched.Status)
+	}
+	r.wantBlob("team/app", data)
 }

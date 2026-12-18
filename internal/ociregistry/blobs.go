@@ -3,7 +3,6 @@ package ociregistry
 import (
 	"bufio"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,8 +37,28 @@ func (s *Server) getBlob(w http.ResponseWriter, r *http.Request, _ repository, r
 	defer f.Close()
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Docker-Content-Digest", string(d))
-	http.ServeContent(w, r, "", time.Time{}, io.NewSectionReader(f, 0, f.Size()))
+	content := &failureKeeping{SectionReader: io.NewSectionReader(f, 0, f.Size())}
+	http.ServeContent(w, r, "", time.Time{}, content)
+	if content.err != nil {
+		s.log.Error("reading a blob failed as it was served", "blob", d, "err", content.err)
+	}
 	return nil
+}
+
+// failureKeeping is a blob's reader that keeps its first read failure, which
+// http.ServeContent drops: the client sees the answer cut short, and the
+// failure must be logged.
+type failureKeeping struct {
+	*io.SectionReader
+	err error
+}
+
+func (r *failureKeeping) Read(p []byte) (int, error) {
+	n, err := r.SectionReader.Read(p)
+	if err != nil && err != io.EOF && r.err == nil {
+		r.err = err
+	}
+	return n, err
 }
 
 // startUpload answers POST: it mounts a blob already present with ?mount=,
@@ -55,7 +75,7 @@ func (s *Server) startUpload(w http.ResponseWriter, r *http.Request, repo reposi
 		// the protocol asks.
 		_, err = s.files.Stat(blobFile(d))
 		if err == nil {
-			blobCreated(w, repo, d)
+			created(w, repo.apiPath("blobs/"+string(d)), d)
 			return nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -69,6 +89,7 @@ func (s *Server) startUpload(w http.ResponseWriter, r *http.Request, repo reposi
 			return err
 		}
 	}
+	// No other call knows the new upload yet: it needs no lock.
 	u := upload(uuid.NewString())
 	if err := s.writeFile(u.file(), nil); err != nil {
 		return err
@@ -83,20 +104,23 @@ func (s *Server) startUpload(w http.ResponseWriter, r *http.Request, repo reposi
 	if err := s.finish(u, whole); err != nil {
 		return err
 	}
-	blobCreated(w, repo, whole)
+	created(w, repo.apiPath("blobs/"+string(whole)), whole)
 	return nil
 }
 
 // contentRange is the protocol's Content-Range of a chunk: the offsets of its
 // first and last bytes.
-var contentRange = regexp.MustCompile(`^([0-9]+)-[0-9]+$`)
+var contentRange = regexp.MustCompile(`^([0-9]+)-([0-9]+)$`)
 
-// patchUpload answers PATCH: it adds a chunk to the end of an upload.
+// patchUpload answers PATCH: it adds a chunk to the end of an upload. A
+// chunk with a Content-Range must start where the upload ends, and its
+// Content-Length must match the range.
 func (s *Server) patchUpload(w http.ResponseWriter, r *http.Request, repo repository, id string) error {
 	u, err := parseUpload(id)
 	if err != nil {
 		return err
 	}
+	defer s.uploads.lock(u)()
 	size, err := s.uploadSize(u)
 	if err != nil {
 		return err
@@ -106,8 +130,16 @@ func (s *Server) patchUpload(w http.ResponseWriter, r *http.Request, repo reposi
 		if m == nil {
 			return fail(http.StatusBadRequest, codeBlobUploadInvalid, "the Content-Range %q isn't first-last", cr)
 		}
-		if start, err := strconv.ParseInt(m[1], 10, 64); err != nil || start != size {
-			return fail(http.StatusRequestedRangeNotSatisfiable, codeBlobUploadInvalid, "the chunk starts at %s, and the upload has %d bytes", m[1], size)
+		first, err1 := strconv.ParseInt(m[1], 10, 64)
+		last, err2 := strconv.ParseInt(m[2], 10, 64)
+		if err1 != nil || err2 != nil || last < first {
+			return fail(http.StatusBadRequest, codeBlobUploadInvalid, "the Content-Range %q isn't first-last", cr)
+		}
+		if first != size {
+			return fail(http.StatusRequestedRangeNotSatisfiable, codeBlobUploadInvalid, "the chunk starts at %d, and the upload has %d bytes", first, size)
+		}
+		if r.ContentLength != last-first+1 {
+			return fail(http.StatusBadRequest, codeBlobUploadInvalid, "the Content-Range %q is of %d bytes, and the Content-Length is %d", cr, last-first+1, r.ContentLength)
 		}
 	}
 	n, err := s.appendBody(u, r.Body)
@@ -129,13 +161,14 @@ func (s *Server) finishUpload(w http.ResponseWriter, r *http.Request, repo repos
 	if err != nil {
 		return err
 	}
+	defer s.uploads.lock(u)()
 	if _, err := s.appendBody(u, r.Body); err != nil {
 		return err
 	}
 	if err := s.finish(u, d); err != nil {
 		return err
 	}
-	blobCreated(w, repo, d)
+	created(w, repo.apiPath("blobs/"+string(d)), d)
 	return nil
 }
 
@@ -159,6 +192,7 @@ func (s *Server) cancelUpload(w http.ResponseWriter, _ *http.Request, _ reposito
 	if err != nil {
 		return err
 	}
+	defer s.uploads.lock(u)()
 	err = s.files.Remove(u.file())
 	if errors.Is(err, fs.ErrNotExist) {
 		return u.unknown()
@@ -182,10 +216,46 @@ func parseUpload(id string) (upload, error) {
 	return upload(id), nil
 }
 
-func (u upload) file() string { return "uploads/" + string(u) }
+func (u upload) file() string { return uploadsDir + "/" + string(u) }
 
 func (u upload) unknown() error {
 	return fail(http.StatusNotFound, codeBlobUploadUnknown, "no upload %q", string(u))
+}
+
+// uploadLocks let one call at a time change an upload: a chunk added while
+// it finishes would land in the blob after its digest was checked. Only the
+// services in charge serve the registry, so locks in the process are enough.
+type uploadLocks struct {
+	mu    sync.Mutex
+	locks map[upload]*uploadLock
+}
+
+// uploadLock is one upload's lock, and how many calls hold it or wait for
+// it. It goes with the last of them.
+type uploadLock struct {
+	sync.Mutex
+	calls int
+}
+
+// lock waits for u's lock, and returns its unlock.
+func (l *uploadLocks) lock(u upload) (unlock func()) {
+	l.mu.Lock()
+	ul := l.locks[u]
+	if ul == nil {
+		ul = &uploadLock{}
+		l.locks[u] = ul
+	}
+	ul.calls++
+	l.mu.Unlock()
+	ul.Lock()
+	return func() {
+		ul.Unlock()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if ul.calls--; ul.calls == 0 {
+			delete(l.locks, u)
+		}
+	}
 }
 
 // uploadSize is how many bytes u has.
@@ -201,7 +271,8 @@ func (s *Server) uploadSize(u upload) (int64, error) {
 }
 
 // appendBody adds body to the end of u, syncing it each SyncEvery bytes and
-// at the end, and returns how many bytes it added.
+// at the end, and returns how many bytes it added. u's lock is held, or u is
+// new.
 func (s *Server) appendBody(u upload, body io.Reader) (int64, error) {
 	f, err := s.files.Append(u.file())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -253,7 +324,7 @@ func (w *syncingWriter) Write(p []byte) (int, error) {
 // finish checks that u has the digest d, by reading it back, as an upload
 // outlives the services that took its chunks, and renames it into the blob's
 // place. An upload with another digest is deleted: its client must start
-// again.
+// again. u's lock is held, or u is new.
 func (s *Server) finish(u upload, d digest) error {
 	got, err := s.fileDigest(u.file())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -284,28 +355,17 @@ func (s *Server) fileDigest(name string) (digest, error) {
 	if _, err := io.CopyBuffer(h, io.NewSectionReader(f, 0, f.Size()), make([]byte, pieceSize)); err != nil {
 		return "", fmt.Errorf("reading %s: %w", name, err)
 	}
-	return digest("sha256:" + hex.EncodeToString(h.Sum(nil))), nil
+	return sumDigest(h.Sum(nil)), nil
 }
 
 // uploadAccepted answers status for u, under way in repo with size bytes.
 func uploadAccepted(w http.ResponseWriter, status int, repo repository, u upload, size int64) {
 	h := w.Header()
-	// The Location is a path alone: the client may reach these services
-	// through another node.
-	h.Set("Location", "/v2/"+repo.name+"/blobs/uploads/"+string(u))
+	h.Set("Location", repo.apiPath("blobs/uploads/"+string(u)))
 	// The Range is of the bytes received; an empty upload's is 0-0, as the
 	// CNCF registry answers.
 	h.Set("Range", fmt.Sprintf("0-%d", max(size-1, 0)))
 	h.Set("Docker-Upload-UUID", string(u))
 	h.Set("Content-Length", "0")
 	w.WriteHeader(status)
-}
-
-// blobCreated answers 201 for the blob d of repo.
-func blobCreated(w http.ResponseWriter, repo repository, d digest) {
-	h := w.Header()
-	h.Set("Location", "/v2/"+repo.name+"/blobs/"+string(d))
-	h.Set("Docker-Content-Digest", string(d))
-	h.Set("Content-Length", "0")
-	w.WriteHeader(http.StatusCreated)
 }
