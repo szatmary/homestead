@@ -74,6 +74,9 @@ banner until you do.
   password, from 127.0.0.1:7445, where the `homestead` account's Podman
   pulls them. Nothing off the machine reaches that port, and it takes
   pulls alone.
+- **A machine with Store CA on can change the cluster's images** without
+  the password, as it can change anything in the store. A machine with
+  Store CA off can only pull them.
 - **A machine is not the admin.** A machine's certificate can't be used to
   act as the admin.
 

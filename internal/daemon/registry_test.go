@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/services"
 )
@@ -48,13 +50,15 @@ func TestNewCoreRefusesARegistryAddrOffLoopback(t *testing.T) {
 
 // registryServices is a node's services as a test serves them: they answer
 // the feed of the Synced folders (syncedServices), and their registry
-// answers every call 202, naming their node, and keeps it.
+// answers every call status, 202 at first, naming their node, and keeps
+// it.
 type registryServices struct {
 	syncedServices
 	node string
 
-	mu    sync.Mutex
-	heard []heardCall
+	mu     sync.Mutex
+	status int
+	heard  []heardCall
 }
 
 // heardCall is a call the registry heard.
@@ -69,7 +73,7 @@ type heardCall struct {
 // answer every call to r's services.
 func serveRegistryServices(t *testing.T, r *running, node string) *registryServices {
 	t.Helper()
-	f := &registryServices{node: node}
+	f := &registryServices{node: node, status: http.StatusAccepted}
 	rpc := connect.NewServer()
 	pbconnect.RegisterServicesServiceHandler(rpc, &f.syncedServices)
 	mux := http.NewServeMux()
@@ -87,9 +91,17 @@ func (f *registryServices) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	f.heard = append(f.heard, heardCall{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery, header: r.Header.Clone(), length: r.ContentLength, body: string(body)})
+	status := f.status
 	f.mu.Unlock()
-	w.WriteHeader(http.StatusAccepted)
+	w.WriteHeader(status)
 	_, _ = io.WriteString(w, f.node) // a test's client reads it, or fails
+}
+
+// answer has the registry answer status from now on.
+func (f *registryServices) answer(status int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status = status
 }
 
 // calls returns the calls the registry heard, oldest first.
@@ -118,22 +130,7 @@ func TestTheDaemonsOwnRegistryCallsReachTheCopyInCharge(t *testing.T) {
 	if err := svc.SetFirstPassword("correct horse battery"); err != nil {
 		t.Fatal(err)
 	}
-	var owner uuid.UUID
-	leader.await(t, "the registry's folder has a copy in charge", func() bool {
-		all, err := records.SyncedAll(leader.member(t).Store())
-		if err != nil {
-			t.Fatal(err)
-		}
-		i := slices.IndexFunc(all, func(s records.Synced) bool { return s.Name == records.RegistryName })
-		if i >= 0 {
-			owner = all[i].Owner
-		}
-		return i >= 0
-	})
-	member.await(t, "the member knows the registry's copy in charge", func() bool {
-		o := member.member(t).registryOwner.Load()
-		return o != nil && *o == owner
-	})
+	owner := registryOwnerOf(t, leader, member)
 
 	for _, r := range []*running{leader, member} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://anywhere.test/v2/team/app/blobs/uploads/?digest=sha256:abc", strings.NewReader("chunk"))
@@ -182,6 +179,86 @@ func TestTheDaemonsOwnRegistryCallsReachTheCopyInCharge(t *testing.T) {
 				t.Errorf("the services heard the token %q, want theirs", got)
 			}
 		}
+	}
+}
+
+// registryOwnerOf returns the node whose copy of the registry's folder is
+// in charge, once the leader has picked it, and the member knows it.
+func registryOwnerOf(t *testing.T, leader, member *running) uuid.UUID {
+	t.Helper()
+	var owner uuid.UUID
+	leader.await(t, "the registry's folder has a copy in charge", func() bool {
+		all, err := records.SyncedAll(leader.member(t).Store())
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(all, func(s records.Synced) bool { return s.Name == records.RegistryName })
+		if i >= 0 {
+			owner = all[i].Owner
+		}
+		return i >= 0
+	})
+	member.await(t, "the member knows the registry's copy in charge", func() bool {
+		o := member.member(t).registryOwner.Load()
+		return o != nil && *o == owner
+	})
+	return owner
+}
+
+// The services in charge answer 503 while their copy in charge moves: a
+// node that sends the registry's calls on to them passes the answer on,
+// and logs it at Info, once until another answer comes, and then that the
+// calls are served again.
+func TestUnavailableAnswersOfTheCopyInChargeAreLoggedOnce(t *testing.T) {
+	leaderLines, memberLines := &logtest.Lines{}, &logtest.Lines{}
+	leader, member := settledMembers(t, slog.New(leaderLines), slog.New(memberLines))
+	nodes := map[uuid.UUID]*running{leader.member(t).ID(): leader, member.member(t).ID(): member}
+	heard := map[uuid.UUID]*registryServices{}
+	for id, r := range nodes {
+		heard[id] = serveRegistryServices(t, r, r.cfg.Hostname)
+	}
+	owner := registryOwnerOf(t, leader, member)
+	entry, lines := member, memberLines
+	if owner == member.member(t).ID() {
+		entry, lines = leader, leaderLines
+	}
+	pulls := entry.member(t).enterRegistry(originLoopback)
+	pull := func() int {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v2/team/app/manifests/1.0", nil)
+		req.RemoteAddr = "127.0.0.1:40000"
+		rec := httptest.NewRecorder()
+		pulls.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	registryLines := func() []string {
+		var got []string
+		for _, l := range lines.Take() {
+			if strings.Contains(l, "the registry's calls at this node") {
+				got = append(got, l)
+			}
+		}
+		return got
+	}
+	registryLines()
+
+	heard[owner].answer(http.StatusServiceUnavailable)
+	for range 3 {
+		if got := pull(); got != http.StatusServiceUnavailable {
+			t.Fatalf("a pull while the services in charge answer 503 = %d, want their 503", got)
+		}
+	}
+	unavailable := "INFO daemon: the registry's calls at this node are answered unavailable err=" + entry.member(t).nodeLabel(owner) + " answered 503 Service Unavailable"
+	if got := registryLines(); !slices.Equal(got, []string{unavailable}) {
+		t.Errorf("3 pulls answered 503 logged %q, want %q once", got, unavailable)
+	}
+	heard[owner].answer(http.StatusOK)
+	for range 2 {
+		if got := pull(); got != http.StatusOK {
+			t.Fatalf("a pull = %d, want the services' 200", got)
+		}
+	}
+	if got, want := registryLines(), []string{"INFO daemon: the registry's calls at this node are served again"}; !slices.Equal(got, want) {
+		t.Errorf("pulls answered again logged %q, want %q", got, want)
 	}
 }
 

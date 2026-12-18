@@ -100,7 +100,7 @@ func (c *Core) fromServices() http.Handler {
 				h.Del(services.TargetNodeHeader)
 			},
 			failed:      func(err error) { failures.Failed(node, "daemon: the services' calls to a node fail", err) },
-			worked:      func() { failures.Recovered(node, "daemon: the services' calls to a node work again") },
+			worked:      func(*http.Response) { failures.Recovered(node, "daemon: the services' calls to a node work again") },
 			unavailable: connectUnavailable,
 		})
 	})
@@ -137,7 +137,7 @@ func (c *Core) intoServices() http.Handler {
 				h.Set(services.CallerNodeHeader, caller.String())
 			},
 			failed:      func(err error) { failures.Failed(struct{}{}, "daemon: calls into the services fail", err) },
-			worked:      func() { failures.Recovered(struct{}{}, "daemon: calls into the services work again") },
+			worked:      func(*http.Response) { failures.Recovered(struct{}{}, "daemon: calls into the services work again") },
 			unavailable: connectUnavailable,
 		})
 	})
@@ -157,7 +157,9 @@ type forwarding struct {
 	log    *slog.Logger      // of an answer that breaks as it is copied
 	header func(http.Header) // sets its headers
 	failed func(err error)   // as it can't be made
-	worked func()            // as it is answered
+	// worked takes the answer, as the call is answered, before its body is
+	// copied.
+	worked func(*http.Response)
 	// unavailable answers the call, in its protocol, as one that can't be
 	// made, saying why: connectUnavailable, or registryUnavailable.
 	unavailable func(w http.ResponseWriter, r *http.Request, why string)
@@ -179,8 +181,8 @@ func forward(w http.ResponseWriter, r *http.Request, f forwarding) {
 		},
 		Transport:     f.next,
 		FlushInterval: -1, // a stream's messages go on as they come
-		ModifyResponse: func(*http.Response) error {
-			f.worked()
+		ModifyResponse: func(resp *http.Response) error {
+			f.worked(resp)
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {

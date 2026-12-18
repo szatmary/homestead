@@ -152,6 +152,17 @@ func TestRemovingAConnectedNodeMovesItsChargeFirst(t *testing.T) {
 	}
 }
 
+// A refused move names each container that didn't move, and the
+// registry's folder as the image registry.
+func TestARefusedMoveNamesTheImageRegistry(t *testing.T) {
+	if got := movedName("db"); got != "db" {
+		t.Errorf("movedName(db) = %q, want db", got)
+	}
+	if got := movedName(records.RegistryName); got != "image registry" {
+		t.Errorf("movedName(%s) = %q, want image registry", records.RegistryName, got)
+	}
+}
+
 // A connected node whose charge no other copy can take, as the other
 // leader-eligible node is offline, isn't removed, unless by force: the
 // removal says which container didn't move.

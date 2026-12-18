@@ -15,6 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/membership"
@@ -336,6 +338,88 @@ func TestTheRegistryAsksForTheAdminPassword(t *testing.T) {
 		unauthorized("a pull with no login", public.try(http.MethodGet, "/v2/team/app/manifests/1.0", nil, nil))
 		pullsAt(t, a).pulled("team/app", "1.0", img)
 	})
+}
+
+// A node's call of the registry, which the node in charge takes behind the
+// peer checks, does what its origin allows, whatever node it comes from: a
+// loopback one pulls alone, 405 UNSUPPORTED otherwise; and a node's own
+// changes the images from a node that holds the store alone, 403 DENIED
+// otherwise. So a worker's certificate can't push or delete an image that
+// every node runs. One that names no origin, or a public one that names no
+// caller, is refused, 500 UNKNOWN.
+func TestANodesCallsOfTheRegistryAreChecked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := registryCluster(t)
+		img := imageFor(t, "arm64", "pushed before the nodes' calls")
+		c.pushesAt(t, a, browserAddr).pushImage("team/app", "1.0", img)
+		if !chargeOn(t, a, records.RegistryName, a)() {
+			t.Fatalf("the registry's copy in charge isn't %s's", a.Name)
+		}
+		origin := func(o string) http.Header { return http.Header{daemon.RegistryOriginHeader: {o}} }
+		const manifest = "/v2/team/app/manifests/1.0"
+
+		fromWorker := c.nodeCallsAt(t, w, a)
+		for _, tc := range []struct {
+			origin string
+			status int
+			code   string
+		}{
+			{"loopback", http.StatusMethodNotAllowed, ociregistry.CodeUnsupported},
+			{"daemon", http.StatusForbidden, ociregistry.CodeDenied},
+		} {
+			for _, call := range []struct{ method, path string }{
+				{http.MethodPost, "/v2/team/app/blobs/uploads/"},
+				{http.MethodPut, manifest},
+				{http.MethodDelete, manifest},
+			} {
+				if got := fromWorker.try(call.method, call.path, origin(tc.origin), nil); got.status != tc.status || got.code() != tc.code {
+					t.Errorf("a worker's %s %s naming the %s origin = %d %s, want %d %s", call.method, call.path, tc.origin, got.status, got.body, tc.status, tc.code)
+				}
+			}
+		}
+		fromWorker.call(http.StatusOK, http.MethodGet, manifest, origin("loopback"), nil)
+		for what, header := range map[string]http.Header{
+			"names no origin":             nil,
+			"is public, naming no caller": origin("public"),
+			"names an origin of no kind":  origin("anywhere"),
+		} {
+			if got := fromWorker.try(http.MethodGet, manifest, header, nil); got.status != http.StatusInternalServerError || got.code() != ociregistry.CodeUnknown {
+				t.Errorf("a node's call that %s = %d %s, want 500 UNKNOWN", what, got.status, got.body)
+			}
+		}
+		pullsAt(t, a).pulled("team/app", "1.0", img)
+
+		c.nodeCallsAt(t, b, a).call(http.StatusAccepted, http.MethodDelete, manifest, origin("daemon"), nil)
+		pullsAt(t, a).call(http.StatusNotFound, http.MethodGet, manifest, nil, nil)
+	})
+}
+
+// nodeCallsAt is a client of the registry at n's port, as from's daemon
+// calls it there, under the services' prefix, over the node client,
+// presenting from's certificate.
+func (c *Cluster) nodeCallsAt(t *testing.T, from, n *Node) *registryClient {
+	t.Helper()
+	client := c.nodeClient(t, from.addr, nodeCertificate(t, from), n)
+	client.Transport = toPeer{node: n.Core.ID(), next: client.Transport}
+	return &registryClient{t: t, client: client, base: "https://" + n.addr + "/services"}
+}
+
+// toPeer is a RoundTripper that makes each call, through next, a call
+// meant for node, as a node client's call must name one
+// (transport.WithPeer).
+type toPeer struct {
+	node uuid.UUID
+	next http.RoundTripper
+}
+
+func (p toPeer) RoundTrip(req *http.Request) (*http.Response, error) {
+	return p.next.RoundTrip(req.WithContext(transport.WithPeer(req.Context(), p.node)))
+}
+
+// CloseIdleConnections closes next's idle connections, as the node
+// client's do when its test ends.
+func (p toPeer) CloseIdleConnections() {
+	p.next.(interface{ CloseIdleConnections() }).CloseIdleConnections()
 }
 
 // The loopback port takes pulls alone: a push there is refused, 405

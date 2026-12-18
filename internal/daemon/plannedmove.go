@@ -126,7 +126,7 @@ func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 	for _, name := range owned {
 		to, ok := charges[name]
 		if !ok || to == id {
-			stuck = append(stuck, name+" didn't move")
+			stuck = append(stuck, movedName(name)+" didn't move")
 			continue
 		}
 		moving[name] = to
@@ -135,6 +135,16 @@ func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 		return nil, &join.NotMovedError{Words: strings.Join(stuck, ", ")}
 	}
 	return moving, nil
+}
+
+// movedName is what a refused move calls the holder of Synced folders
+// named name: a container by its name; the registry's folder, which no
+// container may be named, the image registry.
+func movedName(name string) string {
+	if name == records.RegistryName {
+		return "image registry"
+	}
+	return name
 }
 
 // dropMoved drops from moving each container whose charge has moved off

@@ -237,6 +237,8 @@ const (
 //     be reached (ErrUnavailable);
 //   - CodeUnauthorized, for a call refused for want of credentials,
 //     answered 401;
+//   - CodeDenied, for a call refused whatever credentials it carries,
+//     answered 403;
 //   - CodeUnsupported, for a call of a path or a method that isn't served
 //     there, answered 404 or 405;
 //   - CodeTooManyRequests, for a call refused while its caller waits
@@ -246,6 +248,7 @@ const (
 const (
 	CodeUnavailable     = "UNAVAILABLE"
 	CodeUnauthorized    = "UNAUTHORIZED"
+	CodeDenied          = "DENIED"
 	CodeUnsupported     = "UNSUPPORTED"
 	CodeTooManyRequests = "TOOMANYREQUESTS"
 	CodeUnknown         = "UNKNOWN"

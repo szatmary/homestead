@@ -313,7 +313,7 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	// takes no call to or from them, serves no Synced folder's share, and
 	// takes no node's call of the registry.
 	var shares pbconnect.ShareServiceHandler = c.shares
-	intoServices, fromServices, intoRegistry := http.Handler(noServices), http.Handler(noServices), http.Handler(noRegistry)
+	intoServices, fromServices, intoRegistry := http.Handler(noServices), http.Handler(noServices), c.noRegistry()
 	if h != nil {
 		shares, intoServices, fromServices, intoRegistry = c.shareRouter, c.intoServices(), c.fromServices(), c.intoRegistry()
 	}

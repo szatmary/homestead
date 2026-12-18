@@ -68,6 +68,9 @@ func (s *Service) CheckAdminPassword(password, addr string) error {
 	if s.matched.is(stored, password) {
 		return nil // a check that ran meanwhile matched it
 	}
+	// The hash shares the gate with the page's logins: one that runs now
+	// makes this call ErrRateLimited, which the client is told, and tries
+	// again.
 	checked, err := s.check(adminPassword, password, addr, nil)
 	if err != nil {
 		return err
