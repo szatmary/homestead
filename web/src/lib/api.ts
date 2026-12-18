@@ -7,6 +7,7 @@ import { Code, ConnectError, createClient, type Client, type Transport } from "@
 import {
   AuthService,
   ClusterService,
+  ImagesService,
   NodesService,
   SecretsService,
   SetupService,
@@ -24,6 +25,7 @@ export interface Clients {
   workloads: Client<typeof WorkloadsService>;
   shares: Client<typeof SharesService>;
   secrets: Client<typeof SecretsService>;
+  images: Client<typeof ImagesService>;
   // Calls listener whenever any call through these clients fails
   // Unauthenticated, the API's one code for "log in" (public.proto). Returns
   // a function that unsubscribes the listener.
@@ -59,6 +61,7 @@ export function createClients(transport: Transport): Clients {
     workloads: createClient(WorkloadsService, watched),
     shares: createClient(SharesService, watched),
     secrets: createClient(SecretsService, watched),
+    images: createClient(ImagesService, watched),
     onUnauthenticated(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/daemon"
@@ -220,8 +222,8 @@ func (r *registryClient) pushImage(repo, tag string, img image) {
 }
 
 // pushIndex pushes imgs into repo, each by its digest, and an index of
-// them under tag, naming each one's platform.
-func (r *registryClient) pushIndex(t *testing.T, repo, tag string, imgs map[string]image) {
+// them under tag, naming each one's platform, and returns the index.
+func (r *registryClient) pushIndex(t *testing.T, repo, tag string, imgs map[string]image) blob {
 	r.t.Helper()
 	var entries []map[string]any
 	for _, arch := range slices.Sorted(func(yield func(string) bool) {
@@ -245,6 +247,7 @@ func (r *registryClient) pushIndex(t *testing.T, repo, tag string, imgs map[stri
 		t.Fatal(err)
 	}
 	r.putManifest(repo, tag, registry.OCIIndex, blobOf(index))
+	return blobOf(index)
 }
 
 // pulled fails the test unless r pulls img from repo, under tag: its
@@ -485,6 +488,53 @@ func TestTheLeaderReadsClusterImagesPlatforms(t *testing.T) {
 		if got := platformsError(t, a, "app"); got != "" {
 			t.Errorf("app's platforms error is %q once its image is pushed, want none", got)
 		}
+	})
+}
+
+// The Images tab's calls, through a worker's API, which sends them on to
+// the leader, read what was pushed: each tag, with the digest of its
+// manifest or index and the size of its image or images, the registry's
+// size in all, which counts an image two tags share once, and the
+// leader's address to push to. Remove deletes a tag.
+func TestTheAPIListsAndRemovesTheRegistrysImages(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, _, w := registryCluster(t)
+		pushes := c.pushesAt(t, w, browserAddr)
+		one := imageFor(t, "arm64", "the layer of 1.0, and of 2.0 for arm64")
+		amd64 := imageFor(t, "amd64", "the layer of 2.0 for amd64")
+		pushes.pushImage("team/app", "1.0", one)
+		two := pushes.pushIndex(t, "team/app", "2.0", map[string]image{"arm64": one, "amd64": amd64})
+		size := func(imgs ...image) uint64 {
+			var n int
+			for _, img := range imgs {
+				n += len(img.config.data) + len(img.layer.data)
+			}
+			return uint64(n)
+		}
+		public := c.publicAPI(t, browserAddr, w)
+		listed := func(what string, want []*pb.Image, total uint64) {
+			t.Helper()
+			resp, err := public.images.List(t.Context(), &pb.ImagesServiceListRequest{})
+			if err != nil {
+				t.Fatalf("List %s: %v", what, err)
+			}
+			if !slices.EqualFunc(resp.GetImages(), want, func(a, b *pb.Image) bool { return proto.Equal(a, b) }) {
+				t.Errorf("List %s lists %v, want %v", what, resp.GetImages(), want)
+			}
+			if resp.GetTotalBytes() != total {
+				t.Errorf("List %s says %d bytes in all, want %d", what, resp.GetTotalBytes(), total)
+			}
+			if want := net.JoinHostPort(a.hostname+".local", fmt.Sprint(transport.DefaultPort)); resp.GetPushAddress() != want {
+				t.Errorf("List %s says to push to %q, want the leader's %q", what, resp.GetPushAddress(), want)
+			}
+		}
+		twoImage := &pb.Image{Repository: "team/app", Tag: "2.0", Digest: two.digest, SizeBytes: size(one, amd64)}
+		listed("of two tags", []*pb.Image{{Repository: "team/app", Tag: "1.0", Digest: one.manifest.digest, SizeBytes: size(one)}, twoImage}, size(one, amd64))
+
+		if _, err := public.images.Remove(t.Context(), &pb.ImagesServiceRemoveRequest{Repository: "team/app", Tag: "1.0"}); err != nil {
+			t.Fatalf("Remove = %v", err)
+		}
+		listed("once 1.0 is removed", []*pb.Image{twoImage}, size(one, amd64))
 	})
 }
 

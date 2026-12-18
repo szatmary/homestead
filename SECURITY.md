@@ -74,11 +74,10 @@ banner until you do.
   password, from 127.0.0.1:7445, where the `homestead` account's Podman
   pulls them. Nothing off the machine reaches that port, and it takes
   pulls alone.
-- **A machine with Store CA on can change the cluster's images** without
-  the password, as it can change anything in the store. A machine with
-  Store CA off can only pull them.
 - **A machine is not the admin.** A machine's certificate can't be used to
-  act as the admin.
+  act as the admin. A machine with Store CA on holds the store, though, so
+  it can change anything in it, and the cluster's images too, without the
+  password. A machine with Store CA off can only pull the images.
 
 ## What each machine keeps
 
@@ -95,8 +94,9 @@ Each machine has a **Store CA** box, on the Nodes page and on its own page.
     controls the cluster. Encrypting the store doesn't change that for a
     disk that isn't encrypted: the key that opens the store is on it too.
     That is why the page warns about such a machine.
-  - They also keep a copy of every Synced folder, in their services'
-    Podman volume. On a Mac, that is inside Podman's Linux VM disk.
+  - They also keep a copy of every Synced folder, the cluster's images
+    included, in their services' Podman volume. On a Mac, that is inside
+    Podman's Linux VM disk.
 - **Machines with Store CA off** keep no store and no data key, and can't
   lead. Turning the box off deletes the machine's copies of both. It keeps
   the machine's copies of the Synced folders, so that they catch up if the
@@ -116,6 +116,10 @@ Each machine has a **Store CA** box, on the Nodes page and on its own page.
   secrets.
 - **Each machine's own private key** is on its disk, readable only by
   the `homestead` account.
+- **A deleted image stays on the machines for a while.** Its layers stay
+  on every machine with Store CA on for about an hour, until the registry
+  deletes what no tag names, and on each machine that pulled it, in
+  Podman's storage. Don't push an image with a secret in it.
 
 In the store:
 

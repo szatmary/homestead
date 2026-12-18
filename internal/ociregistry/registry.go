@@ -319,9 +319,18 @@ var namePattern = regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-
 // system takes no longer one.
 const maxName = 255
 
-func parseName(name string) (repository, error) {
+// CheckName returns an error unless name is a repository's name, by the
+// distribution spec's grammar, of at most maxName bytes.
+func CheckName(name string) error {
 	if len(name) > maxName || !namePattern.MatchString(name) {
-		return repository{}, fail(http.StatusBadRequest, codeNameInvalid, "%q isn't a repository's name", name)
+		return fmt.Errorf("%q isn't a repository's name", name)
+	}
+	return nil
+}
+
+func parseName(name string) (repository, error) {
+	if err := CheckName(name); err != nil {
+		return repository{}, fail(http.StatusBadRequest, codeNameInvalid, "%v", err)
 	}
 	return repository{name: name, dir: repositoriesDir + "/" + strings.ReplaceAll(name, "/", "+")}, nil
 }

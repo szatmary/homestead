@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"time"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/bytesize"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -79,7 +78,7 @@ func (s *Supervisor) status(ctx context.Context) (*pb.ServicesStatusResponse, er
 func runningWords(resp *pb.ServicesStatusResponse) string {
 	size := "size unknown"
 	if resp.DataBytes != nil {
-		size = sizeWords(resp.GetDataBytes()) + " data"
+		size = bytesize.Words(resp.GetDataBytes()) + " data"
 	}
 	return "running " + versionWords(resp.GetVersion()) + ", " + size
 }
@@ -98,28 +97,6 @@ func versionWords(v string) string {
 		return v
 	}
 	return m[1][:7] + m[2]
-}
-
-// sizeWords is n bytes in decimal units, as the page writes a size (bytes
-// in web/src/lib/format.ts): one decimal place below 10 ("6.1G"), whole
-// numbers from 10 ("16G"), and never a trailing ".0".
-func sizeWords(n uint64) string {
-	const units = "BKMGTPE"
-	value, unit := float64(n), 0
-	for rounded(value, unit) >= 1000 && unit < len(units)-1 {
-		value /= 1000
-		unit++
-	}
-	return strconv.FormatFloat(rounded(value, unit), 'f', -1, 64) + units[unit:unit+1]
-}
-
-// rounded is value of a unit as sizeWords writes it: whole bytes; one
-// decimal place below 10 of a larger unit; whole numbers from 10.
-func rounded(value float64, unit int) float64 {
-	if unit == 0 || value >= 10 {
-		return math.Round(value)
-	}
-	return math.Round(value*10) / 10
 }
 
 // seeTheLog is the fix of a failure of the Services row's: the daemon's log

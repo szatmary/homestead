@@ -12,6 +12,7 @@
   import type { ClusterStore } from "../lib/state.svelte";
   import type { WorkloadsStore } from "../lib/workloads.svelte";
   import Doctor from "../routes/Doctor.svelte";
+  import Images from "../routes/Images.svelte";
   import NodeDetail from "../routes/NodeDetail.svelte";
   import NewWorkload from "../routes/NewWorkload.svelte";
   import Nodes from "../routes/Nodes.svelte";
@@ -106,6 +107,7 @@
     <a href="#/" aria-current={route.page === "overview" ? "page" : undefined}>Overview</a>
     <a href="#/nodes" aria-current={route.page === "nodes" || route.page === "node" ? "page" : undefined}>Nodes</a>
     <a href="#/workloads" aria-current={inWorkloads ? "page" : undefined}>Workloads</a>
+    <a href="#/images" aria-current={route.page === "images" ? "page" : undefined}>Images</a>
     <a href="#/storage" aria-current={route.page === "storage" ? "page" : undefined}>Storage</a>
     <a href="#/doctor" aria-current={route.page === "doctor" ? "page" : undefined}>Doctor</a>
     <a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>Settings</a>
@@ -137,6 +139,8 @@
       {/key}
     {:else if route.page === "workload-new"}
       <NewWorkload view={workloads.view} workloads={clients.workloads} secrets={clients.secrets} {store} />
+    {:else if route.page === "images"}
+      <Images images={clients.images} />
     {:else if route.page === "storage"}
       <Storage view={workloads.view} {store} shares={clients.shares} />
     {:else if route.page === "doctor"}

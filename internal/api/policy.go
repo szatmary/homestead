@@ -102,6 +102,11 @@ var Policies = map[string]Policy{
 	pbconnect.SharesServiceRemoveProcedure: {Access: AccessWrite, Mutates: true},
 	pbconnect.SharesServiceBrowseProcedure: {Access: AccessWrite},
 
+	// The registry's copy in charge takes an image's deletion from any node
+	// that holds the store: it changes the registry's folder, not the store.
+	pbconnect.ImagesServiceListProcedure:   {Access: AccessRead},
+	pbconnect.ImagesServiceRemoveProcedure: {Access: AccessWrite},
+
 	pbconnect.WorkloadsServiceCreateProcedure:         {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceUpdateProcedure:         {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceRemoveProcedure:         {Access: AccessWrite, Mutates: true},

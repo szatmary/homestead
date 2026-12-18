@@ -784,6 +784,51 @@ message SharesServiceRemoveRequest {
 
 message SharesServiceRemoveResponse {}
 
+// ImagesService lists and deletes the images in the cluster's own registry:
+// those pushed to any node's port at /v2/, which a container file names as
+// registry.homestead.internal/<repository>:<tag>. The answering node reads
+// them from the registry's copy in charge. Each call is Unavailable while
+// that copy doesn't answer, as while its charge moves: try again.
+service ImagesService {
+  // List lists every tag of every repository, sorted by repository, then
+  // tag, with the registry's size in all and the address to push to.
+  // Access: read.
+  rpc List(ImagesServiceListRequest) returns (ImagesServiceListResponse);
+  // Remove deletes a tag. The space its image alone used is freed within
+  // about an hour: the registry keeps what no tag names for an hour after
+  // it was written, as a push under way names its layers only once they
+  // are up. Access: write. InvalidArgument for a repository or tag that
+  // breaks the registry's grammar; NotFound when the repository has no
+  // such tag.
+  rpc Remove(ImagesServiceRemoveRequest) returns (ImagesServiceRemoveResponse);
+}
+
+// Image is a tag of a repository in the cluster's registry, and the image it
+// names.
+message Image {
+  string repository = 1; // as "team/app"
+  string tag = 2;
+  string digest = 3; // of its manifest, or of its index, as "sha256:<hex>"
+  // Its configuration and its layers, as pushed; for an index, the sum of
+  // its images'.
+  uint64 size_bytes = 4;
+}
+
+message ImagesServiceListRequest {}
+
+message ImagesServiceListResponse {
+  repeated Image images = 1; // sorted by repository, then tag
+  uint64 total_bytes = 2; // every configuration and layer that a tag names, each counted once
+  string push_address = 3; // the answering node's, as "<hostname>.local:<port>", which its web certificate names
+}
+
+message ImagesServiceRemoveRequest {
+  string repository = 1; // as Image.repository
+  string tag = 2;
+}
+
+message ImagesServiceRemoveResponse {}
+
 // WorkloadsService runs containers on the cluster's nodes. A container is a
 // Podman container, stored as a Quadlet file whose [Homestead] section says
 // where it runs: its copies, a number or one on every node that can run it

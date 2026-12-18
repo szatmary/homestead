@@ -13,7 +13,7 @@
 //   - interceptor.go: authenticating callers, and the codes of errors;
 //   - forward.go: forwarding to the leader, and the caller's address;
 //   - setup.go, authsvc.go, tokens.go, cluster.go, nodes.go, secrets.go,
-//     shares.go, workloads.go: one service each;
+//     shares.go, images.go, workloads.go: one service each;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
 //   - watch.go: NodesService.Watch, and the events between two views;
 //     and how every Watch waits for its next look at its view;
@@ -156,6 +156,11 @@ type Config struct {
 	// ImageFolders reads the folders an image's configuration names from its
 	// registry, as registry.Client.Folders does: WorkloadsService.ImageFolders.
 	ImageFolders func(ctx context.Context, image string) ([]string, error)
+	// Registry makes this node's own calls of the cluster's registry, which
+	// need no login: whatever host a call's URL names, it goes to the
+	// services in charge of the registry's folder. ImagesService reads and
+	// deletes the images through it.
+	Registry *http.Client
 	// Log is where a call that fails for a reason no caller is told is
 	// logged, and a call that could not be forwarded to the leader.
 	Log *slog.Logger
@@ -190,6 +195,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
 	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
+	pbconnect.RegisterImagesServiceHandler(rpc, imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))

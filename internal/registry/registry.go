@@ -26,8 +26,9 @@ const (
 	DockerManifest     = "application/vnd.docker.distribution.manifest.v2+json"
 )
 
-// accept lists every manifest media type the client understands.
-var accept = strings.Join([]string{OCIIndex, DockerManifestList, OCIManifest, DockerManifest}, ", ")
+// AcceptManifests lists every manifest media type the client understands,
+// as an Accept header.
+var AcceptManifests = strings.Join([]string{OCIIndex, DockerManifestList, OCIManifest, DockerManifest}, ", ")
 
 // maxBody is the most bytes read from any one registry response. Manifests,
 // indexes, configuration blobs and token responses are all far smaller.
@@ -95,7 +96,7 @@ func (c *Client) baseOf(ref reference) (string, error) {
 // or one image's manifest.
 func (r repository) manifest(ctx context.Context, tagOrDigest string) (body []byte, index bool, err error) {
 	manifestURL := r.base + "/manifests/" + tagOrDigest
-	body, contentType, err := r.s.get(ctx, manifestURL, accept)
+	body, contentType, err := r.s.get(ctx, manifestURL, AcceptManifests)
 	if err != nil {
 		return nil, false, err
 	}

@@ -76,6 +76,18 @@ export const SHARE_REMOVE: Meanings = {
   [Code.NotFound]: "This share was removed already.",
 };
 
+// ImagesService.List. Its Unavailable is the registry's copy in charge not
+// answering, as while its charge moves, or, through a worker, no leader
+// known: the cluster's message says which.
+export const IMAGES_LIST: Meanings = {
+  [Code.Unavailable]: "Can't reach the registry now.",
+};
+
+export const IMAGE_REMOVE: Meanings = {
+  ...IMAGES_LIST,
+  [Code.NotFound]: "This image was removed already.",
+};
+
 export const TOKEN_REVOKE: Meanings = {
   [Code.NotFound]: "No token has this id any more.",
 };

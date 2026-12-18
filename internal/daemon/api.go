@@ -14,6 +14,11 @@ import (
 // of this node's tasks that holds h, the store this node holds, or nil on a
 // worker.
 func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
+	// Each of the API's calls of the registry is bounded as a read of an
+	// image is: a copy in charge that stops answering holds one up no
+	// longer.
+	images := c.registryClient()
+	images.Timeout = registryTimeout
 	api.Mount(mux, api.Config{
 		Node:    apiNode{Core: c, holds: h != nil},
 		Auth:    c.auth,
@@ -37,7 +42,8 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 			defer cancel()
 			return c.cfg.Registry.Folders(ctx, image)
 		},
-		Log: c.cfg.Log,
+		Registry: images,
+		Log:      c.cfg.Log,
 	})
 }
 

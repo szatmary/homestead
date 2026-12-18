@@ -18,6 +18,8 @@ import {
   DoctorCheckSchema,
   GpuMeasurementSchema,
   GpuUsageSchema,
+  ImagesService,
+  ImagesServiceListResponseSchema,
   NodeDeviceSchema,
   NodeDiskSchema,
   NodeDiskUsageSchema,
@@ -39,6 +41,7 @@ import {
   type ClusterSnapshot,
   type DoctorCheck,
   type GpuUsage,
+  type ImagesServiceListResponse,
   type Node,
   type NodeDevice,
   type NodesServiceWatchResponse,
@@ -423,6 +426,7 @@ export interface FixtureOverrides {
   workloads?: Partial<ServiceImpl<typeof WorkloadsService>>;
   shares?: Partial<ServiceImpl<typeof SharesService>>;
   secrets?: Partial<ServiceImpl<typeof SecretsService>>;
+  images?: Partial<ServiceImpl<typeof ImagesService>>;
 }
 
 function untilAborted(signal: AbortSignal): Promise<void> {
@@ -437,6 +441,36 @@ export async function* snapshotThenHold(
 ): AsyncGenerator<NodesServiceWatchResponse> {
   yield create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: snapshot } });
   await untilAborted(signal);
+}
+
+// The images in the fixture cluster's registry, pushed to the leader: two
+// tags of one repository, whose images share their base layers, and one of
+// another.
+export function fixtureImages(): ImagesServiceListResponse {
+  return create(ImagesServiceListResponseSchema, {
+    images: [
+      {
+        repository: "home/backup",
+        tag: "latest",
+        digest: "sha256:3b9f0c2e7d41a6851f0e9c3d7b2a5e8f4c1d6b0a9e3f7c2d5b8a1e4f0c6d9b37",
+        sizeBytes: 12_700_000n,
+      },
+      {
+        repository: "home/dashboard",
+        tag: "1.4",
+        digest: "sha256:8e1d4a7c0f3b6e9d2a5c8f1b4e7a0d3c6f9b2e5a8d1c4f7b0e3a6d9c2f5b8e14",
+        sizeBytes: 48_200_000n,
+      },
+      {
+        repository: "home/dashboard",
+        tag: "1.5",
+        digest: "sha256:c4f7a0d3e6b9c2f5a8e1d4b7c0f3a6e9d2b5c8f1a4e7d0b3c6f9a2e5d8b1c4f7",
+        sizeBytes: 49_100_000n,
+      },
+    ],
+    totalBytes: 71_600_000n,
+    pushAddress: "nuc-office.local:7443",
+  });
 }
 
 // The containers of the fixture cluster: none yet.
@@ -457,8 +491,9 @@ export async function* viewThenHold(
 // setup is needed, whether an admin password is set, and whether the browser
 // is logged in, so the preview can walk from Setup to Login to the Frame, and
 // from the open Frame to one with a password. Any password logs in. Changes
-// to nodes and tokens succeed and change nothing, but for a token made while
-// the cluster is open, which is refused, as the cluster refuses it.
+// to nodes, tokens and images succeed and change nothing, but for a token
+// made while the cluster is open, which is refused, as the cluster refuses
+// it.
 // overrides replace single methods, for the tests.
 export function fixtureTransport(
   start: FixtureStart = { setupNeeded: false, passwordSet: true, loggedIn: true },
@@ -598,6 +633,17 @@ export function fixtureTransport(
         return { names: FIXTURE_SECRET_NAMES };
       },
       ...overrides.secrets,
+    });
+    service(ImagesService, {
+      list: () => {
+        session();
+        return fixtureImages();
+      },
+      remove: () => {
+        session();
+        return {};
+      },
+      ...overrides.images,
     });
   });
 }

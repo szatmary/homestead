@@ -57,6 +57,7 @@ type publicAPI struct {
 	nodes     pbconnect.NodesServiceClient
 	secrets   pbconnect.SecretsServiceClient
 	workloads pbconnect.WorkloadsServiceClient
+	images    pbconnect.ImagesServiceClient
 }
 
 // publicAPI returns n's public API as the caller at address from calls it,
@@ -83,6 +84,7 @@ func apiAt(client *http.Client, baseURL string) publicAPI {
 		nodes:     pbconnect.NewNodesServiceClient(conn),
 		secrets:   pbconnect.NewSecretsServiceClient(conn),
 		workloads: pbconnect.NewWorkloadsServiceClient(conn),
+		images:    pbconnect.NewImagesServiceClient(conn),
 	}
 }
 

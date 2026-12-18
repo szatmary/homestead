@@ -99,13 +99,14 @@ describe("Workloads", () => {
     expect(await screen.findByText("No containers yet.")).toBeTruthy();
   });
 
-  it("shows the Workloads nav item between Nodes and Storage", async () => {
+  it("shows the Workloads nav item between Nodes and Images", async () => {
     renderList(viewOf());
     const nav = await screen.findByRole("navigation", { name: "Areas" });
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual([
       "Overview",
       "Nodes",
       "Workloads",
+      "Images",
       "Storage",
       "Doctor",
       "Settings",

@@ -25,6 +25,15 @@ const maxManifest = 4 << 20
 // tagPattern is the distribution spec's grammar of a tag.
 var tagPattern = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$`)
 
+// CheckTag returns an error unless tag is a tag, by the distribution
+// spec's grammar.
+func CheckTag(tag string) error {
+	if !tagPattern.MatchString(tag) {
+		return fmt.Errorf("%q isn't a tag", tag)
+	}
+	return nil
+}
+
 // parseReference reads the reference of a manifest: a digest when it holds
 // ":", or else a tag.
 func parseReference(ref string) (tag string, d digest, err error) {
@@ -32,10 +41,10 @@ func parseReference(ref string) (tag string, d digest, err error) {
 		d, err = parseDigest(ref)
 		return "", d, err
 	}
-	if !tagPattern.MatchString(ref) {
+	if err := CheckTag(ref); err != nil {
 		// The OCI distribution spec has no code for a bad tag; this is the
 		// nearest one clients know.
-		return "", "", fail(http.StatusBadRequest, codeManifestInvalid, "%q isn't a tag", ref)
+		return "", "", fail(http.StatusBadRequest, codeManifestInvalid, "%v", err)
 	}
 	return ref, "", nil
 }

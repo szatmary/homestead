@@ -23,8 +23,8 @@
 //   - remote.go: how the remote commands call the cluster's API, with the
 //     saved token, over a client that trusts only the saved CA, and the
 //     errors that every call of it shares;
-//   - nodes.go, secrets.go, workloads.go, tokens.go: the remote commands:
-//     nodes and node, secret, workload, token;
+//   - nodes.go, secrets.go, workloads.go, images.go, tokens.go: the remote
+//     commands: nodes and node, secret, workload, image, token;
 //   - nodelist.go: how nodes shows the cluster's nodes;
 //   - show.go: what status and nodes show alike;
 //   - enum.go: how the tool names the values of the protos' enums.
@@ -106,6 +106,10 @@ Remote commands call the cluster's API with the token that login saves.
                                        allows; replaces one of the same name
   homestead workload list              list the containers, with their state on each node
   homestead workload remove NAME       stop and remove a container on the nodes that run it
+  homestead image list                 list the images in the cluster's registry, with
+                                       their sizes
+  homestead image rm REPOSITORY:TAG    delete an image's tag; the space its image alone
+                                       used is freed within about an hour
   homestead token create NAME --scope read|write|shell
                                        make an API token, and print it, once
   homestead token list                 list the API tokens
@@ -291,6 +295,8 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"workload add":    c.addWorkload,
 		"workload list":   c.listWorkloads,
 		"workload remove": c.removeWorkload,
+		"image list":      c.listImages,
+		"image rm":        c.removeImage,
 		"token create":    c.createToken,
 		"token list":      c.listTokens,
 		"token revoke":    c.revokeToken,

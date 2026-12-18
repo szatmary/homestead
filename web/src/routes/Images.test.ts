@@ -1,0 +1,104 @@
+import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import App from "../App.svelte";
+import {
+  ImagesServiceListResponseSchema,
+  type ImagesServiceListResponse,
+  type ImagesServiceRemoveRequest,
+} from "../gen/homestead/v1/public_pb";
+import { createClients } from "../lib/api";
+import { fixtureTransport, type FixtureOverrides } from "../testing/fixtures";
+
+// Two tags of team/app, whose images share a layer, so the registry holds
+// less than their sizes add up to.
+const LISTED = create(ImagesServiceListResponseSchema, {
+  images: [
+    { repository: "team/app", tag: "1.0", digest: "sha256:1111", sizeBytes: 8_000_000n },
+    { repository: "team/app", tag: "2.0", digest: "sha256:2222", sizeBytes: 9_500_000n },
+  ],
+  totalBytes: 12_000_000n,
+  pushAddress: "node-a.local:7443",
+});
+
+function renderImages(images: FixtureOverrides["images"]) {
+  location.hash = "#/images";
+  render(App, { props: { clients: createClients(fixtureTransport(undefined, { images })) } });
+}
+
+// The text of each row of the table: the image, and its size.
+function rows(): string[][] {
+  return screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((r) => [...r.querySelectorAll("td")].slice(0, 2).map((c) => c.textContent ?? ""));
+}
+
+afterEach(() => {
+  location.hash = "";
+});
+
+describe("Images", () => {
+  it("lists each tag and its size, and the registry's size in all", async () => {
+    renderImages({ list: () => LISTED });
+    expect(await screen.findByRole("heading", { name: "Images" })).toBeTruthy();
+    await screen.findByText("team/app:1.0");
+    expect(rows()).toEqual([
+      ["team/app:1.0", "8M"],
+      ["team/app:2.0", "9.5M"],
+    ]);
+    expect(screen.getByText("12M in all")).toBeTruthy();
+  });
+
+  it("shows the steps to push to this node, and to run what was pushed", async () => {
+    renderImages({ list: () => LISTED });
+    const steps = await screen.findByRole("list", { name: "Push an image" });
+    const text = steps.textContent ?? "";
+    expect(text).toContain("~/.config/containers/certs.d/node-a.local:7443/ca.crt");
+    expect(text).toContain("podman machine ssh");
+    expect(text).toContain("~/.docker/certs.d/node-a.local:7443/ca.crt");
+    expect(within(steps).getByText("podman push <image> node-a.local:7443/<repo>:<tag>")).toBeTruthy();
+    expect(within(steps).getByText("Image=registry.homestead.internal/<repo>:<tag>")).toBeTruthy();
+    expect(within(steps).getByRole("link", { name: "web CA" }).getAttribute("href")).toBe("#/settings");
+  });
+
+  it("says when there are no images, and still how to push one", async () => {
+    renderImages({ list: () => create(ImagesServiceListResponseSchema, { pushAddress: "node-a.local:7443" }) });
+    expect(await screen.findByText("No images yet.")).toBeTruthy();
+    expect(screen.queryByText(/in all$/)).toBeNull();
+    expect(screen.getByText("podman push <image> node-a.local:7443/<repo>:<tag>")).toBeTruthy();
+  });
+
+  it("says why when the registry can't be reached", async () => {
+    renderImages({
+      list: () => {
+        throw new ConnectError("the registry can't be reached now: it answered 503 Service Unavailable", Code.Unavailable);
+      },
+    });
+    expect(
+      await screen.findByText(
+        "Can't reach the registry now. (the registry can't be reached now: it answered 503 Service Unavailable)",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("removes a tag once the dialog is confirmed, and lists the images again", async () => {
+    let listed: ImagesServiceListResponse = LISTED;
+    const remove = vi.fn((req: ImagesServiceRemoveRequest) => {
+      listed = create(ImagesServiceListResponseSchema, {
+        ...LISTED,
+        images: LISTED.images.filter((i) => i.tag !== req.tag),
+      });
+      return {};
+    });
+    renderImages({ list: () => listed, remove });
+    await fireEvent.click(await screen.findByRole("button", { name: "Remove team/app:1.0" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove team/app:1.0?" });
+    expect(within(dialog).getByText("Space freed within about an hour")).toBeTruthy();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(remove.mock.calls[0]?.[0]).toMatchObject({ repository: "team/app", tag: "1.0" });
+    await vi.waitFor(() => expect(rows()).toEqual([["team/app:2.0", "9.5M"]]));
+  });
+});

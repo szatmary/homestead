@@ -30,6 +30,7 @@ type remoteCluster struct {
 	nodes     pbconnect.NodesServiceClient
 	secrets   pbconnect.SecretsServiceClient
 	workloads pbconnect.WorkloadsServiceClient
+	images    pbconnect.ImagesServiceClient
 	tokens    pbconnect.TokenServiceClient
 }
 
@@ -50,6 +51,7 @@ func (c *invocation) connect() (*remoteCluster, error) {
 		nodes:     pbconnect.NewNodesServiceClient(conn),
 		secrets:   pbconnect.NewSecretsServiceClient(conn),
 		workloads: pbconnect.NewWorkloadsServiceClient(conn),
+		images:    pbconnect.NewImagesServiceClient(conn),
 		tokens:    pbconnect.NewTokenServiceClient(conn),
 	}, nil
 }

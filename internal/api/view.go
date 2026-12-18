@@ -100,6 +100,12 @@ func (s nodesService) view() (clusterView, error) {
 	return v, nil
 }
 
+// localAddress is where a node is reached at port by name: its hostname
+// under .local, which its certificates name.
+func localAddress(hostname, port string) string {
+	return net.JoinHostPort(hostname+".local", port)
+}
+
 // leaderAmong returns the record of the node that leads, as n sees it, among
 // nodes, the records of n's store; nil if no node leads. The member view
 // that chose the leader follows the store, so a leader just removed may be
@@ -200,7 +206,7 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 	id := uuid.MustParse(rec.GetId())
 	n.Priority = rec.GetPriority()
 	if port, ok := sight.ports[id]; ok {
-		n.Address = "https://" + net.JoinHostPort(rec.GetHostname()+".local", port)
+		n.Address = "https://" + localAddress(rec.GetHostname(), port)
 	}
 	if u, ok := s.history.Latest(id); ok {
 		n.Usage = usageOf(u)

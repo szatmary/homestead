@@ -199,6 +199,9 @@ Podman container, `homestead-services`, that Homestead runs on each store
 node. The copies are in the container's volume, also `homestead-services`.
 On a Mac, that is inside Podman's Linux VM.
 
+The cluster's [registry](registry.md) keeps its images in a Synced folder
+too, of its own.
+
 ### How the copies are kept
 
 - One copy is in charge of the folder. The leader picks it.

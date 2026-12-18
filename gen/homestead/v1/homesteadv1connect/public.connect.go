@@ -26,6 +26,8 @@ const (
 	SecretsServiceName = "homestead.v1.SecretsService"
 	// SharesServiceName is the fully-qualified name of the SharesService service.
 	SharesServiceName = "homestead.v1.SharesService"
+	// ImagesServiceName is the fully-qualified name of the ImagesService service.
+	ImagesServiceName = "homestead.v1.ImagesService"
 	// WorkloadsServiceName is the fully-qualified name of the WorkloadsService service.
 	WorkloadsServiceName = "homestead.v1.WorkloadsService"
 )
@@ -88,6 +90,10 @@ const (
 	SharesServiceRemoveProcedure = "/homestead.v1.SharesService/Remove"
 	// SharesServiceBrowseProcedure is the procedure name of the SharesService's Browse RPC.
 	SharesServiceBrowseProcedure = "/homestead.v1.SharesService/Browse"
+	// ImagesServiceListProcedure is the procedure name of the ImagesService's List RPC.
+	ImagesServiceListProcedure = "/homestead.v1.ImagesService/List"
+	// ImagesServiceRemoveProcedure is the procedure name of the ImagesService's Remove RPC.
+	ImagesServiceRemoveProcedure = "/homestead.v1.ImagesService/Remove"
 	// WorkloadsServiceCreateProcedure is the procedure name of the WorkloadsService's Create RPC.
 	WorkloadsServiceCreateProcedure = "/homestead.v1.WorkloadsService/Create"
 	// WorkloadsServiceUpdateProcedure is the procedure name of the WorkloadsService's Update RPC.
@@ -1580,6 +1586,126 @@ func (h sharesServiceHandler) browse(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Browse(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	imagesServiceListSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("ImagesService").Methods().ByName("List"),
+			Procedure:  ImagesServiceListProcedure,
+		}
+	})
+	imagesServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("ImagesService").Methods().ByName("Remove"),
+			Procedure:  ImagesServiceRemoveProcedure,
+		}
+	})
+)
+
+// ImagesServiceClient is a client for the homestead.v1.ImagesService service.
+type ImagesServiceClient interface {
+	// List lists every tag of every repository, sorted by repository, then
+	// tag, with the registry's size in all and the address to push to.
+	// Access: read.
+	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
+	// Remove deletes a tag. The space its image alone used is freed within
+	// about an hour: the registry keeps what no tag names for an hour after
+	// it was written, as a push under way names its layers only once they
+	// are up. Access: write. InvalidArgument for a repository or tag that
+	// breaks the registry's grammar; NotFound when the repository has no
+	// such tag.
+	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
+}
+
+// NewImagesServiceClient constructs a client for the homestead.v1.ImagesService service. Multiple
+// service clients may share a single connect.Client.
+func NewImagesServiceClient(client *connect.Client) ImagesServiceClient {
+	return &imagesServiceClient{client: client}
+}
+
+// ImagesServiceHandler is an implementation of the homestead.v1.ImagesService service.
+type ImagesServiceHandler interface {
+	// List lists every tag of every repository, sorted by repository, then
+	// tag, with the registry's size in all and the address to push to.
+	// Access: read.
+	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
+	// Remove deletes a tag. The space its image alone used is freed within
+	// about an hour: the registry keeps what no tag names for an hour after
+	// it was written, as a push under way names its layers only once they
+	// are up. Access: write. InvalidArgument for a repository or tag that
+	// breaks the registry's grammar; NotFound when the repository has no
+	// such tag.
+	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
+}
+
+// RegisterImagesServiceHandler registers svc as the homestead.v1.ImagesService implementation on
+// server.
+func RegisterImagesServiceHandler(server *connect.Server, svc ImagesServiceHandler) {
+	adapter := imagesServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: imagesServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: imagesServiceRemoveSpec(), Handler: adapter.remove},
+	)
+}
+
+// UnimplementedImagesServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedImagesServiceHandler struct{}
+
+func (UnimplementedImagesServiceHandler) List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.List is not implemented")
+}
+
+func (UnimplementedImagesServiceHandler) Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.Remove is not implemented")
+}
+
+type imagesServiceClient struct {
+	client *connect.Client
+}
+
+func (c *imagesServiceClient) List(ctx context.Context, req *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error) {
+	var res v1.ImagesServiceListResponse
+	if err := c.client.CallUnary(ctx, imagesServiceListSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *imagesServiceClient) Remove(ctx context.Context, req *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error) {
+	var res v1.ImagesServiceRemoveResponse
+	if err := c.client.CallUnary(ctx, imagesServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type imagesServiceHandler struct{ svc ImagesServiceHandler }
+
+func (h imagesServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImagesServiceListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.List(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h imagesServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImagesServiceRemoveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Remove(ctx, &req)
 	if err != nil {
 		return err
 	}
