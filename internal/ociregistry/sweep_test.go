@@ -1,0 +1,158 @@
+package ociregistry
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/registry"
+)
+
+// sweep runs s's sweep, failing the test when it fails.
+func sweep(t *testing.T, s *Server) {
+	t.Helper()
+	if err := s.Sweep(t.Context()); err != nil {
+		t.Fatalf("Sweep: %v", err)
+	}
+}
+
+// wantGone checks that GET path answers 404 with the protocol's code.
+func (r testRegistry) wantGone(path, code string) {
+	r.t.Helper()
+	resp, body := r.call("GET", path, nil)
+	wantError(r.t, resp, body, http.StatusNotFound, code)
+}
+
+// wantManifest checks that repo serves the manifest ref.
+func (r testRegistry) wantManifest(repo, ref string) {
+	r.t.Helper()
+	resp, body := r.call("GET", "/v2/"+repo+"/manifests/"+ref, nil)
+	wantStatus(r.t, resp, body, http.StatusOK)
+}
+
+// leave writes a file under dir as a failure would leave it.
+func leave(t *testing.T, dir, name string) {
+	t.Helper()
+	p := filepath.Join(dir, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("half"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSweepDeletesWhatNoTagNamesAfterAnHour(t *testing.T) {
+	dir := t.TempDir()
+	clk := clock.NewFake(time.Now())
+	r, s := serve(t, dirFiles(dir), clk)
+
+	shared := []byte("a layer both images have")
+	oldConfig, oldLayer := []byte(`{"image":"old"}`), []byte("a layer only the old image has")
+	keptConfig, keptLayer := []byte(`{"image":"kept"}`), []byte("a layer only the kept image has")
+	old := r.pushImage("team/app", "1.0", oldConfig, shared, oldLayer)
+	r.pushImage("team/app", "2.0", keptConfig, shared, keptLayer)
+
+	// An index, tagged, and the manifest it names, by digest alone.
+	childConfig, childLayer := []byte(`{"image":"child"}`), []byte("the child's layer")
+	r.pushBlob("other/app", childConfig)
+	r.pushBlob("other/app", childLayer)
+	child := manifestOf(childConfig, childLayer)
+	resp, body := r.putManifest("other/app", sha(child), registry.OCIManifest, child)
+	wantStatus(t, resp, body, http.StatusCreated)
+	resp, body = r.putManifest("other/app", "1.0", registry.OCIIndex, indexOf(child))
+	wantStatus(t, resp, body, http.StatusCreated)
+
+	// What a failure leaves: half-written files of a blob and of a tag.
+	leave(t, dir, "blobs/sha256/"+sha([]byte("half"))[len("sha256:"):]+".tmp-LEFT")
+	leave(t, dir, "repositories/team+app/tags/3.0.tmp-LEFT")
+	r.wantJSON("/v2/team/app/tags/list", `{"name":"team/app","tags":["1.0","2.0"]}`)
+
+	resp, body = r.call("DELETE", "/v2/team/app/manifests/1.0", nil)
+	wantStatus(t, resp, body, http.StatusAccepted)
+
+	// Within the hour, the untagged manifest and its blobs stay.
+	sweep(t, s)
+	r.wantManifest("team/app", sha(old))
+	r.wantBlob("team/app", oldConfig)
+	r.wantBlob("team/app", oldLayer)
+
+	clk.Advance(BlobGrace + time.Minute)
+	sweep(t, s)
+	r.wantGone("/v2/team/app/manifests/"+sha(old), "MANIFEST_UNKNOWN")
+	r.wantGone("/v2/team/app/blobs/"+sha(oldConfig), "BLOB_UNKNOWN")
+	r.wantGone("/v2/team/app/blobs/"+sha(oldLayer), "BLOB_UNKNOWN")
+	// The layer another tag's manifest names stays, with that image.
+	r.wantManifest("team/app", "2.0")
+	for _, b := range [][]byte{keptConfig, shared, keptLayer} {
+		r.wantBlob("team/app", b)
+	}
+	// The manifest the tagged index names stays, and what it names.
+	r.wantManifest("other/app", "1.0")
+	r.wantManifest("other/app", sha(child))
+	r.wantBlob("other/app", childConfig)
+	r.wantBlob("other/app", childLayer)
+
+	// Once no tag is left, everything goes, the repositories too.
+	for _, tag := range []string{"team/app/manifests/2.0", "other/app/manifests/1.0"} {
+		resp, body = r.call("DELETE", "/v2/"+tag, nil)
+		wantStatus(t, resp, body, http.StatusAccepted)
+	}
+	clk.Advance(BlobGrace + time.Minute)
+	sweep(t, s)
+	r.wantJSON("/v2/_catalog", `{"repositories":[]}`)
+	r.wantGone("/v2/team/app/tags/list", "NAME_UNKNOWN")
+	left, err := os.ReadDir(filepath.Join(dir, "blobs", "sha256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range left {
+		t.Errorf("the sweep left the blob file %s", e.Name())
+	}
+}
+
+// A push of an index puts the manifests it names before the index, and its
+// blobs may be old ones, which nothing named for a while.
+func TestSweepKeepsWhatANewManifestNames(t *testing.T) {
+	dir := t.TempDir()
+	clk := clock.NewFake(time.Now())
+	r, s := serve(t, dirFiles(dir), clk)
+
+	config, layer := []byte(`{"os":"linux"}`), []byte("a layer pushed long ago")
+	long := clk.Now().Add(-2 * BlobGrace)
+	for _, b := range [][]byte{config, layer} {
+		r.pushBlob("team/app", b)
+		if err := os.Chtimes(filepath.Join(dir, "blobs", "sha256", sha(b)[len("sha256:"):]), long, long); err != nil {
+			t.Fatal(err)
+		}
+	}
+	child := manifestOf(config, layer)
+	resp, body := r.putManifest("team/app", sha(child), registry.OCIManifest, child)
+	wantStatus(t, resp, body, http.StatusCreated)
+
+	sweep(t, s)
+	r.wantBlob("team/app", config)
+	r.wantBlob("team/app", layer)
+	resp, body = r.putManifest("team/app", "1.0", registry.OCIIndex, indexOf(child))
+	wantStatus(t, resp, body, http.StatusCreated)
+}
+
+func TestSweepDeletesUploadsAfterADay(t *testing.T) {
+	clk := clock.NewFake(time.Now())
+	r, s := serve(t, dirFiles(t.TempDir()), clk)
+	location := r.startUpload("team/app")
+	resp, body := r.call("PATCH", location, []byte("the first chunk"))
+	wantStatus(t, resp, body, http.StatusAccepted)
+
+	clk.Advance(UploadGrace - time.Minute)
+	sweep(t, s)
+	resp, body = r.call("GET", location, nil)
+	wantStatus(t, resp, body, http.StatusNoContent)
+
+	clk.Advance(2 * time.Minute)
+	sweep(t, s)
+	r.wantGone(location, "BLOB_UPLOAD_UNKNOWN")
+}

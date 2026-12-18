@@ -16,16 +16,17 @@ import (
 	"strings"
 )
 
-// Media types of the manifests a registry may answer with.
+// Media types of the manifests a registry may answer with, which are also
+// those the cluster's own registry (ociregistry) takes.
 const (
-	ociIndex           = "application/vnd.oci.image.index.v1+json"
-	dockerManifestList = "application/vnd.docker.distribution.manifest.list.v2+json"
-	ociManifest        = "application/vnd.oci.image.manifest.v1+json"
-	dockerManifest     = "application/vnd.docker.distribution.manifest.v2+json"
+	OCIIndex           = "application/vnd.oci.image.index.v1+json"
+	DockerManifestList = "application/vnd.docker.distribution.manifest.list.v2+json"
+	OCIManifest        = "application/vnd.oci.image.manifest.v1+json"
+	DockerManifest     = "application/vnd.docker.distribution.manifest.v2+json"
 )
 
 // accept lists every manifest media type the client understands.
-var accept = strings.Join([]string{ociIndex, dockerManifestList, ociManifest, dockerManifest}, ", ")
+var accept = strings.Join([]string{OCIIndex, DockerManifestList, OCIManifest, DockerManifest}, ", ")
 
 // maxBody is the most bytes read from any one registry response. Manifests,
 // indexes, configuration blobs and token responses are all far smaller.
@@ -80,9 +81,9 @@ func (r repository) manifest(ctx context.Context, tagOrDigest string) (body []by
 		return nil, false, fmt.Errorf("%s has an unreadable Content-Type: %w", manifestURL, err)
 	}
 	switch mediaType {
-	case ociIndex, dockerManifestList:
+	case OCIIndex, DockerManifestList:
 		return body, true, nil
-	case ociManifest, dockerManifest:
+	case OCIManifest, DockerManifest:
 		return body, false, nil
 	}
 	return nil, false, fmt.Errorf("the manifest has the unknown media type %q", mediaType)

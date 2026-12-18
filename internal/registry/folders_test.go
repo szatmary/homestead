@@ -24,11 +24,11 @@ func TestFoldersSingleManifest(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/app/manifests/1":
-			writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
+			writeJSON(w, OCIManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
 		case "/v2/app/blobs/sha256:abc123":
 			writeJSON(w, "application/octet-stream", configWith("/config", "/cache/", "/cache", "data/", "/srv/../logs"))
 		case "/v2/plain/manifests/1":
-			writeJSON(w, dockerManifest, map[string]any{"config": map[string]any{"digest": "sha256:def456"}})
+			writeJSON(w, DockerManifest, map[string]any{"config": map[string]any{"digest": "sha256:def456"}})
 		case "/v2/plain/blobs/sha256:def456":
 			writeJSON(w, "application/octet-stream", map[string]any{"os": "linux", "architecture": "amd64", "config": map[string]any{}})
 		default:
@@ -51,13 +51,13 @@ func TestFoldersIndex(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/app/manifests/1":
-			writeJSON(w, ociIndex, map[string]any{"manifests": []map[string]any{
+			writeJSON(w, OCIIndex, map[string]any{"manifests": []map[string]any{
 				{"digest": "sha256:aaaa", "platform": map[string]any{"os": "unknown", "architecture": "unknown"}},
 				{"digest": first, "platform": map[string]any{"os": "linux", "architecture": "arm64"}},
 				{"digest": "sha256:bbbb", "platform": map[string]any{"os": "linux", "architecture": "amd64"}},
 			}})
 		case "/v2/app/manifests/" + first:
-			writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "sha256:cccc"}})
+			writeJSON(w, OCIManifest, map[string]any{"config": map[string]any{"digest": "sha256:cccc"}})
 		case "/v2/app/blobs/sha256:cccc":
 			writeJSON(w, "application/octet-stream", configWith("/data"))
 		default:
@@ -79,11 +79,11 @@ func TestFoldersRefusesBadIndex(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v2/app/manifests/bad":
-			writeJSON(w, ociIndex, entry("../../etc"))
+			writeJSON(w, OCIIndex, entry("../../etc"))
 		case "/v2/app/manifests/nested":
-			writeJSON(w, ociIndex, entry("sha256:abcd"))
+			writeJSON(w, OCIIndex, entry("sha256:abcd"))
 		case "/v2/app/manifests/sha256:abcd":
-			writeJSON(w, ociIndex, entry("sha256:abcd"))
+			writeJSON(w, OCIIndex, entry("sha256:abcd"))
 		default:
 			http.NotFound(w, r)
 		}

@@ -1,0 +1,577 @@
+package ociregistry
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/registry"
+)
+
+// testRegistry is a registry served over HTTP, and the test's calls to it.
+type testRegistry struct {
+	t   *testing.T
+	url string
+}
+
+// serve serves a registry over files, keeping time by clk.
+func serve(t *testing.T, files Files, clk clock.Clock) (testRegistry, *Server) {
+	t.Helper()
+	s := New(files, clk, slog.New(slog.DiscardHandler))
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	return testRegistry{t, srv.URL}, s
+}
+
+// newRegistry serves a registry over a new test folder.
+func newRegistry(t *testing.T) testRegistry {
+	t.Helper()
+	r, _ := serve(t, dirFiles(t.TempDir()), clock.Real())
+	return r
+}
+
+// send sends method to path with body and the headers given as pairs of name
+// and value, and returns the response and its body.
+func (r testRegistry) send(method, path string, body []byte, header ...string) (*http.Response, []byte, error) {
+	req, err := http.NewRequest(method, r.url+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	for i := 0; i < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	return resp, b, err
+}
+
+// call is send, failing the test when the call can't be made.
+func (r testRegistry) call(method, path string, body []byte, header ...string) (*http.Response, []byte) {
+	r.t.Helper()
+	resp, b, err := r.send(method, path, body, header...)
+	if err != nil {
+		r.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	return resp, b
+}
+
+// pushBlob pushes b to repo whole, and returns its digest.
+func (r testRegistry) pushBlob(repo string, b []byte) string {
+	r.t.Helper()
+	resp, body := r.call("POST", "/v2/"+repo+"/blobs/uploads/?digest="+sha(b), b)
+	wantStatus(r.t, resp, body, http.StatusCreated)
+	return sha(b)
+}
+
+// putManifest puts the manifest m, of mediaType, in repo under ref.
+func (r testRegistry) putManifest(repo, ref, mediaType string, m []byte) (*http.Response, []byte) {
+	r.t.Helper()
+	return r.call("PUT", "/v2/"+repo+"/manifests/"+ref, m, "Content-Type", mediaType)
+}
+
+// pushImage pushes the image of config and layers to repo under tag, and
+// returns its manifest.
+func (r testRegistry) pushImage(repo, tag string, config []byte, layers ...[]byte) []byte {
+	r.t.Helper()
+	for _, b := range append([][]byte{config}, layers...) {
+		r.pushBlob(repo, b)
+	}
+	m := manifestOf(config, layers...)
+	resp, body := r.putManifest(repo, tag, registry.OCIManifest, m)
+	wantStatus(r.t, resp, body, http.StatusCreated)
+	return m
+}
+
+// startUpload starts an upload to repo and returns its Location.
+func (r testRegistry) startUpload(repo string) string {
+	r.t.Helper()
+	resp, body := r.call("POST", "/v2/"+repo+"/blobs/uploads/", nil)
+	wantStatus(r.t, resp, body, http.StatusAccepted)
+	return resp.Header.Get("Location")
+}
+
+// wantJSON checks that GET path answers 200 with the JSON want.
+func (r testRegistry) wantJSON(path, want string) {
+	r.t.Helper()
+	resp, body := r.call("GET", path, nil)
+	wantStatus(r.t, resp, body, http.StatusOK)
+	if got := strings.TrimSpace(string(body)); got != want {
+		r.t.Errorf("GET %s answered %s, want %s", path, got, want)
+	}
+}
+
+// wantBlob checks that repo serves b.
+func (r testRegistry) wantBlob(repo string, b []byte) {
+	r.t.Helper()
+	resp, body := r.call("GET", "/v2/"+repo+"/blobs/"+sha(b), nil)
+	wantStatus(r.t, resp, body, http.StatusOK)
+	if !bytes.Equal(body, b) {
+		r.t.Errorf("the blob %s reads back as %d bytes, want its %d", sha(b), len(body), len(b))
+	}
+}
+
+// wantStatus checks that resp answered status.
+func wantStatus(t *testing.T, resp *http.Response, body []byte, status int) {
+	t.Helper()
+	if resp.StatusCode != status {
+		t.Fatalf("%s %s answered %s, want %d: %s", resp.Request.Method, resp.Request.URL.Path, resp.Status, status, body)
+	}
+}
+
+// wantError checks that resp answered status with the protocol's error code,
+// in the protocol's JSON.
+func wantError(t *testing.T, resp *http.Response, body []byte, status int, code string) {
+	t.Helper()
+	wantStatus(t, resp, body, status)
+	if got := resp.Header.Get("Content-Type"); got != "application/json" {
+		t.Errorf("%s %s answered the Content-Type %q, want application/json", resp.Request.Method, resp.Request.URL.Path, got)
+	}
+	var e struct {
+		Errors []struct{ Code, Message string }
+	}
+	if err := json.Unmarshal(body, &e); err != nil || len(e.Errors) != 1 || e.Errors[0].Code != code || e.Errors[0].Message == "" {
+		t.Errorf("%s %s answered %s, want one error %s with a message", resp.Request.Method, resp.Request.URL.Path, body, code)
+	}
+}
+
+// sha is the digest of b.
+func sha(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// descriptor names b, of mediaType, as a manifest names its blobs.
+func descriptor(mediaType string, b []byte) map[string]any {
+	return map[string]any{"mediaType": mediaType, "digest": sha(b), "size": len(b)}
+}
+
+// manifestOf is an OCI image manifest naming config and layers.
+func manifestOf(config []byte, layers ...[]byte) []byte {
+	named := []map[string]any{}
+	for _, l := range layers {
+		named = append(named, descriptor("application/vnd.oci.image.layer.v1.tar+gzip", l))
+	}
+	return mustJSON(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     registry.OCIManifest,
+		"config":        descriptor("application/vnd.oci.image.config.v1+json", config),
+		"layers":        named,
+	})
+}
+
+// indexOf is an OCI index naming the image manifests children, each for
+// linux/amd64.
+func indexOf(children ...[]byte) []byte {
+	named := []map[string]any{}
+	for _, c := range children {
+		d := descriptor(registry.OCIManifest, c)
+		d["platform"] = map[string]any{"os": "linux", "architecture": "amd64"}
+		named = append(named, d)
+	}
+	return mustJSON(map[string]any{"schemaVersion": 2, "mediaType": registry.OCIIndex, "manifests": named})
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func TestPushAndPullAnImage(t *testing.T) {
+	r := newRegistry(t)
+	config := []byte(`{"architecture":"amd64","os":"linux"}`)
+	layer := bytes.Repeat([]byte("a layer's bytes "), 1000)
+
+	resp, body := r.call("GET", "/v2/", nil)
+	wantStatus(t, resp, body, http.StatusOK)
+	if got := resp.Header.Get("Docker-Distribution-API-Version"); got != "registry/2.0" {
+		t.Errorf("GET /v2/ answered Docker-Distribution-API-Version %q, want registry/2.0", got)
+	}
+
+	// The configuration, whole in the POST.
+	resp, body = r.call("POST", "/v2/team/app/blobs/uploads/?digest="+sha(config), config)
+	wantStatus(t, resp, body, http.StatusCreated)
+	if got, want := resp.Header.Get("Location"), "/v2/team/app/blobs/"+sha(config); got != want {
+		t.Errorf("the configuration's Location is %q, want %q", got, want)
+	}
+	if got := resp.Header.Get("Docker-Content-Digest"); got != sha(config) {
+		t.Errorf("the configuration's Docker-Content-Digest is %q, want %q", got, sha(config))
+	}
+
+	// The layer, in two chunks.
+	location := r.startUpload("team/app")
+	if !strings.HasPrefix(location, "/v2/team/app/blobs/uploads/") {
+		t.Fatalf("the upload's Location is %q, want a path under /v2/team/app/blobs/uploads/", location)
+	}
+	half := len(layer) / 2
+	for _, chunk := range [][2]int{{0, half}, {half, len(layer)}} {
+		resp, body = r.call("PATCH", location, layer[chunk[0]:chunk[1]],
+			"Content-Type", "application/octet-stream", "Content-Range", fmt.Sprintf("%d-%d", chunk[0], chunk[1]-1))
+		wantStatus(t, resp, body, http.StatusAccepted)
+		if got, want := resp.Header.Get("Range"), fmt.Sprintf("0-%d", chunk[1]-1); got != want {
+			t.Errorf("after the chunk up to %d the upload's Range is %q, want %q", chunk[1], got, want)
+		}
+		location = resp.Header.Get("Location")
+	}
+	resp, body = r.call("PUT", location+"?digest="+sha(layer), nil)
+	wantStatus(t, resp, body, http.StatusCreated)
+
+	manifest := manifestOf(config, layer)
+	resp, body = r.putManifest("team/app", "1.0", registry.OCIManifest, manifest)
+	wantStatus(t, resp, body, http.StatusCreated)
+	if got := resp.Header.Get("Docker-Content-Digest"); got != sha(manifest) {
+		t.Errorf("the manifest's Docker-Content-Digest is %q, want %q", got, sha(manifest))
+	}
+
+	for _, ref := range []string{"1.0", sha(manifest)} {
+		for _, method := range []string{"GET", "HEAD"} {
+			resp, body = r.call(method, "/v2/team/app/manifests/"+ref, nil, "Accept", registry.OCIManifest)
+			wantStatus(t, resp, body, http.StatusOK)
+			if got := resp.Header.Get("Content-Type"); got != registry.OCIManifest {
+				t.Errorf("%s of the manifest by %s gave the Content-Type %q, want %q", method, ref, got, registry.OCIManifest)
+			}
+			if got := resp.Header.Get("Docker-Content-Digest"); got != sha(manifest) {
+				t.Errorf("%s of the manifest by %s gave the Docker-Content-Digest %q, want %q", method, ref, got, sha(manifest))
+			}
+			if resp.ContentLength != int64(len(manifest)) {
+				t.Errorf("%s of the manifest by %s gave the Content-Length %d, want %d", method, ref, resp.ContentLength, len(manifest))
+			}
+			if method == "GET" && !bytes.Equal(body, manifest) {
+				t.Errorf("GET of the manifest by %s gave %s, want %s", ref, body, manifest)
+			}
+		}
+	}
+	r.wantBlob("team/app", config)
+	r.wantBlob("team/app", layer)
+	r.wantJSON("/v2/team/app/tags/list", `{"name":"team/app","tags":["1.0"]}`)
+	r.wantJSON("/v2/_catalog", `{"repositories":["team/app"]}`)
+}
+
+func TestAnUploadFinishesWithItsLastChunk(t *testing.T) {
+	r := newRegistry(t)
+	layer := []byte("the first half, then the second")
+	location := r.startUpload("team/app")
+	resp, body := r.call("PATCH", location, layer[:15])
+	wantStatus(t, resp, body, http.StatusAccepted)
+	resp, body = r.call("PUT", resp.Header.Get("Location")+"?digest="+sha(layer), layer[15:])
+	wantStatus(t, resp, body, http.StatusCreated)
+	r.wantBlob("team/app", layer)
+}
+
+func TestAnUploadSaysWhereItIs(t *testing.T) {
+	r := newRegistry(t)
+	location := r.startUpload("team/app")
+	resp, body := r.call("PATCH", location, []byte("12345"))
+	wantStatus(t, resp, body, http.StatusAccepted)
+
+	resp, body = r.call("GET", location, nil)
+	wantStatus(t, resp, body, http.StatusNoContent)
+	if got := resp.Header.Get("Range"); got != "0-4" {
+		t.Errorf("the upload's Range is %q, want 0-4", got)
+	}
+	if got := resp.Header.Get("Location"); got != location {
+		t.Errorf("the upload's Location is %q, want %q", got, location)
+	}
+
+	// A chunk that doesn't start where the upload ends is refused, and adds nothing.
+	resp, body = r.call("PATCH", location, []byte("67890"), "Content-Range", "6-10")
+	wantError(t, resp, body, http.StatusRequestedRangeNotSatisfiable, "BLOB_UPLOAD_INVALID")
+	resp, body = r.call("GET", location, nil)
+	wantStatus(t, resp, body, http.StatusNoContent)
+	if got := resp.Header.Get("Range"); got != "0-4" {
+		t.Errorf("after the refused chunk the upload's Range is %q, want 0-4", got)
+	}
+
+	resp, body = r.call("DELETE", location, nil)
+	wantStatus(t, resp, body, http.StatusNoContent)
+	resp, body = r.call("GET", location, nil)
+	wantError(t, resp, body, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN")
+}
+
+func TestAnIndexNamesManifestsThatMustExist(t *testing.T) {
+	r := newRegistry(t)
+	config, layer := []byte(`{"os":"linux"}`), []byte("a layer")
+	r.pushBlob("team/app", config)
+	r.pushBlob("team/app", layer)
+	child := manifestOf(config, layer)
+	index := indexOf(child)
+
+	resp, body := r.putManifest("team/app", "1.0", registry.OCIIndex, index)
+	wantError(t, resp, body, http.StatusBadRequest, "MANIFEST_BLOB_UNKNOWN")
+
+	resp, body = r.putManifest("team/app", sha(child), registry.OCIManifest, child)
+	wantStatus(t, resp, body, http.StatusCreated)
+	resp, body = r.putManifest("team/app", "1.0", registry.OCIIndex, index)
+	wantStatus(t, resp, body, http.StatusCreated)
+
+	resp, body = r.call("GET", "/v2/team/app/manifests/1.0", nil)
+	wantStatus(t, resp, body, http.StatusOK)
+	if got := resp.Header.Get("Content-Type"); got != registry.OCIIndex {
+		t.Errorf("the index's Content-Type is %q, want %q", got, registry.OCIIndex)
+	}
+}
+
+func TestAWrongDigestIsRefused(t *testing.T) {
+	r := newRegistry(t)
+	data, other := []byte("the blob's bytes"), sha([]byte("other bytes"))
+
+	location := r.startUpload("team/app")
+	resp, body := r.call("PATCH", location, data)
+	wantStatus(t, resp, body, http.StatusAccepted)
+	resp, body = r.call("PUT", resp.Header.Get("Location")+"?digest="+other, nil)
+	wantError(t, resp, body, http.StatusBadRequest, "DIGEST_INVALID")
+
+	// Whole in the POST, too.
+	resp, body = r.call("POST", "/v2/team/app/blobs/uploads/?digest="+other, data)
+	wantError(t, resp, body, http.StatusBadRequest, "DIGEST_INVALID")
+
+	for _, d := range []string{other, sha(data)} {
+		resp, body = r.call("GET", "/v2/team/app/blobs/"+d, nil)
+		wantError(t, resp, body, http.StatusNotFound, "BLOB_UNKNOWN")
+	}
+}
+
+func TestAManifestNamingAMissingBlobIsRefused(t *testing.T) {
+	r := newRegistry(t)
+	config := []byte(`{"os":"linux"}`)
+	r.pushBlob("team/app", config)
+
+	resp, body := r.putManifest("team/app", "1.0", registry.OCIManifest, manifestOf(config, []byte("a layer never pushed")))
+	wantError(t, resp, body, http.StatusBadRequest, "MANIFEST_BLOB_UNKNOWN")
+	resp, body = r.call("GET", "/v2/team/app/manifests/1.0", nil)
+	wantError(t, resp, body, http.StatusNotFound, "MANIFEST_UNKNOWN")
+}
+
+func TestAMountFromAnotherRepository(t *testing.T) {
+	r := newRegistry(t)
+	blob := []byte("a layer two repositories share")
+	d := r.pushBlob("team/app", blob)
+
+	resp, body := r.call("POST", "/v2/other/app/blobs/uploads/?mount="+d+"&from=team/app", nil)
+	wantStatus(t, resp, body, http.StatusCreated)
+	if got, want := resp.Header.Get("Location"), "/v2/other/app/blobs/"+d; got != want {
+		t.Errorf("the mount's Location is %q, want %q", got, want)
+	}
+	if got := resp.Header.Get("Docker-Content-Digest"); got != d {
+		t.Errorf("the mount's Docker-Content-Digest is %q, want %q", got, d)
+	}
+	r.wantBlob("other/app", blob)
+
+	// A blob that isn't there starts an upload instead.
+	resp, body = r.call("POST", "/v2/other/app/blobs/uploads/?mount="+sha([]byte("absent"))+"&from=team/app", nil)
+	wantStatus(t, resp, body, http.StatusAccepted)
+	if got := resp.Header.Get("Location"); !strings.HasPrefix(got, "/v2/other/app/blobs/uploads/") {
+		t.Errorf("the mount of an absent blob has the Location %q, want an upload's", got)
+	}
+}
+
+// Two images on one base push its layers at once (Review Focus 2).
+func TestTheSameLayerPushedTwiceAtOnce(t *testing.T) {
+	r := newRegistry(t)
+	layer := make([]byte, 1<<20)
+	rand.Read(layer)
+
+	var locations []string
+	for range 2 {
+		resp, body := r.call("PATCH", r.startUpload("team/app"), layer)
+		wantStatus(t, resp, body, http.StatusAccepted)
+		locations = append(locations, resp.Header.Get("Location"))
+	}
+	start := make(chan struct{})
+	statuses := make([]string, len(locations))
+	var finishing sync.WaitGroup
+	for i, location := range locations {
+		finishing.Go(func() {
+			<-start
+			resp, body, err := r.send("PUT", location+"?digest="+sha(layer), nil)
+			switch {
+			case err != nil:
+				statuses[i] = err.Error()
+			case resp.StatusCode != http.StatusCreated:
+				statuses[i] = resp.Status + ": " + string(body)
+			}
+		})
+	}
+	close(start)
+	finishing.Wait()
+	for i, s := range statuses {
+		if s != "" {
+			t.Errorf("finishing upload %d answered %s, want 201", i, s)
+		}
+	}
+	r.wantBlob("team/app", layer)
+}
+
+func TestBadNamesAreRefused(t *testing.T) {
+	r := newRegistry(t)
+	for _, name := range []string{"Team/App", "a//b", "../x"} {
+		resp, body := r.call("GET", "/v2/"+name+"/tags/list", nil)
+		wantError(t, resp, body, http.StatusBadRequest, "NAME_INVALID")
+	}
+
+	// The OCI distribution spec has no code for a bad tag: MANIFEST_INVALID is
+	// the nearest.
+	config := []byte(`{"os":"linux"}`)
+	r.pushBlob("team/app", config)
+	manifest := manifestOf(config)
+	resp, body := r.putManifest("team/app", strings.Repeat("a", 128), registry.OCIManifest, manifest)
+	wantStatus(t, resp, body, http.StatusCreated)
+	resp, body = r.putManifest("team/app", strings.Repeat("a", 129), registry.OCIManifest, manifest)
+	wantError(t, resp, body, http.StatusBadRequest, "MANIFEST_INVALID")
+	// A tag shaped like the registry's temporary files would be taken for one.
+	resp, body = r.putManifest("team/app", "1.0.tmp-x", registry.OCIManifest, manifest)
+	wantError(t, resp, body, http.StatusBadRequest, "MANIFEST_INVALID")
+
+	for _, p := range []string{
+		"/v2/team/app/blobs/sha256:abc",
+		"/v2/team/app/blobs/sha512:" + strings.Repeat("a", 128),
+		"/v2/team/app/manifests/sha256:" + strings.Repeat("A", 64),
+	} {
+		resp, body := r.call("GET", p, nil)
+		wantError(t, resp, body, http.StatusBadRequest, "DIGEST_INVALID")
+	}
+	resp, body = r.call("PUT", r.startUpload("team/app")+"?digest=sha256:abc", nil)
+	wantError(t, resp, body, http.StatusBadRequest, "DIGEST_INVALID")
+}
+
+func TestBlobRangeReads(t *testing.T) {
+	r := newRegistry(t)
+	d := r.pushBlob("team/app", []byte("0123456789"))
+	resp, body := r.call("GET", "/v2/team/app/blobs/"+d, nil, "Range", "bytes=2-5")
+	wantStatus(t, resp, body, http.StatusPartialContent)
+	if string(body) != "2345" {
+		t.Errorf("bytes 2-5 read as %q, want 2345", body)
+	}
+}
+
+func TestDeletingATagLeavesTheManifestByDigest(t *testing.T) {
+	r := newRegistry(t)
+	manifest := r.pushImage("team/app", "1.0", []byte(`{"os":"linux"}`), []byte("a layer"))
+
+	resp, body := r.call("DELETE", "/v2/team/app/manifests/1.0", nil)
+	wantStatus(t, resp, body, http.StatusAccepted)
+	r.wantJSON("/v2/team/app/tags/list", `{"name":"team/app","tags":[]}`)
+	resp, body = r.call("GET", "/v2/team/app/manifests/1.0", nil)
+	wantError(t, resp, body, http.StatusNotFound, "MANIFEST_UNKNOWN")
+	resp, body = r.call("GET", "/v2/team/app/manifests/"+sha(manifest), nil)
+	wantStatus(t, resp, body, http.StatusOK)
+	if !bytes.Equal(body, manifest) {
+		t.Errorf("the manifest by digest is %s, want %s", body, manifest)
+	}
+}
+
+func TestDeletingByDigestDeletesItsTags(t *testing.T) {
+	r := newRegistry(t)
+	manifest := r.pushImage("team/app", "1.0", []byte(`{"os":"linux"}`))
+	resp, body := r.putManifest("team/app", "latest", registry.OCIManifest, manifest)
+	wantStatus(t, resp, body, http.StatusCreated)
+	r.pushImage("team/app", "2.0", []byte(`{"os":"linux","version":2}`))
+
+	resp, body = r.call("DELETE", "/v2/team/app/manifests/"+sha(manifest), nil)
+	wantStatus(t, resp, body, http.StatusAccepted)
+	r.wantJSON("/v2/team/app/tags/list", `{"name":"team/app","tags":["2.0"]}`)
+	resp, body = r.call("GET", "/v2/team/app/manifests/"+sha(manifest), nil)
+	wantError(t, resp, body, http.StatusNotFound, "MANIFEST_UNKNOWN")
+}
+
+func TestUnknownThingsAreTheProtocolsErrors(t *testing.T) {
+	r := newRegistry(t)
+	absent := sha([]byte("absent"))
+	for _, c := range []struct {
+		method, path string
+		status       int
+		code         string
+	}{
+		{"GET", "/v2/team/app/blobs/" + absent, http.StatusNotFound, "BLOB_UNKNOWN"},
+		{"GET", "/v2/team/app/manifests/1.0", http.StatusNotFound, "MANIFEST_UNKNOWN"},
+		{"GET", "/v2/team/app/manifests/" + absent, http.StatusNotFound, "MANIFEST_UNKNOWN"},
+		{"DELETE", "/v2/team/app/manifests/1.0", http.StatusNotFound, "MANIFEST_UNKNOWN"},
+		{"PATCH", "/v2/team/app/blobs/uploads/6f1c2b0e-3d4a-4e5f-8a9b-0c1d2e3f4a5b", http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN"},
+		{"GET", "/v2/team/app/blobs/uploads/not-an-upload", http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN"},
+		{"GET", "/v2/team/app/tags/list", http.StatusNotFound, "NAME_UNKNOWN"},
+		{"GET", "/v2/team/app/referrers/" + absent, http.StatusNotFound, "UNSUPPORTED"},
+		{"POST", "/v2/team/app/manifests/1.0", http.StatusMethodNotAllowed, "UNSUPPORTED"},
+	} {
+		resp, body := r.call(c.method, c.path, nil)
+		wantError(t, resp, body, c.status, c.code)
+	}
+}
+
+// syncCounting is a Files that keeps, for each file opened to append to,
+// its size at each of its syncs.
+type syncCounting struct {
+	Files
+	mu    sync.Mutex
+	syncs map[string][]int64
+}
+
+func (c *syncCounting) Append(name string) (WriteFile, error) {
+	info, err := c.Files.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	f, err := c.Files.Append(name)
+	if err != nil {
+		return nil, err
+	}
+	return &countedFile{WriteFile: f, c: c, name: name, size: info.Size()}, nil
+}
+
+func (c *syncCounting) syncsOf(name string) []int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.syncs[name]
+}
+
+// countedFile is a file of a syncCounting, and its size.
+type countedFile struct {
+	WriteFile
+	c    *syncCounting
+	name string
+	size int64
+}
+
+func (f *countedFile) Write(p []byte) (int, error) {
+	n, err := f.WriteFile.Write(p)
+	f.size += int64(n)
+	return n, err
+}
+
+func (f *countedFile) Sync() error {
+	f.c.mu.Lock()
+	f.c.syncs[f.name] = append(f.c.syncs[f.name], f.size)
+	f.c.mu.Unlock()
+	return f.WriteFile.Sync()
+}
+
+func TestALargeUploadSyncsEvery32MiB(t *testing.T) {
+	files := &syncCounting{Files: dirFiles(t.TempDir()), syncs: map[string][]int64{}}
+	r, _ := serve(t, files, clock.Real())
+	location := r.startUpload("team/app")
+	resp, body := r.call("PATCH", location, make([]byte, 70<<20))
+	wantStatus(t, resp, body, http.StatusAccepted)
+
+	got := files.syncsOf("uploads/" + path.Base(location))
+	if want := []int64{32 << 20, 64 << 20, 70 << 20}; !slices.Equal(got, want) {
+		t.Errorf("the upload was synced at sizes %v, want %v", got, want)
+	}
+}

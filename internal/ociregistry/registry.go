@@ -1,0 +1,339 @@
+// Package ociregistry serves the part of the OCI distribution API that
+// Podman and Docker use to push and pull images, over a folder (Files): the
+// cluster's own registry, which the services serve from a Synced folder.
+//
+// The folder holds:
+//   - blobs/sha256/<hex>: every blob and every manifest's bytes, shared by
+//     every repository;
+//   - repositories/<name>/tags/<tag>: the digest a tag names, with the
+//     "/" of the repository's name written "+", which no name has;
+//   - repositories/<name>/manifests/sha256/<hex>: the media type of a
+//     manifest the repository holds;
+//   - uploads/<id>: the data of an upload under way.
+//
+// Every new file is written under a temporary name, synced and renamed into
+// place (writeFile), so a reader sees the old file or the whole new one, and
+// what a push has been told is stored is durable.
+package ociregistry
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/szatmary/homestead/internal/clock"
+)
+
+// SyncEvery is how many bytes an upload writes between syncs, so a large
+// push waits for the other copies as it goes, not all at its end.
+const SyncEvery = 32 << 20
+
+// BlobGrace is how long a blob or manifest that nothing names is kept after
+// it was written: a push under way uploads its layers before the manifest
+// that names them.
+const BlobGrace = time.Hour
+
+// UploadGrace is how long an unfinished upload is kept after its last write.
+const UploadGrace = 24 * time.Hour
+
+// Files is the folder the registry keeps everything in; paths are
+// slash-separated and relative.
+type Files interface {
+	// Stat answers fs.ErrNotExist when name is absent.
+	Stat(name string) (fs.FileInfo, error)
+	Open(name string) (ReadFile, error)
+	// Create makes name's parent folders, and fails if name exists.
+	Create(name string) (WriteFile, error)
+	// Append opens an existing file to add to its end.
+	Append(name string) (WriteFile, error)
+	// Rename replaces to, making its parent folders. The new name is durable
+	// when it returns: the folder is synced.
+	Rename(from, to string) error
+	// Remove removes a file or an empty folder.
+	Remove(name string) error
+	ReadDir(name string) ([]fs.DirEntry, error)
+}
+
+// ReadFile is a file of Files open to read.
+type ReadFile interface {
+	io.ReaderAt
+	io.Closer
+	Size() int64
+}
+
+// WriteFile is a file of Files open to write.
+type WriteFile interface {
+	io.Writer
+	Sync() error
+	Close() error
+}
+
+// Server serves the registry kept in its Files.
+type Server struct {
+	files Files
+	clock clock.Clock
+	log   *slog.Logger
+
+	// named is held to read by the calls that change what is named, finishing
+	// an upload, putting a manifest and deleting one, and to write by Sweep,
+	// so Sweep never deletes what such a call has just found present.
+	named sync.RWMutex
+}
+
+// New returns the Server of the registry kept in files, which ages what
+// nothing names by clock and logs the failures it answers 500 to log.
+func New(files Files, clock clock.Clock, log *slog.Logger) *Server {
+	return &Server{files: files, clock: clock, log: log}
+}
+
+// A handler answers one call to a route, for the repository and the
+// reference (a digest, a tag or an upload) its path names.
+type handler func(s *Server, w http.ResponseWriter, r *http.Request, repo repository, ref string) error
+
+// routes are the paths under /v2/ that name a repository, the first match
+// taken. The name may itself hold "/", so each pattern is anchored at its end.
+var routes = []struct {
+	path     *regexp.Regexp
+	handlers map[string]handler
+}{
+	{regexp.MustCompile(`^/v2/(.+)/tags/list$`), map[string]handler{
+		http.MethodGet: (*Server).listTags,
+	}},
+	{regexp.MustCompile(`^/v2/(.+)/manifests/([^/]+)$`), map[string]handler{
+		http.MethodGet:    (*Server).getManifest,
+		http.MethodHead:   (*Server).getManifest,
+		http.MethodPut:    (*Server).putManifest,
+		http.MethodDelete: (*Server).deleteManifest,
+	}},
+	{regexp.MustCompile(`^/v2/(.+)/blobs/uploads/$`), map[string]handler{
+		http.MethodPost: (*Server).startUpload,
+	}},
+	{regexp.MustCompile(`^/v2/(.+)/blobs/uploads/([^/]+)$`), map[string]handler{
+		http.MethodGet:    (*Server).uploadStatus,
+		http.MethodPatch:  (*Server).patchUpload,
+		http.MethodPut:    (*Server).finishUpload,
+		http.MethodDelete: (*Server).cancelUpload,
+	}},
+	{regexp.MustCompile(`^/v2/(.+)/blobs/([^/]+)$`), map[string]handler{
+		http.MethodGet:  (*Server).getBlob,
+		http.MethodHead: (*Server).getBlob,
+	}},
+}
+
+// ServeHTTP serves /v2/..., answering every failure with the protocol's
+// error. A failure the protocol has no code for is logged, and answered 500.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Docker's client reads it to know it talks to a version 2 registry.
+	w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
+	err := s.route(w, r)
+	if err == nil {
+		return
+	}
+	var pe *protocolError
+	if !errors.As(err, &pe) {
+		s.log.Error("registry call failed", "method", r.Method, "path", r.URL.Path, "err", err)
+		pe = &protocolError{http.StatusInternalServerError, codeUnknown, err.Error()}
+	}
+	writeJSON(w, pe.status, errorsBody{[]errorEntry{{pe.code, pe.message}}})
+}
+
+// route runs the handler of r's path and method.
+func (s *Server) route(w http.ResponseWriter, r *http.Request) error {
+	p := r.URL.Path
+	switch p {
+	case "/v2/":
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			return methodNotAllowed(r)
+		}
+		writeJSON(w, http.StatusOK, struct{}{})
+		return nil
+	case "/v2/_catalog":
+		if r.Method != http.MethodGet {
+			return methodNotAllowed(r)
+		}
+		return s.catalog(w)
+	}
+	for _, rt := range routes {
+		m := rt.path.FindStringSubmatch(p)
+		if m == nil {
+			continue
+		}
+		h, ok := rt.handlers[r.Method]
+		if !ok {
+			return methodNotAllowed(r)
+		}
+		repo, err := parseName(m[1])
+		if err != nil {
+			return err
+		}
+		ref := ""
+		if len(m) > 2 {
+			ref = m[2]
+		}
+		return h(s, w, r, repo, ref)
+	}
+	return fail(http.StatusNotFound, codeUnsupported, "no call of the registry is at %s", p)
+}
+
+func methodNotAllowed(r *http.Request) error {
+	return fail(http.StatusMethodNotAllowed, codeUnsupported, "%s isn't a call of %s", r.Method, r.URL.Path)
+}
+
+// The protocol's error codes this server answers with. UNKNOWN is the CNCF
+// registry's, for a failure the OCI distribution spec has no code for.
+const (
+	codeBlobUnknown         = "BLOB_UNKNOWN"
+	codeBlobUploadInvalid   = "BLOB_UPLOAD_INVALID"
+	codeBlobUploadUnknown   = "BLOB_UPLOAD_UNKNOWN"
+	codeDigestInvalid       = "DIGEST_INVALID"
+	codeManifestBlobUnknown = "MANIFEST_BLOB_UNKNOWN"
+	codeManifestInvalid     = "MANIFEST_INVALID"
+	codeManifestUnknown     = "MANIFEST_UNKNOWN"
+	codeNameInvalid         = "NAME_INVALID"
+	codeNameUnknown         = "NAME_UNKNOWN"
+	codeSizeInvalid         = "SIZE_INVALID"
+	codeUnsupported         = "UNSUPPORTED"
+	codeUnknown             = "UNKNOWN"
+)
+
+// protocolError is a failure the protocol has a code for, which the client
+// is told.
+type protocolError struct {
+	status  int
+	code    string
+	message string
+}
+
+func (e *protocolError) Error() string { return e.code + ": " + e.message }
+
+// fail is the protocol error of code, answered with status.
+func fail(status int, code, format string, args ...any) error {
+	return &protocolError{status, code, fmt.Sprintf(format, args...)}
+}
+
+// errorsBody is the protocol's JSON for an error.
+type errorsBody struct {
+	Errors []errorEntry `json:"errors"`
+}
+
+type errorEntry struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// writeJSON answers status with v as JSON. It writes only the server's own
+// types, which always encode, and a client gone away can't be answered.
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+// repository is a repository's checked name, and its folder.
+type repository struct {
+	name string
+	dir  string
+}
+
+// repositoriesDir holds a folder for each repository.
+const repositoriesDir = "repositories"
+
+// namePattern is the distribution spec's grammar of a repository's name.
+var namePattern = regexp.MustCompile(`^[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*(/[a-z0-9]+((\.|_|__|-+)[a-z0-9]+)*)*$`)
+
+// maxName is the longest name taken: a name is one folder's name, and a file
+// system takes no longer one.
+const maxName = 255
+
+func parseName(name string) (repository, error) {
+	if len(name) > maxName || !namePattern.MatchString(name) {
+		return repository{}, fail(http.StatusBadRequest, codeNameInvalid, "%q isn't a repository's name", name)
+	}
+	return repository{name: name, dir: repositoriesDir + "/" + strings.ReplaceAll(name, "/", "+")}, nil
+}
+
+func (r repository) tagsDir() string              { return r.dir + "/tags" }
+func (r repository) tagFile(tag string) string    { return r.tagsDir() + "/" + tag }
+func (r repository) manifestsDir() string         { return r.dir + "/manifests/sha256" }
+func (r repository) manifestLink(d digest) string { return r.manifestsDir() + "/" + d.hex() }
+
+// digest is a checked sha256 digest: "sha256:" and 64 lowercase hex digits.
+type digest string
+
+var digestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+
+// parseDigest checks s is a digest, and answers DIGEST_INVALID if it isn't.
+func parseDigest(s string) (digest, error) {
+	if !digestPattern.MatchString(s) {
+		return "", fail(http.StatusBadRequest, codeDigestInvalid, "%q isn't a sha256 digest", s)
+	}
+	return digest(s), nil
+}
+
+func (d digest) hex() string { return string(d)[len("sha256:"):] }
+
+func blobFile(d digest) string { return "blobs/sha256/" + d.hex() }
+
+// tempMarker marks the temporary name a file is written under. A tag may not
+// hold it, as the files of the tags folder are taken for its tags.
+const tempMarker = ".tmp-"
+
+func isTemp(name string) bool { return strings.Contains(name, tempMarker) }
+
+// writeFile writes data to name under a temporary name, syncs it and renames
+// it into place. A temporary file a failure leaves is the sweep's to delete.
+func (s *Server) writeFile(name string, data []byte) error {
+	tmp := name + tempMarker + rand.Text()
+	f, err := s.files.Create(tmp)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return s.files.Rename(tmp, name)
+}
+
+// readFile reads all of the small file name: a tag, a manifest's link, or a
+// manifest's bytes.
+func (s *Server) readFile(name string) ([]byte, error) {
+	f, err := s.files.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b := make([]byte, f.Size())
+	if _, err := io.ReadFull(io.NewSectionReader(f, 0, f.Size()), b); err != nil {
+		return nil, fmt.Errorf("reading %s: %w", name, err)
+	}
+	return b, nil
+}
+
+// readDirNames lists the names in the folder name, none when it is absent.
+func (s *Server) readDirNames(name string) ([]string, error) {
+	entries, err := s.files.ReadDir(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, len(entries))
+	for i, e := range entries {
+		names[i] = e.Name()
+	}
+	return names, nil
+}

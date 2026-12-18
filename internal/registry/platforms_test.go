@@ -50,7 +50,7 @@ func indexOf(entries ...[3]string) map[string]any {
 }
 
 func TestPlatformsIndex(t *testing.T) {
-	for _, mediaType := range []string{ociIndex, dockerManifestList} {
+	for _, mediaType := range []string{OCIIndex, DockerManifestList} {
 		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, mediaType, indexOf([3]string{"linux", "amd64", ""}, [3]string{"linux", "arm64", "v8"}))
 		})
@@ -66,7 +66,7 @@ func TestPlatformsIndex(t *testing.T) {
 }
 
 func TestPlatformsSingleManifest(t *testing.T) {
-	for _, mediaType := range []string{ociManifest, dockerManifest} {
+	for _, mediaType := range []string{OCIManifest, DockerManifest} {
 		c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/v2/app/manifests/1":
@@ -98,7 +98,7 @@ func TestPlatformsContentType(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/app/manifests/1":
-			writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
+			writeJSON(w, OCIManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
 		case "/v2/app/blobs/sha256:abc123":
 			noContentType(w, map[string]any{"os": "linux", "architecture": "arm64"})
 		case "/v2/bare/manifests/1":
@@ -133,7 +133,7 @@ func TestPlatformsTokenChallenge(t *testing.T) {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
-			writeJSON(w, ociIndex, indexOf([3]string{"linux", "amd64", ""}))
+			writeJSON(w, OCIIndex, indexOf([3]string{"linux", "amd64", ""}))
 		default:
 			http.NotFound(w, r)
 		}
@@ -153,7 +153,7 @@ func TestPlatformsTokenAccessTokenField(t *testing.T) {
 		case r.URL.Path == "/token":
 			writeJSON(w, "application/json", map[string]string{"access_token": "t2"})
 		case r.Header.Get("Authorization") == "Bearer t2":
-			writeJSON(w, ociIndex, indexOf([3]string{"linux", "amd64", ""}))
+			writeJSON(w, OCIIndex, indexOf([3]string{"linux", "amd64", ""}))
 		default:
 			w.Header().Set("WWW-Authenticate", `Bearer realm="http://auth.test/token"`)
 			w.WriteHeader(http.StatusUnauthorized)
@@ -183,7 +183,7 @@ func TestPlatformsDockerHub(t *testing.T) {
 	var host, path string
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		host, path = r.Host, r.URL.Path
-		writeJSON(w, ociIndex, indexOf([3]string{"linux", "amd64", ""}))
+		writeJSON(w, OCIIndex, indexOf([3]string{"linux", "amd64", ""}))
 	})
 	if _, err := c.Platforms(context.Background(), "docker.io/library/busybox:1.37"); err != nil {
 		t.Fatal(err)
@@ -197,12 +197,12 @@ func TestPlatformsSendsAccept(t *testing.T) {
 	var accept string
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		accept = r.Header.Get("Accept")
-		writeJSON(w, ociIndex, indexOf([3]string{"linux", "amd64", ""}))
+		writeJSON(w, OCIIndex, indexOf([3]string{"linux", "amd64", ""}))
 	})
 	if _, err := c.Platforms(context.Background(), "example.test/app:1"); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []string{ociIndex, dockerManifestList, ociManifest, dockerManifest} {
+	for _, m := range []string{OCIIndex, DockerManifestList, OCIManifest, DockerManifest} {
 		if !strings.Contains(accept, m) {
 			t.Errorf("Accept %q lacks %s", accept, m)
 		}
@@ -211,7 +211,7 @@ func TestPlatformsSendsAccept(t *testing.T) {
 
 func TestPlatformsSkipsAttestations(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, ociIndex, indexOf(
+		writeJSON(w, OCIIndex, indexOf(
 			[3]string{"linux", "arm", "v7"},
 			[3]string{"unknown", "unknown", ""},
 			[3]string{"linux", "amd64", ""},
@@ -231,7 +231,7 @@ func TestPlatformsDigest(t *testing.T) {
 	var path string
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		path = r.URL.Path
-		writeJSON(w, ociIndex, indexOf([3]string{"linux", "amd64", ""}))
+		writeJSON(w, OCIIndex, indexOf([3]string{"linux", "amd64", ""}))
 	})
 	if _, err := c.Platforms(context.Background(), "example.test/app@"+digest); err != nil {
 		t.Fatal(err)
@@ -261,7 +261,7 @@ func TestPlatformsUnreachable(t *testing.T) {
 
 func TestPlatformsRefusesOversizedManifest(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", ociIndex)
+		w.Header().Set("Content-Type", OCIIndex)
 		w.Write([]byte(`{"pad":"` + strings.Repeat("x", maxBody) + `"}`))
 	})
 	_, err := c.Platforms(context.Background(), "example.test/app:1")
@@ -282,7 +282,7 @@ func TestPlatformsRefusesUnknownMediaType(t *testing.T) {
 
 func TestPlatformsRefusesIndexWithOnlyAttestations(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, ociIndex, indexOf([3]string{"unknown", "unknown", ""}))
+		writeJSON(w, OCIIndex, indexOf([3]string{"unknown", "unknown", ""}))
 	})
 	if _, err := c.Platforms(context.Background(), "example.test/app:1"); err == nil {
 		t.Error("want an error for an index with no platforms")
@@ -303,7 +303,7 @@ func TestCheckReference(t *testing.T) {
 
 func TestPlatformsRefusesBadConfigDigest(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "../../etc"}})
+		writeJSON(w, OCIManifest, map[string]any{"config": map[string]any{"digest": "../../etc"}})
 	})
 	_, err := c.Platforms(context.Background(), "example.test/app:1")
 	if err == nil || !strings.Contains(err.Error(), "example.test/app:1") || !strings.Contains(err.Error(), "../../etc") {
@@ -313,14 +313,14 @@ func TestPlatformsRefusesBadConfigDigest(t *testing.T) {
 
 func TestPlatformsSkipsEntriesWithoutPlatform(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, ociIndex, indexOf([3]string{"", "", ""}, [3]string{"linux", "", ""}, [3]string{"linux", "amd64", ""}))
+		writeJSON(w, OCIIndex, indexOf([3]string{"", "", ""}, [3]string{"linux", "", ""}, [3]string{"linux", "amd64", ""}))
 	})
 	got, err := c.Platforms(context.Background(), "example.test/app:1")
 	if err != nil || !reflect.DeepEqual(got, []Platform{{"linux", "amd64", ""}}) {
 		t.Errorf("got %+v, %v", got, err)
 	}
 	c = serve(t, func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, ociIndex, indexOf([3]string{"", "", ""}))
+		writeJSON(w, OCIIndex, indexOf([3]string{"", "", ""}))
 	})
 	if _, err := c.Platforms(context.Background(), "example.test/app:1"); err == nil {
 		t.Error("want an error for an index of only empty platforms")
@@ -353,7 +353,7 @@ func TestPlatformsUnauthorizedAfterToken(t *testing.T) {
 
 func TestPlatformsCancelledContext(t *testing.T) {
 	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, ociIndex, indexOf([3]string{"linux", "amd64", ""}))
+		writeJSON(w, OCIIndex, indexOf([3]string{"linux", "amd64", ""}))
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -369,7 +369,7 @@ func TestPlatformsRefusesOversizedBlobAndToken(t *testing.T) {
 			w.Write([]byte(big))
 			return
 		}
-		writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
+		writeJSON(w, OCIManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
 	})
 	if _, err := blob.Platforms(context.Background(), "example.test/app:1"); err == nil || !strings.Contains(err.Error(), "larger than") {
 		t.Errorf("blob: err = %v", err)
@@ -400,7 +400,7 @@ func TestPlatformsBlobCarriesToken(t *testing.T) {
 			blobAuth = r.Header.Get("Authorization")
 			writeJSON(w, "application/octet-stream", map[string]string{"os": "linux", "architecture": "amd64"})
 		default:
-			writeJSON(w, ociManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
+			writeJSON(w, OCIManifest, map[string]any{"config": map[string]any{"digest": "sha256:abc123"}})
 		}
 	})
 	if _, err := c.Platforms(context.Background(), "example.test/app:1"); err != nil {
