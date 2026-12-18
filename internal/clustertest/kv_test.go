@@ -180,13 +180,13 @@ func TestAPlannedRemoveMovesTheKVsCharge(t *testing.T) {
 	})
 }
 
-// A container that names a secret runs once the secret is set, on a node
-// that holds the store, which reads the value from the KV, and on a worker,
-// whose member list names the value's ID; each names the Podman secret of
-// the value ID that the secret's record holds, whose file in the KV holds
-// the value, sealed. The value is set through the API of a leader whose copy of the
-// KV's folder isn't in charge, so the leader's daemon puts it through the
-// node whose copy is; and the leader, too, reads it from there to run its
+// A container that names a secret runs once the secret is set, on a node that
+// holds the store, which reads the value from the KV, and on a worker, whose
+// member list names the value's ID; each names the Podman secret of the value
+// ID that the secret's record holds, whose file in the KV holds the value,
+// sealed. The value is set through the API of a leader whose copy of the KV's
+// folder isn't in charge, so the leader's daemon puts it through the node
+// whose copy is; and the leader, too, reads it from there to run its
 // container. A new value is a new Podman secret, and each container starts
 // again with it.
 func TestASecretContainerRunsOnAStoreNode(t *testing.T) {

@@ -221,7 +221,7 @@ type LocalServiceClient interface {
 	// is lost: set it again"; Unavailable on a member that has no list of its
 	// containers yet, as just after the daemon starts, while the KV can't be
 	// reached, and on a worker that knows no node to ask, or whose node
-	// doesn't answer.
+	// doesn't answer within 12 seconds.
 	SecretValue(context.Context, *v1.LocalServiceSecretValueRequest) (*v1.LocalServiceSecretValueResponse, error)
 }
 
@@ -362,7 +362,7 @@ type LocalServiceHandler interface {
 	// is lost: set it again"; Unavailable on a member that has no list of its
 	// containers yet, as just after the daemon starts, while the KV can't be
 	// reached, and on a worker that knows no node to ask, or whose node
-	// doesn't answer.
+	// doesn't answer within 12 seconds.
 	SecretValue(context.Context, *v1.LocalServiceSecretValueRequest) (*v1.LocalServiceSecretValueResponse, error)
 }
 

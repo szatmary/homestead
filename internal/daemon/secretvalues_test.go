@@ -4,21 +4,27 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/logtest"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // writeSecret has core, which leads, set value as the secret name, as the
@@ -372,4 +378,64 @@ func TestAWorkerAsksTheNodeItFollows(t *testing.T) {
 	if connect.CodeOf(err) != connect.CodeUnavailable || got != nil {
 		t.Errorf("the lookup once the node it follows stopped = %q, %v; want Unavailable", got, err)
 	}
+}
+
+// hangingPeer is a node's PeerService whose SecretValue never answers, as
+// one whose handler hangs, while its connection, and its pings, go on: the
+// call ends only as its caller gives up.
+type hangingPeer struct {
+	pbconnect.UnimplementedPeerServiceHandler
+}
+
+func (hangingPeer) SecretValue(ctx context.Context, _ *pb.SecretValueRequest) (*pb.SecretValueResponse, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A worker's lookup waits askTimeout for the node it follows, and no
+// longer: a node that never answers the call, though it answers the pings
+// that keep the connection, gives Unavailable, in the words of a node that
+// doesn't answer, once askTimeout has passed. The reconciler's pass, which
+// looks values up, and Podman's start are held no longer.
+func TestAWorkersLookupGivesUpAtItsTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		first, _ := bootstrapped(t, fake)
+		dir := workerFiles(t, first, func(w *nodefiles.Identity) []nodefiles.Member { return joinedList(t, first, w) })
+		cfg := testConfig(dir, fake)
+		node := connect.NewServer()
+		pbconnect.RegisterPeerServiceHandler(node, hangingPeer{})
+		mux := http.NewServeMux()
+		connecthttp.Mount(mux, node, transport.NodeCompression())
+		cfg.Dialer = servedPort(t, first, fake, first.view.lookup, mux)
+		worker, err := NewCore(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(worker.client.CloseIdleConnections)
+		worker.Table().Observe(membership.Heartbeat{From: first.ID(), Report: membership.Report{Tier: 2, Eligible: true}, Wall: fake.Now()})
+
+		type lookup struct {
+			took time.Duration
+			err  error
+		}
+		done := make(chan lookup, 1)
+		go func() {
+			began := time.Now()
+			_, _, err := worker.secretValues.Value(t.Context(), "app1/DB_PASSWORD")
+			done <- lookup{took: time.Since(began), err: err}
+		}()
+		select {
+		case got := <-done:
+			cerr, ok := errors.AsType[*connect.Error](got.err)
+			if !ok || cerr.Code() != connect.CodeUnavailable || cerr.Message() != "node "+first.ID().String()+" doesn't answer: deadline_exceeded: context deadline exceeded" {
+				t.Errorf("the lookup gave %v, want Unavailable, saying node %s doesn't answer", got.err, first.ID())
+			}
+			if got.took != askTimeout {
+				t.Errorf("the lookup gave up after %v, want askTimeout, %v", got.took, askTimeout)
+			}
+		case <-time.After(askTimeout + time.Minute):
+			t.Fatalf("the lookup still waits %v after askTimeout, %v, has passed", time.Minute, askTimeout)
+		}
+	})
 }

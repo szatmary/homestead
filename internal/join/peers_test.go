@@ -22,11 +22,11 @@ import (
 )
 
 // The node calls of join.Server, RenewCert, Members, SecretValue, Leave,
-// MoveSyncedOff and IssueSetupCode, are served here as on a node's port: over real node
-// connections, behind transport.RequireNode (nodetest). The connections'
-// certificates come from nodetest's cluster CA, and its member list decides
-// who passes the peer checks; the leader's store, a daemon.Core's, decides
-// the rest.
+// MoveSyncedOff and IssueSetupCode, are served here as on a node's port: over
+// real node connections, behind transport.RequireNode (nodetest). The
+// connections' certificates come from nodetest's cluster CA, and its member
+// list decides who passes the peer checks; the leader's store, a
+// daemon.Core's, decides the rest.
 
 // peers is PeerService with join.Server's calls, and no other.
 type peers struct {

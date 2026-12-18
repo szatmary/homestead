@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"connectrpc.com/connect/v2"
 
@@ -213,9 +214,9 @@ func (v *secretValues) logLookup(name string, err error) {
 		v.lookups.Recovered(name, "the secret's value can be read again")
 	case errors.Is(err, errNoSecret), errors.Is(err, ErrNoStore):
 	case errors.Is(err, secrets.ErrNoKey):
-		v.waits.Failed(name, "a secret's value waits for its data key: the containers that name it wait too", err)
+		v.waits.Failed(name, "a secret's value waits for its data key: the containers that name it can't start until it comes", err)
 	default:
-		v.lookups.Failed(name, "a secret's value can't be had: the containers that name it wait for it", err)
+		v.lookups.Failed(name, "a secret's value can't be had: the containers that name it can't start", err)
 	}
 }
 
@@ -231,17 +232,27 @@ func (v *secretValues) Value(ctx context.Context, name string) ([]byte, string, 
 	return v.c.askSecretValue(ctx, name)
 }
 
+// askTimeout bounds a worker's lookup of a value (askSecretValue): a little
+// over kvTimeout, which bounds the store node's own read of the KV, so that
+// the node's answer, its refusal as the KV can't be reached among them,
+// comes back before the worker gives up. A node that answers its pings, but
+// never the call, holds the reconciler's pass, or Podman's start, no longer.
+const askTimeout = kvTimeout + 2*time.Second
+
 // askSecretValue asks the node this worker follows (membersSource) for the
 // value of the secret name, and its value ID (PeerService.SecretValue): a
 // worker holds no store, and keeps no value. The node's refusal comes back
 // with its code and words, as a value the KV lost. While the worker knows
-// no node to ask, or the node doesn't answer, it is Unavailable. An answer
-// that breaks the rules of a value is Internal, naming the node.
+// no node to ask, or the node doesn't answer within askTimeout, it is
+// Unavailable. An answer that breaks the rules of a value is Internal,
+// naming the node, and holds nothing of the answer.
 func (c *Core) askSecretValue(ctx context.Context, name string) ([]byte, string, error) {
 	peer, addr, ok := c.membersSource()
 	if !ok {
 		return nil, "", connect.NewError(connect.CodeUnavailable, "this worker knows no node to ask for the value of "+name)
 	}
+	ctx, cancel := context.WithTimeout(ctx, askTimeout)
+	defer cancel()
 	resp, err := c.peerClient(addr).SecretValue(transport.WithPeer(ctx, peer), &pb.SecretValueRequest{Name: name})
 	if refused, ok := errors.AsType[*connect.Error](err); ok && refused.IsRemote() {
 		return nil, "", connect.NewError(refused.Code(), refused.Message()).WithCause(err)
@@ -250,8 +261,11 @@ func (c *Core) askSecretValue(ctx context.Context, name string) ([]byte, string,
 		return nil, "", connect.NewError(connect.CodeUnavailable, fmt.Sprintf("node %s doesn't answer: %v", peer, err)).WithCause(err)
 	}
 	value, valueID := resp.GetValue(), resp.GetValueId()
-	if n := len(value); n == 0 || n > records.MaxSecretBytes || records.CheckValueID(valueID) != nil {
-		return nil, "", connect.NewError(connect.CodeInternal, fmt.Sprintf("node %s answered the value of %s with %d bytes, under the value ID %q: a value holds 1 to %d, under a valid value ID", peer, name, n, valueID, records.MaxSecretBytes))
+	if n := len(value); n == 0 || n > records.MaxSecretBytes {
+		return nil, "", connect.NewError(connect.CodeInternal, fmt.Sprintf("node %s answered the value of %s with %d bytes: a value holds 1 to %d", peer, name, n, records.MaxSecretBytes))
+	}
+	if records.CheckValueID(valueID) != nil {
+		return nil, "", connect.NewError(connect.CodeInternal, fmt.Sprintf("node %s answered the value of %s under an invalid value ID", peer, name))
 	}
 	return value, valueID, nil
 }

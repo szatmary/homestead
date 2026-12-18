@@ -259,7 +259,7 @@ func TestFollowMembersStopsAWorkerRefusedAsRemoved(t *testing.T) {
 		fake := clock.NewFake(start)
 		first, _ := bootstrapped(t, fake)
 		dir := workerFiles(t, first, func(w *nodefiles.Identity) []nodefiles.Member { return joinedList(t, first, w) })
-		peer := servedRemoving(t, first, fake)
+		peer := servedPort(t, first, fake, func(uuid.UUID) ca.Membership { return ca.Removed() }, http.NotFoundHandler())
 		cfg := testConfig(dir, fake)
 		cfg.Dialer = peer
 		worker, err := NewCore(cfg)
@@ -317,19 +317,20 @@ func TestMembersRunEndedByItsContextIsNoEndOfItsOwn(t *testing.T) {
 	})
 }
 
-// servedRemoving serves, until the test ends, first's port as a node that
-// records every caller as removed, and returns the Dialer that reaches it,
-// whatever address is dialed.
-func servedRemoving(t *testing.T, first *Core, c clock.Clock) *pipeListener {
+// servedPort serves h, until the test ends, on first's port, with first's
+// certificates, behind the node check (transport.RequireNode), which passes
+// the callers that lookup gives as members; and returns the Dialer that
+// reaches it, whatever address is dialed.
+func servedPort(t *testing.T, first *Core, c clock.Clock, lookup ca.MemberLookup, h http.Handler) *pipeListener {
 	t.Helper()
 	caPEM, _ := first.CACertificates()
-	chain, verify, err := verifiers(caPEM, func(uuid.UUID) ca.Membership { return ca.Removed() }, c.Now)
+	chain, verify, err := verifiers(caPEM, lookup, c.Now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ln := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	srv := &http.Server{
-		Handler:   transport.RequireNode(verify, false, http.NotFoundHandler()),
+		Handler:   transport.RequireNode(verify, false, h),
 		TLSConfig: transport.ServerTLS(first.nodeCertificate, first.webCertificate, chain, slog.New(slog.DiscardHandler), c),
 		ErrorLog:  slog.NewLogLogger(slog.DiscardHandler, slog.LevelWarn),
 	}

@@ -32,22 +32,30 @@ func TestSecretValueWritesTheValueExactly(t *testing.T) {
 	}
 }
 
-// An error goes to stderr, exit status 1, naming the secret: one the daemon
-// refuses, and one asked of a daemon that does not answer. Nothing goes to
-// stdout, which Podman would take as the value.
-func TestSecretValueErrorNamesTheSecret(t *testing.T) {
-	dir := stubDaemon(t, stubLocal{secretValue: func(name string) ([]byte, error) {
-		return nil, connect.NewError(connect.CodeUnavailable, "no list of containers yet")
-	}})
-	for what, dir := range map[string]string{"a refusal": dir, "no daemon": shortDir(t)} {
+// The daemon's refusal goes to stderr in its words as they come, after the
+// tool's "homestead: ", with no other words and no code before them, and
+// exit status 1. Nothing goes to stdout, which Podman would take as the
+// value.
+func TestSecretValuePrintsTheDaemonsWords(t *testing.T) {
+	for _, refusal := range []*connect.Error{
+		connect.NewError(connect.CodeFailedPrecondition, "the value of mediaserver/CLAIM_TOKEN is lost: set it again"),
+		connect.NewError(connect.CodeUnavailable, "the secret store can't be reached now"),
+		connect.NewError(connect.CodeUnavailable, "no list of containers yet"),
+	} {
+		dir := stubDaemon(t, stubLocal{secretValue: func(string) ([]byte, error) { return nil, refusal }})
 		r := userOn(t, shortDir(t)).run("", "secret-value", "--data-dir", dir, "mediaserver/CLAIM_TOKEN")
-		if r.code != 1 || r.stdout != "" || !strings.HasPrefix(r.stderr, "homestead: ") || !strings.Contains(r.stderr, "mediaserver/CLAIM_TOKEN") {
-			t.Errorf("with %s, homestead secret-value = %v, want exit 1, an error on stderr naming the secret, and no stdout", what, r)
+		if want := "homestead: " + refusal.Message() + "\n"; r.code != 1 || r.stdout != "" || r.stderr != want {
+			t.Errorf("with the refusal %v, homestead secret-value = %v, want exit 1, stderr %q alone", refusal, r, want)
 		}
 	}
-	r := userOn(t, shortDir(t)).run("", "secret-value", "--data-dir", dir, "mediaserver/CLAIM_TOKEN")
-	if !strings.Contains(r.stderr, "no list of containers yet") {
-		t.Errorf("homestead secret-value = %v, want the daemon's answer on stderr", r)
+}
+
+// A daemon that does not answer is an error on stderr, and exit status 1,
+// with nothing on stdout.
+func TestSecretValueWithNoDaemon(t *testing.T) {
+	r := userOn(t, shortDir(t)).run("", "secret-value", "--data-dir", shortDir(t), "mediaserver/CLAIM_TOKEN")
+	if r.code != 1 || r.stdout != "" || !strings.HasPrefix(r.stderr, "homestead: no answer from this machine's daemon") {
+		t.Errorf("with no daemon, homestead secret-value = %v, want exit 1, an error on stderr, and no stdout", r)
 	}
 }
 
