@@ -12,10 +12,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
 )
@@ -305,8 +308,9 @@ func TestImagesRemoveRefusesABadName(t *testing.T) {
 }
 
 // While the registry's copy in charge doesn't answer, or answers 503, as
-// while its charge moves, each call is Unavailable, saying why. Another
-// answer it doesn't expect is the node's failure.
+// while its charge moves, each call is Unavailable, saying why alone: the
+// page and the command line say that the registry can't be reached in
+// their own words. Another answer it doesn't expect is the node's failure.
 func TestImagesUnavailableWhenTheRegistryIsnt(t *testing.T) {
 	answering := newRegistryFake()
 	answering.status = http.StatusServiceUnavailable
@@ -315,14 +319,14 @@ func TestImagesUnavailableWhenTheRegistryIsnt(t *testing.T) {
 		why    string
 	}{
 		"no copy in charge": {&http.Client{Transport: failingTransport{errors.New("no copy of the registry's folder is in charge yet")}}, "no copy of the registry's folder is in charge yet"},
-		"answering 503":     {answering.client(), "503 Service Unavailable"},
+		"answering 503":     {answering.client(), "it answered 503 Service Unavailable"},
 	} {
 		s := imagesFixture(t, tc.client)
 		_, listErr := s.List(t.Context(), &pb.ImagesServiceListRequest{})
 		_, removeErr := s.Remove(t.Context(), &pb.ImagesServiceRemoveRequest{Repository: "team/app", Tag: "1.0"})
 		for call, err := range map[string]error{"List": listErr, "Remove": removeErr} {
-			if e, ok := errors.AsType[*connect.Error](err); !ok || e.Code() != connect.CodeUnavailable || !strings.Contains(e.Message(), tc.why) {
-				t.Errorf("%s with the registry %s = %v, want Unavailable, saying %q", call, what, err, tc.why)
+			if e, ok := errors.AsType[*connect.Error](err); !ok || e.Code() != connect.CodeUnavailable || e.Message() != tc.why {
+				t.Errorf("%s with the registry %s = %v, want Unavailable, saying %q alone", call, what, err, tc.why)
 			}
 		}
 	}
@@ -331,4 +335,58 @@ func TestImagesUnavailableWhenTheRegistryIsnt(t *testing.T) {
 	if _, err := imagesFixture(t, failing.client()).List(t.Context(), &pb.ImagesServiceListRequest{}); err == nil || connect.CodeOf(err) == connect.CodeUnavailable {
 		t.Errorf("List with the registry answering 500 = %v, want the node's failure", err)
 	}
+}
+
+// An index's image deleted by its digest, which the registry allows
+// whatever index names it, is left out of the index's size and the total,
+// as a tag deleted is: the rest of the list stands.
+func TestImagesListLeavesOutAnIndexsMissingImage(t *testing.T) {
+	reg := newRegistryFake()
+	kept := reg.put(t, "team/app", "", registry.OCIManifest, imageOf(blob("config amd64", 10), blob("layer amd64", 20)))
+	index := reg.put(t, "team/app", "1.0", registry.OCIIndex, indexOf(kept, digestOf([]byte("an image deleted by its digest"))))
+	resp, err := imagesFixture(t, reg.client()).List(t.Context(), &pb.ImagesServiceListRequest{})
+	if err != nil {
+		t.Fatalf("List = %v", err)
+	}
+	if want := []*pb.Image{{Repository: "team/app", Tag: "1.0", Digest: index, SizeBytes: 30}}; !protoSliceEqual(resp.GetImages(), want) || resp.GetTotalBytes() != 30 {
+		t.Errorf("List = %v, %d bytes in all; want %v, 30 bytes", resp.GetImages(), resp.GetTotalBytes(), want)
+	}
+}
+
+// List says how each node's copy of the registry's folder stands, as a
+// container's view says of its Synced folders: a push the copy in charge
+// alone holds, while no other copy is connected, is not synced.
+func TestImagesListSaysHowTheRegistrysCopiesStand(t *testing.T) {
+	s := imagesFixture(t, newRegistryFake().client())
+	n := s.node.(*fakeNode)
+	hub := uuid.New()
+	n.addLeaderEligible(t, hub, "hub1")
+	n.own(t, records.RegistryName, n.id)
+	position := membership.MirrorPosition{Container: records.RegistryName, Folder: records.RegistryFolder, Owner: n.id, Generation: 1, LogNumber: 1, Applied: 7}
+	n.setReport(membership.Report{Mirrors: []membership.MirrorPosition{position}})
+	n.hear(hub, membership.Report{Mirrors: []membership.MirrorPosition{position}})
+	copies := func(what string, want ...syncedRow) {
+		t.Helper()
+		resp, err := s.List(t.Context(), &pb.ImagesServiceListRequest{})
+		if err != nil {
+			t.Fatalf("List %s: %v", what, err)
+		}
+		var got []syncedRow
+		for _, c := range resp.GetSynced() {
+			got = append(got, syncedRow{c.GetNodeName(), c.GetFolder(), c.GetState()})
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("List %s gives the copies %v, want %v", what, got, want)
+		}
+	}
+	copies("with both copies up",
+		syncedRow{"hub1", records.RegistryFolder, pb.SyncedState_SYNCED_STATE_IN_SYNC},
+		syncedRow{"self", records.RegistryFolder, pb.SyncedState_SYNCED_STATE_IN_SYNC})
+
+	n.clk.Advance(membership.DownAfter + time.Second)
+	position.NotSynced = true
+	n.setReport(membership.Report{Mirrors: []membership.MirrorPosition{position}})
+	copies("with the other copy down",
+		syncedRow{"hub1", records.RegistryFolder, pb.SyncedState_SYNCED_STATE_DOWN},
+		syncedRow{"self", records.RegistryFolder, pb.SyncedState_SYNCED_STATE_NOT_SYNCED})
 }

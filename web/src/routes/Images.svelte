@@ -1,13 +1,20 @@
 <!-- The Images tab: the images in the cluster's registry (public.proto,
      ImagesService), each tag with its image's size, and the registry's size
-     in all, which counts a layer two images share once; Remove deletes a
-     tag, after asking. Then the steps to push an image from a computer to
-     the node that answered, and to run it. -->
+     in all, which counts a layer two images share once, marked "not synced"
+     while a copy of the registry's folder isn't in sync, as a push the copy
+     in charge alone holds; Remove deletes a tag, after asking. Then the
+     steps to push an image from a computer to the node that answered, and
+     to run it. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
   import RemoveImageDialog from "../components/RemoveImageDialog.svelte";
-  import type { Image, ImagesService, ImagesServiceListResponse } from "../gen/homestead/v1/public_pb";
+  import {
+    SyncedState,
+    type Image,
+    type ImagesService,
+    type ImagesServiceListResponse,
+  } from "../gen/homestead/v1/public_pb";
   import { bytes } from "../lib/format";
   import { errorText, IMAGES_LIST } from "../lib/outcomes";
 
@@ -17,6 +24,7 @@
   let listed = $state.raw<ImagesServiceListResponse | null>(null);
   let listError = $state<string | null>(null);
   let removing = $state.raw<Image | null>(null);
+  const notSynced = $derived(listed !== null && listed.synced.some((c) => c.state !== SyncedState.IN_SYNC));
 
   async function load(): Promise<void> {
     listError = null;
@@ -68,7 +76,9 @@
         {/each}
       </tbody>
     </table>
-    <p class="hint">{bytes(listed.totalBytes)} in all</p>
+    <p class="hint">
+      {bytes(listed.totalBytes)} in all{#if notSynced}, <span class="warn">not synced</span>{/if}
+    </p>
   {/if}
 
   <h2 id="{uid}-push">Push an image</h2>
@@ -80,8 +90,19 @@
         <dd><code>~/.config/containers/certs.d/{listed.pushAddress}/ca.crt</code></dd>
         <dt>Podman on a Mac</dt>
         <dd>the same, inside <code>podman machine ssh</code></dd>
-        <dt>Docker</dt>
+        <dt>Docker on Linux</dt>
+        <dd><code>/etc/docker/certs.d/{listed.pushAddress}/ca.crt</code></dd>
+        <dt>Docker Desktop</dt>
         <dd><code>~/.docker/certs.d/{listed.pushAddress}/ca.crt</code></dd>
+      </dl>
+    </li>
+    <li>
+      Log in: any user name, the admin password
+      <dl>
+        <dt>Podman</dt>
+        <dd><code>podman login {listed.pushAddress}</code></dd>
+        <dt>Docker</dt>
+        <dd><code>docker login {listed.pushAddress}</code></dd>
       </dl>
     </li>
     <li>
@@ -168,5 +189,9 @@
 
   dd {
     margin: 0;
+  }
+
+  .warn {
+    color: var(--warn-text);
   }
 </style>

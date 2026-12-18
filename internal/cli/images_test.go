@@ -75,7 +75,13 @@ func TestImageListAndRm(t *testing.T) {
 	if want := "Image team/app:1.0 is deleted.\n"; r.stdout != want {
 		t.Errorf("image rm = %v, want stdout %q", r, want)
 	}
-	if want := "List, Remove team/app 1.0"; calls.String() != want {
+	// An image named as a container file names it, under the cluster's
+	// registry's host, is the same tag.
+	r = u.succeeds(t, "", "image", "rm", "registry.homestead.internal/team/app:2.0")
+	if want := "Image team/app:2.0 is deleted.\n"; r.stdout != want {
+		t.Errorf("image rm under the registry's host = %v, want stdout %q", r, want)
+	}
+	if want := "List, Remove team/app 1.0, Remove team/app 2.0"; calls.String() != want {
 		t.Errorf("calls = %q, want %q", calls, want)
 	}
 }
@@ -101,14 +107,15 @@ func TestImageRmNeedsATag(t *testing.T) {
 	}
 }
 
-// An image command the cluster answers Unavailable says what it says: the
-// registry doesn't answer, not only that no leader is known.
+// An image command the cluster answers Unavailable says the registry can't
+// be reached, and why, as the cluster says it: not that no leader is known.
 func TestImageCommandsSayWhyTheRegistryIsUnavailable(t *testing.T) {
-	const why = "the registry can't be reached now: no copy of the registry's folder is in charge yet"
+	const why = "no copy of the registry's folder is in charge yet"
 	u, _ := imagesUser(t, stubImages{err: connect.NewError(connect.CodeUnavailable, why)})
+	want := "homestead: the registry can't be reached now: " + why + "\n"
 	for _, args := range [][]string{{"image", "list"}, {"image", "rm", "team/app:1.0"}} {
-		if r := u.run("", args...); r.code != 1 || r.stderr != "homestead: "+why+"\n" {
-			t.Errorf("homestead %s = %v, want exit 1, saying %q", strings.Join(args, " "), r, why)
+		if r := u.run("", args...); r.code != 1 || r.stderr != want {
+			t.Errorf("homestead %s = %v, want exit 1, saying %q", strings.Join(args, " "), r, want)
 		}
 	}
 }

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"text/tabwriter"
@@ -11,6 +10,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/bytesize"
+	"github.com/szatmary/homestead/internal/registry"
 )
 
 // The image commands, which call ImagesService: image list and image rm.
@@ -47,14 +47,16 @@ func (c *invocation) listImages(args []string) error {
 	return nil
 }
 
-// removeImage is `homestead image rm REPOSITORY:TAG`: it deletes a tag.
+// removeImage is `homestead image rm REPOSITORY:TAG`: it deletes a tag. The
+// image may be named as a container file names it, under the cluster's
+// registry's host.
 func (c *invocation) removeImage(args []string) error {
 	image, err := c.parse("image rm", args, Operand{Name: "REPOSITORY:TAG"}, noFlags)
 	if err != nil {
 		return err
 	}
 	// No repository's name holds ":", nor does a tag.
-	repo, tag, _ := strings.Cut(image, ":")
+	repo, tag, _ := strings.Cut(strings.TrimPrefix(image, registry.ClusterHost+"/"), ":")
 	if repo == "" || tag == "" {
 		return usageError{fmt.Errorf("image rm takes REPOSITORY:TAG, as team/app:1.0, and was given %q", image)}
 	}
@@ -70,12 +72,12 @@ func (c *invocation) removeImage(args []string) error {
 	return nil
 }
 
-// imageFail is fail, for an image command's call: its Unavailable says, in
-// the cluster's message, whether the registry or the leader can't be
-// reached, so it is told as it came.
+// imageFail is fail, for an image command's call: its Unavailable is the
+// registry that can't be reached, and the cluster's message says why, as
+// that its copy in charge doesn't answer, or that no leader is known.
 func (r *remoteCluster) imageFail(err error) error {
 	if a, ok := answer(err); ok && a.Code() == connect.CodeUnavailable {
-		return errors.New(a.Message())
+		return fmt.Errorf("the registry can't be reached now: %s", a.Message())
 	}
 	return r.fail(err)
 }

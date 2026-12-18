@@ -788,7 +788,8 @@ message SharesServiceRemoveResponse {}
 // those pushed to any node's port at /v2/, which a container file names as
 // registry.homestead.internal/<repository>:<tag>. The answering node reads
 // them from the registry's copy in charge. Each call is Unavailable while
-// that copy doesn't answer, as while its charge moves: try again.
+// that copy doesn't answer, as while its charge moves, its message saying
+// why: try again.
 service ImagesService {
   // List lists every tag of every repository, sorted by repository, then
   // tag, with the registry's size in all and the address to push to.
@@ -797,7 +798,8 @@ service ImagesService {
   // Remove deletes a tag. The space its image alone used is freed within
   // about an hour: the registry keeps what no tag names for an hour after
   // it was written, as a push under way names its layers only once they
-  // are up. Access: write. InvalidArgument for a repository or tag that
+  // are up, and keeps every layer while any push has uploaded within the
+  // hour. Access: write. InvalidArgument for a repository or tag that
   // breaks the registry's grammar; NotFound when the repository has no
   // such tag.
   rpc Remove(ImagesServiceRemoveRequest) returns (ImagesServiceRemoveResponse);
@@ -819,7 +821,11 @@ message ImagesServiceListRequest {}
 message ImagesServiceListResponse {
   repeated Image images = 1; // sorted by repository, then tag
   uint64 total_bytes = 2; // every configuration and layer that a tag names, each counted once
-  string push_address = 3; // the answering node's, as "<hostname>.local:<port>", which its web certificate names
+  string push_address = 3; // the node that answers: on a worker, the leader; as "<hostname>.local:<port>", which its web certificate names
+  // Each node's copy of the registry's Synced folder, as Workload.synced
+  // gives a container's: the leader-eligible nodes, whose services keep
+  // the copies, ordered as nodes is.
+  repeated SyncedCopy synced = 4;
 }
 
 message ImagesServiceRemoveRequest {

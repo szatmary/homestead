@@ -1618,7 +1618,8 @@ type ImagesServiceClient interface {
 	// Remove deletes a tag. The space its image alone used is freed within
 	// about an hour: the registry keeps what no tag names for an hour after
 	// it was written, as a push under way names its layers only once they
-	// are up. Access: write. InvalidArgument for a repository or tag that
+	// are up, and keeps every layer while any push has uploaded within the
+	// hour. Access: write. InvalidArgument for a repository or tag that
 	// breaks the registry's grammar; NotFound when the repository has no
 	// such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
@@ -1639,7 +1640,8 @@ type ImagesServiceHandler interface {
 	// Remove deletes a tag. The space its image alone used is freed within
 	// about an hour: the registry keeps what no tag names for an hour after
 	// it was written, as a push under way names its layers only once they
-	// are up. Access: write. InvalidArgument for a repository or tag that
+	// are up, and keeps every layer while any push has uploaded within the
+	// hour. Access: write. InvalidArgument for a repository or tag that
 	// breaks the registry's grammar; NotFound when the repository has no
 	// such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)

@@ -32,6 +32,7 @@ import {
   SetupService,
   SharesService,
   SharesServiceBrowseResponseSchema,
+  SyncedState,
   TokenSchema,
   TokenScope,
   TokenService,
@@ -445,7 +446,8 @@ export async function* snapshotThenHold(
 
 // The images in the fixture cluster's registry, pushed to the leader: two
 // tags of one repository, whose images share their base layers, and one of
-// another.
+// another; the copies of the registry's folder on the two store nodes are
+// in sync.
 export function fixtureImages(): ImagesServiceListResponse {
   return create(ImagesServiceListResponseSchema, {
     images: [
@@ -470,6 +472,10 @@ export function fixtureImages(): ImagesServiceListResponse {
     ],
     totalBytes: 71_600_000n,
     pushAddress: "nuc-office.local:7443",
+    synced: [
+      { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/images", state: SyncedState.IN_SYNC },
+      { nodeId: ELIGIBLE_ID, nodeName: "pi-garage", folder: "/images", state: SyncedState.IN_SYNC },
+    ],
   });
 }
 

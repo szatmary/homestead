@@ -40,10 +40,19 @@ type imagesService struct {
 const maxRegistryAnswer = 4 << 20
 
 // List reads every tag of every repository from the registry, and the
-// image each names, as public.proto states. A repository or a tag deleted
-// while it reads is left out.
+// image each names, as public.proto states, and how each node's copy of the
+// registry's folder stands (copiesOf). A repository or a tag deleted while
+// it reads is left out.
 func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest) (*pb.ImagesServiceListResponse, error) {
 	push, err := s.pushAddress()
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := records.Nodes(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
+	copies, err := newCopySight(s.node, nodes)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +66,10 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 	if !found {
 		return nil, errors.New("api: the registry has no catalog")
 	}
-	resp := &pb.ImagesServiceListResponse{PushAddress: push}
+	resp := &pb.ImagesServiceListResponse{
+		PushAddress: push,
+		Synced:      copies.copiesOf(records.RegistryName, []string{records.RegistryFolder}, nodes),
+	}
 	blobs := map[string]uint64{} // the size of each blob a tag names, by digest
 	for _, repo := range catalog.Repositories {
 		var list struct {
@@ -200,9 +212,9 @@ func (s imagesService) size(ctx context.Context, repo string, m manifest, blobs 
 			return 0, err
 		}
 		if !found {
-			// The registry keeps what an index names while a tag names the
-			// index, and the tag was read just now.
-			return 0, fmt.Errorf("api: the registry's index %s of %s names %s, which it doesn't hold", m.digest, repo, d.Digest)
+			// The registry deletes a manifest by its digest whatever index
+			// names it: its size is left out, as a tag deleted is.
+			continue
 		}
 		n, err := s.size(ctx, repo, image, blobs)
 		if err != nil {
@@ -279,7 +291,9 @@ func (s imagesService) call(ctx context.Context, method, path, accept string) (r
 }
 
 // unreachable is the Unavailable of a call of the registry that got no
-// answer, for why, or a 503: the caller calls again.
+// answer, for why, or a 503: the caller calls again. Its message is why
+// alone, which the page and the command line each lead with words of their
+// own.
 func unreachable(why error) error {
-	return connect.Errorf(connect.CodeUnavailable, "the registry can't be reached now: %v", why).WithCause(why)
+	return connect.NewError(connect.CodeUnavailable, why.Error()).WithCause(why)
 }

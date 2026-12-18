@@ -5,14 +5,27 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
   ImagesServiceListResponseSchema,
+  SyncedCopySchema,
+  SyncedState,
   type ImagesServiceListResponse,
   type ImagesServiceRemoveRequest,
+  type SyncedCopy,
 } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
 import { fixtureTransport, type FixtureOverrides } from "../testing/fixtures";
 
+// Two nodes' copies of the registry's folder: node-a's in the state a,
+// node-b's in the state b.
+function copies(a: SyncedState, b: SyncedState): SyncedCopy[] {
+  return [
+    create(SyncedCopySchema, { nodeId: "id-a", nodeName: "node-a", folder: "/images", state: a }),
+    create(SyncedCopySchema, { nodeId: "id-b", nodeName: "node-b", folder: "/images", state: b }),
+  ];
+}
+
 // Two tags of team/app, whose images share a layer, so the registry holds
-// less than their sizes add up to.
+// less than their sizes add up to; both copies of the registry's folder are
+// in sync.
 const LISTED = create(ImagesServiceListResponseSchema, {
   images: [
     { repository: "team/app", tag: "1.0", digest: "sha256:1111", sizeBytes: 8_000_000n },
@@ -20,6 +33,7 @@ const LISTED = create(ImagesServiceListResponseSchema, {
   ],
   totalBytes: 12_000_000n,
   pushAddress: "node-a.local:7443",
+  synced: copies(SyncedState.IN_SYNC, SyncedState.IN_SYNC),
 });
 
 function renderImages(images: FixtureOverrides["images"]) {
@@ -51,13 +65,38 @@ describe("Images", () => {
     expect(screen.getByText("12M in all")).toBeTruthy();
   });
 
+  it.each([
+    ["the copy in charge alone holds the pushes", SyncedState.NOT_SYNCED, SyncedState.DOWN],
+    ["a copy is behind", SyncedState.IN_SYNC, SyncedState.BEHIND],
+  ])("says the registry is not synced while %s", async (_, a, b) => {
+    renderImages({ list: () => create(ImagesServiceListResponseSchema, { ...LISTED, synced: copies(a, b) }) });
+    const total = await screen.findByText(/in all/);
+    expect(total.textContent?.replace(/\s+/g, " ").trim()).toBe("12M in all, not synced");
+    expect(within(total).getByText("not synced").classList.contains("warn")).toBe(true);
+  });
+
+  it("says nothing of the copies while all are in sync", async () => {
+    renderImages({ list: () => LISTED });
+    const total = await screen.findByText(/in all/);
+    expect(total.textContent?.replace(/\s+/g, " ").trim()).toBe("12M in all");
+  });
+
   it("shows the steps to push to this node, and to run what was pushed", async () => {
     renderImages({ list: () => LISTED });
     const steps = await screen.findByRole("list", { name: "Push an image" });
-    const text = steps.textContent ?? "";
-    expect(text).toContain("~/.config/containers/certs.d/node-a.local:7443/ca.crt");
-    expect(text).toContain("podman machine ssh");
-    expect(text).toContain("~/.docker/certs.d/node-a.local:7443/ca.crt");
+    // Each client and the folder it reads the CA from.
+    const folders = Object.fromEntries(
+      [...steps.querySelectorAll("li:first-child dt")].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]),
+    );
+    expect(folders).toEqual({
+      "Podman on Linux": "~/.config/containers/certs.d/node-a.local:7443/ca.crt",
+      "Podman on a Mac": "the same, inside podman machine ssh",
+      "Docker on Linux": "/etc/docker/certs.d/node-a.local:7443/ca.crt",
+      "Docker Desktop": "~/.docker/certs.d/node-a.local:7443/ca.crt",
+    });
+    expect(steps.textContent).toContain("Log in: any user name, the admin password");
+    expect(within(steps).getByText("podman login node-a.local:7443")).toBeTruthy();
+    expect(within(steps).getByText("docker login node-a.local:7443")).toBeTruthy();
     expect(within(steps).getByText("podman push <image> node-a.local:7443/<repo>:<tag>")).toBeTruthy();
     expect(within(steps).getByText("Image=registry.homestead.internal/<repo>:<tag>")).toBeTruthy();
     expect(within(steps).getByRole("link", { name: "web CA" }).getAttribute("href")).toBe("#/settings");
@@ -70,17 +109,13 @@ describe("Images", () => {
     expect(screen.getByText("podman push <image> node-a.local:7443/<repo>:<tag>")).toBeTruthy();
   });
 
-  it("says why when the registry can't be reached", async () => {
+  it("says why when the registry can't be reached, once", async () => {
     renderImages({
       list: () => {
-        throw new ConnectError("the registry can't be reached now: it answered 503 Service Unavailable", Code.Unavailable);
+        throw new ConnectError("it answered 503 Service Unavailable", Code.Unavailable);
       },
     });
-    expect(
-      await screen.findByText(
-        "Can't reach the registry now. (the registry can't be reached now: it answered 503 Service Unavailable)",
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByText("Can't reach the registry now. (it answered 503 Service Unavailable)")).toBeTruthy();
   });
 
   it("removes a tag once the dialog is confirmed, and lists the images again", async () => {

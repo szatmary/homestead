@@ -20,15 +20,15 @@ type copySight struct {
 	charges map[string]records.Synced                 // the synced record of each container that has one, by name
 }
 
-// newCopySight returns what s's node sees of the copies of every node in
-// nodes now.
-func (s workloadsService) newCopySight(nodes []*pb.NodeRecord) (copySight, error) {
-	all, err := records.SyncedAll(s.node.Store())
+// newCopySight returns what node sees of the copies of every node in nodes
+// now.
+func newCopySight(node Node, nodes []*pb.NodeRecord) (copySight, error) {
+	all, err := records.SyncedAll(node.Store())
 	if err != nil {
 		return copySight{}, err
 	}
-	self, table, now := s.node.ID(), s.node.Table(), s.node.Clock().Now()
-	report := s.node.SelfReport()
+	self, table, now := node.ID(), node.Table(), node.Clock().Now()
+	report := node.SelfReport()
 	sight := copySight{
 		up:      map[uuid.UUID]bool{self: servesCopies(report.ServicesSilentFor)},
 		heard:   map[uuid.UUID][]membership.MirrorPosition{self: report.Mirrors},
@@ -56,21 +56,21 @@ func (s workloadsService) newCopySight(nodes []*pb.NodeRecord) (copySight, error
 // servicesSilent), for silent services serve nothing.
 func servesCopies(silent time.Duration) bool { return silent < membership.DownAfter }
 
-// copiesOf returns each node's copy of each Synced folder of the container
-// called name, whose fields are fields, as the API reports them: folder by
-// folder, in the order of its Synced= lines, and for each, the
-// leader-eligible nodes, APPROVED, with a priority other than NEVER, whose
-// services keep a copy of every Synced folder, wherever the container
-// runs, ordered as the Nodes list is (nodeOrder). nodes holds every node
-// record by id.
+// copiesOf returns each node's copy of each of folders, the Synced folders
+// of the container called name, or of the registry (records.RegistryName),
+// as the API reports them: folder by folder, in the order of folders, a
+// container's Synced= lines, and for each, the leader-eligible nodes,
+// APPROVED, with a priority other than NEVER, whose services keep a copy
+// of every Synced folder, wherever the container runs, ordered as the
+// Nodes list is (nodeOrder). nodes holds every node record.
 //
 // Each copy is judged against the copy in charge, as its node last
 // reported it, and against the generation of the synced record
 // (yardstick.state). With no copy in charge yet, or no report of it, it is
 // judged against the furthest copy the nodes report: the one the leader
 // would put in charge.
-func (c copySight) copiesOf(name string, fields *pb.WorkloadFields, nodes map[string]*pb.NodeRecord) []*pb.SyncedCopy {
-	if len(fields.GetSynced()) == 0 {
+func (c copySight) copiesOf(name string, folders []string, nodes []*pb.NodeRecord) []*pb.SyncedCopy {
+	if len(folders) == 0 {
 		return nil
 	}
 	charge, inCharge := c.charges[name]
@@ -85,7 +85,7 @@ func (c copySight) copiesOf(name string, fields *pb.WorkloadFields, nodes map[st
 	})
 
 	var out []*pb.SyncedCopy
-	for _, folder := range fields.GetSynced() {
+	for _, folder := range folders {
 		judge := yardstick{}
 		ok := false
 		if inCharge {

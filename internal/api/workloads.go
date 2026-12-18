@@ -588,7 +588,7 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	if err != nil {
 		return nil, err
 	}
-	copies, err := s.newCopySight(nodeList)
+	copies, err := newCopySight(s.node, nodeList)
 	if err != nil {
 		return nil, err
 	}
@@ -604,7 +604,7 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 				return nil, err
 			}
 		}
-		out.Synced = copies.copiesOf(w.Name, out.GetFields(), nodes)
+		out.Synced = copies.copiesOf(w.Name, out.GetFields().GetSynced(), nodeList)
 		view.Workloads = append(view.Workloads, out)
 	}
 	if view.Shares, err = sharesView(st, ws, nodes, problems); err != nil {
