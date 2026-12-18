@@ -92,6 +92,20 @@ func TestRegistryIsAReservedContainerName(t *testing.T) {
 	}
 }
 
+// No container may take the name of one of the cluster's system Synced
+// folders, the registry's or the KV's; the records of the KV's folder,
+// which go by its name, still pass CheckName.
+func TestSystemFolderNamesAreReserved(t *testing.T) {
+	for _, name := range []string{"kv", "registry"} {
+		if err := CheckWorkloadName(name); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("CheckWorkloadName(%q) = %v, want it reserved", name, err)
+		}
+	}
+	if err := CheckName("kv"); err != nil {
+		t.Errorf("CheckName(%q) = %v, want nil: the KV's own records go by it", "kv", err)
+	}
+}
+
 const valid = "[Homestead]\nCopies=all\n[Container]\nImage=r.io/x\n"
 
 func TestCheckRefusals(t *testing.T) {

@@ -6,12 +6,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
 
-	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/failurelog"
@@ -33,13 +31,13 @@ import (
 //     either (registryClient), which the node in charge takes from a node
 //     that holds the store alone (originDaemon).
 //
-// Each call goes where routeToRegistry says: to this node's services, if
-// their copy of the folder is in charge, and its login is checked here; or
-// over the node client to the node whose copy is, under servicesPrefix,
-// naming where it came in (RegistryOriginHeader), and a public call's
-// caller (api.ForwardedForHeader), and that node checks its login
-// (intoRegistry). Only a node that holds the store keeps a copy, and can
-// check a login: a worker sends every call on.
+// Each call goes where routeToCopyInCharge says of the registry's folder:
+// to this node's services, if their copy of it is in charge, and its login
+// is checked here; or over the node client to the node whose copy is,
+// under servicesPrefix, naming where it came in (RegistryOriginHeader),
+// and a public call's caller (api.ForwardedForHeader), and that node
+// checks its login (intoRegistry). Only a node that holds the store keeps
+// a copy, and can check a login: a worker sends every call on.
 
 // RegistryOriginHeader names, on a call of the registry that a node sends
 // on to the node whose services are in charge of its folder, where the call
@@ -84,83 +82,12 @@ func dropOwnHeaders(h http.Header) {
 // and the admin password.
 const basicChallenge = `Basic realm="Homestead"`
 
-// setRegistryOwner keeps the node whose copy of the registry's folder is in
-// charge, as synced, the synced records this node takes in, name it: none,
-// if none names it.
-func (c *Core) setRegistryOwner(synced []records.Synced) {
-	for _, r := range synced {
-		if r.Name == records.RegistryName {
-			c.registryOwner.Store(&r.Owner)
-			return
-		}
-	}
-	c.registryOwner.Store(nil)
-}
-
-// registryRoute is where a call of the registry goes from this node: its
-// path, under base's, at base's scheme and host, through next, to the
-// services of owner, the node whose copy of the registry's folder is in
-// charge.
-type registryRoute struct {
-	here  bool // to this node's own services
-	owner uuid.UUID
-	base  url.URL
-	next  http.RoundTripper
-}
-
-// to returns where a call of the registry at path goes.
-func (rt registryRoute) to(path string) *url.URL {
-	return &url.URL{Scheme: rt.base.Scheme, Host: rt.base.Host, Path: rt.base.Path + path}
-}
-
-// ownServices is the route of a call of the registry to this node's
-// services, through their port's client, which sends the token.
-func (c *Core) ownServices() registryRoute {
-	return registryRoute{
-		here:  true,
-		owner: c.id.ID,
-		base:  url.URL{Scheme: c.servicesURL.Scheme, Host: c.servicesURL.Host},
-		next:  c.cfg.Services.HTTP().Transport,
-	}
-}
-
-// routeToRegistry returns where a call of the registry goes from this node,
-// by the synced records it took in last (setRegistryOwner): to its own
-// services, if their copy of the registry's folder is in charge; or else,
-// over the node client, to the node whose copy is, under servicesPrefix
-// (intoRegistry). It is an error while no copy is in charge, or the one in
-// charge is on a node removed, or one whose address isn't known, or on this
-// node while it holds no store, and runs no services.
-func (c *Core) routeToRegistry() (registryRoute, error) {
-	owner := c.registryOwner.Load()
-	switch {
-	case owner == nil:
-		return registryRoute{}, errors.New("daemon: no copy of the registry's folder is in charge yet")
-	case *owner == c.id.ID && c.held.Load() == nil:
-		return registryRoute{}, errors.New("daemon: this node's copy of the registry's folder is in charge, but the node holds no store now, and runs no services")
-	case *owner == c.id.ID:
-		return c.ownServices(), nil
-	}
-	if state, _ := c.view.state(*owner); state == pb.NodeState_NODE_STATE_REMOVED {
-		return registryRoute{}, fmt.Errorf("daemon: the registry's copy in charge is on %s, which was removed", c.nodeLabel(*owner))
-	}
-	addr, known := c.addressOf(*owner)
-	if !known {
-		return registryRoute{}, fmt.Errorf("daemon: the registry's copy in charge is on %s, whose address isn't known", c.nodeLabel(*owner))
-	}
-	return registryRoute{
-		owner: *owner,
-		base:  url.URL{Scheme: "https", Host: addr, Path: servicesPrefix},
-		next:  callsTo{node: *owner, next: c.h3.Client.Transport},
-	}, nil
-}
-
 // enterRegistry serves the calls of the registry that come in at this node
 // from origin: its port's, originPublic, or its loopback port's,
 // originLoopback, which takes pulls alone (pullsAlone). Each goes where
-// routeToRegistry says, its login checked here if it goes to this node's
-// services (admitted), and is answered 503 UNAVAILABLE if it can't go, as
-// sent logs (registrySent).
+// routeToCopyInCharge says of the registry's folder, its login checked
+// here if it goes to this node's services (admitted), and is answered 503
+// UNAVAILABLE if it can't go, as sent logs (registrySent).
 func (c *Core) enterRegistry(origin string) http.Handler {
 	sent := c.newRegistrySent("the registry's calls at this node")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -172,7 +99,7 @@ func (c *Core) enterRegistry(origin string) http.Handler {
 			c.registryFailed(w, fmt.Errorf("daemon: the caller's address %q is not host:port: %w", r.RemoteAddr, err))
 			return
 		}
-		route, err := c.routeToRegistry()
+		route, err := c.routeToCopyInCharge(records.RegistryName)
 		if err != nil {
 			sent.failed(err)
 			registryUnavailable(w, r, err.Error())
@@ -312,7 +239,7 @@ func (s registrySent) failed(err error) {
 }
 
 // answered logs resp, the answer to a call sent on as route says.
-func (s registrySent) answered(route registryRoute, resp *http.Response) {
+func (s registrySent) answered(route servicesRoute, resp *http.Response) {
 	s.unsent.Recovered(struct{}{}, "daemon: "+s.what+" work again")
 	if resp.StatusCode == http.StatusServiceUnavailable {
 		s.unserved.Failed(struct{}{}, "daemon: "+s.what+" are answered unavailable", fmt.Errorf("%s answered %s", s.c.nodeLabel(route.owner), resp.Status))
@@ -324,7 +251,7 @@ func (s registrySent) answered(route registryRoute, resp *http.Response) {
 // sendToRegistry sends r, a call of the registry at path, on as route says,
 // with its headers as header sets them, and copies the answer to w, as sent
 // logs. One that can't be made is answered as registryUnavailable says.
-func (c *Core) sendToRegistry(w http.ResponseWriter, r *http.Request, path string, route registryRoute, sent registrySent, header func(http.Header)) {
+func (c *Core) sendToRegistry(w http.ResponseWriter, r *http.Request, path string, route servicesRoute, sent registrySent, header func(http.Header)) {
 	forward(w, r, forwarding{
 		what:        "a call of the registry",
 		to:          route.to(path),
@@ -399,9 +326,10 @@ func (c *Core) registryFailed(w http.ResponseWriter, err error) {
 
 // registryClient returns a client of the registry for this daemon's own
 // calls, of any method, which need no login (originDaemon): whatever host
-// a call's URL names, its path and query go where routeToRegistry says. A
-// call that can't go there is an error; one that goes to another node is
-// refused there unless this node holds the store.
+// a call's URL names, its path and query go where routeToCopyInCharge says
+// of the registry's folder. A call that can't go there is an error; one
+// that goes to another node is refused there unless this node holds the
+// store.
 func (c *Core) registryClient() *http.Client {
 	return &http.Client{Transport: registryTransport{c: c}}
 }
@@ -410,7 +338,7 @@ func (c *Core) registryClient() *http.Client {
 type registryTransport struct{ c *Core }
 
 func (t registryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	route, err := t.c.routeToRegistry()
+	route, err := t.c.routeToCopyInCharge(records.RegistryName)
 	if err != nil {
 		if req.Body != nil {
 			err = errors.Join(err, req.Body.Close()) // a RoundTripper closes it, whatever comes of the call

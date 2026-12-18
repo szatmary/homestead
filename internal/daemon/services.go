@@ -50,7 +50,7 @@ type ServicesSupervisor interface {
 	// token with every call, over HTTP/2 and TLS, to the services alone: a
 	// server whose certificate isn't theirs is sent nothing. The daemon
 	// forwards other nodes' calls to the services through it (intoServices,
-	// shareRouter).
+	// shareRouter), and makes its own (routeToCopyInCharge).
 	URL() string
 	HTTP() *http.Client
 }

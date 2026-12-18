@@ -107,3 +107,67 @@ message ServicesSynced {
   repeated string callers = 9; // the nodes the container is assigned to, which may open share sessions of it: canonical UUID text
   google.protobuf.Timestamp created = 10; // the container's creation, as its workload record holds it: set
 }
+
+// KVService is the KV: the sealed values of the containers' secrets, each a
+// file named by its value's ID in the cluster's system Synced folder /values
+// of the reserved name kv, which the services in charge of it serve on the
+// same port, behind the same token. A value's ID is 32 lowercase hex digits.
+// The daemon calls the KVService of its own services when their copy of the
+// folder is in charge; and otherwise that of the node whose copy is,
+// through that node's daemon, which takes the call from a node that holds
+// the store alone.
+//
+// Every call is refused with Unavailable while this node's copy of the
+// folder isn't in charge, or if it closes under the call, as its charge
+// moves: the caller calls again, where the copy in charge is then.
+//
+//   Refusal                                                Code
+//   an id that isn't a value's ID                          InvalidArgument
+//   no file has the id (Get, Delete)                       NotFound
+//   this node's copy of the folder isn't in charge         Unavailable
+service KVService {
+  // Put makes the file of id hold sealed: written under another name,
+  // synced, and renamed to id, whose folder is synced. It returns once the
+  // file is as durable as a Synced write is: kept by another copy too, if
+  // one is connected.
+  rpc Put(KVPutRequest) returns (KVPutResponse);
+  // Get returns what the file of id holds.
+  rpc Get(KVGetRequest) returns (KVGetResponse);
+  // Delete deletes the file of id.
+  rpc Delete(KVDeleteRequest) returns (KVDeleteResponse);
+  // List names every file, with its time in the copy, in order of ID.
+  rpc List(KVListRequest) returns (KVListResponse);
+}
+
+message KVPutRequest {
+  string id = 1; // the value's ID
+  bytes sealed = 2; // the value, sealed
+}
+
+message KVPutResponse {}
+
+message KVGetRequest {
+  string id = 1; // the value's ID
+}
+
+message KVGetResponse {
+  bytes sealed = 1; // the value, sealed, as it was put
+}
+
+message KVDeleteRequest {
+  string id = 1; // the value's ID
+}
+
+message KVDeleteResponse {}
+
+message KVListRequest {}
+
+message KVListResponse {
+  repeated KVFile files = 1; // in order of ID
+}
+
+// KVFile is one file of the KV.
+message KVFile {
+  string id = 1; // the value's ID: its name
+  google.protobuf.Timestamp modified = 2; // its time in the copy: set
+}

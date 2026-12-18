@@ -17,8 +17,10 @@
 //   - syncedcheck.go: the checks of what SetSynced names;
 //   - registry.go: the cluster's registry, which they serve from their copy
 //     in charge of its Synced folder;
-//   - registryfiles.go: the registry's folder, as its server reads and
-//     writes it.
+//   - kv.go: the KV, the containers' secret values, which they serve from
+//     their copy in charge of its Synced folder;
+//   - syncedfiles.go: a system Synced folder, the registry's or the KV's,
+//     as the services read and write it.
 package services
 
 import (
@@ -171,9 +173,10 @@ func prepare(cfg Config, d transport.Dialer) (link, error) {
 
 // serve serves the services on ln, over TLS with l's certificate, HTTP/2
 // alone, until ctx ends, and closes ln: behind the token check,
-// ServicesService, the cluster's registry at /v2/, and for the nodes the
-// daemon names as callers (requireCaller), MirrorService and ShareService,
-// whose streams may be compressed with zstd (transport.NodeCompression).
+// ServicesService, KVService, the cluster's registry at /v2/, and for the
+// nodes the daemon names as callers (requireCaller), MirrorService and
+// ShareService, whose streams may be compressed with zstd
+// (transport.NodeCompression).
 // Their calls to other nodes go through l's client of their daemon
 // (throughDaemon), at its host:port. cfg is checked.
 func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
@@ -207,6 +210,7 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 	}()
 	api := connect.NewServer(requireToken(cfg.Token))
 	pbconnect.RegisterServicesServiceHandler(api, server{tag: cfg.ImageTag, version: cfg.Version, size: size, synced: synced})
+	pbconnect.RegisterKVServiceHandler(api, kvService{synced: synced})
 	nodes := connect.NewServer(requireToken(cfg.Token), requireCaller())
 	pbconnect.RegisterMirrorServiceHandler(nodes, mirrorService{s: synced})
 	pbconnect.RegisterShareServiceHandler(nodes, syncedShares{ShareServer: synced.shares})

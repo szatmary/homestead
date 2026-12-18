@@ -14,7 +14,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/services.proto.
  */
 export const file_homestead_v1_services: GenFile = /*@__PURE__*/
-  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QilgEKFlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USEQoJaW1hZ2VfdGFnGAEgASgJEjAKCXBvc2l0aW9ucxgCIAMoCzIdLmhvbWVzdGVhZC52MS5IZWFydGJlYXRNaXJyb3ISDwoHdmVyc2lvbhgDIAEoCRIXCgpkYXRhX2J5dGVzGAQgASgESACIAQFCDQoLX2RhdGFfYnl0ZXMiggEKEFNldFN5bmNlZFJlcXVlc3QSEQoJc2VsZl9ub2RlGAEgASgJEi0KB2ZvbGRlcnMYAiADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNTeW5jZWQSLAoGZXJhc2VkGAMgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzRXJhc2VkIlAKDlNlcnZpY2VzRXJhc2VkEhEKCWNvbnRhaW5lchgBIAEoCRIrCgdjcmVhdGVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCITChFTZXRTeW5jZWRSZXNwb25zZSLdAQoOU2VydmljZXNTeW5jZWQSEQoJY29udGFpbmVyGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIc2hhcmVfaWQYAyABKAkSDQoFb3duZXIYBCABKAkSEgoKZ2VuZXJhdGlvbhgFIAEoBBIQCghwcmV2aW91cxgGIAEoCRIVCg1wcmV2aW91c19nb25lGAcgASgIEg4KBmNvcGllcxgIIAMoCRIPCgdjYWxsZXJzGAkgAygJEisKB2NyZWF0ZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wMrQBCg9TZXJ2aWNlc1NlcnZpY2USUwoGU3RhdHVzEiMuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVxdWVzdBokLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N0YXR1c1Jlc3BvbnNlEkwKCVNldFN5bmNlZBIeLmhvbWVzdGVhZC52MS5TZXRTeW5jZWRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlc3BvbnNlQq4BChBjb20uaG9tZXN0ZWFkLnYxQg1TZXJ2aWNlc1Byb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_homestead_v1_peer]);
+  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QilgEKFlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USEQoJaW1hZ2VfdGFnGAEgASgJEjAKCXBvc2l0aW9ucxgCIAMoCzIdLmhvbWVzdGVhZC52MS5IZWFydGJlYXRNaXJyb3ISDwoHdmVyc2lvbhgDIAEoCRIXCgpkYXRhX2J5dGVzGAQgASgESACIAQFCDQoLX2RhdGFfYnl0ZXMiggEKEFNldFN5bmNlZFJlcXVlc3QSEQoJc2VsZl9ub2RlGAEgASgJEi0KB2ZvbGRlcnMYAiADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNTeW5jZWQSLAoGZXJhc2VkGAMgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzRXJhc2VkIlAKDlNlcnZpY2VzRXJhc2VkEhEKCWNvbnRhaW5lchgBIAEoCRIrCgdjcmVhdGVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCITChFTZXRTeW5jZWRSZXNwb25zZSLdAQoOU2VydmljZXNTeW5jZWQSEQoJY29udGFpbmVyGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIc2hhcmVfaWQYAyABKAkSDQoFb3duZXIYBCABKAkSEgoKZ2VuZXJhdGlvbhgFIAEoBBIQCghwcmV2aW91cxgGIAEoCRIVCg1wcmV2aW91c19nb25lGAcgASgIEg4KBmNvcGllcxgIIAMoCRIPCgdjYWxsZXJzGAkgAygJEisKB2NyZWF0ZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIioKDEtWUHV0UmVxdWVzdBIKCgJpZBgBIAEoCRIOCgZzZWFsZWQYAiABKAwiDwoNS1ZQdXRSZXNwb25zZSIaCgxLVkdldFJlcXVlc3QSCgoCaWQYASABKAkiHwoNS1ZHZXRSZXNwb25zZRIOCgZzZWFsZWQYASABKAwiHQoPS1ZEZWxldGVSZXF1ZXN0EgoKAmlkGAEgASgJIhIKEEtWRGVsZXRlUmVzcG9uc2UiDwoNS1ZMaXN0UmVxdWVzdCI1Cg5LVkxpc3RSZXNwb25zZRIjCgVmaWxlcxgBIAMoCzIULmhvbWVzdGVhZC52MS5LVkZpbGUiQgoGS1ZGaWxlEgoKAmlkGAEgASgJEiwKCG1vZGlmaWVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcDK0AQoPU2VydmljZXNTZXJ2aWNlElMKBlN0YXR1cxIjLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N0YXR1c1JlcXVlc3QaJC5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXNwb25zZRJMCglTZXRTeW5jZWQSHi5ob21lc3RlYWQudjEuU2V0U3luY2VkUmVxdWVzdBofLmhvbWVzdGVhZC52MS5TZXRTeW5jZWRSZXNwb25zZTKXAgoJS1ZTZXJ2aWNlEj4KA1B1dBIaLmhvbWVzdGVhZC52MS5LVlB1dFJlcXVlc3QaGy5ob21lc3RlYWQudjEuS1ZQdXRSZXNwb25zZRI+CgNHZXQSGi5ob21lc3RlYWQudjEuS1ZHZXRSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLktWR2V0UmVzcG9uc2USRwoGRGVsZXRlEh0uaG9tZXN0ZWFkLnYxLktWRGVsZXRlUmVxdWVzdBoeLmhvbWVzdGVhZC52MS5LVkRlbGV0ZVJlc3BvbnNlEkEKBExpc3QSGy5ob21lc3RlYWQudjEuS1ZMaXN0UmVxdWVzdBocLmhvbWVzdGVhZC52MS5LVkxpc3RSZXNwb25zZUKuAQoQY29tLmhvbWVzdGVhZC52MUINU2VydmljZXNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp, file_homestead_v1_peer]);
 
 /**
  * @generated from message homestead.v1.ServicesStatusRequest
@@ -244,6 +244,175 @@ export const ServicesSyncedSchema: GenMessage<ServicesSynced> = /*@__PURE__*/
   messageDesc(file_homestead_v1_services, 5);
 
 /**
+ * @generated from message homestead.v1.KVPutRequest
+ */
+export type KVPutRequest = Message<"homestead.v1.KVPutRequest"> & {
+  /**
+   * the value's ID
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * the value, sealed
+   *
+   * @generated from field: bytes sealed = 2;
+   */
+  sealed: Uint8Array;
+};
+
+/**
+ * Describes the message homestead.v1.KVPutRequest.
+ * Use `create(KVPutRequestSchema)` to create a new message.
+ */
+export const KVPutRequestSchema: GenMessage<KVPutRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 6);
+
+/**
+ * @generated from message homestead.v1.KVPutResponse
+ */
+export type KVPutResponse = Message<"homestead.v1.KVPutResponse"> & {
+};
+
+/**
+ * Describes the message homestead.v1.KVPutResponse.
+ * Use `create(KVPutResponseSchema)` to create a new message.
+ */
+export const KVPutResponseSchema: GenMessage<KVPutResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 7);
+
+/**
+ * @generated from message homestead.v1.KVGetRequest
+ */
+export type KVGetRequest = Message<"homestead.v1.KVGetRequest"> & {
+  /**
+   * the value's ID
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message homestead.v1.KVGetRequest.
+ * Use `create(KVGetRequestSchema)` to create a new message.
+ */
+export const KVGetRequestSchema: GenMessage<KVGetRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 8);
+
+/**
+ * @generated from message homestead.v1.KVGetResponse
+ */
+export type KVGetResponse = Message<"homestead.v1.KVGetResponse"> & {
+  /**
+   * the value, sealed, as it was put
+   *
+   * @generated from field: bytes sealed = 1;
+   */
+  sealed: Uint8Array;
+};
+
+/**
+ * Describes the message homestead.v1.KVGetResponse.
+ * Use `create(KVGetResponseSchema)` to create a new message.
+ */
+export const KVGetResponseSchema: GenMessage<KVGetResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 9);
+
+/**
+ * @generated from message homestead.v1.KVDeleteRequest
+ */
+export type KVDeleteRequest = Message<"homestead.v1.KVDeleteRequest"> & {
+  /**
+   * the value's ID
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message homestead.v1.KVDeleteRequest.
+ * Use `create(KVDeleteRequestSchema)` to create a new message.
+ */
+export const KVDeleteRequestSchema: GenMessage<KVDeleteRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 10);
+
+/**
+ * @generated from message homestead.v1.KVDeleteResponse
+ */
+export type KVDeleteResponse = Message<"homestead.v1.KVDeleteResponse"> & {
+};
+
+/**
+ * Describes the message homestead.v1.KVDeleteResponse.
+ * Use `create(KVDeleteResponseSchema)` to create a new message.
+ */
+export const KVDeleteResponseSchema: GenMessage<KVDeleteResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 11);
+
+/**
+ * @generated from message homestead.v1.KVListRequest
+ */
+export type KVListRequest = Message<"homestead.v1.KVListRequest"> & {
+};
+
+/**
+ * Describes the message homestead.v1.KVListRequest.
+ * Use `create(KVListRequestSchema)` to create a new message.
+ */
+export const KVListRequestSchema: GenMessage<KVListRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 12);
+
+/**
+ * @generated from message homestead.v1.KVListResponse
+ */
+export type KVListResponse = Message<"homestead.v1.KVListResponse"> & {
+  /**
+   * in order of ID
+   *
+   * @generated from field: repeated homestead.v1.KVFile files = 1;
+   */
+  files: KVFile[];
+};
+
+/**
+ * Describes the message homestead.v1.KVListResponse.
+ * Use `create(KVListResponseSchema)` to create a new message.
+ */
+export const KVListResponseSchema: GenMessage<KVListResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 13);
+
+/**
+ * KVFile is one file of the KV.
+ *
+ * @generated from message homestead.v1.KVFile
+ */
+export type KVFile = Message<"homestead.v1.KVFile"> & {
+  /**
+   * the value's ID: its name
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * its time in the copy: set
+   *
+   * @generated from field: google.protobuf.Timestamp modified = 2;
+   */
+  modified?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.KVFile.
+ * Use `create(KVFileSchema)` to create a new message.
+ */
+export const KVFileSchema: GenMessage<KVFile> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 14);
+
+/**
  * ServicesService is the services container's API: `homestead services`,
  * which runs in the container homestead-services on each leader-eligible
  * node, from an image made of the node's own binary. Its daemon calls it at
@@ -306,4 +475,72 @@ export const ServicesService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_homestead_v1_services, 0);
+
+/**
+ * KVService is the KV: the sealed values of the containers' secrets, each a
+ * file named by its value's ID in the cluster's system Synced folder /values
+ * of the reserved name kv, which the services in charge of it serve on the
+ * same port, behind the same token. A value's ID is 32 lowercase hex digits.
+ * The daemon calls the KVService of its own services when their copy of the
+ * folder is in charge; and otherwise that of the node whose copy is,
+ * through that node's daemon, which takes the call from a node that holds
+ * the store alone.
+ *
+ * Every call is refused with Unavailable while this node's copy of the
+ * folder isn't in charge, or if it closes under the call, as its charge
+ * moves: the caller calls again, where the copy in charge is then.
+ *
+ *   Refusal                                                Code
+ *   an id that isn't a value's ID                          InvalidArgument
+ *   no file has the id (Get, Delete)                       NotFound
+ *   this node's copy of the folder isn't in charge         Unavailable
+ *
+ * @generated from service homestead.v1.KVService
+ */
+export const KVService: GenService<{
+  /**
+   * Put makes the file of id hold sealed: written under another name,
+   * synced, and renamed to id, whose folder is synced. It returns once the
+   * file is as durable as a Synced write is: kept by another copy too, if
+   * one is connected.
+   *
+   * @generated from rpc homestead.v1.KVService.Put
+   */
+  put: {
+    methodKind: "unary";
+    input: typeof KVPutRequestSchema;
+    output: typeof KVPutResponseSchema;
+  },
+  /**
+   * Get returns what the file of id holds.
+   *
+   * @generated from rpc homestead.v1.KVService.Get
+   */
+  get: {
+    methodKind: "unary";
+    input: typeof KVGetRequestSchema;
+    output: typeof KVGetResponseSchema;
+  },
+  /**
+   * Delete deletes the file of id.
+   *
+   * @generated from rpc homestead.v1.KVService.Delete
+   */
+  delete: {
+    methodKind: "unary";
+    input: typeof KVDeleteRequestSchema;
+    output: typeof KVDeleteResponseSchema;
+  },
+  /**
+   * List names every file, with its time in the copy, in order of ID.
+   *
+   * @generated from rpc homestead.v1.KVService.List
+   */
+  list: {
+    methodKind: "unary";
+    input: typeof KVListRequestSchema;
+    output: typeof KVListResponseSchema;
+  },
+}> = /*@__PURE__*/
+  serviceDesc(file_homestead_v1_services, 1);
 

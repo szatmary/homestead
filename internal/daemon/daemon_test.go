@@ -534,16 +534,18 @@ func TestResetPasswordGivesANewCode(t *testing.T) {
 	}
 }
 
-// registryInCharge waits until r, which leads, has put the registry's
-// folder in charge: its first write as a new cluster's leader.
-func (r *running) registryInCharge(t *testing.T) {
+// systemFoldersInCharge waits until r, which leads, has put each system
+// folder in charge: its first writes as a new cluster's leader.
+func (r *running) systemFoldersInCharge(t *testing.T) {
 	t.Helper()
-	r.await(t, "the leader puts the registry's folder in charge", func() bool {
+	r.await(t, "the leader puts the system folders in charge", func() bool {
 		all, err := records.SyncedAll(r.member(t).Store())
 		if err != nil {
 			t.Fatal(err)
 		}
-		return slices.ContainsFunc(all, func(s records.Synced) bool { return s.Name == records.RegistryName })
+		return !slices.ContainsFunc(records.SystemFolders, func(f records.SystemFolder) bool {
+			return !slices.ContainsFunc(all, func(s records.Synced) bool { return s.Name == f.Name })
+		})
 	})
 }
 
@@ -552,7 +554,7 @@ func (r *running) registryInCharge(t *testing.T) {
 func TestInitWhenMemberRefused(t *testing.T) {
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
 	r.initialized(t)
-	r.registryInCharge(t)
+	r.systemFoldersInCharge(t)
 	before := dirHash(t, r.cfg.DataDir)
 	_, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{})
 	refused(t, "Init on a member", err, Member)
@@ -564,7 +566,7 @@ func TestInitWhenMemberRefused(t *testing.T) {
 func TestJoinWhenMemberRefused(t *testing.T) {
 	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
 	r.initialized(t)
-	r.registryInCharge(t)
+	r.systemFoldersInCharge(t)
 	before := dirHash(t, r.cfg.DataDir)
 	msgs, err := joined(t.Context(), r.client, freeAddr(t))
 	refused(t, "Join on a member", err, Member)

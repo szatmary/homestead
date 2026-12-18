@@ -342,8 +342,8 @@ func blockedBy(checks []doctor.Check) string {
 
 // moveOff is the copies a pass takes off a node, as Move takes one, or the
 // charge of the Synced folders whose copy in charge is the node's, as a
-// removal takes it: the names of the containers, or of the registry's
-// folder (syncedHolders), and the node. The zero moveOff is none.
+// removal takes it: the names of the containers, or of the system folders
+// (syncedHolders), and the node. The zero moveOff is none.
 type moveOff struct {
 	names []string
 	from  uuid.UUID
@@ -357,7 +357,7 @@ type moveOff struct {
 // its Device= lines name; deletes each assignment record whose container is
 // gone; and asks for the reads of image platforms that are due
 // (platformsDue), which it does not wait for. Each container with Synced
-// folders, and the registry's folder, which is placed nowhere
+// folders, and each system folder, which is placed nowhere
 // (syncedHolders), has its copy in charge picked first, with charge's left
 // off its node (pickCopyInCharge). It returns the decisions, by container
 // name, and the node whose copy is in charge of each one's Synced folders,

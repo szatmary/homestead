@@ -130,7 +130,7 @@ func TestTheDaemonsOwnRegistryCallsReachTheCopyInCharge(t *testing.T) {
 	if err := svc.SetFirstPassword("correct horse battery"); err != nil {
 		t.Fatal(err)
 	}
-	owner := registryOwnerOf(t, leader, member)
+	owner := copyInChargeOf(t, leader, member, records.RegistryName)
 
 	for _, r := range []*running{leader, member} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://anywhere.test/v2/team/app/blobs/uploads/?digest=sha256:abc", strings.NewReader("chunk"))
@@ -182,29 +182,6 @@ func TestTheDaemonsOwnRegistryCallsReachTheCopyInCharge(t *testing.T) {
 	}
 }
 
-// registryOwnerOf returns the node whose copy of the registry's folder is
-// in charge, once the leader has picked it, and the member knows it.
-func registryOwnerOf(t *testing.T, leader, member *running) uuid.UUID {
-	t.Helper()
-	var owner uuid.UUID
-	leader.await(t, "the registry's folder has a copy in charge", func() bool {
-		all, err := records.SyncedAll(leader.member(t).Store())
-		if err != nil {
-			t.Fatal(err)
-		}
-		i := slices.IndexFunc(all, func(s records.Synced) bool { return s.Name == records.RegistryName })
-		if i >= 0 {
-			owner = all[i].Owner
-		}
-		return i >= 0
-	})
-	member.await(t, "the member knows the registry's copy in charge", func() bool {
-		o := member.member(t).registryOwner.Load()
-		return o != nil && *o == owner
-	})
-	return owner
-}
-
 // The services in charge answer 503 while their copy in charge moves: a
 // node that sends the registry's calls on to them passes the answer on,
 // and logs it at Info, once until another answer comes, and then that the
@@ -217,7 +194,7 @@ func TestUnavailableAnswersOfTheCopyInChargeAreLoggedOnce(t *testing.T) {
 	for id, r := range nodes {
 		heard[id] = serveRegistryServices(t, r, r.cfg.Hostname)
 	}
-	owner := registryOwnerOf(t, leader, member)
+	owner := copyInChargeOf(t, leader, member, records.RegistryName)
 	entry, lines := member, memberLines
 	if owner == member.member(t).ID() {
 		entry, lines = leader, leaderLines

@@ -414,6 +414,395 @@ func (x *ServicesSynced) GetCreated() *timestamppb.Timestamp {
 	return nil
 }
 
+type KVPutRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`         // the value's ID
+	Sealed        []byte                 `protobuf:"bytes,2,opt,name=sealed,proto3" json:"sealed,omitempty"` // the value, sealed
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KVPutRequest) Reset() {
+	*x = KVPutRequest{}
+	mi := &file_homestead_v1_services_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KVPutRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KVPutRequest) ProtoMessage() {}
+
+func (x *KVPutRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KVPutRequest.ProtoReflect.Descriptor instead.
+func (*KVPutRequest) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *KVPutRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *KVPutRequest) GetSealed() []byte {
+	if x != nil {
+		return x.Sealed
+	}
+	return nil
+}
+
+type KVPutResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KVPutResponse) Reset() {
+	*x = KVPutResponse{}
+	mi := &file_homestead_v1_services_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KVPutResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KVPutResponse) ProtoMessage() {}
+
+func (x *KVPutResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KVPutResponse.ProtoReflect.Descriptor instead.
+func (*KVPutResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{7}
+}
+
+type KVGetRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // the value's ID
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KVGetRequest) Reset() {
+	*x = KVGetRequest{}
+	mi := &file_homestead_v1_services_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KVGetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KVGetRequest) ProtoMessage() {}
+
+func (x *KVGetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KVGetRequest.ProtoReflect.Descriptor instead.
+func (*KVGetRequest) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *KVGetRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type KVGetResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sealed        []byte                 `protobuf:"bytes,1,opt,name=sealed,proto3" json:"sealed,omitempty"` // the value, sealed, as it was put
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KVGetResponse) Reset() {
+	*x = KVGetResponse{}
+	mi := &file_homestead_v1_services_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KVGetResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KVGetResponse) ProtoMessage() {}
+
+func (x *KVGetResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KVGetResponse.ProtoReflect.Descriptor instead.
+func (*KVGetResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *KVGetResponse) GetSealed() []byte {
+	if x != nil {
+		return x.Sealed
+	}
+	return nil
+}
+
+type KVDeleteRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // the value's ID
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KVDeleteRequest) Reset() {
+	*x = KVDeleteRequest{}
+	mi := &file_homestead_v1_services_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KVDeleteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KVDeleteRequest) ProtoMessage() {}
+
+func (x *KVDeleteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KVDeleteRequest.ProtoReflect.Descriptor instead.
+func (*KVDeleteRequest) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *KVDeleteRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type KVDeleteResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KVDeleteResponse) Reset() {
+	*x = KVDeleteResponse{}
+	mi := &file_homestead_v1_services_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KVDeleteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KVDeleteResponse) ProtoMessage() {}
+
+func (x *KVDeleteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KVDeleteResponse.ProtoReflect.Descriptor instead.
+func (*KVDeleteResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{11}
+}
+
+type KVListRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KVListRequest) Reset() {
+	*x = KVListRequest{}
+	mi := &file_homestead_v1_services_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KVListRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KVListRequest) ProtoMessage() {}
+
+func (x *KVListRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KVListRequest.ProtoReflect.Descriptor instead.
+func (*KVListRequest) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{12}
+}
+
+type KVListResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Files         []*KVFile              `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"` // in order of ID
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KVListResponse) Reset() {
+	*x = KVListResponse{}
+	mi := &file_homestead_v1_services_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KVListResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KVListResponse) ProtoMessage() {}
+
+func (x *KVListResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KVListResponse.ProtoReflect.Descriptor instead.
+func (*KVListResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *KVListResponse) GetFiles() []*KVFile {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+// KVFile is one file of the KV.
+type KVFile struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`             // the value's ID: its name
+	Modified      *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=modified,proto3" json:"modified,omitempty"` // its time in the copy: set
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KVFile) Reset() {
+	*x = KVFile{}
+	mi := &file_homestead_v1_services_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KVFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KVFile) ProtoMessage() {}
+
+func (x *KVFile) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KVFile.ProtoReflect.Descriptor instead.
+func (*KVFile) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *KVFile) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *KVFile) GetModified() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Modified
+	}
+	return nil
+}
+
 var File_homestead_v1_services_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_services_proto_rawDesc = "" +
@@ -448,10 +837,32 @@ const file_homestead_v1_services_proto_rawDesc = "" +
 	"\x06copies\x18\b \x03(\tR\x06copies\x12\x18\n" +
 	"\acallers\x18\t \x03(\tR\acallers\x124\n" +
 	"\acreated\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampR\acreated2\xb4\x01\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"6\n" +
+	"\fKVPutRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06sealed\x18\x02 \x01(\fR\x06sealed\"\x0f\n" +
+	"\rKVPutResponse\"\x1e\n" +
+	"\fKVGetRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"'\n" +
+	"\rKVGetResponse\x12\x16\n" +
+	"\x06sealed\x18\x01 \x01(\fR\x06sealed\"!\n" +
+	"\x0fKVDeleteRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\x12\n" +
+	"\x10KVDeleteResponse\"\x0f\n" +
+	"\rKVListRequest\"<\n" +
+	"\x0eKVListResponse\x12*\n" +
+	"\x05files\x18\x01 \x03(\v2\x14.homestead.v1.KVFileR\x05files\"P\n" +
+	"\x06KVFile\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x126\n" +
+	"\bmodified\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\bmodified2\xb4\x01\n" +
 	"\x0fServicesService\x12S\n" +
 	"\x06Status\x12#.homestead.v1.ServicesStatusRequest\x1a$.homestead.v1.ServicesStatusResponse\x12L\n" +
-	"\tSetSynced\x12\x1e.homestead.v1.SetSyncedRequest\x1a\x1f.homestead.v1.SetSyncedResponseB\xae\x01\n" +
+	"\tSetSynced\x12\x1e.homestead.v1.SetSyncedRequest\x1a\x1f.homestead.v1.SetSyncedResponse2\x97\x02\n" +
+	"\tKVService\x12>\n" +
+	"\x03Put\x12\x1a.homestead.v1.KVPutRequest\x1a\x1b.homestead.v1.KVPutResponse\x12>\n" +
+	"\x03Get\x12\x1a.homestead.v1.KVGetRequest\x1a\x1b.homestead.v1.KVGetResponse\x12G\n" +
+	"\x06Delete\x12\x1d.homestead.v1.KVDeleteRequest\x1a\x1e.homestead.v1.KVDeleteResponse\x12A\n" +
+	"\x04List\x12\x1b.homestead.v1.KVListRequest\x1a\x1c.homestead.v1.KVListResponseB\xae\x01\n" +
 	"\x10com.homestead.v1B\rServicesProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
 var (
@@ -466,7 +877,7 @@ func file_homestead_v1_services_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_services_proto_rawDescData
 }
 
-var file_homestead_v1_services_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_homestead_v1_services_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_homestead_v1_services_proto_goTypes = []any{
 	(*ServicesStatusRequest)(nil),  // 0: homestead.v1.ServicesStatusRequest
 	(*ServicesStatusResponse)(nil), // 1: homestead.v1.ServicesStatusResponse
@@ -474,24 +885,43 @@ var file_homestead_v1_services_proto_goTypes = []any{
 	(*ServicesErased)(nil),         // 3: homestead.v1.ServicesErased
 	(*SetSyncedResponse)(nil),      // 4: homestead.v1.SetSyncedResponse
 	(*ServicesSynced)(nil),         // 5: homestead.v1.ServicesSynced
-	(*HeartbeatMirror)(nil),        // 6: homestead.v1.HeartbeatMirror
-	(*timestamppb.Timestamp)(nil),  // 7: google.protobuf.Timestamp
+	(*KVPutRequest)(nil),           // 6: homestead.v1.KVPutRequest
+	(*KVPutResponse)(nil),          // 7: homestead.v1.KVPutResponse
+	(*KVGetRequest)(nil),           // 8: homestead.v1.KVGetRequest
+	(*KVGetResponse)(nil),          // 9: homestead.v1.KVGetResponse
+	(*KVDeleteRequest)(nil),        // 10: homestead.v1.KVDeleteRequest
+	(*KVDeleteResponse)(nil),       // 11: homestead.v1.KVDeleteResponse
+	(*KVListRequest)(nil),          // 12: homestead.v1.KVListRequest
+	(*KVListResponse)(nil),         // 13: homestead.v1.KVListResponse
+	(*KVFile)(nil),                 // 14: homestead.v1.KVFile
+	(*HeartbeatMirror)(nil),        // 15: homestead.v1.HeartbeatMirror
+	(*timestamppb.Timestamp)(nil),  // 16: google.protobuf.Timestamp
 }
 var file_homestead_v1_services_proto_depIdxs = []int32{
-	6, // 0: homestead.v1.ServicesStatusResponse.positions:type_name -> homestead.v1.HeartbeatMirror
-	5, // 1: homestead.v1.SetSyncedRequest.folders:type_name -> homestead.v1.ServicesSynced
-	3, // 2: homestead.v1.SetSyncedRequest.erased:type_name -> homestead.v1.ServicesErased
-	7, // 3: homestead.v1.ServicesErased.created:type_name -> google.protobuf.Timestamp
-	7, // 4: homestead.v1.ServicesSynced.created:type_name -> google.protobuf.Timestamp
-	0, // 5: homestead.v1.ServicesService.Status:input_type -> homestead.v1.ServicesStatusRequest
-	2, // 6: homestead.v1.ServicesService.SetSynced:input_type -> homestead.v1.SetSyncedRequest
-	1, // 7: homestead.v1.ServicesService.Status:output_type -> homestead.v1.ServicesStatusResponse
-	4, // 8: homestead.v1.ServicesService.SetSynced:output_type -> homestead.v1.SetSyncedResponse
-	7, // [7:9] is the sub-list for method output_type
-	5, // [5:7] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	15, // 0: homestead.v1.ServicesStatusResponse.positions:type_name -> homestead.v1.HeartbeatMirror
+	5,  // 1: homestead.v1.SetSyncedRequest.folders:type_name -> homestead.v1.ServicesSynced
+	3,  // 2: homestead.v1.SetSyncedRequest.erased:type_name -> homestead.v1.ServicesErased
+	16, // 3: homestead.v1.ServicesErased.created:type_name -> google.protobuf.Timestamp
+	16, // 4: homestead.v1.ServicesSynced.created:type_name -> google.protobuf.Timestamp
+	14, // 5: homestead.v1.KVListResponse.files:type_name -> homestead.v1.KVFile
+	16, // 6: homestead.v1.KVFile.modified:type_name -> google.protobuf.Timestamp
+	0,  // 7: homestead.v1.ServicesService.Status:input_type -> homestead.v1.ServicesStatusRequest
+	2,  // 8: homestead.v1.ServicesService.SetSynced:input_type -> homestead.v1.SetSyncedRequest
+	6,  // 9: homestead.v1.KVService.Put:input_type -> homestead.v1.KVPutRequest
+	8,  // 10: homestead.v1.KVService.Get:input_type -> homestead.v1.KVGetRequest
+	10, // 11: homestead.v1.KVService.Delete:input_type -> homestead.v1.KVDeleteRequest
+	12, // 12: homestead.v1.KVService.List:input_type -> homestead.v1.KVListRequest
+	1,  // 13: homestead.v1.ServicesService.Status:output_type -> homestead.v1.ServicesStatusResponse
+	4,  // 14: homestead.v1.ServicesService.SetSynced:output_type -> homestead.v1.SetSyncedResponse
+	7,  // 15: homestead.v1.KVService.Put:output_type -> homestead.v1.KVPutResponse
+	9,  // 16: homestead.v1.KVService.Get:output_type -> homestead.v1.KVGetResponse
+	11, // 17: homestead.v1.KVService.Delete:output_type -> homestead.v1.KVDeleteResponse
+	13, // 18: homestead.v1.KVService.List:output_type -> homestead.v1.KVListResponse
+	13, // [13:19] is the sub-list for method output_type
+	7,  // [7:13] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_services_proto_init() }
@@ -507,9 +937,9 @@ func file_homestead_v1_services_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_services_proto_rawDesc), len(file_homestead_v1_services_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   15,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_homestead_v1_services_proto_goTypes,
 		DependencyIndexes: file_homestead_v1_services_proto_depIdxs,

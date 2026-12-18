@@ -17,30 +17,32 @@ import (
 	"github.com/szatmary/homestead/internal/storage"
 )
 
-// The registry's folder (registry.go), as its server reads and writes it:
-// the calls a FUSE mount of the folder would make, to a copy in charge of
-// it.
+// A system Synced folder (records.SystemFolders), the registry's
+// (registry.go) or the KV's (kv.go), as the services read and write it: the
+// calls a FUSE mount of the folder would make, to a copy in charge of it.
 
-// syncedFiles is the registry's folder (ociregistry.Files) in copy, this
-// node's copy in charge of it, which its server alone uses
-// (clusterRegistry.current): every call of a request reaches the copy the
-// request began with. A file open holds a session of the copy of its own
-// (storage.Session), which its Close ends; every other call runs in one of
-// its own. A READ or WRITE carries at most storage.MaxCallBytes. A call that
-// fails as the copy closed under it, its charge moved or the copy opened
-// anew, as synced has it, fails unavailable (ociregistry.ErrUnavailable).
+// syncedFiles is the system folder key (ociregistry.Files) in copy, this
+// node's copy in charge of it, as one server's request uses it, or one
+// KVService call (clusterRegistry.current, kvService.files): every call
+// reaches the copy the request began with. A file open holds a session of
+// the copy of its own (storage.Session), which its Close ends; every other
+// call runs in one of its own. A READ or WRITE carries at most
+// storage.MaxCallBytes. A call that fails as the copy closed under it, its
+// charge moved or the copy opened anew, as synced has it, fails unavailable
+// (ociregistry.ErrUnavailable).
 type syncedFiles struct {
+	key    folderKey
 	copy   *storage.CopyInCharge
 	synced *synced
 }
 
 var _ ociregistry.Files = syncedFiles{}
 
-// The modes of the folders and files the registry makes: only the services
-// read them.
+// The modes of the folders and files the services make in a system folder:
+// only the services read them.
 const (
-	registryFolderMode = 0o700
-	registryFileMode   = 0o600
+	systemFolderMode = 0o700
+	systemFileMode   = 0o600
 )
 
 // call runs req in a session of its own, and returns its answer, or its
@@ -62,12 +64,13 @@ func (f syncedFiles) open(req *pb.FileCallRequest) (*openFile, error) {
 	return &openFile{files: f, session: s, handle: resp.GetHandle(), name: req.GetPath()}, nil
 }
 
-// failed is err, of a call to f.copy, as the registry is to take it: an EIO
-// once f.copy is no longer this node's copy in charge is of a copy closed
-// under the call, which a client retries, wherever the copy in charge is
-// then; any other error, or one of the copy in charge, is the folder's.
+// failed is err, of a call to f.copy, as the folder's server is to take
+// it: an EIO once f.copy is no longer this node's copy in charge of f.key is
+// of a copy closed under the call, which a client retries, wherever the
+// copy in charge is then; any other error, or one of the copy in charge,
+// is the folder's.
 func (f syncedFiles) failed(err error) error {
-	if errors.Is(err, syscall.EIO) && f.synced.copyInCharge(registryKey) != f.copy {
+	if errors.Is(err, syscall.EIO) && f.synced.copyInCharge(f.key) != f.copy {
 		return fmt.Errorf("%w: its copy in charge closed under the call: %w", ociregistry.ErrUnavailable, err)
 	}
 	return err
@@ -98,7 +101,7 @@ func (f syncedFiles) Create(name string) (ociregistry.WriteFile, error) {
 		return nil, err
 	}
 	file, err := f.open(&pb.FileCallRequest{
-		Op: pb.FileOp_FILE_OP_CREATE, Path: name, Flags: &pb.FileOpenFlags{Write: true, Exclusive: true}, Mode: registryFileMode,
+		Op: pb.FileOp_FILE_OP_CREATE, Path: name, Flags: &pb.FileOpenFlags{Write: true, Exclusive: true}, Mode: systemFileMode,
 	})
 	if err != nil {
 		return nil, err
@@ -134,9 +137,9 @@ func (f syncedFiles) Remove(name string) error {
 }
 
 // ReadDir lists the folder name, in order of name, each entry with its
-// attributes as READDIR answers them: the sweep ages each file by its time.
-// An entry whose attributes can't be read is an error: every file of the
-// folder is the services' own.
+// attributes as READDIR answers them: the registry's sweep ages each file
+// by its time, and the KV's list gives it. An entry whose attributes can't
+// be read is an error: every file of the folder is the services' own.
 func (f syncedFiles) ReadDir(name string) ([]fs.DirEntry, error) {
 	resp, err := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READDIR, Path: name})
 	if err != nil {
@@ -162,7 +165,7 @@ func (f syncedFiles) makeFolders(dir string) error {
 	if err := f.makeFolders(path.Dir(dir)); err != nil {
 		return err
 	}
-	_, err := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: dir, Mode: registryFolderMode})
+	_, err := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: dir, Mode: systemFolderMode})
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}
@@ -184,8 +187,8 @@ func fileError(req *pb.FileCallRequest, resp *pb.FileCallResponse, name string) 
 	return &fs.PathError{Op: op, Path: name, Err: errno}
 }
 
-// openFile is the file name of the registry's folder in files, open under
-// handle in session, a session of its own.
+// openFile is the file name of a system folder in files, open under handle
+// in session, a session of its own.
 type openFile struct {
 	files   syncedFiles
 	session *storage.Session

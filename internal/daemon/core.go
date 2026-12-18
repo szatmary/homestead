@@ -476,12 +476,13 @@ type Core struct {
 	shareRouter *shareRouter
 	// servicesURL is the services' port, Config.Services.URL, through
 	// which the calls of other nodes go to them (intoServices), and the
-	// calls of the registry (registry.go).
+	// calls to the services in charge of a system folder
+	// (routeToCopyInCharge).
 	servicesURL *url.URL
-	// registryOwner is the node whose copy of the registry's folder is in
-	// charge, as the synced records this node took in last name it
-	// (setRegistryOwner): nil for none.
-	registryOwner atomic.Pointer[uuid.UUID]
+	// systemOwners is the node whose copy of each system folder is in
+	// charge, by name, as the synced records this node took in last name
+	// them (setSystemOwners): nil before the first.
+	systemOwners atomic.Pointer[map[string]uuid.UUID]
 	// synced is what this node's services last said of the copies of the
 	// Synced folders they keep (synced.go); syncedFeedDue wakes the feed
 	// that tells them the folders, as a store change may change them

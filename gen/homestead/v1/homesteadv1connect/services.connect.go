@@ -14,6 +14,8 @@ import (
 const (
 	// ServicesServiceName is the fully-qualified name of the ServicesService service.
 	ServicesServiceName = "homestead.v1.ServicesService"
+	// KVServiceName is the fully-qualified name of the KVService service.
+	KVServiceName = "homestead.v1.KVService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -28,6 +30,14 @@ const (
 	ServicesServiceStatusProcedure = "/homestead.v1.ServicesService/Status"
 	// ServicesServiceSetSyncedProcedure is the procedure name of the ServicesService's SetSynced RPC.
 	ServicesServiceSetSyncedProcedure = "/homestead.v1.ServicesService/SetSynced"
+	// KVServicePutProcedure is the procedure name of the KVService's Put RPC.
+	KVServicePutProcedure = "/homestead.v1.KVService/Put"
+	// KVServiceGetProcedure is the procedure name of the KVService's Get RPC.
+	KVServiceGetProcedure = "/homestead.v1.KVService/Get"
+	// KVServiceDeleteProcedure is the procedure name of the KVService's Delete RPC.
+	KVServiceDeleteProcedure = "/homestead.v1.KVService/Delete"
+	// KVServiceListProcedure is the procedure name of the KVService's List RPC.
+	KVServiceListProcedure = "/homestead.v1.KVService/List"
 )
 
 var (
@@ -164,6 +174,189 @@ func (h servicesServiceHandler) setSynced(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	res, err := h.svc.SetSynced(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	kVServicePutSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("KVService").Methods().ByName("Put"),
+			Procedure:  KVServicePutProcedure,
+		}
+	})
+	kVServiceGetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("KVService").Methods().ByName("Get"),
+			Procedure:  KVServiceGetProcedure,
+		}
+	})
+	kVServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("KVService").Methods().ByName("Delete"),
+			Procedure:  KVServiceDeleteProcedure,
+		}
+	})
+	kVServiceListSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("KVService").Methods().ByName("List"),
+			Procedure:  KVServiceListProcedure,
+		}
+	})
+)
+
+// KVServiceClient is a client for the homestead.v1.KVService service.
+type KVServiceClient interface {
+	// Put makes the file of id hold sealed: written under another name,
+	// synced, and renamed to id, whose folder is synced. It returns once the
+	// file is as durable as a Synced write is: kept by another copy too, if
+	// one is connected.
+	Put(context.Context, *v1.KVPutRequest) (*v1.KVPutResponse, error)
+	// Get returns what the file of id holds.
+	Get(context.Context, *v1.KVGetRequest) (*v1.KVGetResponse, error)
+	// Delete deletes the file of id.
+	Delete(context.Context, *v1.KVDeleteRequest) (*v1.KVDeleteResponse, error)
+	// List names every file, with its time in the copy, in order of ID.
+	List(context.Context, *v1.KVListRequest) (*v1.KVListResponse, error)
+}
+
+// NewKVServiceClient constructs a client for the homestead.v1.KVService service. Multiple service
+// clients may share a single connect.Client.
+func NewKVServiceClient(client *connect.Client) KVServiceClient {
+	return &kVServiceClient{client: client}
+}
+
+// KVServiceHandler is an implementation of the homestead.v1.KVService service.
+type KVServiceHandler interface {
+	// Put makes the file of id hold sealed: written under another name,
+	// synced, and renamed to id, whose folder is synced. It returns once the
+	// file is as durable as a Synced write is: kept by another copy too, if
+	// one is connected.
+	Put(context.Context, *v1.KVPutRequest) (*v1.KVPutResponse, error)
+	// Get returns what the file of id holds.
+	Get(context.Context, *v1.KVGetRequest) (*v1.KVGetResponse, error)
+	// Delete deletes the file of id.
+	Delete(context.Context, *v1.KVDeleteRequest) (*v1.KVDeleteResponse, error)
+	// List names every file, with its time in the copy, in order of ID.
+	List(context.Context, *v1.KVListRequest) (*v1.KVListResponse, error)
+}
+
+// RegisterKVServiceHandler registers svc as the homestead.v1.KVService implementation on server.
+func RegisterKVServiceHandler(server *connect.Server, svc KVServiceHandler) {
+	adapter := kVServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: kVServicePutSpec(), Handler: adapter.put},
+		connect.Method{Spec: kVServiceGetSpec(), Handler: adapter.get},
+		connect.Method{Spec: kVServiceDeleteSpec(), Handler: adapter.delete},
+		connect.Method{Spec: kVServiceListSpec(), Handler: adapter.list},
+	)
+}
+
+// UnimplementedKVServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedKVServiceHandler struct{}
+
+func (UnimplementedKVServiceHandler) Put(context.Context, *v1.KVPutRequest) (*v1.KVPutResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.KVService.Put is not implemented")
+}
+
+func (UnimplementedKVServiceHandler) Get(context.Context, *v1.KVGetRequest) (*v1.KVGetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.KVService.Get is not implemented")
+}
+
+func (UnimplementedKVServiceHandler) Delete(context.Context, *v1.KVDeleteRequest) (*v1.KVDeleteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.KVService.Delete is not implemented")
+}
+
+func (UnimplementedKVServiceHandler) List(context.Context, *v1.KVListRequest) (*v1.KVListResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.KVService.List is not implemented")
+}
+
+type kVServiceClient struct {
+	client *connect.Client
+}
+
+func (c *kVServiceClient) Put(ctx context.Context, req *v1.KVPutRequest) (*v1.KVPutResponse, error) {
+	var res v1.KVPutResponse
+	if err := c.client.CallUnary(ctx, kVServicePutSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kVServiceClient) Get(ctx context.Context, req *v1.KVGetRequest) (*v1.KVGetResponse, error) {
+	var res v1.KVGetResponse
+	if err := c.client.CallUnary(ctx, kVServiceGetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kVServiceClient) Delete(ctx context.Context, req *v1.KVDeleteRequest) (*v1.KVDeleteResponse, error) {
+	var res v1.KVDeleteResponse
+	if err := c.client.CallUnary(ctx, kVServiceDeleteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *kVServiceClient) List(ctx context.Context, req *v1.KVListRequest) (*v1.KVListResponse, error) {
+	var res v1.KVListResponse
+	if err := c.client.CallUnary(ctx, kVServiceListSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type kVServiceHandler struct{ svc KVServiceHandler }
+
+func (h kVServiceHandler) put(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.KVPutRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Put(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kVServiceHandler) get(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.KVGetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Get(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kVServiceHandler) delete(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.KVDeleteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Delete(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h kVServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.KVListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.List(ctx, &req)
 	if err != nil {
 		return err
 	}

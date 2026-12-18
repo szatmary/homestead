@@ -20,8 +20,8 @@ import (
 // owner's, a connected leader-eligible node's, which started in charge at
 // generation 1; others are the other leader-eligible nodes, connected,
 // whose copies hold owner's log. The leader's services report no copy: it
-// never takes charge of db. The registry's folder is in the leader's
-// charge, which no removal moves.
+// never takes charge of db. The system folders are in the leader's charge,
+// which no removal moves.
 type leavingOwner struct {
 	fake   *clock.Fake
 	core   *Core
@@ -40,7 +40,9 @@ func newLeavingOwner(t *testing.T, names ...string) *leavingOwner {
 	m.owner, m.others = nodes[0], nodes[1:]
 	writeWorkload(t, m.core, "db", containerFile(busybox, "Copies=1", "Synced=/data"))
 	writeSynced(t, m.core, records.Synced{Name: "db", Owner: m.owner, Generation: 1})
-	writeSynced(t, m.core, records.Synced{Name: records.RegistryName, Owner: m.core.ID(), Generation: 1})
+	for _, f := range records.SystemFolders {
+		writeSynced(t, m.core, records.Synced{Name: f.Name, Owner: m.core.ID(), Generation: 1})
+	}
 	for _, id := range nodes {
 		hearCopies(m.core, m.fake, id, m.inCharge(m.owner, 1))
 	}
@@ -160,6 +162,13 @@ func TestARefusedMoveNamesTheImageRegistry(t *testing.T) {
 	}
 	if got := movedName(records.RegistryName); got != "image registry" {
 		t.Errorf("movedName(%s) = %q, want image registry", records.RegistryName, got)
+	}
+}
+
+// A refused move names the KV's folder as the secret store.
+func TestARefusedMoveNamesTheSecretStore(t *testing.T) {
+	if got := movedName("kv"); got != "secret store" {
+		t.Errorf("movedName(kv) = %q, want secret store", got)
 	}
 }
 

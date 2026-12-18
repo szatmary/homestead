@@ -29,7 +29,7 @@ import (
 // move that didn't finish in time is still a move off the node, which a
 // retry waits for as well (movesOff). The containers themselves move off
 // the node as from any node removed: their folders don't stay with it. The
-// registry's folder moves as a Synced container's does (syncedHolders).
+// system folders move as a Synced container's do (syncedHolders).
 
 // RemovalMoveTimeout bounds the planned moves a removal, or a
 // MoveSyncedOff, makes (moveSyncedOff), all of them together.
@@ -138,11 +138,11 @@ func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 }
 
 // movedName is what a refused move calls the holder of Synced folders
-// named name: a container by its name; the registry's folder, which no
-// container may be named, the image registry.
+// named name: a container by its name; a system folder, whose name no
+// container may take, by its words (records.SystemFolder).
 func movedName(name string) string {
-	if name == records.RegistryName {
-		return "image registry"
+	if f, ok := records.SystemFolderNamed(name); ok {
+		return f.Words
 	}
 	return name
 }

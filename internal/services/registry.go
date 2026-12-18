@@ -18,7 +18,7 @@ import (
 
 // The cluster's registry (ociregistry), which the services serve at /v2/ on
 // their port, to calls that carry the token: from their copy in charge of
-// its Synced folder (registryfiles.go), through the calls a FUSE mount of
+// its Synced folder (syncedfiles.go), through the calls a FUSE mount of
 // the folder would make, so the copy logs every change and streams it to
 // the other copies. Only the services in charge of the folder serve it, and
 // sweep it; the others answer that it is elsewhere.
@@ -61,7 +61,7 @@ func (c *clusterRegistry) current() *ociregistry.Server {
 		return nil
 	}
 	if open != c.copy {
-		c.copy, c.server = open, ociregistry.New(syncedFiles{copy: open, synced: c.synced}, c.synced.clock, c.log)
+		c.copy, c.server = open, ociregistry.New(syncedFiles{key: registryKey, copy: open, synced: c.synced}, c.synced.clock, c.log)
 	}
 	return c.server
 }

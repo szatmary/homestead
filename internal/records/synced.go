@@ -3,6 +3,7 @@ package records
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -125,15 +126,46 @@ func SyncedShareID(container, path string) uuid.UUID {
 	return uuid.NewSHA1(syncedShareNamespace, []byte(container+"\x00"+path))
 }
 
-// The cluster's registry keeps its files in a Synced folder of its own: the
-// folder RegistryFolder of the reserved name RegistryName, which no
-// container can take (quadlet.CheckWorkloadName), and which no container
-// uses. Its creation is fixed, so that the claims and erase records of its
-// copies work as for a container's folders.
+// The cluster keeps data of its own in Synced folders of its own, its system
+// folders: each one folder of a reserved name, which no container can take
+// (quadlet.CheckWorkloadName), and which no container uses. The registry's
+// holds the cluster's images; the KV's, the sealed values of the
+// containers' secrets. Their creations are fixed, so that the claims and
+// erase records of their copies work as for a container's folders.
 const (
 	RegistryName   = quadlet.RegistryName
 	RegistryFolder = "/images"
+	KVName         = quadlet.KVName
+	KVFolder       = "/values"
 )
 
-// RegistryCreated is the creation of the registry's folder.
-var RegistryCreated = time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+// RegistryCreated and KVCreated are the creations of the registry's folder
+// and the KV's.
+var (
+	RegistryCreated = time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	KVCreated       = time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+)
+
+// SystemFolder is one of the cluster's system folders: the folder Folder of
+// the reserved name Name, created at Created.
+type SystemFolder struct {
+	Name, Folder string
+	Created      time.Time
+	Words        string // what a refused move calls it
+}
+
+// SystemFolders is every system folder: the registry's, and the KV's.
+var SystemFolders = []SystemFolder{
+	{Name: RegistryName, Folder: RegistryFolder, Created: RegistryCreated, Words: "image registry"},
+	{Name: KVName, Folder: KVFolder, Created: KVCreated, Words: "secret store"},
+}
+
+// SystemFolderNamed returns the system folder of the name name; ok is
+// false if no system folder has it, as no container's does.
+func SystemFolderNamed(name string) (f SystemFolder, ok bool) {
+	i := slices.IndexFunc(SystemFolders, func(f SystemFolder) bool { return f.Name == name })
+	if i < 0 {
+		return SystemFolder{}, false
+	}
+	return SystemFolders[i], true
+}

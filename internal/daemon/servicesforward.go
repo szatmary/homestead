@@ -32,26 +32,30 @@ import (
 //     each is meant for (fromServices); a MirrorService call alone goes, over
 //     the node client, to that node, under servicesPrefix;
 //   - a node's MirrorService call under servicesPrefix, behind the peer
-//     checks, goes to this node's services, naming the caller
+//     checks, goes to this node's services, naming the caller, and so does
+//     its KVService call, from a node that holds the store alone
 //     (intoServices);
 //   - a node's ShareService call of a Synced folder's share goes to this
 //     node's services too (shareRouter); every other share is this node's
 //     own.
 
 // servicesPrefix is the path under which a node's port serves its services'
-// MirrorService to other nodes: the path of each call is the procedure's
-// after it.
+// MirrorService and KVService to other nodes: the path of each call is the
+// procedure's after it.
 const servicesPrefix = "/services"
 
 // mirrorService describes MirrorService, whose calls alone the services
 // make to other nodes' services, and take from them.
 var mirrorService = pb.File_homestead_v1_peer_proto.Services().ByName("MirrorService")
 
-// mirrorProcedure reports whether path is the procedure of a method of
-// MirrorService.
-func mirrorProcedure(path string) bool {
-	method, ok := strings.CutPrefix(path, "/"+pbconnect.MirrorServiceName+"/")
-	return ok && mirrorService.Methods().ByName(protoreflect.Name(method)) != nil
+// kvService describes KVService, which the daemon of a node that holds the
+// store calls on the services in charge of the KV's folder (kv.go).
+var kvService = pb.File_homestead_v1_services_proto.Services().ByName("KVService")
+
+// procedureOf reports whether path is the procedure of a method of service.
+func procedureOf(service protoreflect.ServiceDescriptor, path string) bool {
+	method, ok := strings.CutPrefix(path, "/"+string(service.FullName())+"/")
+	return ok && service.Methods().ByName(protoreflect.Name(method)) != nil
 }
 
 // fromServices serves the services' calls to other nodes. Each must carry
@@ -71,7 +75,7 @@ func (c *Core) fromServices() http.Handler {
 			writeError(w, r, connect.NewError(connect.CodeUnauthenticated, "daemon: the call carries no services token, or the wrong one"))
 			return
 		}
-		if !mirrorProcedure(r.URL.Path) {
+		if !procedureOf(mirrorService, r.URL.Path) {
 			writeError(w, r, connect.Errorf(connect.CodePermissionDenied, "daemon: the services call other nodes' MirrorService alone, not %s", r.URL.Path))
 			return
 		}
@@ -107,10 +111,14 @@ func (c *Core) fromServices() http.Handler {
 }
 
 // intoServices serves another node's MirrorService call to this node's
-// services, under servicesPrefix: it must be served behind the peer checks
+// services, under servicesPrefix, and its KVService call, if the calling
+// node holds the store: a worker's certificate can't read the containers'
+// secret values. It must be served behind the peer checks
 // (transport.RequireNode), which name the caller. The call goes to the
 // services through their port's client, which sends the token, naming the
-// caller in services.CallerNodeHeader. A call of any other service is
+// caller in services.CallerNodeHeader. A KVService call from a node that
+// holds no store, which no node's daemon makes, is PermissionDenied, and
+// logged at Warn, naming the node; a call of any other service is
 // PermissionDenied; one the services can't be reached for, Unavailable,
 // and logged once until its error changes, and again once a call is
 // answered.
@@ -118,13 +126,21 @@ func (c *Core) intoServices() http.Handler {
 	failures := failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, "")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		procedure := strings.TrimPrefix(r.URL.Path, servicesPrefix)
-		if !mirrorProcedure(procedure) {
-			writeError(w, r, connect.Errorf(connect.CodePermissionDenied, "daemon: a node calls the services' MirrorService alone, not %s", procedure))
-			return
-		}
 		caller, ok := transport.NodeFromContext(r.Context())
 		if !ok {
 			writeError(w, r, connect.NewError(connect.CodeInternal, "daemon: a call to the services names no calling node: it must be served behind transport.RequireNode"))
+			return
+		}
+		switch {
+		case procedureOf(mirrorService, procedure):
+		case procedureOf(kvService, procedure):
+			if !c.view.ranked(caller) {
+				c.cfg.Log.Warn("daemon: a node's call of the KV was refused: it holds no store", "node", c.nodeLabel(caller), "procedure", procedure)
+				writeError(w, r, connect.NewError(connect.CodePermissionDenied, "daemon: refused: the calling node holds no store"))
+				return
+			}
+		default:
+			writeError(w, r, connect.Errorf(connect.CodePermissionDenied, "daemon: a node calls the services' MirrorService and KVService alone, not %s", procedure))
 			return
 		}
 		forward(w, r, forwarding{

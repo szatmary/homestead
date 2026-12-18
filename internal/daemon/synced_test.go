@@ -100,6 +100,29 @@ func syncedOf(t *testing.T, core *Core, name string) records.Synced {
 	return all[i]
 }
 
+// copyInChargeOf returns the node whose copy of the system folder name is
+// in charge, once the leader has picked it, and the member knows it.
+func copyInChargeOf(t *testing.T, leader, member *running, name string) uuid.UUID {
+	t.Helper()
+	var owner uuid.UUID
+	leader.await(t, "the "+name+"'s folder has a copy in charge", func() bool {
+		all, err := records.SyncedAll(leader.member(t).Store())
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(all, func(s records.Synced) bool { return s.Name == name })
+		if i >= 0 {
+			owner = all[i].Owner
+		}
+		return i >= 0
+	})
+	member.await(t, "the member knows the "+name+"'s copy in charge", func() bool {
+		o, ok := member.member(t).systemOwner(name)
+		return ok && o == owner
+	})
+	return owner
+}
+
 // writeSynced has core, which leads, store r, a synced record.
 func writeSynced(t *testing.T, core *Core, r records.Synced) {
 	t.Helper()
@@ -510,10 +533,10 @@ func TestHeartbeatCarriesTheServicesPositions(t *testing.T) {
 // the records: each copied on every leader-eligible node, with the copy in
 // charge, its generation and the one before, as the synced record names
 // them; the nodes its container is assigned to as the callers; and the
-// container's creation. The registry's folder is among them, as the
-// leader put it in charge, with no callers, created as the registry is
-// (records.RegistryCreated). The creations of containers removed with
-// their data are erased.
+// container's creation. The system folders are among them, the
+// registry's and the KV's, as the leader put them in charge, with no
+// callers, each created at its fixed time (records.SystemFolders). The
+// creations of containers removed with their data are erased.
 func TestServicesAreToldTheSyncedFolders(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
@@ -546,9 +569,14 @@ func TestServicesAreToldTheSyncedFolders(t *testing.T) {
 		Container: records.RegistryName, Path: records.RegistryFolder, ShareId: records.SyncedShareID(records.RegistryName, records.RegistryFolder).String(),
 		Owner: registry.Owner.String(), Generation: 1, Copies: copies, Created: timestamppb.New(records.RegistryCreated),
 	}
+	kv := syncedOf(t, core, records.KVName)
+	values := &pb.ServicesSynced{
+		Container: records.KVName, Path: records.KVFolder, ShareId: records.SyncedShareID(records.KVName, records.KVFolder).String(),
+		Owner: kv.Owner.String(), Generation: 1, Copies: copies, Created: timestamppb.New(records.KVCreated),
+	}
 	want := &pb.SetSyncedRequest{
 		SelfNode: core.ID().String(),
-		Folders:  []*pb.ServicesSynced{folder("/config"), folder("/data"), images},
+		Folders:  []*pb.ServicesSynced{folder("/config"), folder("/data"), images, values},
 		Erased:   []*pb.ServicesErased{{Container: "web", Created: timestamppb.New(erased)}},
 	}
 	if got := services.last(t); !proto.Equal(got, want) {
