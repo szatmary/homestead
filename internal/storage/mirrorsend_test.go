@@ -197,9 +197,9 @@ func TestMirroredFolderKeepsTheMirrorsCopySame(t *testing.T) {
 	if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "dir", Mode: 0o750}); resp.GetErrno() != 0 {
 		t.Fatalf("MKDIR: %v", syscall.Errno(resp.GetErrno()))
 	}
-	data := make([]byte, maxRead)
-	for i := range mirrorSegmentBytes/maxRead + 1 {
-		if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data}); resp.GetErrno() != 0 {
+	data := make([]byte, MaxCallBytes)
+	for i := range mirrorSegmentBytes/MaxCallBytes + 1 {
+		if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * MaxCallBytes), Data: data}); resp.GetErrno() != 0 {
 			t.Fatalf("WRITE: %v", syscall.Errno(resp.GetErrno()))
 		}
 	}
@@ -284,9 +284,9 @@ func TestOwnerOpensAfterAPowerCutDuringATrim(t *testing.T) {
 	owner := c.node(t)
 	f, closeF := ownedFolder(t, owner, dir, slog.New(slog.DiscardHandler))
 	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
-	data := make([]byte, maxRead)
-	for i := range mirrorSegmentBytes/maxRead + 2 {
-		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+	data := make([]byte, MaxCallBytes)
+	for i := range mirrorSegmentBytes/MaxCallBytes + 2 {
+		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * MaxCallBytes), Data: data})
 	}
 	if err := f.log.trim(f.log.last() - 1); err != nil {
 		t.Fatal(err)
@@ -332,9 +332,9 @@ func TestMirrorPastTheCapStaysDown(t *testing.T) {
 	lines := &logtest.Lines{}
 	f, _ := ownedFolder(t, owner, t.TempDir(), slog.New(lines))
 	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
-	data := make([]byte, maxRead)
-	for i := range mirrorSegmentBytes/maxRead + 1 {
-		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+	data := make([]byte, MaxCallBytes)
+	for i := range mirrorSegmentBytes/MaxCallBytes + 1 {
+		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * MaxCallBytes), Data: data})
 	}
 	if err := f.log.trim(f.log.last()); err != nil {
 		t.Fatal(err)
@@ -398,9 +398,9 @@ func TestSyncDoesntWaitForAMirrorThatReplays(t *testing.T) {
 	owner, mirror := c.node(t), c.node(t)
 	f, _ := ownedFolder(t, owner, t.TempDir(), slog.New(slog.DiscardHandler))
 	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
-	data := make([]byte, maxRead)
-	for i := range mirrorSegmentBytes/maxRead + 1 {
-		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+	data := make([]byte, MaxCallBytes)
+	for i := range mirrorSegmentBytes/MaxCallBytes + 1 {
+		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * MaxCallBytes), Data: data})
 		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
 	}
 	gated := &gatedMirror{open: make(chan struct{})}
@@ -559,10 +559,10 @@ func TestBrokenSyncedFolderIsNotSynced(t *testing.T) {
 	eventually(t, "the mirror is connected", func() bool { return !f.position().GetNotSynced() })
 	breakLog(t, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath))
 	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
-	data := make([]byte, maxRead)
+	data := make([]byte, MaxCallBytes)
 	var failed syscall.Errno
-	for i := 0; failed == 0 && i <= mirrorSegmentBytes/maxRead; i++ {
-		failed = syscall.Errno(f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data}).GetErrno())
+	for i := 0; failed == 0 && i <= mirrorSegmentBytes/MaxCallBytes; i++ {
+		failed = syscall.Errno(f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * MaxCallBytes), Data: data}).GetErrno())
 	}
 	if failed != 0 {
 		t.Fatalf("a WRITE as the log couldn't start a segment failed with %v, want it to succeed on the copy", failed)

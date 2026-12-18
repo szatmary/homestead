@@ -56,7 +56,7 @@ const (
 	// least one, and no more than fit, past the first.
 	mirrorBatchBytes = 1 << 20
 	// maxMirrorRecordBytes bounds one call as the log reads it back: a
-	// WRITE carries at most maxRead bytes, as the kernel sends.
+	// WRITE carries at most MaxCallBytes.
 	maxMirrorRecordBytes = 4 << 20
 )
 

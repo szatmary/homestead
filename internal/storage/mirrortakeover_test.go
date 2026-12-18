@@ -534,11 +534,11 @@ func TestReturningOwnerCatchesUpByComparison(t *testing.T) {
 func TestPlannedMoveLosesNothing(t *testing.T) {
 	m := newMoveTest(t)
 	fa, fh, closeA := m.start(t)
-	data := make([]byte, maxRead)
+	data := make([]byte, MaxCallBytes)
 	r := rand.NewChaCha8([32]byte{2})
 	for i := range 16 {
 		_, _ = r.Read(data)
-		mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+		mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * MaxCallBytes), Data: data})
 	}
 	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: fh})
 	last := fa.log.last()

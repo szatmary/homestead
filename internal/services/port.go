@@ -30,12 +30,15 @@ import (
 //     nothing, the token included;
 //   - a token, which every call to the services carries, and every call of
 //     theirs to the daemon: the services answer no call without it
-//     (requireToken).
+//     (requireToken, requireTokenHTTP).
 
 // TokenHeader is the header every call to the services carries the token
 // in: the one the daemon made, and handed the container in
 // HOMESTEAD_SERVICES_TOKEN.
 const TokenHeader = "Homestead-Services-Token"
+
+// noToken is the refusal of a call that carries no token, or the wrong one.
+const noToken = "services: the call carries no token, or the wrong one"
 
 // requireToken refuses every call that does not carry token in TokenHeader,
 // as Unauthenticated: the services' port answers every account on the
@@ -47,13 +50,31 @@ func requireToken(token string) connect.ServerInterceptor {
 			if !ok {
 				return errors.New("services: the call has no call information to read its token from")
 			}
-			sent := info.RequestHeader().Get(TokenHeader)
-			if subtle.ConstantTimeCompare([]byte(sent), []byte(token)) != 1 {
-				return connect.NewError(connect.CodeUnauthenticated, "services: the call carries no token, or the wrong one")
+			if !isToken(info.RequestHeader().Get(TokenHeader), token) {
+				return connect.NewError(connect.CodeUnauthenticated, noToken)
 			}
 			return next(ctx, spec, stream)
 		}
 	}
+}
+
+// requireTokenHTTP is requireToken for a handler that isn't Connect's, which
+// no interceptor covers: it answers 401 to every call that does not carry
+// token in TokenHeader, and serves the others with next.
+func requireTokenHTTP(token string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isToken(r.Header.Get(TokenHeader), token) {
+			http.Error(w, noToken, http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// isToken reports whether sent is token, compared in constant time, so that
+// how long the check takes tells nothing of the token.
+func isToken(sent, token string) bool {
+	return subtle.ConstantTimeCompare([]byte(sent), []byte(token)) == 1
 }
 
 // PEM block types of the port's certificate and its key.

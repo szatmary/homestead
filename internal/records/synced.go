@@ -3,6 +3,7 @@ package records
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -123,3 +124,16 @@ var syncedShareNamespace = uuid.MustParse("ad25e279-8906-4384-98f2-5195b71c0c87"
 func SyncedShareID(container, path string) uuid.UUID {
 	return uuid.NewSHA1(syncedShareNamespace, []byte(container+"\x00"+path))
 }
+
+// The cluster's registry keeps its files in a Synced folder of its own: the
+// folder RegistryFolder of the reserved name RegistryName, which no
+// container can take, and which no container uses. Its creation is fixed,
+// so that the claims and erase records of its copies work as for a
+// container's folders.
+const (
+	RegistryName   = "registry"
+	RegistryFolder = "/images"
+)
+
+// RegistryCreated is the creation of the registry's folder.
+var RegistryCreated = time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)

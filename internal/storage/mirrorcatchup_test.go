@@ -457,9 +457,9 @@ func TestCopyThatDiffersCatchesUpAsItsOwnerStreams(t *testing.T) {
 func TestNewCopyCatchesUpFromALogThatNoLongerKeepsItsFirstCall(t *testing.T) {
 	m := newCatchUpTest(t)
 	fh := mustCall(t, m.folder, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
-	data := make([]byte, maxRead)
-	for i := range mirrorSegmentBytes/maxRead + 1 {
-		mustCall(t, m.folder, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * maxRead), Data: data})
+	data := make([]byte, MaxCallBytes)
+	for i := range mirrorSegmentBytes/MaxCallBytes + 1 {
+		mustCall(t, m.folder, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * MaxCallBytes), Data: data})
 	}
 	if err := m.folder.log.trim(m.folder.log.last()); err != nil {
 		t.Fatal(err)

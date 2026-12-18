@@ -306,16 +306,22 @@ func (s *synced) erase(container string) {
 // hold holds the changing calls of this node's copy in charge of folder in
 // container, for the MirrorServer (MirrorConfig.Hold).
 func (s *synced) hold(ctx context.Context, container, folder string, send func(*pb.MirrorHold) error) error {
-	s.mu.Lock()
-	var open *storage.CopyInCharge
-	if r := s.inCharge[folderKey{container: container, path: folder}]; r != nil {
-		open = r.copy
-	}
-	s.mu.Unlock()
+	open := s.copyInCharge(folderKey{container: container, path: folder})
 	if open == nil {
 		return fmt.Errorf("services: this node's copy in charge of %s in %s isn't open", folder, container)
 	}
 	return open.Hold(ctx, send)
+}
+
+// copyInCharge returns this node's copy in charge of the Synced folder key,
+// open, or nil while it has none open.
+func (s *synced) copyInCharge(key folderKey) *storage.CopyInCharge {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.inCharge[key]; r != nil {
+		return r.copy
+	}
+	return nil
 }
 
 // publishShares sets the share view to the copies in charge open, each

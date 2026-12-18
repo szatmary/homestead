@@ -1,0 +1,381 @@
+package services
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/logtest"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/ociregistry"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/transport"
+)
+
+// registryFolder is the registry's Synced folder, as SetSynced names it: in
+// charge on owner at generation, kept on copies, with no callers, as no
+// container uses it.
+func registryFolder(owner uuid.UUID, generation uint64, copies ...uuid.UUID) *pb.ServicesSynced {
+	return &pb.ServicesSynced{
+		Container: records.RegistryName, Path: records.RegistryFolder,
+		ShareId: records.SyncedShareID(records.RegistryName, records.RegistryFolder).String(),
+		Owner:   owner.String(), Generation: generation, Copies: ids(copies),
+		Created: timestamppb.New(records.RegistryCreated),
+	}
+}
+
+// registryClient calls the registry on the port of a node's services, at
+// addr, through client.
+type registryClient struct {
+	t      *testing.T
+	addr   string
+	client *http.Client
+}
+
+// registry is a client of n's registry, as its daemon calls it: with the
+// token.
+func (n *testNode) registry(t *testing.T) registryClient {
+	return registryClient{t: t, addr: n.addr, client: testPortClient()}
+}
+
+// call sends method to path, on the port, with body and the headers given as
+// pairs of name and value, and returns the response and its body.
+func (r registryClient) call(method, path string, body []byte, header ...string) (*http.Response, []byte) {
+	r.t.Helper()
+	req, err := http.NewRequestWithContext(r.t.Context(), method, r.addr+path, bytes.NewReader(body))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for i := 0; i < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		r.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		r.t.Fatalf("%s %s: reading the answer: %v", method, path, err)
+	}
+	return resp, b
+}
+
+// waitServed waits until the node serves the registry, its copy in charge of
+// the folder open.
+func (r registryClient) waitServed() {
+	r.t.Helper()
+	eventually(r.t, "the registry is served", func() bool {
+		resp, _ := r.call(http.MethodGet, "/v2/", nil)
+		return resp.StatusCode == http.StatusOK
+	})
+}
+
+// pushBlob pushes b to repo whole, in one call.
+func (r registryClient) pushBlob(repo string, b []byte) {
+	r.t.Helper()
+	resp, body := r.call(http.MethodPost, "/v2/"+repo+"/blobs/uploads/?digest="+digestOf(b), b)
+	wantStatus(r.t, resp, body, http.StatusCreated)
+}
+
+// startUpload starts an upload to repo, and returns its Location.
+func (r registryClient) startUpload(repo string) string {
+	r.t.Helper()
+	resp, body := r.call(http.MethodPost, "/v2/"+repo+"/blobs/uploads/", nil)
+	wantStatus(r.t, resp, body, http.StatusAccepted)
+	return resp.Header.Get("Location")
+}
+
+// patch adds chunk, from the upload's byte first, to the upload at loc.
+func (r registryClient) patch(loc string, first int, chunk []byte) (*http.Response, []byte) {
+	r.t.Helper()
+	return r.call(http.MethodPatch, loc, chunk, "Content-Type", "application/octet-stream",
+		"Content-Range", fmt.Sprintf("%d-%d", first, first+len(chunk)-1))
+}
+
+// putManifest puts the OCI manifest m in repo under tag.
+func (r registryClient) putManifest(repo, tag string, m []byte) {
+	r.t.Helper()
+	resp, body := r.call(http.MethodPut, "/v2/"+repo+"/manifests/"+tag, m, "Content-Type", registry.OCIManifest)
+	wantStatus(r.t, resp, body, http.StatusCreated)
+}
+
+// wantRead checks that GET of path answers want.
+func (r registryClient) wantRead(path string, want []byte) {
+	r.t.Helper()
+	resp, body := r.call(http.MethodGet, path, nil)
+	wantStatus(r.t, resp, body, http.StatusOK)
+	if !bytes.Equal(body, want) {
+		r.t.Errorf("GET %s answered %d bytes, not the %d pushed", path, len(body), len(want))
+	}
+}
+
+func wantStatus(t *testing.T, resp *http.Response, body []byte, status int) {
+	t.Helper()
+	if resp.StatusCode != status {
+		t.Fatalf("%s %s answered %s, want %d: %s", resp.Request.Method, resp.Request.URL.Path, resp.Status, status, body)
+	}
+}
+
+// wantError checks that resp answered status with the protocol's error of
+// code, and returns its message.
+func wantError(t *testing.T, resp *http.Response, body []byte, status int, code string) string {
+	t.Helper()
+	wantStatus(t, resp, body, status)
+	var e struct {
+		Errors []struct{ Code, Message string } `json:"errors"`
+	}
+	if err := json.Unmarshal(body, &e); err != nil || len(e.Errors) != 1 || e.Errors[0].Code != code {
+		t.Fatalf("%s %s answered %s, want the error %s", resp.Request.Method, resp.Request.URL.Path, body, code)
+	}
+	return e.Errors[0].Message
+}
+
+func digestOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// manifestOf is the OCI manifest of the image of config and layers, as JSON
+// of size bytes, padded with an annotation; as it is when size is 0.
+func manifestOf(t *testing.T, size int, config []byte, layers ...[]byte) []byte {
+	t.Helper()
+	type descriptor struct {
+		MediaType string `json:"mediaType"`
+		Digest    string `json:"digest"`
+		Size      int    `json:"size"`
+	}
+	m := struct {
+		SchemaVersion int               `json:"schemaVersion"`
+		MediaType     string            `json:"mediaType"`
+		Config        descriptor        `json:"config"`
+		Layers        []descriptor      `json:"layers"`
+		Annotations   map[string]string `json:"annotations,omitempty"`
+	}{
+		SchemaVersion: 2, MediaType: registry.OCIManifest,
+		Config: descriptor{"application/vnd.oci.image.config.v1+json", digestOf(config), len(config)},
+	}
+	for _, l := range layers {
+		m.Layers = append(m.Layers, descriptor{"application/vnd.oci.image.layer.v1.tar", digestOf(l), len(l)})
+	}
+	encode := func() []byte {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if size == 0 {
+		return encode()
+	}
+	m.Annotations = map[string]string{"pad": ""}
+	m.Annotations["pad"] = strings.Repeat("x", size-len(encode()))
+	return encode()
+}
+
+// randomBytes is n random bytes.
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	rand.Read(b)
+	return b
+}
+
+// The services whose copy of the registry's folder is in charge serve the
+// registry from it: an image pushed through their port, with the token,
+// pulls back, and its files are in the copy. A call without the token is
+// refused, as every call to the port is.
+func TestTheRegistryServesFromTheCopyInCharge(t *testing.T) {
+	a := newTestNodes().start(t, uuid.New(), t.TempDir())
+	a.setSynced(t, registryFolder(a.id, 1, a.id))
+	r := a.registry(t)
+	r.waitServed()
+	config, layer := []byte(`{"architecture":"arm64","os":"linux"}`), []byte("the bytes of a layer")
+	r.pushBlob("team/app", config)
+	r.pushBlob("team/app", layer)
+	m := manifestOf(t, 0, config, layer)
+	r.putManifest("team/app", "1.0", m)
+
+	r.wantRead("/v2/team/app/manifests/1.0", m)
+	r.wantRead("/v2/team/app/blobs/"+digestOf(config), config)
+	r.wantRead("/v2/team/app/blobs/"+digestOf(layer), layer)
+	copied := filepath.Join(nodefiles.SyncedFolder(a.dir, records.RegistryName, records.RegistryFolder), "blobs", "sha256", strings.TrimPrefix(digestOf(layer), "sha256:"))
+	if got, err := os.ReadFile(copied); err != nil || !bytes.Equal(got, layer) {
+		t.Errorf("the copy holds %q, %v in %s, want the layer", got, err, copied)
+	}
+
+	noToken := registryClient{t: t, addr: a.addr, client: transport.ServicesPortClient(&net.Dialer{}, testCert.Certificate[0])}
+	if resp, body := noToken.call(http.MethodGet, "/v2/", nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("GET /v2/ without the token answered %s, want 401: %s", resp.Status, body)
+	}
+}
+
+// Services whose copy of the registry's folder isn't in charge answer that
+// the registry is elsewhere, in the protocol's error.
+func TestTheRegistryIsElsewhereWhenTheCopyIsntInCharge(t *testing.T) {
+	a := newTestNodes().start(t, uuid.New(), t.TempDir())
+	other := uuid.New()
+	a.setSynced(t, registryFolder(other, 1, a.id, other))
+	resp, body := a.registry(t).call(http.MethodGet, "/v2/_catalog", nil)
+	const says = "the registry's copy in charge is on another node"
+	if msg := wantError(t, resp, body, http.StatusServiceUnavailable, ociregistry.CodeUnavailable); msg != says {
+		t.Errorf("the error says %q, want %q", msg, says)
+	}
+}
+
+// A layer much larger than a Synced folder's log keeps in one call, pushed in
+// one PATCH, and the largest manifest the registry takes, which it writes in
+// one Write, go through the copy in charge in calls the log keeps: they read
+// back whole, and the copy never breaks.
+func TestABigLayerDoesntBreakTheFolder(t *testing.T) {
+	lines := &logtest.Lines{}
+	a := newTestNodes().startLogging(t, uuid.New(), t.TempDir(), slog.New(lines))
+	a.setSynced(t, registryFolder(a.id, 1, a.id))
+	r := a.registry(t)
+	r.waitServed()
+	before := a.positionOf(t, records.RegistryName, records.RegistryFolder).GetLogNumber()
+
+	layer := randomBytes(10 << 20)
+	loc := r.startUpload("team/app")
+	resp, body := r.patch(loc, 0, layer)
+	wantStatus(t, resp, body, http.StatusAccepted)
+	resp, body = r.call(http.MethodPut, loc+"?digest="+digestOf(layer), nil)
+	wantStatus(t, resp, body, http.StatusCreated)
+	config := []byte(`{"architecture":"amd64","os":"linux"}`)
+	r.pushBlob("team/app", config)
+	m := manifestOf(t, 4<<20, config, layer)
+	r.putManifest("team/app", "1.0", m)
+
+	r.wantRead("/v2/team/app/blobs/"+digestOf(layer), layer)
+	r.wantRead("/v2/team/app/manifests/1.0", m)
+	for _, l := range lines.Take() {
+		if strings.HasPrefix(l, "ERROR storage: a Synced folder's call wasn't logged") {
+			t.Errorf("the copy in charge broke: %s", l)
+		}
+	}
+	if after := a.positionOf(t, records.RegistryName, records.RegistryFolder).GetLogNumber(); after != before {
+		t.Errorf("the copy's log is number %d, after %d: the copy was opened anew", after, before)
+	}
+}
+
+// An upload under way as the registry's copy in charge moves to another node
+// fails with the protocol's error, and leaves nothing of the chunk refused;
+// once the copy is back in charge, the blob isn't served until an upload of
+// it finishes.
+func TestAPushFailsCleanlyWhenTheCopyMoves(t *testing.T) {
+	a := newTestNodes().start(t, uuid.New(), t.TempDir())
+	other := uuid.New()
+	a.setSynced(t, registryFolder(a.id, 1, a.id))
+	r := a.registry(t)
+	r.waitServed()
+	layer := []byte("a layer pushed in two chunks")
+	loc := r.startUpload("team/app")
+	resp, body := r.patch(loc, 0, layer[:10])
+	wantStatus(t, resp, body, http.StatusAccepted)
+
+	moved := registryFolder(other, 2, a.id, other)
+	moved.Previous = a.id.String()
+	a.setSynced(t, moved)
+	resp, body = r.patch(loc, 10, layer[10:])
+	wantError(t, resp, body, http.StatusServiceUnavailable, ociregistry.CodeUnavailable)
+
+	back := registryFolder(a.id, 3, a.id)
+	back.Previous, back.PreviousGone = other.String(), true
+	a.setSynced(t, back)
+	r.waitServed()
+	resp, body = r.call(http.MethodGet, loc, nil)
+	wantStatus(t, resp, body, http.StatusNoContent)
+	if got := resp.Header.Get("Range"); got != "0-9" {
+		t.Errorf("the upload holds the bytes %s, want 0-9: the first chunk alone", got)
+	}
+	resp, body = r.call(http.MethodGet, "/v2/team/app/blobs/"+digestOf(layer), nil)
+	wantError(t, resp, body, http.StatusNotFound, "BLOB_UNKNOWN")
+	r.pushBlob("team/app", layer)
+	r.wantRead("/v2/team/app/blobs/"+digestOf(layer), layer)
+}
+
+// serveCall serves the call of method to target, with body, through h, and
+// returns its answer.
+func serveCall(h http.Handler, method, target string, body []byte) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(method, target, bytes.NewReader(body)))
+	return rec
+}
+
+// The services in charge of the registry's folder sweep it as each tick
+// comes: a blob nothing names goes once ociregistry.BlobGrace has passed
+// since it was written, an unfinished upload once ociregistry.UploadGrace
+// has, each by its time in the copy.
+func TestTheCopyInChargeSweepsTheRegistry(t *testing.T) {
+	clk := clock.NewFake(time.Now())
+	s := newSynced(t.TempDir(), testDaemonAddr, &http.Client{Transport: noDaemon{}}, slog.New(slog.DiscardHandler))
+	s.clock = clk
+	t.Cleanup(s.close)
+	self := uuid.New()
+	if err := s.set(&pb.SetSyncedRequest{SelfNode: self.String(), Folders: []*pb.ServicesSynced{registryFolder(self, 1, self)}}); err != nil {
+		t.Fatal(err)
+	}
+	reg := newClusterRegistry(s, slog.New(slog.DiscardHandler))
+	ticks := make(chan time.Time)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		reg.sweep(ctx, ticks)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	// The second tick is taken once the first one's sweep has ended.
+	sweep := func() {
+		ticks <- clk.Now()
+		ticks <- clk.Now()
+	}
+	eventually(t, "the registry is served", func() bool {
+		return serveCall(reg, http.MethodGet, "/v2/", nil).Code == http.StatusOK
+	})
+	started := serveCall(reg, http.MethodPost, "/v2/team/app/blobs/uploads/", nil)
+	if started.Code != http.StatusAccepted {
+		t.Fatalf("starting an upload answered %d: %s", started.Code, started.Body)
+	}
+	upload := started.Header().Get("Location")
+	blob := []byte("a blob no manifest names")
+	if rec := serveCall(reg, http.MethodPost, "/v2/team/app/blobs/uploads/?digest="+digestOf(blob), blob); rec.Code != http.StatusCreated {
+		t.Fatalf("pushing a blob answered %d: %s", rec.Code, rec.Body)
+	}
+
+	clk.Advance(ociregistry.BlobGrace + time.Minute)
+	sweep()
+	if rec := serveCall(reg, http.MethodGet, "/v2/team/app/blobs/"+digestOf(blob), nil); rec.Code != http.StatusNotFound {
+		t.Errorf("after the blobs' grace, GET of the blob nothing names answered %d, want 404", rec.Code)
+	}
+	if rec := serveCall(reg, http.MethodGet, upload, nil); rec.Code != http.StatusNoContent {
+		t.Errorf("before the uploads' grace, GET of the upload answered %d, want 204: %s", rec.Code, rec.Body)
+	}
+
+	clk.Advance(ociregistry.UploadGrace)
+	sweep()
+	if rec := serveCall(reg, http.MethodGet, upload, nil); rec.Code != http.StatusNotFound {
+		t.Errorf("after the uploads' grace, GET of the upload answered %d, want 404", rec.Code)
+	}
+}

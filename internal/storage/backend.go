@@ -18,9 +18,12 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
-// maxRead is the most bytes a READ answers. The kernel asks a FUSE file
-// system for at most 1 MiB at a time.
-const maxRead = 1 << 20
+// MaxCallBytes is the most bytes of data one call carries: a READ answers
+// at most this many, and a WRITE carries no more, as the kernel asks a FUSE
+// file system for at most 1 MiB at a time. Code that calls a folder itself
+// keeps to it too: a Synced folder logs each WRITE whole, and its log keeps
+// no call over 4 MiB (maxMirrorRecordBytes).
+const MaxCallBytes = 1 << 20
 
 // fileServer is the backend of a mounted path, which serves its file
 // operations: for a Local folder, a folder on this node. A call's file error
@@ -437,7 +440,7 @@ func (f *folder) create(path string, flags *pb.FileOpenFlags, mode, umask uint32
 }
 
 func (f *folder) read(fh uint64, offset int64, size uint32) ([]byte, error) {
-	if size > maxRead {
+	if size > MaxCallBytes {
 		return nil, syscall.EINVAL
 	}
 	file, err := f.files.get(fh)

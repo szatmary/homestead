@@ -149,7 +149,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.log.Error("registry call failed", "method", r.Method, "path", r.URL.Path, "err", err)
 		pe = &protocolError{http.StatusInternalServerError, codeUnknown, err.Error()}
 	}
-	writeJSON(w, pe.status, errorsBody{[]errorEntry{{pe.code, pe.message}}})
+	WriteError(w, pe.status, pe.code, pe.message)
+}
+
+// WriteError answers status with the protocol's error of code and message:
+// the answer of every failure, and of a caller that answers for the
+// registry, as while no server serves it (CodeUnavailable).
+func WriteError(w http.ResponseWriter, status int, code, message string) {
+	writeJSON(w, status, errorsBody{[]errorEntry{{code, message}}})
 }
 
 // route runs the handler of r's path and method.
@@ -210,6 +217,11 @@ const (
 	codeUnsupported         = "UNSUPPORTED"
 	codeUnknown             = "UNKNOWN"
 )
+
+// CodeUnavailable is the CNCF registry's code for a registry that can't
+// serve for now, answered 503: by a caller that answers for the registry
+// while no server serves it.
+const CodeUnavailable = "UNAVAILABLE"
 
 // protocolError is a failure the protocol has a code for, which the client
 // is told.

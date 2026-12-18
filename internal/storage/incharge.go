@@ -132,9 +132,26 @@ func (c *CopyInCharge) Close() error {
 }
 
 // session returns a share session's view of the copy (inChargeSession).
-func (c *CopyInCharge) session() fileServer {
+func (c *CopyInCharge) session() *inChargeSession {
 	return &inChargeSession{copy: c, open: map[uint64]bool{}}
 }
+
+// Session returns a session of the copy for code on this node, as the
+// services' registry writes its folder through.
+func (c *CopyInCharge) Session() *Session { return &Session{view: c.session()} }
+
+// Session is a session of a copy in charge for code on this node, as a share
+// session is for a node the container runs on (inChargeSession): the copy
+// logs its changing calls, and streams them to the other copies, as a
+// container's. It reaches only the files it opened, and its Close releases
+// those still open. A call once the copy is closed fails with EIO.
+type Session struct{ view *inChargeSession }
+
+// Call runs req in the copy. A file error is the answer's errno.
+func (s *Session) Call(req *pb.FileCallRequest) *pb.FileCallResponse { return s.view.call(req) }
+
+// Close releases every file the session has open.
+func (s *Session) Close() error { return s.view.close() }
 
 // inChargeSession is one share session's view of a copy in charge: it
 // serves the copy's calls, through the handles of the files it opened

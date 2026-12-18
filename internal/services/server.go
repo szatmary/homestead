@@ -14,7 +14,9 @@
 //   - synced.go: the Synced folders the services keep, and their
 //     MirrorService and ShareService;
 //   - incharge.go: the runner of each copy in charge they keep;
-//   - syncedcheck.go: the checks of what SetSynced names.
+//   - syncedcheck.go: the checks of what SetSynced names;
+//   - registry.go: the cluster's registry, which they serve from their copy
+//     in charge of its Synced folder.
 package services
 
 import (
@@ -166,13 +168,29 @@ func prepare(cfg Config, d transport.Dialer) (link, error) {
 
 // serve serves the services on ln, over TLS with l's certificate, HTTP/2
 // alone, until ctx ends, and closes ln: behind the token check,
-// ServicesService, and for the nodes the daemon names as callers
-// (requireCaller), MirrorService and ShareService, whose streams may be
-// compressed with zstd (transport.NodeCompression). Their calls to other
-// nodes go through l's client of their daemon (throughDaemon), at its
-// host:port. cfg is checked.
+// ServicesService, the cluster's registry at /v2/, and for the nodes the
+// daemon names as callers (requireCaller), MirrorService and ShareService,
+// whose streams may be compressed with zstd (transport.NodeCompression).
+// Their calls to other nodes go through l's client of their daemon
+// (throughDaemon), at its host:port. cfg is checked.
 func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 	synced := newSynced(cfg.DataDir, l.daemonAddr, &http.Client{Transport: throughDaemon{token: cfg.Token, next: l.toDaemon}}, cfg.Log)
+	registry := newClusterRegistry(synced, cfg.Log)
+	sweeping, stopSweeping := context.WithCancel(ctx)
+	swept := make(chan struct{})
+	go func() {
+		defer close(swept)
+		ticks := time.NewTicker(sweepInterval)
+		defer ticks.Stop()
+		registry.sweep(sweeping, ticks.C)
+	}()
+	// The sweeps stop before the copies close, so that none fails on a copy
+	// closed under it.
+	closeCopies := func() {
+		stopSweeping()
+		<-swept
+		synced.close()
+	}
 	size := newDataSize(cfg.DataDir, cfg.Log)
 	measuring, stopMeasuring := context.WithCancel(ctx)
 	measured := make(chan struct{})
@@ -192,6 +210,7 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, api)
 	connecthttp.Mount(mux, nodes, transport.NodeCompression())
+	mux.Handle("/v2/", requireTokenHTTP(cfg.Token, registry))
 	calls := &callsUnderWay{reading: map[*readEnd]struct{}{}}
 	// The streams of MirrorService send and receive at once: HTTP/2, over
 	// TLS, which the daemon's client speaks alone (PortClient).
@@ -213,7 +232,7 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 		// so that each stream of another node's ends with an answer saying
 		// its copy closed (storage.MirrorServer.Apply), not cut short; the
 		// calls get stopGrace to end before the connections close.
-		synced.close()
+		closeCopies()
 		calls.endReading()
 		graceful, cancel := context.WithTimeout(context.Background(), stopGrace)
 		defer cancel()
@@ -224,7 +243,7 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 		<-served
 		return err
 	case err := <-served:
-		synced.close()
+		closeCopies()
 		return fmt.Errorf("services: serve on %s: %w", ln.Addr(), err)
 	}
 }
