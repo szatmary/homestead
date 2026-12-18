@@ -24,6 +24,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodetest"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
+	"github.com/szatmary/homestead/internal/secretname"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/store/storetest"
 	"github.com/szatmary/homestead/internal/transport"
@@ -223,20 +224,26 @@ func (f *following) wait(t *testing.T) error {
 	}
 }
 
-// The records these tests replicate, where any record would do, are secrets:
-// records.Check asks of a secret only that it decodes and names a data key,
-// so a secret can carry any test value. The value is not sealed; nothing
-// here opens it.
+// The records these tests replicate, where any record would do, are the
+// cluster's own secrets, each a test's name under secretname.SystemPrefix:
+// records.Check asks of one only that it decodes, names a data key and
+// holds a sealed value, so it can carry any test value. The value is not
+// sealed; nothing here opens it.
 
 // dataKeyID is the data key the test secrets name.
 const dataKeyID = "0123456789abcdef0123456789abcdef"
 
-func secretKey(name string) store.Key { return store.Key{Kind: store.KindSecret, ID: name} }
+// secretKey is the store key of the test secret name.
+func secretKey(name string) store.Key { return records.SecretKey(secretname.SystemPrefix + name) }
 
-// secret returns the secret record name holding value.
-func secret(name, value string) *pb.SecretRecord {
-	return &pb.SecretRecord{Name: name, Sealed: []byte(value), DataKeyId: dataKeyID}
+// secretUnder returns the record of the test secret name, holding value,
+// under the data key keyID.
+func secretUnder(name, value, keyID string) *pb.SecretRecord {
+	return &pb.SecretRecord{Name: secretname.SystemPrefix + name, Sealed: []byte(value), DataKeyId: keyID, System: true}
 }
+
+// secret returns the record of the test secret name, holding value.
+func secret(name, value string) *pb.SecretRecord { return secretUnder(name, value, dataKeyID) }
 
 // secretValue returns the encoding of secret(name, value).
 func secretValue(t *testing.T, name, value string) []byte {
@@ -473,7 +480,7 @@ func TestMergeWithFutureStampFails(t *testing.T) {
 	if !errors.Is(err, hlc.ErrFuture) {
 		t.Fatalf("MergeWith = %v, want an error wrapping hlc.ErrFuture", err)
 	}
-	if !strings.Contains(err.Error(), "secret/skewed-write") {
+	if !strings.Contains(err.Error(), "secret/system/skewed-write") {
 		t.Errorf("error %q does not name the record", err)
 	}
 	wantUnchanged(t, "caller", p.caller.Store, before)
@@ -492,7 +499,7 @@ func TestMergeWithPushRefusedAsTooFarAhead(t *testing.T) {
 	before := all(t, p.server.Store)
 
 	err := p.mergeWith(t)
-	wantCode(t, err, connect.CodeFailedPrecondition, "refused this node's records as too far ahead", "secret/skewed-write")
+	wantCode(t, err, connect.CodeFailedPrecondition, "refused this node's records as too far ahead", "secret/system/skewed-write")
 	wantUnchanged(t, "server", p.server.Store, before)
 	if got, want := p.skewed.all(), []uuid.UUID{p.caller.ID}; !slices.Equal(got, want) {
 		t.Errorf("markSkewed was called for %v, want %v", got, want)
@@ -646,7 +653,7 @@ func TestPushRecordsFutureStampRejectsBatch(t *testing.T) {
 	before, latest := all(t, p.server.Store), p.server.Clock.Latest()
 
 	err := p.push(t, first, future, last)
-	wantCode(t, err, connect.CodeFailedPrecondition, "secret/skewed-write", p.caller.ID.String())
+	wantCode(t, err, connect.CodeFailedPrecondition, "secret/system/skewed-write", p.caller.ID.String())
 	wantUnchanged(t, "server", p.server.Store, before)
 	if got := p.server.Clock.Latest(); got != latest {
 		t.Errorf("the server's clock moved to %+v, from %+v", got, latest)
@@ -751,7 +758,7 @@ func TestRecordContentIsCheckedAtIntake(t *testing.T) {
 			wrap("k/" + other.String()), &pb.KeyWrapRecord{DataKeyId: "k", NodeId: other.String(), Wrapped: []byte("w")}, "data key ID",
 		},
 		"a secret under a malformed data key": {
-			secretKey("s"), &pb.SecretRecord{Name: "s", Sealed: []byte("x"), DataKeyId: "k"}, "data key ID",
+			secretKey("s"), secretUnder("s", "x", "k"), "data key ID",
 		},
 	} {
 		bad := func(p *pair) store.Record {
@@ -825,7 +832,7 @@ func TestFollowFutureStampFails(t *testing.T) {
 		before := all(t, p.caller.Store)
 
 		err := p.follow(t).wait(t)
-		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "secret/skewed-write") {
+		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "secret/system/skewed-write") {
 			t.Fatalf("Follow = %v, want an error wrapping hlc.ErrFuture naming the record", err)
 		}
 		wantUnchanged(t, "follower", p.caller.Store, before)
@@ -841,7 +848,7 @@ func TestFollowFutureStampFails(t *testing.T) {
 		future := putSecret(t, p.server, "skewed-write", "f")
 
 		err := f.wait(t)
-		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "secret/skewed-write") {
+		if !errors.Is(err, hlc.ErrFuture) || !strings.Contains(err.Error(), "secret/system/skewed-write") {
 			t.Fatalf("Follow = %v, want an error wrapping hlc.ErrFuture naming the record", err)
 		}
 		if !holds(t, p.caller.Store, first) || holds(t, p.caller.Store, future) {
@@ -1139,7 +1146,7 @@ func TestFromProto(t *testing.T) {
 		"a sticky secret":               {aSecret(func(m *pb.Record) { m.Sticky = true }), "sticky"},
 		"a secret under a malformed data key": {
 			aSecret(func(m *pb.Record) {
-				m.Value = encode(t, &pb.SecretRecord{Name: "s", Sealed: []byte("x"), DataKeyId: "k"})
+				m.Value = encode(t, secretUnder("s", "x", "k"))
 			}),
 			"data key ID",
 		},

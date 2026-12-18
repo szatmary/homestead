@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -10,7 +11,6 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secretname"
-	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -20,12 +20,12 @@ type secretsService struct {
 	node Node
 }
 
-// Set seals the value under the current data key, and writes it. Before
-// sealing, it refuses a name that breaks the rule of secret names
-// (records.CheckSecretName, whose error wraps records.ErrInvalidName, which
-// codes maps), one of the cluster's own, and a value that is empty or over
-// records.MaxSecretBytes (checkSecretValue).
-func (s secretsService) Set(_ context.Context, req *pb.SecretsServiceSetRequest) (*pb.SecretsServiceSetResponse, error) {
+// Set has the node put the value in the KV, and then writes the record that
+// names it (storeValues). First, it refuses a name that breaks the rule of
+// secret names (records.CheckSecretName, whose error wraps
+// records.ErrInvalidName, which codes maps), one of the cluster's own, and
+// a value that is empty or over records.MaxSecretBytes (checkSecretValue).
+func (s secretsService) Set(ctx context.Context, req *pb.SecretsServiceSetRequest) (*pb.SecretsServiceSetResponse, error) {
 	name := req.GetName()
 	if err := records.CheckSecretName(name); err != nil {
 		return nil, err
@@ -36,18 +36,34 @@ func (s secretsService) Set(_ context.Context, req *pb.SecretsServiceSetRequest)
 	if err := checkSecretValue(name, req.GetValue()); err != nil {
 		return nil, err
 	}
-	dk, err := s.node.Keyring().Current(s.node.Store())
+	recs, err := storeValues(ctx, s.node, map[string][]byte{name: req.GetValue()})
 	if err != nil {
 		return nil, err
 	}
-	k, rec, err := secrets.SealRecord(dk, name, req.GetValue())
-	if err != nil {
-		return nil, err
-	}
-	if err := s.node.Write(k, rec); err != nil {
+	if err := s.node.Write(recs[0].Key, recs[0].Value); err != nil {
 		return nil, err
 	}
 	return &pb.SecretsServiceSetResponse{}, nil
+}
+
+// storeValues has node put each of values, the new values of secrets by
+// name, in the KV, in order of name (Node.StoreSecretValue), and returns the
+// records that name them, in that order, for the caller to write after: Set,
+// and a container's Create or Update. The first value the node can't put
+// fails the call with the node's error, before any record is written; the
+// values put before it stay in the KV until the leader's sweep deletes
+// them, as no record names them.
+func storeValues(ctx context.Context, node Node, values map[string][]byte) ([]store.Record, error) {
+	names := slices.Sorted(maps.Keys(values))
+	recs := make([]store.Record, len(names))
+	for i, name := range names {
+		r, err := node.StoreSecretValue(ctx, name, values[name])
+		if err != nil {
+			return nil, err
+		}
+		recs[i] = r
+	}
+	return recs, nil
 }
 
 // Delete deletes the secret, only if it exists and no container names it:

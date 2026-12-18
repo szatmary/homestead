@@ -68,10 +68,11 @@ type fakeNode struct {
 	clk   *clock.Fake
 	table *membership.Table
 
-	keyring *secrets.Keyring // nil until holdDataKey gives it the cluster's data key
-
-	mu       sync.Mutex // the write lock
-	writes   int        // the writes made, each of one record or of several; under mu
+	mu       sync.Mutex        // the write lock
+	writes   int               // the writes made, each of one record or of several; under mu
+	kv       map[string][]byte // the KV: each value put, by value ID, as it was given; under mu
+	kvAway   bool              // StoreSecretValue fails, as while the KV can't be reached; under mu
+	events   []string          // "put <secret>" for each value put, "write <kind>/<id> ..." for each write, in order; under mu
 	reportMu sync.Mutex
 	report   membership.Report
 }
@@ -84,7 +85,7 @@ func newFakeNode(t *testing.T) *fakeNode {
 	}
 	t.Cleanup(func() { st.Close() })
 	id, clk := uuid.New(), clock.NewFake(start)
-	n := &fakeNode{id: id, st: st, stamp: hlc.New(id, clk, hlc.Stamp{}), clk: clk}
+	n := &fakeNode{id: id, st: st, stamp: hlc.New(id, clk, hlc.Stamp{}), clk: clk, kv: map[string][]byte{}}
 	n.table = membership.NewTable(id, clk, func(uuid.UUID) (pb.Priority, bool) { return pb.Priority_PRIORITY_NORMAL, true }, nodeinfo.NewHistory())
 	n.addNode(t, id, "self", pb.NodeState_NODE_STATE_APPROVED)
 	return n
@@ -150,6 +151,11 @@ func (n *fakeNode) WriteRecords(next func(*store.Store) ([]store.Record, error))
 		return nil, err
 	}
 	n.writes++
+	event := "write"
+	for _, r := range recs {
+		event += " " + string(r.Key.Kind) + "/" + r.Key.ID
+	}
+	n.events = append(n.events, event)
 	stamps := make([]hlc.Stamp, len(stored))
 	for i, r := range stored {
 		stamps[i] = r.Stamp
@@ -164,7 +170,46 @@ func (n *fakeNode) writesMade() int {
 	return n.writes
 }
 
-func (n *fakeNode) Keyring() *secrets.Keyring { return n.keyring }
+// testDataKey is the data key the records of the values a fakeNode puts in
+// its KV name.
+var testDataKey = secrets.NewDataKey()
+
+// StoreSecretValue keeps value in the node's KV, as it is given, under a
+// new value ID, and returns the record of the secret name that names it:
+// or, while the KV is away, the error the daemon's answers.
+func (n *fakeNode) StoreSecretValue(_ context.Context, name string, value []byte) (store.Record, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.kvAway {
+		return store.Record{}, connect.NewError(connect.CodeUnavailable, "the secret store can't be reached now")
+	}
+	id := records.NewValueID()
+	n.kv[id] = slices.Clone(value)
+	n.events = append(n.events, "put "+name)
+	k, rec, err := secrets.ValueRecord(testDataKey, name, id)
+	if err != nil {
+		return store.Record{}, err
+	}
+	return store.Record{Key: k, Value: rec}, nil
+}
+
+// setKVAway has StoreSecretValue fail, as while the KV can't be reached, or
+// work again.
+func (n *fakeNode) setKVAway(away bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.kvAway = away
+}
+
+// takeEvents returns the values put and the writes made since the last
+// call, in order.
+func (n *fakeNode) takeEvents() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	events := n.events
+	n.events = nil
+	return events
+}
 
 func (n *fakeNode) WriteIf(k store.Key, v []byte, cond func(store.Record, bool) error) (hlc.Stamp, error) {
 	return n.writeIf(store.Record{Key: k, Value: v}, cond)

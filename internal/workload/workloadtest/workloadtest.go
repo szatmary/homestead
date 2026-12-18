@@ -605,10 +605,10 @@ type Values struct {
 	values map[string]value // by secret
 }
 
-// value is a secret's value, and the version of its record.
+// value is a secret's value, and its value ID.
 type value struct {
 	value   []byte
-	version string
+	valueID string
 }
 
 var _ workload.SecretValues = (*Values)(nil)
@@ -618,19 +618,20 @@ func NewValues() *Values {
 	return &Values{values: map[string]value{}}
 }
 
-// Value returns the value Set gave the secret name, and its version.
+// Value returns the value Set gave the secret name, and its value ID.
 func (v *Values) Value(name string) ([]byte, string, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	got, ok := v.values[name]
-	return slices.Clone(got.value), got.version, ok
+	return slices.Clone(got.value), got.valueID, ok
 }
 
-// Set gives the secret name the value text, at version, from now on.
-func (v *Values) Set(name, text, version string) {
+// Set gives the secret name the value text, of value ID valueID, from now
+// on.
+func (v *Values) Set(name, text, valueID string) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	v.values[name] = value{value: []byte(text), version: version}
+	v.values[name] = value{value: []byte(text), valueID: valueID}
 }
 
 // Delete takes the value of the secret name away, from now on.

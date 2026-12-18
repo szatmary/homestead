@@ -95,12 +95,12 @@ func (s *Service) whileUnchanged(c credential, checked []byte, write func() erro
 	return write()
 }
 
-// lookupSecret opens the system secret called name from one read of the
-// node's store (secrets.Keyring.LookupSecret); ok is false if it is missing.
+// lookupSecret opens the system secret called name from the node's store
+// (secrets.Keyring.LookupSecret); ok is false if it is missing.
 func (s *Service) lookupSecret(name string) (value []byte, ok bool, err error) {
 	err = s.node.WithStore(func(st *store.Store, kr *secrets.Keyring) error {
 		var err error
-		value, _, ok, err = kr.LookupSecret(st, name)
+		value, ok, err = kr.LookupSecret(st, name)
 		return err
 	})
 	return value, ok, err

@@ -342,7 +342,7 @@ message MembersResponse {
 message SecretValue {
   string name = 1; // the secret's name
   bytes value = 2; // its value: 1 to 16384 bytes
-  string version = 3; // the version of its record, which each new value changes
+  string value_id = 3; // its value's ID, which each new value changes
 }
 
 message MergeRequest {

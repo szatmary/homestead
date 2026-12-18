@@ -1450,12 +1450,12 @@ func TestReconcilerDevicesCheckNamesContainersOfFailingShares(t *testing.T) {
 }
 
 // secretSpec is the container name, at version 1, whose file names the
-// secret secret, whose value is at secretVersion, as the variable TOKEN: by
-// its Podman secret's name, as the node writes it.
-func secretSpec(name, secret, secretVersion string) workload.Spec {
+// secret secret, whose value is valueID, as the variable TOKEN: by its
+// Podman secret's name, as the node writes it.
+func secretSpec(name, secret, valueID string) workload.Spec {
 	s := spec(name, 1)
-	s.Quadlet = fmt.Appendf(s.Quadlet, "Secret=%s,type=env,target=TOKEN\n", workload.PodmanSecretName(secret, secretVersion))
-	s.Secrets = []workload.SecretUse{{Name: secret, Target: "TOKEN", Version: secretVersion}}
+	s.Quadlet = fmt.Appendf(s.Quadlet, "Secret=%s,type=env,target=TOKEN\n", workload.PodmanSecretName(secret, valueID))
+	s.Secrets = []workload.SecretUse{{Name: secret, Target: "TOKEN", ValueID: valueID}}
 	return s
 }
 
@@ -1491,10 +1491,10 @@ func TestNoSecretValueStopsAndBlocks(t *testing.T) {
 	})
 }
 
-// A list that names no version of a secret, made where it had no value,
+// A list that names no value ID of a secret, made where it had no value,
 // names a Podman secret that is never made: the container waits for a
-// secret, though this node has a value now, until a list names its version.
-func TestNoSecretVersionStopsAndBlocks(t *testing.T) {
+// secret, though this node has a value now, until a list names its value ID.
+func TestNoSecretValueIDStopsAndBlocks(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.values.Set("a/TOKEN", "token-1", "1")
 		x.r.SetChecks(workloadtest.CanRun)
@@ -1510,9 +1510,9 @@ func TestNoSecretVersionStopsAndBlocks(t *testing.T) {
 	})
 }
 
-// A new value of a secret is a new version, and so a new file, which
+// A new value of a secret has a new value ID, and so is a new file, which
 // restarts the container at once: it starts with the new value.
-func TestNewSecretVersionRestarts(t *testing.T) {
+func TestNewSecretValueRestarts(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.values.Set("a/TOKEN", "token-1", "1")
 		x.r.SetChecks(workloadtest.CanRun)
@@ -1577,7 +1577,7 @@ func TestSyncsSecretsBeforeWritingFiles(t *testing.T) {
 // The engine is given the secrets again only when the list's change, as
 // each time it lists its own: the first list gives them, even none, so that
 // those left from before go; a pass with the same gives nothing; a new
-// version gives the new one alone; a list with none takes them all away.
+// value gives the new one alone; a list with none takes them all away.
 func TestSyncsSecretsWhenTheyChange(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.r.SetChecks(workloadtest.CanRun)
@@ -1677,7 +1677,7 @@ func TestFailedDetailBlanksTheContainersSecretValues(t *testing.T) {
 		x.values.Set("a/TOKEN", "s3cr3t", "1")
 		x.values.Set("a/KEY", "key-line-one\r\nkey-line-two\n", "1")
 		a := secretSpec("a", "a/TOKEN", "1")
-		a.Secrets = append(a.Secrets, workload.SecretUse{Name: "a/KEY", Target: "KEY", Version: "1"})
+		a.Secrets = append(a.Secrets, workload.SecretUse{Name: "a/KEY", Target: "KEY", ValueID: "1"})
 		b := spec("b", 1)
 		for _, s := range []workload.Spec{a, b} {
 			x.engine.Install(s, failedUnit(run1))
@@ -1739,7 +1739,7 @@ func TestFailedDetailWithNoValueIsWithheld(t *testing.T) {
 
 // A failed run's log is kept only blanked with the values its container's
 // secrets had when it was read, which its run was given: once a value
-// changes, the old one never shows. While the value is of another version
+// changes, the old one never shows. While the value is of another value ID
 // than the list names, as on a node that holds a store between a secret's
 // change and its new list, what the run was given is not known, and
 // systemd's result alone shows.
@@ -1768,9 +1768,9 @@ func TestFailedDetailBlanksWithTheValuesItWasReadWith(t *testing.T) {
 }
 
 // A failed run whose log was not read while this node's value of a secret
-// is of the version the list names is not read while it isn't: which value
+// is of the value ID the list names is not read while it isn't: which value
 // the run was given is not known.
-func TestFailedDetailWithheldWhileTheValueIsNotTheListsVersion(t *testing.T) {
+func TestFailedDetailWithheldWhileTheValueIsNotTheListsValueID(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.values.Set("a/TOKEN", "token-2", "2")
 		a := secretSpec("a", "a/TOKEN", "1")

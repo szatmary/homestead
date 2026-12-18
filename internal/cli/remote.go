@@ -85,10 +85,12 @@ func (r *remoteCluster) fail(err error) error {
 }
 
 // callError returns err, from a call to the node at base, as the user is told
-// it, by the codes that hold for every call of public.proto: no leader known
-// for Unavailable, and the server's own message for any other code. A call
-// that got no answer either reached no server, or reached one that is not a
-// node of the cluster whose CA the client trusts.
+// it, by the codes that hold for every call of public.proto: for
+// Unavailable, that the cluster can't do it now, with the server's message,
+// which says why, as that no leader is known; and the server's own message
+// for any other code. A call that got no answer either reached no server,
+// or reached one that is not a node of the cluster whose CA the client
+// trusts.
 func callError(base string, err error) error {
 	a, ok := answer(err)
 	if !ok {
@@ -98,7 +100,7 @@ func callError(base string, err error) error {
 		return fmt.Errorf("no answer from the cluster at %s: %w", base, err)
 	}
 	if a.Code() == connect.CodeUnavailable {
-		return fmt.Errorf("the cluster knows no leader now, and this needs one: %s", a.Message())
+		return fmt.Errorf("the cluster can't do this now: %s", a.Message())
 	}
 	return errors.New(a.Message())
 }

@@ -288,6 +288,7 @@ func TestReadTokenCannotWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
+		c.awaitKV(t, leader, leader)
 		passwordSet(t, leader)
 		public := c.publicAPI(t, browserAddr, leader)
 		read := withToken(t.Context(), newToken(t, leader, auth.ScopeRead))
@@ -401,6 +402,7 @@ func TestSystemSecretNamesRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
+		c.awaitKV(t, leader, leader)
 		public := c.publicAPI(t, browserAddr, leader)
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
 		caKey := func() []byte {
@@ -440,6 +442,7 @@ func TestSecretRulesAreInvalidArguments(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
+		c.awaitKV(t, leader, leader)
 		public := c.publicAPI(t, browserAddr, leader)
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
 		for name, req := range map[string]*pb.SecretsServiceSetRequest{
@@ -466,27 +469,24 @@ func TestSecretRulesAreInvalidArguments(t *testing.T) {
 	})
 }
 
-// No call returns a secret's value, nor the sealed bytes the store holds of
+// No call returns a secret's value, nor the sealed bytes the KV holds of
 // it: not the read calls, and not Watch.
 func TestNoRPCReturnsSecretValue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
+		c.awaitKV(t, leader, leader)
 		public := c.publicAPI(t, browserAddr, leader)
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
 		marker := []byte("marker-5d0c2e8a-the-secret-value")
 		if _, err := public.secrets.Set(write, &pb.SecretsServiceSetRequest{Name: "app/marked", Value: marker}); err != nil {
 			t.Fatal(err)
 		}
-		stored, ok, err := leader.Core.Store().Get(store.Key{Kind: store.KindSecret, ID: "app/marked"})
-		if err != nil || !ok {
-			t.Fatalf("the store's record of the secret: %v, %v", ok, err)
+		file, err := kvHere(leader).Get(t.Context(), &pb.KVGetRequest{Id: secretValueID(t, leader, "app/marked")})
+		if err != nil {
+			t.Fatalf("the KV's file of the secret: %v", err)
 		}
-		rec := &pb.SecretRecord{}
-		if err := proto.Unmarshal(stored.Value, rec); err != nil {
-			t.Fatal(err)
-		}
-		sealed := rec.GetSealed()
+		sealed := file.GetSealed()
 		id := &pb.NodesServiceGetRequest{Id: leader.Core.ID().String()}
 		responses := map[string]func() (proto.Message, error){
 			"SetupService.Status": func() (proto.Message, error) {

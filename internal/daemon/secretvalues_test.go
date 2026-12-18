@@ -24,15 +24,48 @@ import (
 	"github.com/szatmary/homestead/internal/secrets"
 )
 
-// writeSecret has core, which leads, seal value as the secret name, under
-// the cluster's data key, and store it.
+// writeSecret has core, which leads, set value as the secret name, as the
+// API does (api.Node.StoreSecretValue): sealed in the KV, which core's
+// services must serve (serveKV), and the record that names it written.
 func writeSecret(t *testing.T, core *Core, name, value string) {
 	t.Helper()
-	dk, err := core.Keyring().Current(core.Store())
+	r, err := apiNode{Core: core, holds: true}.StoreSecretValue(t.Context(), name, []byte(value))
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, rec, err := secrets.SealRecord(dk, name, []byte(value))
+	if err := core.Write(r.Key, r.Value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// secretValueID is the value ID that the record of the secret name in
+// core's store holds.
+func secretValueID(t *testing.T, core *Core, name string) string {
+	t.Helper()
+	r, ok, err := core.Store().Get(records.SecretKey(name))
+	if err != nil || !ok {
+		t.Fatalf("the record of secret %s: %v, %v", name, ok, err)
+	}
+	rec, err := records.CheckedSecret(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec.GetValueId()
+}
+
+// writeUnheld has core write the record of the secret name, whose value,
+// sealed under dk, a data key core holds no wrap of, it puts in the KV.
+func writeUnheld(t *testing.T, core *Core, dk secrets.DataKey, name, value string) {
+	t.Helper()
+	valueID := records.NewValueID()
+	sealed, err := secrets.SealValue(dk, name, valueID, []byte(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.kv().Put(t.Context(), valueID, sealed); err != nil {
+		t.Fatal(err)
+	}
+	k, rec, err := secrets.ValueRecord(dk, name, valueID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,31 +74,20 @@ func writeSecret(t *testing.T, core *Core, name, value string) {
 	}
 }
 
-// secretVersion is the version of the record of the secret name in core's
-// store.
-func secretVersion(t *testing.T, core *Core, name string) string {
+// wantValue fails the test unless core has value for the secret name,
+// under valueID.
+func wantValue(t *testing.T, core *Core, name, value, valueID string) {
 	t.Helper()
-	r, ok, err := core.Store().Get(records.SecretKey(name))
-	if err != nil || !ok {
-		t.Fatalf("the record of secret %s: %v, %v", name, ok, err)
-	}
-	return records.Version(r.Stamp)
-}
-
-// wantValue fails the test unless core has value for the secret name, at
-// version.
-func wantValue(t *testing.T, core *Core, name, value, version string) {
-	t.Helper()
-	if got, v, ok := core.secretValues.Value(name); !ok || string(got) != value || v != version {
-		t.Errorf("the value of %s = %q at %q, %v; want %q at %q", name, got, v, ok, value, version)
+	if got, id, ok := core.secretValues.Value(name); !ok || string(got) != value || id != valueID {
+		t.Errorf("the value of %s = %q under %q, %v; want %q under %q", name, got, id, ok, value, valueID)
 	}
 }
 
 // wantNoValue fails the test unless core has no value for the secret name.
 func wantNoValue(t *testing.T, core *Core, name string) {
 	t.Helper()
-	if got, v, ok := core.secretValues.Value(name); ok || got != nil || v != "" {
-		t.Errorf("the value of %s = %q at %q, %v; want none", name, got, v, ok)
+	if got, id, ok := core.secretValues.Value(name); ok || got != nil || id != "" {
+		t.Errorf("the value of %s = %q under %q, %v; want none", name, got, id, ok)
 	}
 }
 
@@ -79,8 +101,8 @@ func TestWorkerKeepsTheValuesOfItsLatestList(t *testing.T) {
 
 	list := memberListOf(t, first)
 	list.SecretValues = map[string]join.SecretValue{
-		"mediaserver/CLAIM_TOKEN":   {Value: []byte("claim-4471"), Version: "1"},
-		"immich-server/DB_PASSWORD": {Value: []byte("db-9902"), Version: "1"},
+		"mediaserver/CLAIM_TOKEN":   {Value: []byte("claim-4471"), ValueID: "1"},
+		"immich-server/DB_PASSWORD": {Value: []byte("db-9902"), ValueID: "1"},
 	}
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
@@ -88,7 +110,7 @@ func TestWorkerKeepsTheValuesOfItsLatestList(t *testing.T) {
 	wantValue(t, worker, "mediaserver/CLAIM_TOKEN", "claim-4471", "1")
 	wantValue(t, worker, "immich-server/DB_PASSWORD", "db-9902", "1")
 
-	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-5582"), Version: "2"}}
+	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-5582"), ValueID: "2"}}
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +130,7 @@ func TestWorkerSavesNoValueInItsMemberList(t *testing.T) {
 	}
 	const value = "zebra-quartz-7731"
 	list := memberListOf(t, first)
-	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte(value), Version: "1"}}
+	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte(value), ValueID: "1"}}
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}
@@ -129,26 +151,78 @@ func TestWorkerSavesNoValueInItsMemberList(t *testing.T) {
 	}
 }
 
-// A node that holds a store opens a value from its store at each call, so a
-// new value is had at once, with its record's version. One it can't open,
-// as one sealed under a data key it does not hold, it has no value for; nor
-// one with no record.
-func TestStoreNodeOpensEachValueAtTheCall(t *testing.T) {
+// A node that holds a store reads a value from the KV at each call, through
+// its record, so a new value is had at once, with the value ID its record
+// holds, under which the KV keeps it. One it can't open, as one sealed under
+// a data key it does not hold, it has no value for; nor one with no record.
+func TestAStoreNodeReadsAValueFromTheKV(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
+	kv := serveKV(t, core)
 	writeSecret(t, core, "mediaserver/CLAIM_TOKEN", "claim-4471")
-	wantValue(t, core, "mediaserver/CLAIM_TOKEN", "claim-4471", secretVersion(t, core, "mediaserver/CLAIM_TOKEN"))
+	first := secretValueID(t, core, "mediaserver/CLAIM_TOKEN")
+	if got, id, err := core.secretValue(t.Context(), "mediaserver/CLAIM_TOKEN"); err != nil || string(got) != "claim-4471" || id != first {
+		t.Fatalf("secretValue = %q under %q, %v; want %q under %q", got, id, err, "claim-4471", first)
+	}
+	if !slices.Contains(kv.ids(), first) {
+		t.Fatalf("the KV holds %q, want the value's file %s", kv.ids(), first)
+	}
 	writeSecret(t, core, "mediaserver/CLAIM_TOKEN", "claim-5582")
-	wantValue(t, core, "mediaserver/CLAIM_TOKEN", "claim-5582", secretVersion(t, core, "mediaserver/CLAIM_TOKEN"))
+	second := secretValueID(t, core, "mediaserver/CLAIM_TOKEN")
+	if second == first {
+		t.Fatalf("a new value kept the value ID %s", first)
+	}
+	wantValue(t, core, "mediaserver/CLAIM_TOKEN", "claim-5582", second)
 
-	k, rec, err := secrets.SealRecord(secrets.NewDataKey(), "immich-server/DB_PASSWORD", []byte("db-9902"))
+	writeUnheld(t, core, secrets.NewDataKey(), "immich-server/DB_PASSWORD", "db-9902")
+	wantNoValue(t, core, "immich-server/DB_PASSWORD")
+	wantNoValue(t, core, "missing")
+}
+
+// A secret whose record names a file the KV no longer holds says its value
+// is lost, in so many words, and that it must be set again; it is logged,
+// at Error, once, however often it is looked up.
+func TestALostValueSaysSo(t *testing.T) {
+	lines := &logtest.Lines{}
+	cfg := testConfig(t.TempDir(), clock.NewFake(start))
+	cfg.Log = slog.New(lines)
+	core, err := NewCore(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := core.Write(k, rec); err != nil {
+	t.Cleanup(func() {
+		if err := core.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := core.Bootstrap("first"); err != nil {
 		t.Fatal(err)
 	}
-	wantNoValue(t, core, "immich-server/DB_PASSWORD")
-	wantNoValue(t, core, "missing")
+	kv := serveKV(t, core)
+	writeSecret(t, core, "app1/DB_PASSWORD", "db-9902")
+	kv.remove(secretValueID(t, core, "app1/DB_PASSWORD"))
+	for range 2 {
+		_, _, err := core.secretValue(t.Context(), "app1/DB_PASSWORD")
+		if !errors.Is(err, errValueLost) || err.Error() != "the value of app1/DB_PASSWORD is lost: set it again" {
+			t.Fatalf("secretValue of a lost value = %v, want errValueLost, saying %q", err, "the value of app1/DB_PASSWORD is lost: set it again")
+		}
+	}
+	wantOneLogLine(t, lines, "ERROR", "app1/DB_PASSWORD")
+}
+
+// Putting a value the KV can't take fails Unavailable, in the words the API
+// answers with, and gives no record to write.
+func TestAValueTheKVCantTakeIsUnavailable(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	kv := serveKV(t, core)
+	kv.set(true, false)
+	r, err := core.storeSecretValue(t.Context(), "app1/DB_PASSWORD", []byte("db-9902"))
+	var cerr *connect.Error
+	if !errors.As(err, &cerr) || cerr.Code() != connect.CodeUnavailable || cerr.Message() != "the secret store can't be reached now" {
+		t.Fatalf("storeSecretValue with the KV away = %+v, %v; want Unavailable, saying the secret store can't be reached now", r, err)
+	}
+	if r.Value != nil {
+		t.Errorf("storeSecretValue with the KV away gave the record %+v, want none", r)
+	}
 }
 
 // A value sealed under a data key this node holds no wrap of yet, as a node
@@ -166,14 +240,9 @@ func TestStoreNodeLogsAValueWaitingForItsKeyAtInfo(t *testing.T) {
 	if err := core.Bootstrap("first"); err != nil {
 		t.Fatal(err)
 	}
+	serveKV(t, core)
 	dk := secrets.NewDataKey()
-	k, rec, err := secrets.SealRecord(dk, "immich-server/DB_PASSWORD", []byte("db-9902"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := core.Write(k, rec); err != nil {
-		t.Fatal(err)
-	}
+	writeUnheld(t, core, dk, "immich-server/DB_PASSWORD", "db-9902")
 	wantSecretLogLines := func(want ...string) {
 		t.Helper()
 		var got []string
@@ -199,7 +268,7 @@ func TestStoreNodeLogsAValueWaitingForItsKeyAtInfo(t *testing.T) {
 	if err := core.Write(wk, wrap); err != nil {
 		t.Fatal(err)
 	}
-	wantValue(t, core, "immich-server/DB_PASSWORD", "db-9902", secretVersion(t, core, "immich-server/DB_PASSWORD"))
+	wantValue(t, core, "immich-server/DB_PASSWORD", "db-9902", secretValueID(t, core, "immich-server/DB_PASSWORD"))
 	wantSecretLogLines("INFO")
 	if err := core.Close(); err != nil {
 		t.Fatal(err)
@@ -207,13 +276,13 @@ func TestStoreNodeLogsAValueWaitingForItsKeyAtInfo(t *testing.T) {
 }
 
 // A worker promoted to leader-eligible drops the values it kept as a
-// worker: it opens each from its store from then on.
+// worker: it reads each through its store from then on.
 func TestPromotedWorkerDropsItsValues(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
 	change := promotion(t, first, worker)
-	worker.secretValues.take(map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), Version: "1"}})
+	worker.secretValues.take(map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), ValueID: "1"}})
 	if err := change.make(); err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +293,10 @@ func TestPromotedWorkerDropsItsValues(t *testing.T) {
 		t.Errorf("the promoted worker keeps the values %v, want none", listed)
 	}
 }
+
+// listedValueID is the value ID of a value these tests give a worker in its
+// member list.
+const listedValueID = "fedcba9876543210fedcba9876543210"
 
 // secretValuer is what serves the local socket's SecretValue: the daemon's
 // handler, or a client of its socket.
@@ -275,6 +348,7 @@ func TestLocalSecretValueOfANodeNotAMember(t *testing.T) {
 // its list names, exactly: of no other, and not of the cluster's own.
 func TestLocalSecretValueOnAStoreNode(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
+	serveKV(t, core)
 	l := localService{&Daemon{state: Member, core: core}}
 	writeWorkload(t, core, "mediaserver", secretFile("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
 	writeAssignment(t, core, "mediaserver", core.ID())
@@ -307,7 +381,7 @@ func TestLocalSecretValueOnAWorker(t *testing.T) {
 	}
 	wantSecretValueError(t, l, "mediaserver/CLAIM_TOKEN", connect.CodeFailedPrecondition, "no value yet for mediaserver/CLAIM_TOKEN")
 
-	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), Version: "7.0.a"}}
+	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), ValueID: listedValueID}}
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}

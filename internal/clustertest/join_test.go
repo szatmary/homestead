@@ -1189,9 +1189,9 @@ func TestNodeWhoseRecordIsMissingKeepsRunning(t *testing.T) {
 		c.Eventually(b.Core.OwnRecordMissing, "the node does not report its own record missing")
 
 		c.Advance(twoRounds)
-		writeSecret(t, leader, "after", "v")
+		writeSecret(t, leader, "system/after", "v")
 		c.Advance(twoRounds)
-		if _, ok, err := b.Core.Store().Get(secretKey("after")); err != nil || ok {
+		if _, ok, err := b.Core.Store().Get(secretKey("system/after")); err != nil || ok {
 			t.Errorf("the node without its own record took in the leader's later write: %v, %v; want it not to replicate", ok, err)
 		}
 		if b.Core.IsLeader() {

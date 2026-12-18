@@ -39,7 +39,6 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
-	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -49,7 +48,7 @@ import (
 // Its handlers run only where Forwarder serves a call: on a node that holds a
 // store (HoldsStore), and for a call that writes, on the leader. The node drains
 // every call before a change of its role releases its store, so a handler may
-// use Store and Keyring for as long as its call lasts, and no longer.
+// use Store for as long as its call lasts, and no longer.
 type Node interface {
 	Cluster
 	ID() uuid.UUID
@@ -64,7 +63,6 @@ type Node interface {
 	ClusterFingerprint() string
 	CACertificates() (caPEM, webCAPEM []byte)
 	Store() *store.Store
-	Keyring() *secrets.Keyring
 	Table() *membership.Table
 	// Write and Delete write a record of any kind but a node record, only if
 	// it passes records.Check and this node leads.
@@ -85,6 +83,13 @@ type Node interface {
 	// the store, as WriteIf's cond does; its error is returned as it is, and
 	// nothing is written. It returns the stamp of each record, in order.
 	WriteRecords(next func(*store.Store) ([]store.Record, error)) ([]hlc.Stamp, error)
+	// StoreSecretValue seals value as the new value of the container's
+	// secret name, puts it in the KV under a new value ID, and returns the
+	// secret record that names it, for the caller to write once it
+	// returns: a record never names a value the KV lacks. A value the KV
+	// can't take is Unavailable, "the secret store can't be reached now",
+	// which the call answers as it is.
+	StoreSecretValue(ctx context.Context, name string, value []byte) (store.Record, error)
 	// SelfReport is this node's own report, as its heartbeats carry it: its
 	// Doctor's checks, the state of each of its containers, and its devices.
 	SelfReport() membership.Report

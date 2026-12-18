@@ -3820,7 +3820,8 @@ export const SecretsService: GenService<{
    * Set stores a value under a name, replacing the value the name held, if
    * any. Access: write. InvalidArgument for a malformed name, or for a
    * value that is empty or over 16 KiB, naming the secret; PermissionDenied
-   * for a name under "system/".
+   * for a name under "system/"; Unavailable, "the secret store can't be
+   * reached now", when the value can't be stored, and nothing changes.
    *
    * @generated from rpc homestead.v1.SecretsService.Set
    */
@@ -3990,8 +3991,9 @@ export const WorkloadsService: GenService<{
    * exists", when the name is in use; InvalidArgument, "no approved node has
    * the ID X", when Nodes= names a node that is no approved member, and "no
    * secret is called X" when the definition names a secret that neither
-   * exists nor comes in secret_values. Returns the version of what it
-   * stored.
+   * exists nor comes in secret_values; Unavailable, "the secret store can't
+   * be reached now", when a value in secret_values can't be stored, and
+   * nothing is written. Returns the version of what it stored.
    *
    * @generated from rpc homestead.v1.WorkloadsService.Create
    */
@@ -4009,8 +4011,8 @@ export const WorkloadsService: GenService<{
    * NotFound when no container has the name; Aborted, "this container
    * changed since you opened it", when version is not the stored one, so
    * that two people editing one container cannot silently undo each other,
-   * and nothing is written then; InvalidArgument as Create's. Returns the
-   * new version.
+   * and nothing is written then; InvalidArgument and Unavailable as
+   * Create's. Returns the new version.
    *
    * @generated from rpc homestead.v1.WorkloadsService.Update
    */

@@ -6,6 +6,7 @@
 package records
 
 import (
+	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -58,6 +59,28 @@ const DataKeyIDBytes = 16
 func CheckDataKeyID(id string) error {
 	if len(id) != hex.EncodedLen(DataKeyIDBytes) || strings.Trim(id, "0123456789abcdef") != "" {
 		return fmt.Errorf("%q is not a data key ID, %d lowercase hex digits", id, hex.EncodedLen(DataKeyIDBytes))
+	}
+	return nil
+}
+
+// ValueIDBytes is the number of random bytes a value ID encodes: an ID is
+// that many bytes in lowercase hex (NewValueID). A value ID names the file
+// of a container secret's value, sealed, in the KV.
+const ValueIDBytes = 16
+
+// NewValueID returns a new value ID: ValueIDBytes random bytes, in
+// lowercase hex. It cannot fail: crypto/rand.Read never returns an error (a
+// failing system random source crashes the program instead).
+func NewValueID() string {
+	var id [ValueIDBytes]byte
+	rand.Read(id[:])
+	return hex.EncodeToString(id[:])
+}
+
+// CheckValueID returns an error unless id is a value ID (NewValueID).
+func CheckValueID(id string) error {
+	if len(id) != hex.EncodedLen(ValueIDBytes) || strings.Trim(id, "0123456789abcdef") != "" {
+		return fmt.Errorf("%q is not a value ID, %d lowercase hex digits", id, hex.EncodedLen(ValueIDBytes))
 	}
 	return nil
 }
@@ -310,8 +333,11 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     node_id a UUID other than the nil UUID; and it is stored under the
 //     KeyWrapID of the two.
 //   - secret: its value decodes; it is stored under its name, which follows
-//     CheckSecretName; it names a data key's ID; and the value it seals is
-//     at most MaxSecretBytes (ErrSecretSize).
+//     CheckSecretName; it names a data key's ID; and its system field says
+//     whether its name is under secretname.SystemPrefix. One of the
+//     cluster's own, so named, holds its sealed value, at most
+//     MaxSecretBytes (ErrSecretSize), and no value ID; a container's holds a
+//     value ID (CheckValueID) and no sealed value.
 //   - token: its value is at most 1 KiB (maxTokenRecordBytes) and decodes,
 //     and it is stored under its id; its name follows the rule of node
 //     names; its scope is read, write or shell (ScopeRead, ScopeWrite,
@@ -670,6 +696,22 @@ func checkSecret(id string, rec *pb.SecretRecord) error {
 	}
 	if err := CheckDataKeyID(rec.GetDataKeyId()); err != nil {
 		return fmt.Errorf("data_key_id: %w", err)
+	}
+	system := strings.HasPrefix(id, secretname.SystemPrefix)
+	if rec.GetSystem() != system {
+		return fmt.Errorf("its system field is %t, but a secret is the cluster's own exactly when its name is under %q", rec.GetSystem(), secretname.SystemPrefix)
+	}
+	if !system {
+		if len(rec.GetSealed()) != 0 || rec.GetValueId() == "" {
+			return errors.New("it is a container's secret, which holds a value ID and no sealed value: the KV keeps its value")
+		}
+		if err := CheckValueID(rec.GetValueId()); err != nil {
+			return fmt.Errorf("value_id: %w", err)
+		}
+		return nil
+	}
+	if len(rec.GetSealed()) == 0 || rec.GetValueId() != "" {
+		return errors.New("it is one of the cluster's own secrets, which holds its sealed value and no value ID")
 	}
 	if n := len(rec.GetSealed()) - sealOverhead; n > MaxSecretBytes {
 		return fmt.Errorf("%w: it seals a value of %d bytes, more than the %d a secret may hold", ErrSecretSize, n, MaxSecretBytes)

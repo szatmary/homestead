@@ -8,6 +8,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/api"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // mountAPI serves the public API (api.Mount) on mux, the public mux of a run
@@ -60,4 +61,8 @@ func (n apiNode) HoldsStore() bool { return n.holds }
 
 func (n apiNode) UpdateMember(id uuid.UUID, name *string, priority *pb.Priority) error {
 	return n.Core.UpdateMember(id, MemberChange{Name: name, Priority: priority})
+}
+
+func (n apiNode) StoreSecretValue(ctx context.Context, name string, value []byte) (store.Record, error) {
+	return n.storeSecretValue(ctx, name, value)
 }

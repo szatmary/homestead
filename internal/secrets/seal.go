@@ -4,7 +4,9 @@ package secrets
 
 import (
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -121,7 +123,10 @@ func Open(dk DataKey, name string, sealed []byte) ([]byte, error) {
 
 // SealRecord seals value under dk as the secret called name, and returns the
 // secret record that holds it: its store key and its encoded value. The
-// record is a system secret if name begins with secretname.SystemPrefix.
+// record is a system secret if name begins with secretname.SystemPrefix:
+// only the cluster's own secrets are kept so, and records.Check refuses any
+// other. A container's secret keeps its value in the KV (SealValue), and
+// its record names it (ValueRecord).
 func SealRecord(dk DataKey, name string, value []byte) (store.Key, []byte, error) {
 	sealed, err := Seal(dk, name, value)
 	if err != nil {
@@ -132,6 +137,96 @@ func SealRecord(dk DataKey, name string, value []byte) (store.Key, []byte, error
 		return store.Key{}, nil, fmt.Errorf("secrets: encode the record of secret %q: %w", name, err)
 	}
 	return records.SecretKey(name), rec, nil
+}
+
+// kvKeyLabel is the HKDF label of the KV key (kvCipher), which separates it
+// from any other key derived from a data key.
+const kvKeyLabel = "homestead kv v1"
+
+// kvCipher returns the AEAD that seals and opens the values of containers'
+// secrets in the KV: XChaCha20-Poly1305 under the KV key, HKDF-SHA256 of
+// dk's key with no salt and the label kvKeyLabel.
+func kvCipher(dk DataKey) (cipher.AEAD, error) {
+	key, err := hkdf.Key(sha256.New, dk.Key[:], nil, kvKeyLabel, chacha20poly1305.KeySize)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: derive the KV key of data key %s: %w", dk.ID, err)
+	}
+	defer clear(key)
+	aead, err := chacha20poly1305.NewX(key)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: create the KV cipher of data key %s: %w", dk.ID, err)
+	}
+	return aead, nil
+}
+
+// SealValue seals value, the value of the container's secret name, as the
+// file valueID of the KV: under the KV key of dk (kvCipher), bound to name
+// and valueID (kvAAD), so the file opens only as that secret's value of
+// that ID. The output is nonce || ciphertext. A name that breaks the rule of
+// secret names, or a malformed value ID, is refused.
+func SealValue(dk DataKey, name, valueID string, value []byte) ([]byte, error) {
+	aad, err := kvAAD(name, valueID)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := kvCipher(dk)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, aead.NonceSize(), aead.NonceSize()+len(value)+aead.Overhead())
+	rand.Read(out) // never fails; see NewDataKey
+	return aead.Seal(out, out, value, aad), nil
+}
+
+// OpenValue reverses SealValue. It fails if sealed was altered, or was
+// sealed under another data key, or for another secret or value ID, and
+// refuses a name or value ID as SealValue does.
+func OpenValue(dk DataKey, name, valueID string, sealed []byte) ([]byte, error) {
+	aad, err := kvAAD(name, valueID)
+	if err != nil {
+		return nil, err
+	}
+	aead, err := kvCipher(dk)
+	if err != nil {
+		return nil, err
+	}
+	if len(sealed) < aead.NonceSize() {
+		return nil, fmt.Errorf("secrets: the value %s of %q is %d bytes, shorter than its %d-byte nonce", valueID, name, len(sealed), aead.NonceSize())
+	}
+	nonce, ciphertext := sealed[:aead.NonceSize()], sealed[aead.NonceSize():]
+	value, err := aead.Open(nil, nonce, ciphertext, aad)
+	if err != nil {
+		return nil, fmt.Errorf("secrets: open the value %s of %q with data key %s: %w", valueID, name, dk.ID, err)
+	}
+	return value, nil
+}
+
+// ValueRecord returns the record of the container's secret name, whose
+// value the KV keeps sealed under dk as the file valueID (SealValue): its
+// store key and its encoded value, which holds the name, the value ID and
+// dk's ID, and no sealed value.
+func ValueRecord(dk DataKey, name, valueID string) (store.Key, []byte, error) {
+	rec, err := proto.Marshal(&pb.SecretRecord{Name: name, ValueId: valueID, DataKeyId: dk.ID})
+	if err != nil {
+		return store.Key{}, nil, fmt.Errorf("secrets: encode the record of secret %q: %w", name, err)
+	}
+	return records.SecretKey(name), rec, nil
+}
+
+// kvAAD is name + NUL + value ID: the associated data of a value sealed for
+// the KV. name must follow the rule of secret names
+// (records.CheckSecretName), which allows no NUL, and valueID must be a
+// value ID (records.CheckValueID), which is hex, so the encoding is
+// unambiguous. A name that breaks the rule is refused with an error that
+// wraps records.ErrInvalidName.
+func kvAAD(name, valueID string) ([]byte, error) {
+	if err := records.CheckSecretName(name); err != nil {
+		return nil, fmt.Errorf("secrets: the secret's name: %w", err)
+	}
+	if err := records.CheckValueID(valueID); err != nil {
+		return nil, fmt.Errorf("secrets: the value of %q: %w", name, err)
+	}
+	return []byte(name + "\x00" + valueID), nil
 }
 
 // sealAAD is name + NUL + key id. name must follow the rule of secret names,

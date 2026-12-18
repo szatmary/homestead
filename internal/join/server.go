@@ -50,7 +50,6 @@ import (
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/replication"
-	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -83,8 +82,9 @@ const (
 // Deps is what the Server needs of its node, a *daemon.Core, whose methods
 // of the same names describe each. It is declared here because the daemon
 // serves the Server. Store is called only on the leader, and for Members on
-// a node that holds a store: a worker holds none. So is Keyring, with which
-// Members opens the values of the secrets the caller's containers name.
+// a node that holds a store: a worker holds none. So is ListedSecretValue,
+// with which Members reads the values of the secrets the caller's
+// containers name.
 // UpdateNode, the one way a node record is written, refuses a node that does
 // not lead, naming the leader (daemon.ErrNotLeader, daemon.ErrNoLeader),
 // before it reads anything.
@@ -98,7 +98,7 @@ type Deps interface {
 	LeaderAddr() (leader uuid.UUID, addr string, ok bool)
 	LeaderClient() (client *http.Client, baseURL string, ok bool)
 	Store() *store.Store
-	Keyring() *secrets.Keyring
+	ListedSecretValue(ctx context.Context, name string) (value []byte, valueID string, ok bool, err error)
 	UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error
 	RemoveNode(id uuid.UUID, force bool) error
 	MoveSyncedOff(ctx context.Context, id uuid.UUID) error

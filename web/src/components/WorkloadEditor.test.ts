@@ -386,6 +386,20 @@ describe("WorkloadEditor", () => {
     expect(location.hash).toBe("#/workloads/new");
   });
 
+  it("says a Create the secret store can't take can't save now, not that no leader is known", async () => {
+    renderEditor("#/workloads/new", viewOf(), {
+      create: () => {
+        throw new ConnectError("the secret store can't be reached now", Code.Unavailable);
+      },
+    });
+    await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "app1" } });
+    await fireEvent.click(tab("File"));
+    await typeFile("[Container]\nImage=nginx\n");
+    await fireEvent.click(saveButton());
+    expect((await screen.findByRole("alert")).textContent).toBe("Can't save now. (the secret store can't be reached now)");
+    expect(location.hash).toBe("#/workloads/new");
+  });
+
   describe("leaving with unsaved changes", () => {
     const question = "Leave without saving your changes?";
 

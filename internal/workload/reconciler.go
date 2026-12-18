@@ -139,7 +139,7 @@ type container struct {
 	// container is in the list (spec §5.11).
 	failure *failure
 	// secrets are the secrets it names, as the list last gave it, with the
-	// versions of their values (blanker). Before a list there are none: a
+	// IDs of their values (blanker). Before a list there are none: a
 	// pass with no list runs only a container whose file names none, so no
 	// log of a run given a value is read before the list says which
 	// (runInstalled).
@@ -540,15 +540,15 @@ func (r *Reconciler) syncSecrets(ctx context.Context, list []Spec, o *outcome) {
 }
 
 // wantedSecrets returns the Podman secret of each secret that a container
-// of list names, at the version the node knows, by its name
+// of list names, of the value ID the node knows, by its name
 // (PodmanSecretName): the secret it is for. A secret the node knows no
-// version of, whose containers wait for it (hasValues), has none.
+// value ID of, whose containers wait for it (hasValues), has none.
 func wantedSecrets(list []Spec) map[string]string {
 	wanted := map[string]string{}
 	for _, s := range list {
 		for _, use := range s.Secrets {
-			if use.Version != "" {
-				wanted[PodmanSecretName(use.Name, use.Version)] = use.Name
+			if use.ValueID != "" {
+				wanted[PodmanSecretName(use.Name, use.ValueID)] = use.Name
 			}
 		}
 	}
@@ -556,12 +556,12 @@ func wantedSecrets(list []Spec) map[string]string {
 }
 
 // hasValues says whether this node has the value of each secret that s
-// names, and the list names its version: a list made where the secret had
+// names, and the list names its value ID: a list made where the secret had
 // no value names none, and so a Podman secret that is never made
 // (wantedSecrets).
 func (r *Reconciler) hasValues(s Spec) bool {
 	for _, use := range s.Secrets {
-		if use.Version == "" {
+		if use.ValueID == "" {
 			return false
 		}
 		if _, _, ok := r.values.Value(use.Name); !ok {
@@ -704,7 +704,7 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 // as they are when shown. A log that cannot be read, or a unit with no run,
 // is said, with systemd's result beside it, and is tried again on the next
 // pass. While the node has not the value of a secret the container names,
-// of the version the list names, at either time, systemd's result alone is
+// of the value ID the list names, at either time, systemd's result alone is
 // said (withheld).
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
 	if strings.Trim(u.InvocationID, "0") == "" {
@@ -742,15 +742,15 @@ const secretRedaction = "••••"
 // that uses name, as this node has it now, replaced by secretRedaction,
 // wherever it appears: each line of the value, since a log splits one that
 // spans lines. ok is false if the node has no value of one of them, or not
-// the one of the version uses names, as a node that holds a store has
+// the one of the value ID uses names, as a node that holds a store has
 // between a secret's change and its new list: which value a run was given
 // is then not known. A line of a value that holds only white space is not
 // blanked, nor is a value printed encoded, as in base64, which is not found.
 func (r *Reconciler) blanker(uses []SecretUse) (blank func(lines []string) []string, ok bool) {
 	var pieces []string
 	for _, use := range uses {
-		value, version, has := r.values.Value(use.Name)
-		if !has || version != use.Version {
+		value, valueID, has := r.values.Value(use.Name)
+		if !has || valueID != use.ValueID {
 			return nil, false
 		}
 		for piece := range strings.Lines(string(value)) {

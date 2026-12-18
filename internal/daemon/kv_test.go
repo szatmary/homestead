@@ -22,24 +22,29 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/services"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 )
-
-// kvModified is the time the KV of kvServices gives each file.
-var kvModified = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 // kvServices is a node's services as a test serves them: they answer the
 // feed of the Synced folders (syncedServices), and their KVService keeps
-// the files put in memory, each listed at kvModified, and each call it
-// hears; or answers every call Unavailable, as services whose copy isn't
-// in charge do; or lists a file with no time.
+// the files put in memory, each at the time of its clock when put, and
+// each call it hears; or answers every call Unavailable, as services whose
+// copy isn't in charge do; or lists a file with no time.
 type kvServices struct {
 	syncedServices
+	clock clock.Clock
 
 	mu          sync.Mutex
-	files       map[string][]byte
+	files       map[string]kvHeld
 	heard       []kvCall
 	unavailable bool
 	timeless    bool
+}
+
+// kvHeld is a file kvServices holds: what was put, and when.
+type kvHeld struct {
+	sealed   []byte
+	modified time.Time
 }
 
 // kvCall is a call the KV heard: its procedure, the token it carried, and
@@ -50,16 +55,26 @@ type kvCall struct {
 
 var _ pbconnect.KVServiceHandler = (*kvServices)(nil)
 
-// serveKVServices has KV services answer every call to r's services.
-func serveKVServices(t *testing.T, r *running) *kvServices {
+// serveKVServices has KV services, whose files c stamps, answer every call
+// to the services s.
+func serveKVServices(t *testing.T, s *servicestest.Supervisor, c clock.Clock) *kvServices {
 	t.Helper()
-	f := &kvServices{files: map[string][]byte{}}
+	f := &kvServices{clock: c, files: map[string]kvHeld{}}
 	rpc := connect.NewServer()
 	pbconnect.RegisterServicesServiceHandler(rpc, &f.syncedServices)
 	pbconnect.RegisterKVServiceHandler(rpc, f)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
-	servicesOf(r).Serve(t, mux)
+	s.Serve(t, mux)
+	return f
+}
+
+// serveKV has core's own services serve the KV, whose files its clock
+// stamps, with their copy of its folder in charge.
+func serveKV(t *testing.T, core *Core) *kvServices {
+	t.Helper()
+	f := serveKVServices(t, core.cfg.Services.(*servicestest.Supervisor), core.cfg.Clock)
+	writeSynced(t, core, records.Synced{Name: records.KVName, Owner: core.ID(), Generation: 1})
 	return f
 }
 
@@ -91,7 +106,7 @@ func (f *kvServices) Put(ctx context.Context, req *pb.KVPutRequest) (*pb.KVPutRe
 	if err := f.hear(ctx); err != nil {
 		return nil, err
 	}
-	f.files[req.GetId()] = req.GetSealed()
+	f.files[req.GetId()] = kvHeld{sealed: req.GetSealed(), modified: f.clock.Now()}
 	return &pb.KVPutResponse{}, nil
 }
 
@@ -101,11 +116,11 @@ func (f *kvServices) Get(ctx context.Context, req *pb.KVGetRequest) (*pb.KVGetRe
 	if err := f.hear(ctx); err != nil {
 		return nil, err
 	}
-	sealed, ok := f.files[req.GetId()]
+	held, ok := f.files[req.GetId()]
 	if !ok {
 		return nil, connect.NewError(connect.CodeNotFound, "services: the KV holds no such value")
 	}
-	return &pb.KVGetResponse{Sealed: sealed}, nil
+	return &pb.KVGetResponse{Sealed: held.sealed}, nil
 }
 
 func (f *kvServices) Delete(ctx context.Context, req *pb.KVDeleteRequest) (*pb.KVDeleteResponse, error) {
@@ -129,13 +144,27 @@ func (f *kvServices) List(ctx context.Context, _ *pb.KVListRequest) (*pb.KVListR
 	}
 	resp := &pb.KVListResponse{}
 	for _, id := range slices.Sorted(maps.Keys(f.files)) {
-		file := &pb.KVFile{Id: id, Modified: timestamppb.New(kvModified)}
+		file := &pb.KVFile{Id: id, Modified: timestamppb.New(f.files[id].modified)}
 		if f.timeless {
 			file.Modified = nil
 		}
 		resp.Files = append(resp.Files, file)
 	}
 	return resp, nil
+}
+
+// remove deletes the file id, as a KV that lost it.
+func (f *kvServices) remove(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.files, id)
+}
+
+// ids returns the IDs of the files the KV holds, in order.
+func (f *kvServices) ids() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Sorted(maps.Keys(f.files))
 }
 
 // set has the KV answer every call Unavailable, or list its files with no
@@ -156,9 +185,10 @@ func (f *kvServices) set(unavailable, timeless bool) {
 func TestTheDaemonsKVCallsReachTheCopyInCharge(t *testing.T) {
 	leader, member := settledMembers(t, slog.New(slog.DiscardHandler), slog.New(slog.DiscardHandler))
 	nodes := map[uuid.UUID]*running{leader.member(t).ID(): leader, member.member(t).ID(): member}
+	modified := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	served := map[uuid.UUID]*kvServices{}
 	for id, r := range nodes {
-		served[id] = serveKVServices(t, r)
+		served[id] = serveKVServices(t, servicesOf(r), clock.NewFake(modified))
 	}
 	owner := copyInChargeOf(t, leader, member, records.KVName)
 	other := leader
@@ -175,7 +205,7 @@ func TestTheDaemonsKVCallsReachTheCopyInCharge(t *testing.T) {
 		t.Fatalf("a Get on the node in charge = %q, %v; want the value put", got, err)
 	}
 	files, err := putter.List(t.Context())
-	if err != nil || !slices.Equal(files, []kvFile{{ID: id, Modified: kvModified}}) {
+	if err != nil || !slices.Equal(files, []kvFile{{ID: id, Modified: modified}}) {
 		t.Fatalf("a List from the node not in charge = %v, %v; want the file put", files, err)
 	}
 	if err := getter.Delete(t.Context(), id); err != nil {

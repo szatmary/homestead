@@ -9,9 +9,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
-	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -27,46 +25,25 @@ const sharedFile = "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/libr
 // plainFile is sharedFile with the variable a plain value.
 const plainFile = "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nEnvironment=DB_PASSWORD=plain\n"
 
-// holdDataKey gives the node the cluster's data key, as current: its store
-// holds the key, wrapped for the node, and the setting that names it, and
-// its keyring holds the key.
-func (n *fakeNode) holdDataKey(t *testing.T) {
-	t.Helper()
-	id, err := nodefiles.NewIdentity("node")
-	if err != nil {
-		t.Fatal(err)
-	}
-	const cluster = "the-test-cluster"
-	dk := secrets.NewDataKey()
-	k, wrap, err := secrets.WrapRecord(dk, cluster, id.ID, id.WrapKey.PublicKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	setting, err := proto.Marshal(&pb.SettingRecord{Name: records.SettingCurrentDataKey, Value: dk.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := n.st.WriteBatch(n.stamp, []store.Record{
-		{Key: k, Value: wrap},
-		{Key: store.Key{Kind: store.KindSetting, ID: records.SettingCurrentDataKey}, Value: setting},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	n.keyring = secrets.NewKeyring(id, cluster)
-	if unusable, err := n.keyring.Refresh(n.st); err != nil || len(unusable) != 0 {
-		t.Fatalf("Refresh = %v, %v", unusable, err)
-	}
-}
-
-// secretValue returns the value of the secret name, and whether there is
+// secretValue returns the value of the secret name, as the node's KV holds
+// it under the value ID the secret's record names, and whether there is
 // one.
 func (n *fakeNode) secretValue(t *testing.T, name string) (string, bool) {
 	t.Helper()
-	value, _, ok, err := n.keyring.LookupSecret(n.st, name)
+	rec, ok, err := records.Secret(n.st, name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(value), ok
+	if !ok {
+		return "", false
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	value, ok := n.kv[rec.GetValueId()]
+	if !ok {
+		t.Fatalf("the record of %s names the value %s, which the KV lacks", name, rec.GetValueId())
+	}
+	return string(value), true
 }
 
 // setSecret stores value as the secret name, as SecretsService.Set does.
@@ -104,7 +81,6 @@ func updateWith(t *testing.T, s workloadsService, name, version string, source *
 // variable's secret, never its value.
 func TestCreateStoresASecretWithTheContainer(t *testing.T) {
 	n := newFakeNode(t)
-	n.holdDataKey(t)
 	s := n.service(t)
 	before := n.writesMade()
 	createWith(t, s, "mediaserver", claimFile, map[string][]byte{"mediaserver/CLAIM_TOKEN": []byte("abc")})
@@ -147,7 +123,6 @@ func protoSliceEqual[M proto.Message](a, b []M) bool {
 // value is refused, and nothing is written.
 func TestSaveRefusesAMissingSecret(t *testing.T) {
 	n := newFakeNode(t)
-	n.holdDataKey(t)
 	s := n.service(t)
 	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "mediaserver", Source: fileSource(claimFile)})
 	wantCode(t, "Create naming a missing secret", err, connect.CodeInvalidArgument, "no secret is called mediaserver/CLAIM_TOKEN")
@@ -164,7 +139,6 @@ func TestSaveRefusesAMissingSecret(t *testing.T) {
 // shows the value, and nothing is written.
 func TestSaveRefusesBadSecretValues(t *testing.T) {
 	n := newFakeNode(t)
-	n.holdDataKey(t)
 	s := n.service(t)
 	version := create(t, s, "mediaserver", plainFile)
 	n.setSecret(t, "mediaserver/CLAIM_TOKEN", "old")
@@ -205,7 +179,6 @@ func TestSaveRefusesBadSecretValues(t *testing.T) {
 // before the write.
 func TestStaleUpdateWritesNoSecret(t *testing.T) {
 	n := newFakeNode(t)
-	n.holdDataKey(t)
 	s := n.service(t)
 	stale := createWith(t, s, "mediaserver", claimFile, map[string][]byte{"mediaserver/CLAIM_TOKEN": []byte("old")})
 	current := updateWith(t, s, "mediaserver", stale, fileSource(claimFile+"# edited\n"), nil)
@@ -234,7 +207,6 @@ func TestStaleUpdateWritesNoSecret(t *testing.T) {
 // gives it.
 func TestANewValueReplacesTheSecret(t *testing.T) {
 	n := newFakeNode(t)
-	n.holdDataKey(t)
 	s := n.service(t)
 	version := createWith(t, s, "immich-server", sharedFile, map[string][]byte{"shared": []byte("one")})
 	updateWith(t, s, "immich-server", version, fileSource(sharedFile), map[string][]byte{"shared": []byte("two")})
@@ -253,7 +225,6 @@ func TestANewValueReplacesTheSecret(t *testing.T) {
 // container names, set on its own, stays.
 func TestUpdateDeletesASecretWithItsLastUse(t *testing.T) {
 	n := newFakeNode(t)
-	n.holdDataKey(t)
 	s := n.service(t)
 	n.setSecret(t, "loose", "kept")
 	a := createWith(t, s, "immich-server", sharedFile, map[string][]byte{"shared": []byte("v")})
@@ -315,7 +286,6 @@ func TestFieldsFromFileRefusesASecretFile(t *testing.T) {
 // Without delete_data every secret stays, as the container's folders do.
 func TestRemoveDeletesTheSecretsOnlyItNamed(t *testing.T) {
 	n := newFakeNode(t)
-	n.holdDataKey(t)
 	s := n.service(t)
 	both := claimFile + "Secret=shared,type=env,target=DB_PASSWORD\n"
 	createWith(t, s, "mediaserver", both, map[string][]byte{"mediaserver/CLAIM_TOKEN": []byte("a"), "shared": []byte("b")})
@@ -351,7 +321,6 @@ func TestRemoveDeletesTheSecretsOnlyItNamed(t *testing.T) {
 // saved after Delete is called.
 func TestDeleteRefusesASecretInUse(t *testing.T) {
 	n := newFakeNode(t)
-	n.holdDataKey(t)
 	s := n.service(t)
 	createWith(t, s, "immich-server", sharedFile, map[string][]byte{"shared": []byte("v")})
 	createWith(t, s, "immich-db", sharedFile, nil)
@@ -390,7 +359,6 @@ func TestDeleteRefusesASecretInUse(t *testing.T) {
 // keeps the value it held.
 func TestSetRefusesBadValues(t *testing.T) {
 	n := newFakeNode(t)
-	n.holdDataKey(t)
 	n.setSecret(t, "app/password", "old")
 	big := []byte(distinctive + strings.Repeat("x", records.MaxSecretBytes+1-len(distinctive)))
 	for what, value := range map[string][]byte{
@@ -409,5 +377,92 @@ func TestSetRefusesBadValues(t *testing.T) {
 	}
 	if value, _ := n.secretValue(t, "app/password"); value != "old" {
 		t.Errorf("the secret app/password = %q, want it unchanged", value)
+	}
+}
+
+// Set has the node put the value in the KV, and only then writes the
+// secret's record, which names it.
+func TestSetPutsTheValueBeforeTheRecord(t *testing.T) {
+	n := newFakeNode(t)
+	n.setSecret(t, "app1/DB_PASSWORD", "hunter2")
+	want := []string{"put app1/DB_PASSWORD", "write secret/app1/DB_PASSWORD"}
+	if got := n.takeEvents(); !slices.Equal(got, want) {
+		t.Errorf("Set made %q, want %q", got, want)
+	}
+	if value, ok := n.secretValue(t, "app1/DB_PASSWORD"); !ok || value != "hunter2" {
+		t.Errorf("the secret app1/DB_PASSWORD = %q, %v; want hunter2", value, ok)
+	}
+}
+
+// A Set while the KV can't be reached fails Unavailable, saying so, and
+// writes no record: no record names a value the KV lacks, and the secret
+// keeps the value it held.
+func TestSetFailsWhenTheKVIsAway(t *testing.T) {
+	n := newFakeNode(t)
+	n.setSecret(t, "app1/DB_PASSWORD", "old")
+	n.takeEvents()
+	n.setKVAway(true)
+	_, err := (secretsService{node: n}).Set(t.Context(), &pb.SecretsServiceSetRequest{Name: "app1/DB_PASSWORD", Value: []byte("new")})
+	wantCode(t, "Set while the KV is away", err, connect.CodeUnavailable, "the secret store can't be reached now")
+	if got := n.takeEvents(); len(got) != 0 {
+		t.Errorf("Set while the KV is away made %q, want nothing", got)
+	}
+	n.setKVAway(false)
+	if value, _ := n.secretValue(t, "app1/DB_PASSWORD"); value != "old" {
+		t.Errorf("the secret app1/DB_PASSWORD = %q, want it unchanged", value)
+	}
+}
+
+// app1File is a container that takes DB_PASSWORD and API_KEY from secrets.
+const app1File = "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=app1/DB_PASSWORD,type=env,target=DB_PASSWORD\nSecret=app1/API_KEY,type=env,target=API_KEY\n"
+
+// A Create or Update with values has the node put each in the KV, in order
+// of name, and only then writes the container with the records that name
+// them, in one write.
+func TestCreateAndUpdatePutTheValuesBeforeTheRecords(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	values := map[string][]byte{"app1/DB_PASSWORD": []byte("one"), "app1/API_KEY": []byte("two")}
+	version := createWith(t, s, "app1", app1File, values)
+	want := []string{"put app1/API_KEY", "put app1/DB_PASSWORD", "write secret/app1/API_KEY secret/app1/DB_PASSWORD workload/app1"}
+	if got := n.takeEvents(); !slices.Equal(got, want) {
+		t.Errorf("Create made %q, want %q", got, want)
+	}
+
+	updateWith(t, s, "app1", version, fileSource(app1File), map[string][]byte{"app1/DB_PASSWORD": []byte("three")})
+	want = []string{"put app1/DB_PASSWORD", "write secret/app1/DB_PASSWORD workload/app1"}
+	if got := n.takeEvents(); !slices.Equal(got, want) {
+		t.Errorf("Update made %q, want %q", got, want)
+	}
+	for name, value := range map[string]string{"app1/DB_PASSWORD": "three", "app1/API_KEY": "two"} {
+		if got, ok := n.secretValue(t, name); !ok || got != value {
+			t.Errorf("the secret %s = %q, %v; want %s", name, got, ok, value)
+		}
+	}
+}
+
+// A Create or Update with values while the KV can't be reached fails
+// Unavailable, saying so, and writes nothing: neither the container nor a
+// record of a value.
+func TestCreateAndUpdateFailWhenTheKVIsAway(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	version := createWith(t, s, "app1", app1File, map[string][]byte{"app1/DB_PASSWORD": []byte("old"), "app1/API_KEY": []byte("old")})
+	n.takeEvents()
+	n.setKVAway(true)
+	values := map[string][]byte{"app1/DB_PASSWORD": []byte("new")}
+	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "app2", Source: fileSource(app1File), SecretValues: values})
+	wantCode(t, "Create while the KV is away", err, connect.CodeUnavailable, "the secret store can't be reached now")
+	_, err = s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "app1", Version: version, Source: fileSource(app1File + "# edited\n"), SecretValues: values})
+	wantCode(t, "Update while the KV is away", err, connect.CodeUnavailable, "the secret store can't be reached now")
+	if got := n.takeEvents(); len(got) != 0 {
+		t.Errorf("Create and Update while the KV is away made %q, want nothing", got)
+	}
+	n.setKVAway(false)
+	if got := list(t, s).GetWorkloads(); len(got) != 1 || got[0].GetVersion() != version {
+		t.Errorf("List = %v, want app1 alone, at the version it had", got)
+	}
+	if value, _ := n.secretValue(t, "app1/DB_PASSWORD"); value != "old" {
+		t.Errorf("the secret app1/DB_PASSWORD = %q, want it unchanged", value)
 	}
 }

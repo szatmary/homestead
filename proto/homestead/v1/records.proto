@@ -104,11 +104,15 @@ message PodmanCheck {
   string fix = 3; // for a failure, the check's one-line fix; empty when ok
 }
 
+// SecretRecord is a secret. One of the cluster's own, under "system/", holds
+// its value in sealed; a container's holds value_id, which names the file of
+// its value, sealed, in the KV (the secret store's Synced folder).
 message SecretRecord {
   string name = 1;
-  bytes sealed = 2;
+  bytes sealed = 2; // the cluster's own: the value, sealed under the data key
   string data_key_id = 3;
   bool system = 4;
+  string value_id = 5; // a container's: its value's file in the KV, 32 lowercase hex digits
 }
 
 message KeyWrapRecord {

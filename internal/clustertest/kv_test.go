@@ -1,7 +1,9 @@
 package clustertest
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,13 +13,16 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload"
@@ -42,12 +47,19 @@ func kvCluster(t *testing.T) (c *Cluster, a, b, w *Node) {
 	w = c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
 	c.Advance(oneRound)
 	c.Eventually(leads(a, a, b, w), "the first node does not lead")
-	c.Eventually(chargeOn(t, a, records.KVName, a), "the KV's copy in charge isn't "+a.Name+"'s")
-	c.Eventually(func() bool {
-		_, err := kvHere(a).List(t.Context(), &pb.KVListRequest{})
-		return err == nil
-	}, a.Name+"'s services don't serve the KV")
+	c.awaitKV(t, a, a)
 	return c, a, b, w
+}
+
+// awaitKV waits until owner's copy of the KV's folder is in charge, as
+// leader records it, and owner's services serve the KV.
+func (c *Cluster) awaitKV(t *testing.T, leader, owner *Node) {
+	t.Helper()
+	c.Eventually(chargeOn(t, leader, records.KVName, owner), "the KV's copy in charge isn't "+owner.Name+"'s")
+	c.Eventually(func() bool {
+		_, err := kvHere(owner).List(t.Context(), &pb.KVListRequest{})
+		return err == nil
+	}, owner.Name+"'s services don't serve the KV")
 }
 
 // kvHere is the KVService of n's own services, as n's daemon calls them:
@@ -165,4 +177,89 @@ func TestAPlannedRemoveMovesTheKVsCharge(t *testing.T) {
 			t.Errorf("the value after the move is %q, want the one put before", got.GetSealed())
 		}
 	})
+}
+
+// A container that names a secret runs once the secret is set, on a node
+// that holds the store, which reads the value from the KV, and on a worker,
+// whose member list carries it; each names the Podman secret of the value
+// ID that the secret's record holds, whose file in the KV holds the value,
+// sealed. The value is set through the API of a leader whose copy of the
+// KV's folder isn't in charge, so the leader's daemon puts it through the
+// node whose copy is; and the leader, too, reads it from there to run its
+// container. A new value is a new Podman secret, and each container starts
+// again with it.
+func TestASecretContainerRunsOnAStoreNode(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := kvCluster(t)
+		all := []*Node{a, b, w}
+		c.Advance(probation)
+		updateNode(t, a, b, func(rec *pb.NodeRecord) { rec.Priority = pb.Priority_PRIORITY_PREFER })
+		c.Eventually(leads(b, all...), "the member made PREFER does not lead")
+		c.Advance(oneRound) // the others follow the new leader
+		c.awaitKV(t, b, a)
+
+		const secret = "shared/DB_PASSWORD"
+		for name, n := range map[string]*Node{"app1": b, "app2": w} {
+			writeWorkload(t, b, name, fmt.Appendf(nil, "[Homestead]\nNodes=%s\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=%s,type=env,target=DB_PASSWORD\n", n.Core.ID(), secret))
+			c.Eventually(func() bool { return slices.Equal(assignedTo(t, b, name), []uuid.UUID{n.Core.ID()}) }, name+" is not placed on "+n.Name)
+		}
+		c.Advance(twoRounds)
+		for name, n := range map[string]*Node{"app1": b, "app2": w} {
+			if runs(n, name)() {
+				t.Fatalf("%s runs %s before its secret is set", n.Name, name)
+			}
+		}
+
+		public := c.publicAPI(t, browserAddr, b)
+		write := withToken(t.Context(), newToken(t, b, auth.ScopeWrite))
+		set := func(value string) {
+			t.Helper()
+			if _, err := public.secrets.Set(write, &pb.SecretsServiceSetRequest{Name: secret, Value: []byte(value)}); err != nil {
+				t.Fatalf("SecretsService.Set through %s = %v", b.Name, err)
+			}
+			valueID := secretValueID(t, b, secret)
+			got, err := kvHere(a).Get(t.Context(), &pb.KVGetRequest{Id: valueID})
+			if err != nil {
+				t.Fatalf("the KV's file of the value ID %s: %v", valueID, err)
+			}
+			dk, err := b.Core.Keyring().Current(b.Core.Store())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opened, err := secrets.OpenValue(dk, secret, valueID, got.GetSealed()); err != nil || string(opened) != value {
+				t.Fatalf("the KV's file of the value ID %s opens to %q, %v; want %q", valueID, opened, err, value)
+			}
+			podman := workload.PodmanSecretName(secret, valueID)
+			for name, n := range map[string]*Node{"app1": b, "app2": w} {
+				c.Eventually(func() bool {
+					return runs(n, name)() && bytes.Contains(n.engine.Files()[name], []byte("Secret="+podman+",")) && n.engine.Secrets()[podman] == secret
+				}, fmt.Sprintf("%s does not run %s with the Podman secret %s of the value ID %s", n.Name, name, podman, valueID))
+			}
+		}
+		set("db-9902")
+		first := secretValueID(t, b, secret)
+		for _, n := range []*Node{b, w} {
+			n.engine.Take()
+		}
+		set("db-5517")
+		if secretValueID(t, b, secret) == first {
+			t.Fatalf("a new value kept the value ID %s", first)
+		}
+		for name, n := range map[string]*Node{"app1": b, "app2": w} {
+			if calls := n.engine.Take(); !slices.Contains(calls, "Restart "+name) {
+				t.Errorf("with a new value, %s called %q, want %s started again", n.Name, calls, name)
+			}
+		}
+	})
+}
+
+// secretValueID is the value ID that the record of the container's secret
+// name in n's store holds.
+func secretValueID(t *testing.T, n *Node, name string) string {
+	t.Helper()
+	rec, err := records.CheckedSecret(held(t, n, records.SecretKey(name)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec.GetValueId()
 }

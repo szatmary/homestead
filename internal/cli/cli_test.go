@@ -26,6 +26,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -592,6 +593,7 @@ func TestNodeRemoveForce(t *testing.T) {
 // which the cluster's message says.
 func TestSecretSetReadsStdin(t *testing.T) {
 	c := newCluster(t, noGPU)
+	c.n.cfg.Services.(*servicestest.Supervisor).ServeKV(t)
 	random := make([]byte, 16)
 	if _, err := rand.Read(random); err != nil {
 		t.Fatal(err)
@@ -621,6 +623,16 @@ func TestSecretSetReadsStdin(t *testing.T) {
 	c.admin.succeeds(t, "", "secret", "rm", "app/db-password")
 	if r := c.admin.succeeds(t, "", "secret", "list"); r.stdout != "" {
 		t.Errorf("secret list after rm = %v, want no names", r)
+	}
+}
+
+// secret set while the secret store can't be reached fails, saying so as
+// the cluster does: not that no leader is known.
+func TestSecretSetSaysTheSecretStoreIsAway(t *testing.T) {
+	c := newCluster(t, noGPU) // its services serve no KV
+	r := c.admin.run("db-9902", "secret", "set", "app1/DB_PASSWORD")
+	if want := "homestead: the cluster can't do this now: the secret store can't be reached now\n"; r.code != 1 || r.stderr != want {
+		t.Errorf("secret set with the secret store away = %v, want exit 1, saying %q", r, want)
 	}
 }
 

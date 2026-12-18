@@ -430,7 +430,7 @@ func TestNeedsReadsTheWrittenFile(t *testing.T) {
 	for _, s := range []workload.Spec{
 		{Name: "web", Quadlet: q, Local: []string{"/data"}},
 		{Name: "hello", Quadlet: q},
-		{Name: "api", Quadlet: withSecret, Secrets: []workload.SecretUse{{Name: "api/TOKEN", Target: "TOKEN", Version: "1"}}},
+		{Name: "api", Quadlet: withSecret, Secrets: []workload.SecretUse{{Name: "api/TOKEN", Target: "TOKEN", ValueID: "1"}}},
 	} {
 		if _, err := e.Write(t.Context(), s); err != nil {
 			t.Fatal(err)

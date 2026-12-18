@@ -33,8 +33,9 @@ import (
 // runWorkloads). A member
 // that holds a store also keeps it in step with its peers' (replicator), runs
 // the leader's housekeeping, places the cluster's containers, reads the
-// platforms of their images, and claims the cluster's name, while it leads
-// (housekeep, runPlacer, runPlatformReader, holdClusterName), keeps what it
+// platforms of their images, sweeps the secret store, and claims the
+// cluster's name, while it leads (housekeep, runPlacer, runPlatformReader,
+// runKVSweep, holdClusterName), keeps what it
 // holds in memory in step with its store, watches its own role (watchRole),
 // and seals its store once it holds the data key (sealStore), and runs the
 // services container (runServices); a worker follows the member list
@@ -188,6 +189,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("replication", func() error { return c.replicate(ctx, h) })
 		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
 		tasks.start("the placer", func() error { return c.runPlacer(ctx) })
+		tasks.start("the secret store's sweep", func() error { return c.runKVSweep(ctx, h) })
 		tasks.start("the platform reader", func() error { return c.runPlatformReader(ctx) })
 		if !c.listensOnLoopback() { // nothing on the local network reaches it: it claims no name there (Run)
 			tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })

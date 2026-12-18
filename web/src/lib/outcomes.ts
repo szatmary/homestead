@@ -129,10 +129,15 @@ export const REMOVE_WORKLOAD: Meanings = {
   [Code.NotFound]: "No container has this name; it may already be removed.",
 };
 
+// The Unavailable of a call that stores secret values: no leader known, or
+// the secret store can't be reached now; the cluster's message says which.
+const CANT_SAVE_NOW = "Can't save now.";
+
 // WorkloadsService.Create. Its AlreadyExists message names the container
 // itself.
 export const CREATE_WORKLOAD: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the name or the definition.",
+  [Code.Unavailable]: CANT_SAVE_NOW,
 };
 
 const CONTAINER_GONE = "No container has this name any more; it may have been removed.";
@@ -148,6 +153,7 @@ export const IMAGE_FOLDERS: Meanings = {
 export const UPDATE_WORKLOAD: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the definition.",
   [Code.NotFound]: CONTAINER_GONE,
+  [Code.Unavailable]: CANT_SAVE_NOW,
 };
 
 // WorkloadsService.Move. Its FailedPrecondition message says why: the

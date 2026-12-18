@@ -1231,9 +1231,9 @@ func (x *MembersResponse) GetSecretValues() []*SecretValue {
 // memory alone.
 type SecretValue struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`       // the secret's name
-	Value         []byte                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`     // its value: 1 to 16384 bytes
-	Version       string                 `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"` // the version of its record, which each new value changes
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`                      // the secret's name
+	Value         []byte                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`                    // its value: 1 to 16384 bytes
+	ValueId       string                 `protobuf:"bytes,3,opt,name=value_id,json=valueId,proto3" json:"value_id,omitempty"` // its value's ID, which each new value changes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1282,9 +1282,9 @@ func (x *SecretValue) GetValue() []byte {
 	return nil
 }
 
-func (x *SecretValue) GetVersion() string {
+func (x *SecretValue) GetValueId() string {
 	if x != nil {
-		return x.Version
+		return x.ValueId
 	}
 	return ""
 }
@@ -2753,11 +2753,11 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x05erase\x18\x05 \x03(\v2\x14.homestead.v1.RecordR\x05erase\x12,\n" +
 	"\x06shares\x18\a \x03(\v2\x14.homestead.v1.RecordR\x06shares\x12,\n" +
 	"\x06synced\x18\b \x03(\v2\x14.homestead.v1.RecordR\x06synced\x12>\n" +
-	"\rsecret_values\x18\t \x03(\v2\x19.homestead.v1.SecretValueR\fsecretValuesJ\x04\b\x04\x10\x05J\x04\b\x06\x10\aR\x06paired\"Q\n" +
+	"\rsecret_values\x18\t \x03(\v2\x19.homestead.v1.SecretValueR\fsecretValuesJ\x04\b\x04\x10\x05J\x04\b\x06\x10\aR\x06paired\"R\n" +
 	"\vSecretValue\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\fR\x05value\x12\x18\n" +
-	"\aversion\x18\x03 \x01(\tR\aversion\"A\n" +
+	"\x05value\x18\x02 \x01(\fR\x05value\x12\x19\n" +
+	"\bvalue_id\x18\x03 \x01(\tR\avalueId\"A\n" +
 	"\fMergeRequest\x121\n" +
 	"\x06digest\x18\x01 \x03(\v2\x19.homestead.v1.DigestEntryR\x06digest\"r\n" +
 	"\rMergeResponse\x12.\n" +

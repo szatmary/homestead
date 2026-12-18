@@ -871,7 +871,7 @@ func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 	if err := core.Write(k, wrap); err != nil {
 		t.Fatalf("Write of a wrap this node cannot unwrap = %v, want it stored and reported", err)
 	}
-	sk, sv, err := secrets.SealRecord(bad, "app/x", []byte("v"))
+	sk, sv, err := secrets.SealRecord(bad, "system/x", []byte("v"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -890,7 +890,7 @@ func TestAWrapThatDoesNotUnwrapIsLoggedNotFatal(t *testing.T) {
 	}
 
 	wantOneLogLine(t, lines, "ERROR", bad.ID)
-	if _, err := core.Keyring().OpenSecret(core.Store(), "app/x"); !errors.Is(err, secrets.ErrNoKey) || !strings.Contains(err.Error(), bad.ID) {
+	if _, err := core.Keyring().OpenSecret(core.Store(), "system/x"); !errors.Is(err, secrets.ErrNoKey) || !strings.Contains(err.Error(), bad.ID) {
 		t.Errorf("OpenSecret under the key of the bad wrap = %v, want ErrNoKey naming %s", err, bad.ID)
 	}
 	if _, err := core.Keyring().OpenSecret(core.Store(), secrets.SecretCAKey); err != nil {

@@ -99,7 +99,7 @@ func TestJoinDoesNotUnseatTheLeader(t *testing.T) {
 		joiner, release := c.admitOverSlowLinks(leader)
 		all := []*Node{leader, joiner}
 		c.leadsThroughout(slowLink, leader, all...)
-		writeSecret(t, leader, "during-the-join", "v") // before the leader has merged with the joiner
+		writeSecret(t, leader, "system/during-the-join", "v") // before the leader has merged with the joiner
 		release()
 		c.leadsThroughout(probation+oneRound, leader, all...)
 		if !joiner.Core.Eligible() {

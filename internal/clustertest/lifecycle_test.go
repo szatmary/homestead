@@ -222,7 +222,7 @@ func TestPromotedWorkerUnwrapsOwnKeyAndCanLead(t *testing.T) {
 		if got := opened(t, worker, secrets.SecretCAKey); got == "" {
 			t.Fatal("the promoted worker, leading, opens an empty CA key")
 		}
-		writeSecret(t, worker, "after", "v")
+		writeSecret(t, worker, "system/after", "v")
 	})
 }
 
@@ -322,7 +322,7 @@ func TestPromotingAWorkerDoesNotUnseatTheLeader(t *testing.T) {
 		c.Eventually(holdsAStore(t, worker), "the worker made AVOID does not create its store")
 		c.leadsThroughout(twoRounds, leader, leader, worker)
 		c.Eventually(leads(leader, leader, worker), "the promoted node does not take the leader to lead")
-		writeSecret(t, leader, "after-promotion", "v")
+		writeSecret(t, leader, "system/after-promotion", "v")
 		c.Eventually(c.storesEqual(leader, worker), "the promoted worker does not follow the leader's write")
 	})
 }
@@ -357,7 +357,7 @@ func TestRemovingEligibleNodeDeletesItsWrap(t *testing.T) {
 			t.Fatalf("the removed node stopped with %v, want daemon.ErrNodeRemoved", err)
 		}
 
-		writeSecret(t, leader, "after-removal", "v")
+		writeSecret(t, leader, "system/after-removal", "v")
 		peers := c.peerService(t, member.addr, cert, leader, leader.addr)
 		ctx := transport.WithPeer(t.Context(), leader.Core.ID())
 		if _, err := peers.Merge(ctx, &pb.MergeRequest{}); !errors.Is(err, transport.ErrRemoved) {
@@ -561,19 +561,19 @@ func TestDemotedSplitLeaderLogsTheWritesItLoses(t *testing.T) {
 		c.Advance(11 * time.Second)
 		c.Eventually(leads(a, a), "the NORMAL node does not lead its side of the split")
 		c.Eventually(leads(b, b), "the PREFER node does not lead its side of the split")
-		writeSecret(t, b, "only-b", "v")
+		writeSecret(t, b, "system/only-b", "v")
 		setPriority(t, a, b, pb.Priority_PRIORITY_NEVER)
 
 		c.HealAll()
 		c.Advance(twoRounds)
 		c.Eventually(isWorker(t, b), "the demoted node does not become a worker")
 		stillRunning(t, b)
-		if holds(t, a, secretKey("only-b"))() {
+		if holds(t, a, secretKey("system/only-b"))() {
 			t.Fatal("the demoted node's write reached the other side's leader")
 		}
 		lost := b.logged(slog.LevelWarn, "discarded a record")
 		if !slices.ContainsFunc(lost, func(l string) bool {
-			return strings.Contains(l, "kind="+string(store.KindSecret)) && strings.Contains(l, "id=only-b")
+			return strings.Contains(l, "kind="+string(store.KindSecret)) && strings.Contains(l, "id=system/only-b")
 		}) {
 			t.Fatalf("the demoted node logged %q, want the kind and ID of only-b, which it lost", lost)
 		}
@@ -1561,14 +1561,14 @@ func TestClockAheadNodeDiscardsAndResyncs(t *testing.T) {
 		c.Advance(11 * time.Second)
 		c.Eventually(leads(ahead, ahead), "the PREFER node does not lead its side of the split")
 		c.SetNodeClock(ahead, 24*time.Hour)
-		writeSecret(t, ahead, "lost-1", "v")
-		writeSecret(t, ahead, "lost-2", "v")
+		writeSecret(t, ahead, "system/lost-1", "v")
+		writeSecret(t, ahead, "system/lost-2", "v")
 		c.SetNodeClock(ahead, 0)
 
 		c.HealAll()
 		c.Advance(twoRounds)
-		c.Eventually(func() bool { return !holds(t, ahead, secretKey("lost-1"))() }, "the node whose clock was ahead does not discard its store")
-		for _, name := range []string{"lost-1", "lost-2"} {
+		c.Eventually(func() bool { return !holds(t, ahead, secretKey("system/lost-1"))() }, "the node whose clock was ahead does not discard its store")
+		for _, name := range []string{"system/lost-1", "system/lost-2"} {
 			if !slices.ContainsFunc(ahead.logged(slog.LevelWarn, "discarded a record"), func(l string) bool {
 				return strings.Contains(l, "kind="+string(store.KindSecret)) && strings.Contains(l, "id="+name)
 			}) {
@@ -1587,7 +1587,7 @@ func TestClockAheadNodeDiscardsAndResyncs(t *testing.T) {
 		c.Eventually(leads(peer, both...), "the peer does not lead while the resynced node serves its probation")
 		c.Advance(probation)
 		c.Eventually(leads(ahead, both...), "the resynced node does not lead once its probation has passed")
-		writeSecret(t, ahead, "after", "v")
+		writeSecret(t, ahead, "system/after", "v")
 		c.Eventually(c.storesEqual(both...), "the resynced node's write does not reach its peer")
 	})
 }
@@ -1598,12 +1598,12 @@ func TestClockAheadNodeAloneKeepsStore(t *testing.T) {
 		c := New(t)
 		alone := c.Init()
 		c.SetNodeClock(alone, 24*time.Hour)
-		writeSecret(t, alone, "kept-1", "v")
-		writeSecret(t, alone, "kept-2", "v")
+		writeSecret(t, alone, "system/kept-1", "v")
+		writeSecret(t, alone, "system/kept-2", "v")
 		c.SetNodeClock(alone, 0)
 
 		c.Advance(twoRounds)
-		for _, name := range []string{"kept-1", "kept-2"} {
+		for _, name := range []string{"system/kept-1", "system/kept-2"} {
 			if got := opened(t, alone, name); got != "v" {
 				t.Errorf("the node alone opens %s to %q, want %q", name, got, "v")
 			}

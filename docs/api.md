@@ -132,6 +132,9 @@ No call returns a secret's value.
 - Names under `system/` are the cluster's own. No call sets or deletes
   one, and no container names one.
 - A value is 1 to 16384 bytes.
+- Set is `unavailable`, "the secret store can't be reached now", while the
+  value can't be stored; so are Create and Update of a container with new
+  values. Nothing is written then.
 
 | Method                       | Access | Does                                                     |
 | ---------------------------- | ------ | -------------------------------------------------------- |

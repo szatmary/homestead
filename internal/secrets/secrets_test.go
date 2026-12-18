@@ -3,7 +3,9 @@ package secrets
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/hkdf"
 	"crypto/hpke"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +20,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"golang.org/x/crypto/chacha20poly1305"
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -296,6 +299,113 @@ func TestSealUsesFreshNonce(t *testing.T) {
 	}
 }
 
+// A value sealed for the KV opens only as the value of the secret, and of
+// the value ID, it was sealed for, under the data key it was sealed with:
+// not under another name, another ID or another key, nor once altered or
+// cut short. Each seal has a fresh nonce. A malformed name or value ID is
+// refused by both.
+func TestAValueOpensOnlyUnderItsNameAndID(t *testing.T) {
+	dk, id := NewDataKey(), records.NewValueID()
+	const name = "app1/DB_PASSWORD"
+	sealed, err := SealValue(dk, name, id, []byte("hunter2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := OpenValue(dk, name, id, sealed); err != nil || string(got) != "hunter2" {
+		t.Fatalf("OpenValue = %q, %v; want the value sealed", got, err)
+	}
+	for what, open := range map[string]func() ([]byte, error){
+		"another name":     func() ([]byte, error) { return OpenValue(dk, "app1/OTHER", id, sealed) },
+		"another value ID": func() ([]byte, error) { return OpenValue(dk, name, records.NewValueID(), sealed) },
+		"another data key": func() ([]byte, error) { return OpenValue(NewDataKey(), name, id, sealed) },
+		"a byte flipped": func() ([]byte, error) {
+			bad := bytes.Clone(sealed)
+			bad[len(bad)-1] ^= 1
+			return OpenValue(dk, name, id, bad)
+		},
+		"fewer bytes than a nonce": func() ([]byte, error) { return OpenValue(dk, name, id, sealed[:10]) },
+	} {
+		if got, err := open(); err == nil {
+			t.Errorf("OpenValue under %s = %q, want an error", what, got)
+		}
+	}
+	if again, err := SealValue(dk, name, id, []byte("hunter2")); err != nil || bytes.Equal(again, sealed) {
+		t.Errorf("two seals of the same value = %v; want each with a nonce of its own", err)
+	}
+	if _, err := SealValue(dk, "a b", id, []byte("x")); !errors.Is(err, records.ErrInvalidName) {
+		t.Errorf("SealValue of a secret named \"a b\" = %v, want records.ErrInvalidName", err)
+	}
+	for _, bad := range []string{"", strings.ToUpper(id), id[1:]} {
+		if _, err := SealValue(dk, name, bad, []byte("x")); err == nil || !strings.Contains(err.Error(), "value ID") {
+			t.Errorf("SealValue under the value ID %q = %v, want an error saying it is no value ID", bad, err)
+		}
+		if _, err := OpenValue(dk, name, bad, sealed); err == nil || !strings.Contains(err.Error(), "value ID") {
+			t.Errorf("OpenValue under the value ID %q = %v, want an error saying it is no value ID", bad, err)
+		}
+	}
+}
+
+// A value is sealed for the KV under the KV key, which is HKDF-SHA256 of
+// the data key with the label "homestead kv v1", and not under the data
+// key itself: it opens under the KV key, and neither as a secret sealed in
+// a record (Open) nor under the data key with its own associated data.
+func TestTheKVKeyIsNotTheDataKey(t *testing.T) {
+	dk, id := NewDataKey(), records.NewValueID()
+	const name = "app1/DB_PASSWORD"
+	sealed, err := SealValue(dk, name, id, []byte("hunter2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Open(dk, name, sealed); err == nil {
+		t.Errorf("Open of a value sealed for the KV = %q, want an error", got)
+	}
+	nonce, ciphertext := sealed[:chacha20poly1305.NonceSizeX], sealed[chacha20poly1305.NonceSizeX:]
+	aad := []byte(name + "\x00" + id)
+	under := func(key []byte) ([]byte, error) {
+		aead, err := chacha20poly1305.NewX(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return aead.Open(nil, nonce, ciphertext, aad)
+	}
+	if got, err := under(dk.Key[:]); err == nil {
+		t.Errorf("the value opens under the data key itself, to %q", got)
+	}
+	kvKey, err := hkdf.Key(sha256.New, dk.Key[:], nil, "homestead kv v1", chacha20poly1305.KeySize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := under(kvKey); err != nil || string(got) != "hunter2" {
+		t.Errorf("the value under HKDF-SHA256 of the data key, labelled \"homestead kv v1\" = %q, %v; want it opened", got, err)
+	}
+}
+
+// ValueRecord is a container secret's record, which records.Check takes:
+// its name, its value ID and its data key's ID, with no sealed value, and
+// not one of the cluster's own.
+func TestValueRecordIsAContainersSecret(t *testing.T) {
+	dk, id := NewDataKey(), records.NewValueID()
+	k, value, err := ValueRecord(dk, "app1/DB_PASSWORD", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := records.SecretKey("app1/DB_PASSWORD"); k != want {
+		t.Fatalf("ValueRecord's key = %+v, want %+v", k, want)
+	}
+	r := store.Record{Key: k, Value: value}
+	if err := records.Check(r); err != nil {
+		t.Fatalf("records.Check refuses ValueRecord's record: %v", err)
+	}
+	rec, err := records.CheckedSecret(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &pb.SecretRecord{Name: "app1/DB_PASSWORD", ValueId: id, DataKeyId: dk.ID}
+	if !proto.Equal(rec, want) {
+		t.Errorf("ValueRecord's record = %v, want %v", rec, want)
+	}
+}
+
 func TestWrapUnwrapRoundTrip(t *testing.T) {
 	id := mustIdentity(t)
 	dk := NewDataKey()
@@ -481,7 +591,7 @@ func TestKeyringRefreshReportsAWrapThatDoesNotUnwrap(t *testing.T) {
 
 	f.putUnusableWrap(t, bad, me)
 	f.wrapFor(t, added, me)
-	f.putSecret(t, bad, "s", "v")
+	f.putSecret(t, bad, SecretSetupCode, "v")
 	unusable, err := k.Refresh(f.Store)
 	if err != nil {
 		t.Fatalf("Refresh = %v, want a report of the wrap that does not unwrap, not an error", err)
@@ -494,7 +604,7 @@ func TestKeyringRefreshReportsAWrapThatDoesNotUnwrap(t *testing.T) {
 			t.Errorf("Get(%s) = %v, %v; want the key, held beside the unusable wrap", dk.ID, got, err)
 		}
 	}
-	if _, err := k.OpenSecret(f.Store, "s"); !errors.Is(err, ErrNoKey) || !strings.Contains(err.Error(), bad.ID) {
+	if _, err := k.OpenSecret(f.Store, SecretSetupCode); !errors.Is(err, ErrNoKey) || !strings.Contains(err.Error(), bad.ID) {
 		t.Errorf("OpenSecret under the key of the unusable wrap = %v, want ErrNoKey naming %s", err, bad.ID)
 	}
 }
@@ -697,40 +807,39 @@ func TestKeyringOpenSecret(t *testing.T) {
 	}
 }
 
-// LookupSecret opens a secret as OpenSecret does, from one read of the store,
-// with the version of its record, which a new value changes; and reports a
-// missing secret as ok=false, not as an error.
+// LookupSecret opens one of the cluster's own secrets as OpenSecret does,
+// and reports a missing secret as ok=false, not as an error. A container's
+// secret, whose value the KV keeps, is an error saying so.
 func TestKeyringLookupSecret(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
 	dk := NewDataKey()
 	f.wrapFor(t, dk, me)
 	f.putSecret(t, dk, SecretAdminPassword, "pw")
-	f.putSecret(t, NewDataKey(), "unheld", "v")
-	k := NewKeyring(me, cluster)
-	mustRefresh(t, k, f.Store)
-
-	version := func() string {
-		t.Helper()
-		r, ok, err := f.Store.Get(records.SecretKey(SecretAdminPassword))
-		if err != nil || !ok {
-			t.Fatalf("the record of %s: %v, %v", SecretAdminPassword, ok, err)
-		}
-		return records.Version(r.Stamp)
+	f.putSecret(t, NewDataKey(), SecretSetupCode, "v")
+	k, value, err := ValueRecord(dk, "app1/DB_PASSWORD", records.NewValueID())
+	if err != nil {
+		t.Fatal(err)
 	}
-	got, first, ok, err := k.LookupSecret(f.Store, SecretAdminPassword)
-	if err != nil || !ok || string(got) != "pw" || first != version() {
-		t.Fatalf("LookupSecret(%s) = %q, %q, %v, %v; want \"pw\" at its record's version %q", SecretAdminPassword, got, first, ok, err, version())
+	f.PutRaw(t, k, value)
+	keyring := NewKeyring(me, cluster)
+	mustRefresh(t, keyring, f.Store)
+
+	if got, ok, err := keyring.LookupSecret(f.Store, SecretAdminPassword); err != nil || !ok || string(got) != "pw" {
+		t.Fatalf("LookupSecret(%s) = %q, %v, %v; want \"pw\"", SecretAdminPassword, got, ok, err)
 	}
 	f.putSecret(t, dk, SecretAdminPassword, "pw2")
-	if got, second, ok, err := k.LookupSecret(f.Store, SecretAdminPassword); err != nil || !ok || string(got) != "pw2" || second == first || second != version() {
-		t.Fatalf("LookupSecret(%s) after a new value = %q, %q, %v, %v; want \"pw2\" at a new version, its record's %q", SecretAdminPassword, got, second, ok, err, version())
+	if got, ok, err := keyring.LookupSecret(f.Store, SecretAdminPassword); err != nil || !ok || string(got) != "pw2" {
+		t.Fatalf("LookupSecret(%s) after a new value = %q, %v, %v; want \"pw2\"", SecretAdminPassword, got, ok, err)
 	}
-	if got, version, ok, err := k.LookupSecret(f.Store, "missing"); err != nil || ok || got != nil || version != "" {
-		t.Fatalf("LookupSecret(missing) = %q, %q, %v, %v; want nothing, not ok, no error", got, version, ok, err)
+	if got, ok, err := keyring.LookupSecret(f.Store, "missing"); err != nil || ok || got != nil {
+		t.Fatalf("LookupSecret(missing) = %q, %v, %v; want nothing, not ok, no error", got, ok, err)
 	}
-	if _, _, ok, err := k.LookupSecret(f.Store, "unheld"); !errors.Is(err, ErrNoKey) || ok {
+	if _, ok, err := keyring.LookupSecret(f.Store, SecretSetupCode); !errors.Is(err, ErrNoKey) || ok {
 		t.Fatalf("LookupSecret of a secret under an unheld key = %v, %v; want ErrNoKey", ok, err)
+	}
+	if got, ok, err := keyring.LookupSecret(f.Store, "app1/DB_PASSWORD"); err == nil || ok || !strings.Contains(err.Error(), "the KV keeps its value") {
+		t.Fatalf("LookupSecret of a container's secret = %q, %v, %v; want an error saying the KV keeps its value", got, ok, err)
 	}
 }
 
@@ -761,42 +870,51 @@ func TestWrapRecordIsTheWrapAKeyringUnwraps(t *testing.T) {
 	}
 }
 
+// SealRecord seals one of the cluster's own secrets into its record, which
+// records.Check takes and a keyring opens. A container's secret sealed so is
+// refused: the KV keeps its value (SealValue, ValueRecord).
 func TestSealRecordIsTheSecretAKeyringOpens(t *testing.T) {
 	f := newFixture(t)
 	me := mustIdentity(t)
 	dk := NewDataKey()
 	f.wrapFor(t, dk, me)
-	for name, system := range map[string]bool{SecretCAKey: true, "app/password": false} {
-		k, value, err := SealRecord(dk, name, []byte("value of "+name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := (store.Key{Kind: store.KindSecret, ID: name}); k != want {
-			t.Fatalf("SealRecord's key = %+v, want %+v", k, want)
-		}
-		if err := records.Check(store.Record{Key: k, Value: value}); err != nil {
-			t.Fatalf("records.Check refuses SealRecord's record: %v", err)
-		}
-		f.PutRaw(t, k, value)
-		rec, ok, err := records.Secret(f.Store, name)
-		if err != nil || !ok {
-			t.Fatalf("Secret(%s) = %v, %v", name, ok, err)
-		}
-		if rec.GetName() != name || rec.GetDataKeyId() != dk.ID || rec.GetSystem() != system {
-			t.Errorf("the record of %s = %v, want its name, data key %s, and system %v", name, rec, dk.ID, system)
-		}
+	k, value, err := SealRecord(dk, SecretCAKey, []byte("value of "+SecretCAKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (store.Key{Kind: store.KindSecret, ID: SecretCAKey}); k != want {
+		t.Fatalf("SealRecord's key = %+v, want %+v", k, want)
+	}
+	if err := records.Check(store.Record{Key: k, Value: value}); err != nil {
+		t.Fatalf("records.Check refuses SealRecord's record: %v", err)
+	}
+	f.PutRaw(t, k, value)
+	rec, ok, err := records.Secret(f.Store, SecretCAKey)
+	if err != nil || !ok {
+		t.Fatalf("Secret(%s) = %v, %v", SecretCAKey, ok, err)
+	}
+	if rec.GetName() != SecretCAKey || rec.GetDataKeyId() != dk.ID || !rec.GetSystem() || rec.GetValueId() != "" {
+		t.Errorf("the record of %s = %v, want its name, data key %s, system, and no value ID", SecretCAKey, rec, dk.ID)
 	}
 	keyring := NewKeyring(me, cluster)
 	mustRefresh(t, keyring, f.Store)
 	if got, err := keyring.OpenSecret(f.Store, SecretCAKey); err != nil || string(got) != "value of "+SecretCAKey {
 		t.Fatalf("OpenSecret = %q, %v", got, err)
 	}
+
+	k, value, err = SealRecord(dk, "app/password", []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := records.Check(store.Record{Key: k, Value: value}); err == nil {
+		t.Error("records.Check takes a container's secret sealed into its record")
+	}
 }
 
 func TestKeyringOpenSecretWithUnheldKey(t *testing.T) {
 	f := newFixture(t)
-	f.putSecret(t, NewDataKey(), "s", "v")
-	if _, err := NewKeyring(mustIdentity(t), cluster).OpenSecret(f.Store, "s"); !errors.Is(err, ErrNoKey) {
+	f.putSecret(t, NewDataKey(), SecretSetupCode, "v")
+	if _, err := NewKeyring(mustIdentity(t), cluster).OpenSecret(f.Store, SecretSetupCode); !errors.Is(err, ErrNoKey) {
 		t.Fatalf("OpenSecret = %v, want ErrNoKey", err)
 	}
 }

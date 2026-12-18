@@ -76,7 +76,7 @@ type Status struct {
 
 // Spec is a container the node is to run. Its Quadlet is the stored file
 // through quadlet.Quadlet, each secret its Secret= lines name renamed to the
-// Podman secret of its version (PodmanSecretName).
+// Podman secret of its value ID (PodmanSecretName).
 type Spec struct {
 	Name    string
 	Quadlet []byte
@@ -90,21 +90,21 @@ type Spec struct {
 }
 
 // SecretUse is a secret a container names: the container gets its value in
-// the environment variable Target. Version is the version of the secret's
-// record that the node knows, which names the Podman secret that the
-// container's file names (PodmanSecretName): a new value is a new file,
-// which starts the container again, with it.
+// the environment variable Target. ValueID is the ID of the secret's value
+// that the node knows, which names the Podman secret that the container's
+// file names (PodmanSecretName): a new value has a new ID, and so is a new
+// file, which starts the container again, with it.
 type SecretUse struct {
-	Name, Target, Version string
+	Name, Target, ValueID string
 }
 
 // PodmanSecretName is the name of the Podman secret through which a
-// container gets the secret name, at version: "homestead-" and the first 32
-// hex digits of the SHA-256 of name, a NUL and version. Podman's names hold
-// no "/", which a secret's may, and each version is a Podman secret of its
-// own.
-func PodmanSecretName(name, version string) string {
-	sum := sha256.Sum256([]byte(name + "\x00" + version))
+// container gets the secret name's value valueID: "homestead-" and the first
+// 32 hex digits of the SHA-256 of name, a NUL and valueID. Podman's names
+// hold no "/", which a secret's may, and each value is a Podman secret of
+// its own.
+func PodmanSecretName(name, valueID string) string {
+	sum := sha256.Sum256([]byte(name + "\x00" + valueID))
 	return podmanSecretPrefix + hex.EncodeToString(sum[:16])
 }
 
@@ -122,9 +122,9 @@ func IsPodmanSecretName(name string) bool {
 
 // SecretValues has the values of the secrets this node's containers name.
 type SecretValues interface {
-	// Value returns the value of the secret name, and the version of its
-	// record; ok is false if this node has none.
-	Value(name string) (value []byte, version string, ok bool)
+	// Value returns the value of the secret name, and its value ID; ok is
+	// false if this node has none.
+	Value(name string) (value []byte, valueID string, ok bool)
 }
 
 // Folders returns the paths in the container of every folder s has, Local,

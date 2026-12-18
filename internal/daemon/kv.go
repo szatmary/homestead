@@ -26,11 +26,19 @@ import (
 // errKVNoFile is the error of a call of a file the KV doesn't hold.
 var errKVNoFile = errors.New("daemon: the secret store holds no such file")
 
+// kvAway is what a caller of the API, or of a value, is told of a call of
+// the KV that can't reach it.
+const kvAway = "the secret store can't be reached now"
+
 // errKVUnavailable is wrapped by the error of a call of the KV that can't
 // reach the services in charge of its folder: no copy is in charge, or the
 // one in charge is on a node that can't be reached, or its services answer
 // that it isn't in charge (now), as while its charge moves.
-var errKVUnavailable = errors.New("daemon: the secret store can't be reached now")
+var errKVUnavailable = errors.New("daemon: " + kvAway)
+
+// kvTimeout bounds each call of the KV, so that services in charge that
+// stop answering hold up no lookup, write or sweep for longer.
+const kvTimeout = 10 * time.Second
 
 // kvFile is one file of the KV: the value's ID it is named by, and its time
 // in the copy.
@@ -46,14 +54,14 @@ type kvClient struct{ c *Core }
 func (c *Core) kv() kvClient { return kvClient{c: c} }
 
 // service returns the KVService of the services in charge of the KV's
-// folder, where routeToCopyInCharge says they are now: an error wrapping
-// errKVUnavailable if it says nowhere.
+// folder, where routeToCopyInCharge says they are now, each call bounded
+// by kvTimeout: an error wrapping errKVUnavailable if it says nowhere.
 func (k kvClient) service() (pbconnect.KVServiceClient, error) {
 	route, err := k.c.routeToCopyInCharge(records.KVName)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errKVUnavailable, err)
 	}
-	return pbconnect.NewKVServiceClient(connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: route.next}, route.to("").String()))), nil
+	return pbconnect.NewKVServiceClient(connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: route.next, Timeout: kvTimeout}, route.to("").String()))), nil
 }
 
 // Put makes the KV's file id hold sealed, and returns once it is as

@@ -321,9 +321,9 @@ func put(s *store.Store, stamps *hlc.Clock, recs ...store.Record) ([]store.Recor
 // its setting, the reconciler's list, the folders marked for deletion, and
 // the shares mounted and served for a workload, assignment, erase, share or
 // synced record, and the reconciler's list for a secret record, whose
-// version names the Podman secret in the files of the containers that name
-// it. Records of any other kind change nothing here. It is safe to call more
-// than once for the same record.
+// value ID names the Podman secret in the files of the containers that
+// name it. Records of any other kind change nothing here. It is safe to
+// call more than once for the same record.
 func (c *Core) applied(r store.Record) error {
 	switch r.Key.Kind {
 	case store.KindNode:

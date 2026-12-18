@@ -152,11 +152,11 @@ func (k *Keyring) HeldCurrent(s *store.Store) (DataKey, bool, error) {
 	}
 }
 
-// OpenSecret decrypts the named secret with the data key its record names.
-// It is an error if there is no such secret. The value never leaves the
-// daemon; no API exposes this.
+// OpenSecret decrypts the named secret, one of the cluster's own, with the
+// data key its record names. It is an error if there is no such secret. The
+// value never leaves the daemon; no API exposes this.
 func (k *Keyring) OpenSecret(s *store.Store, name string) ([]byte, error) {
-	value, _, ok, err := k.LookupSecret(s, name)
+	value, ok, err := k.LookupSecret(s, name)
 	if err != nil {
 		return nil, err
 	}
@@ -166,27 +166,29 @@ func (k *Keyring) OpenSecret(s *store.Store, name string) ([]byte, error) {
 	return value, nil
 }
 
-// LookupSecret decrypts the named secret as OpenSecret does, from one read of
-// the store, and returns the version of its record (records.Version), which
-// each new value changes; ok is false if there is no such secret. A caller
-// that treats a missing secret as a state, not a fault, uses it: a secret
-// deleted concurrently is then either read whole or found missing.
-func (k *Keyring) LookupSecret(s *store.Store, name string) (value []byte, version string, ok bool, err error) {
+// LookupSecret decrypts the named secret as OpenSecret does; ok is false if
+// there is no such secret. A caller that treats a missing secret as a
+// state, not a fault, uses it. A container's secret, whose record holds no
+// value, is an error: the KV keeps its value (OpenValue).
+func (k *Keyring) LookupSecret(s *store.Store, name string) (value []byte, ok bool, err error) {
 	r, ok, err := s.Get(records.SecretKey(name))
 	if err != nil || !ok {
-		return nil, "", false, err
+		return nil, false, err
 	}
 	rec, err := records.CheckedSecret(r)
 	if err != nil {
-		return nil, "", false, err
+		return nil, false, err
+	}
+	if !rec.GetSystem() {
+		return nil, false, fmt.Errorf("secrets: %q is a container's secret: the KV keeps its value, which its record names", name)
 	}
 	dk, err := k.Get(rec.GetDataKeyId())
 	if err != nil {
-		return nil, "", false, fmt.Errorf("secrets: open %q: %w", name, err)
+		return nil, false, fmt.Errorf("secrets: open %q: %w", name, err)
 	}
 	value, err = Open(dk, name, rec.GetSealed())
 	if err != nil {
-		return nil, "", false, err
+		return nil, false, err
 	}
-	return value, records.Version(r.Stamp), true, nil
+	return value, true, nil
 }

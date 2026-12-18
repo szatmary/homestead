@@ -134,7 +134,7 @@ func TestKeyWrapsChecksEachRecord(t *testing.T) {
 
 func TestSecret(t *testing.T) {
 	f := storetest.New(t)
-	f.Put(t, store.Key{Kind: store.KindSecret, ID: "s"}, &pb.SecretRecord{Name: "s", DataKeyId: "k", Sealed: []byte("x")})
+	f.Put(t, store.Key{Kind: store.KindSecret, ID: "s"}, &pb.SecretRecord{Name: "s", DataKeyId: "k", ValueId: "v"})
 
 	got, ok, err := Secret(f.Store, "s")
 	if err != nil || !ok || got.GetDataKeyId() != "k" {
@@ -170,6 +170,9 @@ func TestVersion(t *testing.T) {
 
 // dataKeyID is a well-formed data key ID: 16 bytes in lowercase hex.
 const dataKeyID = "0123456789abcdef0123456789abcdef"
+
+// valueID is the value ID the test secrets of containers hold.
+const valueID = "fedcba9876543210fedcba9876543210"
 
 // encode returns the encoding of m.
 func encode(t *testing.T, m proto.Message) []byte {
@@ -573,9 +576,14 @@ func TestCheckKeyWraps(t *testing.T) {
 
 func TestCheckSecrets(t *testing.T) {
 	// named returns the record of a secret called name, stored under name,
-	// as edit changes it.
+	// as edit changes it: a container's, holding a value ID, unless name is
+	// under "system/", when it is one of the cluster's own, holding its
+	// sealed value.
 	named := func(name string, edit func(*pb.SecretRecord)) store.Record {
-		rec := &pb.SecretRecord{Name: name, Sealed: []byte("sealed"), DataKeyId: dataKeyID}
+		rec := &pb.SecretRecord{Name: name, ValueId: valueID, DataKeyId: dataKeyID}
+		if strings.HasPrefix(name, "system/") {
+			rec = &pb.SecretRecord{Name: name, Sealed: []byte("sealed"), DataKeyId: dataKeyID, System: true}
+		}
 		edit(rec)
 		return store.Record{Key: store.Key{Kind: store.KindSecret, ID: name}, Value: encode(t, rec)}
 	}
@@ -605,10 +613,60 @@ func TestCheckSecrets(t *testing.T) {
 		"a name ending with /":         {r: named("app/", keep), wantErr: "ends with"},
 		"a name holding //":            {r: named("app//password", keep), wantErr: "//"},
 
-		// The value: at most MaxSecretBytes, sealed with its nonce and tag.
-		"a value of 16 KiB":   {r: secret(sealedOf(MaxSecretBytes + sealOverhead))},
-		"a value over 16 KiB": {r: secret(sealedOf(MaxSecretBytes + sealOverhead + 1)), wantErr: "16384"},
+		// A system secret's value: at most MaxSecretBytes, sealed with its
+		// nonce and tag.
+		"a value of 16 KiB":   {r: named("system/big", sealedOf(MaxSecretBytes+sealOverhead))},
+		"a value over 16 KiB": {r: named("system/big", sealedOf(MaxSecretBytes+sealOverhead+1)), wantErr: "16384"},
 	})
+}
+
+// One of the cluster's own secrets, under "system/", holds its value sealed
+// and no value ID; a container's holds a value ID, naming the file of its
+// value in the KV, and no sealed value. The record's system field says
+// which it is. Anything else is refused.
+func TestSecretRecordsHoldAValueOrAnID(t *testing.T) {
+	record := func(rec *pb.SecretRecord) store.Record {
+		rec.DataKeyId = dataKeyID
+		return store.Record{Key: store.Key{Kind: store.KindSecret, ID: rec.GetName()}, Value: encode(t, rec)}
+	}
+	sealed := []byte("sealed")
+	runCheckCases(t, map[string]checkCase{
+		"a system secret with its sealed value": {r: record(&pb.SecretRecord{Name: "system/ca-key", Sealed: sealed, System: true})},
+		"a container's secret with a value ID":  {r: record(&pb.SecretRecord{Name: "app1/DB_PASSWORD", ValueId: valueID})},
+
+		"a container's secret with a sealed value":  {r: record(&pb.SecretRecord{Name: "app1/DB_PASSWORD", Sealed: sealed}), wantErr: "a value ID and no sealed value"},
+		"a container's secret with both":            {r: record(&pb.SecretRecord{Name: "app1/DB_PASSWORD", Sealed: sealed, ValueId: valueID}), wantErr: "a value ID and no sealed value"},
+		"a container's secret with neither":         {r: record(&pb.SecretRecord{Name: "app1/DB_PASSWORD"}), wantErr: "a value ID and no sealed value"},
+		"a container's secret with a malformed ID":  {r: record(&pb.SecretRecord{Name: "app1/DB_PASSWORD", ValueId: strings.ToUpper(valueID)}), wantErr: "value ID"},
+		"a container's secret with a short ID":      {r: record(&pb.SecretRecord{Name: "app1/DB_PASSWORD", ValueId: valueID[1:]}), wantErr: "value ID"},
+		"a system secret with a value ID":           {r: record(&pb.SecretRecord{Name: "system/ca-key", ValueId: valueID, System: true}), wantErr: "its sealed value and no value ID"},
+		"a system secret with both":                 {r: record(&pb.SecretRecord{Name: "system/ca-key", Sealed: sealed, ValueId: valueID, System: true}), wantErr: "its sealed value and no value ID"},
+		"a system secret with neither":              {r: record(&pb.SecretRecord{Name: "system/ca-key", System: true}), wantErr: "its sealed value and no value ID"},
+		"a system secret whose field says it isn't": {r: record(&pb.SecretRecord{Name: "system/ca-key", Sealed: sealed}), wantErr: "system field"},
+		"a container's secret marked system":        {r: record(&pb.SecretRecord{Name: "app1/DB_PASSWORD", ValueId: valueID, System: true}), wantErr: "system field"},
+	})
+}
+
+// A value ID is 16 random bytes in lowercase hex, which CheckValueID takes,
+// and no two are alike; CheckValueID refuses anything else.
+func TestValueIDs(t *testing.T) {
+	a, b := NewValueID(), NewValueID()
+	for _, id := range []string{a, b} {
+		if len(id) != 32 || strings.Trim(id, "0123456789abcdef") != "" {
+			t.Errorf("NewValueID() = %q, want 32 lowercase hex digits", id)
+		}
+		if err := CheckValueID(id); err != nil {
+			t.Errorf("CheckValueID(%q) = %v, want nil", id, err)
+		}
+	}
+	if a == b {
+		t.Errorf("NewValueID() gave %q twice", a)
+	}
+	for _, id := range []string{"", valueID[1:], valueID + "0", strings.ToUpper(valueID), "g" + valueID[1:], "../" + valueID[3:]} {
+		if err := CheckValueID(id); err == nil {
+			t.Errorf("CheckValueID(%q) = nil, want an error", id)
+		}
+	}
 }
 
 // A secret over the size limit is refused with ErrSecretSize, and a secret's
@@ -618,7 +676,7 @@ func TestCheckSecrets(t *testing.T) {
 // secret.
 func TestSecretRuleErrors(t *testing.T) {
 	big := MaxSecretBytes + sealOverhead + 1
-	r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: "big"}, Value: encode(t, &pb.SecretRecord{Name: "big", Sealed: make([]byte, big), DataKeyId: dataKeyID})}
+	r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: "system/big"}, Value: encode(t, &pb.SecretRecord{Name: "system/big", Sealed: make([]byte, big), DataKeyId: dataKeyID, System: true})}
 	if err := Check(r); !errors.Is(err, ErrSecretSize) {
 		t.Errorf("Check of a secret over the size limit = %v, want ErrSecretSize", err)
 	}
@@ -626,7 +684,7 @@ func TestSecretRuleErrors(t *testing.T) {
 		if err := CheckSecretName(name); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("CheckSecretName(%q) = %v, want ErrInvalidName", name, err)
 		}
-		r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: name}, Value: encode(t, &pb.SecretRecord{Name: name, Sealed: make([]byte, sealOverhead), DataKeyId: dataKeyID})}
+		r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: name}, Value: encode(t, &pb.SecretRecord{Name: name, ValueId: valueID, DataKeyId: dataKeyID})}
 		if err := Check(r); !errors.Is(err, ErrInvalidName) {
 			t.Errorf("Check of a secret named %q = %v, want ErrInvalidName", name, err)
 		}

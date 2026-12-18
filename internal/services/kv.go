@@ -2,12 +2,9 @@ package services
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
-	"strings"
 
 	"connectrpc.com/connect/v2"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -28,10 +25,6 @@ import (
 
 // kvKey is the KV's Synced folder.
 var kvKey = folderKey{container: records.KVName, path: records.KVFolder}
-
-// valueIDBytes is the number of random bytes a value's ID encodes, in
-// lowercase hex: the name of its file.
-const valueIDBytes = 16
 
 // kvService is KVService, served from this node's copy in charge of the
 // KV's folder, which synced keeps.
@@ -107,7 +100,7 @@ func (k kvService) List(context.Context, *pb.KVListRequest) (*pb.KVListResponse,
 	}
 	resp := &pb.KVListResponse{Files: make([]*pb.KVFile, len(entries))}
 	for i, e := range entries {
-		if !e.Type().IsRegular() || checkValueID(e.Name()) != nil {
+		if !e.Type().IsRegular() || records.CheckValueID(e.Name()) != nil {
 			return nil, fmt.Errorf("services: the KV's folder holds %q, which is no value's file", e.Name())
 		}
 		info, err := e.Info()
@@ -119,24 +112,22 @@ func (k kvService) List(context.Context, *pb.KVListRequest) (*pb.KVListResponse,
 	return resp, nil
 }
 
-// checkValueID returns InvalidArgument unless id is a value's ID:
-// valueIDBytes in lowercase hex.
+// checkValueID returns InvalidArgument unless id is a value ID
+// (records.CheckValueID).
 func checkValueID(id string) error {
-	if len(id) != hex.EncodedLen(valueIDBytes) || strings.Trim(id, "0123456789abcdef") != "" {
-		return connect.Errorf(connect.CodeInvalidArgument, "services: %q is not a value's ID, %d lowercase hex digits", id, hex.EncodedLen(valueIDBytes))
+	if err := records.CheckValueID(id); err != nil {
+		return connect.NewError(connect.CodeInvalidArgument, "services: "+err.Error()).WithCause(err)
 	}
 	return nil
 }
 
 // writeValue makes the file id in f hold sealed, as durably as a Synced
-// write is: written under a temp name, a new value's ID, synced, and
-// renamed to id, whose folder is synced (syncedFiles.Rename). The temp
-// file of a write cut short stays, a file that no secret names, which the
-// leader's sweep of the KV deletes.
+// write is: written under a temp name, a new value ID (records.NewValueID),
+// synced, and renamed to id, whose folder is synced (syncedFiles.Rename).
+// The temp file of a write cut short stays, a file that no secret names,
+// which the leader's sweep of the KV deletes.
 func writeValue(f syncedFiles, id string, sealed []byte) error {
-	b := make([]byte, valueIDBytes)
-	rand.Read(b) // never fails (crypto/rand)
-	temp := hex.EncodeToString(b)
+	temp := records.NewValueID()
 	w, err := f.Create(temp)
 	if err != nil {
 		return err

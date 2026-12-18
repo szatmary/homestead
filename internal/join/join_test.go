@@ -79,6 +79,13 @@ func newLeader(t *testing.T) (*daemon.Core, *clock.Fake) {
 // newLeaderLogging is newLeader, with a node that logs to log.
 func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake) {
 	t.Helper()
+	return newLeaderWith(t, log, servicestest.New())
+}
+
+// newLeaderWith is newLeaderLogging, with services, which answer the calls
+// that the test has them serve.
+func newLeaderWith(t *testing.T, log slog.Handler, services *servicestest.Supervisor) (*daemon.Core, *clock.Fake) {
+	t.Helper()
 	fake, dir := clock.NewFake(start), t.TempDir()
 	core, err := daemon.NewCore(daemon.Config{
 		DataDir:      dir,
@@ -99,7 +106,7 @@ func newLeaderLogging(t *testing.T, log slog.Handler) (*daemon.Core, *clock.Fake
 		Registry:      noRegistry{},
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
-		Services:      servicestest.New(),
+		Services:      services,
 		Log:           slog.New(log),
 	})
 	if err != nil {

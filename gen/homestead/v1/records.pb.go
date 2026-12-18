@@ -791,12 +791,16 @@ func (x *PodmanCheck) GetFix() string {
 	return ""
 }
 
+// SecretRecord is a secret. One of the cluster's own, under "system/", holds
+// its value in sealed; a container's holds value_id, which names the file of
+// its value, sealed, in the KV (the secret store's Synced folder).
 type SecretRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Sealed        []byte                 `protobuf:"bytes,2,opt,name=sealed,proto3" json:"sealed,omitempty"`
+	Sealed        []byte                 `protobuf:"bytes,2,opt,name=sealed,proto3" json:"sealed,omitempty"` // the cluster's own: the value, sealed under the data key
 	DataKeyId     string                 `protobuf:"bytes,3,opt,name=data_key_id,json=dataKeyId,proto3" json:"data_key_id,omitempty"`
 	System        bool                   `protobuf:"varint,4,opt,name=system,proto3" json:"system,omitempty"`
+	ValueId       string                 `protobuf:"bytes,5,opt,name=value_id,json=valueId,proto3" json:"value_id,omitempty"` // a container's: its value's file in the KV, 32 lowercase hex digits
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -857,6 +861,13 @@ func (x *SecretRecord) GetSystem() bool {
 		return x.System
 	}
 	return false
+}
+
+func (x *SecretRecord) GetValueId() string {
+	if x != nil {
+		return x.ValueId
+	}
+	return ""
 }
 
 type KeyWrapRecord struct {
@@ -1966,12 +1977,13 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\vPodmanCheck\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05found\x18\x02 \x01(\tR\x05found\x12\x10\n" +
-	"\x03fix\x18\x03 \x01(\tR\x03fix\"r\n" +
+	"\x03fix\x18\x03 \x01(\tR\x03fix\"\x8d\x01\n" +
 	"\fSecretRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06sealed\x18\x02 \x01(\fR\x06sealed\x12\x1e\n" +
 	"\vdata_key_id\x18\x03 \x01(\tR\tdataKeyId\x12\x16\n" +
-	"\x06system\x18\x04 \x01(\bR\x06system\"b\n" +
+	"\x06system\x18\x04 \x01(\bR\x06system\x12\x19\n" +
+	"\bvalue_id\x18\x05 \x01(\tR\avalueId\"b\n" +
 	"\rKeyWrapRecord\x12\x1e\n" +
 	"\vdata_key_id\x18\x01 \x01(\tR\tdataKeyId\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x18\n" +

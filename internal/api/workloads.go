@@ -24,7 +24,6 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/secretname"
-	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -46,7 +45,7 @@ type workloadsService struct {
 // Create stores the container's definition, with the new values of its
 // secrets, only if no container has the name: the check and the write are
 // one step under the node's write lock (save).
-func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
+func (s workloadsService) Create(ctx context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
 	name := req.GetName()
 	if err := quadlet.CheckWorkloadName(name); err != nil {
 		return nil, badName(err)
@@ -59,7 +58,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 	if err != nil {
 		return nil, err
 	}
-	values, err := s.sealValues(def, req.GetSecretValues())
+	values, err := s.storeValuesFor(ctx, def, req.GetSecretValues())
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +84,7 @@ func (s workloadsService) Create(_ context.Context, req *pb.WorkloadsServiceCrea
 // (save). A definition given as fields edits the stored file, which the
 // version names, so that what the fields do not name stays. An Update
 // without a version is refused: it names no read to check.
-func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpdateRequest) (*pb.WorkloadsServiceUpdateResponse, error) {
+func (s workloadsService) Update(ctx context.Context, req *pb.WorkloadsServiceUpdateRequest) (*pb.WorkloadsServiceUpdateResponse, error) {
 	if req.GetVersion() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "version is required")
 	}
@@ -108,7 +107,7 @@ func (s workloadsService) Update(_ context.Context, req *pb.WorkloadsServiceUpda
 	if err != nil {
 		return nil, err
 	}
-	values, err := s.sealValues(def, req.GetSecretValues())
+	values, err := s.storeValuesFor(ctx, def, req.GetSecretValues())
 	if err != nil {
 		return nil, err
 	}
@@ -177,41 +176,25 @@ func (s workloadsService) valueOf(name string, file []byte, created time.Time) (
 	return value, def, nil
 }
 
-// sealValues checks values, the new values of secrets that a request gives
-// by name, against def, the definition it saves, and seals each under the
-// cluster's current data key into the secret record that holds it. It
-// returns the records ordered by name. A name that breaks the rule of secret
-// names, one of the cluster's own, one def does not name, or a value that is
-// empty or over records.MaxSecretBytes, is InvalidArgument, naming the
-// secret: no error shows a value.
-func (s workloadsService) sealValues(def quadlet.Definition, values map[string][]byte) ([]store.Record, error) {
-	if len(values) == 0 {
-		return nil, nil
-	}
-	names := slices.Sorted(maps.Keys(values))
-	for _, name := range names {
+// storeValuesFor checks values, the new values of secrets that a request gives
+// by name, against def, the definition it saves, and then has the node put
+// each in the KV, and returns the records that name them, ordered by name
+// (storeValues), for the save to write. A name that breaks the rule of
+// secret names, one of the cluster's own, one def does not name, or a value
+// that is empty or over records.MaxSecretBytes, is InvalidArgument, naming
+// the secret, before any value is put: no error shows a value.
+func (s workloadsService) storeValuesFor(ctx context.Context, def quadlet.Definition, values map[string][]byte) ([]store.Record, error) {
+	for _, name := range slices.Sorted(maps.Keys(values)) {
 		if err := checkNewValue(def, name, values[name]); err != nil {
 			return nil, err
 		}
 	}
-	dk, err := s.node.Keyring().Current(s.node.Store())
-	if err != nil {
-		return nil, err
-	}
-	recs := make([]store.Record, len(names))
-	for i, name := range names {
-		k, value, err := secrets.SealRecord(dk, name, values[name])
-		if err != nil {
-			return nil, err
-		}
-		recs[i] = store.Record{Key: k, Value: value}
-	}
-	return recs, nil
+	return storeValues(ctx, s.node, values)
 }
 
 // checkNewValue returns InvalidArgument, naming the secret, unless value may
 // be the new value of the secret name for a container whose definition is
-// def, as sealValues says.
+// def, as storeValuesFor says.
 func checkNewValue(def quadlet.Definition, name string, value []byte) error {
 	switch err := records.CheckSecretName(name); {
 	case err != nil:

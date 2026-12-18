@@ -69,7 +69,7 @@ func TestMemberKeepsRunningPastAWrapItCannotUnwrap(t *testing.T) {
 		c.Eventually(holds(t, member, k), "the wrap does not reach the member")
 
 		c.Advance(twoRounds)
-		writeSecret(t, leader, "after", "v")
+		writeSecret(t, leader, "system/after", "v")
 		c.Eventually(c.storesEqual(leader, member), "the member does not go on following the leader")
 		if _, err := member.Core.Keyring().OpenSecret(member.Core.Store(), secrets.SecretCAKey); err != nil {
 			t.Errorf("the member cannot open %s beside the wrap it cannot unwrap: %v", secrets.SecretCAKey, err)
