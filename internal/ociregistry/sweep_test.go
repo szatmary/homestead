@@ -176,3 +176,32 @@ func TestSweepDeletesUploadsAfterADay(t *testing.T) {
 	sweep(t, s)
 	r.wantGone(location, "BLOB_UPLOAD_UNKNOWN")
 }
+
+// A push uploads its layers at once: a small one finishes early, and keeps
+// the time of its last write, while a large one goes on for hours. The
+// finished one is kept, though nothing names it and it is old, while any
+// upload has been written within BlobGrace; once none has, it goes.
+func TestSweepKeepsOldBlobsWhileAnUploadIsWritten(t *testing.T) {
+	dir := t.TempDir()
+	clk := clock.NewFake(time.Now())
+	r, s := serve(t, dirFiles(dir), clk)
+
+	early := []byte("a small layer, finished long ago")
+	r.pushBlob("team/app", early)
+	long := clk.Now().Add(-2 * BlobGrace)
+	if err := os.Chtimes(filepath.Join(dir, "blobs", "sha256", sha(early)[len("sha256:"):]), long, long); err != nil {
+		t.Fatal(err)
+	}
+	location := r.startUpload("team/app")
+	resp, body := r.call("PATCH", location, []byte("a large layer's latest chunk"))
+	wantStatus(t, resp, body, http.StatusAccepted)
+
+	sweep(t, s)
+	r.wantBlob("team/app", early)
+
+	clk.Advance(BlobGrace + time.Minute)
+	sweep(t, s)
+	r.wantGone("/v2/team/app/blobs/"+sha(early), "BLOB_UNKNOWN")
+	resp, body = r.call("GET", location, nil)
+	wantStatus(t, resp, body, http.StatusNoContent)
+}

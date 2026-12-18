@@ -13,11 +13,15 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
@@ -818,4 +822,151 @@ func TestAChunkDuringTheFinishStaysOutOfTheBlob(t *testing.T) {
 		t.Errorf("the chunk after the finish answered %s, want 404", patched.Status)
 	}
 	r.wantBlob("team/app", data)
+}
+
+// loggedRegistry serves a registry over files, logging to lines, and
+// returns it with its Server.
+func loggedRegistry(t *testing.T, files Files, lines *logtest.Lines) (testRegistry, *Server) {
+	t.Helper()
+	s := New(files, clock.Real(), slog.New(lines))
+	srv := httptest.NewServer(s)
+	t.Cleanup(srv.Close)
+	return testRegistry{t, srv.URL}, s
+}
+
+// errorMessage is the message of the one error in body, the protocol's JSON.
+func errorMessage(t *testing.T, body []byte) string {
+	t.Helper()
+	var e errorsBody
+	if err := json.Unmarshal(body, &e); err != nil || len(e.Errors) != 1 {
+		t.Fatalf("the answer %s isn't one error in the protocol's JSON", body)
+	}
+	return e.Errors[0].Message
+}
+
+// fullDisk is a Files whose disk is full once a file opened to append to
+// holds size bytes: a write past them fails with ENOSPC, as a full disk's
+// does.
+type fullDisk struct {
+	Files
+	size int64
+}
+
+func (d fullDisk) Append(name string) (WriteFile, error) {
+	info, err := d.Files.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	f, err := d.Files.Append(name)
+	if err != nil {
+		return nil, err
+	}
+	return &fullFile{WriteFile: f, name: name, room: d.size - info.Size()}, nil
+}
+
+// fullFile is a file of a fullDisk, and the bytes it has room for.
+type fullFile struct {
+	WriteFile
+	name string
+	room int64
+}
+
+func (f *fullFile) Write(p []byte) (int, error) {
+	n, err := f.WriteFile.Write(p[:min(int64(len(p)), max(f.room, 0))])
+	f.room -= int64(n)
+	if err == nil && n < len(p) {
+		err = &fs.PathError{Op: "write", Path: f.name, Err: syscall.ENOSPC}
+	}
+	return n, err
+}
+
+// An upload that fills the disk is deleted at once, rather than kept a day
+// on every copy of the folder, and its client is told why in the protocol's
+// error, with a status whose message it shows.
+func TestAnUploadThatFillsTheDiskIsDeleted(t *testing.T) {
+	dir := t.TempDir()
+	lines := &logtest.Lines{}
+	r, _ := loggedRegistry(t, fullDisk{dirFiles(dir), 16}, lines)
+
+	location := r.startUpload("team/app")
+	resp, body := r.call("PATCH", location, []byte("ten bytes!"))
+	wantStatus(t, resp, body, http.StatusAccepted)
+	resp, body = r.call("PATCH", location, []byte("ten more.."))
+	wantError(t, resp, body, http.StatusRequestEntityTooLarge, "BLOB_UPLOAD_INVALID")
+	if got, want := errorMessage(t, body), "no space on the node in charge"; got != want {
+		t.Errorf("the full disk's error says %q, want %q", got, want)
+	}
+	resp, body = r.call("GET", location, nil)
+	wantError(t, resp, body, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN")
+
+	// Whole in the POST, too.
+	big := []byte("a blob larger than the disk's room")
+	resp, body = r.call("POST", "/v2/team/app/blobs/uploads/?digest="+sha(big), big)
+	wantError(t, resp, body, http.StatusRequestEntityTooLarge, "BLOB_UPLOAD_INVALID")
+
+	left, err := os.ReadDir(filepath.Join(dir, uploadsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range left {
+		t.Errorf("the full disk left the upload file %s", e.Name())
+	}
+	for _, line := range lines.Take() {
+		if !strings.HasPrefix(line, "WARN an upload filled the registry's disk, and was deleted") {
+			t.Errorf("logged %q, want a warning of the full disk alone", line)
+		}
+	}
+}
+
+// A call whose client goes away while it sends its body is the client's
+// failure, not the registry's: it is logged at INFO, not as an ERROR.
+func TestABodyCutShortIsTheClients(t *testing.T) {
+	lines := &logtest.Lines{}
+	r, s := loggedRegistry(t, dirFiles(t.TempDir()), lines)
+	location := r.startUpload("team/app")
+
+	gone := errors.New("the client went away")
+	for _, req := range []*http.Request{
+		httptest.NewRequest("PATCH", location, io.MultiReader(strings.NewReader("half a chunk"), iotest.ErrReader(gone))),
+		httptest.NewRequest("PUT", "/v2/team/app/manifests/1.0", io.MultiReader(strings.NewReader(`{"schema`), iotest.ErrReader(gone))),
+	} {
+		req.Header.Set("Content-Type", registry.OCIManifest)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		resp := rec.Result()
+		resp.Request = req
+		wantError(t, resp, rec.Body.Bytes(), http.StatusBadRequest, "SIZE_INVALID")
+	}
+	logged := lines.Take()
+	if len(logged) != 2 {
+		t.Errorf("logged %q, want a line for each call", logged)
+	}
+	for _, line := range logged {
+		if !strings.HasPrefix(line, "INFO a registry call's body was cut short") || !strings.Contains(line, "the client went away") {
+			t.Errorf("logged %q, want the body cut short, at INFO", line)
+		}
+	}
+}
+
+// brokenStat is a Files whose every Stat fails, as a broken disk's.
+type brokenStat struct{ Files }
+
+func (brokenStat) Stat(string) (fs.FileInfo, error) {
+	return nil, errors.New("the disk at /srv/registry is gone")
+}
+
+// A failure the protocol has no code for is answered 500 UNKNOWN, saying
+// only "internal error", as the daemon answers its own: the log has why,
+// and the client learns nothing of the node.
+func TestAFailureTellsTheClientNothing(t *testing.T) {
+	lines := &logtest.Lines{}
+	r, _ := loggedRegistry(t, brokenStat{dirFiles(t.TempDir())}, lines)
+	resp, body := r.call("GET", "/v2/team/app/blobs/uploads/6f1c2b0e-3d4a-4e5f-8a9b-0c1d2e3f4a5b", nil)
+	wantError(t, resp, body, http.StatusInternalServerError, CodeUnknown)
+	if got := errorMessage(t, body); got != "internal error" {
+		t.Errorf("the failure's answer says %q, want only %q", got, "internal error")
+	}
+	if logged := lines.Take(); len(logged) != 1 || !strings.HasPrefix(logged[0], "ERROR registry call failed") || !strings.Contains(logged[0], "the disk at /srv/registry is gone") {
+		t.Errorf("logged %q, want the failure, at ERROR", logged)
+	}
 }

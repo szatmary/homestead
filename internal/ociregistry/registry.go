@@ -41,9 +41,13 @@ const SyncEvery = 32 << 20
 // BlobGrace is how long a blob or manifest that nothing names is kept after
 // it was written: a push under way uploads its layers before the manifest
 // that names them. A finished blob keeps the age of its upload's last write,
-// as Files can't set a file's time: an upload left idle over BlobGrace, then
-// finished with no last chunk, may be swept before its manifest is put. That
-// push then fails with MANIFEST_BLOB_UNKNOWN, and a retry uploads it again.
+// as Files can't set a file's time. A push uploads its layers at once, and
+// its small ones finish long before a large one, so no blob is swept while
+// any upload was written within BlobGrace: a registry pushed to with no
+// pause as long frees no blob until one comes. An upload left idle over
+// BlobGrace, then finished with no last chunk, may still be swept before
+// its manifest is put. That push then fails with MANIFEST_BLOB_UNKNOWN, and
+// a retry uploads it again.
 const BlobGrace = time.Hour
 
 // UploadGrace is how long an unfinished upload is kept after its last write.
@@ -143,27 +147,54 @@ var routes = []struct {
 var ErrUnavailable = errors.New("the registry's folder can't be reached here any more")
 
 // ServeHTTP serves /v2/..., answering every failure with the protocol's
-// error. A failure the protocol has no code for is logged, and answered 500;
-// a folder that can't be reached any more (ErrUnavailable) is no failure of
-// the registry's, and is answered 503.
+// error. A failure the protocol has no code for is logged, and answered 500
+// saying only "internal error", as the daemon answers its own: the client
+// learns nothing of the node. Neither of these is a failure of the
+// registry's: a folder that can't be reached any more (ErrUnavailable),
+// answered 503; and a body that can't be read (bodyError), its client's,
+// logged at Info, and answered 400.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Docker's client reads it to know it talks to a version 2 registry.
 	w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
+	r.Body = clientBody{r.Body}
 	err := s.route(w, r)
 	if err == nil {
 		return
 	}
 	var pe *protocolError
+	var be *bodyError
 	switch {
 	case errors.As(err, &pe):
 	case errors.Is(err, ErrUnavailable):
 		pe = &protocolError{http.StatusServiceUnavailable, CodeUnavailable, err.Error()}
+	case errors.As(err, &be):
+		s.log.Info("a registry call's body was cut short", "method", r.Method, "path", r.URL.Path, "err", be.err)
+		// SIZE_INVALID, as the body is shorter than its client said it is.
+		pe = &protocolError{http.StatusBadRequest, codeSizeInvalid, be.Error()}
 	default:
 		s.log.Error("registry call failed", "method", r.Method, "path", r.URL.Path, "err", err)
-		pe = &protocolError{http.StatusInternalServerError, CodeUnknown, err.Error()}
+		pe = &protocolError{http.StatusInternalServerError, CodeUnknown, "internal error"}
 	}
 	WriteError(w, pe.status, pe.code, pe.message)
 }
+
+// clientBody is a call's body, whose read failures are its client's
+// (bodyError): its client went away, or sent the body wrong.
+type clientBody struct{ io.ReadCloser }
+
+func (b clientBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		err = &bodyError{err}
+	}
+	return n, err
+}
+
+// bodyError is a failure to read a call's body.
+type bodyError struct{ err error }
+
+func (e *bodyError) Error() string { return "the call's body was cut short: " + e.err.Error() }
+func (e *bodyError) Unwrap() error { return e.err }
 
 // WriteError answers status with the protocol's error of code and message:
 // the answer of every failure, and of a caller that answers for the

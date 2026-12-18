@@ -12,7 +12,8 @@ import (
 //   - the manifests no tag reaches and the blobs no kept manifest names, once
 //     BlobGrace has passed since they were written. A manifest younger than
 //     that is kept with what it names: a push under way puts an index's
-//     manifests before the index that names them.
+//     manifests before the index that names them. No blob goes while an
+//     upload was written within BlobGrace (uploadRecent).
 //   - the uploads UploadGrace after their last write;
 //   - the repositories left with neither tags nor manifests;
 //   - the temporary files a failure left, with the grace of their folder.
@@ -20,6 +21,10 @@ func (s *Server) Sweep(ctx context.Context) error {
 	s.named.Lock()
 	defer s.named.Unlock()
 	w := &sweeping{s: s, ctx: ctx, now: s.clock.Now(), blobs: map[digest]bool{}}
+	pushing, err := w.uploadRecent()
+	if err != nil {
+		return fmt.Errorf("sweeping the registry's uploads: %w", err)
+	}
 	repos, err := s.repositories()
 	if err != nil {
 		return err
@@ -42,12 +47,15 @@ func (s *Server) Sweep(ctx context.Context) error {
 			return fmt.Errorf("sweeping the registry: %s: %w", repo.name, err)
 		}
 	}
-	blobs, err := w.deleteExpired(blobsDir, BlobGrace, func(name string) bool {
-		d, ok := digestOfHex(name)
-		return ok && w.blobs[d]
-	})
-	if err != nil {
-		return fmt.Errorf("sweeping the registry's blobs: %w", err)
+	blobs := 0
+	if !pushing {
+		blobs, err = w.deleteExpired(blobsDir, BlobGrace, func(name string) bool {
+			d, ok := digestOfHex(name)
+			return ok && w.blobs[d]
+		})
+		if err != nil {
+			return fmt.Errorf("sweeping the registry's blobs: %w", err)
+		}
 	}
 	uploads, err := w.deleteExpired(uploadsDir, UploadGrace, func(string) bool { return false })
 	if err != nil {
@@ -70,6 +78,32 @@ type sweeping struct {
 	blobs map[digest]bool
 	// manifests and repositories count what the run deleted.
 	manifests, repositories int
+}
+
+// uploadRecent reports whether an upload was written within BlobGrace: a
+// push may be under way, whose blobs that finished long before its last
+// one are old, and named by no manifest yet (BlobGrace).
+func (w *sweeping) uploadRecent() (bool, error) {
+	entries, err := w.s.files.ReadDir(uploadsDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		info, err := e.Info()
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // cancelled since it was listed
+		}
+		if err != nil {
+			return false, err
+		}
+		if !w.expired(info, BlobGrace) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // mark returns the manifests of repo that are kept, those a tag reaches and

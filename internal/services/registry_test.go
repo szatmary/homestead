@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -473,4 +474,15 @@ func TestTheCopyInChargeSweepsTheRegistry(t *testing.T) {
 	sweep()
 	resp, body = l.call(http.MethodGet, upload, nil)
 	wantError(t, resp, body, http.StatusNotFound, "BLOB_UPLOAD_UNKNOWN")
+}
+
+// A file call's error keeps its errno, as an open file's call returns it
+// (openFile.call): the registry finds a full disk in a WRITE that failed
+// with ENOSPC, and deletes the upload (ociregistry's noSpace).
+func TestARegistryFileErrorKeepsItsErrno(t *testing.T) {
+	write := &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE}
+	err := syncedFiles{}.failed(fileError(write, &pb.FileCallResponse{Errno: uint32(syscall.ENOSPC)}, "uploads/an-upload"))
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Errorf("a WRITE that failed with ENOSPC is %v, which isn't ENOSPC", err)
+	}
 }
