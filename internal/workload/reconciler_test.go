@@ -1459,54 +1459,67 @@ func secretSpec(name, secret, valueID string) workload.Spec {
 	return s
 }
 
-// waitingForSecret is the detail of a container that names a secret this
-// node has no value for.
+// waitingForSecret is the detail of a container that names a secret the
+// node's list names no value ID of.
 const waitingForSecret = "waiting for a secret"
 
-// A container that names a secret this node has no value for is not
-// started, as one whose folders aren't ready: it is stopped, its file left
-// as it was, and blocked, waiting for a secret, while the others run as
-// ever. Once the node has the value, it starts at once; should the value go,
-// it stops again.
-func TestNoSecretValueStopsAndBlocks(t *testing.T) {
+// errKVAway is the error of a lookup of a value while the secret store
+// can't be reached.
+var errKVAway = errors.New("the secret store can't be reached now")
+
+// wantAsked fails the test unless the secrets looked up since the last
+// check are want, in order.
+func (x *harness) wantAsked(want ...string) {
+	x.t.Helper()
+	if got := x.values.Asked(); !slices.Equal(got, want) {
+		x.t.Errorf("the reconciler looked up %q, want %q", got, want)
+	}
+}
+
+// A lookup of a value that fails, as while no node that holds the store
+// answers, or the KV's copy in charge moves, never stops a container that
+// runs: the reconciler looks up no value to keep it running, and it stays
+// running, as the others do.
+func TestARunningSecretContainerKeepsRunningWhenLookupsFail(t *testing.T) {
 	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "token-1", "1")
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1"), spec("b", 1)})
+		x.start()
+		x.wantActions("Write a", "Write b", "Reload", "Restart a", "Restart b")
+		x.wantStatuses(running("a", t0, 0), running("b", t0, 0))
+
+		x.values.SetError(errKVAway)
+		x.after(workload.PassInterval)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write b", "Write a", "Write b")
+		x.wantStatuses(running("a", t0, 0), running("b", t0, 0))
+		x.wantAsked()
+	})
+}
+
+// A container may start once the list names a value ID of each secret it
+// names: until then, it is stopped, its file left as it was, and blocked,
+// waiting for a secret, while the others run as ever. It starts with no
+// lookup of its own, so even while lookups fail it is written and started:
+// Podman's own lookup at the start is what fails then, as any start can.
+func TestASecretContainerStartsOnceItsValueIDsAreListed(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.SetError(errKVAway)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", ""), spec("b", 1)})
 		x.start()
 		x.wantActions("Stop a", "Write b", "Reload", "Restart b")
 		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waitingForSecret}, running("b", t0, 0))
 		if _, ok := x.engine.Files()["a"]; ok {
-			x.t.Error("a's file is written while the node has no value for its secret")
+			x.t.Error("a's file is written while the list names no value ID of its secret")
 		}
 
-		x.values.Set("a/TOKEN", "token-1", "1")
-		x.after(workload.PassInterval)
-		x.wantActions("Write a", "Write b", "Reload", "Restart a")
-		x.wantStatuses(running("a", t0.Add(workload.PassInterval), 0), running("b", t0, 0))
-
-		x.values.Delete("a/TOKEN")
-		x.after(workload.PassInterval)
-		x.wantActions("Stop a", "Write b")
-		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waitingForSecret}, running("b", t0, 0))
-	})
-}
-
-// A list that names no value ID of a secret, made where it had no value,
-// names a Podman secret that is never made: the container waits for a
-// secret, though this node has a value now, until a list names its value ID.
-func TestNoSecretValueIDStopsAndBlocks(t *testing.T) {
-	reconcile(t, func(x *harness) {
-		x.values.Set("a/TOKEN", "token-1", "1")
-		x.r.SetChecks(workloadtest.CanRun)
-		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "")})
-		x.start()
-		x.wantActions("Stop a", "Reload")
-		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waitingForSecret})
-
-		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1"), spec("b", 1)})
 		x.settle()
-		x.wantActions("Write a", "Reload", "Restart a")
-		x.wantStatuses(running("a", t0, 0))
+		x.wantActions("Write a", "Write b", "Reload", "Restart a")
+		x.wantStatuses(running("a", t0, 0), running("b", t0, 0))
+		x.wantAsked()
 	})
 }
 
@@ -1514,7 +1527,6 @@ func TestNoSecretValueIDStopsAndBlocks(t *testing.T) {
 // restarts the container at once: it starts with the new value.
 func TestNewSecretValueRestarts(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.values.Set("a/TOKEN", "token-1", "1")
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
 		x.start()
@@ -1522,7 +1534,6 @@ func TestNewSecretValueRestarts(t *testing.T) {
 
 		x.after(workload.PassInterval)
 		x.wantActions("Write a")
-		x.values.Set("a/TOKEN", "token-2", "2")
 		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2")})
 		x.settle()
 		x.wantActions("Write a", "Reload", "Restart a")
@@ -1542,12 +1553,10 @@ func (x *harness) wantSecretSyncs(want ...map[string]string) {
 // The reconciler gives the engine the secrets its list's containers name,
 // each by its Podman secret's name, once, before it writes their files: a
 // file never names a Podman secret the engine lacks. A secret named by two
-// containers is one; one this node has no value for, whose container waits,
-// is left out.
+// containers is one; one the list names no value ID of, whose container
+// waits, is left out.
 func TestSyncsSecretsBeforeWritingFiles(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.values.Set("a/TOKEN", "token-1", "1")
-		x.values.Set("shared/KEY", "key-4", "4")
 		want := map[string]string{
 			workload.PodmanSecretName("a/TOKEN", "1"):    "a/TOKEN",
 			workload.PodmanSecretName("shared/KEY", "4"): "shared/KEY",
@@ -1585,14 +1594,12 @@ func TestSyncsSecretsWhenTheyChange(t *testing.T) {
 		x.start()
 		x.wantSecretSyncs(map[string]string{})
 
-		x.values.Set("a/TOKEN", "token-1", "1")
 		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1"), spec("b", 1)})
 		x.settle()
 		x.wantSecretSyncs(map[string]string{workload.PodmanSecretName("a/TOKEN", "1"): "a/TOKEN"})
 		x.after(workload.PassInterval)
 		x.wantSecretSyncs()
 
-		x.values.Set("a/TOKEN", "token-2", "2")
 		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2"), spec("b", 1)})
 		x.settle()
 		x.wantSecretSyncs(map[string]string{workload.PodmanSecretName("a/TOKEN", "2"): "a/TOKEN"})
@@ -1620,7 +1627,6 @@ func TestNoSecretSyncWithNoList(t *testing.T) {
 // are written and started all the same.
 func TestFailedSecretSyncIsRetried(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.values.Set("a/TOKEN", "token-1", "1")
 		first := map[string]string{workload.PodmanSecretName("a/TOKEN", "1"): "a/TOKEN"}
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
@@ -1629,14 +1635,12 @@ func TestFailedSecretSyncIsRetried(t *testing.T) {
 		x.wantActions("Write a", "Reload", "Restart a")
 
 		x.engine.SetSecretsError(errors.New("podman: exit status 125"))
-		x.values.Set("a/TOKEN", "token-2", "2")
 		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2")})
 		x.settle()
 		x.wantSecretSyncs(map[string]string{workload.PodmanSecretName("a/TOKEN", "2"): "a/TOKEN"})
 		x.wantActions("Write a", "Reload", "Restart a")
 		x.lines.Want(x.t, "ERROR giving the engine its containers' secrets failed err=podman: exit status 125")
 
-		x.values.Set("a/TOKEN", "token-1", "1")
 		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
 		x.settle()
 		x.wantSecretSyncs(first)
@@ -1704,72 +1708,46 @@ func (x *harness) wantDetail(want string) {
 	}
 }
 
-// A failed run's log shows only blanked with the values of its container's
-// secrets: while one has none, as when a value goes during a pass, the log
-// is not read, or not shown, and systemd's result alone shows.
-func TestFailedDetailWithNoValueIsWithheld(t *testing.T) {
+// A failed run's log is read once, blanked with the values its container's
+// secrets have then, fetched once for the run, and kept blanked alone: a
+// later pass shows it with no fetch, and a new value changes nothing it
+// shows. While the fetch fails, the log is not read, systemd's result alone
+// shows, and the fetch is tried again on the next pass.
+func TestAFailedRunIsBlankedOnceWithFetchedValues(t *testing.T) {
 	reconcile(t, func(x *harness) {
-		x.values.Set("a/TOKEN", "s3cr3t", "1")
 		a := secretSpec("a", "a/TOKEN", "1")
 		x.engine.Install(a, failedUnit(run1))
 		x.engine.SetStartsTo("a", "failed")
 		x.engine.SetFailedRun("a", []string{"token s3cr3t"})
-		goes := func(context.Context) error {
-			x.values.Delete("a/TOKEN")
-			return nil
-		}
-		x.engine.During("State a", goes)
+		x.values.SetError(errKVAway)
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{a})
 		x.start()
 		x.wantActions("Write a", "Reload", "Start a")
 		x.wantDetail("failed (exit-code)")
+		x.wantAsked("a/TOKEN")
 
-		x.engine.During("State a", nil)
+		x.values.SetError(nil)
 		x.values.Set("a/TOKEN", "s3cr3t", "1")
 		x.after(workload.PassInterval)
 		x.wantActions("Write a", "FailedRun a")
 		x.wantDetail("failed: token ••••")
+		x.wantAsked("a/TOKEN")
 
-		x.engine.During("State a", goes)
+		x.values.Set("a/TOKEN", "t0ken-2", "2")
 		x.after(workload.PassInterval)
-		x.wantDetail("failed (exit-code)")
+		x.values.SetError(errKVAway)
+		x.after(workload.PassInterval)
+		x.wantActions("Write a", "Write a")
+		x.wantDetail("failed: token ••••")
+		x.wantAsked()
 	})
 }
 
-// A failed run's log is kept only blanked with the values its container's
-// secrets had when it was read, which its run was given: once a value
-// changes, the old one never shows. While the value is of another value ID
-// than the list names, as on a node that holds a store between a secret's
-// change and its new list, what the run was given is not known, and
-// systemd's result alone shows.
-func TestFailedDetailBlanksWithTheValuesItWasReadWith(t *testing.T) {
-	reconcile(t, func(x *harness) {
-		x.values.Set("a/TOKEN", "token-1", "1")
-		a := secretSpec("a", "a/TOKEN", "1")
-		x.engine.Install(a, failedUnit(run1))
-		x.engine.SetStartsTo("a", "failed")
-		x.engine.SetFailedRun("a", []string{"bad token token-1"})
-		x.r.SetChecks(workloadtest.CanRun)
-		x.r.SetList([]workload.Spec{a})
-		x.start()
-		x.wantDetail("failed: bad token ••••")
-
-		x.values.Set("a/TOKEN", "token-2", "2")
-		x.after(workload.PassInterval)
-		x.wantDetail("failed (exit-code)")
-
-		// The fake's restart keeps run1, so the new list's pass shows it again,
-		// with the new value: the old is blanked already.
-		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2")})
-		x.settle()
-		x.wantDetail("failed: bad token ••••")
-	})
-}
-
-// A failed run whose log was not read while this node's value of a secret
-// is of the value ID the list names is not read while it isn't: which value
-// the run was given is not known.
+// A failed run's log is not read while the lookup gives a value of another
+// ID than the list names, as on a node that holds a store between a
+// secret's change and its new list: which value the run was given is not
+// known.
 func TestFailedDetailWithheldWhileTheValueIsNotTheListsValueID(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.values.Set("a/TOKEN", "token-2", "2")
@@ -1801,8 +1779,6 @@ func TestNoListYetHoldsAContainerThatNamesASecret(t *testing.T) {
 		x.wantActions()
 		x.wantStatuses(workload.Status{Name: "a", State: workload.StateBlocked, Detail: waitingForSecret}, running("b", before, 0))
 
-		x.values.Set("a/TOKEN", "s3cr3t", "1")
-		x.values.Set("b/TOKEN", "t0ken", "1")
 		x.r.SetList([]workload.Spec{a, b})
 		x.settle()
 		x.wantActions("Write a", "Write b", "Reload", "Start a") // the first list's pass reloads (reloadDue)

@@ -38,6 +38,8 @@ const (
 	PeerServiceRenewCertProcedure = "/homestead.v1.PeerService/RenewCert"
 	// PeerServiceMembersProcedure is the procedure name of the PeerService's Members RPC.
 	PeerServiceMembersProcedure = "/homestead.v1.PeerService/Members"
+	// PeerServiceSecretValueProcedure is the procedure name of the PeerService's SecretValue RPC.
+	PeerServiceSecretValueProcedure = "/homestead.v1.PeerService/SecretValue"
 	// PeerServiceLeaveProcedure is the procedure name of the PeerService's Leave RPC.
 	PeerServiceLeaveProcedure = "/homestead.v1.PeerService/Leave"
 	// PeerServiceMoveSyncedOffProcedure is the procedure name of the PeerService's MoveSyncedOff RPC.
@@ -99,6 +101,13 @@ var (
 			StreamType: connect.StreamTypeServer,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Members"),
 			Procedure:  PeerServiceMembersProcedure,
+		}
+	})
+	peerServiceSecretValueSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("SecretValue"),
+			Procedure:  PeerServiceSecretValueProcedure,
 		}
 	})
 	peerServiceLeaveSpec = sync.OnceValue(func() connect.Spec {
@@ -164,14 +173,31 @@ type PeerServiceClient interface {
 	// its own store, to any approved member. The first message carries the list
 	// as the responder holds it, and each later one the whole list again, after
 	// a node, workload, assignment, erase, share, synced or secret record
-	// changes. The list carries the values of the secrets that the containers
-	// assigned to the caller name, opened, and of no other secret: never one of
-	// the cluster's own, which no container may name. Every end of the stream
-	// carries a code: PermissionDenied once the caller is no longer an approved
-	// member, Unavailable when the responder's store closes or the responder
-	// stops, or when it can't open one of those values, and
-	// FailedPrecondition from a worker, which holds no list to serve.
+	// changes. The list carries the value ID of each secret that the
+	// containers assigned to the caller name, as its record holds it, and no
+	// value: the caller asks for a value when it needs one (SecretValue).
+	// Every end of the stream carries a code: PermissionDenied once the caller
+	// is no longer an approved member, Unavailable when the responder's store
+	// closes or the responder stops, and FailedPrecondition from a worker,
+	// which holds no list to serve.
 	Members(context.Context, *v1.MembersRequest) (PeerServiceMembersClientStream, error)
+	// SecretValue returns the value of a container's secret, opened, and its
+	// value ID, as the responder reads it from the KV, to a worker whose
+	// container names the secret, as Podman looks it up at the container's
+	// start. Only a node that holds the store answers, and only for a secret
+	// that a container assigned to the caller names: never one of the
+	// cluster's own, which no container may name. No error holds a value.
+	//
+	//   Refusal                                                Code
+	//   no container assigned to the caller names the secret   PermissionDenied
+	//   no record has the secret                               NotFound
+	//   the KV lost the value: "the value of <name> is lost:   FailedPrecondition
+	//     set it again"; the responder is a worker, which
+	//     holds no store
+	//   the KV can't be reached, as while its copy in charge   Unavailable
+	//     moves; the responder can't open the value yet, as
+	//     one promoted waits for its data key
+	SecretValue(context.Context, *v1.SecretValueRequest) (*v1.SecretValueResponse, error)
 	// Leave asks the leader to remove the caller from the cluster (spec §12,
 	// "Leaving and removal"): the leader records it as REMOVED, under the rule
 	// that the last leader-eligible node is never removed. Like RenewCert, only
@@ -294,14 +320,31 @@ type PeerServiceHandler interface {
 	// its own store, to any approved member. The first message carries the list
 	// as the responder holds it, and each later one the whole list again, after
 	// a node, workload, assignment, erase, share, synced or secret record
-	// changes. The list carries the values of the secrets that the containers
-	// assigned to the caller name, opened, and of no other secret: never one of
-	// the cluster's own, which no container may name. Every end of the stream
-	// carries a code: PermissionDenied once the caller is no longer an approved
-	// member, Unavailable when the responder's store closes or the responder
-	// stops, or when it can't open one of those values, and
-	// FailedPrecondition from a worker, which holds no list to serve.
+	// changes. The list carries the value ID of each secret that the
+	// containers assigned to the caller name, as its record holds it, and no
+	// value: the caller asks for a value when it needs one (SecretValue).
+	// Every end of the stream carries a code: PermissionDenied once the caller
+	// is no longer an approved member, Unavailable when the responder's store
+	// closes or the responder stops, and FailedPrecondition from a worker,
+	// which holds no list to serve.
 	Members(context.Context, *v1.MembersRequest, PeerServiceMembersServerStream) error
+	// SecretValue returns the value of a container's secret, opened, and its
+	// value ID, as the responder reads it from the KV, to a worker whose
+	// container names the secret, as Podman looks it up at the container's
+	// start. Only a node that holds the store answers, and only for a secret
+	// that a container assigned to the caller names: never one of the
+	// cluster's own, which no container may name. No error holds a value.
+	//
+	//   Refusal                                                Code
+	//   no container assigned to the caller names the secret   PermissionDenied
+	//   no record has the secret                               NotFound
+	//   the KV lost the value: "the value of <name> is lost:   FailedPrecondition
+	//     set it again"; the responder is a worker, which
+	//     holds no store
+	//   the KV can't be reached, as while its copy in charge   Unavailable
+	//     moves; the responder can't open the value yet, as
+	//     one promoted waits for its data key
+	SecretValue(context.Context, *v1.SecretValueRequest) (*v1.SecretValueResponse, error)
 	// Leave asks the leader to remove the caller from the cluster (spec §12,
 	// "Leaving and removal"): the leader records it as REMOVED, under the rule
 	// that the last leader-eligible node is never removed. Like RenewCert, only
@@ -349,6 +392,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceReplicateSpec(), Handler: adapter.replicate},
 		connect.Method{Spec: peerServiceRenewCertSpec(), Handler: adapter.renewCert},
 		connect.Method{Spec: peerServiceMembersSpec(), Handler: adapter.members},
+		connect.Method{Spec: peerServiceSecretValueSpec(), Handler: adapter.secretValue},
 		connect.Method{Spec: peerServiceLeaveSpec(), Handler: adapter.leave},
 		connect.Method{Spec: peerServiceMoveSyncedOffSpec(), Handler: adapter.moveSyncedOff},
 		connect.Method{Spec: peerServiceIssueSetupCodeSpec(), Handler: adapter.issueSetupCode},
@@ -410,6 +454,10 @@ func (UnimplementedPeerServiceHandler) RenewCert(context.Context, *v1.RenewCertR
 
 func (UnimplementedPeerServiceHandler) Members(context.Context, *v1.MembersRequest, PeerServiceMembersServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Members is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) SecretValue(context.Context, *v1.SecretValueRequest) (*v1.SecretValueResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.SecretValue is not implemented")
 }
 
 func (UnimplementedPeerServiceHandler) Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error) {
@@ -474,6 +522,14 @@ func (c *peerServiceClient) Members(ctx context.Context, req *v1.MembersRequest)
 		return PeerServiceMembersClientStream{}, err
 	}
 	return PeerServiceMembersClientStream{stream: stream}, nil
+}
+
+func (c *peerServiceClient) SecretValue(ctx context.Context, req *v1.SecretValueRequest) (*v1.SecretValueResponse, error) {
+	var res v1.SecretValueResponse
+	if err := c.client.CallUnary(ctx, peerServiceSecretValueSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *peerServiceClient) Leave(ctx context.Context, req *v1.LeaveRequest) (*v1.LeaveResponse, error) {
@@ -564,6 +620,18 @@ func (h peerServiceHandler) members(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	return h.svc.Members(ctx, &req, PeerServiceMembersServerStream{stream: stream})
+}
+
+func (h peerServiceHandler) secretValue(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SecretValueRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SecretValue(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h peerServiceHandler) leave(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

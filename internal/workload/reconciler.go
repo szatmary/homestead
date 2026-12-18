@@ -58,9 +58,9 @@ const noStorageClient = "waiting for its storage: the storage client doesn't ans
 // has no list yet, which alone says what to mount (runInstalled).
 const noListYet = "waiting for its storage: no list yet"
 
-// noSecretValue is the detail of a container that names a secret this node
-// has no value for, as a worker that has not heard from a node that holds a
-// store since it started (hold), or no list yet (runInstalled).
+// noSecretValue is the detail of a container that names a secret the
+// node's list names no value ID of (hold), or that names one while the node
+// has no list yet (runInstalled).
 const noSecretValue = "waiting for a secret"
 
 // defaultPortStart is the lowest unprivileged port when the node cannot say.
@@ -76,8 +76,9 @@ const defaultPortStart = 1024
 // Until SetChecks, it does not know whether the node can run containers:
 // it touches nothing, and reports nothing. Until SetList, the node has no
 // list yet, which is never taken for an empty one (step 1). A container that
-// names a secret is started only once the node has the secret's value
-// (SecretValues), and is stopped when it hasn't.
+// names a secret is started only once the list names a value ID of each
+// secret it names; a lookup of a value (SecretValues), which only blanks a
+// failed run's log, never stops it.
 type Reconciler struct {
 	engine  Engine
 	storage Storage
@@ -139,9 +140,9 @@ type container struct {
 	// container is in the list (spec §5.11).
 	failure *failure
 	// secrets are the secrets it names, as the list last gave it, with the
-	// IDs of their values (blanker). Before a list there are none: a
-	// pass with no list runs only a container whose file names none, so no
-	// log of a run given a value is read before the list says which
+	// IDs of their values (blanker). Before a list there are none: a pass
+	// with no list runs only a container whose file names none, so no log
+	// of a run given a value is read before the list says which
 	// (runInstalled).
 	secrets []SecretUse
 }
@@ -149,11 +150,11 @@ type container struct {
 // failure is the log of one run of a container's unit that failed.
 type failure struct {
 	invocation string   // the run's invocation ID
-	lines      []string // the last lines it wrote, as FailedRun read them, with the secrets' values as they were then blanked (blanker)
+	lines      []string // the last lines it wrote, as FailedRun read them, with the values of the container's secrets blanked (blanker)
 }
 
 // NewReconciler returns the Reconciler of e, whose containers' folders s
-// mounts, and whose secrets' values v has. It logs the failures of e's
+// mounts, and whose secrets' values v looks up. It logs the failures of e's
 // calls, and of s's, to log, at Error, once until their error changes, and
 // their ends at Info.
 func NewReconciler(e Engine, s Storage, v SecretValues, c clock.Clock, log *slog.Logger) *Reconciler {
@@ -424,9 +425,9 @@ func (r *Reconciler) waitForList(ctx context.Context, name string, c *container,
 // container in list. The containers that left the list are removed before
 // the folders are mounted, so that their units stop while their folders are
 // still there, and the engine is given the list's secrets before any file is
-// written (syncSecrets). A container that names a secret this node has no
-// value for, or whose folders aren't ready, is stopped, and its file left as
-// it is, until it has, or they are (hold).
+// written (syncSecrets). A container that names a secret the list names no
+// value ID of, or whose folders aren't ready, is stopped, and its file left
+// as it is, until the list names one, or they are (hold).
 func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	o := newOutcome()
 	listed := make(map[string]bool, len(list))
@@ -467,7 +468,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
 			continue
 		}
-		if !r.hasValues(s) {
+		if !s.hasValueIDs() {
 			o.add(r.hold(ctx, s.Name, c, noSecretValue))
 			continue
 		}
@@ -540,9 +541,9 @@ func (r *Reconciler) syncSecrets(ctx context.Context, list []Spec, o *outcome) {
 }
 
 // wantedSecrets returns the Podman secret of each secret that a container
-// of list names, of the value ID the node knows, by its name
-// (PodmanSecretName): the secret it is for. A secret the node knows no
-// value ID of, whose containers wait for it (hasValues), has none.
+// of list names, of the value ID the list names, by its name
+// (PodmanSecretName): the secret it is for. A secret the list names no
+// value ID of, whose containers wait for it (hasValueIDs), has none.
 func wantedSecrets(list []Spec) map[string]string {
 	wanted := map[string]string{}
 	for _, s := range list {
@@ -555,26 +556,18 @@ func wantedSecrets(list []Spec) map[string]string {
 	return wanted
 }
 
-// hasValues says whether this node has the value of each secret that s
-// names, and the list names its value ID: a list made where the secret had
-// no value names none, and so a Podman secret that is never made
-// (wantedSecrets).
-func (r *Reconciler) hasValues(s Spec) bool {
-	for _, use := range s.Secrets {
-		if use.ValueID == "" {
-			return false
-		}
-		if _, _, ok := r.values.Value(use.Name); !ok {
-			return false
-		}
-	}
-	return true
+// hasValueIDs says whether the list names a value ID of each secret that s
+// names: a secret with no record has none, and its Podman secret is never
+// made (wantedSecrets). It looks up no value: Podman looks each up as the
+// container starts.
+func (s Spec) hasValueIDs() bool {
+	return !slices.ContainsFunc(s.Secrets, func(use SecretUse) bool { return use.ValueID == "" })
 }
 
 // hold stops the unit of the container name, which can't run yet, and
 // returns its status: blocked, with detail, why: its folders aren't ready,
-// or this node has no value for a secret it names. Once it can run, it is
-// started at once, which is no restart of its own (restartNow).
+// or the list names no value ID of a secret it names. Once it can run, it
+// is started at once, which is no restart of its own (restartNow).
 func (r *Reconciler) hold(ctx context.Context, name string, c *container, detail string) (Status, error) {
 	if err := r.engine.Stop(ctx, name); err != nil {
 		return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("stop its unit while it waits (%s): %w", detail, err)
@@ -699,19 +692,17 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 // failedDetail says why the container's unit, u, which failed, did: "failed: "
 // and the last lines its run wrote to its logs, with the values of its
 // secrets blanked (blanker). The logs are read once per run, which the
-// invocation ID tells apart, and kept only blanked with the values as they
-// were then: those the run was given. They are blanked again with the values
-// as they are when shown. A log that cannot be read, or a unit with no run,
-// is said, with systemd's result beside it, and is tried again on the next
-// pass. While the node has not the value of a secret the container names,
-// of the value ID the list names, at either time, systemd's result alone is
-// said (withheld).
+// invocation ID tells apart, blanked as they are read, and kept only
+// blanked: they are shown as they are kept. A log that cannot be read, or a
+// unit with no run, is said, with systemd's result beside it, and is tried
+// again on the next pass; so is a run whose secrets' values the lookup
+// can't give, whose log is not read (withheld).
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
 	if strings.Trim(u.InvocationID, "0") == "" {
 		return unreadable(errors.New("the unit has no invocation ID"), u)
 	}
 	if c.failure == nil || c.failure.invocation != u.InvocationID {
-		blank, ok := r.blanker(c.secrets)
+		blank, ok := r.blanker(ctx, c.secrets)
 		if !ok {
 			return withheld(u)
 		}
@@ -721,15 +712,11 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 		}
 		c.failure = &failure{invocation: u.InvocationID, lines: blank(lines)}
 	}
-	blank, ok := r.blanker(c.secrets)
-	if !ok {
-		return withheld(u)
-	}
-	return "failed: " + strings.Join(blank(c.failure.lines), "\n")
+	return "failed: " + strings.Join(c.failure.lines, "\n")
 }
 
 // withheld is the detail of a failed unit whose run's log is not shown: the
-// values of its container's secrets, which the log may hold, are not known
+// values its run was given, which the log may hold, could not be looked up
 // (blanker).
 func withheld(u UnitState) string {
 	return fmt.Sprintf("failed (%s)", u.Result)
@@ -738,19 +725,20 @@ func withheld(u UnitState) string {
 // secretRedaction stands in a failure report for a secret's value.
 const secretRedaction = "••••"
 
-// blanker returns blank, which returns lines with each value of the secrets
-// that uses name, as this node has it now, replaced by secretRedaction,
-// wherever it appears: each line of the value, since a log splits one that
-// spans lines. ok is false if the node has no value of one of them, or not
-// the one of the value ID uses names, as a node that holds a store has
-// between a secret's change and its new list: which value a run was given
-// is then not known. A line of a value that holds only white space is not
-// blanked, nor is a value printed encoded, as in base64, which is not found.
-func (r *Reconciler) blanker(uses []SecretUse) (blank func(lines []string) []string, ok bool) {
+// blanker looks up the value of each secret that uses names, once, and
+// returns blank, which returns lines with each of those values replaced by
+// secretRedaction, wherever it appears: each line of the value, since a log
+// splits one that spans lines. The values live only as long as blank. ok
+// is false if a lookup fails, or gives a value of another ID than uses
+// names, as on a node that holds a store between a secret's change and its
+// new list: which value a run was given is then not known. A line of a
+// value that holds only white space is not blanked, nor is a value printed
+// encoded, as in base64, which is not found.
+func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (blank func(lines []string) []string, ok bool) {
 	var pieces []string
 	for _, use := range uses {
-		value, valueID, has := r.values.Value(use.Name)
-		if !has || valueID != use.ValueID {
+		value, valueID, err := r.values.Value(ctx, use.Name)
+		if err != nil || valueID != use.ValueID {
 			return nil, false
 		}
 		for piece := range strings.Lines(string(value)) {

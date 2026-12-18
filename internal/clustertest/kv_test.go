@@ -182,9 +182,9 @@ func TestAPlannedRemoveMovesTheKVsCharge(t *testing.T) {
 
 // A container that names a secret runs once the secret is set, on a node
 // that holds the store, which reads the value from the KV, and on a worker,
-// whose member list carries it; each names the Podman secret of the value
-// ID that the secret's record holds, whose file in the KV holds the value,
-// sealed. The value is set through the API of a leader whose copy of the
+// whose member list names the value's ID; each names the Podman secret of
+// the value ID that the secret's record holds, whose file in the KV holds
+// the value, sealed. The value is set through the API of a leader whose copy of the
 // KV's folder isn't in charge, so the leader's daemon puts it through the
 // node whose copy is; and the leader, too, reads it from there to run its
 // container. A new value is a new Podman secret, and each container starts
@@ -254,6 +254,55 @@ func TestASecretContainerRunsOnAStoreNode(t *testing.T) {
 				t.Errorf("with a new value, %s called %q, want %s started again", n.Name, calls, name)
 			}
 		}
+	})
+}
+
+// A container that names a secret runs on a worker, whose member list names
+// the value ID alone: the worker keeps no value, and asks the node it
+// follows for it at each lookup, as Podman's at the container's start, with
+// the peer call. A worker refuses that call itself: it holds no store. With
+// the leader stopped, the worker asks the node it follows then, which reads
+// the value from the KV, whose copy in charge is its own.
+func TestASecretContainerRunsOnAWorker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := kvCluster(t)
+		all := []*Node{a, b, w}
+		c.Advance(probation)
+		updateNode(t, a, b, func(rec *pb.NodeRecord) { rec.Priority = pb.Priority_PRIORITY_PREFER })
+		c.Eventually(leads(b, all...), "the member made PREFER does not lead")
+		c.Advance(oneRound) // the others follow the new leader
+		c.awaitKV(t, b, a)
+
+		const secret = "app1/DB_PASSWORD"
+		writeWorkload(t, b, "app1", fmt.Appendf(nil, "[Homestead]\nNodes=%s\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=%s,type=env,target=DB_PASSWORD\n", w.Core.ID(), secret))
+		c.Eventually(func() bool { return slices.Equal(assignedTo(t, b, "app1"), []uuid.UUID{w.Core.ID()}) }, "app1 is not placed on "+w.Name)
+		public := c.publicAPI(t, browserAddr, b)
+		if _, err := public.secrets.Set(withToken(t.Context(), newToken(t, b, auth.ScopeWrite)), &pb.SecretsServiceSetRequest{Name: secret, Value: []byte("db-9902")}); err != nil {
+			t.Fatalf("SecretsService.Set through %s = %v", b.Name, err)
+		}
+		podman := workload.PodmanSecretName(secret, secretValueID(t, b, secret))
+		c.Eventually(func() bool {
+			return runs(w, "app1")() && bytes.Contains(w.engine.Files()["app1"], []byte("Secret="+podman+","))
+		}, w.Name+" does not run app1 with the Podman secret of the value ID")
+		lookup := func() bool {
+			value, err := w.Core.LocalSecretValue(t.Context(), secret)
+			return err == nil && string(value) == "db-9902"
+		}
+		if !lookup() {
+			value, err := w.Core.LocalSecretValue(t.Context(), secret)
+			t.Fatalf("%s's lookup of %s = %q, %v; want the value, from %s", w.Name, secret, value, err, b.Name)
+		}
+
+		asked := c.peerService(t, b.addr, nodeCertificate(t, b), b, w.addr)
+		_, err := asked.SecretValue(transport.WithPeer(t.Context(), w.Core.ID()), &pb.SecretValueRequest{Name: secret})
+		if connect.CodeOf(err) != connect.CodeFailedPrecondition {
+			t.Errorf("%s asked for a value = %v, want FailedPrecondition: it holds no store", w.Name, err)
+		}
+
+		c.Stop(b)
+		c.Advance(11 * time.Second)
+		c.Eventually(leads(a, a, w), "the other leader-eligible node does not take over")
+		c.Eventually(lookup, w.Name+" gets no value from "+a.Name+" once the leader stopped")
 	})
 }
 

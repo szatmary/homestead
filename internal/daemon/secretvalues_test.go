@@ -1,12 +1,9 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"log/slog"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -16,12 +13,12 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
-	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/logtest"
-	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 )
 
 // writeSecret has core, which leads, set value as the secret name, as the
@@ -74,94 +71,36 @@ func writeUnheld(t *testing.T, core *Core, dk secrets.DataKey, name, value strin
 	}
 }
 
-// wantValue fails the test unless core has value for the secret name,
-// under valueID.
+// wantValue fails the test unless core's lookup gives value for the secret
+// name, under valueID.
 func wantValue(t *testing.T, core *Core, name, value, valueID string) {
 	t.Helper()
-	if got, id, ok := core.secretValues.Value(name); !ok || string(got) != value || id != valueID {
-		t.Errorf("the value of %s = %q under %q, %v; want %q under %q", name, got, id, ok, value, valueID)
+	if got, id, err := core.secretValues.Value(t.Context(), name); err != nil || string(got) != value || id != valueID {
+		t.Errorf("the value of %s = %q under %q, %v; want %q under %q", name, got, id, err, value, valueID)
 	}
 }
 
-// wantNoValue fails the test unless core has no value for the secret name.
-func wantNoValue(t *testing.T, core *Core, name string) {
+// wantNoValue fails the test unless core's lookup of the secret name fails
+// with code, and gives no value.
+func wantNoValue(t *testing.T, core *Core, name string, code connect.Code) {
 	t.Helper()
-	if got, id, ok := core.secretValues.Value(name); ok || got != nil || id != "" {
-		t.Errorf("the value of %s = %q under %q, %v; want none", name, got, id, ok)
-	}
-}
-
-// A worker has the values of the latest member list it took, which replace
-// the last list's whole: a value the new list lacks is gone.
-func TestWorkerKeepsTheValuesOfItsLatestList(t *testing.T) {
-	fake := clock.NewFake(start)
-	first, _ := bootstrapped(t, fake)
-	worker, _ := newWorker(t, first, fake)
-	wantNoValue(t, worker, "mediaserver/CLAIM_TOKEN")
-
-	list := memberListOf(t, first)
-	list.SecretValues = map[string]join.SecretValue{
-		"mediaserver/CLAIM_TOKEN":   {Value: []byte("claim-4471"), ValueID: "1"},
-		"immich-server/DB_PASSWORD": {Value: []byte("db-9902"), ValueID: "1"},
-	}
-	if err := worker.takeMembers(list); err != nil {
-		t.Fatal(err)
-	}
-	wantValue(t, worker, "mediaserver/CLAIM_TOKEN", "claim-4471", "1")
-	wantValue(t, worker, "immich-server/DB_PASSWORD", "db-9902", "1")
-
-	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-5582"), ValueID: "2"}}
-	if err := worker.takeMembers(list); err != nil {
-		t.Fatal(err)
-	}
-	wantValue(t, worker, "mediaserver/CLAIM_TOKEN", "claim-5582", "2")
-	wantNoValue(t, worker, "immich-server/DB_PASSWORD")
-}
-
-// A worker saves its member list in members.json, and never a value the list
-// carries, in any encoding.
-func TestWorkerSavesNoValueInItsMemberList(t *testing.T) {
-	fake := clock.NewFake(start)
-	first, _ := bootstrapped(t, fake)
-	worker, dir := newWorker(t, first, fake)
-	before, err := os.ReadFile(nodefiles.MembersPath(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const value = "zebra-quartz-7731"
-	list := memberListOf(t, first)
-	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte(value), ValueID: "1"}}
-	if err := worker.takeMembers(list); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := os.ReadFile(nodefiles.MembersPath(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Equal(saved, before) {
-		t.Fatal("the worker did not save the new member list, so the test shows nothing")
-	}
-	for _, encoded := range []string{value, base64.StdEncoding.EncodeToString([]byte(value)), base64.RawURLEncoding.EncodeToString([]byte(value))} {
-		if bytes.Contains(saved, []byte(encoded)) {
-			t.Errorf("members.json holds the value, as %q:\n%s", encoded, saved)
-		}
-	}
-	if bytes.Contains(saved, []byte("mediaserver/CLAIM_TOKEN")) {
-		t.Errorf("members.json names the secret:\n%s", saved)
+	if got, id, err := core.secretValues.Value(t.Context(), name); connect.CodeOf(err) != code || got != nil || id != "" {
+		t.Errorf("the value of %s = %q under %q, %v; want none, and %v", name, got, id, err, code)
 	}
 }
 
 // A node that holds a store reads a value from the KV at each call, through
 // its record, so a new value is had at once, with the value ID its record
-// holds, under which the KV keeps it. One it can't open, as one sealed under
-// a data key it does not hold, it has no value for; nor one with no record.
+// holds, under which the KV keeps it. One it can't open yet, as one sealed
+// under a data key it does not hold, is Unavailable; one with no record is
+// NotFound.
 func TestAStoreNodeReadsAValueFromTheKV(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	kv := serveKV(t, core)
 	writeSecret(t, core, "mediaserver/CLAIM_TOKEN", "claim-4471")
 	first := secretValueID(t, core, "mediaserver/CLAIM_TOKEN")
-	if got, id, err := core.secretValue(t.Context(), "mediaserver/CLAIM_TOKEN"); err != nil || string(got) != "claim-4471" || id != first {
-		t.Fatalf("secretValue = %q under %q, %v; want %q under %q", got, id, err, "claim-4471", first)
+	if got, id, err := core.SecretValue(t.Context(), "mediaserver/CLAIM_TOKEN"); err != nil || string(got) != "claim-4471" || id != first {
+		t.Fatalf("SecretValue = %q under %q, %v; want %q under %q", got, id, err, "claim-4471", first)
 	}
 	if !slices.Contains(kv.IDs(), first) {
 		t.Fatalf("the KV holds %q, want the value's file %s", kv.IDs(), first)
@@ -174,8 +113,8 @@ func TestAStoreNodeReadsAValueFromTheKV(t *testing.T) {
 	wantValue(t, core, "mediaserver/CLAIM_TOKEN", "claim-5582", second)
 
 	writeUnheld(t, core, secrets.NewDataKey(), "immich-server/DB_PASSWORD", "db-9902")
-	wantNoValue(t, core, "immich-server/DB_PASSWORD")
-	wantNoValue(t, core, "missing")
+	wantNoValue(t, core, "immich-server/DB_PASSWORD", connect.CodeUnavailable)
+	wantNoValue(t, core, "missing", connect.CodeNotFound)
 }
 
 // A secret whose record names a file the KV no longer holds says its value
@@ -201,9 +140,9 @@ func TestALostValueSaysSo(t *testing.T) {
 	writeSecret(t, core, "app1/DB_PASSWORD", "db-9902")
 	kv.Remove(secretValueID(t, core, "app1/DB_PASSWORD"))
 	for range 2 {
-		_, _, err := core.secretValue(t.Context(), "app1/DB_PASSWORD")
-		if !errors.Is(err, errValueLost) || err.Error() != "the value of app1/DB_PASSWORD is lost: set it again" {
-			t.Fatalf("secretValue of a lost value = %v, want errValueLost, saying %q", err, "the value of app1/DB_PASSWORD is lost: set it again")
+		_, _, err := core.SecretValue(t.Context(), "app1/DB_PASSWORD")
+		if cerr, ok := errors.AsType[*connect.Error](err); !ok || !errors.Is(err, errValueLost) || cerr.Code() != connect.CodeFailedPrecondition || cerr.Message() != "the value of app1/DB_PASSWORD is lost: set it again" {
+			t.Fatalf("SecretValue of a lost value = %v, want errValueLost, FailedPrecondition, saying %q", err, "the value of app1/DB_PASSWORD is lost: set it again")
 		}
 	}
 	wantOneLogLine(t, lines, "ERROR", "app1/DB_PASSWORD")
@@ -257,8 +196,8 @@ func TestStoreNodeLogsAValueWaitingForItsKeyAtInfo(t *testing.T) {
 	}
 	wantSecretLogLines()
 
-	wantNoValue(t, core, "immich-server/DB_PASSWORD")
-	wantNoValue(t, core, "immich-server/DB_PASSWORD")
+	wantNoValue(t, core, "immich-server/DB_PASSWORD", connect.CodeUnavailable)
+	wantNoValue(t, core, "immich-server/DB_PASSWORD", connect.CodeUnavailable)
 	wantSecretLogLines("INFO")
 
 	wk, wrap, err := secrets.WrapRecord(dk, core.ClusterFingerprint(), core.ID(), core.id.WrapKey.PublicKey())
@@ -272,25 +211,6 @@ func TestStoreNodeLogsAValueWaitingForItsKeyAtInfo(t *testing.T) {
 	wantSecretLogLines("INFO")
 	if err := core.Close(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// A worker promoted to leader-eligible drops the values it kept as a
-// worker: it reads each through its store from then on.
-func TestPromotedWorkerDropsItsValues(t *testing.T) {
-	fake := clock.NewFake(start)
-	first, _ := bootstrapped(t, fake)
-	worker, _ := newWorker(t, first, fake)
-	change := promotion(t, first, worker)
-	worker.secretValues.take(map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), ValueID: "1"}})
-	if err := change.make(); err != nil {
-		t.Fatal(err)
-	}
-	worker.secretValues.mu.Lock()
-	listed := worker.secretValues.listed
-	worker.secretValues.mu.Unlock()
-	if listed != nil {
-		t.Errorf("the promoted worker keeps the values %v, want none", listed)
 	}
 }
 
@@ -362,28 +282,94 @@ func TestLocalSecretValueOnAStoreNode(t *testing.T) {
 	wantSecretValueError(t, l, "mediaserver/CLAIM_TOKEN", connect.CodeNotFound, "no container on this node uses mediaserver/CLAIM_TOKEN")
 }
 
+// A node that holds a store says why it can't give a value, as Podman's
+// lookup shows it: a value the KV lost, in so many words, as
+// FailedPrecondition; and Unavailable while the KV can't be reached.
+func TestLocalSecretValueSaysWhyItCant(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	kv := serveKV(t, core)
+	l := localService{&Daemon{state: Member, core: core}}
+	writeWorkload(t, core, "app1", secretFile("app1/DB_PASSWORD", "DB_PASSWORD"))
+	writeAssignment(t, core, "app1", core.ID())
+	writeSecret(t, core, "app1/DB_PASSWORD", "db-9902")
+	kv.Remove(secretValueID(t, core, "app1/DB_PASSWORD"))
+	wantSecretValueError(t, l, "app1/DB_PASSWORD", connect.CodeFailedPrecondition, "the value of app1/DB_PASSWORD is lost: set it again")
+
+	writeSecret(t, core, "app1/DB_PASSWORD", "db-5517")
+	kv.SetUnavailable(true)
+	wantSecretValueError(t, l, "app1/DB_PASSWORD", connect.CodeUnavailable, "the secret store can't be reached now")
+}
+
 // A member with no list of its containers yet, as just after the daemon
-// starts, can't say which secrets they name; a worker with a list that
-// carries no value for a secret its container names has none to give,
-// until a list carries it.
+// starts, can't say which secrets they name. A worker keeps no value: it
+// asks the node it follows, and while it knows none, it can't give one.
 func TestLocalSecretValueOnAWorker(t *testing.T) {
 	fake := clock.NewFake(start)
 	first, _ := bootstrapped(t, fake)
 	worker, _ := newWorker(t, first, fake)
 	l := localService{&Daemon{state: Member, core: worker}}
-	wantSecretValueError(t, l, "mediaserver/CLAIM_TOKEN", connect.CodeUnavailable, "no list of containers yet")
+	wantSecretValueError(t, l, "app1/DB_PASSWORD", connect.CodeUnavailable, "no list of containers yet")
 
-	writeWorkload(t, first, "mediaserver", secretFile("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
-	writeAssignment(t, first, "mediaserver", worker.ID())
+	writeWorkload(t, first, "app1", secretFile("app1/DB_PASSWORD", "DB_PASSWORD"))
+	writeAssignment(t, first, "app1", worker.ID())
 	list := memberListOf(t, first)
+	list.SecretValueIDs = map[string]string{"app1/DB_PASSWORD": listedValueID}
 	if err := worker.takeMembers(list); err != nil {
 		t.Fatal(err)
 	}
-	wantSecretValueError(t, l, "mediaserver/CLAIM_TOKEN", connect.CodeFailedPrecondition, "no value yet for mediaserver/CLAIM_TOKEN")
+	wantSecretValueError(t, l, "app1/DB_PASSWORD", connect.CodeUnavailable, "this worker knows no node to ask for the value of app1/DB_PASSWORD")
+}
 
-	list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), ValueID: listedValueID}}
-	if err := worker.takeMembers(list); err != nil {
+// lookupFails fails the test unless the lookup of the secret name on core
+// fails with code and msg.
+func lookupFails(t *testing.T, core *Core, name string, code connect.Code, msg string) {
+	t.Helper()
+	got, _, err := core.secretValues.Value(t.Context(), name)
+	if cerr, ok := errors.AsType[*connect.Error](err); !ok || cerr.Code() != code || cerr.Message() != msg || got != nil {
+		t.Errorf("the lookup of %s = %q, %v; want %v saying %q", name, got, err, code, msg)
+	}
+}
+
+// A worker asks the node it follows for a value, at each lookup, and keeps
+// none: a second lookup asks again, and gets a new value. The node's
+// refusal reaches it with its code and words, as a value the KV lost; and
+// once that node stops, the worker can't give a value.
+func TestAWorkerAsksTheNodeItFollows(t *testing.T) {
+	leader := startDaemon(t, daemonConfig(t, shortDir(t), "node-a", clock.Real()))
+	leader.initialized(t)
+	kv := serveKVServices(t, servicesOf(leader))
+	leader.systemFoldersInCharge(t)
+	worker := joinedDaemon(t, leader, daemonConfig(t, shortDir(t), "node-b", clock.Real()), pb.Priority_PRIORITY_NEVER)
+	first, w := leader.member(t), worker.member(t)
+	worker.await(t, "the worker follows the leader", func() bool {
+		peer, _, ok := w.membersSource()
+		return ok && peer == first.ID()
+	})
+	writeWorkload(t, first, "app1", []byte("[Homestead]\n"+nodesLine(w.ID())+"\n\n"+string(secretFile("app1/DB_PASSWORD", "DB_PASSWORD"))))
+	leader.await(t, "app1 is placed on the worker", func() bool {
+		a, ok := assignmentNamed(t, first, "app1")
+		return ok && slices.Equal(a.Nodes, []uuid.UUID{w.ID()})
+	})
+	writeSecret(t, first, "app1/DB_PASSWORD", "db-9902")
+	gets := func() int {
+		return len(slices.DeleteFunc(kv.Calls(), func(c servicestest.KVCall) bool { return c.Procedure != pbconnect.KVServiceGetProcedure }))
+	}
+	before := gets()
+	wantValue(t, w, "app1/DB_PASSWORD", "db-9902", secretValueID(t, first, "app1/DB_PASSWORD"))
+	writeSecret(t, first, "app1/DB_PASSWORD", "db-5517")
+	wantValue(t, w, "app1/DB_PASSWORD", "db-5517", secretValueID(t, first, "app1/DB_PASSWORD"))
+	if got := gets() - before; got != 2 {
+		t.Errorf("two lookups on the worker read the KV %d times, want twice", got)
+	}
+
+	kv.Remove(secretValueID(t, first, "app1/DB_PASSWORD"))
+	lookupFails(t, w, "app1/DB_PASSWORD", connect.CodeFailedPrecondition, "the value of app1/DB_PASSWORD is lost: set it again")
+
+	if err := leader.shutdown(); err != nil {
 		t.Fatal(err)
 	}
-	wantSecretValue(t, l, "mediaserver/CLAIM_TOKEN", "claim-4471")
+	got, _, err := w.secretValues.Value(t.Context(), "app1/DB_PASSWORD")
+	if connect.CodeOf(err) != connect.CodeUnavailable || got != nil {
+		t.Errorf("the lookup once the node it follows stopped = %q, %v; want Unavailable", got, err)
+	}
 }

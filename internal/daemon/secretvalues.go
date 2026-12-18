@@ -5,15 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 
 	"connectrpc.com/connect/v2"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/failurelog"
-	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // The values of the containers' secrets: each is sealed under the KV key
@@ -21,7 +21,8 @@ import (
 // KV named by a value ID of its own, which the secret's record names in
 // place of the value. A node that holds the store writes a new value to
 // the KV before the record that names it (storeSecretValue), and reads one
-// through its record (secretValue).
+// through its record (SecretValue). A worker asks the node it follows
+// (askSecretValue). No node keeps a value.
 
 // errNoSecret is wrapped by the error of a lookup of a secret that no
 // record has.
@@ -72,25 +73,53 @@ func (c *Core) storeSecretValue(ctx context.Context, name string, value []byte) 
 	return store.Record{Key: k, Value: rec}, nil
 }
 
-// secretValue returns the value of the container's secret name, opened,
-// and its value ID, as a node that holds the store reads it: the secret's
-// record from its store, the file the record names from the KV, opened
-// with the data key the record names. A failure is logged, once per secret
-// until its error changes (logLookup). It is an error wrapping
-// errNoSecret if no record has the name; errValueLost (valueLost) if the
-// KV holds no file of the value ID; wrapping errKVUnavailable if the KV
-// can't be reached; wrapping secrets.ErrNoKey if this node holds no wrap of
-// the data key the record names, as a node just promoted has until its
-// wraps come; and ErrNoStore while the node holds no store, as while it
-// compacts it.
-func (c *Core) secretValue(ctx context.Context, name string) (value []byte, valueID string, err error) {
-	value, valueID, err = c.readSecretValue(ctx, name)
+// SecretValue returns the value of the container's secret name, opened,
+// and its value ID, as a node that holds the store reads it
+// (readSecretValue): for its own lookups (secretValues), and for a worker's
+// (join.Server.SecretValue). A failure is logged, once per secret until its
+// error changes (logLookup), and is a Connect error, with the code and words
+// that the caller, and so Podman, shows (lookupError).
+func (c *Core) SecretValue(ctx context.Context, name string) ([]byte, string, error) {
+	value, valueID, err := c.readSecretValue(ctx, name)
 	c.secretValues.logLookup(name, err)
-	return value, valueID, err
+	if err != nil {
+		return nil, "", lookupError(name, err)
+	}
+	return value, valueID, nil
 }
 
-// readSecretValue is secretValue, without the log. It holds the node's role
-// only to read the record and the key, never while it calls the KV.
+// lookupError is err, the error of a lookup of the secret name
+// (readSecretValue), as a Connect error, whose cause it keeps, and whose
+// words hold no value: NotFound for a secret that no record has;
+// FailedPrecondition for a value the KV lost, in errValueLost's words;
+// Unavailable while the KV can't be reached, in kvAway's, while this node
+// waits for the data key the value is sealed under, and while it holds no
+// store, as while it compacts it; Internal for any other.
+func lookupError(name string, err error) error {
+	code, msg := connect.CodeInternal, err.Error()
+	switch {
+	case errors.Is(err, errNoSecret):
+		code, msg = connect.CodeNotFound, "no secret is named "+name
+	case errors.Is(err, errValueLost):
+		code = connect.CodeFailedPrecondition
+	case errors.Is(err, errKVUnavailable):
+		code, msg = connect.CodeUnavailable, kvAway
+	case errors.Is(err, secrets.ErrNoKey):
+		code, msg = connect.CodeUnavailable, "this node can't open the value of "+name+" yet: it waits for its data key"
+	case errors.Is(err, ErrNoStore):
+		code = connect.CodeUnavailable
+	}
+	return connect.NewError(code, msg).WithCause(err)
+}
+
+// readSecretValue is SecretValue, without the log, with its error as it
+// comes: wrapping errNoSecret if no record has the name; errValueLost
+// (valueLost) if the KV holds no file of the value ID; wrapping
+// errKVUnavailable if the KV can't be reached; wrapping secrets.ErrNoKey if
+// this node holds no wrap of the data key the record names, as a node just
+// promoted has until its wraps come; and ErrNoStore while the node holds no
+// store, as while it compacts it. It holds the node's role only to read the
+// record and the key, never while it calls the KV.
 func (c *Core) readSecretValue(ctx context.Context, name string) ([]byte, string, error) {
 	var ref valueRef
 	err := c.WithStore(func(s *store.Store, k *secrets.Keyring) (err error) {
@@ -147,23 +176,18 @@ func valueRefOf(s *store.Store, k *secrets.Keyring, name string) (valueRef, erro
 	return valueRef{valueID: rec.GetValueId(), dk: dk}, nil
 }
 
-// secretValues is the values of the secrets that this node's containers
-// name, as its reconciler and its local socket have them
-// (workload.SecretValues), for the node's life, through every role change.
-// A node that holds a store reads each from the KV at each call
-// (secretValue), and keeps none. A worker, which holds neither, keeps those
-// of the latest member list it took (take), in memory alone, never on disk
-// (memberCache saves the members alone). It is safe to use from several
-// goroutines at once.
+// secretValues looks up the values of the secrets that this node's
+// containers name (workload.SecretValues), for its reconciler and its local
+// socket, for the node's life, through every role change, and keeps none:
+// a node that holds a store reads each from the KV (SecretValue), and a
+// worker asks the node it follows (askSecretValue). It is safe to use from
+// several goroutines at once.
 type secretValues struct {
 	c *Core
-	// lookups logs the failures of secretValue, by secret, at Error; waits,
+	// lookups logs the failures of SecretValue, by secret, at Error; waits,
 	// at Info, the values that wait for a wrap of the data key they are
 	// sealed under (logLookup).
 	lookups, waits *failurelog.Log[string]
-
-	mu     sync.Mutex
-	listed map[string]join.SecretValue // a worker's, by name: none on a node that holds a store
 }
 
 func newSecretValues(c *Core, log *slog.Logger) *secretValues {
@@ -175,7 +199,7 @@ func newSecretValues(c *Core, log *slog.Logger) *secretValues {
 }
 
 // logLookup logs err, the outcome of a lookup of the secret name
-// (secretValue), once until its error changes. A value that waits for a
+// (SecretValue), once until its error changes. A value that waits for a
 // wrap of its data key, as a node just promoted has until its wraps come,
 // is logged at Info: the wait is expected, and a wrap that does not unwrap
 // is logged at Error itself (reportUnusable). A secret no record has is no
@@ -195,40 +219,64 @@ func (v *secretValues) logLookup(name string, err error) {
 	}
 }
 
-// Value returns the value of the secret name, and its value ID; ok is false
-// if this node has none. On a node that holds a store, that is each
-// failure of secretValue, which logs it.
-func (v *secretValues) Value(name string) (value []byte, valueID string, ok bool) {
-	if !v.c.holdsStore() {
-		v.mu.Lock()
-		defer v.mu.Unlock()
-		listed, ok := v.listed[name]
-		return listed.Value, listed.ValueID, ok
+// Value returns the value of the secret name, and its value ID, as this
+// node can have it now: read from the KV on a node that holds a store
+// (SecretValue), asked of the node a worker follows on a worker
+// (askSecretValue). Its error is a Connect error, with the code and words
+// that Podman shows.
+func (v *secretValues) Value(ctx context.Context, name string) ([]byte, string, error) {
+	if v.c.holdsStore() {
+		return v.c.SecretValue(ctx, name)
 	}
-	value, valueID, err := v.c.secretValue(context.Background(), name)
-	return value, valueID, err == nil
+	return v.c.askSecretValue(ctx, name)
 }
 
-// take keeps values, those of a worker's latest member list, in place of the
-// last list's: a value the new list lacks is gone. nil keeps none, as a node
-// that has come to hold a store keeps none.
-func (v *secretValues) take(values map[string]join.SecretValue) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.listed = values
+// askSecretValue asks the node this worker follows (membersSource) for the
+// value of the secret name, and its value ID (PeerService.SecretValue): a
+// worker holds no store, and keeps no value. The node's refusal comes back
+// with its code and words, as a value the KV lost. While the worker knows
+// no node to ask, or the node doesn't answer, it is Unavailable. An answer
+// that breaks the rules of a value is Internal, naming the node.
+func (c *Core) askSecretValue(ctx context.Context, name string) ([]byte, string, error) {
+	peer, addr, ok := c.membersSource()
+	if !ok {
+		return nil, "", connect.NewError(connect.CodeUnavailable, "this worker knows no node to ask for the value of "+name)
+	}
+	resp, err := c.peerClient(addr).SecretValue(transport.WithPeer(ctx, peer), &pb.SecretValueRequest{Name: name})
+	if refused, ok := errors.AsType[*connect.Error](err); ok && refused.IsRemote() {
+		return nil, "", connect.NewError(refused.Code(), refused.Message()).WithCause(err)
+	}
+	if err != nil {
+		return nil, "", connect.NewError(connect.CodeUnavailable, fmt.Sprintf("node %s doesn't answer: %v", peer, err)).WithCause(err)
+	}
+	value, valueID := resp.GetValue(), resp.GetValueId()
+	if n := len(value); n == 0 || n > records.MaxSecretBytes || records.CheckValueID(valueID) != nil {
+		return nil, "", connect.NewError(connect.CodeInternal, fmt.Sprintf("node %s answered the value of %s with %d bytes, under the value ID %q: a value holds 1 to %d, under a valid value ID", peer, name, n, valueID, records.MaxSecretBytes))
+	}
+	return value, valueID, nil
 }
 
-// ListedSecretValue is secretValue, as a worker's member list carries the
-// values of its containers' secrets (join.Deps): ok is false, with no
-// error, for a secret that no record has, or whose value the KV lost,
-// which the list leaves out, so the containers that name it wait for it.
-func (c *Core) ListedSecretValue(ctx context.Context, name string) (value []byte, valueID string, ok bool, err error) {
-	value, valueID, err = c.secretValue(ctx, name)
+// LocalSecretValue returns the value of the secret name, for `homestead
+// secret-value`, which Podman runs at each start of a container that names
+// it (LocalService.SecretValue), if a container in this node's list names
+// it (Reconciler.NamesSecret): Unavailable while the node has no list yet,
+// as just after the daemon starts; notUsedHere if no container in it names
+// the secret; and otherwise as the lookup gives it (secretValues.Value).
+// No error holds a value.
+func (c *Core) LocalSecretValue(ctx context.Context, name string) ([]byte, error) {
+	named, listed := c.reconciler.NamesSecret(name)
 	switch {
-	case errors.Is(err, errNoSecret), errors.Is(err, errValueLost):
-		return nil, "", false, nil
-	case err != nil:
-		return nil, "", false, err
+	case !listed:
+		return nil, connect.NewError(connect.CodeUnavailable, "no list of containers yet")
+	case !named:
+		return nil, notUsedHere(name)
 	}
-	return value, valueID, true, nil
+	value, _, err := c.secretValues.Value(ctx, name)
+	return value, err
+}
+
+// notUsedHere is the refusal of a lookup of the secret name, which no
+// container on this node names.
+func notUsedHere(name string) error {
+	return connect.NewError(connect.CodeNotFound, "no container on this node uses "+name)
 }

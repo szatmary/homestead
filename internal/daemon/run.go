@@ -502,7 +502,7 @@ func (r *workRun) stop() {
 
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
-// Members, Leave, MoveSyncedOff, and IssueSetupCode.
+// Members, SecretValue, Leave, MoveSyncedOff, and IssueSetupCode.
 type storePeerService struct {
 	*replication.Server
 	runner *membership.Runner
@@ -521,6 +521,10 @@ func (p storePeerService) RenewCert(ctx context.Context, req *pb.RenewCertReques
 
 func (p storePeerService) Members(ctx context.Context, req *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
 	return p.joins.Members(ctx, req, stream)
+}
+
+func (p storePeerService) SecretValue(ctx context.Context, req *pb.SecretValueRequest) (*pb.SecretValueResponse, error) {
+	return p.joins.SecretValue(ctx, req)
 }
 
 func (p storePeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {

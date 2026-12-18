@@ -61,14 +61,32 @@ service PeerService {
   // its own store, to any approved member. The first message carries the list
   // as the responder holds it, and each later one the whole list again, after
   // a node, workload, assignment, erase, share, synced or secret record
-  // changes. The list carries the values of the secrets that the containers
-  // assigned to the caller name, opened, and of no other secret: never one of
-  // the cluster's own, which no container may name. Every end of the stream
-  // carries a code: PermissionDenied once the caller is no longer an approved
-  // member, Unavailable when the responder's store closes or the responder
-  // stops, or when it can't open one of those values, and
-  // FailedPrecondition from a worker, which holds no list to serve.
+  // changes. The list carries the value ID of each secret that the
+  // containers assigned to the caller name, as its record holds it, and no
+  // value: the caller asks for a value when it needs one (SecretValue).
+  // Every end of the stream carries a code: PermissionDenied once the caller
+  // is no longer an approved member, Unavailable when the responder's store
+  // closes or the responder stops, and FailedPrecondition from a worker,
+  // which holds no list to serve.
   rpc Members(MembersRequest) returns (stream MembersResponse);
+
+  // SecretValue returns the value of a container's secret, opened, and its
+  // value ID, as the responder reads it from the KV, to a worker whose
+  // container names the secret, as Podman looks it up at the container's
+  // start. Only a node that holds the store answers, and only for a secret
+  // that a container assigned to the caller names: never one of the
+  // cluster's own, which no container may name. No error holds a value.
+  //
+  //   Refusal                                                Code
+  //   no container assigned to the caller names the secret   PermissionDenied
+  //   no record has the secret                               NotFound
+  //   the KV lost the value: "the value of <name> is lost:   FailedPrecondition
+  //     set it again"; the responder is a worker, which
+  //     holds no store
+  //   the KV can't be reached, as while its copy in charge   Unavailable
+  //     moves; the responder can't open the value yet, as
+  //     one promoted waits for its data key
+  rpc SecretValue(SecretValueRequest) returns (SecretValueResponse);
 
   // Leave asks the leader to remove the caller from the cluster (spec §12,
   // "Leaving and removal"): the leader records it as REMOVED, under the rule
@@ -333,16 +351,26 @@ message MembersResponse {
   reserved 6;
   repeated Record shares = 7; // live share records
   repeated Record synced = 8; // live synced records
-  repeated SecretValue secret_values = 9; // the values of the secrets the caller's containers name, ordered by name, each once
+  reserved 9;
+  reserved "secret_values";
+  repeated SecretValueID secret_value_ids = 10; // the value ID of each secret the caller's containers name that a record has, ordered by name, each once
 }
 
-// SecretValue is the value of a secret, opened, as a worker's member list
-// carries it to the worker whose containers name it, which keeps it in
-// memory alone.
-message SecretValue {
+// SecretValueID is the ID of the value a secret's record names, which each
+// new value changes: what a worker's member list carries of a secret its
+// containers name, in place of the value.
+message SecretValueID {
   string name = 1; // the secret's name
-  bytes value = 2; // its value: 1 to 16384 bytes
-  string value_id = 3; // its value's ID, which each new value changes
+  string value_id = 2; // its value's ID
+}
+
+message SecretValueRequest {
+  string name = 1; // the secret's name
+}
+
+message SecretValueResponse {
+  bytes value = 1; // its value: 1 to 16384 bytes
+  string value_id = 2; // the ID of that value, which its record names
 }
 
 message MergeRequest {

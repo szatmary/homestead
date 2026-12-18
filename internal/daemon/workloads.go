@@ -130,7 +130,7 @@ func (c *Core) runWorkloads(ctx context.Context) error {
 }
 
 // reloadWorkloads takes in the workload, assignment, erase, share and synced
-// records of the store this node holds, and the versions of the secrets its
+// records of the store this node holds, and the value IDs of the secrets its
 // workloads name (setWorkloads). It serializes the reloads (listMu), so that
 // the last taken in are the store's latest: each record stored is taken in
 // after it is (applied). A record the store holds that records.Check refuses
@@ -160,39 +160,18 @@ func (c *Core) reloadWorkloads() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the synced records: %w", err)
 	}
-	valueIDs, err := secretValueIDs(s, ws)
+	var named []string
+	for _, w := range ws {
+		for _, use := range w.Secrets {
+			named = append(named, use.Name)
+		}
+	}
+	valueIDs, err := records.ValueIDs(s, named)
 	if err != nil {
-		return err
+		return fmt.Errorf("daemon: load the secret records: %w", err)
 	}
 	c.setWorkloads(listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced, secretValueIDs: valueIDs})
 	return nil
-}
-
-// secretValueIDs returns the value ID that the record of each secret that a
-// workload of ws names holds, by secret, from s: a secret with no record has
-// none. It reads no value.
-func secretValueIDs(s *store.Store, ws []records.Workload) (map[string]string, error) {
-	ids := map[string]string{}
-	for _, w := range ws {
-		for _, use := range w.Secrets {
-			if _, ok := ids[use.Name]; ok {
-				continue
-			}
-			r, ok, err := s.Get(records.SecretKey(use.Name))
-			if err != nil {
-				return nil, fmt.Errorf("daemon: load the record of the secret %s: %w", use.Name, err)
-			}
-			if !ok {
-				continue
-			}
-			rec, err := records.CheckedSecret(r)
-			if err != nil {
-				return nil, fmt.Errorf("daemon: load the record of the secret %s: %w", use.Name, err)
-			}
-			ids[use.Name] = rec.GetValueId()
-		}
-	}
-	return ids, nil
 }
 
 // listed is what a node's list of containers is made from: the workload,
@@ -230,7 +209,7 @@ func (c *Core) setWorkloads(l listed) {
 
 // listedWorkloads returns the workload, assignment, erase, share and synced
 // records of the member list list, each checked, and the value ID of each
-// secret value it carries. A record that records.Check refuses is an error,
+// secret it names. A record that records.Check refuses is an error,
 // which join's check of each list it receives rules out.
 func listedWorkloads(list join.MemberList) (listed, error) {
 	ws, err := checkedAll(list.Workloads, records.CheckedWorkload)
@@ -253,11 +232,7 @@ func listedWorkloads(list join.MemberList) (listed, error) {
 	if err != nil {
 		return listed{}, fmt.Errorf("daemon: the member list's synced records: %w", err)
 	}
-	valueIDs := make(map[string]string, len(list.SecretValues))
-	for name, v := range list.SecretValues {
-		valueIDs[name] = v.ValueID
-	}
-	return listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced, secretValueIDs: valueIDs}, nil
+	return listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced, secretValueIDs: list.SecretValueIDs}, nil
 }
 
 // checkedAll returns each of rs, as check decodes and checks it.

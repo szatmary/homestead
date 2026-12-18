@@ -193,14 +193,12 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 
 // takeMembers makes list, a member list just received, this worker's member
 // view: the Table forgets every node that left the list, and members.json is
-// saved, with the members alone. The values of the secrets its containers
-// name become the worker's, in memory, in place of the last list's
-// (secretValues.take), before the containers of its workload records that
-// its assignment records give this node become the reconciler's list, which
-// a worker has none of until its first member list since it started (spec
-// §6.4, step 1); its erase records the folders it deletes, and its share
-// records where the shares of their Remote folders are, and which it serves
-// (setWorkloads). A list that ranks this node calls for its promotion to
+// saved, with the members alone. The containers of its workload records that
+// its assignment records give this node, with the value IDs of the secrets
+// they name, become the reconciler's list, which a worker has none of until
+// its first member list since it started (spec §6.4, step 1); its erase
+// records the folders it deletes, and its share records where the shares of
+// their Remote folders are, and which it serves (setWorkloads). A list that ranks this node calls for its promotion to
 // leader-eligible (spec §12, "Role changes"): takeMembers makes ready the
 // files of a node that holds a store (promote), and returns the *roleChange
 // that ends the run, which Run completes. A promotion that fails is an
@@ -217,7 +215,6 @@ func (c *Core) takeMembers(list join.MemberList) error {
 	}
 	c.announceViewChange()
 	c.cached.take(list.Members)
-	c.secretValues.take(list.SecretValues)
 	c.setWorkloads(l)
 	priority, ranked := c.view.own()
 	if !ranked {
@@ -256,9 +253,8 @@ func sameMember(a, b nodefiles.Member) bool {
 // workerPeerService is PeerService as a worker serves it: it answers
 // heartbeats, and refuses RenewCert, Leave, MoveSyncedOff and
 // IssueSetupCode, as a node that does not lead, naming the leader
-// (join.Server). It holds no store, so it
-// refuses the calls that carry store records, and Members, with
-// FailedPrecondition.
+// (join.Server). It holds no store, so it refuses the calls that carry
+// store records, Members and SecretValue, with FailedPrecondition.
 type workerPeerService struct {
 	id     uuid.UUID
 	runner *membership.Runner
@@ -289,6 +285,10 @@ func (w workerPeerService) Replicate(context.Context, *pb.ReplicateRequest, pbco
 
 func (w workerPeerService) Members(context.Context, *pb.MembersRequest, pbconnect.PeerServiceMembersServerStream) error {
 	return w.holdsNoStore("Members")
+}
+
+func (w workerPeerService) SecretValue(context.Context, *pb.SecretValueRequest) (*pb.SecretValueResponse, error) {
+	return nil, w.holdsNoStore("SecretValue")
 }
 
 func (w workerPeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {

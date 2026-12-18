@@ -599,10 +599,13 @@ func (s *Storage) Take() []string {
 }
 
 // Values is a workload.SecretValues in memory: the values Set gives it, by
-// secret. It is safe to use from several goroutines at once.
+// secret. It records each lookup (Asked), and fails each while SetError
+// says so. It is safe to use from several goroutines at once.
 type Values struct {
 	mu     sync.Mutex
 	values map[string]value // by secret
+	err    error            // each lookup fails with it, while set
+	asked  []string         // the secrets looked up since the last Asked, in order
 }
 
 // value is a secret's value, and its value ID.
@@ -618,12 +621,21 @@ func NewValues() *Values {
 	return &Values{values: map[string]value{}}
 }
 
-// Value returns the value Set gave the secret name, and its value ID.
-func (v *Values) Value(name string) ([]byte, string, bool) {
+// Value returns the value Set gave the secret name, and its value ID: the
+// error SetError gave, while it is set, and an error for a secret Set gave
+// no value.
+func (v *Values) Value(_ context.Context, name string) ([]byte, string, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.asked = append(v.asked, name)
+	if v.err != nil {
+		return nil, "", v.err
+	}
 	got, ok := v.values[name]
-	return slices.Clone(got.value), got.valueID, ok
+	if !ok {
+		return nil, "", fmt.Errorf("workloadtest: no value of %s", name)
+	}
+	return slices.Clone(got.value), got.valueID, nil
 }
 
 // Set gives the secret name the value text, of value ID valueID, from now
@@ -634,9 +646,19 @@ func (v *Values) Set(name, text, valueID string) {
 	v.values[name] = value{value: []byte(text), valueID: valueID}
 }
 
-// Delete takes the value of the secret name away, from now on.
-func (v *Values) Delete(name string) {
+// SetError has each lookup fail with err from now on, or none, if err is
+// nil.
+func (v *Values) SetError(err error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	delete(v.values, name)
+	v.err = err
+}
+
+// Asked returns the secrets looked up since the last Asked, in order.
+func (v *Values) Asked() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	asked := v.asked
+	v.asked = nil
+	return asked
 }

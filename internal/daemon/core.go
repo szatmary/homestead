@@ -65,7 +65,8 @@
 //   - services.go: the services container, which a node that holds a store
 //     runs, and the Podman a leader-eligible node needs for it;
 //   - secretvalues.go: the values of the secrets this node's containers
-//     name: opened from its store, or, on a worker, its member list's;
+//     name: opened from the kv folder, or, on a worker, asked of the node
+//     it follows;
 //   - folders.go: the folders of this node's containers, which the
 //     storage-client mounts, and the deletion of a removed container's;
 //   - shares.go: the shares this node serves, and the check of a share's
@@ -459,9 +460,9 @@ type Core struct {
 	// write a file back.
 	reconciler  *workload.Reconciler
 	reconciling sync.Mutex
-	// secretValues is the values of the secrets this node's containers name,
-	// which the reconciler, and the lookup Podman makes on the local socket
-	// as a container starts, have them from, for the Core's life.
+	// secretValues looks up the values of the secrets this node's containers
+	// name, for the reconciler and for the lookup Podman makes on the local
+	// socket as a container starts, for the Core's life. It keeps none.
 	secretValues *secretValues
 	// folders is the reconciler's storage: the storage-client, which mounts
 	// the containers' folders.

@@ -116,28 +116,18 @@ func (l localService) ShareFolders(context.Context, *pb.LocalServiceShareFolders
 	return &pb.LocalServiceShareFoldersResponse{Folders: folders}, nil
 }
 
-// SecretValue gives the value of a secret, as this node has it
-// (secretValues), if a container in its list names it
-// (Reconciler.NamesSecret): NotFound when none does, as on a node that is
-// not a member, which runs none; Unavailable on a member with no list yet;
-// FailedPrecondition when this node has no value. No error holds a value.
-func (l localService) SecretValue(_ context.Context, req *pb.LocalServiceSecretValueRequest) (*pb.LocalServiceSecretValueResponse, error) {
-	name := req.GetName()
-	notUsed := connect.NewError(connect.CodeNotFound, "no container on this node uses "+name)
+// SecretValue gives the value of a secret that a container in this node's
+// list names, as a member looks it up (Core.LocalSecretValue), with the
+// code and words of its refusal: NotFound on a node that is not a member,
+// which runs no container. No error holds a value.
+func (l localService) SecretValue(ctx context.Context, req *pb.LocalServiceSecretValueRequest) (*pb.LocalServiceSecretValueResponse, error) {
 	core, err := l.d.member("SecretValue")
 	if err != nil {
-		return nil, notUsed
+		return nil, notUsedHere(req.GetName())
 	}
-	named, listed := core.reconciler.NamesSecret(name)
-	switch {
-	case !listed:
-		return nil, connect.NewError(connect.CodeUnavailable, "no list of containers yet")
-	case !named:
-		return nil, notUsed
-	}
-	value, _, ok := core.secretValues.Value(name)
-	if !ok {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "no value yet for "+name)
+	value, err := core.LocalSecretValue(ctx, req.GetName())
+	if err != nil {
+		return nil, err
 	}
 	return &pb.LocalServiceSecretValueResponse{Value: value}, nil
 }

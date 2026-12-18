@@ -665,6 +665,33 @@ func Secret(s *store.Store, name string) (*pb.SecretRecord, bool, error) {
 	return rec, true, nil
 }
 
+// ValueIDs returns the value ID that the record of each secret of names
+// holds, by name, from s: a name that no record has has none. A record that
+// Check refuses is an error naming it.
+func ValueIDs(s *store.Store, names []string) (map[string]string, error) {
+	ids := make(map[string]string, len(names))
+	read := make(map[string]bool, len(names))
+	for _, name := range names {
+		if read[name] {
+			continue
+		}
+		read[name] = true
+		r, ok, err := s.Get(SecretKey(name))
+		if err != nil {
+			return nil, fmt.Errorf("records: load the record of the secret %s: %w", name, err)
+		}
+		if !ok {
+			continue
+		}
+		rec, err := CheckedSecret(r)
+		if err != nil {
+			return nil, err
+		}
+		ids[name] = rec.GetValueId()
+	}
+	return ids, nil
+}
+
 func decodeSecret(r store.Record) (*pb.SecretRecord, error) {
 	rec := &pb.SecretRecord{}
 	if err := proto.Unmarshal(r.Value, rec); err != nil {

@@ -134,6 +134,10 @@ func (peerService) Members(context.Context, *pb.MembersRequest, pbconnect.PeerSe
 	return connect.NewError(connect.CodeUnimplemented, "replication tests serve no member list")
 }
 
+func (peerService) SecretValue(context.Context, *pb.SecretValueRequest) (*pb.SecretValueResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests serve no secret values")
+}
+
 func (peerService) Leave(context.Context, *pb.LeaveRequest) (*pb.LeaveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests serve no leaving")
 }

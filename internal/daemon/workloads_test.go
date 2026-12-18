@@ -23,7 +23,6 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
-	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/quadlet"
@@ -592,10 +591,10 @@ func TestAssignedToCarriesSecrets(t *testing.T) {
 	}
 }
 
-// A worker holds a container whose secret its member list has no value for;
-// once a list carries the value, the container runs, with a file that names
-// the Podman secret of the list's value ID.
-func TestWorkerRunsAContainerOnceItsListCarriesItsSecret(t *testing.T) {
+// A worker holds a container whose secret its member list names no value ID
+// of; once a list names one, the container runs, with a file that names the
+// Podman secret of the list's value ID, though the worker has no value.
+func TestWorkerRunsAContainerOnceItsListCarriesItsValueID(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
 		first, _ := bootstrapped(t, fake)
@@ -611,10 +610,10 @@ func TestWorkerRunsAContainerOnceItsListCarriesItsSecret(t *testing.T) {
 		synctest.Wait()
 		waiting := []workload.Status{{Name: "mediaserver", State: workload.StateBlocked, Detail: "waiting for a secret"}}
 		if got := worker.reconciler.Statuses(); !reflect.DeepEqual(got, waiting) {
-			t.Errorf("with no value for its secret, mediaserver is %+v, want %+v", got, waiting)
+			t.Errorf("with no value ID of its secret, mediaserver is %+v, want %+v", got, waiting)
 		}
 
-		list.SecretValues = map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-4471"), ValueID: listedValueID}}
+		list.SecretValueIDs = map[string]string{"mediaserver/CLAIM_TOKEN": listedValueID}
 		if err := worker.takeMembers(list); err != nil {
 			t.Fatal(err)
 		}
@@ -624,7 +623,7 @@ func TestWorkerRunsAContainerOnceItsListCarriesItsSecret(t *testing.T) {
 			t.Errorf("mediaserver's file is %q, want %q", got, want)
 		}
 		if u := e.Unit("mediaserver"); u.Active != "active" {
-			t.Errorf("once its list carries the value, mediaserver is %+v, want running", u)
+			t.Errorf("once its list names the value ID, mediaserver is %+v, want running", u)
 		}
 	})
 }

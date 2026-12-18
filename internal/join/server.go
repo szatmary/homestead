@@ -17,6 +17,8 @@
 //   - certs.go: a node's checks of the certificates the leader issues it;
 //   - renew.go: certificate renewal, RenewCert and Renew;
 //   - members.go: a worker's member list, Members and FollowMembers;
+//   - secretvalue.go: the values of a worker's containers' secrets, which
+//     it asks for, SecretValue;
 //   - leave.go: leaving, Leave;
 //   - setupcode.go: a new setup code for a leader-eligible node that does
 //     not lead, IssueSetupCode and SetupCode.
@@ -81,10 +83,10 @@ const (
 
 // Deps is what the Server needs of its node, a *daemon.Core, whose methods
 // of the same names describe each. It is declared here because the daemon
-// serves the Server. Store is called only on the leader, and for Members on
-// a node that holds a store: a worker holds none. So is ListedSecretValue,
-// with which Members reads the values of the secrets the caller's
-// containers name.
+// serves the Server. Store is called only on the leader, and for Members and
+// SecretValue on a node that holds a store: a worker holds none. So is
+// SecretValue, which reads a value from the KV, and whose error is a Connect
+// error with the code and words the caller is to see.
 // UpdateNode, the one way a node record is written, refuses a node that does
 // not lead, naming the leader (daemon.ErrNotLeader, daemon.ErrNoLeader),
 // before it reads anything.
@@ -98,7 +100,7 @@ type Deps interface {
 	LeaderAddr() (leader uuid.UUID, addr string, ok bool)
 	LeaderClient() (client *http.Client, baseURL string, ok bool)
 	Store() *store.Store
-	ListedSecretValue(ctx context.Context, name string) (value []byte, valueID string, ok bool, err error)
+	SecretValue(ctx context.Context, name string) (value []byte, valueID string, err error)
 	UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error
 	RemoveNode(id uuid.UUID, force bool) error
 	MoveSyncedOff(ctx context.Context, id uuid.UUID) error

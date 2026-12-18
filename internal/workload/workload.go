@@ -120,11 +120,13 @@ func IsPodmanSecretName(name string) bool {
 	return podmanSecretName.MatchString(name)
 }
 
-// SecretValues has the values of the secrets this node's containers name.
+// SecretValues looks up the values of the secrets this node's containers
+// name, as this node can have them now, and keeps none.
 type SecretValues interface {
-	// Value returns the value of the secret name, and its value ID; ok is
-	// false if this node has none.
-	Value(name string) (value []byte, valueID string, ok bool)
+	// Value returns the value of the secret name, and the ID of that value,
+	// which may be newer than the one the node's list names; or why it
+	// can't, which never holds a value.
+	Value(ctx context.Context, name string) (value []byte, valueID string, err error)
 }
 
 // Folders returns the paths in the container of every folder s has, Local,

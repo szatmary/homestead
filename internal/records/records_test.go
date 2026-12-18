@@ -669,6 +669,24 @@ func TestValueIDs(t *testing.T) {
 	}
 }
 
+// ValueIDs gives the value ID of each named secret that a record has, by
+// name, a name given twice once; a name no record has has none; and a
+// record Check refuses is an error naming it.
+func TestValueIDsReadTheSecretsRecords(t *testing.T) {
+	f := storetest.New(t)
+	other := strings.Repeat("ab", 16)
+	f.Put(t, SecretKey("app1/DB_PASSWORD"), &pb.SecretRecord{Name: "app1/DB_PASSWORD", ValueId: valueID, DataKeyId: dataKeyID})
+	f.Put(t, SecretKey("app2/API_KEY"), &pb.SecretRecord{Name: "app2/API_KEY", ValueId: other, DataKeyId: dataKeyID})
+	got, err := ValueIDs(f.Store, []string{"app1/DB_PASSWORD", "app3/TOKEN", "app1/DB_PASSWORD"})
+	if want := map[string]string{"app1/DB_PASSWORD": valueID}; err != nil || !maps.Equal(got, want) {
+		t.Errorf("ValueIDs = %v, %v; want %v", got, err, want)
+	}
+	f.Put(t, SecretKey("app3/TOKEN"), &pb.SecretRecord{Name: "app3/TOKEN", DataKeyId: dataKeyID})
+	if got, err := ValueIDs(f.Store, []string{"app3/TOKEN"}); err == nil || !strings.Contains(err.Error(), "app3/TOKEN") {
+		t.Errorf("ValueIDs of a record Check refuses = %v, %v; want an error naming it", got, err)
+	}
+}
+
 // A secret over the size limit is refused with ErrSecretSize, and a secret's
 // name that breaks its rule with ErrInvalidName, both of which the public
 // API reports as an invalid argument, whether CheckSecretName applies the

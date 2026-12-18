@@ -138,8 +138,8 @@ In the store:
   (XChaCha20-Poly1305), as a machine writes it to its own copy.
 - **A machine sends its values to the others as plain values**, inside the
   cluster's TLS. Secrets are the exception: they stay encrypted with the
-  data key from end to end, but for the values a machine with Store CA off
-  gets for its own containers (see "Containers' secrets" below).
+  data key from end to end. Containers' secret values aren't in the store
+  at all (see "Containers' secrets" below).
 - **Plain values from before are removed from the file.** A store written
   by a version that kept it plain holds plain values, and so does the copy
   of a machine whose Store CA box was just turned on, until its copy of the
@@ -165,12 +165,16 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
 A container gets a secret's value, through a `Secret=` line, as an
 environment variable.
 
-- **The value is sealed in the store** with the data key, like every
-  secret.
-- **A machine with Store CA off holds only its own containers' values.** A
-  machine with the store opens them and sends them inside the cluster's
-  TLS. It keeps them in memory, never on its disk, so after a restart it
-  has none until they come again. It never gets the cluster's own secrets.
+- **The value is sealed in a Synced folder**, `kv`, which the services
+  keep on each machine with Store CA on: one file per value, named by a
+  random ID, and sealed with a key derived from the data key. The secret's
+  record in the store keeps the ID, not the value. The services hold only
+  the sealed files, never a key.
+- **No machine keeps a value.** A machine with Store CA on reads it from
+  `kv` each time it needs it. A machine with Store CA off asks one with
+  Store CA on, inside the cluster's TLS, each time, and gets only the
+  values of secrets its own containers name. It never gets the cluster's
+  own secrets.
 - **Podman asks for the value at each start.** The Podman secret Homestead
   makes holds no value: Podman runs `homestead secret-value`, which asks the
   machine's daemon on its local socket, which only the `homestead` account
@@ -184,9 +188,10 @@ environment variable.
   it too; 5.4's doesn't.
 - **Failure reports blank values.** In the lines a failed container wrote,
   each value of its secrets shows as `••••`, but not a value it printed
-  encoded, as in base64. The lines are blanked as they are read, with the
-  values the run was given. While a machine lacks a value, or holds a newer
-  one than its list names, the report shows only systemd's result.
+  encoded, as in base64. The machine gets the values once for each failed
+  run, blanks the lines as it reads them, and keeps only the blanked lines.
+  While it can't get a value, or gets a newer one than its list names, the
+  report shows only systemd's result.
 
 ## Removing a machine
 

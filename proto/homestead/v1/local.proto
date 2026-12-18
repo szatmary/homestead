@@ -118,12 +118,16 @@ service LocalService {
   rpc ShareFolders(LocalServiceShareFoldersRequest) returns (LocalServiceShareFoldersResponse);
   // SecretValue returns the value of a secret that a container in this
   // node's list names, for `homestead secret-value`, which Podman runs as
-  // each such container starts (its shell secret driver). NotFound when no
-  // container on this node names it, as on a node that is not a member;
-  // FailedPrecondition when this node has no value for it, as a worker that
-  // has not heard from a node that holds a store since it started;
-  // Unavailable on a member that has no list of its containers yet, as just
-  // after the daemon starts.
+  // each such container starts (its shell secret driver). A node that holds
+  // the store reads it from the KV; a worker asks the node it follows
+  // (PeerService.SecretValue), and answers with that node's code and words
+  // when it refuses. Neither keeps it. NotFound when no container on this
+  // node names it, as on a node that is not a member, or when no record has
+  // it; FailedPrecondition when the KV lost the value: "the value of <name>
+  // is lost: set it again"; Unavailable on a member that has no list of its
+  // containers yet, as just after the daemon starts, while the KV can't be
+  // reached, and on a worker that knows no node to ask, or whose node
+  // doesn't answer.
   rpc SecretValue(LocalServiceSecretValueRequest) returns (LocalServiceSecretValueResponse);
 }
 

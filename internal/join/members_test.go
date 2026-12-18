@@ -1,10 +1,12 @@
 package join_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -317,12 +319,12 @@ func TestMembersResendsOnWorkloadChange(t *testing.T) {
 // assignments added to it, as sent.
 type withWorkloads struct {
 	pbconnect.UnimplementedPeerServiceHandler
-	core         *daemon.Core
-	workloads    []*pb.Record
-	assignments  []*pb.Record
-	erase        []*pb.Record
-	shares       []*pb.Record
-	secretValues []*pb.SecretValue
+	core           *daemon.Core
+	workloads      []*pb.Record
+	assignments    []*pb.Record
+	erase          []*pb.Record
+	shares         []*pb.Record
+	secretValueIDs []*pb.SecretValueID
 }
 
 func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
@@ -330,7 +332,7 @@ func (w withWorkloads) Members(_ context.Context, _ *pb.MembersRequest, stream p
 	if err != nil {
 		return connect.NewError(connect.CodeInternal, err.Error())
 	}
-	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments, Erase: w.erase, Shares: w.shares, SecretValues: w.secretValues}
+	msg := &pb.MembersResponse{Workloads: w.workloads, Assignments: w.assignments, Erase: w.erase, Shares: w.shares, SecretValueIds: w.secretValueIDs}
 	for _, r := range nodes {
 		msg.Members = append(msg.Members, replication.ToProto(r))
 	}
@@ -654,10 +656,14 @@ func (l *listing) writeSecret(t *testing.T, kv *servicestest.KV, name, value str
 	}
 }
 
-// usingSecret is the file of a container that has the secret name as the
-// environment variable target.
-func usingSecret(name, target string) []byte {
-	return []byte("[Container]\nImage=docker.io/library/busybox:1.37\nSecret=" + name + ",type=env,target=" + target + "\n")
+// usingSecrets is the file of a container that has each of the secrets
+// names as an environment variable of the name after its last "/".
+func usingSecrets(names ...string) []byte {
+	file := "[Container]\nImage=docker.io/library/busybox:1.37\n"
+	for _, name := range names {
+		file += "Secret=" + name + ",type=env,target=" + name[strings.LastIndex(name, "/")+1:] + "\n"
+	}
+	return []byte(file)
 }
 
 // secretValueID is the value ID that the record of the secret name in
@@ -675,32 +681,37 @@ func secretValueID(t *testing.T, core *daemon.Core, name string) string {
 	return rec.GetValueId()
 }
 
-// sentValues returns the secret values msg carries, in order, each as
-// NAME=VALUE@VALUEID.
-func sentValues(msg *pb.MembersResponse) []string {
+// sentValueIDs returns the value IDs msg carries, in order, each as
+// NAME@VALUEID.
+func sentValueIDs(msg *pb.MembersResponse) []string {
 	var out []string
-	for _, v := range msg.GetSecretValues() {
-		out = append(out, v.GetName()+"="+string(v.GetValue())+"@"+v.GetValueId())
+	for _, v := range msg.GetSecretValueIds() {
+		out = append(out, v.GetName()+"@"+v.GetValueId())
 	}
 	return out
 }
 
-// The member list carries the values of the secrets that the containers
-// assigned to the caller name, as the KV holds them, each with its record's
-// value ID, and of no other secret: not those of another node's containers,
-// nor one that no container names, nor the cluster's own, which the store
-// holds too. A new value sends the list again, with it, and a worker that
-// follows the list gets the values by name.
-func TestMemberListCarriesTheCallersSecretValues(t *testing.T) {
+// The member list carries the value ID of each secret that the containers
+// assigned to the caller name, as its record holds it, and no value: none
+// of another node's containers' secrets, nor of one no container names, nor
+// of the cluster's own, which the store holds too. It reads no value, so it
+// is sent while the KV can't be reached, and a value the KV lost is listed
+// all the same: the container shows the loss as it starts. A new value
+// sends the list again, with its new value ID, and a worker that follows
+// the list gets the value IDs by name.
+func TestTheMemberListCarriesValueIDsNotValues(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
 	kv := l.serveKV(t)
-	l.writeSecret(t, kv, "mediaserver/CLAIM_TOKEN", "claim-4471")
-	l.writeSecret(t, kv, "immich-server/DB_PASSWORD", "db-9902")
+	l.writeSecret(t, kv, "app1/DB_PASSWORD", "db-9902")
+	l.writeSecret(t, kv, "app1/API_KEY", "key-3141")
+	l.writeSecret(t, kv, "app2/DB_PASSWORD", "db-2718")
 	l.writeSecret(t, kv, "unused", "nobody-1234")
-	writeWorkloadFile(t, l.core, "mediaserver", usingSecret("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
-	writeWorkloadFile(t, l.core, "immich-server", usingSecret("immich-server/DB_PASSWORD", "DB_PASSWORD"))
-	writeAssignment(t, l.core, "mediaserver", l.worker.ID)
-	writeAssignment(t, l.core, "immich-server", l.server.ID)
+	writeWorkloadFile(t, l.core, "app1", usingSecrets("app1/DB_PASSWORD", "app1/API_KEY"))
+	writeWorkloadFile(t, l.core, "app2", usingSecrets("app2/DB_PASSWORD"))
+	writeAssignment(t, l.core, "app1", l.worker.ID)
+	writeAssignment(t, l.core, "app2", l.server.ID)
+	kv.Remove(secretValueID(t, l.core, "app1/API_KEY"))
+	kv.SetUnavailable(true)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -709,17 +720,29 @@ func TestMemberListCarriesTheCallersSecretValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := secretValueID(t, l.core, "mediaserver/CLAIM_TOKEN")
-	if got, want := sentValues(msg), []string{"mediaserver/CLAIM_TOKEN=claim-4471@" + first}; !slices.Equal(got, want) {
-		t.Fatalf("the list carries the values %q, want %q", got, want)
+	want := []string{"app1/API_KEY@" + secretValueID(t, l.core, "app1/API_KEY"), "app1/DB_PASSWORD@" + secretValueID(t, l.core, "app1/DB_PASSWORD")}
+	if got := sentValueIDs(msg); !slices.Equal(got, want) {
+		t.Fatalf("the list carries the value IDs %q, want %q, in order of name", got, want)
+	}
+	wire, err := proto.Marshal(msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"db-9902", "key-3141", "db-2718", "nobody-1234"} {
+		if bytes.Contains(wire, []byte(value)) {
+			t.Errorf("the list holds the value %q", value)
+		}
 	}
 
-	l.writeSecret(t, kv, "mediaserver/CLAIM_TOKEN", "claim-5582")
+	first := secretValueID(t, l.core, "app1/DB_PASSWORD")
+	kv.SetUnavailable(false)
+	l.writeSecret(t, kv, "app1/DB_PASSWORD", "db-5517")
 	if msg, err = stream.Receive(); err != nil {
 		t.Fatal(err)
 	}
-	second := secretValueID(t, l.core, "mediaserver/CLAIM_TOKEN")
-	if got, want := sentValues(msg), []string{"mediaserver/CLAIM_TOKEN=claim-5582@" + second}; second == first || !slices.Equal(got, want) {
+	second := secretValueID(t, l.core, "app1/DB_PASSWORD")
+	want[1] = "app1/DB_PASSWORD@" + second
+	if got := sentValueIDs(msg); second == first || !slices.Equal(got, want) {
 		t.Fatalf("the list after a new value carries %q, want %q, under a new value ID", got, want)
 	}
 
@@ -727,123 +750,66 @@ func TestMemberListCarriesTheCallersSecretValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": {Value: []byte("claim-5582"), ValueID: second}}
-	if !reflect.DeepEqual(list.SecretValues, want) {
-		t.Fatalf("MemberList.SecretValues = %v, want %v", list.SecretValues, want)
+	if want := map[string]string{"app1/API_KEY": secretValueID(t, l.core, "app1/API_KEY"), "app1/DB_PASSWORD": second}; !maps.Equal(list.SecretValueIDs, want) {
+		t.Fatalf("MemberList.SecretValueIDs = %v, want %v", list.SecretValueIDs, want)
 	}
 }
 
 // A secret that a container of the caller names, and whose record this node
-// does not hold, is left out of the list: the container waits for it on the
-// caller, and the record's arrival sends the list again, with its value.
-func TestMembersSendsAValueOnceItsRecordComes(t *testing.T) {
+// does not hold, has no value ID in the list: the container waits for it on
+// the caller, and the record's arrival sends the list again, with it.
+func TestMembersSendsAValueIDOnceItsRecordComes(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
 	kv := l.serveKV(t)
-	writeWorkloadFile(t, l.core, "mediaserver", usingSecret("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
-	writeAssignment(t, l.core, "mediaserver", l.worker.ID)
+	writeWorkloadFile(t, l.core, "app1", usingSecrets("app1/DB_PASSWORD"))
+	writeAssignment(t, l.core, "app1", l.worker.ID)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	stream := l.members(t, ctx)
-	if msg, err := stream.Receive(); err != nil || len(msg.GetSecretValues()) != 0 {
-		t.Fatalf("the list before the secret's record: %q, %v; want no value", sentValues(msg), err)
+	if msg, err := stream.Receive(); err != nil || len(msg.GetSecretValueIds()) != 0 {
+		t.Fatalf("the list before the secret's record: %q, %v; want no value ID", sentValueIDs(msg), err)
 	}
-	l.writeSecret(t, kv, "mediaserver/CLAIM_TOKEN", "claim-4471")
+	l.writeSecret(t, kv, "app1/DB_PASSWORD", "db-9902")
 	msg, err := stream.Receive()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := sentValues(msg), []string{"mediaserver/CLAIM_TOKEN=claim-4471@" + secretValueID(t, l.core, "mediaserver/CLAIM_TOKEN")}; !slices.Equal(got, want) {
+	if got, want := sentValueIDs(msg), []string{"app1/DB_PASSWORD@" + secretValueID(t, l.core, "app1/DB_PASSWORD")}; !slices.Equal(got, want) {
 		t.Fatalf("the list once the record came carries %q, want %q", got, want)
 	}
 }
 
-// A secret whose record names a value the KV doesn't hold is left out of
-// the list, as one with no record is: the value is lost, and the container
-// waits until it is set again.
-func TestMembersLeavesOutALostValue(t *testing.T) {
+// FollowMembers ends with an error at a list that carries a value ID it
+// may not: of one of the cluster's own secrets, of a secret whose name
+// breaks the rule, one that is empty or malformed, or a secret named twice.
+// The error names the secret.
+func TestCheckListRefusesBadSecretValueIDs(t *testing.T) {
 	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
-	kv := l.serveKV(t)
-	l.writeSecret(t, kv, "app1/DB_PASSWORD", "db-9902")
-	kv.Remove(secretValueID(t, l.core, "app1/DB_PASSWORD"))
-	writeWorkloadFile(t, l.core, "app1", usingSecret("app1/DB_PASSWORD", "DB_PASSWORD"))
-	writeAssignment(t, l.core, "app1", l.worker.ID)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	if msg, err := l.members(t, ctx).Receive(); err != nil || len(msg.GetSecretValues()) != 0 {
-		t.Fatalf("the list with the value lost: %q, %v; want no value", sentValues(msg), err)
+	good := func(name string) *pb.SecretValueID {
+		return &pb.SecretValueID{Name: name, ValueId: records.NewValueID()}
 	}
-}
-
-// A value this node can't open, as one sealed under a data key it does not
-// hold, ends the list with Unavailable, naming the secret: the worker follows
-// the list again later, or from another node.
-func TestMembersEndsAtAValueItCannotOpen(t *testing.T) {
-	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
-	k, rec := putValue(t, l.serveKV(t), secrets.NewDataKey(), "mediaserver/CLAIM_TOKEN", "claim-4471")
-	if err := l.core.Write(k, rec); err != nil {
-		t.Fatal(err)
-	}
-	writeWorkloadFile(t, l.core, "mediaserver", usingSecret("mediaserver/CLAIM_TOKEN", "CLAIM_TOKEN"))
-	writeAssignment(t, l.core, "mediaserver", l.worker.ID)
-	_, err := l.members(t, t.Context()).Receive()
-	wantCode(t, err, connect.CodeUnavailable, "mediaserver/CLAIM_TOKEN")
-}
-
-// FollowMembers ends with an error at a list that carries a secret value it
-// may not hold: one of the cluster's own, one whose name breaks the rule,
-// one empty or too large, one with no value ID, or one named twice. The
-// error names the secret, and never holds the value.
-func TestCheckListRefusesBadSecretValues(t *testing.T) {
-	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
-	const value = "claim-4471"
-	good := func(name string) *pb.SecretValue {
-		return &pb.SecretValue{Name: name, Value: []byte(value), ValueId: records.NewValueID()}
-	}
-	empty, large, noID, badID := good("mediaserver/CLAIM_TOKEN"), good("mediaserver/CLAIM_TOKEN"), good("mediaserver/CLAIM_TOKEN"), good("mediaserver/CLAIM_TOKEN")
-	empty.Value = nil
-	large.Value = []byte(strings.Repeat(value, records.MaxSecretBytes/len(value)+1))
+	noID, badID := good("app1/DB_PASSWORD"), good("app1/DB_PASSWORD")
 	noID.ValueId = ""
 	badID.ValueId = "1765900000000.0." + l.server.ID.String()
 	for name, tc := range map[string]struct {
-		sent   []*pb.SecretValue
+		sent   []*pb.SecretValueID
 		secret string
 	}{
-		"the cluster's own":     {[]*pb.SecretValue{good("system/ca-key")}, "system/ca-key"},
-		"a name the rule bars":  {[]*pb.SecretValue{good("mediaserver//CLAIM_TOKEN")}, "mediaserver//CLAIM_TOKEN"},
-		"an empty value":        {[]*pb.SecretValue{empty}, "mediaserver/CLAIM_TOKEN"},
-		"a value too large":     {[]*pb.SecretValue{large}, "mediaserver/CLAIM_TOKEN"},
-		"no value ID":           {[]*pb.SecretValue{noID}, "mediaserver/CLAIM_TOKEN"},
-		"a malformed value ID":  {[]*pb.SecretValue{badID}, "mediaserver/CLAIM_TOKEN"},
-		"a secret listed twice": {[]*pb.SecretValue{good("mediaserver/CLAIM_TOKEN"), good("mediaserver/CLAIM_TOKEN")}, "mediaserver/CLAIM_TOKEN"},
+		"the cluster's own":     {[]*pb.SecretValueID{good("system/ca-key")}, "system/ca-key"},
+		"a name the rule bars":  {[]*pb.SecretValueID{good("app1//DB_PASSWORD")}, "app1//DB_PASSWORD"},
+		"no value ID":           {[]*pb.SecretValueID{noID}, "app1/DB_PASSWORD"},
+		"a malformed value ID":  {[]*pb.SecretValueID{badID}, "app1/DB_PASSWORD"},
+		"a secret listed twice": {[]*pb.SecretValueID{good("app1/DB_PASSWORD"), good("app1/DB_PASSWORD")}, "app1/DB_PASSWORD"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			addr := servePeer(t, l.server, withWorkloads{core: l.core, secretValues: tc.sent})
+			addr := servePeer(t, l.server, withWorkloads{core: l.core, secretValueIDs: tc.sent})
 			err := join.FollowMembers(t.Context(), l.worker.ID, l.server.ID, peerClient(t, l.worker, addr), func(join.MemberList) error {
-				t.Error("FollowMembers applied a list with a bad secret value")
+				t.Error("FollowMembers applied a list with a bad value ID")
 				return nil
 			})
-			if err == nil || !strings.Contains(err.Error(), tc.secret) || strings.Contains(err.Error(), value) {
-				t.Fatalf("FollowMembers = %v, want an error naming %s, without its value", err, tc.secret)
+			if err == nil || !strings.Contains(err.Error(), tc.secret) {
+				t.Fatalf("FollowMembers = %v, want an error naming %s", err, tc.secret)
 			}
 		})
-	}
-}
-
-// A secret value printed with fmt, whatever the verb, or logged with
-// log/slog, shows its value ID alone, never its value.
-func TestSecretValueNeverPrintsItsValue(t *testing.T) {
-	v := join.SecretValue{Value: []byte("claim-4471"), ValueID: "fedcba9876543210fedcba9876543210"}
-	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x"} {
-		if got := fmt.Sprintf(verb, v); strings.Contains(got, "claim") || strings.Contains(got, fmt.Sprintf("%x", "claim")) {
-			t.Errorf("fmt %s shows %q, which holds the value", verb, got)
-		}
-	}
-	if got := fmt.Sprintf("%v", map[string]join.SecretValue{"mediaserver/CLAIM_TOKEN": v}); strings.Contains(got, "claim-4471") {
-		t.Errorf("a map of values prints as %q, which holds the value", got)
-	}
-	var logged strings.Builder
-	slog.New(slog.NewTextHandler(&logged, nil)).Info("a value", "value", v)
-	if got := logged.String(); strings.Contains(got, "claim") || !strings.Contains(got, v.ValueID) {
-		t.Errorf("slog shows %q; want the value ID alone", got)
 	}
 }

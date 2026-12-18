@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
-	"maps"
 	"slices"
 	"strings"
 
@@ -43,7 +41,7 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 	stored, unsubscribe := s.d.Store().Subscribe()
 	defer unsubscribe()
 	for {
-		list, err := s.memberList(ctx, caller)
+		list, err := s.memberList(caller)
 		if err != nil {
 			return err
 		}
@@ -57,7 +55,7 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 }
 
 // listKinds holds the kinds of record whose change calls for the member list
-// again: a secret's, for the values the list carries.
+// again: a secret's, for the value IDs the list carries.
 var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true, store.KindShare: true, store.KindSynced: true, store.KindSecret: true}
 
 // listChanged waits until stored announces a change to a record of
@@ -92,10 +90,10 @@ func listChanged(ctx context.Context, stored <-chan store.Record) error {
 // memberList returns the member list as caller is sent it: every APPROVED
 // and REMOVED node record in this node's store, and every live workload,
 // assignment, erase, share and synced record, with their stamps, and the
-// values of the secrets caller's containers name (secretValues). A caller
-// whose own record is not among them as APPROVED is refused with
-// PermissionDenied, before any value is read.
-func (s *Server) memberList(ctx context.Context, caller uuid.UUID) (*pb.MembersResponse, error) {
+// value IDs of the secrets caller's containers name (secretValueIDs). A
+// caller whose own record is not among them as APPROVED is refused with
+// PermissionDenied.
+func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	nodes, err := s.d.Store().List(store.KindNode)
 	if err != nil {
 		return nil, storeError(err)
@@ -155,59 +153,33 @@ func (s *Server) memberList(ctx context.Context, caller uuid.UUID) (*pb.MembersR
 		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf(
 			"join: Members: node %s is not an approved member, to which alone the member list is served", caller))
 	}
-	if list.SecretValues, err = s.secretValues(ctx, caller, workloads, assignments); err != nil {
+	if list.SecretValueIds, err = s.secretValueIDs(caller, workloads, assignments); err != nil {
 		return nil, err
 	}
 	return list, nil
 }
 
-// secretValues returns the value of each secret that a container among
-// workloads names, if one of assignments assigns it to caller, as this node
-// reads it (Deps.ListedSecretValue), with its value ID, in order of name: of no
-// other secret, and so never of one of the cluster's own, which no
-// container may name (records.Check). A secret this node has no value to
-// give of, as one whose record it does not hold, or whose value is lost, is
-// left out: the container waits for it on the caller, and the arrival of a
-// record, as of a new value, sends the list again (listKinds). A value this
-// node can't read, as one sealed under a data key it does not hold, or
-// while the KV can't be reached, is Unavailable, naming the secret: the
-// caller follows the list again later, or from another node.
-func (s *Server) secretValues(ctx context.Context, caller uuid.UUID, workloads, assignments []store.Record) ([]*pb.SecretValue, error) {
-	assigned := map[string]bool{} // the containers assigned to caller
-	for _, r := range assignments {
-		a, err := records.CheckedAssignment(r)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, "join: Members: "+err.Error()).WithCause(err)
-		}
-		if slices.Contains(a.Nodes, caller) {
-			assigned[a.Name] = true
+// secretValueIDs returns the value ID that the record of each secret
+// caller may have (namedFor) holds, in order of name: a secret whose record
+// this node does not hold has none, so the container waits for it on the
+// caller, and the record's arrival sends the list again (listKinds). It
+// reads no value: caller asks for one when it needs it (SecretValue).
+func (s *Server) secretValueIDs(caller uuid.UUID, workloads, assignments []store.Record) ([]*pb.SecretValueID, error) {
+	named, err := namedFor(caller, workloads, assignments)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := records.ValueIDs(s.d.Store(), named)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, "join: Members: "+err.Error()).WithCause(err)
+	}
+	var listed []*pb.SecretValueID
+	for _, name := range named {
+		if id, ok := ids[name]; ok {
+			listed = append(listed, &pb.SecretValueID{Name: name, ValueId: id})
 		}
 	}
-	named := map[string]bool{}
-	for _, r := range workloads {
-		if !assigned[r.Key.ID] {
-			continue
-		}
-		w, err := records.CheckedWorkload(r)
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInternal, "join: Members: "+err.Error()).WithCause(err)
-		}
-		for _, use := range w.Secrets {
-			named[use.Name] = true
-		}
-	}
-	var values []*pb.SecretValue
-	for _, name := range slices.Sorted(maps.Keys(named)) {
-		value, valueID, ok, err := s.d.ListedSecretValue(ctx, name)
-		switch {
-		case err != nil:
-			return nil, connect.NewError(connect.CodeUnavailable, fmt.Sprintf(
-				"join: Members: this node can't read the secret %s, which a container of node %s names: %v", name, caller, err)).WithCause(err)
-		case ok:
-			values = append(values, &pb.SecretValue{Name: name, Value: value, ValueId: valueID})
-		}
-	}
-	return values, nil
+	return listed, nil
 }
 
 // MemberList is one member list a store holder serves (Members), checked: as
@@ -246,26 +218,11 @@ type MemberList struct {
 	// containers mount them from, and what a worker that becomes
 	// leader-eligible seeds its store with.
 	Synced []store.Record
-	// SecretValues are the values of the secrets that the worker's own
-	// containers name, opened, by name: what the worker keeps in memory
-	// alone, and never on disk.
-	SecretValues map[string]SecretValue
+	// SecretValueIDs are the value IDs of the secrets that the worker's own
+	// containers name, by name: which Podman secret each container's file
+	// names. The worker asks for a value when it needs one (SecretValue).
+	SecretValueIDs map[string]string
 }
-
-// SecretValue is the value of a secret, opened, as a member list carries it
-// to a worker whose containers name it, and its value ID, which each new
-// value changes. Printed with fmt, whatever the verb, or logged with
-// log/slog, it shows its value ID alone, never its value.
-type SecretValue struct {
-	Value   []byte
-	ValueID string
-}
-
-// Format writes the value ID alone, whatever the verb and flags.
-func (v SecretValue) Format(f fmt.State, _ rune) { io.WriteString(f, v.ValueID) }
-
-// LogValue is the value ID alone.
-func (v SecretValue) LogValue() slog.Value { return slog.StringValue(v.ValueID) }
 
 // Own returns the node record of node self that l carries, with its stamp;
 // ok is false if l carries none.
@@ -349,8 +306,8 @@ func applyLists(self uuid.UUID, stream pbconnect.PeerServiceMembersClientStream,
 // checkList checks msg, a member list sent to node self: it must hold live
 // node records that records.Check accepts, each APPROVED or REMOVED, and
 // self's as APPROVED, live workload, assignment, erase, share and synced
-// records that records.Check accepts, and secret values that
-// checkSecretValues accepts.
+// records that records.Check accepts, and value IDs that
+// checkSecretValueIDs accepts.
 func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	recs, nodes, err := checkMembers("the member list carries", msg.GetMembers())
 	if err != nil {
@@ -384,45 +341,40 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	if err != nil {
 		return MemberList{}, err
 	}
-	values, err := checkSecretValues(msg.GetSecretValues())
+	valueIDs, err := checkSecretValueIDs(msg.GetSecretValueIds())
 	if err != nil {
 		return MemberList{}, err
 	}
-	return MemberList{Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, Synced: synced, SecretValues: values}, nil
+	return MemberList{Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, Synced: synced, SecretValueIDs: valueIDs}, nil
 }
 
-// checkSecretValues returns the secret values a member list carries, by
-// name. Each must be named once, by a name that the rule of secret names
+// checkSecretValueIDs returns the value IDs a member list carries, by
+// secret. Each must be named once, by a name that the rule of secret names
 // allows (records.CheckSecretName), outside the cluster's own, which no
-// worker holds; with a value of 1 to records.MaxSecretBytes bytes, and a
-// value ID (records.CheckValueID). An error names the secret, and never
-// holds its value.
-func checkSecretValues(listed []*pb.SecretValue) (map[string]SecretValue, error) {
-	values := make(map[string]SecretValue, len(listed))
+// container names, with a value ID (records.CheckValueID). An error names
+// the secret.
+func checkSecretValueIDs(listed []*pb.SecretValueID) (map[string]string, error) {
+	ids := make(map[string]string, len(listed))
 	for _, v := range listed {
-		name, n := v.GetName(), len(v.GetValue())
+		name := v.GetName()
 		if err := records.CheckSecretName(name); err != nil {
-			return nil, fmt.Errorf("join: the member list carries the value of a secret whose name breaks the rule: %w", err)
+			return nil, fmt.Errorf("join: the member list carries the value ID of a secret whose name breaks the rule: %w", err)
 		}
 		var problem string
-		switch _, twice := values[name]; {
+		switch _, twice := ids[name]; {
 		case strings.HasPrefix(name, secretname.SystemPrefix):
-			problem = "the value of " + name + ", one of the cluster's own, which no worker holds"
-		case n == 0:
-			problem = "an empty value of " + name
-		case n > records.MaxSecretBytes:
-			problem = fmt.Sprintf("a value of %s of %d bytes, more than the %d a secret may hold", name, n, records.MaxSecretBytes)
+			problem = "a value ID of " + name + ", one of the cluster's own, which no container names"
 		case records.CheckValueID(v.GetValueId()) != nil:
-			problem = "the value of " + name + " without a valid value ID"
+			problem = "no valid value ID of " + name
 		case twice:
-			problem = "the value of " + name + " twice"
+			problem = "the value ID of " + name + " twice"
 		default:
-			values[name] = SecretValue{Value: v.GetValue(), ValueID: v.GetValueId()}
+			ids[name] = v.GetValueId()
 			continue
 		}
 		return nil, errors.New("join: the member list carries " + problem)
 	}
-	return values, nil
+	return ids, nil
 }
 
 // checkListed decodes the records of kind in a member list, each of which
