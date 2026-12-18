@@ -211,19 +211,12 @@ func (n *testNode) setSynced(t *testing.T, folders ...*pb.ServicesSynced) {
 // position returns n's services' position of the copy of /data in app1.
 func (n *testNode) position(t *testing.T) *pb.HeartbeatMirror {
 	t.Helper()
-	return n.positionOf(t, testContainer, testPath)
-}
-
-// positionOf returns n's services' position of the copy of folder in
-// container.
-func (n *testNode) positionOf(t *testing.T, container, folder string) *pb.HeartbeatMirror {
-	t.Helper()
 	resp, err := n.client.Status(t.Context(), &pb.ServicesStatusRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range resp.GetPositions() {
-		if p.GetContainer() == container && p.GetFolder() == folder {
+		if p.GetContainer() == testContainer && p.GetFolder() == testPath {
 			return p
 		}
 	}

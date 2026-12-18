@@ -549,6 +549,26 @@ func breakLog(t *testing.T, logDir string) (repair func()) {
 	}
 }
 
+// A WRITE larger than a call carries fails alone, with EINVAL, as one too
+// large for the log would otherwise break the folder: the folder has no
+// problem after it, the file holds none of its data, and the next write
+// works.
+func TestOversizedWriteFailsAlone(t *testing.T) {
+	f := mirroredTest(t, newTestCluster(t).node(t))
+	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
+	resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Data: make([]byte, maxMirrorRecordBytes)})
+	if errno := syscall.Errno(resp.GetErrno()); errno != syscall.EINVAL || resp.GetWritten() != 0 {
+		t.Fatalf("a WRITE of %d bytes wrote %d, %v; want none, EINVAL", maxMirrorRecordBytes, resp.GetWritten(), errno)
+	}
+	if err := f.problem(); err != nil {
+		t.Fatalf("the folder broke: %v", err)
+	}
+	mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Data: []byte("data")})
+	if got, err := os.ReadFile(filepath.Join(f.folder.root.Name(), "file")); err != nil || string(got) != "data" {
+		t.Errorf("the file holds %d bytes, %v; want the 4 of the write after", len(got), err)
+	}
+}
+
 // TestBrokenSyncedFolderIsNotSynced has a call that can't be logged break
 // the folder: its changing calls fail, it has a problem, and it doesn't
 // read synced, though its mirror is connected.

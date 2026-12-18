@@ -20,9 +20,10 @@ import (
 
 // MaxCallBytes is the most bytes of data one call carries: a READ answers
 // at most this many, and a WRITE carries no more, as the kernel asks a FUSE
-// file system for at most 1 MiB at a time. Code that calls a folder itself
-// keeps to it too: a Synced folder logs each WRITE whole, and its log keeps
-// no call over 4 MiB (maxMirrorRecordBytes).
+// file system for at most 1 MiB at a time. A larger READ or WRITE is
+// refused with EINVAL: a Synced folder logs each WRITE whole, and its log
+// keeps no call over 4 MiB (maxMirrorRecordBytes), so a larger one would
+// break the folder rather than fail alone.
 const MaxCallBytes = 1 << 20
 
 // fileServer is the backend of a mounted path, which serves its file
@@ -457,6 +458,9 @@ func (f *folder) read(fh uint64, offset int64, size uint32) ([]byte, error) {
 
 // write writes data at offset, or, in a file opened to append, at its end.
 func (f *folder) write(fh uint64, offset int64, data []byte) (int, error) {
+	if len(data) > MaxCallBytes {
+		return 0, syscall.EINVAL
+	}
 	file, err := f.files.get(fh)
 	if err != nil {
 		return 0, err

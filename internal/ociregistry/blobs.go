@@ -39,7 +39,10 @@ func (s *Server) getBlob(w http.ResponseWriter, r *http.Request, _ repository, r
 	w.Header().Set("Docker-Content-Digest", string(d))
 	content := &failureKeeping{SectionReader: io.NewSectionReader(f, 0, f.Size())}
 	http.ServeContent(w, r, "", time.Time{}, content)
-	if content.err != nil {
+	switch {
+	case errors.Is(content.err, ErrUnavailable):
+		s.log.Info("a blob's answer was cut short: the registry's folder can't be reached here any more", "blob", d, "err", content.err)
+	case content.err != nil:
 		s.log.Error("reading a blob failed as it was served", "blob", d, "err", content.err)
 	}
 	return nil

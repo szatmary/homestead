@@ -16,7 +16,9 @@
 //   - incharge.go: the runner of each copy in charge they keep;
 //   - syncedcheck.go: the checks of what SetSynced names;
 //   - registry.go: the cluster's registry, which they serve from their copy
-//     in charge of its Synced folder.
+//     in charge of its Synced folder;
+//   - registryfiles.go: the registry's folder, as its server reads and
+//     writes it.
 package services
 
 import (
@@ -210,7 +212,7 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, api)
 	connecthttp.Mount(mux, nodes, transport.NodeCompression())
-	mux.Handle("/v2/", requireTokenHTTP(cfg.Token, registry))
+	mux.Handle("/v2/", requireRegistryToken(cfg.Token, registry))
 	calls := &callsUnderWay{reading: map[*readEnd]struct{}{}}
 	// The streams of MirrorService send and receive at once: HTTP/2, over
 	// TLS, which the daemon's client speaks alone (PortClient).

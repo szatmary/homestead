@@ -50,7 +50,9 @@ const BlobGrace = time.Hour
 const UploadGrace = 24 * time.Hour
 
 // Files is the folder the registry keeps everything in; paths are
-// slash-separated and relative.
+// slash-separated and relative. A call that fails as the folder can't be
+// reached through Files any more fails with an error that wraps
+// ErrUnavailable.
 type Files interface {
 	// Stat answers fs.ErrNotExist when name is absent.
 	Stat(name string) (fs.FileInfo, error)
@@ -135,8 +137,15 @@ var routes = []struct {
 	}},
 }
 
+// ErrUnavailable, wrapped in the error of a call of Files, says the folder
+// can't be reached through it any more, as when another server serves it
+// now: the client is answered 503 UNAVAILABLE, and retries.
+var ErrUnavailable = errors.New("the registry's folder can't be reached here any more")
+
 // ServeHTTP serves /v2/..., answering every failure with the protocol's
-// error. A failure the protocol has no code for is logged, and answered 500.
+// error. A failure the protocol has no code for is logged, and answered 500;
+// a folder that can't be reached any more (ErrUnavailable) is no failure of
+// the registry's, and is answered 503.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Docker's client reads it to know it talks to a version 2 registry.
 	w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
@@ -145,7 +154,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var pe *protocolError
-	if !errors.As(err, &pe) {
+	switch {
+	case errors.As(err, &pe):
+	case errors.Is(err, ErrUnavailable):
+		pe = &protocolError{http.StatusServiceUnavailable, CodeUnavailable, err.Error()}
+	default:
 		s.log.Error("registry call failed", "method", r.Method, "path", r.URL.Path, "err", err)
 		pe = &protocolError{http.StatusInternalServerError, codeUnknown, err.Error()}
 	}
@@ -154,7 +167,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // WriteError answers status with the protocol's error of code and message:
 // the answer of every failure, and of a caller that answers for the
-// registry, as while no server serves it (CodeUnavailable).
+// registry, as while no server serves it (CodeUnavailable), or to a call it
+// refuses (CodeUnauthorized).
 func WriteError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, errorsBody{[]errorEntry{{code, message}}})
 }
@@ -218,10 +232,16 @@ const (
 	codeUnknown             = "UNKNOWN"
 )
 
-// CodeUnavailable is the CNCF registry's code for a registry that can't
-// serve for now, answered 503: by a caller that answers for the registry
-// while no server serves it.
-const CodeUnavailable = "UNAVAILABLE"
+// The codes a caller that answers for the registry answers with too:
+//   - CodeUnavailable, the CNCF registry's, for a registry that can't serve
+//     for now, answered 503: while no server serves it, or its folder can't
+//     be reached (ErrUnavailable);
+//   - CodeUnauthorized, for a call refused for want of credentials,
+//     answered 401.
+const (
+	CodeUnavailable  = "UNAVAILABLE"
+	CodeUnauthorized = "UNAUTHORIZED"
+)
 
 // protocolError is a failure the protocol has a code for, which the client
 // is told.

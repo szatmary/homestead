@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -509,6 +510,49 @@ func TestABlobsReadFailureIsLogged(t *testing.T) {
 	logged := lines.Take()
 	if len(logged) != 1 || !strings.HasPrefix(logged[0], "ERROR reading a blob failed as it was served blob="+d+" err=the disk is gone") {
 		t.Errorf("logged %q, want the blob's read failure", logged)
+	}
+}
+
+// goneFiles is a Files that can't be reached any more, as one another
+// server serves now: every Stat fails with ErrUnavailable, and so does every
+// read of a file that opens.
+type goneFiles struct{ Files }
+
+var errGone = fmt.Errorf("%w: another server serves it", ErrUnavailable)
+
+func (goneFiles) Stat(string) (fs.FileInfo, error) { return nil, errGone }
+
+func (f goneFiles) Open(name string) (ReadFile, error) {
+	file, err := f.Files.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return goneFile{file}, nil
+}
+
+type goneFile struct{ ReadFile }
+
+func (goneFile) ReadAt([]byte, int64) (int, error) { return 0, errGone }
+
+// A folder that can't be reached any more is no failure of the registry's:
+// a call is answered 503 UNAVAILABLE, which the client retries, and a blob
+// whose answer it cuts short is logged as that, neither as a failure.
+func TestAFolderNoLongerReachedIsUnavailable(t *testing.T) {
+	dir := dirFiles(t.TempDir())
+	r, _ := serve(t, dir, clock.Real())
+	d := r.pushBlob("team/app", []byte("0123456789"))
+	lines := &logtest.Lines{}
+	srv := httptest.NewServer(New(goneFiles{dir}, clock.Real(), slog.New(lines)))
+	t.Cleanup(srv.Close)
+	gone := testRegistry{t, srv.URL}
+
+	resp, body := gone.call("GET", "/v2/team/app/tags/list", nil)
+	wantError(t, resp, body, http.StatusServiceUnavailable, CodeUnavailable)
+	if _, _, err := gone.send("GET", "/v2/team/app/blobs/"+d, nil); err == nil {
+		t.Errorf("GET of the blob read whole, want it cut short")
+	}
+	if logged := lines.Take(); len(logged) != 1 || !strings.HasPrefix(logged[0], "INFO a blob's answer was cut short") {
+		t.Errorf("logged %q, want the blob's answer cut short alone, at INFO", logged)
 	}
 }
 
