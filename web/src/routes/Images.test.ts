@@ -130,7 +130,7 @@ describe("Images", () => {
     renderImages({ list: () => listed, remove });
     await fireEvent.click(await screen.findByRole("button", { name: "Remove team/app:1.0" }));
     const dialog = screen.getByRole("dialog", { name: "Remove team/app:1.0?" });
-    expect(within(dialog).getByText("Space freed within about an hour")).toBeTruthy();
+    expect(within(dialog).getByText("Space freed an hour after the last push")).toBeTruthy();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(remove.mock.calls[0]?.[0]).toMatchObject({ repository: "team/app", tag: "1.0" });

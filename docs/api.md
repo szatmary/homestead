@@ -156,7 +156,7 @@ its copy in charge moves; its message says why.
 | Method                   | Access | Does                                                                             |
 | ------------------------ | ------ | -------------------------------------------------------------------------------- |
 | `ImagesService/List`     | read   | Lists each tag and its size, the registry's size and copies, and where to push.  |
-| `ImagesService/Remove`   | write  | Deletes a tag. The space its image alone used is freed within about an hour.     |
+| `ImagesService/Remove`   | write  | Deletes a tag; what its image alone used is freed an hour after the last push.   |
 
 ### WorkloadsService: containers
 

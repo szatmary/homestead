@@ -117,9 +117,9 @@ Each machine has a **Store CA** box, on the Nodes page and on its own page.
 - **Each machine's own private key** is on its disk, readable only by
   the `homestead` account.
 - **A deleted image stays on the machines for a while.** Its layers stay
-  on every machine with Store CA on for about an hour, until the registry
-  deletes what no tag names, and on each machine that pulled it, in
-  Podman's storage. Don't push an image with a secret in it.
+  on every machine with Store CA on until an hour after the last push,
+  when the registry deletes what no tag names, and on each machine that
+  pulled it, in Podman's storage. Don't push an image with a secret in it.
 
 In the store:
 

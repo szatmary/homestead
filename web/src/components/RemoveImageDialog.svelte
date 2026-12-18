@@ -1,5 +1,5 @@
 <!-- Asks before deleting an image's tag (public.proto, ImagesService.Remove).
-     The space its image alone used is freed within about an hour. -->
+     The space its image alone used is freed an hour after the last push. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { Image, ImagesService } from "../gen/homestead/v1/public_pb";
@@ -31,7 +31,7 @@
 <CallDialog bind:this={frame} {call} {onclose}>
   {#snippet title()}Remove <bdi>{image.repository}:{image.tag}</bdi>?{/snippet}
 
-  <p>Space freed within about an hour</p>
+  <p>Space freed an hour after the last push</p>
 
   {#snippet actions()}
     <button type="button" disabled={call.running} onclick={() => frame.close()}>Cancel</button>

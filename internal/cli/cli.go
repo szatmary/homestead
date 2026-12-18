@@ -109,7 +109,7 @@ Remote commands call the cluster's API with the token that login saves.
   homestead image list                 list the images in the cluster's registry, with
                                        their sizes
   homestead image rm REPOSITORY:TAG    delete an image's tag; the space its image alone
-                                       used is freed within about an hour
+                                       used is freed an hour after the last push
   homestead token create NAME --scope read|write|shell
                                        make an API token, and print it, once
   homestead token list                 list the API tokens

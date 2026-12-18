@@ -77,13 +77,13 @@ Image=registry.homestead.internal/team/app:1.0
 - **Remove** on the tab, or `homestead image rm team/app:1.0`, deletes a
   tag. The command takes the name a container file uses too,
   `registry.homestead.internal/team/app:1.0`.
-- **Deleting a tag frees its space within about an hour.** The tag goes at
-  once. The registry looks every 10 minutes for the layers and manifests
-  that no tag names, and deletes each once an hour has passed since it was
-  written: a push under way uploads its layers before the manifest that
-  names them. While any push has uploaded within the hour, no layer is
-  deleted: a long push's first layers wait for its manifest too. An upload
-  left unfinished is deleted after 24 hours.
+- **Deleting a tag frees its space an hour after the last push.** The tag
+  goes at once. Every 10 minutes the registry looks for the layers and
+  manifests that no tag names, and deletes them once nothing has been
+  pushed to it for an hour: a push under way uploads its layers, the
+  first of them perhaps hours before the last, then the manifest that
+  names them. A registry pushed to at least hourly frees nothing until a
+  quiet hour comes. An upload left unfinished is deleted after 24 hours.
 - A node that pulled the image keeps it.
 - Scripts list and delete images through the API's `ImagesService`
   ([API](api.md)).

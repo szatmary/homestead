@@ -3944,13 +3944,12 @@ export const ImagesService: GenService<{
     output: typeof ImagesServiceListResponseSchema;
   },
   /**
-   * Remove deletes a tag. The space its image alone used is freed within
-   * about an hour: the registry keeps what no tag names for an hour after
-   * it was written, as a push under way names its layers only once they
-   * are up, and keeps every layer while any push has uploaded within the
-   * hour. Access: write. InvalidArgument for a repository or tag that
-   * breaks the registry's grammar; NotFound when the repository has no
-   * such tag.
+   * Remove deletes a tag. The space its image alone used is freed an hour
+   * after the last push: the registry deletes what no tag names once
+   * nothing has been written to it for an hour, as a push under way names
+   * its layers only once they are all up. Access: write. InvalidArgument
+   * for a repository or tag that breaks the registry's grammar; NotFound
+   * when the repository has no such tag.
    *
    * @generated from rpc homestead.v1.ImagesService.Remove
    */

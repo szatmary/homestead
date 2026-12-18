@@ -1615,13 +1615,12 @@ type ImagesServiceClient interface {
 	// tag, with the registry's size in all and the address to push to.
 	// Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
-	// Remove deletes a tag. The space its image alone used is freed within
-	// about an hour: the registry keeps what no tag names for an hour after
-	// it was written, as a push under way names its layers only once they
-	// are up, and keeps every layer while any push has uploaded within the
-	// hour. Access: write. InvalidArgument for a repository or tag that
-	// breaks the registry's grammar; NotFound when the repository has no
-	// such tag.
+	// Remove deletes a tag. The space its image alone used is freed an hour
+	// after the last push: the registry deletes what no tag names once
+	// nothing has been written to it for an hour, as a push under way names
+	// its layers only once they are all up. Access: write. InvalidArgument
+	// for a repository or tag that breaks the registry's grammar; NotFound
+	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
 }
 
@@ -1637,13 +1636,12 @@ type ImagesServiceHandler interface {
 	// tag, with the registry's size in all and the address to push to.
 	// Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
-	// Remove deletes a tag. The space its image alone used is freed within
-	// about an hour: the registry keeps what no tag names for an hour after
-	// it was written, as a push under way names its layers only once they
-	// are up, and keeps every layer while any push has uploaded within the
-	// hour. Access: write. InvalidArgument for a repository or tag that
-	// breaks the registry's grammar; NotFound when the repository has no
-	// such tag.
+	// Remove deletes a tag. The space its image alone used is freed an hour
+	// after the last push: the registry deletes what no tag names once
+	// nothing has been written to it for an hour, as a push under way names
+	// its layers only once they are all up. Access: write. InvalidArgument
+	// for a repository or tag that breaks the registry's grammar; NotFound
+	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
 }
 
