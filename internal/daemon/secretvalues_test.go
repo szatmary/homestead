@@ -25,6 +25,7 @@ import (
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 // writeSecret has core, which leads, set value as the secret name, as the
@@ -123,9 +124,11 @@ func TestAStoreNodeReadsAValueFromTheKV(t *testing.T) {
 	wantNoValue(t, core, "missing", connect.CodeNotFound)
 }
 
-// A secret whose record names a file the KV no longer holds says its value
-// is lost, in so many words, and that it must be set again; it is logged,
-// at Error, once, however often it is looked up.
+// A secret whose record names a file the KV no longer holds says its value is
+// lost, in so many words, and that it must be set again: FailedPrecondition,
+// with a SecretValueLost detail, which a worker's lookup tells apart, and a
+// workload.ValueLostError, which the reconciler shows. It is logged, at
+// Error, once, however often it is looked up.
 func TestALostValueSaysSo(t *testing.T) {
 	lines := &logtest.Lines{}
 	cfg := testConfig(t.TempDir(), clock.NewFake(start))
@@ -145,10 +148,18 @@ func TestALostValueSaysSo(t *testing.T) {
 	kv := serveKV(t, core)
 	writeSecret(t, core, "app1/DB_PASSWORD", "db-9902")
 	kv.Remove(secretValueID(t, core, "app1/DB_PASSWORD"))
+	const words = "the value of app1/DB_PASSWORD is lost: set it again"
 	for range 2 {
 		_, _, err := core.SecretValue(t.Context(), "app1/DB_PASSWORD")
-		if cerr, ok := errors.AsType[*connect.Error](err); !ok || !errors.Is(err, errValueLost) || cerr.Code() != connect.CodeFailedPrecondition || cerr.Message() != "the value of app1/DB_PASSWORD is lost: set it again" {
-			t.Fatalf("SecretValue of a lost value = %v, want errValueLost, FailedPrecondition, saying %q", err, "the value of app1/DB_PASSWORD is lost: set it again")
+		cerr, ok := errors.AsType[*connect.Error](err)
+		if !ok || cerr.Code() != connect.CodeFailedPrecondition || cerr.Message() != words {
+			t.Fatalf("SecretValue of a lost value = %v, want FailedPrecondition, saying %q", err, words)
+		}
+		if lost, ok := asValueLost(cerr); !ok || lost.Words != words {
+			t.Errorf("SecretValue of a lost value = %v, with no SecretValueLost detail", err)
+		}
+		if lost, ok := errors.AsType[*workload.ValueLostError](err); !ok || lost.Words != words {
+			t.Errorf("SecretValue of a lost value = %v, want a workload.ValueLostError, saying %q", err, words)
 		}
 	}
 	wantOneLogLine(t, lines, "ERROR", "app1/DB_PASSWORD")
@@ -159,7 +170,7 @@ func TestALostValueSaysSo(t *testing.T) {
 func TestAValueTheKVCantTakeIsUnavailable(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	kv := serveKV(t, core)
-	kv.SetUnavailable(true)
+	kv.SetRefusal(connect.CodeUnavailable)
 	r, err := core.storeSecretValue(t.Context(), "app1/DB_PASSWORD", []byte("db-9902"))
 	var cerr *connect.Error
 	if !errors.As(err, &cerr) || cerr.Code() != connect.CodeUnavailable || cerr.Message() != "the secret store can't be reached now" {
@@ -168,6 +179,40 @@ func TestAValueTheKVCantTakeIsUnavailable(t *testing.T) {
 	if r.Value != nil {
 		t.Errorf("storeSecretValue with the KV away gave the record %+v, want none", r)
 	}
+}
+
+// A KV that answers what it never should, as InvalidArgument for an ID this
+// node made, is a fault, not a wait: a Put, and a lookup, fail Internal,
+// naming the code, not Unavailable as while the KV can't be reached.
+func TestAnAnswerTheKVNeverShouldGiveIsInternal(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	kv := serveKV(t, core)
+	writeSecret(t, core, "app1/DB_PASSWORD", "db-9902")
+	kv.SetRefusal(connect.CodeInvalidArgument)
+	_, err := core.storeSecretValue(t.Context(), "app2/API_KEY", []byte("key-3310"))
+	if cerr, ok := errors.AsType[*connect.Error](err); !ok || cerr.Code() != connect.CodeInternal || !strings.Contains(cerr.Message(), "answered invalid_argument to put") {
+		t.Errorf("storeSecretValue the KV answers InvalidArgument = %v, want Internal, naming the code", err)
+	}
+	_, _, err = core.SecretValue(t.Context(), "app1/DB_PASSWORD")
+	if cerr, ok := errors.AsType[*connect.Error](err); !ok || cerr.Code() != connect.CodeInternal || !strings.Contains(cerr.Message(), "answered invalid_argument to get") {
+		t.Errorf("SecretValue the KV answers InvalidArgument = %v, want Internal, naming the code", err)
+	}
+}
+
+// A node that holds a store reads its values itself while it compacts the
+// store, and holds none for a moment: its lookup is Unavailable, saying so,
+// and asks no other node, as a worker would.
+func TestALookupWhileTheStoreCompactsIsUnavailable(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	serveKV(t, core)
+	writeSecret(t, core, "app1/DB_PASSWORD", "db-9902")
+	h := core.releaseToCompact()
+	t.Cleanup(func() {
+		if err := h.store.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	lookupFails(t, core, "app1/DB_PASSWORD", connect.CodeUnavailable, errCompacting.Error())
 }
 
 // A value sealed under a data key this node holds no wrap of yet, as a node
@@ -302,7 +347,7 @@ func TestLocalSecretValueSaysWhyItCant(t *testing.T) {
 	wantSecretValueError(t, l, "app1/DB_PASSWORD", connect.CodeFailedPrecondition, "the value of app1/DB_PASSWORD is lost: set it again")
 
 	writeSecret(t, core, "app1/DB_PASSWORD", "db-5517")
-	kv.SetUnavailable(true)
+	kv.SetRefusal(connect.CodeUnavailable)
 	wantSecretValueError(t, l, "app1/DB_PASSWORD", connect.CodeUnavailable, "the secret store can't be reached now")
 }
 
@@ -338,8 +383,9 @@ func lookupFails(t *testing.T, core *Core, name string, code connect.Code, msg s
 
 // A worker asks the node it follows for a value, at each lookup, and keeps
 // none: a second lookup asks again, and gets a new value. The node's
-// refusal reaches it with its code and words, as a value the KV lost; and
-// once that node stops, the worker can't give a value.
+// refusal reaches it with its code and words, as a value the KV lost, which
+// the worker's reconciler, too, knows for lost (workload.ValueLostError);
+// and once that node stops, the worker can't give a value.
 func TestAWorkerAsksTheNodeItFollows(t *testing.T) {
 	leader := startDaemon(t, daemonConfig(t, shortDir(t), "node-a", clock.Real()))
 	leader.initialized(t)
@@ -369,7 +415,12 @@ func TestAWorkerAsksTheNodeItFollows(t *testing.T) {
 	}
 
 	kv.Remove(secretValueID(t, first, "app1/DB_PASSWORD"))
-	lookupFails(t, w, "app1/DB_PASSWORD", connect.CodeFailedPrecondition, "the value of app1/DB_PASSWORD is lost: set it again")
+	const words = "the value of app1/DB_PASSWORD is lost: set it again"
+	lookupFails(t, w, "app1/DB_PASSWORD", connect.CodeFailedPrecondition, words)
+	_, _, err := w.secretValues.Value(t.Context(), "app1/DB_PASSWORD")
+	if lost, ok := errors.AsType[*workload.ValueLostError](err); !ok || lost.Words != words {
+		t.Errorf("the worker's lookup of a lost value = %v, want a workload.ValueLostError, saying %q", err, words)
+	}
 
 	if err := leader.shutdown(); err != nil {
 		t.Fatal(err)

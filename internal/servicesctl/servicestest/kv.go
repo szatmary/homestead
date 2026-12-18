@@ -17,18 +17,18 @@ import (
 )
 
 // KV is the services' KVService in memory: the file of each value put, by
-// its value's ID, and each call it heard; or, once SetUnavailable says so,
-// an answer of Unavailable to every call, as services whose copy of the
+// its value's ID, and each call it heard; or, once SetRefusal says so, a
+// refusal of every call, as Unavailable, which services whose copy of the
 // KV's folder isn't in charge give. A test serves it on a Supervisor's port
 // (ServeKV), or beside handlers of its own. It is safe to use from several
 // goroutines at once.
 type KV struct {
 	pbconnect.UnimplementedKVServiceHandler
 
-	mu          sync.Mutex
-	files       map[string][]byte
-	heard       []KVCall
-	unavailable bool
+	mu      sync.Mutex
+	files   map[string][]byte
+	heard   []KVCall
+	refusal connect.Code // the code every call is refused with; 0 for none
 }
 
 // KVCall is a call a KV heard: its procedure, the token it carried, and the
@@ -56,8 +56,9 @@ func (s *Supervisor) ServeKV(t testing.TB) *KV {
 	return kv
 }
 
-// hear records the call whose context ctx is, and returns Unavailable if
-// the KV answers so. A context that carries no Connect call is an error: a
+// hear records the call whose context ctx is, and returns the KV's
+// refusal, if it refuses (SetRefusal). A context that carries no Connect
+// call is an error: a
 // test that calls a handler itself, not through a client, hears nothing, and
 // sets up the files it needs with Add. k.mu is held.
 func (k *KV) hear(ctx context.Context) error {
@@ -70,10 +71,14 @@ func (k *KV) hear(ctx context.Context) error {
 		Token:     info.RequestHeader().Get(services.TokenHeader),
 		Caller:    info.RequestHeader().Get(services.CallerNodeHeader),
 	})
-	if k.unavailable {
+	switch k.refusal {
+	case 0:
+		return nil
+	case connect.CodeUnavailable:
 		return connect.NewError(connect.CodeUnavailable, "services: this node's copy of the secret store isn't open in charge")
+	default:
+		return connect.NewError(k.refusal, "servicestest: the KV refuses every call")
 	}
-	return nil
 }
 
 func (k *KV) Put(ctx context.Context, req *pb.KVPutRequest) (*pb.KVPutResponse, error) {
@@ -150,10 +155,11 @@ func (k *KV) Calls() []KVCall {
 	return slices.Clone(k.heard)
 }
 
-// SetUnavailable has the KV answer every call Unavailable from now on, or,
-// with false, no longer.
-func (k *KV) SetUnavailable(unavailable bool) {
+// SetRefusal has the KV refuse every call with code from now on, as
+// Unavailable, in the words of services whose copy of the KV's folder isn't
+// in charge; or, with 0, no longer.
+func (k *KV) SetRefusal(code connect.Code) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.unavailable = unavailable
+	k.refusal = code
 }

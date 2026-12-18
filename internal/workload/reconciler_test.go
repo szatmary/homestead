@@ -1744,6 +1744,75 @@ func TestAFailedRunIsBlankedOnceWithFetchedValues(t *testing.T) {
 	})
 }
 
+// wantFailed fails the test unless the statuses are of the containers
+// details names, each failed with its detail.
+func (x *harness) wantFailed(details map[string]string) {
+	x.t.Helper()
+	got := map[string]string{}
+	for _, s := range x.r.Statuses() {
+		if s.State != workload.StateFailed {
+			x.t.Errorf("the status of %s is %s, want failed", s.Name, s.State)
+		}
+		got[s.Name] = s.Detail
+	}
+	if !maps.Equal(got, details) {
+		x.t.Errorf("the failed containers' details are %q, want %q", got, details)
+	}
+}
+
+// A run that names a value lost for good shows systemd's result and the
+// lookup's words, which say so (spec §5.7), and its log is not read: Podman's
+// start failed for the value. A lost value is no failure that ends the
+// pass's lookups: each container's is looked up, once for its run.
+func TestALostValueShowsItsWords(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		a, b := secretSpec("a", "a/TOKEN", "1"), secretSpec("b", "b/TOKEN", "1")
+		for _, s := range []workload.Spec{a, b} {
+			x.engine.Install(s, failedUnit(run1))
+			x.engine.SetStartsTo(s.Name, "failed")
+			x.engine.SetFailedRun(s.Name, []string{"token s3cr3t"})
+		}
+		x.values.SetError(fmt.Errorf("the lookup: %w", &workload.ValueLostError{Words: "the value is lost: set it again"}))
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{a, b})
+		x.start()
+		x.wantActions("Write a", "Write b", "Reload", "Start a", "Start b")
+		const lost = "failed (exit-code): the value is lost: set it again"
+		x.wantFailed(map[string]string{"a": lost, "b": lost})
+		x.wantAsked("a/TOKEN", "b/TOKEN")
+
+		x.after(workload.PassInterval)
+		x.wantFailed(map[string]string{"a": lost, "b": lost})
+		x.wantAsked()
+	})
+}
+
+// Once a lookup fails in a pass, as while the store can't be reached, the
+// pass looks up no more: every other failed run whose values it would fetch
+// shows systemd's result alone, and the next pass tries again, once.
+func TestAPassLooksUpNoMoreOnceALookupFails(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		a, b := secretSpec("a", "a/TOKEN", "1"), secretSpec("b", "b/TOKEN", "1")
+		for _, s := range []workload.Spec{a, b} {
+			x.engine.Install(s, failedUnit(run1))
+			x.engine.SetStartsTo(s.Name, "failed")
+			x.engine.SetFailedRun(s.Name, []string{"token s3cr3t"})
+		}
+		x.values.SetError(errKVAway)
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{a, b})
+		x.start()
+		x.wantActions("Write a", "Write b", "Reload", "Start a", "Start b")
+		withheld := map[string]string{"a": "failed (exit-code)", "b": "failed (exit-code)"}
+		x.wantFailed(withheld)
+		x.wantAsked("a/TOKEN")
+
+		x.after(workload.PassInterval)
+		x.wantFailed(withheld)
+		x.wantAsked("a/TOKEN")
+	})
+}
+
 // A failed run's log is not read while the lookup gives a value of another
 // ID than the list names, as on a node that holds a store between a
 // secret's change and its new list: which value the run was given is not

@@ -106,17 +106,23 @@ func (k kvClient) List(ctx context.Context) ([]string, error) {
 
 // kvFailed is err, of the call of the KV that what names, as kvClient
 // returns it: nil for none; errKVNoFile for NotFound; wrapping
-// errKVUnavailable for Unavailable, which the services in charge answer
-// while their copy isn't, and the call is if their node or its services
-// can't be reached.
+// errKVUnavailable for a call that got no answer, as when the node of the
+// services in charge, or the services, can't be reached, for one that
+// timed out (DeadlineExceeded), and for Unavailable, which the services in
+// charge answer while their copy isn't. Any other answer, which the KV never
+// should give, as InvalidArgument for an ID this node made, is an error
+// naming its code: a fault, not a wait.
 func kvFailed(what string, err error) error {
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case connect.CodeOf(err) == connect.CodeNotFound:
-		return fmt.Errorf("%w: %s: %w", errKVNoFile, what, err)
-	case connect.CodeOf(err) == connect.CodeUnavailable:
-		return fmt.Errorf("%w: %s: %w", errKVUnavailable, what, err)
 	}
-	return fmt.Errorf("daemon: the secret store: %s: %w", what, err)
+	answered, ok := errors.AsType[*connect.Error](err)
+	switch code := connect.CodeOf(err); {
+	case code == connect.CodeNotFound:
+		return fmt.Errorf("%w: %s: %w", errKVNoFile, what, err)
+	case !ok, !answered.IsRemote(), code == connect.CodeUnavailable, code == connect.CodeDeadlineExceeded:
+		return fmt.Errorf("%w: %s: %w", errKVUnavailable, what, err)
+	default:
+		return fmt.Errorf("daemon: the secret store answered %v to %s: %w", code, what, err)
+	}
 }

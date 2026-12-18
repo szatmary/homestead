@@ -98,7 +98,7 @@ func TestTheDaemonsKVCallsReachTheCopyInCharge(t *testing.T) {
 		t.Errorf("the services in charge heard %+v, want %+v: each with their token, and the node not in charge named as the caller of its own calls", got, want)
 	}
 
-	served[owner].SetUnavailable(true)
+	served[owner].SetRefusal(connect.CodeUnavailable)
 	for _, k := range []kvClient{putter, getter} {
 		if err := k.Put(t.Context(), id, []byte("sealed")); !errors.Is(err, errKVUnavailable) {
 			t.Errorf("a Put while the services answer Unavailable = %v, want errKVUnavailable", err)
@@ -113,5 +113,26 @@ func TestTheDaemonsKVCallsNeedACopyInCharge(t *testing.T) {
 	_, err := core.kv().Get(t.Context(), "0123456789abcdef0123456789abcdef")
 	if !errors.Is(err, errKVUnavailable) || !strings.Contains(err.Error(), "no copy of the secret store is in charge yet") {
 		t.Fatalf("a Get with no copy in charge = %v, want errKVUnavailable, saying no copy of the secret store is in charge", err)
+	}
+}
+
+// A call of the KV that its services answer Unavailable, or DeadlineExceeded,
+// is errKVUnavailable: a wait. Any other answer, which the KV never should
+// give, as InvalidArgument for an ID this node made, is an error naming its
+// code, and no wait: a fault.
+func TestAnAnswerTheKVNeverShouldGiveIsAFault(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	kv := serveKV(t, core)
+	const id = "0123456789abcdef0123456789abcdef"
+	for _, code := range []connect.Code{connect.CodeUnavailable, connect.CodeDeadlineExceeded} {
+		kv.SetRefusal(code)
+		if _, err := core.kv().Get(t.Context(), id); !errors.Is(err, errKVUnavailable) {
+			t.Errorf("a Get the services answer %v = %v, want errKVUnavailable", code, err)
+		}
+	}
+	kv.SetRefusal(connect.CodeInvalidArgument)
+	_, err := core.kv().Get(t.Context(), id)
+	if errors.Is(err, errKVUnavailable) || errors.Is(err, errKVNoFile) || err == nil || !strings.Contains(err.Error(), "the secret store answered invalid_argument to get "+id) {
+		t.Errorf("a Get the services answer InvalidArgument = %v, want an error naming the code, neither errKVUnavailable nor errKVNoFile", err)
 	}
 }

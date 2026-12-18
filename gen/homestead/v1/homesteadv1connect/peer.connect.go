@@ -192,11 +192,13 @@ type PeerServiceClient interface {
 	//   no container assigned to the caller names the secret   PermissionDenied
 	//   no record has the secret                               NotFound
 	//   the KV lost the value: "the value of <name> is lost:   FailedPrecondition
-	//     set it again"; the responder is a worker, which
-	//     holds no store
+	//     set it again", with a SecretValueLost detail; the
+	//     responder is a worker, which holds no store
 	//   the KV can't be reached, as while its copy in charge   Unavailable
 	//     moves; the responder can't open the value yet, as
-	//     one promoted waits for its data key
+	//     one promoted waits for its data key, or holds no
+	//     store for a moment, as while it compacts it
+	//   the KV answers what it never should, naming its code   Internal
 	SecretValue(context.Context, *v1.SecretValueRequest) (*v1.SecretValueResponse, error)
 	// Leave asks the leader to remove the caller from the cluster (spec §12,
 	// "Leaving and removal"): the leader records it as REMOVED, under the rule
@@ -339,11 +341,13 @@ type PeerServiceHandler interface {
 	//   no container assigned to the caller names the secret   PermissionDenied
 	//   no record has the secret                               NotFound
 	//   the KV lost the value: "the value of <name> is lost:   FailedPrecondition
-	//     set it again"; the responder is a worker, which
-	//     holds no store
+	//     set it again", with a SecretValueLost detail; the
+	//     responder is a worker, which holds no store
 	//   the KV can't be reached, as while its copy in charge   Unavailable
 	//     moves; the responder can't open the value yet, as
-	//     one promoted waits for its data key
+	//     one promoted waits for its data key, or holds no
+	//     store for a moment, as while it compacts it
+	//   the KV answers what it never should, naming its code   Internal
 	SecretValue(context.Context, *v1.SecretValueRequest) (*v1.SecretValueResponse, error)
 	// Leave asks the leader to remove the caller from the cluster (spec §12,
 	// "Leaving and removal"): the leader records it as REMOVED, under the rule

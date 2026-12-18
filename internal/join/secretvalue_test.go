@@ -74,7 +74,7 @@ func TestSecretValueAnswersOnlyForTheCallersContainers(t *testing.T) {
 	wantRefused(t, err, connect.CodeFailedPrecondition, "the value of app1/DB_PASSWORD is lost: set it again", values...)
 
 	l.writeSecret(t, kv, "app1/DB_PASSWORD", "db-5517")
-	kv.SetUnavailable(true)
+	kv.SetRefusal(connect.CodeUnavailable)
 	_, _, err = l.secretValueOf(t, "app1/DB_PASSWORD")
 	wantRefused(t, err, connect.CodeUnavailable, "the secret store can't be reached now", append(values, "db-5517")...)
 }

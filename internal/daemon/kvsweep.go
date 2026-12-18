@@ -1,10 +1,15 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/records"
@@ -17,11 +22,12 @@ const kvSweepInterval = 10 * time.Minute
 // runKVSweep sweeps the KV (kvSweep.once) every kvSweepInterval while this
 // node leads, over h, the store it holds, until ctx ends. The sweep's
 // memory lasts this run alone: a role change ends the run. A sweep that
-// fails is logged at Warn when the failures start, or their error changes,
-// and the next that works at Info: nothing is lost by one, as the files it
-// would have deleted wait for the next. While this node does not lead it
-// sweeps nothing: the node that leads sweeps, and a failure logged while
-// this node led is closed, at Info.
+// fails, or waits for a node that holds the store, is logged at Warn when
+// the failures start, or their error changes, and the next that works at
+// Info: nothing is lost by one, as the files it would have deleted wait for
+// the next. While this node does not lead it sweeps nothing: the node that
+// leads sweeps, and a failure logged while this node led is closed, at
+// Info.
 func (c *Core) runKVSweep(ctx context.Context, h *holding) error {
 	tick := c.cfg.Clock.NewTicker(kvSweepInterval)
 	defer tick.Stop()
@@ -38,6 +44,8 @@ func (c *Core) runKVSweep(ctx context.Context, h *holding) error {
 			failures.Recovered(struct{}{}, "the secret store's sweep works again")
 		case errors.Is(err, ErrNotLeader), errors.Is(err, ErrNoLeader):
 			failures.Recovered(struct{}{}, "the secret store's sweep stopped: this node does not lead")
+		case errors.Is(err, errStoreNodesAway):
+			failures.Failed(struct{}{}, "the secret store's sweep waits: it deletes nothing while a node that holds the store is away", err)
 		case ctx.Err() == nil: // a sweep cut short because the node stops is no failure
 			failures.Failed(struct{}{}, "the secret store's sweep failed", err)
 		}
@@ -62,13 +70,21 @@ type kvSweep struct {
 // next sweep, as it may be a value whose record is still to be written
 // (storeSecretValue). Unless this node leads, it is ErrNotLeader or
 // ErrNoLeader, it deletes nothing, and it forgets the files it kept: a node
-// that comes to lead deletes nothing in its first sweep. A file gone by the
-// time it is deleted is no failure, as another sweep, the last leader's,
-// took it; one whose delete fails is kept, for the next sweep to delete.
+// that comes to lead deletes nothing in its first sweep. So it is, wrapping
+// errStoreNodesAway, while a node that holds the store isn't one this node
+// keeps its store in step with (storeNodesAway): the records of the values
+// it wrote, as a leader that crashed before they reached the others, or the
+// other side of a split, may be still to come. A file gone by the time it
+// is deleted is no failure, as another sweep, the last leader's, took it;
+// one whose delete fails is kept, for the next sweep to delete.
 func (k *kvSweep) once(ctx context.Context) error {
 	if err := k.c.checkLeading(); err != nil {
 		k.unnamed = nil
 		return err
+	}
+	if away := k.c.storeNodesAway(); len(away) > 0 {
+		k.unnamed = nil
+		return fmt.Errorf("%w: %v", errStoreNodesAway, away)
 	}
 	ids, err := k.c.kv().List(ctx)
 	if err != nil {
@@ -101,6 +117,26 @@ func (k *kvSweep) once(ctx context.Context) error {
 		k.c.cfg.Log.Info("the secret store's sweep deleted the values no secret names", "files", deleted)
 	}
 	return errors.Join(errs...)
+}
+
+// errStoreNodesAway is wrapped by the error of a sweep that waits for the
+// nodes that hold the store and are away (kvSweep.once).
+var errStoreNodesAway = errors.New("daemon: the sweep waits for the nodes that hold the store and are away")
+
+// storeNodesAway returns the nodes, but this one, that the member view
+// ranks, and so hold the store, and that this node doesn't keep its store
+// in step with now (membership.Table.StorePeers): away, or skewed. They are
+// in order of UUID.
+func (c *Core) storeNodesAway() []uuid.UUID {
+	inStep := c.table.StorePeers()
+	var away []uuid.UUID
+	for _, m := range c.view.approvedPeers() {
+		if c.view.ranked(m.id) && !slices.Contains(inStep, m.id) {
+			away = append(away, m.id)
+		}
+	}
+	slices.SortFunc(away, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return away
 }
 
 // namedValueIDs returns the value ID that each secret record in s holds.

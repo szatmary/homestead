@@ -81,11 +81,13 @@ service PeerService {
   //   no container assigned to the caller names the secret   PermissionDenied
   //   no record has the secret                               NotFound
   //   the KV lost the value: "the value of <name> is lost:   FailedPrecondition
-  //     set it again"; the responder is a worker, which
-  //     holds no store
+  //     set it again", with a SecretValueLost detail; the
+  //     responder is a worker, which holds no store
   //   the KV can't be reached, as while its copy in charge   Unavailable
   //     moves; the responder can't open the value yet, as
-  //     one promoted waits for its data key
+  //     one promoted waits for its data key, or holds no
+  //     store for a moment, as while it compacts it
+  //   the KV answers what it never should, naming its code   Internal
   rpc SecretValue(SecretValueRequest) returns (SecretValueResponse);
 
   // Leave asks the leader to remove the caller from the cluster (spec §12,
@@ -372,6 +374,11 @@ message SecretValueResponse {
   bytes value = 1; // its value: 1 to 16384 bytes
   string value_id = 2; // the ID of that value, which its record names
 }
+
+// SecretValueLost is the detail of SecretValue's FailedPrecondition refusal
+// of a value the KV lost, which tells it from a responder that holds no
+// store: the caller's container shows the refusal's words.
+message SecretValueLost {}
 
 message MergeRequest {
   repeated DigestEntry digest = 1; // the caller's digest

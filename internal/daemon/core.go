@@ -788,8 +788,19 @@ func (c *Core) heldStore(what string) *holding {
 	return h
 }
 
-// holdsStore reports whether this member holds a store: it is not a worker.
+// holdsStore reports whether this member holds a store now: a worker holds
+// none, nor does a node while it compacts its store (storeHolder).
 func (c *Core) holdsStore() bool { return c.held.Load() != nil }
+
+// storeHolder reports whether this member is a node that holds a store, as
+// its role is now: it holds it, or it compacts it, and holds it again once
+// that is done. A worker is none.
+func (c *Core) storeHolder() bool {
+	c.roleMu.RLock()
+	defer c.roleMu.RUnlock()
+	_, err := c.heldOrNone()
+	return err == nil || errors.Is(err, errCompacting)
+}
 
 // ErrNoStore means a node was asked for its store, or for what needs one, and
 // holds none. While the node compacts its store, the error is

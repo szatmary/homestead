@@ -4,11 +4,14 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
@@ -99,6 +102,35 @@ func TestASweepDeletesNothingWhileItsNodeDoesntLead(t *testing.T) {
 	}
 
 	sweep := &kvSweep{c: leader.member(t), s: leader.member(t).Store()} // as a node that comes to lead has it
+	sweepOnce(t, sweep, kv, unnamedValueID)
+	sweepOnce(t, sweep, kv)
+}
+
+// The sweep waits for every node that holds the store: while one is away it
+// deletes nothing, and forgets the files its last sweep kept, as the records
+// of the values that node wrote may be still to come. Once every such node
+// is back, a file no record names goes at the second sweep.
+func TestTheSweepWaitsForEveryStoreNode(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	kv := serveKV(t, core)
+	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED) // a node that holds the store, not heard from
+	if err := core.kv().Put(t.Context(), unnamedValueID, []byte("a value whose record is yet to come")); err != nil {
+		t.Fatal(err)
+	}
+
+	sweep := &kvSweep{c: core, s: core.Store(), unnamed: map[string]bool{unnamedValueID: true}}
+	if err := sweep.once(t.Context()); !errors.Is(err, errStoreNodesAway) || !strings.Contains(err.Error(), peer.ID.String()) {
+		t.Fatalf("a sweep while a node that holds the store is away = %v, want errStoreNodesAway, naming it", err)
+	}
+	if len(sweep.unnamed) != 0 {
+		t.Errorf("the sweep keeps %v from its last sweep while a node that holds the store is away, want none", sweep.unnamed)
+	}
+	if got := kv.IDs(); !slices.Equal(got, []string{unnamedValueID}) {
+		t.Fatalf("after a sweep while a node that holds the store is away the KV holds %q, want %s still", got, unnamedValueID)
+	}
+
+	core.Table().Observe(membership.Heartbeat{From: peer.ID, Report: membership.Report{Tier: 2}, Wall: fake.Now()})
 	sweepOnce(t, sweep, kv, unnamedValueID)
 	sweepOnce(t, sweep, kv)
 }

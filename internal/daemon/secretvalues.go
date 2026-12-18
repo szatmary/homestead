@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connectproto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/failurelog"
@@ -15,6 +16,7 @@ import (
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 // The values of the containers' secrets: each is sealed under the KV key
@@ -29,15 +31,42 @@ import (
 // record has.
 var errNoSecret = errors.New("daemon: no secret has that name")
 
-// errValueLost is wrapped by the error of a lookup of a secret whose record
-// names a file the KV no longer holds, as a value written while no other
-// copy was connected, whose copy in charge was then lost: "the value of
-// <name> is lost: set it again", the error's whole text (valueLost).
-var errValueLost = errors.New("is lost: set it again")
+// valueLost is the error of a lookup of the secret name whose record names
+// a file the KV no longer holds, as a value written while no other copy was
+// connected, whose copy in charge was then lost: "the value of <name> is
+// lost: set it again".
+func valueLost(name string) *workload.ValueLostError {
+	return &workload.ValueLostError{Words: "the value of " + name + " is lost: set it again"}
+}
 
-// valueLost is the error of a lookup of the secret name whose value the KV
-// lost (errValueLost).
-func valueLost(name string) error { return fmt.Errorf("the value of %s %w", name, errValueLost) }
+// valueLostAnswer is lost as every lookup answers it (lookupError,
+// askSecretValue): FailedPrecondition, in its words, with a SecretValueLost
+// detail, which tells it from a node that holds no store (peer.proto), and
+// lost as its cause, which the reconciler finds (workload.ValueLostError).
+func valueLostAnswer(lost *workload.ValueLostError) *connect.Error {
+	d, err := connectproto.NewErrorDetail(&pb.SecretValueLost{})
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, "daemon: encode the SecretValueLost detail: "+err.Error()).WithCause(err)
+	}
+	return connect.NewError(connect.CodeFailedPrecondition, lost.Words).WithDetail(d).WithCause(lost)
+}
+
+// asValueLost returns the value lost for good that refused, a node's
+// refusal of a lookup, says: FailedPrecondition with a SecretValueLost
+// detail (valueLostAnswer), whose words it keeps.
+func asValueLost(refused *connect.Error) (*workload.ValueLostError, bool) {
+	if refused.Code() != connect.CodeFailedPrecondition {
+		return nil, false
+	}
+	for _, d := range refused.Details() {
+		if msg, err := connectproto.UnmarshalErrorDetail(d); err == nil {
+			if _, ok := msg.(*pb.SecretValueLost); ok {
+				return &workload.ValueLostError{Words: refused.Message()}, true
+			}
+		}
+	}
+	return nil, false
+}
 
 // storeSecretValue seals value as the new value of the container's secret
 // name, under the cluster's current data key, puts it in the KV as the file
@@ -45,10 +74,12 @@ func valueLost(name string) error { return fmt.Errorf("the value of %s %w", name
 // caller to write once it returns: the API, for a Set, and for a
 // container's Create or Update with values (api.Node.StoreSecretValue). It
 // returns once the KV holds the file as durably as a Synced write is, so no
-// record is written that names a value the KV lacks. A Put that fails, for
-// any reason, is Unavailable, kvAway, as the API answers it, and is logged
-// at Warn with its cause. A value whose record is never written stays in
-// the KV until the leader's sweep deletes it (kvSweep.once).
+// record is written that names a value the KV lacks. A Put that fails is
+// logged at Warn with its cause, and is Unavailable, kvAway, as the API
+// answers it, if it can't reach the KV; Internal, naming the code, if the
+// KV answers as it never should (kvFailed). A value whose record is never
+// written stays in the KV until the leader's sweep deletes it
+// (kvSweep.once).
 func (c *Core) storeSecretValue(ctx context.Context, name string, value []byte) (store.Record, error) {
 	var dk secrets.DataKey
 	err := c.WithStore(func(s *store.Store, k *secrets.Keyring) (err error) {
@@ -65,6 +96,9 @@ func (c *Core) storeSecretValue(ctx context.Context, name string, value []byte) 
 	}
 	if err := c.kv().Put(ctx, valueID, sealed); err != nil {
 		c.cfg.Log.Warn("putting a secret's new value in the secret store failed: it is not set", "secret", name, "err", err)
+		if !errors.Is(err, errKVUnavailable) {
+			return store.Record{}, connect.NewError(connect.CodeInternal, err.Error()).WithCause(err)
+		}
 		return store.Record{}, connect.NewError(connect.CodeUnavailable, kvAway).WithCause(err)
 	}
 	k, rec, err := secrets.ValueRecord(dk, name, valueID)
@@ -92,17 +126,19 @@ func (c *Core) SecretValue(ctx context.Context, name string) ([]byte, string, er
 // lookupError is err, the error of a lookup of the secret name
 // (readSecretValue), as a Connect error, whose cause it keeps, and whose
 // words hold no value: NotFound for a secret that no record has;
-// FailedPrecondition for a value the KV lost, in errValueLost's words;
-// Unavailable while the KV can't be reached, in kvAway's, while this node
-// waits for the data key the value is sealed under, and while it holds no
-// store, as while it compacts it; Internal for any other.
+// FailedPrecondition for a value the KV lost (valueLostAnswer); Unavailable
+// while the KV can't be reached, in kvAway's words, while this node waits
+// for the data key the value is sealed under, and while it holds no store,
+// as while it compacts it; Internal for any other, as an answer of the KV
+// that it never should give, which names its code.
 func lookupError(name string, err error) error {
+	if lost, ok := errors.AsType[*workload.ValueLostError](err); ok {
+		return valueLostAnswer(lost)
+	}
 	code, msg := connect.CodeInternal, err.Error()
 	switch {
 	case errors.Is(err, errNoSecret):
 		code, msg = connect.CodeNotFound, "no secret is named "+name
-	case errors.Is(err, errValueLost):
-		code = connect.CodeFailedPrecondition
 	case errors.Is(err, errKVUnavailable):
 		code, msg = connect.CodeUnavailable, kvAway
 	case errors.Is(err, secrets.ErrNoKey):
@@ -114,13 +150,14 @@ func lookupError(name string, err error) error {
 }
 
 // readSecretValue is SecretValue, without the log, with its error as it
-// comes: wrapping errNoSecret if no record has the name; errValueLost
-// (valueLost) if the KV holds no file of the value ID; wrapping
-// errKVUnavailable if the KV can't be reached; wrapping secrets.ErrNoKey if
-// this node holds no wrap of the data key the record names, as a node just
-// promoted has until its wraps come; and ErrNoStore while the node holds no
-// store, as while it compacts it. It holds the node's role only to read the
-// record and the key, never while it calls the KV.
+// comes: wrapping errNoSecret if no record has the name; valueLost if the KV
+// holds no file of the value ID; wrapping errKVUnavailable if the KV can't be
+// reached, and the KV's error naming its code if it answers what it never
+// should (kvFailed); wrapping secrets.ErrNoKey if this node holds no wrap of
+// the data key the record names, as a node just promoted has until its wraps
+// come; and ErrNoStore while the node holds no store, as while it compacts
+// it. It holds the node's role only to read the record and the key, never
+// while it calls the KV.
 func (c *Core) readSecretValue(ctx context.Context, name string) ([]byte, string, error) {
 	var ref valueRef
 	err := c.WithStore(func(s *store.Store, k *secrets.Keyring) (err error) {
@@ -134,10 +171,8 @@ func (c *Core) readSecretValue(ctx context.Context, name string) ([]byte, string
 	switch {
 	case errors.Is(err, errKVNoFile):
 		return nil, "", valueLost(name)
-	case errors.Is(err, errKVUnavailable):
-		return nil, "", err
 	case err != nil:
-		return nil, "", fmt.Errorf("%w: %w", errKVUnavailable, err)
+		return nil, "", err
 	}
 	value, err := secrets.OpenValue(ref.dk, name, ref.valueID, sealed)
 	if err != nil {
@@ -221,12 +256,13 @@ func (v *secretValues) logLookup(name string, err error) {
 }
 
 // Value returns the value of the secret name, and its value ID, as this
-// node can have it now: read from the KV on a node that holds a store
-// (SecretValue), asked of the node a worker follows on a worker
-// (askSecretValue). Its error is a Connect error, with the code and words
-// that Podman shows.
+// node can have it now: read from the KV on a node that holds a store, or
+// compacts it (SecretValue), which is Unavailable until the compaction is
+// done; asked of the node a worker follows on a worker (askSecretValue).
+// Its error is a Connect error, with the code and words that Podman shows;
+// for a value lost for good, it wraps a *workload.ValueLostError.
 func (v *secretValues) Value(ctx context.Context, name string) ([]byte, string, error) {
-	if v.c.holdsStore() {
+	if v.c.storeHolder() {
 		return v.c.SecretValue(ctx, name)
 	}
 	return v.c.askSecretValue(ctx, name)
@@ -242,10 +278,11 @@ const askTimeout = kvTimeout + 2*time.Second
 // askSecretValue asks the node this worker follows (membersSource) for the
 // value of the secret name, and its value ID (PeerService.SecretValue): a
 // worker holds no store, and keeps no value. The node's refusal comes back
-// with its code and words, as a value the KV lost. While the worker knows
-// no node to ask, or the node doesn't answer within askTimeout, it is
-// Unavailable. An answer that breaks the rules of a value is Internal,
-// naming the node, and holds nothing of the answer.
+// with its code and words; a value the KV lost, as the node's lookup answers
+// it (valueLostAnswer). While the worker knows no node to ask, or the node
+// doesn't answer within askTimeout, it is Unavailable. An answer that breaks
+// the rules of a value is Internal, naming the node, and holds nothing of the
+// answer.
 func (c *Core) askSecretValue(ctx context.Context, name string) ([]byte, string, error) {
 	peer, addr, ok := c.membersSource()
 	if !ok {
@@ -255,6 +292,9 @@ func (c *Core) askSecretValue(ctx context.Context, name string) ([]byte, string,
 	defer cancel()
 	resp, err := c.peerClient(addr).SecretValue(transport.WithPeer(ctx, peer), &pb.SecretValueRequest{Name: name})
 	if refused, ok := errors.AsType[*connect.Error](err); ok && refused.IsRemote() {
+		if lost, ok := asValueLost(refused); ok {
+			return nil, "", valueLostAnswer(lost)
+		}
 		return nil, "", connect.NewError(refused.Code(), refused.Message()).WithCause(err)
 	}
 	if err != nil {

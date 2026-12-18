@@ -711,7 +711,7 @@ func TestTheMemberListCarriesValueIDsNotValues(t *testing.T) {
 	writeAssignment(t, l.core, "app1", l.worker.ID)
 	writeAssignment(t, l.core, "app2", l.server.ID)
 	kv.Remove(secretValueID(t, l.core, "app1/API_KEY"))
-	kv.SetUnavailable(true)
+	kv.SetRefusal(connect.CodeUnavailable)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -735,7 +735,7 @@ func TestTheMemberListCarriesValueIDsNotValues(t *testing.T) {
 	}
 
 	first := secretValueID(t, l.core, "app1/DB_PASSWORD")
-	kv.SetUnavailable(false)
+	kv.SetRefusal(0)
 	l.writeSecret(t, kv, "app1/DB_PASSWORD", "db-5517")
 	if msg, err = stream.Receive(); err != nil {
 		t.Fatal(err)

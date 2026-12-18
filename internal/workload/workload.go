@@ -125,9 +125,20 @@ func IsPodmanSecretName(name string) bool {
 type SecretValues interface {
 	// Value returns the value of the secret name, and the ID of that value,
 	// which may be newer than the one the node's list names; or why it
-	// can't, which never holds a value.
+	// can't, which never holds a value. An error that wraps a
+	// *ValueLostError says the value is lost for good; any other may pass.
 	Value(ctx context.Context, name string) (value []byte, valueID string, err error)
 }
+
+// ValueLostError is a lookup's error (SecretValues.Value) for a value that
+// is lost for good, as one the store no longer holds, which only setting the
+// secret again mends. Words say so, naming the secret, and hold no value: a
+// container whose run failed shows them.
+type ValueLostError struct {
+	Words string
+}
+
+func (e *ValueLostError) Error() string { return e.Words }
 
 // Folders returns the paths in the container of every folder s has, Local,
 // Remote, then Synced, which the storage-client mounts.

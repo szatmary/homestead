@@ -133,8 +133,9 @@ No call returns a secret's value.
   one, and no container names one.
 - A value is 1 to 16384 bytes.
 - Set is `unavailable`, "the secret store can't be reached now", while the
-  value can't be stored; so are Create and Update of a container with new
-  values. Nothing is written then.
+  secret store can't be reached; so are Create and Update of a container
+  with new values. It is `internal` if the secret store answers in a way
+  it never should. Nothing is written then.
 
 | Method                       | Access | Does                                                     |
 | ---------------------------- | ------ | -------------------------------------------------------- |

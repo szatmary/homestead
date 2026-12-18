@@ -78,7 +78,7 @@ const defaultPortStart = 1024
 // list yet, which is never taken for an empty one (step 1). A container that
 // names a secret is started only once the list names a value ID of each
 // secret it names; a lookup of a value (SecretValues), which only blanks a
-// failed run's log, never stops it.
+// failed run's log, or says a value it names is lost, never stops it.
 type Reconciler struct {
 	engine  Engine
 	storage Storage
@@ -116,6 +116,11 @@ type Reconciler struct {
 	// most: the first container that needs them reads them, and the answer,
 	// or the error, serves every other.
 	refusals func() (Refusals, error)
+	// lookupFailed is whether a lookup of a value (SecretValues) failed in
+	// the pass that runs, as while the store can't be reached: the pass then
+	// looks up no more, so that it doesn't wait on a store that's away once
+	// per container (blanker). A value lost for good is no such failure.
+	lookupFailed bool
 }
 
 // container is what the reconciler remembers of a container between
@@ -135,9 +140,9 @@ type container struct {
 	// the unit too, so finding it ends the container's, and a later refusal
 	// is read afresh (spec §6.12).
 	refusal *Refusal
-	// failure is the log of the failed run last read, so that each run is
-	// read once; nil if none was, or its read failed. It lasts as long as the
-	// container is in the list (spec §5.11).
+	// failure is what the container shows for the failed run last read, so
+	// that each run is read once; nil if none was, or its read failed. It
+	// lasts as long as the container is in the list (spec §5.11).
 	failure *failure
 	// secrets are the secrets it names, as the list last gave it, with the
 	// IDs of their values (blanker). Before a list there are none: a pass
@@ -147,10 +152,14 @@ type container struct {
 	secrets []SecretUse
 }
 
-// failure is the log of one run of a container's unit that failed.
+// failure is what one run of a container's unit that failed shows.
 type failure struct {
-	invocation string   // the run's invocation ID
-	lines      []string // the last lines it wrote, as FailedRun read them, with the values of the container's secrets blanked (blanker)
+	invocation string // the run's invocation ID
+	// detail is the container's detail for the run: the last lines it
+	// wrote, as FailedRun read them, with the values of the container's
+	// secrets blanked (blanker); or, if a value it names is lost, the
+	// lookup's words.
+	detail string
 }
 
 // NewReconciler returns the Reconciler of e, whose containers' folders s
@@ -340,6 +349,7 @@ func (r *Reconciler) pass(ctx context.Context) {
 		return
 	}
 	r.refusals = sync.OnceValues(func() (Refusals, error) { return r.engine.Refusals(ctx) })
+	r.lookupFailed = false
 	var o *outcome
 	if listed {
 		o = r.runList(ctx, list)
@@ -693,34 +703,48 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 // and the last lines its run wrote to its logs, with the values of its
 // secrets blanked (blanker). The logs are read once per run, which the
 // invocation ID tells apart, blanked as they are read, and kept only
-// blanked: they are shown as they are kept. A log that cannot be read, or a
-// unit with no run, is said, with systemd's result beside it, and is tried
-// again on the next pass; so is a run whose secrets' values the lookup
-// can't give, whose log is not read (withheld).
+// blanked: they are shown as they are kept. A run that names a value lost
+// for good shows systemd's result and the lookup's words instead, as
+// Podman's start fails for it, and its log is not read. A log that cannot
+// be read, or a unit with no run, is said, with systemd's result beside it,
+// and is tried again on the next pass; so is a run whose secrets' values
+// the lookup can't give now, whose log is not read (withheld).
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
 	if strings.Trim(u.InvocationID, "0") == "" {
 		return unreadable(errors.New("the unit has no invocation ID"), u)
 	}
 	if c.failure == nil || c.failure.invocation != u.InvocationID {
-		blank, ok := r.blanker(ctx, c.secrets)
-		if !ok {
+		blank, err := r.blanker(ctx, c.secrets)
+		if lost, ok := errors.AsType[*ValueLostError](err); ok {
+			c.failure = &failure{invocation: u.InvocationID, detail: fmt.Sprintf("failed (%s): %s", u.Result, lost.Words)}
+			return c.failure.detail
+		}
+		if err != nil {
 			return withheld(u)
 		}
 		lines, err := r.engine.FailedRun(ctx, name, u.ExitStatus)
 		if err != nil {
 			return unreadable(err, u)
 		}
-		c.failure = &failure{invocation: u.InvocationID, lines: blank(lines)}
+		c.failure = &failure{invocation: u.InvocationID, detail: "failed: " + strings.Join(blank(lines), "\n")}
 	}
-	return "failed: " + strings.Join(c.failure.lines, "\n")
+	return c.failure.detail
 }
 
 // withheld is the detail of a failed unit whose run's log is not shown: the
-// values its run was given, which the log may hold, could not be looked up
+// values its run was given, which the log may hold, can't be looked up now
 // (blanker).
 func withheld(u UnitState) string {
 	return fmt.Sprintf("failed (%s)", u.Result)
 }
+
+// errLookupsFailed is blanker's error in a pass whose lookup of a value has
+// failed already (Reconciler.lookupFailed).
+var errLookupsFailed = errors.New("workload: a lookup of a value failed in this pass, which looks up no more")
+
+// errOtherValue is blanker's error for a lookup that gives a value of
+// another ID than the run was given: which value the run had is not known.
+var errOtherValue = errors.New("workload: the lookup gives a value of another ID than the run was given")
 
 // secretRedaction stands in a failure report for a secret's value.
 const secretRedaction = "••••"
@@ -728,18 +752,29 @@ const secretRedaction = "••••"
 // blanker looks up the value of each secret that uses names, once, and
 // returns blank, which returns lines with each of those values replaced by
 // secretRedaction, wherever it appears: each line of the value, since a log
-// splits one that spans lines. The values live only as long as blank. ok
-// is false if a lookup fails, or gives a value of another ID than uses
-// names, as on a node that holds a store between a secret's change and its
-// new list: which value a run was given is then not known. A line of a
-// value that holds only white space is not blanked, nor is a value printed
-// encoded, as in base64, which is not found.
-func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (blank func(lines []string) []string, ok bool) {
+// splits one that spans lines. The values live only as long as blank. Its
+// error is the lookup's, if one fails, a *ValueLostError among them; after
+// one fails, but for a lost value, the pass looks up no more, and it is
+// errLookupsFailed (Reconciler.lookupFailed). It is errOtherValue for a
+// lookup that gives a value of another ID than uses names, as on a node
+// that holds a store between a secret's change and its new list. A line of
+// a value that holds only white space is not blanked, nor is a value
+// printed encoded, as in base64, which is not found.
+func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (func(lines []string) []string, error) {
 	var pieces []string
 	for _, use := range uses {
+		if r.lookupFailed {
+			return nil, errLookupsFailed
+		}
 		value, valueID, err := r.values.Value(ctx, use.Name)
-		if err != nil || valueID != use.ValueID {
-			return nil, false
+		if err != nil {
+			if _, lost := errors.AsType[*ValueLostError](err); !lost {
+				r.lookupFailed = true
+			}
+			return nil, err
+		}
+		if valueID != use.ValueID {
+			return nil, errOtherValue
 		}
 		for piece := range strings.Lines(string(value)) {
 			if piece = strings.TrimRight(piece, "\r\n"); strings.TrimSpace(piece) != "" {
@@ -760,7 +795,7 @@ func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (blank func(
 			out[i] = replacer.Replace(line)
 		}
 		return out
-	}, true
+	}, nil
 }
 
 // unreadable is the detail of a failed unit whose run's log cannot be
