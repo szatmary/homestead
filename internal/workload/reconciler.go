@@ -554,12 +554,13 @@ func (r *Reconciler) syncSecrets(ctx context.Context, list []Spec, o *outcome) {
 // wantedSecrets returns the Podman secret of each secret that a container
 // of list names, of the value ID the list names, by its name
 // (PodmanSecretName): the secret it is for. A secret the list names no
-// value ID of, whose containers wait for it (hasValueIDs), has none.
+// value ID of, whose containers wait for it (hasValueIDs), has none, and
+// neither has a secret file's: the node writes the file itself.
 func wantedSecrets(list []Spec) map[string]string {
 	wanted := map[string]string{}
 	for _, s := range list {
 		for _, use := range s.Secrets {
-			if use.ValueID != "" {
+			if !use.File && use.ValueID != "" {
 				wanted[PodmanSecretName(use.Name, use.ValueID)] = use.Name
 			}
 		}

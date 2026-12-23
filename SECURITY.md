@@ -163,7 +163,7 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
 ## Containers' secrets
 
 A container gets a secret's value, through a `Secret=` line, as an
-environment variable.
+environment variable or as a read-only file.
 
 - **The value is sealed in a Synced folder**, `kv`, which the services
   keep on each machine with Store CA on: one file per value, named by a
@@ -175,17 +175,22 @@ environment variable.
   Store CA on, inside the cluster's TLS, each time, and gets only the
   values of secrets its own containers name. It never gets the cluster's
   own secrets.
-- **Podman asks for the value at each start.** The Podman secret Homestead
-  makes holds no value: Podman runs `homestead secret-value`, which asks the
+- **For a variable, Podman asks for the value at each start.** The Podman
+  secret Homestead makes holds no value: Podman runs `homestead secret-value`, which asks the
   machine's daemon on its local socket, which only the `homestead` account
   and root can open.
-- **In the container, the value is an environment variable**, which the
-  container, and the `homestead` account and root on that machine, can
+- **In the container, a variable's value is in the environment**, which
+  the container, and the `homestead` account and root on that machine, can
   read.
-- **Podman writes the value to disk while the container runs.** The
+- **Podman writes a variable's value to disk while the container runs.** The
   running container's `config.json`, under the account's Podman storage,
   holds it until the container stops. Podman 4.9's `podman inspect` shows
   it too; 5.4's doesn't.
+- **A file secret's value is in a RAM folder** of the `homestead` account
+  (`$XDG_RUNTIME_DIR/homestead/secrets/<container>/`) from just before its
+  container starts until it stops, when systemd deletes it. Podman never
+  holds it. RAM can go to swap. The file is read-only in the container, and
+  owned by the user the container runs as.
 - **Failure reports blank values.** In the lines a failed container wrote,
   each value of its secrets shows as `••••`, but not a value it printed
   encoded, as in base64. The machine gets the values once for each failed

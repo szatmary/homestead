@@ -301,6 +301,25 @@ func setTwice(vars []EnvVar) []int {
 	return twice
 }
 
+// WithoutSecretFiles returns file without the Secret= lines of type=mount of
+// its [Container] section: a node writes each secret file itself, and gives
+// Podman no secret for one. Every other byte stays. file must pass Check:
+// one that does not parse is a bug, and WithoutSecretFiles panics.
+func WithoutSecretFiles(file []byte) []byte {
+	lines, problems := parse(file)
+	if len(problems) > 0 {
+		panic(errors.New("quadlet.WithoutSecretFiles: file does not pass Check: " + problems.Error()))
+	}
+	e := newEditor(lines)
+	for i, l := range lines {
+		if l.kind == kindAssignment && l.section == containerSection && l.key == secretKey {
+			use, _ := parseSecret(l.value)
+			e.remove[i] = use.Type == SecretMount
+		}
+	}
+	return e.assemble(len(lines) == 0 || lines[len(lines)-1].eol != nil)
+}
+
 // NamesSecret says whether file names a secret, with a Secret= line in its
 // [Container] section, whatever the line says. It is an error, the
 // Problems, if file is not a unit file.

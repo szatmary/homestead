@@ -232,8 +232,9 @@ type Needs struct {
 	// Folders is whether the file binds folders: only the list says what
 	// to mount at them.
 	Folders bool
-	// Secrets is whether the file names a secret: Podman's lookup gets its
-	// value from the daemon only once the node has its list.
+	// Secrets is whether the file names a secret, or has secret files:
+	// Podman's lookup, or homestead secret-file, gets a value from the
+	// daemon only once the node has its list.
 	Secrets bool
 }
 

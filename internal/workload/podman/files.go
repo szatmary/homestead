@@ -135,7 +135,8 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 
 // render is the content of a container's file: the Header, then q, the
 // stored quadlet, without the lines that decide when it starts
-// (quadlet.WithoutIgnored), and with the keys that only the engine sets: its
+// (quadlet.WithoutIgnored) and those that name a secret file
+// (quadlet.WithoutSecretFiles), and with the keys that only the engine sets: its
 // own user namespace, and logs that the account can read, in dataDir, the
 // container's own capped at a megabyte (Podman reads max-size=1mb as
 // 1,000,000 bytes). It has TimeoutStartSec=900 in its [Service] section
@@ -155,11 +156,14 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // client would restart the container too, so the engine never restarts it
 // (StartStorageClient).
 //
+// Its secret files are written by binary, the homestead program
+// (withSecretFiles).
+//
 // Each of devs, the AddDevice= values that give the container its devices,
 // is a line of its own. A container with any has the device group, whose ID
 // in the account's namespace is h, mapped in at devices.G (deviceUserNS),
 // and its processes have G among their groups.
-func render(s workload.Spec, dataDir, runDir string, devs []string, h uint32) []byte {
+func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h uint32) []byte {
 	q, name := s.Quadlet, s.Name
 	eol := "\n"
 	if i := bytes.IndexByte(q, '\n'); i > 0 && q[i-1] == '\r' {
@@ -170,7 +174,7 @@ func render(s workload.Spec, dataDir, runDir string, devs []string, h uint32) []
 	if len(devs) > 0 {
 		userNS, podmanArgs = deviceUserNS(h), podmanArgs+fmt.Sprintf(" --group-add=%d", devices.G)
 	}
-	file := quadlet.WithoutIgnored(q)
+	file := quadlet.WithoutSecretFiles(quadlet.WithoutIgnored(q))
 	file = quadlet.WithKey(file, "Container", "UserNS", userNS)
 	file = quadlet.WithKey(file, "Container", "LogDriver", "k8s-file")
 	file = quadlet.WithKey(file, "Container", "PodmanArgs", podmanArgs)
@@ -193,10 +197,41 @@ func render(s workload.Spec, dataDir, runDir string, devs []string, h uint32) []
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
 		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)
 	}
+	file = withSecretFiles(file, s, binary, dataDir, runDir)
 	for _, d := range devs {
 		file = quadlet.WithLine(file, "Container", "AddDevice", d)
 	}
 	return append([]byte(Header+eol), quadlet.WithDefault(file, "Service", "TimeoutStartSec", startTimeout)...)
+}
+
+// withSecretFiles returns file, the unit of s, with the lines that give the
+// container its secret files. systemd makes its folder of them, in RAM, as
+// the unit starts, and deletes it as the unit stops (RuntimeDirectory=).
+// Before the container starts, binary writes each file into it
+// (homestead secret-file), by asking the daemon whose data directory is
+// dataDir; Podman then binds the file, read-only, at its path, owned by the
+// user the container runs as (U). A file's name holds its Podman secret's
+// name, which changes with its value: so does the unit, and the container
+// starts again with the new value. The paths and names hold no white space
+// and no "%" (checkUnitPath, secretname.Check), which systemd would read.
+func withSecretFiles(file []byte, s workload.Spec, binary, dataDir, runDir string) []byte {
+	dir := nodefiles.SecretsDir(runDir, s.Name)
+	n := 0
+	for _, use := range s.Secrets {
+		if !use.File {
+			continue
+		}
+		if n == 0 {
+			file = quadlet.WithKey(file, "Service", "RuntimeDirectory", nodefiles.SecretsRuntimeDirectory(s.Name))
+			file = quadlet.WithKey(file, "Service", "RuntimeDirectoryMode", "0700")
+		}
+		path := filepath.Join(dir, fmt.Sprintf("%d-%s", n, workload.PodmanSecretName(use.Name, use.ValueID)))
+		file = quadlet.WithLine(file, "Service", "ExecStartPre",
+			fmt.Sprintf("%s secret-file --data-dir %s %s %s %04o", binary, dataDir, use.Name, path, use.Mode))
+		file = quadlet.WithLine(file, "Container", "Volume", path+":"+use.Target+":ro,U")
+		n++
+	}
+	return file
 }
 
 const (
@@ -222,7 +257,9 @@ func deviceUserNS(h uint32) string {
 // fileNeeds says what the file of the container name in dir needs that
 // only the node's list gives: folders, if it binds the container to the
 // storage-client's unit, as render does for one with folders, and secrets,
-// if it names any. A missing file needs nothing; one Homestead did not
+// if it names any, or has secret files, whose folder render has systemd
+// make: secret-file asks the daemon, which answers only once it has the
+// list. A missing file needs nothing; one Homestead did not
 // write is a foreignFileError, and not read.
 func fileNeeds(dir, name string) (workload.Needs, error) {
 	path := filepath.Join(dir, fileName(name))
@@ -242,7 +279,11 @@ func fileNeeds(dir, name string) (workload.Needs, error) {
 	if err != nil {
 		return workload.Needs{}, fmt.Errorf("read %s: %w", fileName(name), err)
 	}
-	return workload.Needs{Folders: folders, Secrets: secrets}, nil
+	secretFiles, err := quadlet.HasLine(file, "Service", "RuntimeDirectory", nodefiles.SecretsRuntimeDirectory(name))
+	if err != nil {
+		return workload.Needs{}, fmt.Errorf("read %s: %w", fileName(name), err)
+	}
+	return workload.Needs{Folders: folders, Secrets: secrets || secretFiles}, nil
 }
 
 // installed returns the names of the containers whose files in dir Homestead

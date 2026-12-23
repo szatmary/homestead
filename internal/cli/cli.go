@@ -12,7 +12,7 @@
 //   - answer.go: how a command reads the error of a call it made;
 //   - local.go: the local commands, which call this machine's daemon on its
 //     local socket: init, join, leave, status, reset-password, fix, and
-//     secret-value, which Podman runs;
+//     secret-value, which Podman runs, and secret-file, which systemd runs;
 //   - fix.go: homestead fix, which runs the commands that need root;
 //   - sharefix.go: its step for share folders;
 //   - status.go: how status shows the node;
@@ -46,7 +46,8 @@ import (
 
 // Usage is the usage of the homestead binary: every command it takes, the
 // node's own and the tool's, in one text, which cmd/homestead prints too;
-// but secret-value, which Podman runs, not people.
+// but secret-value, which Podman runs, and secret-file, which systemd runs,
+// not people.
 const Usage = `usage:
   homestead daemon [--data-dir DIR] [--listen IP:PORT] [--log-file FILE]
                                        run this machine's node, logging to stderr,
@@ -282,6 +283,7 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"reset-password": c.resetPassword,
 		"fix":            c.fix,
 		"secret-value":   c.secretValue,
+		"secret-file":    c.secretFile,
 
 		"login":           c.login,
 		"nodes":           c.nodes,
@@ -339,25 +341,10 @@ var NoOperand = Operand{}
 // define does not define, and unless args hold the operand that command
 // takes. -h or --help prints the usage on stdout, and returns flag.ErrHelp.
 func Parse(stdout io.Writer, command string, args []string, want Operand, define func(*flag.FlagSet)) (string, error) {
-	flags := flag.NewFlagSet(command, flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	define(flags)
-	var operands []string
-	for {
-		if err := flags.Parse(args); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprint(stdout, Usage)
-				return "", err
-			}
-			return "", usageError{fmt.Errorf("%s: %w", command, err)}
-		}
-		if flags.NArg() == 0 {
-			break
-		}
-		operands = append(operands, flags.Arg(0))
-		args = flags.Args()[1:]
-	}
+	operands, err := parseArgs(stdout, command, args, define)
 	switch {
+	case err != nil:
+		return "", err
 	case want.Name == "" && len(operands) > 0:
 		return "", usageError{fmt.Errorf("%s takes no argument %q", command, operands[0])}
 	case len(operands) > 1:
@@ -368,6 +355,31 @@ func Parse(stdout io.Writer, command string, args []string, want Operand, define
 		return "", usageError{fmt.Errorf("%s needs its %s", command, want.Name)}
 	}
 	return "", nil
+}
+
+// parseArgs parses args, the arguments of command, into the flags that
+// define sets, and returns the operands, those that are not flags, in order,
+// as Parse says.
+func parseArgs(stdout io.Writer, command string, args []string, define func(*flag.FlagSet)) ([]string, error) {
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	define(flags)
+	var operands []string
+	for {
+		if err := flags.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				fmt.Fprint(stdout, Usage)
+				return nil, err
+			}
+			return nil, usageError{fmt.Errorf("%s: %w", command, err)}
+		}
+		if flags.NArg() == 0 {
+			break
+		}
+		operands = append(operands, flags.Arg(0))
+		args = flags.Args()[1:]
+	}
+	return operands, nil
 }
 
 // parse parses the arguments of command, a command of the tool, as Parse

@@ -316,3 +316,14 @@ func TestNamesSecret(t *testing.T) {
 		t.Error("NamesSecret of a file that is not a unit file = nil error, want one")
 	}
 }
+
+// A node writes each secret file itself, so Podman is given the container's
+// file without the lines that name one, and every other byte of it.
+func TestWithoutSecretFiles(t *testing.T) {
+	const head = "[Container]\nImage=x\nSecret=team/token,type=env,target=TOKEN\n# the key\n"
+	const mount = "Secret=team/key,type=mount,target=/etc/app/key,mode=0400\n"
+	const tail = "Exec=run\n"
+	if got := string(WithoutSecretFiles([]byte(head + mount + tail))); got != head+tail {
+		t.Errorf("WithoutSecretFiles = %q, want %q", got, head+tail)
+	}
+}

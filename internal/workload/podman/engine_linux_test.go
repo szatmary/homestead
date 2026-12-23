@@ -142,9 +142,6 @@ func TestDevicesReadsTheRoot(t *testing.T) {
 	}
 }
 
-// testBinary is the Homestead program a test engine runs as.
-const testBinary = "/usr/local/bin/homestead"
-
 func TestStateReadsProperties(t *testing.T) {
 	since := time.UnixMicro(1_700_000_000_123_456)
 	sd := &fakeSystemd{props: map[string]map[string]any{

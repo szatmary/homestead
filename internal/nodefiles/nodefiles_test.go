@@ -1139,3 +1139,15 @@ func TestListenSocketUnderAFileNamesItOnce(t *testing.T) {
 		t.Fatalf("ListenSocket under a file = %v, want an error naming %s once", err, path)
 	}
 }
+
+// The folder of a container's secret files is the one systemd makes, in the
+// account's runtime folder, for its RuntimeDirectory= line.
+func TestSecretsDirs(t *testing.T) {
+	const want = "/run/user/1000/homestead/secrets/app1"
+	if got := SecretsDir(RunDir("/run/user/1000"), "app1"); got != want {
+		t.Errorf("SecretsDir = %s, want %s", got, want)
+	}
+	if got := filepath.Join("/run/user/1000", SecretsRuntimeDirectory("app1")); got != want {
+		t.Errorf("the runtime folder with SecretsRuntimeDirectory = %s, want %s", got, want)
+	}
+}

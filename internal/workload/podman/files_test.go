@@ -3,6 +3,7 @@ package podman
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -20,6 +21,9 @@ import (
 
 const testDataDir = "/var/lib/homestead"
 
+// testBinary is the Homestead program a test engine runs as.
+const testBinary = "/usr/local/bin/homestead"
+
 // testRunDir is the run directory the rendered files bind mount points from.
 const testRunDir = "/run/user/990/homestead"
 
@@ -36,7 +40,7 @@ func count(file []byte, line string) int {
 
 func TestRenderLeavesOutStartOrderLines(t *testing.T) {
 	in := "[Unit]\nDescription=x\nAfter=network-online.target\n[Container]\nImage=x\n[Install]\nWantedBy=default.target\n"
-	got := string(render(workload.Spec{Name: "a", Quadlet: []byte(in)}, testDataDir, testRunDir, nil, 0))
+	got := string(render(workload.Spec{Name: "a", Quadlet: []byte(in)}, testBinary, testDataDir, testRunDir, nil, 0))
 	for _, gone := range []string{"After=", "[Install]", "WantedBy="} {
 		if strings.Contains(got, gone) {
 			t.Errorf("render holds %s: %q", gone, got)
@@ -48,7 +52,7 @@ func TestRenderLeavesOutStartOrderLines(t *testing.T) {
 }
 
 func TestRenderAddsTheEnginesKeys(t *testing.T) {
-	got := render(workload.Spec{Name: "hello", Quadlet: examples.Hello()}, testDataDir, testRunDir, nil, 0)
+	got := render(workload.Spec{Name: "hello", Quadlet: examples.Hello()}, testBinary, testDataDir, testRunDir, nil, 0)
 	if !bytes.HasPrefix(got, []byte(Header+"\n")) {
 		t.Errorf("render starts %q, want the Header first", got[:min(len(got), 60)])
 	}
@@ -67,28 +71,28 @@ func TestRenderAddsTheEnginesKeys(t *testing.T) {
 }
 
 func TestRenderAddsTimeoutToExistingService(t *testing.T) {
-	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n[Service]\nRestart=always\n")}, testDataDir, testRunDir, nil, 0)
+	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n[Service]\nRestart=always\n")}, testBinary, testDataDir, testRunDir, nil, 0)
 	if count(got, "TimeoutStartSec=900") != 1 || count(got, "Restart=always") != 1 || count(got, "[Service]") != 1 {
 		t.Errorf("render = %q, want one [Service] with Restart and the timeout", got)
 	}
 }
 
 func TestRenderKeepsFilesTimeout(t *testing.T) {
-	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n")}, testDataDir, testRunDir, nil, 0)
+	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n[Service]\nTimeoutStartSec=30\n")}, testBinary, testDataDir, testRunDir, nil, 0)
 	if count(got, "TimeoutStartSec=30") != 1 || count(got, "TimeoutStartSec=900") != 0 {
 		t.Errorf("render = %q, want the file's timeout alone", got)
 	}
 }
 
 func TestRenderTimeoutInOtherSectionDoesNotCount(t *testing.T) {
-	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\nTimeoutStartSec=30\n")}, testDataDir, testRunDir, nil, 0)
+	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\nTimeoutStartSec=30\n")}, testBinary, testDataDir, testRunDir, nil, 0)
 	if count(got, "TimeoutStartSec=900") != 1 {
 		t.Errorf("render = %q, want the timeout in a [Service] section", got)
 	}
 }
 
 func TestRenderKeepsCRLF(t *testing.T) {
-	got := string(render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\r\nImage=x")}, testDataDir, testRunDir, nil, 0))
+	got := string(render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\r\nImage=x")}, testBinary, testDataDir, testRunDir, nil, 0))
 	if strings.Contains(strings.ReplaceAll(got, "\r\n", ""), "\n") {
 		t.Errorf("render has a bare LF: %q", got)
 	}
@@ -111,7 +115,7 @@ func TestRenderFolders(t *testing.T) {
 		Local:  []string{"/data", "/var/lib/my-app"},
 		Remote: []quadlet.Remote{{Share: share, Path: "/movies"}, {Share: share, Path: "/media", ReadOnly: true}},
 		Synced: []string{"/config"},
-	}, testDataDir, testRunDir, nil, 0)
+	}, testBinary, testDataDir, testRunDir, nil, 0)
 	for _, line := range []string{
 		"Volume=/srv/cache:/cache",
 		"Volume=/run/user/990/homestead/mounts/web/2f64617461:/data",
@@ -135,7 +139,7 @@ func TestRenderFolders(t *testing.T) {
 // A container without folders is rendered as ever: no mount point, and
 // nothing bound to the storage-client.
 func TestRenderWithoutFolders(t *testing.T) {
-	got := string(render(workload.Spec{Name: "hello", Quadlet: examples.Hello()}, testDataDir, testRunDir, nil, 0))
+	got := string(render(workload.Spec{Name: "hello", Quadlet: examples.Hello()}, testBinary, testDataDir, testRunDir, nil, 0))
 	for _, gone := range []string{"/mounts/", "homestead_storage"} {
 		if strings.Contains(got, gone) {
 			t.Errorf("render holds %s:\n%s", gone, got)
@@ -165,7 +169,7 @@ func containerKeys(file []byte) []string {
 // its processes have too, and an AddDevice= line for each value, in order.
 func TestRenderDevices(t *testing.T) {
 	const gpu = "nvidia.com/gpu=GPU-0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
-	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testDataDir, testRunDir, []string{gpu, "/dev/bus/usb/001/004"}, 1)
+	got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testBinary, testDataDir, testRunDir, []string{gpu, "/dev/bus/usb/001/004"}, 1)
 	want := []string{
 		"UserNS=auto:size=65536,gidmapping=1023:1:1",
 		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb --group-add=1023",
@@ -181,7 +185,7 @@ func TestRenderDevices(t *testing.T) {
 // in the account's namespace.
 func TestRenderWithoutDevices(t *testing.T) {
 	for _, h := range []uint32{0, 1} {
-		got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testDataDir, testRunDir, nil, h)
+		got := render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\n")}, testBinary, testDataDir, testRunDir, nil, h)
 		want := []string{"UserNS=auto:size=65536", "PodmanArgs=--log-opt=path=/var/lib/homestead/logs/a.log --log-opt=max-size=1mb"}
 		if keys := containerKeys(got); !slices.Equal(keys, want) {
 			t.Errorf("with h %d, render's [Container] keys are %q, want %q", h, keys, want)
@@ -200,7 +204,7 @@ func TestRenderOfABOMFileHasNoBOM(t *testing.T) {
 	if !bytes.HasPrefix(file, []byte("\xEF\xBB\xBF")) {
 		t.Fatalf("the test file starts %q, not with a BOM", file[:min(len(file), 8)])
 	}
-	if got := render(workload.Spec{Name: "a", Quadlet: quadlet.Quadlet(file)}, testDataDir, testRunDir, nil, 0); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
+	if got := render(workload.Spec{Name: "a", Quadlet: quadlet.Quadlet(file)}, testBinary, testDataDir, testRunDir, nil, 0); bytes.Contains(got, []byte("\xEF\xBB\xBF")) {
 		t.Errorf("render holds a BOM: %q", got)
 	}
 }
@@ -376,7 +380,7 @@ func TestFileNeeds(t *testing.T) {
 		{Name: "db", Quadlet: withSecret, Local: []string{"/data"}},
 		{Name: "api", Quadlet: withSecret},
 	} {
-		if _, err := writeFile(dir, s.Name, render(s, testDataDir, testRunDir, nil, 0)); err != nil {
+		if _, err := writeFile(dir, s.Name, render(s, testBinary, testDataDir, testRunDir, nil, 0)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -487,5 +491,141 @@ func TestMacPodmanCheck(t *testing.T) {
 	}
 	if got := macPodmanCheck("hello", nil); got.OK || got.Found == "" || got.Fix != "install Podman 5.0 or later" {
 		t.Errorf("unreadable version = %+v, want a failed check, with the general fix", got)
+	}
+}
+
+// secretRun is the run directory of the renders of secret files.
+const secretRun = "/run/user/1000/homestead"
+
+// secretFileSpec is a container with the secret team/key, of the value ID
+// keyID, as a file, and team/token as a variable.
+func secretFileSpec(keyID string) workload.Spec {
+	q := fmt.Sprintf("[Container]\nImage=x\nSecret=%s,type=mount,target=/etc/app/key,mode=0400\nSecret=%s,type=env,target=TOKEN\n",
+		workload.PodmanSecretName("team/key", keyID), workload.PodmanSecretName("team/token", "v2"))
+	return workload.Spec{Name: "app1", Quadlet: []byte(q), Secrets: []workload.SecretUse{
+		{Name: "team/key", Target: "/etc/app/key", ValueID: keyID, File: true, Mode: 0o400},
+		{Name: "team/token", Target: "TOKEN", ValueID: "v2"},
+	}}
+}
+
+func renderSecrets(s workload.Spec) []byte {
+	return render(s, "/usr/bin/homestead", "/var/lib/homestead", secretRun, nil, 0)
+}
+
+// linesStarting returns the lines of file that start with prefix, in order.
+func linesStarting(file []byte, prefix string) []string {
+	var found []string
+	for l := range strings.Lines(string(file)) {
+		if l = strings.TrimSuffix(l, "\n"); strings.HasPrefix(l, prefix) {
+			found = append(found, l)
+		}
+	}
+	return found
+}
+
+// A secret file is no Podman secret: the unit has systemd make a folder in
+// RAM, writes the file into it before the container starts, and binds it,
+// read-only, at its path.
+func TestRenderSecretFiles(t *testing.T) {
+	got := renderSecrets(secretFileSpec("v1"))
+	file := secretRun + "/secrets/app1/0-" + workload.PodmanSecretName("team/key", "v1")
+	if strings.Contains(string(got), "type=mount") {
+		t.Errorf("render holds a type=mount line:\n%s", got)
+	}
+	for section, lines := range map[string][]string{
+		"Service": {
+			"RuntimeDirectory=homestead/secrets/app1",
+			"RuntimeDirectoryMode=0700",
+			"ExecStartPre=/usr/bin/homestead secret-file --data-dir /var/lib/homestead team/key " + file + " 0400",
+		},
+		"Container": {
+			"Volume=" + file + ":/etc/app/key:ro,U",
+			"Secret=" + workload.PodmanSecretName("team/token", "v2") + ",type=env,target=TOKEN",
+		},
+	} {
+		for _, line := range lines {
+			key, value, _ := strings.Cut(line, "=")
+			has, err := quadlet.HasLine(got, section, key, value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !has || count(got, line) != 1 {
+				t.Errorf("render has no single line %q in [%s]:\n%s", line, section, got)
+			}
+		}
+	}
+}
+
+// One secret at two paths is two files, each with its own mode.
+func TestRenderOneSecretAtTwoPaths(t *testing.T) {
+	name := workload.PodmanSecretName("team/key", "v1")
+	s := workload.Spec{
+		Name: "app1",
+		Quadlet: []byte("[Container]\nImage=x\nSecret=" + name + ",type=mount,target=/etc/app/key,mode=0400\n" +
+			"Secret=" + name + ",type=mount,target=/etc/app/copy,mode=0644\n"),
+		Secrets: []workload.SecretUse{
+			{Name: "team/key", Target: "/etc/app/key", ValueID: "v1", File: true, Mode: 0o400},
+			{Name: "team/key", Target: "/etc/app/copy", ValueID: "v1", File: true, Mode: 0o644},
+		},
+	}
+	got := renderSecrets(s)
+	dir := secretRun + "/secrets/app1/"
+	pre := "ExecStartPre=/usr/bin/homestead secret-file --data-dir /var/lib/homestead team/key " + dir
+	if want := []string{pre + "0-" + name + " 0400", pre + "1-" + name + " 0644"}; !slices.Equal(linesStarting(got, "ExecStartPre="), want) {
+		t.Errorf("render's ExecStartPre= lines are %q, want %q", linesStarting(got, "ExecStartPre="), want)
+	}
+	if want := []string{"Volume=" + dir + "0-" + name + ":/etc/app/key:ro,U", "Volume=" + dir + "1-" + name + ":/etc/app/copy:ro,U"}; !slices.Equal(linesStarting(got, "Volume="), want) {
+		t.Errorf("render's Volume= lines are %q, want %q", linesStarting(got, "Volume="), want)
+	}
+	if n := count(got, "RuntimeDirectory=homestead/secrets/app1"); n != 1 {
+		t.Errorf("render has %d RuntimeDirectory= lines, want 1:\n%s", n, got)
+	}
+}
+
+// A new value changes the unit, so the container starts again with it.
+func TestRenderNewValueChangesTheUnit(t *testing.T) {
+	old, next := renderSecrets(secretFileSpec("v1")), renderSecrets(secretFileSpec("v3"))
+	if bytes.Equal(old, next) {
+		t.Errorf("a new value renders the same unit:\n%s", old)
+	}
+}
+
+// A container with no secret file has no folder for one.
+func TestRenderNoSecretFiles(t *testing.T) {
+	s := secretFileSpec("v1")
+	s.Quadlet = []byte("[Container]\nImage=x\nSecret=" + workload.PodmanSecretName("team/token", "v2") + ",type=env,target=TOKEN\n")
+	s.Secrets = s.Secrets[1:]
+	got := string(renderSecrets(s))
+	for _, gone := range []string{"RuntimeDirectory", "ExecStartPre", ":ro,U"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("render holds %s:\n%s", gone, got)
+		}
+	}
+}
+
+// A container whose only secrets are files has no Secret= line left, and
+// still needs the node's list: secret-file asks the daemon, which answers
+// only once it has one.
+func TestFileNeedsSecretFiles(t *testing.T) {
+	dir := t.TempDir()
+	s := secretFileSpec("v1")
+	s.Quadlet = []byte("[Container]\nImage=x\nSecret=" + workload.PodmanSecretName("team/key", "v1") + ",type=mount,target=/etc/app/key,mode=0400\n")
+	s.Secrets = s.Secrets[:1]
+	got := renderSecrets(s)
+	if strings.Contains(string(got), "Secret=") {
+		t.Fatalf("render holds a Secret= line:\n%s", got)
+	}
+	for name, unit := range map[string][]byte{
+		"app1": got,
+		"app2": renderSecrets(workload.Spec{Name: "app2", Quadlet: []byte("[Container]\nImage=x\n")}),
+	} {
+		if _, err := writeFile(dir, name, unit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]workload.Needs{"app1": {Secrets: true}, "app2": {}} {
+		if got, err := fileNeeds(dir, name); err != nil || got != want {
+			t.Errorf("fileNeeds(%s) = %+v, %v; want %+v", name, got, err, want)
+		}
 	}
 }

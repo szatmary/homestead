@@ -55,7 +55,8 @@ const (
 // The folders of containers' storage in the data directory: the Local folders
 // the node keeps for containers, its copies of their Synced folders and
 // those folders' logs. In the run directory (RunDir): the mount points of the
-// storage-client, of containers' Local and Synced folders, and of shares.
+// storage-client, of containers' Local and Synced folders, and of shares; and
+// containers' secret files.
 const (
 	localDir     = "local"
 	syncedDir    = "synced"
@@ -63,6 +64,7 @@ const (
 	runDir       = "homestead"
 	mountsDir    = "mounts"
 	sharesDir    = "shares"
+	secretsDir   = "secrets"
 )
 
 // in returns the path of f inside the data directory dir.
@@ -238,9 +240,10 @@ func SyncedLog(dir, container, path string) string {
 
 // RunDir is Homestead's folder in runtime, the homestead account's runtime
 // folder ($XDG_RUNTIME_DIR): the run directory, of the storage-client's mount
-// points. They aren't in the data directory: AppArmor's profile of
-// fusermount3 (Ubuntu 26.04) refuses a mount under /var/lib, and allows one
-// under /run/user/<uid>. A mount point lasts no longer than the machine runs.
+// points and of containers' secret files. The mount points aren't in the data
+// directory: AppArmor's profile of fusermount3 (Ubuntu 26.04) refuses a mount
+// under /var/lib, and allows one under /run/user/<uid>. A mount point lasts no
+// longer than the machine runs.
 func RunDir(runtime string) string { return filepath.Join(runtime, runDir) }
 
 // MountsDir is the folder, in the run directory run, of the storage-client's
@@ -262,6 +265,19 @@ func SharesDir(run string) string { return filepath.Join(run, sharesDir) }
 // mounts the share whose ID is id, once for every container that uses it:
 // each binds it.
 func ShareMountPoint(run, id string) string { return filepath.Join(SharesDir(run), id) }
+
+// SecretsDir is the folder, in the run directory run, of the secret files of
+// container. It is in RAM, as the run directory is: SecretsDir(RunDir(rt), c)
+// is rt joined with SecretsRuntimeDirectory(c), the folder systemd makes as
+// the container's unit starts, and deletes as it stops.
+func SecretsDir(run, container string) string { return filepath.Join(run, secretsDir, container) }
+
+// SecretsRuntimeDirectory is SecretsDir of container as a unit's
+// RuntimeDirectory= names it: relative to the account's runtime folder,
+// $XDG_RUNTIME_DIR.
+func SecretsRuntimeDirectory(container string) string {
+	return SecretsDir(runDir, container)
+}
 
 // NewIdentity generates a fresh identity with a new UUID and new keys.
 func NewIdentity(name string) (*Identity, error) {

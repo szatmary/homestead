@@ -71,7 +71,7 @@ type engine struct {
 	dataDir    string // the homestead account's home
 	runDir     string // the run directory, of the storage-client's mount points (nodefiles.RunDir)
 	podmanPath string // the podman command
-	binary     string // this program, symlinks resolved, which the storage-client runs
+	binary     string // this program, symlinks resolved, which the units and Podman run
 
 	// root is the prefix of the system files the checks read: "" on a node, a
 	// temporary directory in a test.
@@ -264,7 +264,7 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", e.logDir, err)
 	}
-	return writeFile(e.dir, s.Name, render(s, e.dataDir, e.runDir, devs, h))
+	return writeFile(e.dir, s.Name, render(s, e.binary, e.dataDir, e.runDir, devs, h))
 }
 
 // refuse returns why Write refuses a container, refusal, once its unit is

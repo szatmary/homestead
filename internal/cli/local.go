@@ -6,10 +6,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -46,6 +49,12 @@ func (c *invocation) localDaemon(command string, args []string, want Operand, de
 	if err != nil {
 		return nil, "", err
 	}
+	return c.daemonAt(dir), arg, nil
+}
+
+// daemonAt returns a client of the daemon whose data directory is dir, on
+// its local socket.
+func (c *invocation) daemonAt(dir string) *daemonClient {
 	socket := nodefiles.SocketPath(dir)
 	client := &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -53,7 +62,7 @@ func (c *invocation) localDaemon(command string, args []string, want Operand, de
 		},
 	}}
 	local := pbconnect.NewLocalServiceClient(connect.NewClient(connecthttp.NewTransport(client, "http://homestead")))
-	return &daemonClient{dir: dir, socket: socket, local: local, client: client}, arg, nil
+	return &daemonClient{dir: dir, socket: socket, local: local, client: client}
 }
 
 // close closes the connections to the daemon.
@@ -122,6 +131,85 @@ func (c *invocation) secretValue(args []string) error {
 	}
 	_, err = c.out.Write(resp.GetValue())
 	return err
+}
+
+// secretFile is `homestead secret-file NAME PATH MODE`, which systemd runs,
+// as an ExecStartPre= of a container's unit, before each start of a
+// container that gets the secret NAME as a file: it writes the value that
+// this machine's daemon gives, exactly, into PATH, with MODE, and nothing to
+// stdout. PATH is a file of a container's folder of secret files, which is
+// in RAM (nodefiles.SecretsDir), and MODE is 1 to 4 octal digits up to 0777.
+// The daemon's refusal is its words as they come, as secretValue's are.
+func (c *invocation) secretFile(args []string) error {
+	var dir string
+	operands, err := parseArgs(c.out, "secret-file", args, func(flags *flag.FlagSet) {
+		DataDirFlag(flags, &dir, c.env.DataDir)
+	})
+	if err != nil {
+		return err
+	}
+	if len(operands) != 3 {
+		return usageError{errors.New("secret-file takes NAME PATH MODE")}
+	}
+	name, path := operands[0], operands[1]
+	mode, err := parseFileMode(operands[2])
+	if err != nil {
+		return err
+	}
+	if err := checkSecretFilePath(path); err != nil {
+		return err
+	}
+	d := c.daemonAt(dir)
+	defer d.close()
+	resp, err := d.local.SecretValue(context.Background(), &pb.LocalServiceSecretValueRequest{Name: name})
+	if err != nil {
+		return d.fail(err)
+	}
+	return replaceFile(path, resp.GetValue(), mode)
+}
+
+// parseFileMode returns the mode of a secret file that s writes.
+func parseFileMode(s string) (fs.FileMode, error) {
+	mode, err := strconv.ParseUint(s, 8, 32)
+	if len(s) > 4 || err != nil || mode > uint64(fs.ModePerm) {
+		return 0, fmt.Errorf("the mode %q is not 1 to 4 octal digits, from 0000 to 0777", s)
+	}
+	return fs.FileMode(mode), nil
+}
+
+// checkSecretFilePath refuses path unless it is a file directly in a
+// container's folder of secret files, in this account's runtime folder
+// ($XDG_RUNTIME_DIR), so that a value is written nowhere else.
+func checkSecretFilePath(path string) error {
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	if runtime == "" {
+		return errors.New("XDG_RUNTIME_DIR is not set: the homestead account's systemd sets it")
+	}
+	dir := filepath.Dir(path)
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || dir != nodefiles.SecretsDir(nodefiles.RunDir(runtime), filepath.Base(dir)) {
+		return fmt.Errorf("%s is not a file in a container's folder of secret files", path)
+	}
+	return nil
+}
+
+// replaceFile writes content, exactly, to the file at path, with mode,
+// whatever the umask, in place of any file there: atomically, by way of a
+// temporary file beside it, which is removed if the write fails. It does not
+// sync: the folder is in RAM.
+func replaceFile(path string, content []byte, mode fs.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".secret-*") // mode 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // a no-op once renamed
+	_, err = tmp.Write(content)
+	if err == nil {
+		err = tmp.Chmod(mode)
+	}
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // status is `homestead status`: it prints this node's state, role, leader and

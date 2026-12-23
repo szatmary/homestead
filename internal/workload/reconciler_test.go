@@ -1910,3 +1910,31 @@ func TestNoListYetReadsTheLogOfAContainerWithNoSecret(t *testing.T) {
 		x.wantStatuses(workload.Status{Name: "a", State: workload.StateFailed, Detail: "failed: boom", NextStart: t0.Add(workload.StartLimit)})
 	})
 }
+
+// A secret the container gets as a file is no Podman secret: the node writes
+// the file itself. One that a variable names too is wanted for the variable.
+func TestWantedSecretsSkipsFiles(t *testing.T) {
+	for name, tc := range map[string]struct {
+		variable string // the secret the variable names
+		want     []string
+	}{
+		"its own secret":        {"team/token", []string{"team/token"}},
+		"the file's secret too": {"team/app", []string{"team/app"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reconcile(t, func(x *harness) {
+				s := secretSpec("a", tc.variable, "1")
+				s.Secrets = append(s.Secrets, workload.SecretUse{Name: "team/app", Target: "/etc/app/key", ValueID: "1", File: true, Mode: 0o400})
+				x.r.SetChecks(workloadtest.CanRun)
+				x.r.SetList([]workload.Spec{s})
+				x.start()
+				x.wantActions("Write a", "Reload", "Restart a")
+				want := map[string]string{}
+				for _, secret := range tc.want {
+					want[workload.PodmanSecretName(secret, "1")] = secret
+				}
+				x.wantSecretSyncs(want)
+			})
+		})
+	}
+}
