@@ -65,8 +65,8 @@ const secretForms = "type=env,target=<variable> or type=mount,target=<path>"
 // Podman's default type is a file at a path of Podman's, so a line without
 // type= is refused, not read as either. uid= and gid= are refused: a file
 // belongs to the user the container runs as. A problem repeats nothing
-// written after the name but the options' names: a value pasted into the
-// line by mistake is not shown.
+// written after the name but what looks like an option's name
+// (looksLikeOption): a value pasted into the line by mistake is not shown.
 func parseSecret(value string) (SecretUse, string) {
 	name, options, _ := strings.Cut(value, ",")
 	if problem := secretNameProblem(name); problem != "" {
@@ -74,7 +74,7 @@ func parseSecret(value string) (SecretUse, string) {
 	}
 	given := map[string]string{} // type=, target= and mode=, by key
 	for _, option := range optionsOf(options) {
-		key, v, hasValue := strings.Cut(option, "=")
+		key, v, _ := strings.Cut(option, "=")
 		switch key {
 		case "type", "target", "mode":
 			if _, twice := given[key]; twice {
@@ -84,11 +84,9 @@ func parseSecret(value string) (SecretUse, string) {
 		case "uid", "gid":
 			return SecretUse{}, "Secret= takes no uid= or gid=: a secret file belongs to the user the container runs as"
 		default:
-			if hasValue {
+			if looksLikeOption(option) {
 				return SecretUse{}, fmt.Sprintf("Secret= takes only type=, target= and mode=, not %s=", key)
 			}
-			// A word without "=" is no option's name: a value written in
-			// the line by mistake is not repeated.
 			return SecretUse{}, "Secret= takes only type=, target= and mode="
 		}
 	}
@@ -106,6 +104,20 @@ func parseSecret(value string) (SecretUse, string) {
 	return SecretUse{}, "Secret= type= is env or mount: write " + secretForms
 }
 
+// maxOptionName is the most letters of an option's name that a problem
+// repeats.
+const maxOptionName = 8
+
+// looksLikeOption says whether option, one parseSecret does not know, starts
+// with what reads as an option's name: 1 to maxOptionName lowercase
+// letters and a "=". Anything else may be a value pasted into the line by
+// mistake, as a word without "=" may, or one in base64, whose padding is "=".
+func looksLikeOption(option string) bool {
+	key, _, hasValue := strings.Cut(option, "=")
+	return hasValue && key != "" && len(key) <= maxOptionName &&
+		!strings.ContainsFunc(key, func(c rune) bool { return c < 'a' || c > 'z' })
+}
+
 // parseSecretEnv returns the variable a Secret= line of type=env names,
 // with target=, if it sawTarget, or why it names none, as parseSecret says.
 func parseSecretEnv(name, target string, sawTarget, sawMode bool) (SecretUse, string) {
@@ -115,7 +127,7 @@ func parseSecretEnv(name, target string, sawTarget, sawMode bool) (SecretUse, st
 	case !sawTarget:
 		return SecretUse{}, fmt.Sprintf("Secret= needs target=, the variable to set: write Secret=%s,type=env,target=<variable>", name)
 	case !validEnvKey(target):
-		return SecretUse{}, fmt.Sprintf("Secret= target %q is not a variable: letters, digits and _, not starting with a digit", target)
+		return SecretUse{}, "Secret= target= is not a variable: letters, digits and _, not starting with a digit"
 	}
 	return SecretUse{Name: name, Type: SecretEnv, Target: target}, ""
 }

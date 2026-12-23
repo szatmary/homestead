@@ -1702,20 +1702,43 @@ func TestFailedDetailBlanksTheContainersSecretValues(t *testing.T) {
 // A file secret's value is blanked line by line, as a variable's is, but a
 // line with fewer than 8 characters other than white space is not: a JSON
 // file's { and } would wipe those characters from the whole report. A
-// variable's short value is blanked still.
+// variable's short value is blanked still, and so is that of a file whose
+// one line, but for blank ones, is short, as a password file's.
 func TestBlankerFileLines(t *testing.T) {
+	const object = "{\n  \"key\": \"s3cr3t-value\"\n}\n"
+	for _, tc := range []struct {
+		value, want string
+	}{
+		{object, "failed: {\n••••\n}\ntoken ••••\npassword hunter2"},
+		{"hunter2", passwordBlanked},
+		{"hunter2\n", passwordBlanked},
+		{"hunter2\r\n", passwordBlanked},
+		{"\n hunter2\n \n", "failed: {\n  \"key\": \"s3cr3t-value\"\n}\ntoken ••••\npassword••••"},
+	} {
+		wantFileBlanked(t, tc.value, tc.want)
+	}
+}
+
+// passwordBlanked is the report wantFileBlanked's run gives when the file's
+// value is hunter2.
+const passwordBlanked = "failed: {\n  \"key\": \"s3cr3t-value\"\n}\ntoken ••••\npassword ••••"
+
+// wantFileBlanked fails the test unless the report of a failed run, of a
+// container with the variable value abc and the file value value, is want.
+func wantFileBlanked(t *testing.T, value, want string) {
+	t.Helper()
 	reconcile(t, func(x *harness) {
 		x.values.Set("a/TOKEN", "abc", "1")
-		x.values.Set("a/etc/app/key", "{\n  \"key\": \"s3cr3t-value\"\n}\n", "1")
+		x.values.Set("a/etc/app/key", value, "1")
 		a := secretSpec("a", "a/TOKEN", "1")
 		a.Secrets = append(a.Secrets, workload.SecretUse{Name: "a/etc/app/key", Target: "/etc/app/key", ValueID: "1", File: true, Mode: 0o400})
 		x.engine.Install(a, failedUnit(run1))
 		x.engine.SetStartsTo("a", "failed")
-		x.engine.SetFailedRun("a", []string{"{", `  "key": "s3cr3t-value"`, "}", "token abc"})
+		x.engine.SetFailedRun("a", []string{"{", `  "key": "s3cr3t-value"`, "}", "token abc", "password hunter2"})
 		x.r.SetChecks(workloadtest.CanRun)
 		x.r.SetList([]workload.Spec{a})
 		x.start()
-		x.wantDetail("failed: {\n••••\n}\ntoken ••••")
+		x.wantDetail(want)
 	})
 }
 

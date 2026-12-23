@@ -40,7 +40,7 @@ func TestSecretRefusals(t *testing.T) {
 		"Secret=foo":                            "Secret= needs a type: write type=env,target=<variable> or type=mount,target=<path>",
 		"Secret=foo,target=X":                   "Secret= needs a type",
 		"Secret=foo,type=env":                   "Secret= needs target=",
-		"Secret=foo,type=env,target=1X":         `"1X" is not a variable`,
+		"Secret=foo,type=env,target=1X":         "Secret= target= is not a variable",
 		"Secret=foo,type=env,target=X,uid=0":    "a secret file belongs to the user the container runs as",
 		"Secret=foo,type=env,target=X,size=1":   "Secret= takes only type=, target= and mode=, not size=",
 		"Secret=foo,type=env,type=env,target=X": "type= twice",
@@ -146,8 +146,11 @@ func TestParseSecretMountProblems(t *testing.T) {
 		"team/app,type=mount,target=/zebra quartz 7731",
 		"team/app,type=zebra-quartz-7731,target=/k",
 		"team/app,type=mount,target=/k,uid=zebra-quartz-7731",
+		"team/app,type=mount,target=/k,zebraquartz=",
+		"team/app,type=env,target=zebra-quartz-7731",
+		"a,type=mount,target=/k,c2VjcmV0cGFzcw==", // padded base64 holds "="
 	} {
-		if _, problem := parseSecret(value); problem == "" || strings.Contains(problem, "zebra") {
+		if _, problem := parseSecret(value); problem == "" || strings.Contains(problem, "zebra") || strings.Contains(problem, "c2Vj") {
 			t.Errorf("parseSecret(%q) gives the problem %q; want one that does not repeat the value", value, problem)
 		}
 	}

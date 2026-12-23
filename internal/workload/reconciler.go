@@ -751,9 +751,10 @@ var errOtherValue = errors.New("workload: the lookup gives a value of another ID
 const secretRedaction = "••••"
 
 // minFileLineBlanked is the fewest characters other than white space that
-// a line of a file secret's value holds for blanker to blank it: a shorter
-// one, such as a JSON file's { or ], would wipe those characters from the
-// whole report.
+// a line of a file secret's value holds for blanker to blank it, when the
+// value has more than one line that is not blank: a shorter one, such as a
+// JSON file's { or ], would wipe those characters from the whole report. A
+// value of one such line is the secret itself, blanked however short.
 const minFileLineBlanked = 8
 
 // blanker looks up the value of each secret that uses names, once, and
@@ -765,9 +766,10 @@ const minFileLineBlanked = 8
 // errLookupsFailed (Reconciler.lookupFailed). It is errOtherValue for a
 // lookup that gives a value of another ID than uses names, as on a node
 // that holds a store between a secret's change and its new list. A line of
-// a value that holds only white space is not blanked, nor a line of a file's
-// value with fewer than minFileLineBlanked characters other than white
-// space, nor a value printed encoded, as in base64, which is not found.
+// a value that holds only white space is not blanked, nor, in a file's value
+// of more than one other line, a line with fewer than minFileLineBlanked
+// characters other than white space, nor a value printed encoded, as in
+// base64, which is not found.
 func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (func(lines []string) []string, error) {
 	var pieces []string
 	for _, use := range uses {
@@ -784,15 +786,16 @@ func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (func(lines 
 		if valueID != use.ValueID {
 			return nil, errOtherValue
 		}
-		least := 1 // the fewest characters other than white space a line blanked holds
-		if use.File {
-			least = minFileLineBlanked
-		}
-		for piece := range strings.Lines(string(value)) {
-			if piece = strings.TrimRight(piece, "\r\n"); nonSpace(piece) >= least {
-				pieces = append(pieces, piece)
+		var lines []string // the value's, but for blank ones
+		for line := range strings.Lines(string(value)) {
+			if line = strings.TrimRight(line, "\r\n"); nonSpace(line) > 0 {
+				lines = append(lines, line)
 			}
 		}
+		if use.File && len(lines) > 1 {
+			lines = slices.DeleteFunc(lines, func(line string) bool { return nonSpace(line) < minFileLineBlanked })
+		}
+		pieces = append(pieces, lines...)
 	}
 	// Where two start at the same place, the longer is replaced.
 	slices.SortFunc(pieces, func(a, b string) int { return len(b) - len(a) })
