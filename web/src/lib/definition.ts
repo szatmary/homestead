@@ -9,6 +9,7 @@ export const FIELD = {
   command: "Command",
   ports: "Ports",
   environment: "Environment",
+  secretFiles: "Secret files",
   devices: "Devices",
   runsOn: "Runs on",
   copies: "Copies",

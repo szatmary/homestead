@@ -33,6 +33,14 @@ export function bytes(n: bigint): string {
   return `${text}${UNITS[unit]}`;
 }
 
+// A file's size, as bytes writes it, with the unit spelled out: "5 B",
+// "1.2 KB".
+export function fileSize(n: number): string {
+  const size = bytes(BigInt(n));
+  const unit = size.slice(-1);
+  return `${size.slice(0, -1)} ${unit === "B" ? unit : `${unit}B`}`;
+}
+
 function sizeText(value: number, unit: number): string {
   if (unit === 0 || value >= 10) return Math.round(value).toString();
   return value.toFixed(1).replace(/\.0$/, "");

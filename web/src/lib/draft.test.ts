@@ -13,7 +13,18 @@ import { Failover } from "../gen/homestead/v1/records_pb";
 import { held, type Held } from "../testing/dialog";
 import { fixtureTransport } from "../testing/fixtures";
 import { createClients } from "./api";
-import { blankForm, CONVERT_DELAY_MS, fieldsOf, formOf, LOCAL, NEW_VALUE, SYNCED, WorkloadDraft } from "./draft.svelte";
+import {
+  blankForm,
+  CONVERT_DELAY_MS,
+  fieldsOf,
+  fileSecretOf,
+  formOf,
+  LOCAL,
+  NEW_VALUE,
+  SYNCED,
+  WorkloadDraft,
+  type FormSecretFile,
+} from "./draft.svelte";
 
 type FieldsAnswer = MessageInitShape<typeof WorkloadsServiceFieldsFromFileResponseSchema>;
 type FileAnswer = MessageInitShape<typeof WorkloadsServiceFileFromFieldsResponseSchema>;
@@ -647,6 +658,7 @@ describe("the form's fields", () => {
       failover: Failover.MOVE,
       folders: [],
       devices: [],
+      secretFiles: [],
     });
   });
 
@@ -765,5 +777,123 @@ describe("the form's fields", () => {
     const result = fieldsOf(form, "web");
     if (!Array.isArray(result)) throw new Error("expected problems");
     expect(result.map((p) => p.message)).toEqual(["port 1 has no port on the node", "the number of copies is empty"]);
+  });
+});
+
+describe("a draft's secret files", () => {
+  const KEY = "app1/etc/app/key";
+  const BYTES = Uint8Array.of(0x61, 0x0d, 0x0a, 0x00, 0x62);
+
+  function row(more: Partial<FormSecretFile> = {}): FormSecretFile {
+    return { path: "/etc/app/key", secretName: NEW_VALUE, mode: "0400", upload: null, ...more };
+  }
+
+  function fieldsNaming(secretFiles: { path: string; secret: string; mode: number }[]): FieldsAnswer {
+    return { fields: { image: "app1", allNodes: true, failover: Failover.MOVE, secretFiles } };
+  }
+
+  it("has none on a blank form", () => {
+    expect(blankForm().secretFiles).toEqual([]);
+  });
+
+  it("formOf maps secret files", () => {
+    const fields = create(WorkloadFieldsSchema, {
+      image: "app1",
+      copies: 1,
+      failover: Failover.MOVE,
+      secretFiles: [{ path: "/etc/app/key", secret: KEY, mode: 0o400 }],
+    });
+    const form = formOf(fields);
+    expect(form.secretFiles).toEqual([row({ secretName: KEY })]);
+    expect(fieldsOf(form, "app1")).toEqual(fields);
+  });
+
+  it("fieldsOf names a new file row after the container and path", () => {
+    const form = blankForm();
+    form.secretFiles = [row()];
+    expect(fileSecretOf(row(), "app1")).toBe(KEY);
+    expect(fieldsOf(form, "app1")).toMatchObject({ secretFiles: [{ path: "/etc/app/key", secret: KEY, mode: 0o400 }] });
+  });
+
+  it("fieldsOf keeps a saved file row's secret name when its path changes", () => {
+    const form = blankForm();
+    form.secretFiles = [row({ secretName: KEY, path: "/etc/app/token" })];
+    expect(fieldsOf(form, "app1")).toMatchObject({ secretFiles: [{ path: "/etc/app/token", secret: KEY }] });
+  });
+
+  it("fieldsOf refuses a mode that is not octal up to 0777", () => {
+    for (const mode of ["0800", "rw", "01000", ""]) {
+      const form = blankForm();
+      form.secretFiles = [row({ mode })];
+      const result = fieldsOf(form, "app1");
+      if (!Array.isArray(result)) throw new Error(`expected a problem for mode "${mode}"`);
+      expect(result.map((p) => p.message)).toEqual([`file 1: the mode, "${mode}", is not octal up to 0777`]);
+    }
+    const form = blankForm();
+    form.secretFiles = [row({ mode: "777" })];
+    expect(fieldsOf(form, "app1")).toMatchObject({ secretFiles: [{ mode: 0o777 }] });
+  });
+
+  it("names a new file row's secret only once the container has a name", () => {
+    const form = blankForm();
+    form.secretFiles = [row()];
+    const result = fieldsOf(form, "");
+    if (!Array.isArray(result)) throw new Error("expected problems");
+    expect(result.map((p) => p.message)).toEqual(["name the container first: new secrets take its name"]);
+  });
+
+  it("secretValues keeps an upload's bytes exactly", () => {
+    const h = harness("app1");
+    h.draft.form.secretFiles.push(row({ upload: { name: "key.bin", bytes: BYTES } }), row({ path: "/etc/app/cert" }));
+    expect(h.draft.secretValues()).toEqual({ [KEY]: BYTES });
+  });
+
+  it("refuses a new value that a variable and a file both give one secret, or two files differently", () => {
+    const h = harness("app1");
+    h.draft.form.environment.push({ key: "TOKEN", value: "one", secret: true, secretName: KEY });
+    h.draft.form.secretFiles.push(row({ upload: { name: "key.bin", bytes: BYTES } }));
+    expect(() => h.draft.secretValues()).toThrow(`${KEY} is given two different values`);
+    expect(fieldsOf(h.draft.form, "app1")).toEqual([expect.objectContaining({ message: `${KEY} is given two different values` })]);
+    h.draft.form.environment = [];
+    h.draft.form.secretFiles.push(row({ secretName: KEY, upload: { name: "key.bin", bytes: Uint8Array.of(1) } }));
+    expect(() => h.draft.secretValues()).toThrow(`${KEY} is given two different values`);
+  });
+
+  it("keeps an upload when a read of the file replaces the form, while the file names its secret", async () => {
+    const h = harness("app1");
+    h.draft.form.secretFiles.push(row({ upload: { name: "key.bin", bytes: BYTES } }));
+    h.draft.show("file");
+    h.draft.editFile("the file");
+    h.draft.show("form");
+    (await asked(h.fileCalls, 0)).answer.resolve(fieldsNaming([{ path: "/etc/app/key", secret: KEY, mode: 0o400 }]));
+    await vi.waitFor(() => expect(h.draft.edited).toBeNull());
+    expect(h.draft.secretValues()).toEqual({ [KEY]: BYTES });
+    expect(h.draft.form.secretFiles[0]?.upload?.name).toBe("key.bin");
+  });
+
+  it("reads the File tab's text before a save while a file is chosen", async () => {
+    const h = harness("app1");
+    h.draft.form.secretFiles.push(row({ upload: { name: "key.bin", bytes: BYTES } }));
+    h.draft.show("file");
+    h.draft.editFile("[Container]\nImage=app1\n");
+    const saved = h.draft.fileToSave();
+    (await asked(h.fileCalls, 0)).answer.resolve(fieldsNaming([]));
+    expect(await saved).toBe("[Container]\nImage=app1\n");
+    expect(h.draft.secretValues()).toEqual({});
+  });
+
+  it("writes the file again on a rename while a new file row waits for the name", () => {
+    const h = harness("app1");
+    h.draft.form.secretFiles.push(row());
+    h.draft.rename("app2");
+    expect(h.draft.edited).toBe("form");
+  });
+
+  it("once saved, forgets the uploads and keeps each row's name", () => {
+    const h = harness("app1");
+    h.draft.form.secretFiles.push(row({ upload: { name: "key.bin", bytes: BYTES } }));
+    h.draft.saved();
+    expect(h.draft.form.secretFiles).toEqual([row({ secretName: KEY })]);
+    expect(h.draft.secretValues()).toEqual({});
   });
 });

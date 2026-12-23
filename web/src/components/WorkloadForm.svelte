@@ -2,7 +2,8 @@
      command, ports and environment variables, with add and remove buttons for
      each port and variable, and a Secret box on each variable, which takes
      its value from a secret: one typed in, never shown once saved, or one the
-     cluster has; the devices it uses, each with the nodes that
+     cluster has; the secrets it gets as read-only files, each uploaded from
+     a file; the devices it uses, each with the nodes that
      have it; where it runs: its copies, the nodes it may run on, each saying
      why it can't, if so, and, for a number of copies, what a copy does when
      its node goes away; its folders: the paths in the container kept on the
@@ -11,22 +12,26 @@
      file. It edits fields in place, and calls onedit after every change, and
      onimage, if given, once an image is entered. -->
 <script lang="ts">
+  import { SvelteMap } from "svelte/reactivity";
   import type { Share, WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import { Failover } from "../gen/homestead/v1/records_pb";
   import { ANY_NODE, FIELD } from "../lib/definition";
   import {
+    fileSecretOf,
     folderType,
     isRemote,
     LOCAL,
+    NEW_FILE_MODE,
     NEW_VALUE,
     REMOTE,
     secretOf,
     SYNCED,
     type FormFields,
+    type FormSecretFile,
     type FormFolder,
     type FormVariable,
   } from "../lib/draft.svelte";
-  import { nodePlatform } from "../lib/format";
+  import { fileSize, nodePlatform } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
   import { hasDevice, listedUnnamed, syncedCannot, unnamedNode, whyCannotRun, whyNotSynced } from "../lib/workload";
 
@@ -45,7 +50,8 @@
     imageError,
   }: {
     fields: FormFields;
-    // The container's name, which the secret of a New value takes.
+    // The container's name, which the secret of a New value or a new file
+    // takes.
     container: string;
     // The names of the cluster's secrets, which a variable may take its
     // value from; and why they could not be listed, if so.
@@ -175,7 +181,7 @@
     onedit();
   }
 
-  // What a secret's variable shows while its secret holds a value.
+  // What a secret's variable or file shows while its secret holds a value.
   const DOTS = "••••••••";
 
   // The secrets a ticked variable may name: the cluster's, and the one it
@@ -202,6 +208,44 @@
 
   function removeVariable(i: number): void {
     fields.environment.splice(i, 1);
+    onedit();
+  }
+
+  // The largest value a container's secret holds (64 KiB).
+  const MAX_FILE_BYTES = 64 * 1024;
+
+  // Why the file last chosen on a row was not kept.
+  const notKept = new SvelteMap<FormSecretFile, string>();
+
+  function addFile(): void {
+    fields.secretFiles.push({ path: "", secretName: NEW_VALUE, mode: NEW_FILE_MODE, upload: null });
+    onedit();
+  }
+
+  function removeFile(i: number): void {
+    fields.secretFiles.splice(i, 1);
+    onedit();
+  }
+
+  // Keeps the bytes of the file chosen on row f, as they are. The input is
+  // emptied, so that choosing the same file again reads it again.
+  async function chooseFile(f: FormSecretFile, input: HTMLInputElement): Promise<void> {
+    const file = input.files?.[0];
+    if (file === undefined) return;
+    input.value = "";
+    notKept.delete(f);
+    if (file.size > MAX_FILE_BYTES) {
+      notKept.set(f, "over 64 KiB");
+      return;
+    }
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await file.arrayBuffer();
+    } catch (err) {
+      notKept.set(f, `can't read ${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    f.upload = { name: file.name, bytes: new Uint8Array(buffer) };
     onedit();
   }
 </script>
@@ -302,6 +346,51 @@
     <button type="button" onclick={addVariable}>Add a variable</button>
     <p class="hint">Tick Secret to hide a value.</p>
     {#if secretNamesError}<p class="error"><bdi>Can't list the secrets: {secretNamesError}</bdi></p>{/if}
+  </fieldset>
+
+  <fieldset>
+    <legend>{FIELD.secretFiles}</legend>
+    {#if fields.secretFiles.length > 0}
+      <div class="secret-file heads" aria-hidden="true">
+        <span class="file-path">Path</span><span class="file-value">File</span><span class="mode">Mode</span>
+      </div>
+    {/if}
+    <!-- A row's file input fills nothing in by itself: its own input event
+         is stopped, and chooseFile calls onedit once it keeps the file. -->
+    {#each fields.secretFiles as file, i (file)}
+      <div class="secret-file">
+        <input
+          class="file-path"
+          aria-label="File {i + 1} path"
+          placeholder="/etc/app/key"
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={file.path}
+        />
+        <span class="file-value">
+          {#if file.upload !== null}
+            <bdi>{file.upload.name}, {fileSize(file.upload.bytes.length)}</bdi>
+          {:else if secretNames.includes(fileSecretOf(file, container))}
+            {DOTS}
+          {/if}
+        </span>
+        <label class="upload">
+          Upload
+          <input
+            type="file"
+            class="visually-hidden"
+            aria-label="File {i + 1} upload"
+            oninput={(event) => event.stopPropagation()}
+            onchange={(event) => void chooseFile(file, event.currentTarget)}
+          />
+        </label>
+        <input class="mode" aria-label="File {i + 1} mode" autocomplete="off" spellcheck="false" bind:value={file.mode} />
+        <button type="button" aria-label="Remove file {i + 1}" onclick={() => removeFile(i)}>Remove</button>
+        {#if notKept.has(file)}<span class="cannot" role="alert"><bdi>{notKept.get(file)}</bdi></span>{/if}
+      </div>
+    {/each}
+    <button type="button" onclick={addFile}>Add a file</button>
+    <p class="hint">Upload a file to set it.</p>
   </fieldset>
 
   <fieldset>
@@ -662,6 +751,59 @@
     align-items: center;
     gap: 0.5rem;
     margin-bottom: 0.5rem;
+  }
+
+  .secret-file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .secret-file .file-path {
+    flex: none;
+    width: 18rem;
+  }
+
+  .file-value {
+    width: 12rem;
+    overflow-wrap: anywhere;
+  }
+
+  .secret-file .mode {
+    flex: none;
+    width: 5rem;
+  }
+
+  /* The headings stand over the columns: Upload has none of its own. */
+  .secret-file.heads span.mode {
+    margin-left: 6rem;
+  }
+
+  /* The file input's button, drawn as the others are. */
+  .upload {
+    margin: 0;
+    padding: 0.4rem 0.9rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    font-weight: normal;
+    cursor: pointer;
+  }
+
+  .upload:focus-within {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .fields:not(:disabled) .upload:hover {
+    background: var(--hover);
+  }
+
+  .fields:disabled .upload {
+    opacity: 0.6;
+    cursor: default;
   }
 
   /* A box ticked in a row, with its word: a folder's Read-only, a

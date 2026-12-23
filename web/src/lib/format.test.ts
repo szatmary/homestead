@@ -17,6 +17,7 @@ import { DeviceKind, DiskEncryption, NodeState, Priority, WorkloadState } from "
 import { REMOVED_ID, UNKNOWN_ID } from "../testing/fixtures";
 import {
   bytes,
+  fileSize,
   calendarDate,
   caOnPlainDisk,
   clockTime,
@@ -46,6 +47,12 @@ import {
   version,
   workloadStateName,
 } from "./format";
+
+describe("fileSize", () => {
+  it("spells out the unit of a size", () => {
+    expect([0, 999, 1200, 65536].map(fileSize)).toEqual(["0 B", "999 B", "1.2 KB", "66 KB"]);
+  });
+});
 
 describe("bytes", () => {
   it("shows the brief's example as 6.1G", () => {

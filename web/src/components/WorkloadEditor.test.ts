@@ -734,6 +734,112 @@ describe("WorkloadEditor", () => {
     });
   });
 
+  describe("secret files", () => {
+    const KEY = "app1/etc/app/key";
+    const BYTES = Uint8Array.of(0x61, 0x0d, 0x0a, 0x00, 0x62);
+
+    // FileFromFields as the server answers the fields these tests send: the
+    // image, then a line for each secret file.
+    function written(req: WorkloadsServiceFileFromFieldsRequest) {
+      const lines = ["[Container]", "Image=app1"];
+      for (const f of req.fields?.secretFiles ?? []) {
+        lines.push(`Secret=${f.secret},type=mount,target=${f.path},mode=${f.mode.toString(8).padStart(4, "0")}`);
+      }
+      return { file: `${lines.join("\n")}\n` };
+    }
+
+    function app1() {
+      const fields = create(WorkloadFieldsSchema, {
+        image: "app1",
+        allNodes: true,
+        failover: Failover.MOVE,
+        secretFiles: [{ path: "/etc/app/key", secret: KEY, mode: 0o600 }],
+      });
+      return container("app1", "app1", [RUNNING], { fields });
+    }
+
+    function files(): HTMLElement {
+      return screen.getByRole("group", { name: "Secret files" });
+    }
+
+    function box(label: string): HTMLInputElement {
+      return screen.getByLabelText(label) as HTMLInputElement;
+    }
+
+    async function addFile(): Promise<void> {
+      await fireEvent.click(await screen.findByRole("button", { name: "Add a file" }));
+    }
+
+    async function choose(i: number, file: File): Promise<void> {
+      await fireEvent.change(box(`File ${i} upload`), { target: { files: [file] } });
+    }
+
+    it("is a section after Environment, with a button to add a file and how to set one", async () => {
+      renderEditor("#/workloads/new", viewOf());
+      await screen.findByRole("button", { name: "Add a file" });
+      const groups = screen.getAllByRole("group");
+      const environment = screen.getByRole("group", { name: "Environment" });
+      expect(groups[groups.indexOf(environment) + 1]).toBe(files());
+      expect(within(files()).getByText("Upload a file to set it.")).toBeTruthy();
+    });
+
+    it("adds a row with an empty path, Mode 0400 and no file", async () => {
+      renderEditor("#/workloads/new", viewOf());
+      await addFile();
+      expect(box("File 1 path").value).toBe("");
+      expect(box("File 1 mode").value).toBe("0400");
+      expect(box("File 1 upload").files).toHaveLength(0);
+      expect(files().textContent).not.toContain("••••••");
+    });
+
+    it("shows a chosen file's name and size, never its contents; Create sends its bytes exactly", async () => {
+      const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
+      renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall });
+      await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "app1" } });
+      await fireEvent.input(imageBox(), { target: { value: "app1" } });
+      await addFile();
+      await fireEvent.input(box("File 1 path"), { target: { value: "/etc/app/key" } });
+      await choose(1, new File(["x".repeat(1200)], "key.pem"));
+      expect(await within(files()).findByText("key.pem, 1.2 KB")).toBeTruthy();
+      expect(files().textContent).not.toContain("xxx");
+      await choose(1, new File([BYTES], "key.bin"));
+      expect(await within(files()).findByText("key.bin, 5 B")).toBeTruthy();
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(createCall).toHaveBeenCalledTimes(1));
+      const req = createCall.mock.calls[0]?.[0];
+      expect(req?.source?.source).toEqual({
+        case: "file",
+        value: `[Container]\nImage=app1\nSecret=${KEY},type=mount,target=/etc/app/key,mode=0400\n`,
+      });
+      expect(req?.secretValues).toEqual({ [KEY]: BYTES });
+    });
+
+    it("says a file over 64 KiB is, and does not keep it", async () => {
+      const update = vi.fn((_req: WorkloadsServiceUpdateRequest) => ({ version: "v2" }));
+      renderEditor("#/workloads/app1", viewOf(app1()), { fileFromFields: written, update });
+      await screen.findByLabelText("File 1 upload");
+      await choose(1, new File(["x".repeat(65537)], "big.pem"));
+      expect(await within(files()).findByText("over 64 KiB")).toBeTruthy();
+      expect(files().textContent).not.toContain("big.pem");
+      await fireEvent.click(saveButton());
+      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      expect(update.mock.calls[0]?.[0].secretValues).toEqual({});
+
+      await choose(1, new File(["x".repeat(65536)], "full.pem"));
+      expect(await within(files()).findByText("full.pem, 66 KB")).toBeTruthy();
+      expect(within(files()).queryByText("over 64 KiB")).toBeNull();
+    });
+
+    it("shows a saved row as dots, and Remove takes it out", async () => {
+      renderEditor("#/workloads/app1", viewOf(app1()), {}, {}, { listNames: () => ({ names: [KEY] }) });
+      await vi.waitFor(() => expect(files().textContent).toContain("••••••"));
+      expect(box("File 1 path").value).toBe("/etc/app/key");
+      expect(box("File 1 mode").value).toBe("0600");
+      await fireEvent.click(screen.getByRole("button", { name: "Remove file 1" }));
+      expect(screen.queryByLabelText("File 1 path")).toBeNull();
+    });
+  });
+
   it("adds and removes ports and variables", async () => {
     const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
     renderEditor("#/workloads/new", viewOf(), { fileFromFields });
