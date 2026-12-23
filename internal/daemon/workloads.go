@@ -255,9 +255,9 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 // secret's value ID in valueIDs (workload.PodmanSecretName); the devices its
 // assignment holds; its Local, Remote and Synced folders; the secrets it
 // names, each with its value ID in valueIDs, if any, and whether it is a
-// file, with the file's mode; and when it was created. A container with no assignment runs
-// nowhere, and an assignment for a container that has no workload is
-// ignored.
+// file, with the file's mode; and when it was created. A container with no
+// assignment runs nowhere, and an assignment for a container that has no
+// workload is ignored.
 func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, valueIDs map[string]string) []workload.Spec {
 	mine := make(map[string]records.Assignment, len(as))
 	for _, a := range as {

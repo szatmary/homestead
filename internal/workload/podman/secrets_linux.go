@@ -18,16 +18,10 @@ import (
 // value; and removes each that Homestead made (workload.IsPodmanSecretName)
 // that wanted lacks. It goes on past a secret it can't make or remove, and
 // returns every error, joined, each with Podman's last line. It runs nothing
-// if this program's path or the data directory's could not stand in the
-// lookup (checkUnitPath), or a secret's name breaks the rule of names
-// (secretname.Check): the lookup is run through a shell.
+// if a secret's name breaks the rule of names (secretname.Check): the lookup
+// is run through a shell, for which New has checked this program's path and
+// the data directory's (checkUnitPath).
 func (e *engine) SyncSecrets(ctx context.Context, wanted map[string]string) error {
-	if err := checkUnitPath("the homestead program", e.binary); err != nil {
-		return err
-	}
-	if err := checkUnitPath("the data directory", e.dataDir); err != nil {
-		return err
-	}
 	for _, name := range wanted {
 		if err := secretname.Check(name); err != nil {
 			return err

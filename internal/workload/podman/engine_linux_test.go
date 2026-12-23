@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -921,6 +923,137 @@ func TestStartEmptiesTheRunLog(t *testing.T) {
 	}
 }
 
+// secretFileOf writes a secret file of the container name in a run directory
+// of e's own, and returns its folder.
+func secretFileOf(t *testing.T, e *engine, name string) string {
+	t.Helper()
+	e.runDir = t.TempDir()
+	dir := nodefiles.SecretsDir(e.runDir, name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "0-key", "value")
+	return dir
+}
+
+// jobSystemd calls atJob as each start or restart is queued.
+type jobSystemd struct {
+	fakeSystemd
+	atJob func()
+}
+
+func (j *jobSystemd) StartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error) {
+	j.atJob()
+	return j.fakeSystemd.StartUnitContext(ctx, name, mode, ch)
+}
+
+func (j *jobSystemd) RestartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error) {
+	j.atJob()
+	return j.fakeSystemd.RestartUnitContext(ctx, name, mode, ch)
+}
+
+// systemd deletes only the folder that the unit's definition names when it
+// stops: Start deletes it, before it queues the job, when the file names none,
+// and leaves it to systemd when the file names it.
+func TestStartDeletesSecretFilesTheFileNoLongerKeeps(t *testing.T) {
+	kept := Header + "\n[Service]\nRuntimeDirectory=" + nodefiles.SecretsRuntimeDirectory("a") + "\n"
+	for _, tc := range []struct {
+		name, file string
+		gone       bool
+	}{
+		{"a file with no secret files", Header + "\n[Container]\n", true},
+		{"no file", "", true},
+		{"a file with secret files", kept, false},
+	} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restart %v", tc.name, restart), func(t *testing.T) {
+				sd := &jobSystemd{}
+				e := testEngine(t, t.TempDir(), &sd.fakeSystemd)
+				e.connect = func(context.Context) (systemd, error) { return sd, nil }
+				if tc.file != "" {
+					put(t, e.dir, "homestead-a.container", tc.file)
+				}
+				dir := secretFileOf(t, e, "a")
+				queued := false
+				sd.atJob = func() {
+					queued = true
+					if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) != tc.gone {
+						t.Errorf("the folder as the job is queued: %v, want gone %v", err, tc.gone)
+					}
+				}
+				if err := e.Start(context.Background(), "a", restart); err != nil {
+					t.Fatal(err)
+				}
+				if !queued {
+					t.Error("no job was queued")
+				}
+			})
+		}
+	}
+}
+
+// Once a unit is inactive, Stop and Remove delete its folder of secret files,
+// which systemd leaves when the definition it loaded last names none. A unit
+// that did not stop keeps it.
+func TestStopAndRemoveDeleteSecretFiles(t *testing.T) {
+	stop := func(e *engine) error { return e.Stop(context.Background(), "a") }
+	remove := func(e *engine) error { return e.Remove(context.Background(), "a") }
+	for _, tc := range []struct {
+		name, active, result string
+		do                   func(*engine) error
+		gone                 bool
+	}{
+		{"stop of a running unit", "active", "", stop, true},
+		{"stop of an inactive unit", "inactive", "", stop, true},
+		{"stop of a unit not loaded", "", "", stop, true},
+		{"remove", "active", "", remove, true},
+		{"a stop that fails", "active", "failed", stop, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sd := &fakeSystemd{result: tc.result, props: map[string]map[string]any{}}
+			if tc.active != "" {
+				sd.props["homestead-a.service"] = loadedUnit(tc.active, "success")
+			}
+			e := testEngine(t, t.TempDir(), sd)
+			put(t, e.dir, "homestead-a.container", Header+"\n")
+			dir := secretFileOf(t, e, "a")
+			if err := tc.do(e); (err != nil) == tc.gone {
+				t.Fatalf("error = %v", err)
+			}
+			if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) != tc.gone {
+				t.Errorf("the folder after: %v, want gone %v", err, tc.gone)
+			}
+		})
+	}
+}
+
+// A unit's ExecStartPre= and the lookup of a secret's value name this program:
+// a path that systemd or a shell would split is refused, and a symlink is
+// resolved.
+func TestUnitProgram(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"homestead", "my homestead"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		put(t, filepath.Join(root, dir), "homestead", "")
+		if err := os.Symlink(filepath.Join(root, dir, "homestead"), filepath.Join(root, "link to "+dir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := unitProgram(filepath.Join(root, "link to homestead"))
+	if want := filepath.Join(root, "homestead", "homestead"); err != nil || got != want {
+		t.Errorf("unitProgram = %q, %v; want %q", got, err, want)
+	}
+	spaced := filepath.Join(root, "my homestead", "homestead")
+	if _, err := unitProgram(filepath.Join(root, "link to my homestead")); err == nil || !strings.Contains(err.Error(), `the homestead program "`+spaced+`" holds a character`) {
+		t.Errorf("unitProgram of a path with a space = %v, want it refused by name", err)
+	}
+}
+
 func mustNew(t *testing.T, dataDir string) workload.Engine {
 	t.Helper()
 	t.Setenv("XDG_RUNTIME_DIR", "/run/user/990")
@@ -1008,11 +1141,6 @@ func TestStartStorageClientWritesUnit(t *testing.T) {
 	}
 	if sd.reloads != 1 {
 		t.Errorf("a unit written already reloaded systemd: %d reloads, want 1", sd.reloads)
-	}
-
-	e.binary = "/opt/my homestead/homestead"
-	if err := e.StartStorageClient(t.Context()); err == nil || !strings.Contains(err.Error(), e.binary) {
-		t.Errorf("StartStorageClient as %q = %v, want an error naming it", e.binary, err)
 	}
 }
 

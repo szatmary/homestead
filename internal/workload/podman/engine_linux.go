@@ -102,7 +102,8 @@ type engine struct {
 // folder, $XDG_RUNTIME_DIR, which the daemon's unit sets, as rootless Podman
 // needs it. It is an error if XDG_RUNTIME_DIR is not set, if it or dataDir
 // is not an absolute, clean path of letters, digits, "/", ".", "_" and "-",
-// or if this program can't be found, which the storage-client runs. Once
+// or if this program can't be found, or its path is not such a path
+// (unitProgram): units and the lookup of secrets run it. Once
 // all of that is found, it has the account's Podman pull the cluster's own
 // images from this node's loopback port (mapClusterRegistry), and fails if
 // it can't.
@@ -121,12 +122,13 @@ func New(dataDir string) (workload.Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find the user this process runs as: %w", err)
 	}
-	binary, err := os.Executable()
-	if err == nil {
-		binary, err = filepath.EvalSymlinks(binary)
-	}
+	executable, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("find this program: %w", err)
+	}
+	binary, err := unitProgram(executable)
+	if err != nil {
+		return nil, err
 	}
 	if _, err := mapClusterRegistry(dataDir); err != nil {
 		return nil, fmt.Errorf("have the account's Podman pull the cluster's images from this node: %w", err)
@@ -425,16 +427,31 @@ func (e *engine) remove(ctx context.Context, name string) error {
 
 // Stop stops the container's unit if it is not inactive, whether or not a
 // file made it: systemd keeps running a unit after the generator refuses a
-// changed file, or after the file is gone.
+// changed file, or after the file is gone. Once the unit is inactive, it
+// deletes the container's secret files (removeSecretFiles).
 func (e *engine) Stop(ctx context.Context, name string) error {
 	st, err := e.State(ctx, name)
 	if err != nil {
 		return err
 	}
-	if st.Active == "inactive" {
-		return nil
+	if st.Active != "inactive" {
+		if err := e.stop(ctx, name); err != nil {
+			return err
+		}
 	}
-	return e.stop(ctx, name)
+	return e.removeSecretFiles(name)
+}
+
+// removeSecretFiles deletes the container's folder of secret files, in RAM.
+// systemd deletes it as the unit stops only if the definition it has loaded
+// by then names it (RuntimeDirectory=): not once a reload has given the unit
+// a file with no secret files, or none. A running container's binds of the
+// files stay good.
+func (e *engine) removeSecretFiles(name string) error {
+	if err := os.RemoveAll(nodefiles.SecretsDir(e.runDir, name)); err != nil {
+		return fmt.Errorf("delete the secret files of %s: %w", name, err)
+	}
+	return nil
 }
 
 // stop stops the container's unit, waits for the job to end, and then
@@ -489,8 +506,23 @@ func (e *engine) Reload(ctx context.Context) error {
 
 // Start empties the container's two logs, so that what they hold is of this
 // run alone (conmon appends to the container's log), then starts the unit, or
-// restarts it if restart is true.
+// restarts it if restart is true. If the container's file names no folder of
+// secret files, it deletes the one an earlier definition left
+// (removeSecretFiles).
 func (e *engine) Start(ctx context.Context, name string, restart bool) error {
+	file, err := readOwnFile(e.dir, name)
+	if err != nil {
+		return err
+	}
+	keeps, err := namesSecretFolder(file, name)
+	if err != nil {
+		return err
+	}
+	if !keeps {
+		if err := e.removeSecretFiles(name); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", e.logDir, err)
 	}
@@ -525,9 +557,6 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 // one that runs now. A unit in another state, such as activating, is left to
 // it.
 func (e *engine) StartStorageClient(ctx context.Context) error {
-	if err := checkUnitPath("the homestead program", e.binary); err != nil {
-		return fmt.Errorf("start the storage-client: %w", err)
-	}
 	changed, err := writeFileAt(filepath.Join(e.dataDir, ".config", "systemd", "user", storageUnitName), storageUnit(e.binary, e.dataDir, e.runDir))
 	if err != nil {
 		return fmt.Errorf("start the storage-client: %w", err)

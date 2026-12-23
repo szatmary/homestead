@@ -269,7 +269,8 @@ func ShareMountPoint(run, id string) string { return filepath.Join(SharesDir(run
 // SecretsDir is the folder, in the run directory run, of the secret files of
 // container. It is in RAM, as the run directory is: SecretsDir(RunDir(rt), c)
 // is rt joined with SecretsRuntimeDirectory(c), the folder systemd makes as
-// the container's unit starts, and deletes as it stops.
+// the container's unit starts, and deletes as it stops, while the unit's
+// definition names it then; the engine deletes it where it doesn't.
 func SecretsDir(run, container string) string { return filepath.Join(run, secretsDir, container) }
 
 // SecretsRuntimeDirectory is SecretsDir of container as a unit's

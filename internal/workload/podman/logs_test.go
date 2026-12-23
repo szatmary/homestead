@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/szatmary/homestead/internal/workload"
-	"unicode/utf8"
 )
 
 // logsIn writes the two log files of container a into a new directory,

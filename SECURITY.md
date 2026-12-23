@@ -176,9 +176,9 @@ environment variable or as a read-only file.
   values of secrets its own containers name. It never gets the cluster's
   own secrets.
 - **For a variable, Podman asks for the value at each start.** The Podman
-  secret Homestead makes holds no value: Podman runs `homestead secret-value`, which asks the
-  machine's daemon on its local socket, which only the `homestead` account
-  and root can open.
+  secret Homestead makes holds no value: Podman runs
+  `homestead secret-value`, which asks the machine's daemon on its local
+  socket, which only the `homestead` account and root can open.
 - **In the container, a variable's value is in the environment**, which
   the container, and the `homestead` account and root on that machine, can
   read.
@@ -188,13 +188,16 @@ environment variable or as a read-only file.
   it too; 5.4's doesn't.
 - **A file secret's value is in a RAM folder** of the `homestead` account
   (`$XDG_RUNTIME_DIR/homestead/secrets/<container>/`) from just before its
-  container starts until it stops, when systemd deletes it. Podman never
-  holds it. RAM can go to swap. The file is read-only in the container, and
-  owned by the user the container runs as.
+  container starts until it stops, when the folder is deleted: by systemd,
+  or by Homestead where the container's definition no longer names it. Podman
+  never holds it. RAM can go to swap. The file is read-only in the container,
+  and owned by the user the container runs as.
 - **Failure reports blank values.** In the lines a failed container wrote,
   each value of its secrets shows as `••••`, but not a value it printed
-  encoded, as in base64. The machine gets the values once for each failed
-  run, blanks the lines as it reads them, and keeps only the blanked lines.
+  encoded, as in base64. In a file of several lines, a line of fewer than 8
+  characters other than white space is not blanked. The machine gets the
+  values once for each failed run, blanks the lines as it reads them, and
+  keeps only the blanked lines.
   While it can't get a value, or gets a newer one than its list names, the
   report shows only systemd's result.
 

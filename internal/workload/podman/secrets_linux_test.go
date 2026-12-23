@@ -101,36 +101,19 @@ func TestSyncSecretsFailures(t *testing.T) {
 	}
 }
 
-// The lookup is run through a shell, and its options are separated by
-// commas: a path of this program or of the data directory that holds a
-// comma or white space is an error, naming it, and so is a secret's name
-// that the rule of names refuses; nothing is run.
-func TestSyncSecretsRefusesWhatTheLookupCannotHold(t *testing.T) {
-	podmanName := workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "1")
-	for _, tc := range []struct {
-		name         string
-		change       func(e *engine)
-		secret, want string
-	}{
-		{"a comma in the program's path", func(e *engine) { e.binary = "/opt/home,stead/homestead" }, "mediaserver/CLAIM_TOKEN", `"/opt/home,stead/homestead"`},
-		{"a space in the program's path", func(e *engine) { e.binary = "/opt/home stead/homestead" }, "mediaserver/CLAIM_TOKEN", `"/opt/home stead/homestead"`},
-		{"a comma in the data directory", func(e *engine) { e.dataDir = "/srv/home,stead" }, "mediaserver/CLAIM_TOKEN", `"/srv/home,stead"`},
-		{"a tab in the data directory", func(e *engine) { e.dataDir = "/srv/home\tstead" }, "mediaserver/CLAIM_TOKEN", `"/srv/home\tstead"`},
-		{"a newline in the data directory", func(e *engine) { e.dataDir = "/srv/home\nstead" }, "mediaserver/CLAIM_TOKEN", `"/srv/home\nstead"`},
-		{"a secret's name the rule refuses", func(*engine) {}, "mediaserver/CLAIM_TOKEN;true", `"mediaserver/CLAIM_TOKEN;true"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := testEngine(t, t.TempDir(), nil)
-			tc.change(e)
-			f := &fakePodman{}
-			e.run = f.run
-			err := e.SyncSecrets(t.Context(), map[string]string{podmanName: tc.secret})
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("SyncSecrets = %v, want an error naming %s", err, tc.want)
-			}
-			if len(f.ran) != 0 {
-				t.Errorf("ran %q, want nothing", f.ran)
-			}
-		})
+// The lookup is run through a shell: a secret's name that the rule of names
+// refuses is an error, naming it, and nothing is run. (New refuses a path of
+// this program or of the data directory that the lookup can't hold.)
+func TestSyncSecretsRefusesAnOddName(t *testing.T) {
+	e := testEngine(t, t.TempDir(), nil)
+	f := &fakePodman{}
+	e.run = f.run
+	const secret = "mediaserver/CLAIM_TOKEN;true"
+	err := e.SyncSecrets(t.Context(), map[string]string{workload.PodmanSecretName("mediaserver/CLAIM_TOKEN", "1"): secret})
+	if err == nil || !strings.Contains(err.Error(), `"`+secret+`"`) {
+		t.Errorf("SyncSecrets = %v, want an error naming %s", err, secret)
+	}
+	if len(f.ran) != 0 {
+		t.Errorf("ran %q, want nothing", f.ran)
 	}
 }

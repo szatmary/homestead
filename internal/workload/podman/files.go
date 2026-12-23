@@ -206,14 +206,17 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 
 // withSecretFiles returns file, the unit of s, with the lines that give the
 // container its secret files. systemd makes its folder of them, in RAM, as
-// the unit starts, and deletes it as the unit stops (RuntimeDirectory=).
+// the unit starts, and deletes it as the unit stops (RuntimeDirectory=),
+// while the definition it has loaded then still names it; the engine deletes
+// it where that one doesn't (removeSecretFiles).
 // Before the container starts, binary writes each file into it
 // (homestead secret-file), by asking the daemon whose data directory is
 // dataDir; Podman then binds the file, read-only, at its path, owned by the
 // user the container runs as (U). A file's name holds its Podman secret's
 // name, which changes with its value: so does the unit, and the container
 // starts again with the new value. The paths and names hold no white space
-// and no "%" (checkUnitPath, secretname.Check), which systemd would read.
+// and no "%" (New, by checkUnitPath; secretname.Check), which systemd would
+// read.
 func withSecretFiles(file []byte, s workload.Spec, binary, dataDir, runDir string) []byte {
 	dir := nodefiles.SecretsDir(runDir, s.Name)
 	n := 0
@@ -262,14 +265,9 @@ func deviceUserNS(h uint32) string {
 // list. A missing file needs nothing; one Homestead did not
 // write is a foreignFileError, and not read.
 func fileNeeds(dir, name string) (workload.Needs, error) {
-	path := filepath.Join(dir, fileName(name))
-	exists, err := ownFile(path)
-	if err != nil || !exists {
-		return workload.Needs{}, err
-	}
-	file, err := os.ReadFile(path)
+	file, err := readOwnFile(dir, name)
 	if err != nil {
-		return workload.Needs{}, fmt.Errorf("read %s: %w", fileName(name), err)
+		return workload.Needs{}, err
 	}
 	folders, err := quadlet.HasLine(file, "Unit", "BindsTo", storageUnitName)
 	if err != nil {
@@ -279,11 +277,37 @@ func fileNeeds(dir, name string) (workload.Needs, error) {
 	if err != nil {
 		return workload.Needs{}, fmt.Errorf("read %s: %w", fileName(name), err)
 	}
-	secretFiles, err := quadlet.HasLine(file, "Service", "RuntimeDirectory", nodefiles.SecretsRuntimeDirectory(name))
+	secretFiles, err := namesSecretFolder(file, name)
 	if err != nil {
-		return workload.Needs{}, fmt.Errorf("read %s: %w", fileName(name), err)
+		return workload.Needs{}, err
 	}
 	return workload.Needs{Folders: folders, Secrets: secrets || secretFiles}, nil
+}
+
+// readOwnFile returns the content of the container name's file in dir, none
+// if there is no file. One Homestead did not write is a foreignFileError, and
+// not read.
+func readOwnFile(dir, name string) ([]byte, error) {
+	path := filepath.Join(dir, fileName(name))
+	exists, err := ownFile(path)
+	if err != nil || !exists {
+		return nil, err
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", fileName(name), err)
+	}
+	return file, nil
+}
+
+// namesSecretFolder reports whether file, the container name's, has systemd
+// make its folder of secret files (withSecretFiles), and so delete it.
+func namesSecretFolder(file []byte, name string) (bool, error) {
+	names, err := quadlet.HasLine(file, "Service", "RuntimeDirectory", nodefiles.SecretsRuntimeDirectory(name))
+	if err != nil {
+		return false, fmt.Errorf("read %s: %w", fileName(name), err)
+	}
+	return names, nil
 }
 
 // installed returns the names of the containers whose files in dir Homestead
