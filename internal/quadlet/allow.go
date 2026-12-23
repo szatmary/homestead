@@ -16,7 +16,8 @@ import (
 // ones that cannot reach beyond what an unprivileged account may do (spec
 // §7.1). AddCapability is not one: with CAP_SYS_ADMIN, a container could
 // remount a read-only Remote folder writable. Secret= is, as Check reads it
-// (parseSecret): a secret of the cluster's as a variable, and nothing else.
+// (parseSecret): a secret of the cluster's as a variable or a read-only
+// file, and nothing else.
 var containerKeys = setOf(
 	"AddHost", "AutoUpdate", "DNS", "DNSOption", "DNSSearch", "DropCapability",
 	"Entrypoint", "Environment", "Exec", "ExposeHostPort", "Group", "HealthCmd",

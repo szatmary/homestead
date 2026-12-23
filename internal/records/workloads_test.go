@@ -148,7 +148,7 @@ func TestWorkloadSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []quadlet.SecretUse{{Name: "mediaserver/CLAIM_TOKEN", Target: "CLAIM_TOKEN"}, {Name: "shared", Target: "DB_PASSWORD"}}
+	want := []quadlet.SecretUse{{Name: "mediaserver/CLAIM_TOKEN", Type: quadlet.SecretEnv, Target: "CLAIM_TOKEN"}, {Name: "shared", Type: quadlet.SecretEnv, Target: "DB_PASSWORD"}}
 	if !reflect.DeepEqual(w.Secrets, want) {
 		t.Errorf("CheckedWorkload = secrets %+v, want %+v", w.Secrets, want)
 	}

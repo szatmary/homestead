@@ -40,6 +40,8 @@ type Fields struct {
 	Local    []string // the paths of its Local folders, in order
 	Remote   []Remote // its Remote folders, in order
 	Synced   []string // the paths of its Synced folders, in order
+	// SecretFiles are its Secret=…,type=mount lines, in file order.
+	SecretFiles []SecretFile
 }
 
 // Setting is one line only in the file.
@@ -61,7 +63,8 @@ type model struct {
 	ports     []modelPort
 	portAt    []int // every PublishPort= line in [Container], modelled or not
 	env       []modelVar
-	envAt     []int // every Environment= and Secret= line in [Container]
+	envAt     []int // every Environment= line and type=env Secret= line in [Container]
+	fileAt    []int // every type=mount Secret= line in [Container]: fields.SecretFiles[k] is line fileAt[k]'s
 	settings  []Setting
 	fields    Fields
 	homestead homesteadLines
@@ -85,7 +88,7 @@ type modelPort struct {
 	port Port
 }
 
-// modelVar is a variable of an Environment= or Secret= line.
+// modelVar is a variable of an Environment= line or a type=env Secret= line.
 type modelVar struct {
 	at  int // index in lines
 	env EnvVar
@@ -155,7 +158,15 @@ func readModel(file []byte) (*model, error) {
 			} else {
 				setting()
 			}
-		case l.key == "Environment", l.key == secretKey:
+		case l.key == secretKey:
+			// checkFile refuses a Secret= line parseSecret does not read.
+			if use, _ := parseSecret(l.value); use.Type == SecretMount {
+				m.fileAt = append(m.fileAt, i)
+				m.fields.SecretFiles = append(m.fields.SecretFiles, SecretFile{Path: use.Target, Secret: use.Name, Mode: use.Mode})
+			} else {
+				m.envAt = append(m.envAt, i)
+			}
+		case l.key == "Environment":
 			m.envAt = append(m.envAt, i)
 		default:
 			setting()
@@ -313,10 +324,29 @@ func checkFields(f Fields) error {
 	for _, i := range setTwice(f.Environment) {
 		add("%s is set twice", f.Environment[i].Key)
 	}
+	checkSecretFileFields(f, add)
 	if len(problems) > 0 {
 		return problems
 	}
 	return nil
+}
+
+// checkSecretFileFields reports what is wrong with f's secret files, each
+// row as its line's options (parseSecret), naming its path. A row carries
+// no value, which goes beside the file, in secret_values. Where a path may
+// go among the folders and the mounts is the file's to say (Check).
+func checkSecretFileFields(f Fields, add func(format string, args ...any)) {
+	for _, sf := range f.SecretFiles {
+		if why := secretPathProblem(sf.Path); why != "" {
+			add("the path %q of a secret file %s", sf.Path, why)
+		}
+		if sf.Mode > maxSecretMode {
+			add("the secret file %q has mode %04o: a mode is 0000 to 0777", sf.Path, sf.Mode)
+		}
+		if problem := secretNameProblem(sf.Secret); problem != "" {
+			add("the secret file %q: %s", sf.Path, problem)
+		}
+	}
 }
 
 // checkDeviceFields reports what is wrong with f's devices.
@@ -451,6 +481,9 @@ func newFile(f Fields) []byte {
 	for _, v := range f.Environment {
 		b.WriteString(envLine(v) + "\n")
 	}
+	for _, sf := range f.SecretFiles {
+		b.WriteString(secretFileLine(sf) + "\n")
+	}
 	return []byte(b.String())
 }
 
@@ -519,27 +552,17 @@ func (m *model) edit(f Fields) []byte {
 		e.add(imageAt, "Exec="+f.Command)
 	}
 
-	oldPorts := make([]Port, len(m.ports))
+	portLines, oldPorts := make([]int, len(m.ports)), make([]Port, len(m.ports))
 	for i, p := range m.ports {
-		oldPorts[i] = p.port
+		portLines[i], oldPorts[i] = p.at, p.port
 	}
-	gone, added := diff(oldPorts, f.Ports)
-	for k, i := range gone {
-		if k < len(added) {
-			e.replace[m.ports[i].at] = formatPort(f.Ports[added[k]])
-		} else {
-			e.remove[m.ports[i].at] = true
-		}
-	}
-	for k := len(gone); k < len(added); k++ {
-		e.add(lastOr(m.portAt, imageAt), formatPort(f.Ports[added[k]]))
-	}
+	editRows(e, portLines, oldPorts, f.Ports, formatPort, lastOr(m.portAt, imageAt))
 
 	oldVars := make([]EnvVar, len(m.env))
 	for i, v := range m.env {
 		oldVars[i] = v.env
 	}
-	gone, added = diff(oldVars, f.Environment)
+	gone, added := diff(oldVars, f.Environment)
 	changed := map[int]*EnvVar{} // old variable -> its replacement; nil drops it
 	for k, i := range gone {
 		if k < len(added) {
@@ -553,7 +576,30 @@ func (m *model) edit(f Fields) []byte {
 		e.add(lastOr(m.envAt, imageAt), envLine(f.Environment[added[k]]))
 	}
 
+	// A secret file the form leaves as the file has it keeps its line as
+	// written, without mode= as pasted, say: the rows compare as read.
+	editRows(e, m.fileAt, m.fields.SecretFiles, f.SecretFiles, secretFileLine, max(lastOr(m.envAt, imageAt), lastOr(m.fileAt, imageAt)))
+
 	return e.assemble(len(m.lines) == 0 || m.lines[len(m.lines)-1].eol != nil)
+}
+
+// editRows changes the lines at, one for each row of old, to hold the rows
+// want, each written by format: a row both lists hold keeps its line as
+// written; a row gone has its line rewritten in place to hold a row added,
+// while one is left, and else removed; and the rows added that are left go
+// after the line after, in order.
+func editRows[T comparable](e *editor, at []int, old, want []T, format func(T) string, after int) {
+	gone, added := diff(old, want)
+	for k, i := range gone {
+		if k < len(added) {
+			e.replace[at[i]] = format(want[added[k]])
+		} else {
+			e.remove[at[i]] = true
+		}
+	}
+	for _, j := range added[min(len(gone), len(added)):] {
+		e.add(after, format(want[j]))
+	}
 }
 
 // editHomestead changes the [Homestead] section to hold f's placement. A

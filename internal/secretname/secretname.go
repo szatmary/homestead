@@ -40,14 +40,15 @@ func Check(name string) error {
 		return fmt.Errorf("the secret's name %q holds \"//\"", name)
 	}
 	for _, c := range name {
-		if !isNameChar(c) {
+		if !IsNameChar(c) {
 			return fmt.Errorf("the secret's name %q holds %q: a secret's name holds only a-z, A-Z, 0-9, \".\", \"_\", \"-\" and \"/\"", name, c)
 		}
 	}
 	return nil
 }
 
-// isNameChar reports whether c may appear in a secret's name.
-func isNameChar(c rune) bool {
+// IsNameChar reports whether c may appear in a secret's name: a-z, A-Z,
+// 0-9, ".", "_", "-" or "/".
+func IsNameChar(c rune) bool {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' || strings.ContainsRune("._-/", c)
 }

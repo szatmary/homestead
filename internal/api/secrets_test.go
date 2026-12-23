@@ -271,13 +271,14 @@ func TestFormCallsCarrySecretNames(t *testing.T) {
 	}
 }
 
-// A pasted Podman file whose Secret= is a file, Podman's default, is
-// refused with the reason, not read as a variable.
-func TestFieldsFromFileRefusesASecretFile(t *testing.T) {
+// A pasted Podman file whose Secret= has no type, Podman's default of a
+// file at a path Homestead would choose, is refused with the reason, not
+// read as a variable or a file.
+func TestFieldsFromFileRefusesASecretWithNoType(t *testing.T) {
 	s := newFakeNode(t).service(t)
 	read, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: "[Container]\nImage=docker.io/library/busybox:1.37\nSecret=foo\n"})
-	if err != nil || len(read.GetProblems()) != 1 || !strings.Contains(read.GetProblems()[0].GetMessage(), "Secret= takes only type=env") || read.GetFields() != nil {
-		t.Errorf("FieldsFromFile with Secret=foo = %v, %v; want the problem Secret= takes only type=env, and no fields", read, err)
+	if err != nil || len(read.GetProblems()) != 1 || !strings.Contains(read.GetProblems()[0].GetMessage(), "Secret= needs a type") || read.GetFields() != nil {
+		t.Errorf("FieldsFromFile with Secret=foo = %v, %v; want the problem Secret= needs a type, and no fields", read, err)
 	}
 }
 

@@ -544,3 +544,45 @@ func TestDeviceKey(t *testing.T) {
 	problemAt(t, container("[Homestead]\nDevice=gpu\nCopies=all\n"), 3, "Device= needs Copies=1")
 	problemAt(t, container("[Homestead]\nDevice=Bad_Name\n"), 2, `Device=Bad_Name: container name "Bad_Name" may hold only lowercase letters, digits and -`)
 }
+
+// A secret file goes inside a Local or Synced folder, inside what a line
+// mounts, or anywhere else; not at a folder's path or one a line mounts, not
+// above either or above another secret file, not inside a Remote folder,
+// and not at another secret file's path. Inside and above go by whole
+// parts of a path: /data2 is not inside /data.
+func TestCheckSecretFilePaths(t *testing.T) {
+	const share = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
+	// Eight lines: the first Secret= line is line 9.
+	base := "[Homestead]\nLocal=/data\nSynced=/config\nRemote=" + share + ":/mnt/share\n[Container]\nImage=r.io/x\nVolume=app1-cache:/cache\nTmpfs=/run/app\n"
+	for _, target := range []string{"/data/app/key", "/config/app.json", "/cache/k", "/run/app/k", "/etc/app/key", "/data2/k", "/mnt/shared/k"} {
+		file := base + "Secret=app1/key,type=mount,target=" + target + "\n"
+		def, err := Check("app1", []byte(file))
+		want := []SecretUse{{Name: "app1/key", Type: SecretMount, Target: target, Mode: 0o400}}
+		if err != nil || !reflect.DeepEqual(def.Secrets, want) {
+			t.Errorf("Check of a secret file at %s = %+v, %v; want the file", target, def.Secrets, err)
+		}
+	}
+	for _, tc := range []struct {
+		lines []string
+		line  int
+		msg   string
+	}{
+		{[]string{"Secret=a,type=mount,target=/data"}, 9, "is a folder's path"},
+		{[]string{"Secret=a,type=mount,target=/mnt/share"}, 9, "is a folder's path"},
+		{[]string{"Secret=a,type=mount,target=/cache"}, 9, "is mounted by line 7"},
+		{[]string{"Secret=a,type=mount,target=/run"}, 9, "above"},
+		{[]string{"Secret=a,type=mount,target=/mnt"}, 9, "above"},
+		{[]string{"Secret=a,type=mount,target=/mnt/share/k"}, 9, "inside a Remote folder"},
+		{[]string{"Secret=a,type=mount,target=/etc/app/key", "Secret=b,type=mount,target=/etc/app/key"}, 10, "twice"},
+		{[]string{"Secret=a,type=mount,target=/etc/app", "Secret=b,type=mount,target=/etc/app/key"}, 9, "above"},
+		{[]string{"Secret=b,type=mount,target=/etc/app/key", "Secret=a,type=mount,target=/etc/app"}, 10, "above"},
+	} {
+		file := []byte(base + strings.Join(tc.lines, "\n") + "\n")
+		problemAt(t, file, tc.line, tc.msg)
+		if _, err := Check("app1", file); err != nil {
+			if problems, _ := errors.AsType[Problems](err); len(problems) != 1 {
+				t.Errorf("Check(%q) = %v; want one problem", file, err)
+			}
+		}
+	}
+}

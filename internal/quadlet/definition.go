@@ -149,7 +149,7 @@ type Definition struct {
 	Remote    []Remote    // its Remote folders, in file order
 	Synced    []string    // the paths of its Synced folders, in file order
 	Devices   []string    // the shares it names in Device=, in file order
-	Secrets   []SecretUse // the secrets it names in Secret=, in file order
+	Secrets   []SecretUse // the secrets it names in Secret=, as variables and as files, in file order
 }
 
 // Check checks file as the definition of the container name (spec §6.1)
@@ -167,8 +167,8 @@ func Check(name string, file []byte) (Definition, error) {
 
 // checkFile applies the rules of spec §6.1 that do not depend on the
 // container's name. It returns the parsed lines even when it also returns
-// problems, and the variables of the [Container] section's Environment= and
-// Secret= lines that it reads, in line order.
+// problems, and the variables of the [Container] section's Environment=
+// lines and type=env Secret= lines that it reads, in line order.
 func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 	if len(file) > MaxFileBytes {
 		return nil, Definition{}, nil, Problems{{0, fmt.Sprintf("the file is %d bytes; the limit is 64 KiB", len(file))}}
@@ -185,6 +185,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 	var mounts []mount
 	var env []modelVar
 	var secrets []SecretUse
+	var secretFiles []mount          // where the type=mount Secret= lines put files, in line order
 	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
 	for i, l := range lines {
 		if l.kind == kindAssignment && l.section == containerSection {
@@ -239,7 +240,11 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 				continue
 			}
 			secrets = append(secrets, use)
-			env = append(env, modelVar{i, EnvVar{Key: use.Target, Secret: use.Name}})
+			if use.Type == SecretMount {
+				secretFiles = append(secretFiles, mount{use.Target, l.number})
+			} else {
+				env = append(env, modelVar{i, EnvVar{Key: use.Target, Secret: use.Name}})
+			}
 		}
 	}
 	vars := make([]EnvVar, len(env))
@@ -256,6 +261,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 		problems = append(problems, Problem{p.copies, "Device= needs Copies=1"})
 	}
 	problems = append(problems, p.folderProblems(mounts)...)
+	problems = append(problems, secretFileProblems(secretFiles, p.folders, mounts)...)
 	problems = append(problems, p.syncedProblems()...)
 	if !sawImage {
 		problems = append(problems, Problem{0, "the file needs a [Container] section with Image="})

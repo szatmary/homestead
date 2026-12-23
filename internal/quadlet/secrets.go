@@ -3,65 +3,224 @@ package quadlet
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/szatmary/homestead/internal/secretname"
 )
 
+// SecretType is how a container gets a secret's value: the type= option of
+// its Secret= line.
+type SecretType string
+
+const (
+	SecretEnv   SecretType = "env"   // the value in an environment variable
+	SecretMount SecretType = "mount" // the value in a read-only file
+)
+
 // SecretUse is a secret a container names, with a Secret= line of its
 // [Container] section, in Podman's syntax: the container gets the secret's
-// value in the environment variable Target.
+// value in the environment variable Target, or in a read-only file at
+// Target, owned by the user the container runs as.
 type SecretUse struct {
-	Name, Target string
+	Name   string
+	Type   SecretType
+	Target string // the variable (SecretEnv), or the file's path in the container (SecretMount)
+	Mode   uint32 // a file's mode; 0400 when the line gives none; 0 for a variable
 }
 
-// secretKey is the key of a Secret= line, and the options of one that
-// Homestead takes: a secret only as a variable.
+// SecretFile is a secret the container gets as a read-only file, owned by
+// the user it runs as: a Secret=…,type=mount line, as the form shows it.
+type SecretFile struct {
+	Path   string // in the container
+	Secret string // the secret's name
+	Mode   uint32 // 0 to 0777
+}
+
+// secretKey is the key of a Secret= line.
+const secretKey = "Secret"
+
 const (
-	secretKey     = "Secret"
-	secretTypeEnv = "env"
+	// defaultSecretMode is a secret file's mode when its line gives none:
+	// Homestead writes the file, so Podman's 0444 does not apply, and only
+	// the user the container runs as reads it.
+	defaultSecretMode = 0o400
+	// maxSecretMode is the largest mode of a secret file: no setuid, setgid
+	// or sticky bit.
+	maxSecretMode = 0o777
 )
+
+// secretForms is how a Secret= line names its type and target, as a
+// problem tells it.
+const secretForms = "type=env,target=<variable> or type=mount,target=<path>"
 
 // parseSecret returns the secret that value, the value of a Secret= line,
 // names, or why it names none: Homestead takes only a secret it may name
-// (secretNameProblem), as a variable, with exactly the options type=env and
-// target=<variable>, in either order. Podman's default type is a file, so a
-// line without type=env is refused, not read as a variable.
+// (secretNameProblem), with the options type= and target=, both required,
+// and mode= with type=mount, in any order. type=env sets the variable
+// target=; type=mount gives a read-only file at the path target=
+// (secretPathProblem), with mode=, 1 to 4 octal digits up to 0777, or 0400.
+// Podman's default type is a file at a path of Podman's, so a line without
+// type= is refused, not read as either. uid= and gid= are refused: a file
+// belongs to the user the container runs as. A problem repeats nothing
+// written after the name but the options' names: a value pasted into the
+// line by mistake is not shown.
 func parseSecret(value string) (SecretUse, string) {
 	name, options, _ := strings.Cut(value, ",")
 	if problem := secretNameProblem(name); problem != "" {
 		return SecretUse{}, problem
 	}
-	typeOnly := fmt.Sprintf("Secret= takes only type=env: write Secret=%s,type=env,target=<variable>", name)
-	var typ, target string
-	sawType, sawTarget := false, false
+	given := map[string]string{} // type=, target= and mode=, by key
 	for _, option := range optionsOf(options) {
 		key, v, hasValue := strings.Cut(option, "=")
-		switch {
-		case key == "type" && sawType, key == "target" && sawTarget:
-			return SecretUse{}, fmt.Sprintf("Secret= has %s= twice", key)
-		case key == "type":
-			typ, sawType = v, true
-		case key == "target":
-			target, sawTarget = v, true
-		case hasValue:
-			// An option is named by its key, and a word without "=" not at
-			// all: a value written in the line by mistake is not repeated.
-			return SecretUse{}, fmt.Sprintf("Secret= takes only type=env and target=, not %s=", key)
+		switch key {
+		case "type", "target", "mode":
+			if _, twice := given[key]; twice {
+				return SecretUse{}, fmt.Sprintf("Secret= has %s= twice", key)
+			}
+			given[key] = v
+		case "uid", "gid":
+			return SecretUse{}, "Secret= takes no uid= or gid=: a secret file belongs to the user the container runs as"
 		default:
-			return SecretUse{}, "Secret= takes only type=env and target="
+			if hasValue {
+				return SecretUse{}, fmt.Sprintf("Secret= takes only type=, target= and mode=, not %s=", key)
+			}
+			// A word without "=" is no option's name: a value written in
+			// the line by mistake is not repeated.
+			return SecretUse{}, "Secret= takes only type=, target= and mode="
 		}
 	}
+	typ, sawType := given["type"]
+	target, sawTarget := given["target"]
+	mode, sawMode := given["mode"]
 	switch {
-	case typ != secretTypeEnv:
-		return SecretUse{}, typeOnly
+	case !sawType:
+		return SecretUse{}, "Secret= needs a type: write " + secretForms
+	case SecretType(typ) == SecretEnv:
+		return parseSecretEnv(name, target, sawTarget, sawMode)
+	case SecretType(typ) == SecretMount:
+		return parseSecretMount(name, target, sawTarget, mode, sawMode)
+	}
+	return SecretUse{}, "Secret= type= is env or mount: write " + secretForms
+}
+
+// parseSecretEnv returns the variable a Secret= line of type=env names,
+// with target=, if it sawTarget, or why it names none, as parseSecret says.
+func parseSecretEnv(name, target string, sawTarget, sawMode bool) (SecretUse, string) {
+	switch {
+	case sawMode:
+		return SecretUse{}, "Secret= takes mode= only with type=mount"
 	case !sawTarget:
 		return SecretUse{}, fmt.Sprintf("Secret= needs target=, the variable to set: write Secret=%s,type=env,target=<variable>", name)
 	case !validEnvKey(target):
 		return SecretUse{}, fmt.Sprintf("Secret= target %q is not a variable: letters, digits and _, not starting with a digit", target)
 	}
-	return SecretUse{Name: name, Target: target}, ""
+	return SecretUse{Name: name, Type: SecretEnv, Target: target}, ""
+}
+
+// parseSecretMount returns the file a Secret= line of type=mount names,
+// with target=, if it sawTarget, and mode=, if it sawMode, or why it names
+// none, as parseSecret says.
+func parseSecretMount(name, target string, sawTarget bool, mode string, sawMode bool) (SecretUse, string) {
+	if !sawTarget {
+		return SecretUse{}, fmt.Sprintf("Secret= needs target=, the file's path in the container: write Secret=%s,type=mount,target=<path>", name)
+	}
+	if why := secretPathProblem(target); why != "" {
+		return SecretUse{}, "Secret= target= " + why
+	}
+	use := SecretUse{Name: name, Type: SecretMount, Target: target, Mode: defaultSecretMode}
+	if sawMode {
+		m, err := strconv.ParseUint(mode, 8, 32)
+		if len(mode) > 4 || err != nil || m > maxSecretMode {
+			return SecretUse{}, "Secret= mode= is 1 to 4 octal digits, from 0000 to 0777"
+		}
+		use.Mode = uint32(m) // at most maxSecretMode
+	}
+	return use, ""
+}
+
+// secretPathProblem returns why p is no path for a secret file, or "": it
+// is not absolute, or is /, or is not clean (no . or .. parts, no //, no /
+// at its end), or holds a character a secret's name may not
+// (secretname.IsNameChar), so that a path can be part of a name and can't
+// break a Secret= line's commas. The reason does not repeat p: it follows
+// what it is about, as in "Secret= target= " and a reason.
+func secretPathProblem(p string) string {
+	switch {
+	case !path.IsAbs(p) || p == "/":
+		return "is not an absolute path to a file"
+	case path.Clean(p) != p:
+		return "is not a clean path: no . or .. parts, no // and no / at the end"
+	case strings.ContainsFunc(p, func(c rune) bool { return !secretname.IsNameChar(c) }):
+		return "may hold only letters, digits, ., _, - and /"
+	}
+	return ""
+}
+
+// secretFileProblems returns a problem for each secret file of files, the
+// paths where type=mount Secret= lines put files, in line order, that can't
+// be bound where it is, once every line is read: at the path of a folder of
+// folders or of what a line of mounts mounts, above either or above another
+// secret file, inside a Remote folder, or at the path of a secret file
+// before it. A file can't be bound where a folder must be, and a Remote
+// folder is a share other containers and machines use, which a read-only
+// one can't take a mount point in. Inside a Local or Synced folder, or
+// inside what a line mounts, a file can go. Inside and above go by whole
+// parts of a path. A problem does not repeat the path, as parseSecret's do
+// not.
+func secretFileProblems(files []mount, folders []folderLine, mounts []mount) Problems {
+	var problems Problems
+	for k, file := range files {
+		if why := secretFilePlaceProblem(file.destination, files[:k], files[k+1:], folders, mounts); why != "" {
+			problems = append(problems, Problem{file.line, why})
+		}
+	}
+	return problems
+}
+
+// secretFilePlaceProblem returns why a secret file can't be bound at p, a
+// clean path (secretPathProblem), as secretFileProblems says, or "": before
+// and after are the other secret files, those before its line and those
+// after.
+func secretFilePlaceProblem(p string, before, after []mount, folders []folderLine, mounts []mount) string {
+	for _, f := range folders {
+		switch {
+		case f.path == p:
+			return fmt.Sprintf("Secret= target= is a folder's path: line %d's", f.line)
+		case inside(f.path, p):
+			return fmt.Sprintf("Secret= target= is above the folder of line %d", f.line)
+		case f.remote != nil && inside(p, f.path):
+			return fmt.Sprintf("Secret= target= is inside a Remote folder: line %d's", f.line)
+		}
+	}
+	for _, m := range mounts {
+		switch destination := path.Clean(m.destination); {
+		case destination == p:
+			return fmt.Sprintf("Secret= target= is mounted by line %d", m.line)
+		case inside(destination, p):
+			return fmt.Sprintf("Secret= target= is above what line %d mounts", m.line)
+		}
+	}
+	for _, other := range before {
+		if other.destination == p {
+			return fmt.Sprintf("Secret= target= is set twice: line %d has it too", other.line)
+		}
+	}
+	for _, other := range slices.Concat(before, after) {
+		if inside(other.destination, p) {
+			return fmt.Sprintf("Secret= target= is above the secret file of line %d", other.line)
+		}
+	}
+	return ""
+}
+
+// inside says whether p is inside the folder dir, by whole parts: /data/x
+// is inside /data, and /data2 is not. Both are clean paths, and dir is not
+// /, as no folder's or secret file's path is.
+func inside(p, dir string) bool {
+	return strings.HasPrefix(p, dir+"/")
 }
 
 // optionsOf returns the options of a Secret= line, written after its name
@@ -89,7 +248,13 @@ func secretNameProblem(name string) string {
 // secretLine is the Secret= line that sets the variable of v, a secret row,
 // from its secret.
 func secretLine(v EnvVar) string {
-	return secretKey + "=" + v.Secret + ",type=" + secretTypeEnv + ",target=" + v.Key
+	return secretKey + "=" + v.Secret + ",type=" + string(SecretEnv) + ",target=" + v.Key
+}
+
+// secretFileLine is the Secret= line that gives f, a secret file row: its
+// three options, always, in one order.
+func secretFileLine(f SecretFile) string {
+	return fmt.Sprintf("%s=%s,type=%s,target=%s,mode=%04o", secretKey, f.Secret, SecretMount, f.Path, f.Mode)
 }
 
 // setTwice returns the index in vars of the second setting of each variable

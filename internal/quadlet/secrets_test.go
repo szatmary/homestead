@@ -8,35 +8,41 @@ import (
 	"testing"
 )
 
-// A Secret= line names a secret whose value goes in a variable: Podman's
-// syntax, with type=env and target= in either order after the name.
+// A Secret= line names a secret whose value goes in a variable, or in a
+// read-only file: Podman's syntax, with type= and target= in any order after
+// the name, and mode= for a file.
 func TestSecretLines(t *testing.T) {
 	file := containerWith(
 		"Secret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN",
 		"Secret=x,target=VAR,type=env",
+		"Secret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0600",
 	)
 	def, err := Check("mediaserver", file)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []SecretUse{{Name: "mediaserver/CLAIM_TOKEN", Target: "CLAIM_TOKEN"}, {Name: "x", Target: "VAR"}}
+	want := []SecretUse{
+		{Name: "mediaserver/CLAIM_TOKEN", Type: SecretEnv, Target: "CLAIM_TOKEN"},
+		{Name: "x", Type: SecretEnv, Target: "VAR"},
+		{Name: "app1/etc/app/key", Type: SecretMount, Target: "/etc/app/key", Mode: 0o600},
+	}
 	if !reflect.DeepEqual(def.Secrets, want) {
 		t.Errorf("Secrets = %+v, want %+v", def.Secrets, want)
 	}
 	wantAllowed(t, "Secret= lines", file, dataDir)
 }
 
-// Homestead takes only a secret as a variable, and only one a caller may
-// name; any other Secret= is refused with the reason, Podman's default, a
-// file, among them.
+// Homestead takes a secret as a variable or a file, and only one a caller
+// may name; any other Secret= is refused with the reason, Podman's default,
+// a file at a path Homestead would choose, among them.
 func TestSecretRefusals(t *testing.T) {
 	for line, reason := range map[string]string{
-		"Secret=foo":                            "Secret= takes only type=env",
-		"Secret=foo,target=X":                   "Secret= takes only type=env",
-		"Secret=foo,type=mount,target=/run/x":   "Secret= takes only type=env",
+		"Secret=foo":                            "Secret= needs a type: write type=env,target=<variable> or type=mount,target=<path>",
+		"Secret=foo,target=X":                   "Secret= needs a type",
 		"Secret=foo,type=env":                   "Secret= needs target=",
 		"Secret=foo,type=env,target=1X":         `"1X" is not a variable`,
-		"Secret=foo,type=env,target=X,uid=0":    "Secret= takes only type=env and target=, not uid=",
+		"Secret=foo,type=env,target=X,uid=0":    "a secret file belongs to the user the container runs as",
+		"Secret=foo,type=env,target=X,size=1":   "Secret= takes only type=, target= and mode=, not size=",
 		"Secret=foo,type=env,type=env,target=X": "type= twice",
 		"Secret=system/ca,type=env,target=X":    "the cluster's own",
 		"Secret=a b,type=env,target=X":          `the secret's name "a b" holds ' '`,
@@ -54,6 +60,95 @@ func TestSecretRefusals(t *testing.T) {
 		_, err := Check("x", containerWith(line))
 		if err == nil || strings.Contains(err.Error(), "zebra-quartz-7731") {
 			t.Errorf("Check(%q) = %v; want a problem that does not repeat the value", line, err)
+		}
+	}
+}
+
+// parseSecret reads a file's line: type=mount, a target= path, and mode=,
+// in any order, with 0400 when the line gives no mode.
+func TestParseSecretMount(t *testing.T) {
+	for value, want := range map[string]SecretUse{
+		"team/app,type=mount,target=/etc/app/key,mode=0400": {Name: "team/app", Type: SecretMount, Target: "/etc/app/key", Mode: 0o400},
+		"team/app,mode=0600,target=/k,type=mount":           {Name: "team/app", Type: SecretMount, Target: "/k", Mode: 0o600},
+		"team/app,type=mount,target=/run/secrets/token":     {Name: "team/app", Type: SecretMount, Target: "/run/secrets/token", Mode: 0o400},
+		"team/app,type=mount,target=/k,mode=0":              {Name: "team/app", Type: SecretMount, Target: "/k", Mode: 0},
+		"team/app,type=mount,target=/k,mode=640":            {Name: "team/app", Type: SecretMount, Target: "/k", Mode: 0o640},
+		"team/app,type=mount,target=/a/b.c_d-e,mode=0777":   {Name: "team/app", Type: SecretMount, Target: "/a/b.c_d-e", Mode: 0o777},
+	} {
+		if got, problem := parseSecret(value); problem != "" || got != want {
+			t.Errorf("parseSecret(%q) = %+v, %q; want %+v", value, got, problem, want)
+		}
+	}
+}
+
+// A variable's line reads as it did: no mode.
+func TestParseSecretEnvUnchanged(t *testing.T) {
+	want := SecretUse{Name: "team/app", Type: SecretEnv, Target: "TOKEN"}
+	for _, value := range []string{"team/app,type=env,target=TOKEN", "team/app,target=TOKEN,type=env"} {
+		if got, problem := parseSecret(value); problem != "" || got != want {
+			t.Errorf("parseSecret(%q) = %+v, %q; want %+v", value, got, problem, want)
+		}
+	}
+}
+
+// A line parseSecret refuses gets the reason, which repeats nothing written
+// after the secret's name but the options' names: a value pasted into the
+// line by mistake is not shown.
+func TestParseSecretMountProblems(t *testing.T) {
+	const file = "team/app,type=mount,target=/etc/app/key"
+	const forms = "type=env,target=<variable> or type=mount,target=<path>"
+	for value, want := range map[string]string{
+		"team/app":                                 forms,
+		"team/app,target=/k":                       forms,
+		"team/app,type=file,target=/k":             forms,
+		"team/app,type=mount":                      "target=",
+		"team/app,type=mount,target=etc/k":         "absolute",
+		"team/app,type=mount,target=/etc/../k":     "clean",
+		"team/app,type=mount,target=/etc//k":       "clean",
+		"team/app,type=mount,target=/etc/k/":       "clean",
+		"team/app,type=mount,target=/etc/./k":      "clean",
+		"team/app,type=mount,target=/":             "absolute",
+		"team/app,type=mount,target=":              "absolute",
+		"team/app,type=mount,target=/etc/my key":   "letters, digits",
+		"team/app,type=mount,target=/etc/a+b":      "letters, digits",
+		"team/app,type=mount,target=/etc/a:b":      "letters, digits",
+		file + ",mode=0800":                        "mode=",
+		file + ",mode=01777":                       "mode=",
+		file + ",mode=1777":                        "mode=",
+		file + ",mode=rw":                          "mode=",
+		file + ",mode=":                            "mode=",
+		file + ",mode=-1":                          "mode=",
+		file + ",uid=0":                            "a secret file belongs to the user the container runs as",
+		file + ",gid=0":                            "a secret file belongs to the user the container runs as",
+		"team/app,type=env,target=TOKEN,mode=0400": "only with type=mount",
+		"team/app,type=mount,target=/k,size=1":     "size=",
+		file + ",mode=0400,mode=0600":              "twice",
+		file + ",target=/k":                        "twice",
+		"team/app,type=mount,type=mount,target=/k": "twice",
+	} {
+		_, problem := parseSecret(value)
+		if !strings.Contains(problem, want) {
+			t.Errorf("parseSecret(%q) gives the problem %q, want one saying %q", value, problem, want)
+		}
+		name, options, _ := strings.Cut(value, ",")
+		shown := strings.ReplaceAll(problem, name, "")
+		for _, option := range optionsOf(options) {
+			if _, v, _ := strings.Cut(option, "="); v != "" && v != string(SecretEnv) && v != string(SecretMount) && strings.Contains(shown, v) {
+				t.Errorf("parseSecret(%q) gives the problem %q, which repeats %q", value, problem, v)
+			}
+		}
+	}
+	for _, value := range []string{
+		"team/app,type=mount,target=/k,zebra-quartz-7731",
+		"team/app,type=mount,target=/k,value=zebra-quartz-7731",
+		"team/app,type=mount,target=/k,mode=zebra-quartz-7731",
+		"team/app,type=mount,target=zebra-quartz-7731",
+		"team/app,type=mount,target=/zebra quartz 7731",
+		"team/app,type=zebra-quartz-7731,target=/k",
+		"team/app,type=mount,target=/k,uid=zebra-quartz-7731",
+	} {
+		if _, problem := parseSecret(value); problem == "" || strings.Contains(problem, "zebra") {
+			t.Errorf("parseSecret(%q) gives the problem %q; want one that does not repeat the value", value, problem)
 		}
 	}
 }
@@ -85,13 +180,14 @@ func TestCheckReadsEnvironment(t *testing.T) {
 	problemAt(t, containerWith("Environment=NOEQUALS"), 3, "KEY=VALUE")
 }
 
-// A pasted Podman file whose Secret= is a file, Podman's default, is
-// refused with the reason, not taken out or read as a variable.
-func TestLeaveOutRefusesASecretFile(t *testing.T) {
+// A pasted Podman file whose Secret= has no type, Podman's default of a
+// file at a path Homestead would choose, is refused with the reason, not
+// taken out or read as a variable.
+func TestLeaveOutRefusesASecretWithNoType(t *testing.T) {
 	_, _, err := LeaveOut(containerWith("Secret=foo"), dataDir)
 	problems, ok := errors.AsType[Problems](err)
-	if !ok || len(problems) != 1 || problems[0].Line != 3 || !strings.Contains(problems[0].Message, "Secret= takes only type=env") {
-		t.Errorf("LeaveOut of Secret=foo = %v, want the problem at line 3: Secret= takes only type=env", err)
+	if !ok || len(problems) != 1 || problems[0].Line != 3 || !strings.Contains(problems[0].Message, "Secret= needs a type") {
+		t.Errorf("LeaveOut of Secret=foo = %v, want the problem at line 3: Secret= needs a type", err)
 	}
 }
 

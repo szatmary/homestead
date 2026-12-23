@@ -3,6 +3,7 @@ package quadlet
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -803,6 +804,115 @@ func TestCheckFieldsLocal(t *testing.T) {
 		f.Image, f.Copies = base.Image, base.Copies
 		if _, err := FileFromFields(f, nil); err == nil {
 			t.Errorf("%s: FileFromFields accepted %+v", name, f)
+		}
+	}
+}
+
+// The form reads a Secret=…,type=mount line as a secret file, beside the
+// variables: a variable's Secret= line is still an environment row.
+func TestFieldsFromFileReadsSecretFiles(t *testing.T) {
+	f, settings, err := FieldsFromFile([]byte(hs + "[Container]\nImage=r.io/x\nSecret=team/app,type=env,target=TOKEN\nSecret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0400\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []EnvVar{{Key: "TOKEN", Secret: "team/app"}}; !reflect.DeepEqual(f.Environment, want) {
+		t.Errorf("environment = %+v, want %+v", f.Environment, want)
+	}
+	if want := []SecretFile{{Path: "/etc/app/key", Secret: "app1/etc/app/key", Mode: 0o400}}; !reflect.DeepEqual(f.SecretFiles, want) {
+		t.Errorf("secret files = %+v, want %+v", f.SecretFiles, want)
+	}
+	if settings != nil {
+		t.Errorf("settings = %+v, want none: a Secret= line is a row", settings)
+	}
+}
+
+// A new file writes each secret file as its line, with all three options,
+// after the environment's lines.
+func TestFileFromFieldsWritesSecretFiles(t *testing.T) {
+	f := Fields{Image: "r.io/x", AllNodes: true, Environment: []EnvVar{{Key: "TZ", Value: "UTC"}}, SecretFiles: []SecretFile{{Path: "/etc/app/key", Secret: "app1/etc/app/key", Mode: 0o400}}}
+	file := newFileOf(t, f)
+	want := hs + "\n[Container]\nImage=r.io/x\nEnvironment=TZ=UTC\nSecret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0400\n"
+	if string(file) != want {
+		t.Errorf("new file = %q, want %q", file, want)
+	}
+	if back, _, err := FieldsFromFile(file); err != nil || !reflect.DeepEqual(back, f) {
+		t.Errorf("read back, the fields are %+v, %v; want %+v", back, err, f)
+	}
+}
+
+// A pasted line without mode= reads as mode 0400, and a save that leaves
+// its row alone keeps the line as written.
+func TestFileFromFieldsKeepsAnUntouchedSecretFileLine(t *testing.T) {
+	current := []byte(hs + "[Container]\nImage=r.io/x\nSecret=team/app,type=mount,target=/run/secrets/token\n")
+	f, _, err := FieldsFromFile(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []SecretFile{{Path: "/run/secrets/token", Secret: "team/app", Mode: 0o400}}; !reflect.DeepEqual(f.SecretFiles, want) {
+		t.Errorf("secret files = %+v, want %+v", f.SecretFiles, want)
+	}
+	if got, err := FileFromFields(f, current); err != nil || !bytes.Equal(got, current) {
+		t.Errorf("FileFromFields of the same fields = %q, %v; want the file unchanged, %q", got, err, current)
+	}
+}
+
+// Editing the secret files touches only their lines: a row removed deletes
+// its line, a row changed rewrites its line in place, and a row added goes
+// after the last Secret= or Environment= line.
+func TestFileFromFieldsEditsSecretFiles(t *testing.T) {
+	current := []byte(hs + "[Container]\nImage=r.io/x\nSecret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0400\n# the certificate\nSecret=team/cert,target=/etc/app/cert,type=mount\nEnvironment=TZ=UTC\nPublishPort=80:80\n")
+	key := SecretFile{Path: "/etc/app/key", Secret: "app1/etc/app/key", Mode: 0o400}
+	cert := SecretFile{Path: "/etc/app/cert", Secret: "team/cert", Mode: 0o400}
+	token := SecretFile{Path: "/etc/app/token", Secret: "app1/etc/app/token", Mode: 0o600}
+	for _, tc := range []struct {
+		name  string
+		files []SecretFile
+		want  string
+	}{
+		{"the first removed", []SecretFile{cert},
+			"# the certificate\nSecret=team/cert,target=/etc/app/cert,type=mount\nEnvironment=TZ=UTC\n"},
+		{"the second's mode changed", []SecretFile{key, {Path: cert.Path, Secret: cert.Secret, Mode: 0o440}},
+			"Secret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0400\n# the certificate\nSecret=team/cert,type=mount,target=/etc/app/cert,mode=0440\nEnvironment=TZ=UTC\n"},
+		{"one added", []SecretFile{key, cert, token},
+			"Secret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0400\n# the certificate\nSecret=team/cert,target=/etc/app/cert,type=mount\nEnvironment=TZ=UTC\nSecret=app1/etc/app/token,type=mount,target=/etc/app/token,mode=0600\n"},
+	} {
+		f, _, err := FieldsFromFile(current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.SecretFiles = tc.files
+		got, err := FileFromFields(f, current)
+		if want := hs + "[Container]\nImage=r.io/x\n" + tc.want + "PublishPort=80:80\n"; err != nil || string(got) != want {
+			t.Errorf("%s: FileFromFields = %q, %v; want %q", tc.name, got, err, want)
+			continue
+		}
+		if back, _, err := FieldsFromFile(got); err != nil || !reflect.DeepEqual(back.SecretFiles, tc.files) {
+			t.Errorf("%s: read back, the secret files are %+v, %v; want %+v", tc.name, back.SecretFiles, err, tc.files)
+		}
+	}
+}
+
+// A secret file's row is refused, naming its path, as its line is: a mode
+// over 0777, a path that is no secret file's, or a secret no container may
+// name.
+func TestCheckFieldsSecretFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		file SecretFile
+	}{
+		{"a mode over 0777", SecretFile{Path: "/etc/app/key", Secret: "app1/etc/app/key", Mode: 0o1000}},
+		{"no path", SecretFile{Secret: "app1/etc/app/key", Mode: 0o400}},
+		{"a relative path", SecretFile{Path: "etc/app/key", Secret: "app1/etc/app/key", Mode: 0o400}},
+		{"a path with a newline", SecretFile{Path: "/etc/app\n/key", Secret: "app1/etc/app/key", Mode: 0o400}},
+		{"a system secret", SecretFile{Path: "/etc/app/key", Secret: "system/ca", Mode: 0o400}},
+		{"a bad name", SecretFile{Path: "/etc/app/key", Secret: "a b", Mode: 0o400}},
+	} {
+		for _, current := range [][]byte{nil, []byte(hs + "[Container]\nImage=r.io/y\n")} {
+			got, err := FileFromFields(Fields{Image: "r.io/x", AllNodes: true, SecretFiles: []SecretFile{tc.file}}, current)
+			problems, ok := errors.AsType[Problems](err)
+			if !ok || len(problems) != 1 || problems[0].Line != 0 || !strings.Contains(problems[0].Message, fmt.Sprintf("%q", tc.file.Path)) || got != nil {
+				t.Errorf("%s: FileFromFields = %q, %v; want one problem on line 0 naming the path %q", tc.name, got, err, tc.file.Path)
+			}
 		}
 	}
 }
