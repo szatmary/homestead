@@ -23,6 +23,7 @@ import {
   NEW_VALUE,
   SYNCED,
   WorkloadDraft,
+  type FormFields,
   type FormSecretFile,
 } from "./draft.svelte";
 
@@ -851,12 +852,59 @@ describe("a draft's secret files", () => {
   it("refuses a new value that a variable and a file both give one secret, or two files differently", () => {
     const h = harness("app1");
     h.draft.form.environment.push({ key: "TOKEN", value: "one", secret: true, secretName: KEY });
-    h.draft.form.secretFiles.push(row({ upload: { name: "key.bin", bytes: BYTES } }));
+    h.draft.form.secretFiles.push(row({ secretName: KEY, upload: { name: "key.bin", bytes: BYTES } }));
     expect(() => h.draft.secretValues()).toThrow(`${KEY} is given two different values`);
     expect(fieldsOf(h.draft.form, "app1")).toEqual([expect.objectContaining({ message: `${KEY} is given two different values` })]);
     h.draft.form.environment = [];
     h.draft.form.secretFiles.push(row({ secretName: KEY, upload: { name: "key.bin", bytes: Uint8Array.of(1) } }));
     expect(() => h.draft.secretValues()).toThrow(`${KEY} is given two different values`);
+  });
+
+  it("refuses a new file row whose secret another row already names", () => {
+    const upload = { name: "new.bin", bytes: BYTES };
+    const others: Partial<FormFields>[] = [
+      { secretFiles: [row({ path: "/etc/app/old", secretName: KEY })] },
+      { environment: [{ key: "TOKEN", value: "", secret: true, secretName: KEY }] },
+    ];
+    for (const other of others) {
+      const h = harness("app1");
+      Object.assign(h.draft.form, other);
+      h.draft.form.secretFiles.push(row({ upload }));
+      expect(fieldsOf(h.draft.form, "app1")).toEqual([expect.objectContaining({ message: `${KEY} is in use` })]);
+      expect(() => h.draft.secretValues()).toThrow(`${KEY} is in use`);
+    }
+  });
+
+  it("refuses a new variable row whose secret another row already names", () => {
+    const h = harness("app1");
+    h.draft.form.environment.push(
+      { key: "OLD_TOKEN", value: "", secret: true, secretName: "app1/TOKEN" },
+      { key: "TOKEN", value: "new", secret: true, secretName: NEW_VALUE },
+    );
+    expect(fieldsOf(h.draft.form, "app1")).toEqual([expect.objectContaining({ message: "app1/TOKEN is in use" })]);
+    expect(() => h.draft.secretValues()).toThrow("app1/TOKEN is in use");
+  });
+
+  it("lets rows that picked a secret share it", () => {
+    const h = harness("app1");
+    h.draft.form.environment.push({ key: "TOKEN", value: "", secret: true, secretName: KEY });
+    h.draft.form.secretFiles.push(row({ secretName: KEY }));
+    expect(fieldsOf(h.draft.form, "app1")).toMatchObject({ secretFiles: [{ secret: KEY }] });
+    expect(h.draft.secretValues()).toEqual({});
+  });
+
+  it("gives a saved row no upload of a new row that clashed with it", async () => {
+    const h = harness("app1");
+    h.draft.form.secretFiles.push(
+      row({ path: "/etc/app/old", secretName: KEY }),
+      row({ upload: { name: "new.bin", bytes: BYTES } }),
+    );
+    h.draft.show("file");
+    h.draft.editFile("the file");
+    h.draft.show("form");
+    (await asked(h.fileCalls, 0)).answer.resolve(fieldsNaming([{ path: "/etc/app/old", secret: KEY, mode: 0o400 }]));
+    await vi.waitFor(() => expect(h.draft.edited).toBeNull());
+    expect(h.draft.secretValues()).toEqual({});
   });
 
   it("keeps an upload when a read of the file replaces the form, while the file names its secret", async () => {

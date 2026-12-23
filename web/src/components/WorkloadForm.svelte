@@ -370,7 +370,7 @@
         <span class="file-value">
           {#if file.upload !== null}
             <bdi>{file.upload.name}, {fileSize(file.upload.bytes.length)}</bdi>
-          {:else if secretNames.includes(fileSecretOf(file, container))}
+          {:else if (file.secretName !== NEW_VALUE || file.path !== "") && secretNames.includes(fileSecretOf(file, container))}
             {DOTS}
           {/if}
         </span>

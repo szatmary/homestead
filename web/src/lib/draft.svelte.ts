@@ -85,11 +85,28 @@ export function fileSecretOf(f: FormSecretFile, container: string): string {
 // The mode a new file row starts with: private to the container's user.
 export const NEW_FILE_MODE = "0400";
 
+// The names of the secrets that a new row would take from another by
+// accident, in the container called container: the name that an unsaved row
+// derives (secretOf, fileSecretOf) and another row names already, as a saved
+// row does whose path or key has changed. Rows that name one secret because
+// the user picked it share it.
+function takenNames(form: FormFields, container: string): string[] {
+  const variables = form.environment.filter((v) => v.secret);
+  const rows = [...variables, ...form.secretFiles];
+  const named = new Set(rows.map((r) => r.secretName).filter((name) => name !== NEW_VALUE));
+  const derived = [
+    ...variables.filter((v) => v.secretName === NEW_VALUE).map((v) => secretOf(v, container)),
+    ...form.secretFiles.filter((f) => f.secretName === NEW_VALUE).map((f) => fileSecretOf(f, container)),
+  ];
+  return [...new Set(derived.filter((name) => named.has(name)))];
+}
+
 // The new values the form holds, by the name of the secret each is for, in
 // the container called container: those typed in ticked variables, and the
-// files chosen. And the names of the secrets that are given two, which no
-// value is kept for, as a name holds one value: two variables, or two files,
-// that differ, or a variable and a file.
+// files chosen. And the names that no value is kept for: those a new row
+// would take from another (takenNames), and those of secrets given two
+// values, as a name holds one: two variables, or two files, that differ, or a
+// variable and a file.
 function newValues(form: FormFields, container: string) {
   const typed = new Map<string, string>();
   const uploads = new Map<string, NonNullable<FormSecretFile["upload"]>>();
@@ -108,11 +125,14 @@ function newValues(form: FormFields, container: string) {
     if (typed.has(name) || (given !== undefined && !sameBytes(given.bytes, f.upload.bytes))) twice.add(name);
     uploads.set(name, f.upload);
   }
-  for (const name of twice) {
+  const taken = takenNames(form, container);
+  for (const name of taken) twice.delete(name);
+  for (const name of [...taken, ...twice]) {
     typed.delete(name);
     uploads.delete(name);
   }
-  return { typed, uploads, twice: [...twice] };
+  const clashes = [...taken.map((name) => `${name} is in use`), ...Array.from(twice, givenTwice)];
+  return { typed, uploads, clashes };
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -298,7 +318,7 @@ export function fieldsOf(form: FormFields, container: string): WorkloadFields | 
   if (container === "" && takesName(form)) {
     problems.push(problem("name the container first: new secrets take its name"));
   }
-  for (const name of newValues(form, container).twice) problems.push(problem(givenTwice(name)));
+  problems.push(...newValues(form, container).clashes.map(problem));
   if (problems.length > 0) return problems;
   return create(WorkloadFieldsSchema, {
     image: form.image,
@@ -443,12 +463,12 @@ export class WorkloadDraft {
 
   // The new values of the form's secrets, by the secret's name, as Create and
   // Update take them: a value typed in UTF-8, a chosen file's bytes as they
-  // are. Throws if two rows give a secret
-  // different values: the form names that as a problem, which stops a save
-  // from the Form tab, but the File tab saves the last file the form wrote.
+  // are. Throws if two rows' secrets clash (newValues): the form names that as
+  // a problem, which stops a save from the Form tab, but the File tab saves
+  // the last file the form wrote.
   secretValues(): Record<string, Uint8Array> {
-    const { typed, uploads, twice } = newValues(this.form, this.name);
-    if (twice.length > 0) throw new Error(twice.map(givenTwice).join("; "));
+    const { typed, uploads, clashes } = newValues(this.form, this.name);
+    if (clashes.length > 0) throw new Error(clashes.join("; "));
     const encoder = new TextEncoder();
     return Object.fromEntries([
       ...Array.from(typed, ([name, value]) => [name, encoder.encode(value)] as const),

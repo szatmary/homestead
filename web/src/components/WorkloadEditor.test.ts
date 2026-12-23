@@ -792,6 +792,17 @@ describe("WorkloadEditor", () => {
       expect(files().textContent).not.toContain("••••••");
     });
 
+    it("shows no dots for a new row with no path, though a secret is named like the container", async () => {
+      renderEditor("#/workloads/new", viewOf(), {}, {}, { listNames: () => ({ names: ["app1", "app1/etc/app/key"] }) });
+      await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "app1" } });
+      await addFile();
+      // Dots on the row once it has a path say the names are listed.
+      await fireEvent.input(box("File 1 path"), { target: { value: "/etc/app/key" } });
+      await vi.waitFor(() => expect(files().textContent).toContain("••••••"));
+      await fireEvent.input(box("File 1 path"), { target: { value: "" } });
+      expect(files().textContent).not.toContain("••••••");
+    });
+
     it("shows a chosen file's name and size, never its contents; Create sends its bytes exactly", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
       renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall });
