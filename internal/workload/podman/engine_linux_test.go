@@ -153,6 +153,8 @@ func TestStateReadsProperties(t *testing.T) {
 			"Unit.InvocationID":         []byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef},
 			"Service.NRestarts":         uint32(3),
 			"Service.ExecMainStatus":    int32(125),
+
+			"Service.ExecMainStartTimestampMonotonic": uint64(9_664_154_507),
 		},
 		"homestead-b.service": {
 			"Unit.LoadState":            "not-found",
@@ -170,9 +172,9 @@ func TestStateReadsProperties(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := workload.UnitState{Found: true, Active: "active", Result: "success", ActiveSince: since, SystemdRestarts: 3, ExitStatus: 125, InvocationID: "0123456789abcdef0123456789abcdef"}
+	want := workload.UnitState{Found: true, Active: "active", Result: "success", ActiveSince: since, SystemdRestarts: 3, ExitStatus: 125, MainStarted: true, InvocationID: "0123456789abcdef0123456789abcdef"}
 	if !got.ActiveSince.Equal(want.ActiveSince) || got.Found != want.Found || got.Active != want.Active ||
-		got.Result != want.Result || got.SystemdRestarts != want.SystemdRestarts || got.ExitStatus != want.ExitStatus || got.InvocationID != want.InvocationID {
+		got.Result != want.Result || got.SystemdRestarts != want.SystemdRestarts || got.ExitStatus != want.ExitStatus || got.MainStarted != want.MainStarted || got.InvocationID != want.InvocationID {
 		t.Errorf("State(a) = %+v, want %+v", got, want)
 	}
 
@@ -256,7 +258,7 @@ func (h *hangingSystemd) StartUnitContext(ctx context.Context, name, mode string
 // loadedUnit is the properties of a loaded unit that is active, or failed,
 // as active says, for fakeSystemd.
 func loadedUnit(active, result string) map[string]any {
-	return map[string]any{"Unit.LoadState": "loaded", "Unit.ActiveState": active, "Service.Result": result, "Unit.ActiveEnterTimestamp": uint64(0), "Unit.InvocationID": make([]byte, 16), "Service.NRestarts": uint32(0), "Service.ExecMainStatus": int32(0)}
+	return map[string]any{"Unit.LoadState": "loaded", "Unit.ActiveState": active, "Service.Result": result, "Unit.ActiveEnterTimestamp": uint64(0), "Unit.InvocationID": make([]byte, 16), "Service.NRestarts": uint32(0), "Service.ExecMainStatus": int32(0), "Service.ExecMainStartTimestampMonotonic": uint64(0)}
 }
 
 // Remove stops the unit, resets its failed state, and deletes the file. A
@@ -773,6 +775,16 @@ func TestStateReadsExitStatus(t *testing.T) {
 	got, err := testEngine(t, t.TempDir(), sd).State(context.Background(), "a")
 	if err != nil || got.ExitStatus != 125 {
 		t.Errorf("State = %+v, %v; want ExitStatus 125", got, err)
+	}
+}
+
+// A unit whose ExecStartPre= failed: systemd resets the main process's
+// properties at each start, so none says it started.
+func TestStateOfAMainProcessThatNeverStarted(t *testing.T) {
+	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit("failed", "exit-code")}}
+	got, err := testEngine(t, t.TempDir(), sd).State(context.Background(), "a")
+	if err != nil || got.MainStarted {
+		t.Errorf("State = %+v, %v; want a main process that did not start", got, err)
 	}
 }
 

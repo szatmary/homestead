@@ -589,8 +589,9 @@ func (e *engine) State(ctx context.Context, name string) (workload.UnitState, er
 }
 
 // unitState reads a unit. LoadState, ActiveState, ActiveEnterTimestamp and
-// InvocationID are of systemd's Unit interface; Result, NRestarts and
-// ExecMainStatus are of its Service interface. A unit that systemd has none
+// InvocationID are of systemd's Unit interface; Result, NRestarts,
+// ExecMainStatus and ExecMainStartTimestampMonotonic are of its Service
+// interface. A unit that systemd has none
 // of is inactive. A unit with no file, as after the generator refused a
 // changed one, may still run: only its ActiveState is read, since it has no
 // Service interface.
@@ -636,13 +637,20 @@ func unitState(ctx context.Context, s systemd, unit string) (workload.UnitState,
 		return st, err
 	}
 	st.ExitStatus = int(status)
+	// systemd resets the main process's status and times as each start
+	// begins: a time says that it started in this run.
+	started, err := property[uint64](ctx, s, unit, "Service", "ExecMainStartTimestampMonotonic")
+	if err != nil {
+		return st, err
+	}
+	st.MainStarted = started != 0
 	return st, nil
 }
 
-// FailedRun reads the logs of the container's last run, by the exit status of
-// its unit (spec §5.11).
-func (e *engine) FailedRun(ctx context.Context, name string, exitStatus int) ([]string, error) {
-	lines, err := failedRun(e.logDir, name, exitStatus)
+// FailedRun reads the logs of the container's last run, as its unit says it
+// went (spec §5.11).
+func (e *engine) FailedRun(ctx context.Context, name string, run workload.UnitState) ([]string, error) {
+	lines, err := failedRun(e.logDir, name, run)
 	if err != nil {
 		return nil, fmt.Errorf("read why %s failed: %w", unitName(name), err)
 	}

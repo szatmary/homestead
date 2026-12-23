@@ -220,6 +220,10 @@ type UnitState struct {
 	ActiveSince     time.Time // systemd's ActiveEnterTimestamp
 	SystemdRestarts int       // systemd's NRestarts: its own restarts of the unit, under the file's Restart=
 	ExitStatus      int       // systemd's ExecMainStatus: the exit status of the unit's main process; 125 is Podman's own failure
+	// MainStarted is whether the unit's main process started in its last
+	// run. It didn't if an ExecStartPre= failed: ExitStatus, which systemd
+	// resets at each start, is then 0, and says nothing.
+	MainStarted bool
 	// InvocationID is systemd's InvocationID of the unit's last run, 32
 	// lowercase hex digits: all zeros, or "", if the unit never ran.
 	InvocationID string
@@ -287,13 +291,14 @@ type Engine interface {
 	Start(ctx context.Context, name string, restart bool) error
 	// State reads the container's unit.
 	State(ctx context.Context, name string) (UnitState, error)
-	// FailedRun says why the container's unit failed, by the exit status
-	// of its main process: the last lines, at most 10 and 2 KiB in all,
-	// that Podman wrote (status 125, 126 or 127, which are its own), or
-	// "exit status N" and the last lines of the container's own output
-	// (spec §5.11); "exit status N" alone if the log has no line. It is an
+	// FailedRun says why run, the last of the container's unit, failed: the
+	// last lines, at most 10 and 2 KiB in all, that Podman and the unit's
+	// other commands wrote, if the main process did not start or ended with
+	// status 125, 126 or 127, which are Podman's own; or "exit status N"
+	// and the last lines of the container's own output (spec §5.11). If the
+	// log has no line: "did not start", or "exit status N" alone. It is an
 	// error if the log cannot be read.
-	FailedRun(ctx context.Context, name string, exitStatus int) ([]string, error)
+	FailedRun(ctx context.Context, name string, run UnitState) ([]string, error)
 	// PortStart is the lowest port that a process without root may listen
 	// on; 0 where there is no such limit.
 	PortStart(ctx context.Context) (uint16, error)

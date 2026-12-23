@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 const (
@@ -33,33 +35,43 @@ const (
 // start and which says nothing of why a run failed.
 var containerID = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// failedRun says why the run of the container name that ended with exitStatus
-// failed, by what the logs in dir hold (spec §5.11): for status 125, 126 and
-// 127, which podman gives for its own failures, the last lines of the run log,
-// which holds what podman wrote; for any other, "exit status N" and the last
+// failedRun says why run, the last of the container name, failed, by what the
+// logs in dir hold (spec §5.11). If its main process did not start, as when
+// an ExecStartPre= failed, or ended with status 125, 126 or 127, which podman
+// gives for its own failures, the last lines of the run log, which holds what
+// the unit's commands and podman wrote; otherwise "exit status N" and the last
 // lines of the container's own k8s-file log. At most failedLines lines and
 // failedBytes bytes of them, the oldest dropped first. A log with no line
-// left gives "exit status N" alone; one that cannot be read is an error.
-func failedRun(dir, name string, exitStatus int) ([]string, error) {
-	status := fmt.Sprintf("exit status %d", exitStatus)
-	switch exitStatus {
-	case podmanFailed, cannotRun, commandMissing:
-		lines, err := lastLines(runLogPath(dir, name), func(line string) (string, bool, error) {
-			return line, !containerID.MatchString(line), nil
-		})
-		switch {
-		case err != nil:
-			return nil, err
-		case len(lines) == 0:
-			return []string{status}, nil
-		}
-		return limit(lines), nil
+// left gives "did not start" or "exit status N" alone; one that cannot be
+// read is an error.
+func failedRun(dir, name string, run workload.UnitState) ([]string, error) {
+	status := fmt.Sprintf("exit status %d", run.ExitStatus)
+	switch {
+	case !run.MainStarted:
+		return runLogLines(dir, name, "did not start")
+	case run.ExitStatus == podmanFailed, run.ExitStatus == cannotRun, run.ExitStatus == commandMissing:
+		return runLogLines(dir, name, status)
 	}
 	lines, err := lastLines(containerLogPath(dir, name), k8sText)
 	if err != nil {
 		return nil, err
 	}
 	return append([]string{status}, limit(lines)...), nil
+}
+
+// runLogLines returns the last lines of the run log of the container name in
+// dir, as failedRun limits them, or none alone if it has no line.
+func runLogLines(dir, name, none string) ([]string, error) {
+	lines, err := lastLines(runLogPath(dir, name), func(line string) (string, bool, error) {
+		return line, !containerID.MatchString(line), nil
+	})
+	switch {
+	case err != nil:
+		return nil, err
+	case len(lines) == 0:
+		return []string{none}, nil
+	}
+	return limit(lines), nil
 }
 
 // errNotK8sLine is the error of a line that is not one of a k8s-file log. It

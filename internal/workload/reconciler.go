@@ -724,7 +724,7 @@ func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container
 		if err != nil {
 			return withheld(u)
 		}
-		lines, err := r.engine.FailedRun(ctx, name, u.ExitStatus)
+		lines, err := r.engine.FailedRun(ctx, name, u)
 		if err != nil {
 			return unreadable(err, u)
 		}

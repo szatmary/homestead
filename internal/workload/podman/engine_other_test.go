@@ -38,7 +38,7 @@ func TestWriteOffLinuxStillRefuses(t *testing.T) {
 // Reading why a copy failed refuses off Linux too.
 func TestFailedRunOffLinuxRefuses(t *testing.T) {
 	e := mustNew(t)
-	if _, err := e.FailedRun(t.Context(), "web", 125); !errors.Is(err, errNotLinux) {
+	if _, err := e.FailedRun(t.Context(), "web", workload.UnitState{}); !errors.Is(err, errNotLinux) {
 		t.Fatalf("FailedRun = %v, want %v", err, errNotLinux)
 	}
 }

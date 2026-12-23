@@ -244,7 +244,7 @@ func (e *Engine) State(ctx context.Context, name string) (workload.UnitState, er
 // error, SetFailedRunError, and notes the exit status it was given. A
 // container that neither set is an error: the test met a read it did not
 // expect.
-func (e *Engine) FailedRun(ctx context.Context, name string, exitStatus int) ([]string, error) {
+func (e *Engine) FailedRun(ctx context.Context, name string, run workload.UnitState) ([]string, error) {
 	if err := e.call(ctx, "FailedRun "+name); err != nil {
 		return nil, err
 	}
@@ -254,7 +254,7 @@ func (e *Engine) FailedRun(ctx context.Context, name string, exitStatus int) ([]
 	if !ok {
 		return nil, fmt.Errorf("workloadtest: no failed run set for container %s", name)
 	}
-	f.status = exitStatus
+	f.status = run.ExitStatus
 	e.failures[name] = f
 	return slices.Clone(f.lines), f.err
 }
