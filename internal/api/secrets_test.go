@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -135,7 +137,7 @@ func TestSaveRefusesAMissingSecret(t *testing.T) {
 }
 
 // A value comes only for a secret the definition names, which a caller may
-// set, and holds 1 to 16384 bytes. Each error names the secret and never
+// set, and holds 1 to 65536 bytes. Each error names the secret and never
 // shows the value, and nothing is written.
 func TestSaveRefusesBadSecretValues(t *testing.T) {
 	n := newFakeNode(t)
@@ -152,7 +154,7 @@ func TestSaveRefusesBadSecretValues(t *testing.T) {
 		{"a cluster's own secret", map[string][]byte{"system/ca-key": []byte(distinctive)}, "system/ca-key"},
 		{"a name the rule refuses", map[string][]byte{"a b": []byte(distinctive)}, `"a b"`},
 		{"an empty value", map[string][]byte{"mediaserver/CLAIM_TOKEN": nil}, "mediaserver/CLAIM_TOKEN"},
-		{"a value of 16385 bytes", map[string][]byte{"mediaserver/CLAIM_TOKEN": big}, "mediaserver/CLAIM_TOKEN"},
+		{"a value of 65537 bytes", map[string][]byte{"mediaserver/CLAIM_TOKEN": big}, "mediaserver/CLAIM_TOKEN"},
 	} {
 		before := n.writesMade()
 		_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "videos", Source: fileSource(claimFile), SecretValues: tc.values})
@@ -247,6 +249,62 @@ func TestUpdateDeletesASecretWithItsLastUse(t *testing.T) {
 	}
 	if value, ok := n.secretValue(t, "loose"); !ok || value != "kept" {
 		t.Errorf("the secret loose = %q, %v; want it kept, as no Update named it", value, ok)
+	}
+}
+
+// A container's secret value holds up to 64 KiB, whether a variable or a
+// file takes it, so that a file such as a JSON of keys fits: a value of
+// 65536 bytes is stored, and one of 65537 refused, naming its size and the
+// cap.
+func TestCheckNewValueCaps(t *testing.T) {
+	def := quadlet.Definition{Secrets: []quadlet.SecretUse{{Name: "app1/etc/app/key", Type: quadlet.SecretMount, Target: "/etc/app/key", Mode: 0o400}}}
+	if err := checkNewValue(def, "app1/etc/app/key", make([]byte, 65536)); err != nil {
+		t.Errorf("checkNewValue of 65536 bytes = %v, want nil", err)
+	}
+	err := checkNewValue(def, "app1/etc/app/key", make([]byte, 65537))
+	wantCode(t, "checkNewValue of 65537 bytes", err, connect.CodeInvalidArgument, "65537 bytes, more than the 65536")
+
+	n := newFakeNode(t)
+	value := bytes.Repeat([]byte("k"), 65536)
+	createWith(t, n.service(t), "app1", keyFile, map[string][]byte{"app1/etc/app/key": value})
+	if got, ok := n.secretValue(t, "app1/etc/app/key"); !ok || got != string(value) {
+		t.Errorf("the secret app1/etc/app/key holds %d bytes, %v; want the 65536 given", len(got), ok)
+	}
+}
+
+// keyFile is a container that takes a key from a secret, as a file.
+const keyFile = "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0400\n"
+
+// One secret named by a variable line and a file line of a container is one
+// value: an Update that drops the file line, while the variable still names
+// the secret, deletes nothing.
+func TestSaveKeepsASecretStillNamedByAVariable(t *testing.T) {
+	const variable = "[Homestead]\nCopies=all\n\n[Container]\nImage=docker.io/library/busybox:1.37\nSecret=team/app,type=env,target=TOKEN\n"
+	const both = variable + "Secret=team/app,type=mount,target=/etc/app/key,mode=0400\n"
+	n := newFakeNode(t)
+	s := n.service(t)
+	version := createWith(t, s, "app1", both, map[string][]byte{"team/app": []byte("v")})
+	updateWith(t, s, "app1", version, fileSource(variable), nil)
+	if value, ok := n.secretValue(t, "team/app"); !ok || value != "v" {
+		t.Errorf("the secret team/app = %q, %v; want it kept, as the variable still names it", value, ok)
+	}
+}
+
+// The form's calls carry a secret file row's path, name and mode both ways.
+func TestFieldsConversionCarriesSecretFiles(t *testing.T) {
+	s := newFakeNode(t).service(t)
+	files := []*pb.WorkloadSecretFile{
+		{Path: "/etc/app/key", Secret: "app1/etc/app/key", Mode: 0o600},
+		{Path: "/run/secrets/token", Secret: "team/app", Mode: 0o400},
+	}
+	f := &pb.WorkloadFields{Image: "r.io/x", AllNodes: true, SecretFiles: files}
+	made, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: f})
+	if err != nil || !strings.Contains(made.GetFile(), "\nSecret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0600\n") {
+		t.Fatalf("FileFromFields = %v, %v; want the Secret= line", made, err)
+	}
+	read, err := s.FieldsFromFile(t.Context(), &pb.WorkloadsServiceFieldsFromFileRequest{File: made.GetFile()})
+	if err != nil || !protoSliceEqual(read.GetFields().GetSecretFiles(), files) {
+		t.Errorf("FieldsFromFile = %v, %v; want the rows %v", read.GetFields().GetSecretFiles(), err, files)
 	}
 }
 
@@ -355,7 +413,7 @@ func TestDeleteRefusesASecretInUse(t *testing.T) {
 	wantCode(t, "Delete of a secret deleted", err, connect.CodeNotFound, "loose")
 }
 
-// SecretsService.Set refuses a value that is empty or over 16384 bytes, as
+// SecretsService.Set refuses a value that is empty or over 65536 bytes, as
 // Create and Update do, naming the secret, and writes nothing: the secret
 // keeps the value it held.
 func TestSetRefusesBadValues(t *testing.T) {
@@ -364,7 +422,7 @@ func TestSetRefusesBadValues(t *testing.T) {
 	big := []byte(distinctive + strings.Repeat("x", records.MaxSecretBytes+1-len(distinctive)))
 	for what, value := range map[string][]byte{
 		"an empty value":         nil,
-		"a value of 16385 bytes": big,
+		"a value of 65537 bytes": big,
 	} {
 		before := n.writesMade()
 		_, err := (secretsService{node: n}).Set(t.Context(), &pb.SecretsServiceSetRequest{Name: "app/password", Value: value})

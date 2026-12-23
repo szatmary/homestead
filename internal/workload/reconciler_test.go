@@ -1699,6 +1699,26 @@ func TestFailedDetailBlanksTheContainersSecretValues(t *testing.T) {
 	})
 }
 
+// A file secret's value is blanked line by line, as a variable's is, but a
+// line with fewer than 8 characters other than white space is not: a JSON
+// file's { and } would wipe those characters from the whole report. A
+// variable's short value is blanked still.
+func TestBlankerFileLines(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "abc", "1")
+		x.values.Set("a/etc/app/key", "{\n  \"key\": \"s3cr3t-value\"\n}\n", "1")
+		a := secretSpec("a", "a/TOKEN", "1")
+		a.Secrets = append(a.Secrets, workload.SecretUse{Name: "a/etc/app/key", Target: "/etc/app/key", ValueID: "1", File: true, Mode: 0o400})
+		x.engine.Install(a, failedUnit(run1))
+		x.engine.SetStartsTo("a", "failed")
+		x.engine.SetFailedRun("a", []string{"{", `  "key": "s3cr3t-value"`, "}", "token abc"})
+		x.r.SetChecks(workloadtest.CanRun)
+		x.r.SetList([]workload.Spec{a})
+		x.start()
+		x.wantDetail("failed: {\n••••\n}\ntoken ••••")
+	})
+}
+
 // wantDetail fails the test unless the reconciler's one status is a's,
 // failed, with the detail want.
 func (x *harness) wantDetail(want string) {

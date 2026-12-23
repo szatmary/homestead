@@ -614,10 +614,10 @@ func TestSecretSetReadsStdin(t *testing.T) {
 	if r.code != 1 || !strings.Contains(r.stderr, `"app/db password"`) || shown(r) {
 		t.Errorf("secret set with a malformed name = %v, want exit 1 with the cluster's message, naming it, and no value", r)
 	}
-	big := strings.Repeat(value, 16384/len(value)+1)
+	big := strings.Repeat(value, 65536/len(value)+1)
 	r = c.admin.run(big, "secret", "set", "app/big")
-	if r.code != 1 || !strings.Contains(r.stderr, "16384") || shown(r) {
-		t.Errorf("secret set with a value over 16 KiB = %v, want exit 1 with the cluster's message, naming the cap, and no value", r)
+	if r.code != 1 || !strings.Contains(r.stderr, "65536") || shown(r) {
+		t.Errorf("secret set with a value over 64 KiB = %v, want exit 1 with the cluster's message, naming the cap, and no value", r)
 	}
 
 	c.admin.succeeds(t, "", "secret", "rm", "app/db-password")

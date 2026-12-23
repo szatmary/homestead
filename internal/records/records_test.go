@@ -613,10 +613,10 @@ func TestCheckSecrets(t *testing.T) {
 		"a name ending with /":         {r: named("app/", keep), wantErr: "ends with"},
 		"a name holding //":            {r: named("app//password", keep), wantErr: "//"},
 
-		// A system secret's value: at most MaxSecretBytes, sealed with its
-		// nonce and tag.
-		"a value of 16 KiB":   {r: named("system/big", sealedOf(MaxSecretBytes+sealOverhead))},
-		"a value over 16 KiB": {r: named("system/big", sealedOf(MaxSecretBytes+sealOverhead+1)), wantErr: "16384"},
+		// A system secret's value: at most MaxSystemSecretBytes, sealed with
+		// its nonce and tag.
+		"a value of 16 KiB":   {r: named("system/big", sealedOf(MaxSystemSecretBytes+sealOverhead))},
+		"a value over 16 KiB": {r: named("system/big", sealedOf(MaxSystemSecretBytes+sealOverhead+1)), wantErr: "16384"},
 	})
 }
 
@@ -693,7 +693,7 @@ func TestValueIDsReadTheSecretsRecords(t *testing.T) {
 // name rule alone, as to a name a caller sends, or Check applies it to a
 // secret.
 func TestSecretRuleErrors(t *testing.T) {
-	big := MaxSecretBytes + sealOverhead + 1
+	big := MaxSystemSecretBytes + sealOverhead + 1
 	r := store.Record{Key: store.Key{Kind: store.KindSecret, ID: "system/big"}, Value: encode(t, &pb.SecretRecord{Name: "system/big", Sealed: make([]byte, big), DataKeyId: dataKeyID, System: true})}
 	if err := Check(r); !errors.Is(err, ErrSecretSize) {
 		t.Errorf("Check of a secret over the size limit = %v, want ErrSecretSize", err)

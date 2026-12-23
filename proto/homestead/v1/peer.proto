@@ -371,7 +371,7 @@ message SecretValueRequest {
 }
 
 message SecretValueResponse {
-  bytes value = 1; // its value: 1 to 16384 bytes
+  bytes value = 1; // its value: 1 to 65536 bytes
   string value_id = 2; // the ID of that value, which its record names
 }
 

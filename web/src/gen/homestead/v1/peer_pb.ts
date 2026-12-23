@@ -662,7 +662,7 @@ export const SecretValueRequestSchema: GenMessage<SecretValueRequest> = /*@__PUR
  */
 export type SecretValueResponse = Message<"homestead.v1.SecretValueResponse"> & {
   /**
-   * its value: 1 to 16384 bytes
+   * its value: 1 to 65536 bytes
    *
    * @generated from field: bytes value = 1;
    */

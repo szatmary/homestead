@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/devices"
@@ -749,6 +750,12 @@ var errOtherValue = errors.New("workload: the lookup gives a value of another ID
 // secretRedaction stands in a failure report for a secret's value.
 const secretRedaction = "••••"
 
+// minFileLineBlanked is the fewest characters other than white space that
+// a line of a file secret's value holds for blanker to blank it: a shorter
+// one, such as a JSON file's { or ], would wipe those characters from the
+// whole report.
+const minFileLineBlanked = 8
+
 // blanker looks up the value of each secret that uses names, once, and
 // returns blank, which returns lines with each of those values replaced by
 // secretRedaction, wherever it appears: each line of the value, since a log
@@ -758,8 +765,9 @@ const secretRedaction = "••••"
 // errLookupsFailed (Reconciler.lookupFailed). It is errOtherValue for a
 // lookup that gives a value of another ID than uses names, as on a node
 // that holds a store between a secret's change and its new list. A line of
-// a value that holds only white space is not blanked, nor is a value
-// printed encoded, as in base64, which is not found.
+// a value that holds only white space is not blanked, nor a line of a file's
+// value with fewer than minFileLineBlanked characters other than white
+// space, nor a value printed encoded, as in base64, which is not found.
 func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (func(lines []string) []string, error) {
 	var pieces []string
 	for _, use := range uses {
@@ -776,8 +784,12 @@ func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (func(lines 
 		if valueID != use.ValueID {
 			return nil, errOtherValue
 		}
+		least := 1 // the fewest characters other than white space a line blanked holds
+		if use.File {
+			least = minFileLineBlanked
+		}
 		for piece := range strings.Lines(string(value)) {
-			if piece = strings.TrimRight(piece, "\r\n"); strings.TrimSpace(piece) != "" {
+			if piece = strings.TrimRight(piece, "\r\n"); nonSpace(piece) >= least {
 				pieces = append(pieces, piece)
 			}
 		}
@@ -796,6 +808,17 @@ func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (func(lines 
 		}
 		return out
 	}, nil
+}
+
+// nonSpace returns how many characters of s are other than white space.
+func nonSpace(s string) int {
+	n := 0
+	for _, c := range s {
+		if !unicode.IsSpace(c) {
+			n++
+		}
+	}
+	return n
 }
 
 // unreadable is the detail of a failed unit whose run's log cannot be

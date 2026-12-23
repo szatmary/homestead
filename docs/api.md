@@ -131,7 +131,7 @@ No call returns a secret's value.
   starts with neither `-` nor `/`, doesn't end with `/`, and holds no `//`.
 - Names under `system/` are the cluster's own. No call sets or deletes
   one, and no container names one.
-- A value is 1 to 16384 bytes.
+- A value is 1 to 65536 bytes (64 KiB).
 - Set is `unavailable`, "the secret store can't be reached now", while the
   secret store can't be reached; so are Create and Update of a container
   with new values. It is `internal` if the secret store answers in a way
@@ -168,8 +168,8 @@ its copy in charge moves; its message says why.
 | --------------------------------- | ------ | ----------------------------------------------------------------------------------------- |
 | `WorkloadsService/List`           | read   | Returns every container, and the shares.                                                  |
 | `WorkloadsService/Watch`          | read   | Streams the containers and the shares.                                                    |
-| `WorkloadsService/Create`         | write  | Stores a new container and its secrets, for the leader to place. At most 256 KiB in all.  |
-| `WorkloadsService/Update`         | write  | Replaces a container's definition, and the values of its secrets. At most 256 KiB in all. |
+| `WorkloadsService/Create`         | write  | Stores a new container and its secrets, for the leader to place. At most 1 MiB in all.    |
+| `WorkloadsService/Update`         | write  | Replaces a container's definition, and the values of its secrets. At most 1 MiB in all.   |
 | `WorkloadsService/Remove`         | write  | Removes a container, and its folders and secrets if asked.                                |
 | `WorkloadsService/Move`           | write  | Moves a container's copy off a disconnected node.                                         |
 | `WorkloadsService/FieldsFromFile` | read   | Reads the editor's fields out of a container file.                                        |
@@ -182,8 +182,23 @@ file's line `Secret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN`.
 - In the fields, that variable is a row with `secret` set to the secret's
   name, and `value` empty. No answer carries a secret's value.
 - Create and Update take new values in `secretValues`, by the secret's
-  name, each 1 to 16384 bytes. They are stored in the same write as the
-  container. A secret the file names must exist, or come with a value.
+  name, each 1 to 65536 bytes (64 KiB). They are stored in the same write
+  as the container. A secret the file names must exist, or come with a
+  value.
 - Saving a container that no longer names a secret deletes the secret, in
   the same write, when no other container names it. So does removing a
   container with its data.
+
+A container can also get a secret as a read-only file: the file's line
+`Secret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0400`.
+
+- In the fields, each is a `WorkloadSecretFile` in `secretFiles`
+  (`WorkloadFields.secret_files`): its `path` in the container, absolute;
+  its `secret`, the secret's name; and its `mode`, 0 to 0777. No answer
+  carries its value, which comes in `secretValues` as a variable's does.
+- The file belongs to the user the container runs as; a line can't choose
+  another (`uid=` and `gid=` are refused). A line without `mode=` means
+  0400.
+- A path can't be a folder's, a mount's or another secret file's, above
+  any of them, or inside a Remote folder. Inside a Local or Synced folder,
+  or inside a mount, is fine.

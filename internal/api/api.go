@@ -178,13 +178,13 @@ type Config struct {
 // quadlet.MaxFileBytes, 64 KiB, some 70 KiB in JSON with its quotes and its
 // line ends escaped (one made of control characters, which JSON escapes to
 // six bytes each, may not fit), and a value of up to records.MaxSecretBytes,
-// 16 KiB, for each secret it names, some 22 KiB in JSON with its base64 and
+// 64 KiB, for each secret it names, some 86 KiB in JSON with its base64 and
 // its name. The limit is of the whole request: a file of 64 KiB fits with
-// some eight values of 16 KiB in JSON, twelve in binary. A SecretsService.Set
-// of one such value is some 22 KiB. A file over 64 KiB, or a value over
-// 16 KiB, that the limit admits reaches quadlet.Check, or checkNewValue or
-// checkSecretValue, which refuses it as InvalidArgument.
-const maxRequestBytes = 256 << 10
+// some eleven values of 64 KiB in JSON, fourteen in binary. A
+// SecretsService.Set of one such value is some 86 KiB. A file over 64 KiB,
+// or a value over 64 KiB, that the limit admits reaches quadlet.Check, or
+// checkNewValue or checkSecretValue, which refuses it as InvalidArgument.
+const maxRequestBytes = 1 << 20
 
 // Mount serves the public API on mux, each of its services under its path,
 // behind Forwarder. It panics, naming the field, if a field of cfg.Errors is

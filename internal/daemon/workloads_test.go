@@ -565,8 +565,8 @@ func TestAssignedToCarriesSecrets(t *testing.T) {
 	me := uuid.New()
 	file := []byte("[Container]\nImage=x\nSecret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\nSecret=mediaserver/API_KEY,target=API_KEY,type=env\n")
 	ws := []records.Workload{{Name: "mediaserver", Rec: &pb.WorkloadRecord{File: file}, Secrets: []quadlet.SecretUse{
-		{Name: "mediaserver/CLAIM_TOKEN", Target: "CLAIM_TOKEN"},
-		{Name: "mediaserver/API_KEY", Target: "API_KEY"},
+		{Name: "mediaserver/CLAIM_TOKEN", Type: quadlet.SecretEnv, Target: "CLAIM_TOKEN"},
+		{Name: "mediaserver/API_KEY", Type: quadlet.SecretEnv, Target: "API_KEY"},
 	}}}
 	as := []records.Assignment{{Name: "mediaserver", Nodes: []uuid.UUID{me}}}
 	const first, second = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
@@ -588,6 +588,26 @@ func TestAssignedToCarriesSecrets(t *testing.T) {
 	newer := assignedTo(me, ws, as, map[string]string{"mediaserver/CLAIM_TOKEN": second})
 	if bytes.Equal(newer[0].Quadlet, got[0].Quadlet) {
 		t.Errorf("with a new value ID of its secret, the spec's file is the same: %q", newer[0].Quadlet)
+	}
+}
+
+// A container's spec marks each secret its file gives as a file, with the
+// file's path and mode: a variable's is no file.
+func TestAssignedToMarksSecretFiles(t *testing.T) {
+	me := uuid.New()
+	file := []byte("[Container]\nImage=x\nSecret=team/key,type=mount,target=/etc/app/key\nSecret=team/token,type=env,target=TOKEN\n")
+	ws := []records.Workload{{Name: "app1", Rec: &pb.WorkloadRecord{File: file}, Secrets: []quadlet.SecretUse{
+		{Name: "team/key", Type: quadlet.SecretMount, Target: "/etc/app/key", Mode: 0o400},
+		{Name: "team/token", Type: quadlet.SecretEnv, Target: "TOKEN"},
+	}}}
+	const keyID, tokenID = "0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"
+	got := assignedTo(me, ws, []records.Assignment{{Name: "app1", Nodes: []uuid.UUID{me}}}, map[string]string{"team/key": keyID, "team/token": tokenID})
+	want := []workload.SecretUse{
+		{Name: "team/key", Target: "/etc/app/key", ValueID: keyID, File: true, Mode: 0o400},
+		{Name: "team/token", Target: "TOKEN", ValueID: tokenID},
+	}
+	if len(got) != 1 || !slices.Equal(got[0].Secrets, want) {
+		t.Errorf("assignedTo = %+v, want one spec with the secrets %+v", got, want)
 	}
 }
 

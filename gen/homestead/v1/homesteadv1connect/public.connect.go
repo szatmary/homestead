@@ -1276,7 +1276,7 @@ var (
 type SecretsServiceClient interface {
 	// Set stores a value under a name, replacing the value the name held, if
 	// any. Access: write. InvalidArgument for a malformed name, or for a
-	// value that is empty or over 16 KiB, naming the secret; PermissionDenied
+	// value that is empty or over 64 KiB, naming the secret; PermissionDenied
 	// for a name under "system/"; Unavailable, "the secret store can't be
 	// reached now", when the value can't be stored, and nothing changes.
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)
@@ -1299,7 +1299,7 @@ func NewSecretsServiceClient(client *connect.Client) SecretsServiceClient {
 type SecretsServiceHandler interface {
 	// Set stores a value under a name, replacing the value the name held, if
 	// any. Access: write. InvalidArgument for a malformed name, or for a
-	// value that is empty or over 16 KiB, naming the secret; PermissionDenied
+	// value that is empty or over 64 KiB, naming the secret; PermissionDenied
 	// for a name under "system/"; Unavailable, "the secret store can't be
 	// reached now", when the value can't be stored, and nothing changes.
 	Set(context.Context, *v1.SecretsServiceSetRequest) (*v1.SecretsServiceSetResponse, error)

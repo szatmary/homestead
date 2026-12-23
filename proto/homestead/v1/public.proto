@@ -667,12 +667,11 @@ message NodesServiceUnshareDeviceResponse {}
 //   - Names under "system/" are the cluster's own secrets (the CA keys, the
 //     admin password hash, the setup code's hash). Set and Delete refuse
 //     them with PermissionDenied, and ListNames leaves them out.
-//   - A value is 1 byte to 16 KiB (16384 bytes): the same cap as a node
-//     record, which keeps merges well under Connect's message limit.
+//   - A value is 1 byte to 64 KiB (65536 bytes).
 service SecretsService {
   // Set stores a value under a name, replacing the value the name held, if
   // any. Access: write. InvalidArgument for a malformed name, or for a
-  // value that is empty or over 16 KiB, naming the secret; PermissionDenied
+  // value that is empty or over 64 KiB, naming the secret; PermissionDenied
   // for a name under "system/"; Unavailable, "the secret store can't be
   // reached now", when the value can't be stored, and nothing changes.
   rpc Set(SecretsServiceSetRequest) returns (SecretsServiceSetResponse);
@@ -687,7 +686,7 @@ service SecretsService {
 
 message SecretsServiceSetRequest {
   string name = 1; // the secret's name, which is stored in the clear: see SecretsService for the rules
-  bytes value = 2; // the value, at most 16 KiB, which is stored encrypted and never returned
+  bytes value = 2; // the value, at most 64 KiB, which is stored encrypted and never returned
 }
 
 message SecretsServiceSetResponse {}
@@ -965,6 +964,18 @@ message WorkloadFields {
   repeated string local = 13; // the paths in the container of its Local folders: a folder on the node each copy runs on
   repeated RemoteFolder remote = 14; // its Remote folders: a whole share each, in the order of its Remote= lines
   repeated string synced = 15; // the paths in the container of its Synced folders: each kept the same on every leader-eligible node
+  // The secrets it gets as read-only files, in the order of their lines
+  // Secret=<secret>,type=mount,target=<path>,mode=<mode>.
+  repeated WorkloadSecretFile secret_files = 16;
+}
+
+// WorkloadSecretFile is a secret the container gets as a read-only file,
+// owned by the user the container runs as. A secret's value is never in a
+// WorkloadSecretFile: a new one goes in Create's or Update's secret_values.
+message WorkloadSecretFile {
+  string path = 1; // absolute, in the container
+  string secret = 2; // the secret's name
+  uint32 mode = 3; // 0 to 0777
 }
 
 // RemoteFolder is a whole share at a path in a container, as a Remote= line
@@ -1153,7 +1164,7 @@ message WorkloadsServiceCreateRequest {
   string name = 1; // the container's name: see WorkloadsService for the rules
   WorkloadSource source = 2; // required
   // New values of secrets the definition names, by the secret's name: each
-  // 1 to 16384 bytes, stored encrypted, replacing the value a secret of the
+  // 1 to 65536 bytes, stored encrypted, replacing the value a secret of the
   // name holds. A name the definition does not name, or one under
   // "system/", is InvalidArgument. No answer or error shows a value.
   map<string, bytes> secret_values = 3;

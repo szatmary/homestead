@@ -1327,7 +1327,7 @@ func (x *SecretValueRequest) GetName() string {
 
 type SecretValueResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Value         []byte                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`                    // its value: 1 to 16384 bytes
+	Value         []byte                 `protobuf:"bytes,1,opt,name=value,proto3" json:"value,omitempty"`                    // its value: 1 to 65536 bytes
 	ValueId       string                 `protobuf:"bytes,2,opt,name=value_id,json=valueId,proto3" json:"value_id,omitempty"` // the ID of that value, which its record names
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

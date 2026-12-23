@@ -90,12 +90,15 @@ type Spec struct {
 }
 
 // SecretUse is a secret a container names: the container gets its value in
-// the environment variable Target. ValueID is the ID of the secret's value
-// that the node knows, which names the Podman secret that the container's
-// file names (PodmanSecretName): a new value has a new ID, and so is a new
-// file, which starts the container again, with it.
+// the environment variable Target, or, if File, in a read-only file at the
+// path Target, with Mode. ValueID is the ID of the secret's value that the
+// node knows, which names the Podman secret that the container's file names
+// (PodmanSecretName): a new value has a new ID, and so is a new file, which
+// starts the container again, with it.
 type SecretUse struct {
 	Name, Target, ValueID string
+	File                  bool   // the value is a file's at Target, not a variable's
+	Mode                  uint32 // a file's mode
 }
 
 // PodmanSecretName is the name of the Podman secret through which a

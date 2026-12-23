@@ -1196,8 +1196,9 @@ func mount(t *testing.T, node Node, a *auth.Service) *httptest.Server {
 	return srv
 }
 
-// A request of 200 KiB is read: the limit is 256 KiB, and a file of 64 KiB
-// fits in a JSON request. A request over it is ResourceExhausted.
+// A request of 600 KiB is read: the limit is 1 MiB, and a file of 64 KiB
+// with values of 64 KiB fits in a JSON request. A request over it is
+// ResourceExhausted.
 func TestRequestLimit(t *testing.T) {
 	n := newFakeNode(t)
 	_, srv := serve(t, n)
@@ -1224,20 +1225,20 @@ func TestRequestLimit(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		t.Errorf("a file of %d bytes got %d %s, want it created", len(max), resp.StatusCode, body)
 	}
-	// A request of 200 KiB: read whole, so the file's own limit refuses it.
-	over := header + "#" + strings.Repeat("x", 200<<10) + "\n"
+	// A request of 600 KiB: read whole, so the file's own limit refuses it.
+	over := header + "#" + strings.Repeat("x", 600<<10) + "\n"
 	resp := call("over", over)
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "invalid_argument") {
-		t.Errorf("a request of 200 KiB got %d %s, want InvalidArgument from the file's size", resp.StatusCode, body)
+		t.Errorf("a request of 600 KiB got %d %s, want InvalidArgument from the file's size", resp.StatusCode, body)
 	}
-	huge := call("huge", header+"#"+strings.Repeat("x", 300<<10)+"\n")
+	huge := call("huge", header+"#"+strings.Repeat("x", 1<<20)+"\n")
 	if huge.StatusCode != http.StatusTooManyRequests && huge.StatusCode != http.StatusBadRequest && huge.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Errorf("a request of 300 KiB got %d", huge.StatusCode)
+		t.Errorf("a request over 1 MiB got %d", huge.StatusCode)
 	}
 	hugeBody, _ := io.ReadAll(huge.Body)
 	if !strings.Contains(string(hugeBody), "resource_exhausted") {
-		t.Errorf("a request of 300 KiB got %s, want ResourceExhausted", hugeBody)
+		t.Errorf("a request over 1 MiB got %s, want ResourceExhausted", hugeBody)
 	}
 }
 

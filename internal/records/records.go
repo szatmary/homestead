@@ -336,8 +336,8 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     CheckSecretName; it names a data key's ID; and its system field says
 //     whether its name is under secretname.SystemPrefix. One of the
 //     cluster's own, so named, holds its sealed value, at most
-//     MaxSecretBytes (ErrSecretSize), and no value ID; a container's holds a
-//     value ID (CheckValueID) and no sealed value.
+//     MaxSystemSecretBytes (ErrSecretSize), and no value ID; a container's
+//     holds a value ID (CheckValueID) and no sealed value.
 //   - token: its value is at most 1 KiB (maxTokenRecordBytes) and decodes,
 //     and it is stored under its id; its name follows the rule of node
 //     names; its scope is read, write or shell (ScopeRead, ScopeWrite,
@@ -740,21 +740,29 @@ func checkSecret(id string, rec *pb.SecretRecord) error {
 	if len(rec.GetSealed()) == 0 || rec.GetValueId() != "" {
 		return errors.New("it is one of the cluster's own secrets, which holds its sealed value and no value ID")
 	}
-	if n := len(rec.GetSealed()) - sealOverhead; n > MaxSecretBytes {
-		return fmt.Errorf("%w: it seals a value of %d bytes, more than the %d a secret may hold", ErrSecretSize, n, MaxSecretBytes)
+	if n := len(rec.GetSealed()) - sealOverhead; n > MaxSystemSecretBytes {
+		return fmt.Errorf("%w: it seals a value of %d bytes, more than the %d one of the cluster's own secrets may hold", ErrSecretSize, n, MaxSystemSecretBytes)
 	}
 	return nil
 }
 
-// MaxSecretBytes is the most bytes a secret's value may hold: the cap of a
-// node record, which keeps merges well under Connect's message limit.
-const MaxSecretBytes = 16 << 10
+const (
+	// MaxSecretBytes is the most bytes a container secret's value may hold,
+	// whether a variable or a file takes it: the KV holds the value, and the
+	// secret's record only its ID, so no record grows with it.
+	MaxSecretBytes = 64 << 10
+	// MaxSystemSecretBytes is the most bytes the value of one of the
+	// cluster's own secrets may hold: its record holds it sealed, and the
+	// cap of a node record keeps merges well under Connect's message limit.
+	MaxSystemSecretBytes = 16 << 10
+)
 
 // sealOverhead is how many bytes sealing adds to a secret's value: the nonce
 // and the tag of XChaCha20-Poly1305 (secrets.Seal).
 const sealOverhead = chacha20poly1305.NonceSizeX + chacha20poly1305.Overhead
 
-// ErrSecretSize means a secret's value is more than MaxSecretBytes.
+// ErrSecretSize means the value one of the cluster's own secrets seals is
+// more than MaxSystemSecretBytes.
 var ErrSecretSize = errors.New("records: the secret's value is too large")
 
 // CheckSecretName returns an error unless name follows the rule of secret

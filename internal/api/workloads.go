@@ -865,6 +865,9 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 	for _, e := range f.GetEnvironment() {
 		fields.Environment = append(fields.Environment, quadlet.EnvVar{Key: e.GetKey(), Value: e.GetValue(), Secret: e.GetSecret()})
 	}
+	for _, sf := range f.GetSecretFiles() {
+		fields.SecretFiles = append(fields.SecretFiles, quadlet.SecretFile{Path: sf.GetPath(), Secret: sf.GetSecret(), Mode: sf.GetMode()})
+	}
 	file, err := quadlet.FileFromFields(fields, current)
 	if len(portProblems) == 0 {
 		return file, err
@@ -892,6 +895,9 @@ func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
 	}
 	for _, e := range f.Environment {
 		out.Environment = append(out.Environment, &pb.WorkloadEnv{Key: e.Key, Value: e.Value, Secret: e.Secret})
+	}
+	for _, sf := range f.SecretFiles {
+		out.SecretFiles = append(out.SecretFiles, &pb.WorkloadSecretFile{Path: sf.Path, Secret: sf.Secret, Mode: sf.Mode})
 	}
 	return out
 }
