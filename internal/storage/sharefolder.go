@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"os"
 	"syscall"
@@ -192,12 +193,12 @@ func checkFolder(dir string, ownDirs []string) error {
 // openShareFolder opens dir, a share's folder on this node, to serve, read
 // only or not, once it passes openCheckedDir: the folder served is the
 // directory checked.
-func openShareFolder(dir string, ownDirs []string, handles *handleSource, readOnly bool) (*folder, error) {
+func openShareFolder(dir string, ownDirs []string, handles *handleSource, readOnly bool, log *slog.Logger) (*folder, error) {
 	root, err := openShareRoot(dir, ownDirs, readOnly)
 	if err != nil {
 		return nil, err
 	}
-	return newFolder(root, handles, readOnly)
+	return newFolder(root, handles, readOnly, log)
 }
 
 // folderProblem is err, an error of a share's folder on node, by name, in a

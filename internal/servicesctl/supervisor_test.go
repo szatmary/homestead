@@ -510,7 +510,7 @@ func TestRemoveKeepsTheVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := lines(s.podman.take())
-	if !slices.Contains(calls, "rm --force --time=60 --ignore homestead-services") {
+	if !slices.Contains(calls, "rm --force --time=90 --ignore homestead-services") {
 		t.Errorf("Remove's calls %q remove no container", calls)
 	}
 	if s.podman.container != nil || !s.podman.volume {
@@ -987,17 +987,17 @@ func TestTheServicesGetTimeToStopCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 	taken := s.podman.take()
-	if calls := lines(taken); !slices.Contains(calls, "rm --force --time=60 --ignore homestead-services") {
-		t.Errorf("the replacement's calls %q remove the old container without --time=60", calls)
+	if calls := lines(taken); !slices.Contains(calls, "rm --force --time=90 --ignore homestead-services") {
+		t.Errorf("the replacement's calls %q remove the old container without --time=90", calls)
 	}
-	if run := strings.Join(named(taken, "run")[0].args, " "); !strings.Contains(run, "--stop-timeout=60") {
-		t.Errorf("the run's args %q hold no --stop-timeout=60", run)
+	if run := strings.Join(named(taken, "run")[0].args, " "); !strings.Contains(run, "--stop-timeout=90") {
+		t.Errorf("the run's args %q hold no --stop-timeout=90", run)
 	}
 	for _, c := range []struct {
 		keepVolume bool
 		rm         string
 	}{
-		{true, "rm --force --time=60 --ignore homestead-services"},
+		{true, "rm --force --time=90 --ignore homestead-services"},
 		{false, "rm --force --time=0 --ignore homestead-services"},
 	} {
 		if err := s.Ensure(t.Context()); err != nil {

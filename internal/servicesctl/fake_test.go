@@ -148,7 +148,7 @@ func (f *fakePodman) Podman(ctx context.Context, env []string, stdin io.Reader, 
 			return []byte("Error: no such container homestead-services\n"), errExit
 		}
 		return []byte(f.container.status + " " + f.container.image + " credentials=" + f.container.credentials + "\n"), nil
-	case line == "rm --force --time=60 --ignore homestead-services", line == "rm --force --time=0 --ignore homestead-services":
+	case line == "rm --force --time=90 --ignore homestead-services", line == "rm --force --time=0 --ignore homestead-services":
 		f.container = nil
 		return nil, nil
 	case args[0] == "run":

@@ -568,16 +568,15 @@ func (c *Core) SelfReport() membership.Report {
 
 // selfStatus is this node's Status as its heartbeats carry it, but for its
 // usage: the status of leader choice, with the leader it chooses; the
-// Doctor's latest checks, with the Share folders and storage-client checks, and what the last
-// run of the fix helper failed with, if it did (fixes.go), the state of each
-// of its containers (workloads.go), the shares they can't use
-// (folders.go), or whose folders here can't be used (sharefolders.go), and
-// how far its services' copies of Synced folders have come
-// (servicesPositions), and how long its services haven't answered
-// (servicesSilentFor); its version;
-// and whether its store's clock is ahead (aheadOfWall): its peers then treat
-// the pair as skewed until it resyncs (resync.go); and the encryption of its
-// disk, as its facts say.
+// Doctor's latest checks, with the Share folders and storage-client checks,
+// and what the last run of the fix helper failed with, if it did
+// (fixes.go), the state of each of its containers (workloads.go), the
+// shares they can't use (folders.go), or whose folders here can't be used
+// (sharefolders.go), and how far its services' copies of Synced folders
+// have come (servicesPositions), and how long its services haven't answered
+// (servicesSilentFor); its version; and whether its store's clock is ahead
+// (aheadOfWall): its peers then treat the pair as skewed until it resyncs
+// (resync.go); and the encryption of its disk, as its facts say.
 func (c *Core) selfStatus() membership.Status {
 	s := c.status()
 	if leader, ok := c.table.Leader(s); ok {

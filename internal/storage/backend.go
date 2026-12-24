@@ -6,6 +6,7 @@ package storage
 import (
 	"errors"
 	"io"
+	"log/slog"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -139,6 +140,9 @@ type folder struct {
 	dev      uint64 // the device of the folder's own file system
 	readOnly bool
 	files    *openFiles[*openFile]
+	log      *slog.Logger
+	identity func(*os.File, os.FileInfo) ([]byte, error) // fileIdentity, but in tests
+	noID     sync.Once                                   // logs the first failure of identity
 }
 
 // openFile is a file open in a folder. One opened to append is written at
@@ -153,22 +157,22 @@ type openFile struct {
 
 // openFolder opens dir, a folder on this node, through its symbolic links,
 // to serve, read and written (newFolder).
-func openFolder(dir string, handles *handleSource) (*folder, error) {
+func openFolder(dir string, handles *handleSource, log *slog.Logger) (*folder, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
-	return newFolder(root, handles, false)
+	return newFolder(root, handles, false, log)
 }
 
 // newFolder serves the directory of root, which it takes over, read only or
 // not: it closes root if it fails.
-func newFolder(root *os.Root, handles *handleSource, readOnly bool) (*folder, error) {
+func newFolder(root *os.Root, handles *handleSource, readOnly bool, log *slog.Logger) (*folder, error) {
 	info, err := root.Stat(".")
 	if err != nil {
 		return nil, errors.Join(err, root.Close())
 	}
-	return &folder{root: root, dev: deviceOf(info), readOnly: readOnly, files: newOpenFiles[*openFile](handles)}, nil
+	return &folder{root: root, dev: deviceOf(info), readOnly: readOnly, files: newOpenFiles[*openFile](handles), log: log, identity: fileIdentity}, nil
 }
 
 // attrOf is the attributes of info, a file in the folder (numbered).
@@ -393,15 +397,21 @@ func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, *openFile, 
 	return f.keep(file, flags)
 }
 
-// keep holds file, opened with flags, and returns its handle, and it.
+// keep holds file, opened with flags, and returns its handle, and it. A
+// file whose identity can't be read fails with EIO, never with the cause's
+// errno: the kernel takes ENOSYS from OPEN to mean that no file of the mount
+// needs one.
 func (f *folder) keep(file *os.File, flags *pb.FileOpenFlags) (uint64, *openFile, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return 0, nil, errors.Join(err, file.Close())
 	}
-	id, err := fileIdentity(file, info)
+	id, err := f.identity(file, info)
 	if err != nil {
-		return 0, nil, errors.Join(err, file.Close())
+		f.noID.Do(func() {
+			f.log.Error("storage: a file's identity can't be read, so it doesn't open", "err", err)
+		})
+		return 0, nil, errors.Join(syscall.EIO, file.Close())
 	}
 	kept := &openFile{File: file, append: flags.GetAppend(), info: info, id: id}
 	return f.files.keep(kept), kept, nil

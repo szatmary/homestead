@@ -3,6 +3,7 @@ package storage
 import (
 	"encoding/binary"
 	"flag"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/user"
@@ -60,7 +61,7 @@ func TestUmaskIgnoredUnderADefaultACL(t *testing.T) {
 	if err := unix.Setxattr(dir, "system.posix_acl_default", defaultACL(54321), 0); err != nil {
 		t.Skipf("the test's filesystem takes no default ACL: %v", err)
 	}
-	files, err := openFolder(dir, newHandleSource())
+	files, err := openFolder(dir, newHandleSource(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +163,7 @@ func TestMadeThroughAMountStayTheOwners(t *testing.T) {
 	asRoot(t, "", "install", "-d", "-o", "nobody", "-g", "nogroup", "-m", "0755", folder)
 	asRoot(t, "", exe, "-test.run=^TestGrantHelper$", "--", folder, me.Uid)
 
-	files, err := openFolder(folder, newHandleSource())
+	files, err := openFolder(folder, newHandleSource(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -53,7 +53,7 @@ func OpenCopyInCharge(dir, container, path string, synced *pb.StorageSynced, nod
 	if err := os.Mkdir(at, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
-	files, err := openFolder(at, newHandleSource())
+	files, err := openFolder(at, newHandleSource(), log)
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}

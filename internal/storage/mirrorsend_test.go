@@ -105,7 +105,7 @@ func openOwned(owner *testNode, dir string, log *slog.Logger, synced *pb.Storage
 	if err := os.MkdirAll(at, 0o700); err != nil {
 		return nil, err
 	}
-	files, err := openFolder(at, newHandleSource())
+	files, err := openFolder(at, newHandleSource(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		return nil, err
 	}

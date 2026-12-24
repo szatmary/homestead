@@ -1,9 +1,12 @@
 package storage
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -26,7 +29,7 @@ func testFolder(t *testing.T, epoch uint32) (f *folder, dir string) {
 
 func openTestFolder(t *testing.T, dir string, epoch uint32) *folder {
 	t.Helper()
-	f, err := openFolder(dir, &handleSource{epoch: epoch})
+	f, err := openFolder(dir, &handleSource{epoch: epoch}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,5 +426,30 @@ func TestFileOnAnotherFileSystemIsUnnumbered(t *testing.T) {
 	elsewhere := &folder{dev: deviceOf(info) + 1}
 	if got := elsewhere.attrOf(info).GetIno(); got != 0 {
 		t.Errorf("a file on another file system has the inode number %d, want none", got)
+	}
+}
+
+// A file whose identity can't be read, as where name_to_handle_at is kept
+// from the process, fails the open with EIO, whatever the cause's errno, and
+// the folder logs the cause once: from OPEN, the kernel reads ENOSYS as "no
+// open needed", for the whole mount.
+func TestBackendOpenWithNoIdentityFailsWithEIO(t *testing.T) {
+	f, dir := testFolder(t, 1)
+	if err := os.WriteFile(filepath.Join(dir, "a"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	f.log = slog.New(slog.NewTextHandler(&logged, nil))
+	for _, cause := range []syscall.Errno{syscall.ENOSYS, syscall.EPERM} {
+		f.identity = func(file *os.File, _ os.FileInfo) ([]byte, error) {
+			return nil, &os.PathError{Op: "name_to_handle_at", Path: file.Name(), Err: cause}
+		}
+		resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: "a", Flags: &pb.FileOpenFlags{}})
+		if got := syscall.Errno(resp.GetErrno()); got != syscall.EIO {
+			t.Errorf("OPEN whose identity fails with %v = %v, want EIO", cause, got)
+		}
+	}
+	if n := strings.Count(logged.String(), "name_to_handle_at"); n != 1 {
+		t.Errorf("the cause was logged %d times, want once: %s", n, &logged)
 	}
 }

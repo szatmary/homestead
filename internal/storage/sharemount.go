@@ -228,7 +228,7 @@ func (s *shareMount) open(sh *pb.StorageShare) (fileServer, error) {
 	if dir == "" {
 		return openRemoteShare(s.c.calls, s.c.h3, sh, s.c.log, s.poke)
 	}
-	f, err := openShareFolder(dir, nodefiles.OwnDirs(s.c.dir), s.c.handles, sh.GetReadOnly())
+	f, err := openShareFolder(dir, nodefiles.OwnDirs(s.c.dir), s.c.handles, sh.GetReadOnly(), s.c.log)
 	if err != nil {
 		return nil, folderProblem(sh.GetNodeName(), err, "can't open the folder")
 	}

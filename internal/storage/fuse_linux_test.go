@@ -478,7 +478,7 @@ func TestWriteDuringAListingShows(t *testing.T) {
 func TestSetgidThroughAMountOnlyOnFolders(t *testing.T) {
 	needFUSE(t)
 	dir := t.TempDir()
-	files, err := openFolder(dir, newHandleSource())
+	files, err := openFolder(dir, newHandleSource(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

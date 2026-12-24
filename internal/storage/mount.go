@@ -289,7 +289,7 @@ func (m *mount) mountPath(w wantedFolder) *failure {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return &failure{detail: "can't make the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
 	}
-	files, err := openFolder(dir, m.c.handles)
+	files, err := openFolder(dir, m.c.handles, m.c.log)
 	if err != nil {
 		return &failure{detail: "can't open the folder for " + w.path, err: fmt.Errorf("storage: %w", err)}
 	}

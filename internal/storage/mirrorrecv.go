@@ -441,7 +441,7 @@ func openCopy(ctx context.Context, dir string, key mirrorKey, mc MirroredContain
 	if err := os.Mkdir(at, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, errors.Join(err, place.close())
 	}
-	f, err := openFolder(at, handles)
+	f, err := openFolder(at, handles, log)
 	if err != nil {
 		return nil, errors.Join(err, place.close())
 	}

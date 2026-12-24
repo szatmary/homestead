@@ -91,8 +91,9 @@ func (f *fakeStorageClient) Sync(_ context.Context, req *pb.StorageClientService
 	return resp, nil
 }
 
-// hungStorageClient is a storage-client that never answers Status, the first
-// call of a pass, until the call's context ends. It sends each call it takes on calls.
+// hungStorageClient is a storage-client that never answers Status, the
+// first call of a pass, until the call's context ends. It sends each call
+// it takes on calls.
 type hungStorageClient struct {
 	pbconnect.UnimplementedStorageClientServiceHandler
 	calls chan string
@@ -359,11 +360,11 @@ func TestStorageClientStartFailureBlocksNothing(t *testing.T) {
 	wantOneLogLine(t, lines, "WARN", "the test's D-Bus read failed")
 }
 
-// A pass that restarts the storage-client, as after an update that raised the
-// storage revision, starts no container with folders. The engine's restart
-// returns once the new client answers, and Mount syncs only then: the answer is the new client's, which
-// has mounted nothing yet, never the old one's READY. The container starts
-// once the new client reads READY.
+// A pass that restarts the storage-client, as after an update that raised
+// the storage revision, starts no container with folders. The engine's
+// restart returns once the new client answers, and Mount syncs only then:
+// the answer is the new client's, which has mounted nothing yet, never the
+// old one's READY. The container starts once the new client reads READY.
 func TestFoldersWaitForTheNewStorageClient(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, dir := folderCore(t, fake)

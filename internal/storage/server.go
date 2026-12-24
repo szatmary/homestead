@@ -98,8 +98,9 @@ func NewShareServer(ownDirs []string, mayCheck func(node uuid.UUID) bool, log *s
 
 // noticeLimit is how long a server that stops waits, once it has finished
 // its calls, for each node to ask which of them ran: a node whose
-// connection was cut asks again after retryPause.
-const noticeLimit = 5 * time.Second
+// connection was cut asks again after retryPause. It bounds that step of
+// the shutdown, not a file call stuck in the file system.
+const noticeLimit = 10 * time.Second
 
 // errStopping is why a server that stops refuses a call.
 var errStopping = errors.New("storage: the share's server is stopping")
@@ -249,7 +250,7 @@ func (s *ShareServer) open(id string, sh ServedShare) (fileServer, error) {
 	if sh.Synced != nil {
 		return sh.Synced.session(), nil
 	}
-	f, err := openShareFolder(sh.Folder, s.ownDirs, s.handles, sh.ReadOnly)
+	f, err := openShareFolder(sh.Folder, s.ownDirs, s.handles, sh.ReadOnly, s.log)
 	if err != nil {
 		return nil, folderRefusal(fmt.Errorf("storage: the folder of share %s: %w", id, err))
 	}

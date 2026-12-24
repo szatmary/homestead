@@ -49,7 +49,7 @@ func TestClearDeadMountsRemovesLeftoverPoints(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(written, "data"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	folder, err := openFolder(t.TempDir(), newHandleSource())
+	folder, err := openFolder(t.TempDir(), newHandleSource(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
