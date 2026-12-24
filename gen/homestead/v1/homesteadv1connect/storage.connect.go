@@ -83,8 +83,9 @@ var (
 
 // ShareServiceClient is a client for the homestead.v1.ShareService service.
 type ShareServiceClient interface {
-	// Open starts the caller's session of a share, and answers its ID. It
-	// ends the caller's earlier session of the share, if any.
+	// Open starts the caller's session of a share, and answers its ID, and
+	// what it serves. It ends the caller's earlier session of the share, if
+	// any.
 	//
 	//   Refusal                                                Code
 	//   a share ID that isn't a canonical UUID                 InvalidArgument
@@ -94,7 +95,8 @@ type ShareServiceClient interface {
 	//     used as the share needs: the homestead account
 	//     can't list it, or, unless the share is read only,
 	//     write in it
-	//   the share's folder doesn't open for another reason     Internal
+	//   the share's folder doesn't open for another reason,    Internal
+	//     or the machine's boot can't be told
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
 	// file error is the result's errno; a Connect error means the operation
@@ -110,7 +112,9 @@ type ShareServiceClient interface {
 	// answers: it has the answer of every other call numbered below, which
 	// this node forgets. So the answers this node holds for a session are
 	// only those of the calls the caller awaits, and of those numbered after
-	// the latest it has heard of, however long one of them runs.
+	// the latest it has heard of, however long one of them runs. A number
+	// counts in its session alone: a call sent and never answered in a session
+	// that has ended may have run.
 	//
 	// In a read-only share, every call but those that only read, an OPEN
 	// that neither writes nor truncates, RELEASE, FSYNC and FSYNCDIR is
@@ -174,8 +178,9 @@ func NewShareServiceClient(client *connect.Client) ShareServiceClient {
 
 // ShareServiceHandler is an implementation of the homestead.v1.ShareService service.
 type ShareServiceHandler interface {
-	// Open starts the caller's session of a share, and answers its ID. It
-	// ends the caller's earlier session of the share, if any.
+	// Open starts the caller's session of a share, and answers its ID, and
+	// what it serves. It ends the caller's earlier session of the share, if
+	// any.
 	//
 	//   Refusal                                                Code
 	//   a share ID that isn't a canonical UUID                 InvalidArgument
@@ -185,7 +190,8 @@ type ShareServiceHandler interface {
 	//     used as the share needs: the homestead account
 	//     can't list it, or, unless the share is read only,
 	//     write in it
-	//   the share's folder doesn't open for another reason     Internal
+	//   the share's folder doesn't open for another reason,    Internal
+	//     or the machine's boot can't be told
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
 	// file error is the result's errno; a Connect error means the operation
@@ -201,7 +207,9 @@ type ShareServiceHandler interface {
 	// answers: it has the answer of every other call numbered below, which
 	// this node forgets. So the answers this node holds for a session are
 	// only those of the calls the caller awaits, and of those numbered after
-	// the latest it has heard of, however long one of them runs.
+	// the latest it has heard of, however long one of them runs. A number
+	// counts in its session alone: a call sent and never answered in a session
+	// that has ended may have run.
 	//
 	// In a read-only share, every call but those that only read, an OPEN
 	// that neither writes nor truncates, RELEASE, FSYNC and FSYNCDIR is
@@ -429,8 +437,9 @@ type StorageClientServiceClient interface {
 	//
 	// A share is mounted once, for every container that uses it: on this
 	// node, its folder; on another, a session of it at its node
-	// (ShareService), opened as it is mounted. A share that can't be mounted,
-	// or whose session breaks, makes the mounts that use it FAILED, with the
+	// (ShareService), opened as it is mounted, and resumed in a new session
+	// once its server has restarted. A share that can't be mounted, or whose
+	// session can't be resumed, makes the mounts that use it FAILED, with the
 	// share's problem as their detail, until it is mounted afresh, once the
 	// old mount has ended; one that failed is tried again a second later. A
 	// share's new name or address is used as it is next mounted.
@@ -474,8 +483,9 @@ type StorageClientServiceHandler interface {
 	//
 	// A share is mounted once, for every container that uses it: on this
 	// node, its folder; on another, a session of it at its node
-	// (ShareService), opened as it is mounted. A share that can't be mounted,
-	// or whose session breaks, makes the mounts that use it FAILED, with the
+	// (ShareService), opened as it is mounted, and resumed in a new session
+	// once its server has restarted. A share that can't be mounted, or whose
+	// session can't be resumed, makes the mounts that use it FAILED, with the
 	// share's problem as their detail, until it is mounted afresh, once the
 	// old mount has ended; one that failed is tried again a second later. A
 	// share's new name or address is used as it is next mounted.

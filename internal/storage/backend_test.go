@@ -55,7 +55,7 @@ func TestBackendConfined(t *testing.T) {
 		"lstat ../x":           second(f.lstat("../x")),
 		"create a/../../x":     third(f.create("a/../../x", writable, 0o644, 0)),
 		"lstat link/passwd":    second(f.lstat("link/passwd")),
-		"open link/passwd":     second(f.open("link/passwd", &pb.FileOpenFlags{})),
+		"open link/passwd":     third(f.open("link/passwd", &pb.FileOpenFlags{})),
 		"readdir link":         second(f.readdir("link")),
 		"mkdir ../made":        second(f.mkdir("../made", 0o755, 0)),
 		"rename a to ../moved": f.rename("a", "../moved"),
@@ -159,7 +159,7 @@ func TestCreateKeepsAskedMode(t *testing.T) {
 	if _, err := f.mkdir("d", 0o1755, 0); err != nil {
 		t.Fatal(err)
 	}
-	fh, attr, err := f.create("file", writable, 0o644, 0)
+	fh, made, err := f.create("file", writable, 0o644, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,8 +175,8 @@ func TestCreateKeepsAskedMode(t *testing.T) {
 			t.Errorf("%s on disk is %v, want %v", name, info.Mode(), want)
 		}
 	}
-	if attr.GetMode()&0o7777 != 0o644 {
-		t.Errorf("create answered mode %o, want 644", attr.GetMode()&0o7777)
+	if made.Mode() != 0o644 {
+		t.Errorf("create answered mode %v, want 644", made.Mode())
 	}
 }
 
@@ -190,7 +190,7 @@ func TestCreateTakesTheMakersUmask(t *testing.T) {
 	if _, err := f.mkdir("d", 0o1777, 0o027); err != nil {
 		t.Fatal(err)
 	}
-	fh, attr, err := f.create("file", writable, 0o666, 0o022)
+	fh, made, err := f.create("file", writable, 0o666, 0o022)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,8 +206,8 @@ func TestCreateTakesTheMakersUmask(t *testing.T) {
 			t.Errorf("%s on disk is %v, want %v", name, info.Mode(), want)
 		}
 	}
-	if attr.GetMode()&0o7777 != 0o644 {
-		t.Errorf("create answered mode %o, want 644", attr.GetMode()&0o7777)
+	if made.Mode() != 0o644 {
+		t.Errorf("create answered mode %v, want 644", made.Mode())
 	}
 }
 
@@ -324,7 +324,7 @@ func TestWriteOnlyOpensReadWrite(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fh, err := f.open("file", writable)
+	fh, _, err := f.open("file", writable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestTruncateBySetattr(t *testing.T) {
 	if attr, err := f.setattr("file", 0, &pb.FileSetattr{Size: &three}); err != nil || attr.GetSize() != 3 {
 		t.Fatalf("setattr by path to 3 bytes = %v, %v", attr, err)
 	}
-	fh, err := f.open("file", writable)
+	fh, _, err := f.open("file", writable)
 	if err != nil {
 		t.Fatal(err)
 	}

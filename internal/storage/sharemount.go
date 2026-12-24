@@ -17,8 +17,9 @@ import (
 // node is one session of it there (remoteShare), so locks hold among this
 // node's containers. A Synced folder is a session of its copy in charge, at
 // its node, this node too. The share is mounted as the
-// first container wants it, and unmounted once none does. A session that
-// breaks is unmounted at once: the containers that use the share wait, are
+// first container wants it, and unmounted once none does. A session whose
+// server restarts is resumed under the mount; one that breaks is unmounted
+// at once: the containers that use the share wait, are
 // stopped, and let go of it, and it is mounted afresh then. A read-only
 // share is mounted read only: the kernel refuses every change at once,
 // before the share's folder does.
@@ -186,6 +187,9 @@ func (s *shareMount) step() (done, again bool) {
 				return false, true
 			}
 			p.unmounting = true
+			if r, ok := p.files.(*remoteShare); ok {
+				r.leave()
+			}
 			if broken != nil {
 				s.failed(gen, shareFailure(share, broken))
 			}

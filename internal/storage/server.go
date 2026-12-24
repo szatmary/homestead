@@ -35,6 +35,8 @@ type ShareServer struct {
 	// abandonedAfter is how long a session goes unused before it is given
 	// up: sessionAbandonedAfter, but in tests.
 	abandonedAfter time.Duration
+	// bootID tells the machine's boot: machineBootID, but in tests.
+	bootID func() (string, error)
 
 	mu       sync.Mutex
 	view     ShareView
@@ -66,12 +68,23 @@ func sameServing(a, b ServedShare) bool {
 	return a.Folder == b.Folder && a.ReadOnly == b.ReadOnly && a.Synced == b.Synced
 }
 
+// serving says what a session of sh serves, on a machine whose boot is
+// boot, for its node to compare (ShareServiceOpenResponse.serving): it goes
+// on in another session that serves the same.
+func (sh ServedShare) serving(boot string) string {
+	what := fmt.Sprintf("folder %q", sh.Folder)
+	if sh.Synced != nil {
+		what = fmt.Sprintf("generation %d", sh.Synced.f.generation)
+	}
+	return fmt.Sprintf("%s, read only %t, boot %s", what, sh.ReadOnly, boot)
+}
+
 // NewShareServer returns the ShareService of this node, whose own files are
 // in ownDirs (nodefiles.OwnDirs), which checks a folder for the nodes
 // mayCheck allows, and serves no share until SetView.
 func NewShareServer(ownDirs []string, mayCheck func(node uuid.UUID) bool, log *slog.Logger) *ShareServer {
 	return &ShareServer{
-		handles: newHandleSource(), ownDirs: ownDirs, mayCheck: mayCheck, log: log, abandonedAfter: sessionAbandonedAfter,
+		handles: newHandleSource(), ownDirs: ownDirs, mayCheck: mayCheck, log: log, abandonedAfter: sessionAbandonedAfter, bootID: machineBootID,
 		sessions: map[string]map[uuid.UUID]*session{},
 	}
 }
@@ -135,6 +148,10 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 	if err != nil {
 		return nil, err
 	}
+	boot, err := s.bootID()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err.Error()).WithCause(err)
+	}
 	files, err := s.open(id, sh)
 	if err != nil {
 		return nil, err
@@ -155,7 +172,7 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 	if old != nil {
 		s.end([]*session{old})
 	}
-	return &pb.ShareServiceOpenResponse{Session: sess.id}, nil
+	return &pb.ShareServiceOpenResponse{Session: sess.id, Serving: sh.serving(boot)}, nil
 }
 
 // where names the folder sh serves, for a log: a folder by its path on

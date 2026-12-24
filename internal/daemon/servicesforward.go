@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -281,23 +282,41 @@ func (s *shareRouter) toServices(id string) bool {
 	return s.synced[id]
 }
 
+// fromTheServices is err, of a share call to the services, as the caller
+// hears it: a refusal of theirs as they gave it, which tells a session that
+// has ended from one that hasn't (NotFound), and any other failure, as of
+// services that are restarting, Unavailable. Connect would hide a refusal
+// it takes for another server's, and answer Internal.
+func fromTheServices(err error) error {
+	if err == nil {
+		return nil
+	}
+	if refused, ok := errors.AsType[*connect.Error](err); ok && refused.IsRemote() {
+		return connect.NewError(refused.Code(), refused.Message()).WithCause(err)
+	}
+	return connect.NewError(connect.CodeUnavailable, fmt.Sprintf("daemon: a share call to the services failed: %v", err)).WithCause(err)
+}
+
 func (s *shareRouter) Open(ctx context.Context, req *pb.ShareServiceOpenRequest) (*pb.ShareServiceOpenResponse, error) {
 	if s.toServices(req.GetShareId()) {
-		return s.services.Open(ctx, req)
+		resp, err := s.services.Open(ctx, req)
+		return resp, fromTheServices(err)
 	}
 	return s.local.Open(ctx, req)
 }
 
 func (s *shareRouter) Call(ctx context.Context, req *pb.ShareServiceCallRequest) (*pb.ShareServiceCallResponse, error) {
 	if s.toServices(req.GetShareId()) {
-		return s.services.Call(ctx, req)
+		resp, err := s.services.Call(ctx, req)
+		return resp, fromTheServices(err)
 	}
 	return s.local.Call(ctx, req)
 }
 
 func (s *shareRouter) Close(ctx context.Context, req *pb.ShareServiceCloseRequest) (*pb.ShareServiceCloseResponse, error) {
 	if s.toServices(req.GetShareId()) {
-		return s.services.Close(ctx, req)
+		resp, err := s.services.Close(ctx, req)
+		return resp, fromTheServices(err)
 	}
 	return s.local.Close(ctx, req)
 }

@@ -299,14 +299,15 @@ func TestStoppingTheClientWaitsForNoNodeAway(t *testing.T) {
 	s.port.stop()
 	start := time.Now()
 	stop()
-	if took := time.Since(start); took > retryFor/3 {
+	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("the storage-client took %v to stop, with a share's node away; want no wait for the node", took)
 	}
 }
 
 // A share's node that is away for a moment holds the containers' calls
-// until it is back: the mount stays, its files open, READY as it was. One
-// that comes back having lost the session, as a node restarted, breaks it:
+// until it is back: the mount stays, its files open, READY as it was, and
+// so it does if the node's server has restarted. One that comes back after
+// a reboot breaks it:
 // the mount is FAILED, saying so, until its containers let go of it, and is
 // then mounted afresh, READY since then.
 func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
@@ -337,17 +338,27 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 		t.Errorf("after the node was away a moment, the mount is %v since %v; want READY since %v", got.GetState(), got.GetReadySince().AsTime(), first)
 	}
 
-	s.port.stop()
-	restarted := s.newServer()
-	restarted.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}}})
-	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, restarted)
+	s.restart(t, s.media())
+	if _, err := held.Write([]byte(" and on")); err != nil {
+		t.Fatalf("a write as the node's server had restarted: %v", err)
+	}
+	wantInFolder(t, s.folder, "held", "across and on")
+	if got := status(t, syncMounts(t, client, mount)); got.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_READY || !got.GetReadySince().AsTime().Equal(first) {
+		t.Errorf("after the node's server restarted, the mount is %v since %v; want READY since %v", got.GetState(), got.GetReadySince().AsTime(), first)
+	}
+
+	s.die()
+	s.server = s.newServer()
+	s.server.bootID = func() (string, error) { return "another boot", nil }
+	s.server.SetView(s.media())
+	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, s.server)
 	if _, err := held.Write([]byte(" lost")); err == nil {
-		t.Fatal("a write in the session the node lost succeeded")
+		t.Fatal("a write in the session from before the reboot succeeded")
 	}
 	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, mount)
 	want := []*pb.StorageShareProblem{{ShareId: mediaID, Problem: "lost the connection to hub1"}}
 	if got.GetDetail() != "lost the connection to hub1" || !slices.EqualFunc(got.GetShares(), want, func(a, b *pb.StorageShareProblem) bool { return proto.Equal(a, b) }) {
-		t.Errorf("after the node restarted, the mount is %q, %v; want \"lost the connection to hub1\", %v", got.GetDetail(), got.GetShares(), want)
+		t.Errorf("after the node rebooted, the mount is %q, %v; want \"lost the connection to hub1\", %v", got.GetDetail(), got.GetShares(), want)
 	}
 	// The session is gone, so its release fails: the error is the break's.
 	_ = held.Close()
@@ -356,8 +367,8 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 		got := status(t, syncMounts(t, client, mount))
 		return got.GetState() == pb.StorageMountState_STORAGE_MOUNT_STATE_READY && got.GetReadySince().AsTime().After(first)
 	})
-	if data, err := os.ReadFile(filepath.Join(nodefiles.ShareMountPoint(testRunDir(s.a.dir), mediaID), "held")); err != nil || string(data) != "across" {
-		t.Errorf("the file through the new mount holds %q, %v; want \"across\"", data, err)
+	if data, err := os.ReadFile(filepath.Join(nodefiles.ShareMountPoint(testRunDir(s.a.dir), mediaID), "held")); err != nil || string(data) != "across and on" {
+		t.Errorf("the file through the new mount holds %q, %v; want \"across and on\"", data, err)
 	}
 	// Let go while the node is there: the unmount checks the mount point,
 	// which would wait out the retries with the node gone.

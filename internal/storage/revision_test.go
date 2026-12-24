@@ -11,7 +11,7 @@ import (
 func TestRevisionPinned(t *testing.T) {
 	const (
 		revision = 1
-		protocol = "9516a7e397a3963fbe6581a751b58d7053750695e65afc88763e19810cd62f4d"
+		protocol = "0fdb71c1c07cec5427e062d887a7994e21cd7072feaa2790ab982ce27fd61e2c"
 	)
 	text, err := os.ReadFile("../../proto/homestead/v1/storage.proto")
 	if err != nil {

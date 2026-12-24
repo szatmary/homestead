@@ -145,8 +145,16 @@ use it now. **Remove** is greyed while a container uses the share.
 - A container whose share can't be reached doesn't start. Its node's row on
   the container page says why, such as "hub1 is offline".
 - If the share's node goes away while the container runs, each file
-  operation is tried again for 30 seconds, and then fails. The container is
+  operation waits for it for 2 minutes, and then fails. The container is
   stopped, and starts again once the share can be mounted.
+- If only Homestead restarts on the share's node, the container runs on
+  with its files open. File operations wait until it is ready again, for 10
+  minutes at most. These fail, and the rest go on:
+  - operations on a file that was deleted, replaced, or made read-only
+    while open;
+  - a change, such as a rename, that was sent just as Homestead stopped and
+    never answered: it may or may not have been made.
+- If the share's node reboots, the container restarts.
 - Changing a share's node, folder or Read only restarts the containers that
   use it.
 
@@ -222,13 +230,12 @@ too, of its own.
 ### When the copy in charge is away
 
 - **While its node restarts, or is away for less than 5 minutes,** it
-  stays in charge, and the folder stalls. Each file operation is tried
-  again for 30 seconds, and then fails. The containers that use the
-  folder, on every node, are stopped, and start again once the folder can
-  be mounted.
+  stays in charge, and the folder stalls. Each file operation waits for it
+  for 2 minutes, and then fails. The containers that use the folder, on
+  every node, are stopped, and start again once the folder can be mounted.
 - **When its services restart,** as each upgrade of Homestead on that node
-  does, they end their share sessions. The containers that use the folder
-  restart, on every node.
+  makes them, the containers that use the folder run on, as when Homestead
+  restarts on [a share's node](#when-the-shares-node-is-away).
 - **After 5 minutes away,** or 5 minutes in which its services don't
   answer, the copy furthest along takes charge, of the connected store
   nodes whose services answer. A copy left partly copied, or empty while

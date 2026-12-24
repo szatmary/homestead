@@ -34,8 +34,8 @@ const (
 	FileOp_FILE_OP_FSTAT       FileOp = 2  // handle; attr
 	FileOp_FILE_OP_SETATTR     FileOp = 3  // handle, or path when handle is 0; setattr; attr
 	FileOp_FILE_OP_READDIR     FileOp = 4  // path; entries, each with its attributes, as LSTAT answers them, or its errno
-	FileOp_FILE_OP_OPEN        FileOp = 5  // path, flags; handle
-	FileOp_FILE_OP_CREATE      FileOp = 6  // path, flags, mode, umask; handle, attr
+	FileOp_FILE_OP_OPEN        FileOp = 5  // path, flags; handle, file_dev, file_ino
+	FileOp_FILE_OP_CREATE      FileOp = 6  // path, flags, mode, umask; handle, attr, file_dev, file_ino
 	FileOp_FILE_OP_READ        FileOp = 7  // handle, offset, size; data
 	FileOp_FILE_OP_WRITE       FileOp = 8  // handle, offset, data; written
 	FileOp_FILE_OP_FSYNC       FileOp = 9  // handle
@@ -613,15 +613,20 @@ func (x *FileSetattr) GetMtimeUnixNano() int64 {
 
 // FileCallResponse is the outcome of a FileCallRequest.
 type FileCallResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Errno         uint32                 `protobuf:"varint,1,opt,name=errno,proto3" json:"errno,omitempty"` // the operation's error, as Linux numbers it; 0 for none
-	Attr          *FileAttr              `protobuf:"bytes,2,opt,name=attr,proto3" json:"attr,omitempty"`
-	Handle        uint64                 `protobuf:"varint,3,opt,name=handle,proto3" json:"handle,omitempty"`
-	Written       uint32                 `protobuf:"varint,4,opt,name=written,proto3" json:"written,omitempty"` // the bytes written
-	Data          []byte                 `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
-	Entries       []*FileDirEntry        `protobuf:"bytes,6,rep,name=entries,proto3" json:"entries,omitempty"`
-	Target        string                 `protobuf:"bytes,7,opt,name=target,proto3" json:"target,omitempty"`
-	Statfs        *FileStatfs            `protobuf:"bytes,8,opt,name=statfs,proto3" json:"statfs,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Errno   uint32                 `protobuf:"varint,1,opt,name=errno,proto3" json:"errno,omitempty"` // the operation's error, as Linux numbers it; 0 for none
+	Attr    *FileAttr              `protobuf:"bytes,2,opt,name=attr,proto3" json:"attr,omitempty"`
+	Handle  uint64                 `protobuf:"varint,3,opt,name=handle,proto3" json:"handle,omitempty"`
+	Written uint32                 `protobuf:"varint,4,opt,name=written,proto3" json:"written,omitempty"` // the bytes written
+	Data    []byte                 `protobuf:"bytes,5,opt,name=data,proto3" json:"data,omitempty"`
+	Entries []*FileDirEntry        `protobuf:"bytes,6,rep,name=entries,proto3" json:"entries,omitempty"`
+	Target  string                 `protobuf:"bytes,7,opt,name=target,proto3" json:"target,omitempty"`
+	Statfs  *FileStatfs            `protobuf:"bytes,8,opt,name=statfs,proto3" json:"statfs,omitempty"`
+	// The file opened: its device and inode number on the disk of the node
+	// that serves it, also where attr gives it no number. A file opened again
+	// in another session is the same one only if both are.
+	FileDev       uint64 `protobuf:"varint,9,opt,name=file_dev,json=fileDev,proto3" json:"file_dev,omitempty"`
+	FileIno       uint64 `protobuf:"varint,10,opt,name=file_ino,json=fileIno,proto3" json:"file_ino,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -710,6 +715,20 @@ func (x *FileCallResponse) GetStatfs() *FileStatfs {
 		return x.Statfs
 	}
 	return nil
+}
+
+func (x *FileCallResponse) GetFileDev() uint64 {
+	if x != nil {
+		return x.FileDev
+	}
+	return 0
+}
+
+func (x *FileCallResponse) GetFileIno() uint64 {
+	if x != nil {
+		return x.FileIno
+	}
+	return 0
 }
 
 // FileAttr is a file's attributes, without an owner: every file is shown as
@@ -1068,8 +1087,13 @@ func (x *ShareServiceOpenRequest) GetShareId() string {
 }
 
 type ShareServiceOpenResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Session       string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
+	// What the session serves, for the caller to compare alone: the folder, or
+	// the Synced folder's generation, whether it is read only, and the serving
+	// machine's boot. A session goes on from an earlier one only if both serve
+	// the same: writes not synced before a reboot may be gone.
+	Serving       string `protobuf:"bytes,2,opt,name=serving,proto3" json:"serving,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1107,6 +1131,13 @@ func (*ShareServiceOpenResponse) Descriptor() ([]byte, []int) {
 func (x *ShareServiceOpenResponse) GetSession() string {
 	if x != nil {
 		return x.Session
+	}
+	return ""
+}
+
+func (x *ShareServiceOpenResponse) GetServing() string {
+	if x != nil {
+		return x.Serving
 	}
 	return ""
 }
@@ -2687,7 +2718,7 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x05_modeB\a\n" +
 	"\x05_sizeB\x12\n" +
 	"\x10_atime_unix_nanoB\x12\n" +
-	"\x10_mtime_unix_nano\"\x9a\x02\n" +
+	"\x10_mtime_unix_nano\"\xd0\x02\n" +
 	"\x10FileCallResponse\x12\x14\n" +
 	"\x05errno\x18\x01 \x01(\rR\x05errno\x12*\n" +
 	"\x04attr\x18\x02 \x01(\v2\x16.homestead.v1.FileAttrR\x04attr\x12\x16\n" +
@@ -2696,7 +2727,10 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x04data\x18\x05 \x01(\fR\x04data\x124\n" +
 	"\aentries\x18\x06 \x03(\v2\x1a.homestead.v1.FileDirEntryR\aentries\x12\x16\n" +
 	"\x06target\x18\a \x01(\tR\x06target\x120\n" +
-	"\x06statfs\x18\b \x01(\v2\x18.homestead.v1.FileStatfsR\x06statfs\"\xea\x01\n" +
+	"\x06statfs\x18\b \x01(\v2\x18.homestead.v1.FileStatfsR\x06statfs\x12\x19\n" +
+	"\bfile_dev\x18\t \x01(\x04R\afileDev\x12\x19\n" +
+	"\bfile_ino\x18\n" +
+	" \x01(\x04R\afileIno\"\xea\x01\n" +
 	"\bFileAttr\x12\x10\n" +
 	"\x03ino\x18\x01 \x01(\x04R\x03ino\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x16\n" +
@@ -2723,9 +2757,10 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x12ShareFolderRefusal\x12:\n" +
 	"\aproblem\x18\x01 \x01(\x0e2 .homestead.v1.ShareFolderProblemR\aproblem\"4\n" +
 	"\x17ShareServiceOpenRequest\x12\x19\n" +
-	"\bshare_id\x18\x01 \x01(\tR\ashareId\"4\n" +
+	"\bshare_id\x18\x01 \x01(\tR\ashareId\"N\n" +
 	"\x18ShareServiceOpenResponse\x12\x18\n" +
-	"\asession\x18\x01 \x01(\tR\asession\"\xcb\x01\n" +
+	"\asession\x18\x01 \x01(\tR\asession\x12\x18\n" +
+	"\aserving\x18\x02 \x01(\tR\aserving\"\xcb\x01\n" +
 	"\x17ShareServiceCallRequest\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x18\n" +
 	"\asession\x18\x02 \x01(\tR\asession\x121\n" +

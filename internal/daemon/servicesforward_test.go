@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -359,6 +360,67 @@ func TestSyncedShareCallsGoToTheServices(t *testing.T) {
 	}
 	if len(local.calls()) != 1 || len(served.calls()) != 1 {
 		t.Errorf("another share's Open reached the services: %d calls there, %d here", len(served.calls()), len(local.calls()))
+	}
+}
+
+// refusingShares is a ShareService that refuses every call with refusal.
+type refusingShares struct {
+	pbconnect.UnimplementedShareServiceHandler
+	refusal error
+}
+
+func (r refusingShares) Open(context.Context, *pb.ShareServiceOpenRequest) (*pb.ShareServiceOpenResponse, error) {
+	return nil, r.refusal
+}
+
+func (r refusingShares) Call(context.Context, *pb.ShareServiceCallRequest) (*pb.ShareServiceCallResponse, error) {
+	return nil, r.refusal
+}
+
+// The services' refusal of a Synced share's call reaches the caller as it
+// is, which resumes its session by it: NotFound once the services have
+// restarted. Services that can't be reached are Unavailable.
+func TestSyncedShareCallsPassTheServicesRefusalsOn(t *testing.T) {
+	refused := connect.NewError(connect.CodeNotFound, "storage: no such session")
+	for what, tc := range map[string]struct {
+		serve func(t *testing.T, s *servicestest.Supervisor)
+		want  connect.Code
+	}{
+		"refused": {func(t *testing.T, s *servicestest.Supervisor) {
+			rpc := connect.NewServer()
+			pbconnect.RegisterShareServiceHandler(rpc, refusingShares{refusal: refused})
+			mux := http.NewServeMux()
+			connecthttp.Mount(mux, rpc)
+			s.Serve(t, mux)
+		}, connect.CodeNotFound},
+		"cut off": {func(t *testing.T, s *servicestest.Supervisor) {
+			s.Serve(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
+		}, connect.CodeUnavailable},
+		"not running": {func(*testing.T, *servicestest.Supervisor) {}, connect.CodeUnavailable},
+	} {
+		t.Run(what, func(t *testing.T) {
+			supervisor := servicestest.New()
+			tc.serve(t, supervisor)
+			router := newShareRouter(&fakeServices{}, supervisor)
+			router.setSynced(syncedShareIDs([]records.Workload{{Name: "app1", Synced: []string{"/data"}}}))
+			// The caller hears the router over the wire, as another node does.
+			rpc := connect.NewServer()
+			pbconnect.RegisterShareServiceHandler(rpc, router)
+			mux := http.NewServeMux()
+			connecthttp.Mount(mux, rpc)
+			port := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mux.ServeHTTP(w, r.WithContext(transport.WithCallingNode(r.Context(), uuid.New())))
+			}))
+			defer port.Close()
+			client := pbconnect.NewShareServiceClient(connect.NewClient(connecthttp.NewTransport(port.Client(), port.URL)))
+			id := records.SyncedShareID("app1", "/data").String()
+			if _, err := client.Open(t.Context(), &pb.ShareServiceOpenRequest{ShareId: id}); connect.CodeOf(err) != tc.want {
+				t.Errorf("Open = %v, want %v", err, tc.want)
+			}
+			if _, err := client.Call(t.Context(), &pb.ShareServiceCallRequest{ShareId: id}); connect.CodeOf(err) != tc.want {
+				t.Errorf("Call = %v, want %v", err, tc.want)
+			}
+		})
 	}
 }
 

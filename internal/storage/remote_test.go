@@ -221,7 +221,7 @@ func TestRemoteShareWaitsForASlowCall(t *testing.T) {
 }
 
 // A long call that sees two blips, the node answering between them, waits
-// out each: its retries run for retryFor from the first failure after the
+// out each: its retries run for noAnswerFor from the first failure after the
 // node last answered, not from its first failure.
 func TestRemoteShareRenewsItsRetriesOnceTheNodeAnswers(t *testing.T) {
 	s := newShareTest(t)
@@ -240,7 +240,7 @@ func TestRemoteShareRenewsItsRetriesOnceTheNodeAnswers(t *testing.T) {
 	}
 	blip()
 	r, breaks := s.openRemote(t)
-	r.retryFor = 2 * retryPause
+	r.noAnswerFor = 2 * retryPause
 	created := mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o644})
 	done := make(chan *pb.FileCallResponse, 1)
 	go func() { done <- r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: created.GetHandle()}) }()
@@ -258,7 +258,7 @@ func TestRemoteShareRenewsItsRetriesOnceTheNodeAnswers(t *testing.T) {
 	blip()
 	mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}) // the node answers
 	sent("after the first blip")
-	time.Sleep(r.retryFor - time.Since(start) + retryPause/2)
+	time.Sleep(r.noAnswerFor - time.Since(start) + retryPause/2)
 	blip()
 	sent("after the second blip")
 	close(release)
@@ -270,29 +270,12 @@ func TestRemoteShareRenewsItsRetriesOnceTheNodeAnswers(t *testing.T) {
 	}
 }
 
-// A node that comes back having lost the session, as one restarted, breaks
-// it: the call fails with EIO, and the share is to be mounted afresh.
-func TestRemoteShareBreaksOnANodeRestarted(t *testing.T) {
-	s := newShareTest(t)
-	r, breaks := s.openRemote(t)
-	s.port.stop()
-	restarted := s.newServer()
-	restarted.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}}})
-	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, restarted)
-	if resp := r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}); syscall.Errno(resp.GetErrno()) != syscall.EIO {
-		t.Fatalf("LSTAT on a node restarted = %v, want EIO", syscall.Errno(resp.GetErrno()))
-	}
-	if got := r.problem(); got == nil || got.Error() != "lost the connection to hub1" || breaks.Load() != 1 {
-		t.Errorf("problem() = %v, with %d breaks; want \"lost the connection to hub1\", once", got, breaks.Load())
-	}
-}
-
 // A node that stays away past the retries breaks the session, which says
 // the node is offline; a call made after fails at once.
 func TestRemoteShareBreaksOnANodeAway(t *testing.T) {
 	s := newShareTest(t)
 	r, breaks := s.openRemote(t)
-	r.retryFor = 3 * retryPause
+	r.noAnswerFor = 3 * retryPause
 	s.port.stop()
 	if resp := r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_LSTAT, Path: "."}); syscall.Errno(resp.GetErrno()) != syscall.EIO {
 		t.Fatalf("LSTAT with the node away = %v, want EIO", syscall.Errno(resp.GetErrno()))

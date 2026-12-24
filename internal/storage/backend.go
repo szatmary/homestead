@@ -39,7 +39,7 @@ const MaxCallBytes = 1 << 20
 type fileServer interface {
 	call(req *pb.FileCallRequest) *pb.FileCallResponse
 	// problem returns why the backend can't serve its folder now, as a
-	// Remote folder whose connection broke can't: nil while it can.
+	// share on another node whose session broke can't: nil while it can.
 	problem() error
 	// close closes every file open in the backend, and the backend.
 	close() error
@@ -249,9 +249,15 @@ func (f *folder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	case pb.FileOp_FILE_OP_READDIR:
 		resp.Entries, err = f.readdir(req.GetPath())
 	case pb.FileOp_FILE_OP_OPEN:
-		resp.Handle, err = f.open(req.GetPath(), req.GetFlags())
+		var info os.FileInfo
+		if resp.Handle, info, err = f.open(req.GetPath(), req.GetFlags()); err == nil {
+			resp.FileDev, resp.FileIno = deviceOf(info), attrOf(info).GetIno()
+		}
 	case pb.FileOp_FILE_OP_CREATE:
-		resp.Handle, resp.Attr, err = f.create(req.GetPath(), req.GetFlags(), req.GetMode(), req.GetUmask())
+		var info os.FileInfo
+		if resp.Handle, info, err = f.create(req.GetPath(), req.GetFlags(), req.GetMode(), req.GetUmask()); err == nil {
+			resp.Attr, resp.FileDev, resp.FileIno = f.attrOf(info), deviceOf(info), attrOf(info).GetIno()
+		}
 	case pb.FileOp_FILE_OP_READ:
 		resp.Data, err = f.read(req.GetHandle(), req.GetOffset(), req.GetSize())
 	case pb.FileOp_FILE_OP_WRITE:
@@ -377,12 +383,22 @@ func openFlags(flags *pb.FileOpenFlags) int {
 	return f
 }
 
-func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, error) {
+func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, os.FileInfo, error) {
 	file, err := f.root.OpenFile(path, openFlags(flags), 0)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return f.files.keep(&openFile{File: file, append: flags.GetAppend()}), nil
+	return f.keep(file, flags)
+}
+
+// keep holds file, opened with flags, and returns its handle, and what it
+// is.
+func (f *folder) keep(file *os.File, flags *pb.FileOpenFlags) (uint64, os.FileInfo, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return 0, nil, errors.Join(err, file.Close())
+	}
+	return f.files.keep(&openFile{File: file, append: flags.GetAppend()}), info, nil
 }
 
 // fileMode is the os.FileMode of mode bits for a file, or a folder if dir,
@@ -412,7 +428,7 @@ func fileMode(mode uint32, dir bool) os.FileMode {
 // it gets mode without the umask's bits exactly (fileMode), whatever this
 // process's umask: os.Root makes a file with no more than the permission
 // bits, so they are set afterwards. A file that was there keeps its mode.
-func (f *folder) create(path string, flags *pb.FileOpenFlags, mode, umask uint32) (uint64, *pb.FileAttr, error) {
+func (f *folder) create(path string, flags *pb.FileOpenFlags, mode, umask uint32) (uint64, os.FileInfo, error) {
 	inherits, err := f.inheritsACL(path)
 	if err != nil {
 		return 0, nil, err
@@ -433,11 +449,7 @@ func (f *folder) create(path string, flags *pb.FileOpenFlags, mode, umask uint32
 			return 0, nil, errors.Join(err, file.Close())
 		}
 	}
-	info, err := file.Stat()
-	if err != nil {
-		return 0, nil, errors.Join(err, file.Close())
-	}
-	return f.files.keep(&openFile{File: file, append: flags.GetAppend()}), f.attrOf(info), nil
+	return f.keep(file, flags)
 }
 
 func (f *folder) read(fh uint64, offset int64, size uint32) ([]byte, error) {

@@ -13,9 +13,9 @@ import (
 
 // sessionAbandonedAfter is how long a session goes unused, with no call
 // running, before its node is taken to have given it up: twice as long as
-// the node waits between keepalives and then retries a call, so a session
-// the node still uses is never taken for one given up.
-const sessionAbandonedAfter = 2 * (shareKeepalive + retryFor)
+// the node waits between keepalives and then for an answer to a call, so a
+// session the node still uses is never taken for one given up.
+const sessionAbandonedAfter = 2 * (shareKeepalive + noAnswerFor)
 
 // session is a node's session of a share: the share's files, opened for it
 // (files): a folder, with the files it opened, or a view of a Synced
