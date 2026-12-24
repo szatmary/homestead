@@ -6,7 +6,7 @@ and announces for weeks:
 
 - addIP keeps each address once, instead of appending it on every record.
 - A socket reader ends when its context ends for any reason or its socket is
-  closed, and does not block on a consumer that has left.
+  closed, and does not wait for a consumer past the close.
 - The browse's first queries are not left blocked when the browse ends.
 - A responder whose registration fails closes its sockets.
 - A closed netlink channel is subscribed again, not read in a loop.

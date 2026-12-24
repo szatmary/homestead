@@ -25,7 +25,7 @@ func TestReadersEnd(t *testing.T) {
 			if err := p.SetControlMessage(ipv4.FlagInterface, true); err != nil {
 				t.Fatal(err)
 			}
-			c := &mdnsConn{ipv4: p, ch: make(chan *Request)}
+			c := &mdnsConn{ipv4: p, ch: make(chan *Request), closed: make(chan struct{})}
 			before := runtime.NumGoroutine()
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 			defer cancel()
@@ -47,6 +47,18 @@ func TestReadersEnd(t *testing.T) {
 				}
 				time.Sleep(20 * time.Millisecond)
 				cancel()
+				// The next consumer on the connection still gets it.
+				select {
+				case <-c.ch:
+				case <-time.After(time.Second):
+					t.Fatal("the message was dropped")
+				}
+				if _, err := s.Write(b); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(20 * time.Millisecond)
+				c.Read(context.Background())
+				time.Sleep(20 * time.Millisecond)
 			} else {
 				<-ctx.Done()
 			}

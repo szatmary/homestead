@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/brutella/dnssd/log"
@@ -120,6 +121,11 @@ type mdnsConn struct {
 	ipv4 *ipv4.PacketConn
 	ipv6 *ipv6.PacketConn
 	ch   chan *Request
+	// closed is closed by close. A reader holding a message waits for a
+	// consumer until then, past the end of its own context: the next
+	// probe on this connection takes it.
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
 // NewMDNSConn returns a new mdns connection.
@@ -230,13 +236,16 @@ func newMDNSConn(ifs ...string) (*mdnsConn, error) {
 	}
 
 	return &mdnsConn{
-		ipv4: connIPv4,
-		ipv6: connIPv6,
-		ch:   make(chan *Request),
+		ipv4:   connIPv4,
+		ipv6:   connIPv6,
+		ch:     make(chan *Request),
+		closed: make(chan struct{}),
 	}, nil
 }
 
 func (c *mdnsConn) close() {
+	c.closeOnce.Do(func() { close(c.closed) })
+
 	if c.ipv4 != nil {
 		c.ipv4.Close()
 	}
@@ -299,7 +308,7 @@ func (c *mdnsConn) readInto(ctx context.Context, ch chan *Request) {
 					if err := m.Unpack(buf); err == nil && !shouldIgnore(m) {
 						select {
 						case ch <- &Request{m, udpAddr, iface}:
-						case <-ctx.Done():
+						case <-c.closed:
 							return
 						}
 					}
@@ -351,7 +360,7 @@ func (c *mdnsConn) readInto(ctx context.Context, ch chan *Request) {
 					if err := m.Unpack(buf); err == nil && !shouldIgnore(m) {
 						select {
 						case ch <- &Request{m, udpAddr, iface}:
-						case <-ctx.Done():
+						case <-c.closed:
 							return
 						}
 					}
