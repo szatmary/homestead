@@ -47,6 +47,7 @@ jobs:
 
       - name: Test, with the race detector
         run: go test -race ./...
+
       - name: Test the patched mDNS library
         working-directory: third_party/dnssd
         run: go test -race ./...
