@@ -145,7 +145,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	// answers (afterHeartbeatReady). A GPU's reading may make the sample
 	// slow.
 	tasks, ctx := newTaskGroup(ctx)
-	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.peerClient, c.heartbeatStatus, c.cfg.Log)
+	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.heartbeatClient, c.heartbeatStatus, c.cfg.Log)
 	port := c.newPortServer(ctx, c.handler(runner, h), c.enterRegistry(originLoopback))
 
 	tasks.start("the server", func() error {
@@ -544,6 +544,19 @@ func (p storePeerService) IssueSetupCode(ctx context.Context, req *pb.IssueSetup
 // node client.
 func (c *Core) peerClient(addr string) pbconnect.PeerServiceClient {
 	return pbconnect.NewPeerServiceClient(connect.NewClient(connecthttp.NewTransport(c.client, "https://"+addr)))
+}
+
+// heartbeatClient is peerClient for the heartbeat runner (heartbeatClientOver).
+func (c *Core) heartbeatClient(addr string) pbconnect.PeerServiceClient {
+	return heartbeatClientOver(c.client, addr)
+}
+
+// heartbeatClientOver returns a PeerService client for the node at addr, over
+// h, that asks for no compression. A heartbeat is small and goes between
+// every pair of nodes every few seconds, and a compressor costs both ends
+// more memory and processor time than the bytes it saves on a local network.
+func heartbeatClientOver(h connecthttp.HTTPClient, addr string) pbconnect.PeerServiceClient {
+	return pbconnect.NewPeerServiceClient(connect.NewClient(connecthttp.NewTransport(h, "https://"+addr, connecthttp.WithCompressors())))
 }
 
 // heartbeatStatus is this node's Status as its heartbeats carry it

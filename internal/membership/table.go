@@ -301,14 +301,18 @@ func (t *Table) Connected() []Peer {
 
 // connected returns the peers heard from within DownAfter, in order of UUID,
 // with no rank.
-func (t *Table) connected() []Peer {
+func (t *Table) connected() []Peer { return t.collect((*entry).peer) }
+
+// collect returns what view takes from each connected peer's entry, in order
+// of UUID. view runs while t.mu is held.
+func (t *Table) collect(view func(*entry) Peer) []Peer {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.clock.Now()
 	var out []Peer
 	for _, e := range t.peers {
 		if e.connected(now) {
-			out = append(out, e.peer())
+			out = append(out, view(e))
 		}
 	}
 	slices.SortFunc(out, func(x, y Peer) int { return bytes.Compare(x.From[:], y.From[:]) })
@@ -521,7 +525,7 @@ func (t *Table) skewedPairs(now time.Time) []SkewedPair {
 // of UUID, as its heartbeats report them (Heartbeat.SkewedPeers).
 func (t *Table) skewedPeers() []uuid.UUID {
 	var out []uuid.UUID
-	for _, p := range t.connected() {
+	for _, p := range t.choices() {
 		if p.Skewed {
 			out = append(out, p.From)
 		}
@@ -534,10 +538,25 @@ func (t *Table) skewedPeers() []uuid.UUID {
 // are not skewed. These are the storePeers of Eligibility.Eligible.
 func (t *Table) StorePeers() []uuid.UUID {
 	var out []uuid.UUID
-	for _, p := range t.Connected() {
+	for _, p := range t.choices() {
 		if p.storePeer() {
 			out = append(out, p.From)
 		}
+	}
+	return out
+}
+
+// choices returns the connected peers, in order of UUID, each ranked by the
+// member view as it is now, with only what choosing among them reads: From,
+// Tier, Eligible and Skewed. Leader, StorePeers and skewedPeers run for every
+// heartbeat this node sends or answers, so they copy none of what a peer
+// reports.
+func (t *Table) choices() []Peer {
+	out := t.collect(func(e *entry) Peer {
+		return Peer{Heartbeat: Heartbeat{From: e.hb.From, Report: Report{Tier: e.hb.Tier, Eligible: e.hb.Eligible}}, Skewed: e.skewed}
+	})
+	for i, p := range out {
+		out[i] = t.withRank(p)
 	}
 	return out
 }
@@ -557,7 +576,7 @@ func (t *Table) Leader(self Status) (id uuid.UUID, ok bool) {
 	if ranked && self.Eligible {
 		candidates = append(candidates, r)
 	}
-	for _, p := range t.Connected() {
+	for _, p := range t.choices() {
 		if p.storePeer() && p.Eligible {
 			candidates = append(candidates, p.Rank)
 		}

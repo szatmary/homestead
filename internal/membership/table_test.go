@@ -14,8 +14,10 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/devices"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/workload"
 )
 
 // isConnected reports whether id is among t's connected peers.
@@ -1016,5 +1018,31 @@ func TestObserveRefusesInvalidHeartbeats(t *testing.T) {
 			}()
 			tb.Observe(tt.hb)
 		})
+	}
+}
+
+// Leader, StorePeers and skewedPeers run for every heartbeat sent and
+// answered, so what they allocate must not grow with what peers report.
+func TestLeaderChoiceCopiesNoReport(t *testing.T) {
+	clk := clock.NewFake(start)
+	allocs := func(rep Report) (leader, stores, skewed float64) {
+		tb := NewTable(uuid.New(), clk, everyone, nodeinfo.NewHistory())
+		for range 4 {
+			tb.Observe(heartbeat(uuid.New(), rep, clk.Now()))
+		}
+		self := status(normal, 3, true)
+		return testing.AllocsPerRun(100, func() { tb.Leader(self) }),
+			testing.AllocsPerRun(100, func() { tb.StorePeers() }),
+			testing.AllocsPerRun(100, func() { tb.skewedPeers() })
+	}
+	bare := Report{Tier: 3, Eligible: true}
+	full := report(3, true)
+	full.Devices = []devices.Device{{Name: "a"}}
+	full.Checks = []doctor.Check{{Name: "a"}}
+	full.Workloads = []workload.Status{{Name: "a"}}
+	l1, s1, k1 := allocs(bare)
+	l2, s2, k2 := allocs(full)
+	if l1 != l2 || s1 != s2 || k1 != k2 {
+		t.Errorf("allocations grow with the peers' reports: Leader %v then %v, StorePeers %v then %v, skewedPeers %v then %v", l1, l2, s1, s2, k1, k2)
 	}
 }
