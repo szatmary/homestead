@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -71,6 +72,9 @@ var ErrNotNodeKey = errors.New("ca: the certificate's public key is not ML-DSA-6
 // the cluster CA signs every node certificate.
 var ErrNotNodeSignature = errors.New("ca: the certificate is not signed with ML-DSA-65, as the cluster CA signs every node certificate")
 
+// maxProven is how many certificates a VerifyChain function remembers.
+const maxProven = 256
+
 // VerifyChain returns a function that checks that the certificates a peer
 // presents are a node certificate from the cluster CA: the leaf names a node
 // UUID, carries an ML-DSA-65 key (ErrNotNodeKey), is signed with ML-DSA-65
@@ -95,9 +99,42 @@ func VerifyChain(caCertPEM []byte, now func() time.Time) (func(rawCerts [][]byte
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(caCert)
+	// proven holds each certificate that has passed the checks below, by its
+	// exact bytes. A node calls its peers every few seconds, and verifying a
+	// chain of ML-DSA signatures each time is most of what an idle node
+	// would do. All that changes between two checks of one certificate is the
+	// time, which each check judges again.
+	var mu sync.Mutex
+	type node struct {
+		id   uuid.UUID
+		leaf *x509.Certificate
+	}
+	proven := map[string]node{}
+	// judgedAt returns the time at which leaf is judged now (see above).
+	judgedAt := func(leaf *x509.Certificate) (time.Time, error) {
+		at := now()
+		if !at.After(leaf.NotAfter) {
+			return at, nil
+		}
+		if at.After(caCert.NotAfter) {
+			return time.Time{}, fmt.Errorf("the cluster CA certificate expired at %v", caCert.NotAfter)
+		}
+		return leaf.NotAfter, nil
+	}
 	return func(rawCerts [][]byte) (uuid.UUID, *x509.Certificate, error) {
 		if len(rawCerts) == 0 {
 			return uuid.Nil, nil, errors.New("ca: peer presented no certificate")
+		}
+		mu.Lock()
+		known := proven[string(rawCerts[0])]
+		mu.Unlock()
+		if leaf := known.leaf; leaf != nil {
+			at, err := judgedAt(leaf)
+			// A time either certificate is not valid at falls through to the
+			// checks below, which say so.
+			if err == nil && !at.Before(leaf.NotBefore) && !at.Before(caCert.NotBefore) && !at.After(caCert.NotAfter) {
+				return known.id, leaf, nil
+			}
 		}
 		leaf, err := x509.ParseCertificate(rawCerts[0])
 		if err != nil {
@@ -114,12 +151,9 @@ func VerifyChain(caCertPEM []byte, now func() time.Time) (func(rawCerts [][]byte
 			return uuid.Nil, nil, fmt.Errorf("node %s: %w: it is signed with %v", id, ErrNotNodeSignature, leaf.SignatureAlgorithm)
 		}
 
-		at := now()
-		if at.After(leaf.NotAfter) {
-			if at.After(caCert.NotAfter) {
-				return uuid.Nil, nil, fmt.Errorf("ca: certificate for node %s rejected: the cluster CA certificate expired at %v", id, caCert.NotAfter)
-			}
-			at = leaf.NotAfter
+		at, err := judgedAt(leaf)
+		if err != nil {
+			return uuid.Nil, nil, fmt.Errorf("ca: certificate for node %s rejected: %w", id, err)
 		}
 		_, err = leaf.Verify(x509.VerifyOptions{
 			Roots:       roots,
@@ -132,6 +166,14 @@ func VerifyChain(caCertPEM []byte, now func() time.Time) (func(rawCerts [][]byte
 		if !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageServerAuth) || !slices.Contains(leaf.ExtKeyUsage, x509.ExtKeyUsageClientAuth) {
 			return uuid.Nil, nil, fmt.Errorf("ca: certificate for node %s rejected: its extended key usage must include both server and client authentication", id)
 		}
+		mu.Lock()
+		defer mu.Unlock()
+		// Only certificates the CA signed get here: a cluster's nodes' and
+		// their renewals. Starting over bounds what renewals leave behind.
+		if len(proven) >= maxProven {
+			clear(proven)
+		}
+		proven[string(rawCerts[0])] = node{id, leaf}
 		return id, leaf, nil
 	}, nil
 }
