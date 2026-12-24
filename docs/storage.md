@@ -155,7 +155,8 @@ use it now. **Remove** is greyed while a container uses the share.
   - if Homestead crashed, or was killed, a change, such as a rename, that
     was sent and never answered: it may or may not have been made. A
     Homestead that stops, as for an upgrade, first says which changes were
-    made; only one still running after 10 seconds fails.
+    made. Then a change fails only if it still ran after 10 seconds, or if
+    the container's node couldn't reach the share's node within 45 seconds.
 - If the share's node reboots, the container restarts.
 - Changing a share's node, folder or Read only restarts the containers that
   use it.

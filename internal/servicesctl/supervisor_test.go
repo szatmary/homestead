@@ -289,6 +289,24 @@ func TestEnsureReplacesAContainerOfAnotherTag(t *testing.T) {
 	}
 }
 
+// A container that podman can't stop, as one it lists as running whose
+// monitor died, is replaced all the same: the stop only saves its log.
+func TestEnsureReplacesAContainerThatDoesNotStop(t *testing.T) {
+	s := newSupervised(t)
+	s.podman.images[testImage] = true
+	s.podman.container = &fakeContainer{status: "running", image: "localhost/homestead-services:0123456789abcdef"}
+	s.podman.answers["stop "] = fakeAnswer{out: "Error: the container has no monitor\n", code: 125}
+	if err := s.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s.podman.container == nil || s.podman.container.image != testImage {
+		t.Errorf("the container is %+v, want one of %s", s.podman.container, testImage)
+	}
+	if !strings.Contains(s.logs.String(), "level=WARN msg=\"the services container didn't stop") {
+		t.Errorf("the log %q says nothing at Warn of the stop that failed", s.logs)
+	}
+}
+
 // Each build the services ran leaves its image behind as the next replaces
 // it: an Ensure that runs the container removes every image of the
 // services' but its own.

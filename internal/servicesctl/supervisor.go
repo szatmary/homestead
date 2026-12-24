@@ -174,11 +174,13 @@ func (s *Supervisor) ensure(ctx context.Context) error {
 	}
 	if c.status == "running" {
 		// Its log goes with it: what the services said as they stopped is
-		// read first.
+		// read first. The stop is for that alone: the removal stops the
+		// container too, and says why if it can't.
 		if _, err := s.podman(ctx, "stop the container of another image", nil, nil, "stop", "--time="+stopSeconds, containerName); err != nil {
-			return err
+			s.log.Warn("the services container didn't stop, to be replaced: it is removed without its last log lines", "err", err)
+		} else {
+			s.copyLog(ctx, "was stopped, to be replaced")
 		}
-		s.copyLog(ctx, "was stopped, to be replaced")
 	}
 	if exists {
 		if _, err := s.podman(ctx, "remove the container of another image", nil, nil, "rm", "--force", "--time="+stopSeconds, "--ignore", containerName); err != nil {
