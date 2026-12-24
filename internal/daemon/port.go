@@ -7,8 +7,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/quic-go/quic-go/http3"
-
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -22,7 +20,7 @@ import (
 // call and connection to end, before the node releases its store.
 type portServer struct {
 	srv     *http.Server
-	quic    *http3.Server
+	quic    *transport.H3Server
 	endQUIC context.CancelFunc
 	pulls   *http.Server
 	served  *inflight
@@ -59,8 +57,8 @@ func (c *Core) newPortServer(ctx context.Context, handler, pulls http.Handler) *
 // handler: each call's context, which is its connection's, ends when ctx
 // does too, and so does the reading of its body, which a stream passed on to
 // the services blocks in, whatever its context.
-func (c *Core) newQUICServer(ctx context.Context, handler http.Handler) *http3.Server {
-	srv := transport.QUICServer(transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func (c *Core) newQUICServer(ctx context.Context, handler http.Handler) *transport.H3Server {
+	srv := transport.QUICServer(transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock), c.id.CertKey, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCtx, cancel := context.WithCancel(r.Context())
 		defer cancel()
 		defer context.AfterFunc(ctx, func() {

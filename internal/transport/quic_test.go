@@ -22,7 +22,7 @@ import (
 )
 
 // serveQUIC runs srv on a loopback UDP port until the test ends.
-func serveQUIC(t *testing.T, srv *http3.Server) *server {
+func serveQUIC(t *testing.T, srv *H3Server) *server {
 	t.Helper()
 	conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
@@ -51,7 +51,7 @@ func (c *cluster) quicDaemon(t *testing.T, n *node) (*server, *logRecorder) {
 	t.Helper()
 	logged := &logRecorder{}
 	config := ServerTLS(n.source, n.webSource, c.chain(t), slog.New(logged), clock.NewFake(c.now))
-	return serveQUIC(t, QUICServer(config, routes(c.verifier(t)))), logged
+	return serveQUIC(t, QUICServer(config, n.key, routes(c.verifier(t)))), logged
 }
 
 // waitForRecords waits until logged holds at least one record, and fails the

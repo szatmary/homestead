@@ -2,6 +2,8 @@ package transport
 
 import (
 	"context"
+	"crypto/mldsa"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -31,7 +33,8 @@ const (
 	// quicIdleTimeout is how long a connection may hear nothing from its
 	// peer before it closes, failing every call and stream on it: well
 	// inside the 2 minutes for which a storage call is retried, so a client
-	// whose server was killed dials again in time.
+	// whose server is gone dials again in time. One whose server is back
+	// hears so at once (H3Server).
 	quicIdleTimeout = 10 * time.Second
 	// quicKeepAlive is how long a side lets a connection go quiet before it
 	// sends a keep-alive, so a live connection is never idle for
@@ -49,15 +52,41 @@ func QUICConfig() *quic.Config {
 	}
 }
 
+// H3Server is a daemon's HTTP/3 server (QUICServer).
+type H3Server struct {
+	*http3.Server
+	resetKey quic.StatelessResetKey
+}
+
 // QUICServer returns a daemon's HTTP/3 server: handler, over QUIC, with
 // config, which is ServerTLS's, made to offer HTTP/3 alone. Serve it on a UDP
 // socket at the TCP port's number.
-func QUICServer(config *tls.Config, handler http.Handler) *http3.Server {
-	return &http3.Server{
-		TLSConfig:  http3.ConfigureTLSConfig(config),
-		QUICConfig: QUICConfig(),
-		Handler:    handler,
+//
+// certKey is the node's certificate key, the same each time the node starts.
+// From it comes the key of the stateless resets, with which a server answers
+// packets of a connection it doesn't know: one of the node's from before it
+// restarted, whose end the client missed. The client then drops it at once,
+// not after quicIdleTimeout.
+func QUICServer(config *tls.Config, certKey *mldsa.PrivateKey, handler http.Handler) *H3Server {
+	return &H3Server{
+		Server: &http3.Server{
+			TLSConfig:  http3.ConfigureTLSConfig(config),
+			QUICConfig: QUICConfig(),
+			Handler:    handler,
+		},
+		resetKey: sha256.Sum256(append([]byte("homestead QUIC stateless reset"), certKey.Bytes()...)),
 	}
+}
+
+// Serve serves on conn until Shutdown or Close, and takes no connection after
+// that. Those open live on until they end: close conn once Shutdown or Close
+// has returned.
+func (s *H3Server) Serve(conn net.PacketConn) error {
+	ln, err := (&quic.Transport{Conn: conn, StatelessResetKey: &s.resetKey}).ListenEarly(s.TLSConfig, s.QUICConfig)
+	if err != nil {
+		return err
+	}
+	return errors.Join(s.ServeListener(ln), ln.Close())
 }
 
 // NodeH3Client returns the client a node uses to call other nodes over QUIC

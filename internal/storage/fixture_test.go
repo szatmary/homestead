@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -253,6 +254,21 @@ type testPort struct {
 	stop func() // cuts every connection
 	// shutdown stops the port once the answers under way are delivered.
 	shutdown func()
+	// muted has the port send nothing more, as if its packets were lost.
+	muted atomic.Bool
+}
+
+// mutedConn is a UDP socket whose packets sent are lost while muted is set.
+type mutedConn struct {
+	net.PacketConn
+	muted *atomic.Bool
+}
+
+func (c mutedConn) WriteTo(p []byte, to net.Addr) (int, error) {
+	if c.muted.Load() {
+		return len(p), nil
+	}
+	return c.PacketConn.WriteTo(p, to)
 }
 
 // serve runs server as node n's ShareService, behind ServerTLS and
@@ -306,10 +322,10 @@ func (c *testCluster) serveServices(t *testing.T, addr string, n *testNode, regi
 	if err != nil {
 		t.Fatal(err)
 	}
-	h3 := transport.QUICServer(config, transport.RequireNode(c.verify, false, wrap(mux)))
-	var serving sync.WaitGroup
-	serving.Go(func() { _ = h3.Serve(udp) })
+	h3 := transport.QUICServer(config, n.cert.PrivateKey.(*mldsa.PrivateKey), transport.RequireNode(c.verify, false, wrap(mux)))
 	port := &testPort{addr: udp.LocalAddr().String()}
+	var serving sync.WaitGroup
+	serving.Go(func() { _ = h3.Serve(mutedConn{udp, &port.muted}) })
 	port.stop = sync.OnceFunc(func() {
 		_ = h3.Close()
 		_ = udp.Close()
