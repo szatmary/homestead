@@ -9,8 +9,8 @@ import (
 // When the services fail, the Services row says to see the daemon's log
 // (seeTheLog), and the daemon's log gets the last lines the services wrote,
 // with why it copied them: once each time the container is found stopped
-// (noteStopped), and once each time the services stop answering
-// (noteSilent). The container keeps its log as a workload's is kept, in
+// (noteStopped), once each time the services stop answering (noteSilent),
+// and once they have stopped to be replaced (ensure). The container keeps its log as a workload's is kept, in
 // podman's k8s-file, capped at logMaxSize, which podman logs reads.
 
 const (

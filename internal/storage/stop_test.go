@@ -239,6 +239,7 @@ func TestStopWithoutAwait(t *testing.T) {
 		if took := time.Since(start); took < noticeLimit || took > 2*noticeLimit {
 			t.Errorf("the server stopped after %v, want %v", took, noticeLimit)
 		}
+		s.wantLogged(t, false, "didn't ask", "unasked=1")
 	})
 	t.Run("only waits", func(t *testing.T) {
 		t.Parallel()
@@ -342,4 +343,51 @@ func TestUpdateTwice(t *testing.T) {
 		}
 	}
 	wantWorking(t, r, breaks)
+}
+
+// A daemon that passes the calls on restarts, its connection's end lost on
+// the way, and then the services behind it stop. An append sent over the dead
+// connection never ran: the node learns so from the services' notice, which
+// waits for it, and the append runs once, in the next services. The node
+// finds the connection dead as soon as the new daemon answers.
+func TestStopWaitsForALostConnection(t *testing.T) {
+	for what, tc := range map[string]struct {
+		unheard time.Duration // how long the new daemon's answers are lost
+		within  time.Duration
+	}{
+		"the new daemon answers at once": {0, 5 * time.Second},
+		"its first handshakes fail":      {12 * time.Second, noticeLimit},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			s := newShareTest(t)
+			r, breaks := s.openRemote(t)
+			log := create(t, r, "log", &pb.FileOpenFlags{Write: true, Append: true})
+			mustCall(t, r, writeAt(log, 0, "one\n"))
+			s.port.muted.Store(true)
+			s.port.stop()
+			done := make(chan *pb.FileCallResponse, 1)
+			go func() { done <- r.call(writeAt(log, 0, "two\n")) }()
+			time.Sleep(retryPause / 4) // it is sent to no one
+			s.port = s.cluster.serveAt(t, s.port.addr, s.hub, s.server)
+			s.port.muted.Store(tc.unheard > 0)
+			port := s.port
+			time.AfterFunc(tc.unheard, func() { port.muted.Store(false) })
+			start := time.Now()
+			s.stopServer(10 * time.Second)
+			if took := time.Since(start); took >= tc.within {
+				t.Errorf("the server stopped after %v, want its node to have its notice within %v", took, tc.within)
+			}
+			s.port.shutdown()
+			s.server.SetView(nil)
+			s.start(t, s.media())
+			if got := syscall.Errno((<-done).GetErrno()); got != 0 {
+				t.Errorf("an append sent over a dead connection = %v, want success", got)
+			}
+			s.wantLogged(t, false, "was resumed", "notice=true")
+			mustCall(t, r, writeAt(log, 0, "three\n"))
+			wantInFolder(t, s.folder, "log", "one\ntwo\nthree\n")
+			wantWorking(t, r, breaks)
+		})
+	}
 }

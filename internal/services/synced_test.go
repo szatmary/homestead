@@ -276,7 +276,8 @@ type shareSession struct {
 }
 
 // openShare opens caller's session of /data in app1 on n, once n's copy in
-// charge serves it.
+// charge serves it, and asks for the services' notice as they stop, which
+// they wait for, as the storage-client does.
 func (n *testNode) openShare(t *testing.T, caller uuid.UUID) *shareSession {
 	t.Helper()
 	s := &shareSession{t: t, client: n.shareClient(caller)}
@@ -291,6 +292,10 @@ func (n *testNode) openShare(t *testing.T, caller uuid.UUID) *shareSession {
 		s.session = resp.GetSession()
 		return true
 	})
+	go func() {
+		// Not t.Context(): the services stop as the test cleans up, after it.
+		_, _ = s.client.AwaitStop(context.Background(), &pb.ShareServiceAwaitStopRequest{ShareId: records.SyncedShareID(testContainer, testPath).String(), Session: s.session})
+	}()
 	return s
 }
 

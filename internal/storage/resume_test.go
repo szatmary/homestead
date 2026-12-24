@@ -380,6 +380,7 @@ func TestUnknownCallGetsEIO(t *testing.T) {
 			if got := syscall.Errno((<-done).GetErrno()); got != tc.want {
 				t.Errorf("%s whose answer was lost = %v, want %v", what, got, tc.want)
 			}
+			s.wantLogged(t, tc.want == 0, "a call that may have run fails", "op="+req.GetOp().String(), "no notice")
 			if req.GetHandle() == appended {
 				wantInFolder(t, s.folder, "log", "once")
 			}

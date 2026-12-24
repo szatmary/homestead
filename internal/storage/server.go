@@ -97,10 +97,14 @@ func NewShareServer(ownDirs []string, mayCheck func(node uuid.UUID) bool, log *s
 }
 
 // noticeLimit is how long a server that stops waits, once it has finished
-// its calls, for each node to ask which of them ran: a node whose
-// connection was cut asks again after retryPause. It bounds that step of
-// the shutdown, not a file call stuck in the file system.
-const noticeLimit = 10 * time.Second
+// its calls, for each node to ask which of them ran. A node may have to
+// connect again first, as when the daemon that passes its calls on has just
+// restarted too: the limit gives it the 10 seconds after which it finds its
+// connection dead (transport.QUICConfig), and then five tries, of a
+// 5-second handshake and a retryPause each. A node that isn't there holds the
+// stop up for all of it, while the others' calls wait. It bounds that step
+// of the shutdown, not a file call stuck in the file system.
+const noticeLimit = 45 * time.Second
 
 // errStopping is why a server that stops refuses a call.
 var errStopping = errors.New("storage: the share's server is stopping")
@@ -131,16 +135,21 @@ func (s *ShareServer) Stop(ctx context.Context) {
 		sessions = slices.AppendSeq(sessions, maps.Values(byNode))
 	}
 	s.mu.Unlock()
-	limit := time.NewTimer(noticeLimit)
-	defer limit.Stop()
+	limit, cancel := context.WithTimeout(context.Background(), noticeLimit)
+	defer cancel()
+	unasked := 0
 	for _, sess := range sessions {
 		select {
 		case <-sess.hasNotice:
 		case <-sess.ended:
-		case <-limit.C:
-			s.log.Warn("storage: a node didn't ask which of its calls ran, as its share's server stopped", "limit", noticeLimit)
-			return
+		case <-limit.Done():
+			if !sess.settled() {
+				unasked++
+			}
 		}
+	}
+	if unasked > 0 {
+		s.log.Warn("storage: nodes didn't ask which of their calls ran, as their shares' server stopped: a call of theirs may fail", "sessions", len(sessions), "unasked", unasked, "limit", noticeLimit)
 	}
 }
 

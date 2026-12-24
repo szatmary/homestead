@@ -35,9 +35,11 @@ const macAccount = "_homestead"
 // label is the launchd daemon's name.
 const label = "org.homestead.daemon"
 
-// exitTimeOut is how long launchd gives the daemon to stop before it kills
-// it (launchdPlist's ExitTimeOut).
-const exitTimeOut = 60 * time.Second
+// stopLimit is how long systemd (systemdUnit's TimeoutStopSec) and launchd
+// (launchdPlist's ExitTimeOut) give the daemon to stop before they kill it:
+// above its own bound of 60 seconds, in which it finishes the file calls of
+// its shares, and tells their nodes which ran (daemon's shareCallsLimit).
+const stopLimit = 90 * time.Second
 
 // fileMode is the mode of each file install writes, the service's unit and
 // /etc/fuse.conf: root writes it, and every user may read it, as launchd
@@ -384,7 +386,8 @@ func (h Host) checkRootsOnly(what, path string, euid int) error {
 // systemdUnit is the systemd unit that runs `homestead daemon --data-dir
 // dataDir`, with the binary at binaryPath, as the homestead account, whose
 // user ID is uid, from boot, after the network is up, and again five seconds
-// after it stops, however it stopped. The pause keeps a daemon that fails as
+// after it stops, however it stopped. A stop gets stopLimit: systemd's own
+// is shorter on some systems. The pause keeps a daemon that fails as
 // it starts from reaching systemd's start limit, after which systemd would
 // stop restarting it. The daemon talks to the account's systemd user manager,
 // which its containers run in, so the unit names that manager's runtime
@@ -407,6 +410,7 @@ UMask=0077
 ExecStart=` + systemdWord(binaryPath) + " daemon --data-dir " + systemdWord(dataDir) + `
 Restart=always
 RestartSec=5s
+TimeoutStopSec=` + strconv.Itoa(int(stopLimit/time.Second)) + `s
 
 [Install]
 WantedBy=multi-user.target
@@ -430,8 +434,7 @@ func systemdWord(s string) string {
 // boot, and again whenever it stops. Its stderr goes to crashLogPath: launchd
 // discards a daemon's output unless it is told where to write it. The daemon
 // writes nothing to stdout, so launchd is given no file for it. A stop gets
-// 60 seconds, in which the daemon finishes the file calls of its shares:
-// launchd's own limit may be shorter.
+// stopLimit: launchd's own may be shorter.
 func launchdPlist(binaryPath, dataDir string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -460,7 +463,7 @@ func launchdPlist(binaryPath, dataDir string) string {
 	<key>KeepAlive</key>
 	<true/>
 	<key>ExitTimeOut</key>
-	<integer>` + strconv.Itoa(int(exitTimeOut/time.Second)) + `</integer>
+	<integer>` + strconv.Itoa(int(stopLimit/time.Second)) + `</integer>
 	<key>StandardErrorPath</key>
 	<string>` + crashLogPath + `</string>
 </dict>

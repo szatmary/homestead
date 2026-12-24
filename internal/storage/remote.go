@@ -260,7 +260,7 @@ func openRemoteShare(ctx context.Context, h *http.Client, sh *pb.StorageShare, l
 	calls, endCalls := context.WithCancel(ctx)
 	r := &remoteShare{
 		service: NewShareClient(h, "https://"+sh.GetAddress()), node: uuid.MustParse(sh.GetNodeId()), nodeName: sh.GetNodeName(), share: sh.GetId(),
-		log: log.With("share", sh.GetName()), onBreak: onBreak, noAnswerFor: noAnswerFor, notReadyFor: notReadyFor,
+		log: log.With("share", sh.GetId()), onBreak: onBreak, noAnswerFor: noAnswerFor, notReadyFor: notReadyFor,
 		calls: calls, endCalls: endCalls, files: openedFiles{open: map[uint64]*openedFile{}},
 	}
 	sess, err := r.openSession()
@@ -429,6 +429,14 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 		// The one place that decides whether a call goes on to another
 		// session: none that would be applied twice does.
 		if mayHaveRun && !repeatable(req, c.appends) {
+			why := "its answer was lost, and the server gave no notice"
+			switch err {
+			case nil:
+				why = "the file it opened went with its session"
+			case errStopped:
+				why = "it still ran as the server stopped"
+			}
+			r.log.Warn("storage: a call that may have run fails, as its share's session ended", "op", req.GetOp(), "why", why)
 			return errnoResponse(syscall.EIO)
 		}
 	}
@@ -650,10 +658,10 @@ func (r *remoteShare) reopenFiles(sess *remoteSession, o *outage) error {
 			if sess.notice != nil {
 				return errStopped
 			}
+			r.log.Info("storage: a share's session ended, as its server restarts, and was resumed", "files", len(r.files.open), "notice", r.session.notice != nil)
 			r.session = sess
 			close(r.resumed)
 			r.resumed = nil
-			r.log.Info("storage: a share's session ended, as its server restarts, and was resumed", "files", len(r.files.open))
 			return nil
 		}
 		path := f.path

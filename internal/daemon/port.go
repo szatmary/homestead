@@ -97,9 +97,9 @@ func (c *Core) stopPort(p *portServer, final bool) error {
 
 // shareCallsLimit bounds how long a node that stops waits for the file calls
 // other nodes have running in its shares. With the notices after it
-// (storage.ShareServer.Stop) and shutdownLimit, the shutdown steps take 25
-// seconds at most of what systemd (90 seconds, or 45 on some systems) and
-// launchd (service.launchdPlist) give the daemon. That bounds those steps,
+// (storage.ShareServer.Stop) and shutdownLimit, the shutdown steps take 60
+// seconds at most of what systemd and launchd give the daemon
+// (service.stopLimit). That bounds those steps,
 // not a file call stuck in the file system.
 const shareCallsLimit = 10 * time.Second
 

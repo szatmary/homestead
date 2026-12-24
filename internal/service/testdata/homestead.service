@@ -14,6 +14,7 @@ UMask=0077
 ExecStart=/usr/local/bin/homestead daemon --data-dir /var/lib/homestead
 Restart=always
 RestartSec=5s
+TimeoutStopSec=90s
 
 [Install]
 WantedBy=multi-user.target

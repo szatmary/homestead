@@ -55,12 +55,12 @@ const (
 	// stopSeconds is how long podman waits for the services to stop, as it
 	// stops their container to replace or remove it, before it kills them:
 	// above their own bound, the file calls running (10 s), the notices of
-	// which ran (10 s), a copy in charge's drain of its streams (30 s), a
+	// which ran (45 s), a copy in charge's drain of its streams (30 s), a
 	// hold of its calls (2 s), and the calls' grace (5 s), so that they
 	// close their copies clean, and the next start needs no catch-up. That
 	// bound covers the shutdown steps, not a file call stuck in the file
 	// system.
-	stopSeconds = "90"
+	stopSeconds = "120"
 	// port is the services' port in the container, which it publishes on
 	// the machine's 127.0.0.1 alone, and portURL the daemon's URL of it.
 	port    = "7444"
@@ -171,6 +171,14 @@ func (s *Supervisor) ensure(ctx context.Context) error {
 	}
 	if err := s.ensureImage(ctx, image); err != nil {
 		return err
+	}
+	if c.status == "running" {
+		// Its log goes with it: what the services said as they stopped is
+		// read first.
+		if _, err := s.podman(ctx, "stop the container of another image", nil, nil, "stop", "--time="+stopSeconds, containerName); err != nil {
+			return err
+		}
+		s.copyLog(ctx, "was stopped, to be replaced")
 	}
 	if exists {
 		if _, err := s.podman(ctx, "remove the container of another image", nil, nil, "rm", "--force", "--time="+stopSeconds, "--ignore", containerName); err != nil {

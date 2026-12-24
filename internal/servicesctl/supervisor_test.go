@@ -270,12 +270,16 @@ func TestEnsureReplacesAContainerOfAnotherTag(t *testing.T) {
 	}
 	var changes []string
 	for _, l := range lines(s.podman.take()) {
-		if strings.HasPrefix(l, "rm ") || strings.HasPrefix(l, "run ") {
+		switch strings.Fields(l)[0] {
+		case "stop", "logs", "rm", "run":
 			changes = append(changes, strings.Fields(l)[0])
 		}
 	}
-	if !slices.Equal(changes, []string{"rm", "run"}) {
-		t.Errorf("Ensure's changes = %q, want rm, then run", changes)
+	if want := []string{"stop", "logs", "rm", "run"}; !slices.Equal(changes, want) {
+		t.Errorf("Ensure's changes = %q, want %q", changes, want)
+	}
+	if !strings.Contains(s.logs.String(), `line="the services stopped"`) {
+		t.Errorf("the log %q holds nothing of what the services said as they stopped", s.logs)
 	}
 	if s.podman.container == nil || s.podman.container.image != testImage {
 		t.Errorf("the container is %+v, want one of %s", s.podman.container, testImage)
@@ -510,7 +514,7 @@ func TestRemoveKeepsTheVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := lines(s.podman.take())
-	if !slices.Contains(calls, "rm --force --time=90 --ignore homestead-services") {
+	if !slices.Contains(calls, "rm --force --time=120 --ignore homestead-services") {
 		t.Errorf("Remove's calls %q remove no container", calls)
 	}
 	if s.podman.container != nil || !s.podman.volume {
@@ -987,17 +991,17 @@ func TestTheServicesGetTimeToStopCleanly(t *testing.T) {
 		t.Fatal(err)
 	}
 	taken := s.podman.take()
-	if calls := lines(taken); !slices.Contains(calls, "rm --force --time=90 --ignore homestead-services") {
-		t.Errorf("the replacement's calls %q remove the old container without --time=90", calls)
+	if calls := lines(taken); !slices.Contains(calls, "stop --time=120 homestead-services") {
+		t.Errorf("the replacement's calls %q stop the old container without --time=120", calls)
 	}
-	if run := strings.Join(named(taken, "run")[0].args, " "); !strings.Contains(run, "--stop-timeout=90") {
-		t.Errorf("the run's args %q hold no --stop-timeout=90", run)
+	if run := strings.Join(named(taken, "run")[0].args, " "); !strings.Contains(run, "--stop-timeout=120") {
+		t.Errorf("the run's args %q hold no --stop-timeout=120", run)
 	}
 	for _, c := range []struct {
 		keepVolume bool
 		rm         string
 	}{
-		{true, "rm --force --time=90 --ignore homestead-services"},
+		{true, "rm --force --time=120 --ignore homestead-services"},
 		{false, "rm --force --time=0 --ignore homestead-services"},
 	} {
 		if err := s.Ensure(t.Context()); err != nil {

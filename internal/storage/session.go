@@ -73,6 +73,19 @@ func (s *session) end() error {
 	return s.files.close()
 }
 
+// settled reports whether the node has had the server's notice, or the
+// session has ended.
+func (s *session) settled() bool {
+	select {
+	case <-s.hasNotice:
+		return true
+	case <-s.ended:
+		return true
+	default:
+		return false
+	}
+}
+
 // begin marks a call as running: the session isn't unused until it ends.
 func (s *session) begin() {
 	s.mu.Lock()

@@ -20,6 +20,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
+	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -39,6 +40,23 @@ type shareTest struct {
 	folder   string
 	nodeName string
 	numbered atomic.Uint64 // the number of the last call made
+	lines    logtest.Lines // what hub1's servers log, and the shares opened with openRemote
+}
+
+// wantLogged fails the test unless one line logged since the last look holds
+// each of parts, or none does, with none set.
+func (s *shareTest) wantLogged(t *testing.T, none bool, parts ...string) {
+	t.Helper()
+	lines := s.lines.Take()
+	n := 0
+	for _, line := range lines {
+		if !slices.ContainsFunc(parts, func(p string) bool { return !strings.Contains(line, p) }) {
+			n++
+		}
+	}
+	if want := map[bool]int{false: 1, true: 0}[none]; n != want {
+		t.Errorf("logged %q, of which %d hold %q; want %d", lines, n, parts, want)
+	}
 }
 
 func newShareTest(t *testing.T) *shareTest {
@@ -56,7 +74,7 @@ func newShareTest(t *testing.T) *shareTest {
 
 // newServer returns hub1's ShareService, as hub1 makes it as it starts.
 func (s *shareTest) newServer() *ShareServer {
-	return NewShareServer(nodefiles.OwnDirs(s.hub.dir), func(node uuid.UUID) bool { return node == s.b.id }, slog.New(slog.DiscardHandler))
+	return NewShareServer(nodefiles.OwnDirs(s.hub.dir), func(node uuid.UUID) bool { return node == s.b.id }, slog.New(&s.lines))
 }
 
 // client is node n's client of hub1's ShareService, and a context for its

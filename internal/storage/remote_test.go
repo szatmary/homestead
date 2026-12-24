@@ -31,7 +31,7 @@ func (s *shareTest) remoteMedia() *pb.StorageShare {
 func (s *shareTest) openRemote(t *testing.T) (*remoteShare, *atomic.Int32) {
 	t.Helper()
 	breaks := &atomic.Int32{}
-	r, err := openRemoteShare(t.Context(), s.a.h3Client(), s.remoteMedia(), slog.New(slog.DiscardHandler), func() { breaks.Add(1) })
+	r, err := openRemoteShare(t.Context(), s.a.h3Client(), s.remoteMedia(), slog.New(&s.lines), func() { breaks.Add(1) })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -34,7 +34,7 @@ const servicesVersion = "v0.0.0-20261201090000-0123456789ab"
 // it stops their container to replace or remove it, before it kills them:
 // the stop timeout the supervisor gives it (servicesctl). A removal that
 // deletes their data kills them at once.
-const podmanStopTimeout = 60 * time.Second
+const podmanStopTimeout = 120 * time.Second
 
 // servicesContainer is a machine's services container
 // (daemon.ServicesSupervisor), which outlasts the node's restarts, as the

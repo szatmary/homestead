@@ -35,11 +35,11 @@ const inProgress = 36
 
 // unloadPoll and unloadWait are how often, and for how long, bootout asks
 // whether launchd has finished removing the daemon: longer than launchd
-// gives it to stop before it kills it (exitTimeOut). They are variables so
+// gives it to stop before it kills it (stopLimit). They are variables so
 // that tests can shorten them.
 var (
 	unloadPoll = 100 * time.Millisecond
-	unloadWait = exitTimeOut + 10*time.Second
+	unloadWait = stopLimit + 10*time.Second
 )
 
 // exitError is the error of a command that exited with a status, as an

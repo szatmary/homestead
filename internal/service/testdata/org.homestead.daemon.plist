@@ -25,7 +25,7 @@
 	<key>KeepAlive</key>
 	<true/>
 	<key>ExitTimeOut</key>
-	<integer>60</integer>
+	<integer>90</integer>
 	<key>StandardErrorPath</key>
 	<string>/Library/Logs/Homestead/homestead.crash.log</string>
 </dict>
