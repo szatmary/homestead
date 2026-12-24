@@ -223,6 +223,31 @@ func TestInstallOnAMacWaitsForLaunchdToUnloadTheDaemon(t *testing.T) {
 	}
 }
 
+// A bootout that exits "Operation now in progress", as of a daemon that
+// takes a while to stop, is waited for as one that succeeded.
+func TestInstallOnAMacWaitsForABootoutInProgress(t *testing.T) {
+	shortenUnloadWait(t, time.Millisecond, time.Minute)
+	f := newFakeMac(t)
+	f.users[macAccount] = macAccountLine
+	f.bootoutErr, f.known = exitStatus(36), 1
+	f.install(t)
+	want := []string{
+		"launchctl bootout system/org.homestead.daemon",
+		"launchctl print system/org.homestead.daemon",
+		"launchctl print system/org.homestead.daemon",
+		"launchctl bootstrap system /Library/LaunchDaemons/org.homestead.daemon.plist",
+	}
+	var got []string
+	for _, c := range f.commands {
+		if strings.HasPrefix(c, "launchctl") {
+			got = append(got, c)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the launchctl commands were\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // A job that launchd never lets go is an error that names the label and the
 // wait, and nothing is bootstrapped.
 func TestInstallOnAMacFailsWhenLaunchdKeepsTheDaemon(t *testing.T) {
@@ -383,7 +408,7 @@ func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
 	if err := Uninstall(context.Background(), f.Host); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"launchctl bootout system/org.homestead.daemon", "dscl . -read /Users/_homestead NFSHomeDirectory"}; !slices.Equal(f.commands, want) {
+	if want := []string{"launchctl bootout system/org.homestead.daemon", "launchctl print system/org.homestead.daemon", "dscl . -read /Users/_homestead NFSHomeDirectory"}; !slices.Equal(f.commands, want) {
 		t.Errorf("the commands were %q, want %q", f.commands, want)
 	}
 	if _, err := os.Stat(f.path(unitPath)); !errors.Is(err, os.ErrNotExist) {

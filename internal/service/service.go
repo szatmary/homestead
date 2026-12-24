@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 )
 
@@ -33,6 +34,10 @@ const macAccount = "_homestead"
 
 // label is the launchd daemon's name.
 const label = "org.homestead.daemon"
+
+// exitTimeOut is how long launchd gives the daemon to stop before it kills
+// it (launchdPlist's ExitTimeOut).
+const exitTimeOut = 60 * time.Second
 
 // fileMode is the mode of each file install writes, the service's unit and
 // /etc/fuse.conf: root writes it, and every user may read it, as launchd
@@ -455,7 +460,7 @@ func launchdPlist(binaryPath, dataDir string) string {
 	<key>KeepAlive</key>
 	<true/>
 	<key>ExitTimeOut</key>
-	<integer>60</integer>
+	<integer>` + strconv.Itoa(int(exitTimeOut/time.Second)) + `</integer>
 	<key>StandardErrorPath</key>
 	<string>` + crashLogPath + `</string>
 </dict>

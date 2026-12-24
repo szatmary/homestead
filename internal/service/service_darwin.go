@@ -28,12 +28,18 @@ const notLoaded = 3
 // does not know: 113, "Could not find service".
 const unknownService = 113
 
-// unloadPoll and unloadWait are how often, and for how long, install asks
-// whether launchd has finished removing the daemon it booted out. They are
-// variables so that tests can shorten them.
+// inProgress is launchctl bootout's exit status for a service that launchd
+// is still removing, as one that takes a while to stop: 36, "Operation now
+// in progress".
+const inProgress = 36
+
+// unloadPoll and unloadWait are how often, and for how long, bootout asks
+// whether launchd has finished removing the daemon: longer than launchd
+// gives it to stop before it kills it (exitTimeOut). They are variables so
+// that tests can shorten them.
 var (
 	unloadPoll = 100 * time.Millisecond
-	unloadWait = 10 * time.Second
+	unloadWait = exitTimeOut + 10*time.Second
 )
 
 // exitError is the error of a command that exited with a status, as an
@@ -59,15 +65,8 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 		return err
 	}
 	// A daemon that is not loaded, as at the first install, has nothing to
-	// boot out, and nothing to wait for. One that was loaded is still known
-	// to launchd for a moment after bootout returns, and a bootstrap then
-	// fails with an input/output error.
-	switch err := h.run(ctx, "launchctl", "bootout", "system/"+label); {
-	case err == nil:
-		if err := awaitUnloaded(ctx, h); err != nil {
-			return err
-		}
-	default:
+	// boot out.
+	if err := bootout(ctx, h); err != nil {
 		if exit, ok := errors.AsType[exitError](err); !ok || exit.ExitCode() != notLoaded {
 			return err
 		}
@@ -76,6 +75,18 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 		return err
 	}
 	return h.run(ctx, "launchctl", "bootstrap", "system", unitPath)
+}
+
+// bootout boots the daemon out of launchd's system domain, and waits until
+// launchd has removed it: it is still known to launchd for a while after
+// bootout returns, and a bootstrap then fails with an input/output error.
+func bootout(ctx context.Context, h Host) error {
+	if err := h.run(ctx, "launchctl", "bootout", "system/"+label); err != nil {
+		if exit, ok := errors.AsType[exitError](err); !ok || exit.ExitCode() != inProgress {
+			return err
+		}
+	}
+	return awaitUnloaded(ctx, h)
 }
 
 // awaitUnloaded waits until launchd no longer knows the daemon. launchctl
@@ -114,7 +125,7 @@ func uninstall(ctx context.Context, h Host) error {
 	case err != nil:
 		return fmt.Errorf("service: check for an installed service: %w", err)
 	}
-	if err := h.run(ctx, "launchctl", "bootout", "system/"+label); err != nil {
+	if err := bootout(ctx, h); err != nil {
 		return fmt.Errorf("service: launchd did not unload the service: if it is not loaded, as launchctl print system/%s tells, remove %s by hand: %w", label, unitPath, err)
 	}
 	if err := removeFile(h.path(unitPath)); err != nil {
