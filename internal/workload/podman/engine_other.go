@@ -70,6 +70,8 @@ func (engine) PortStart(context.Context) (uint16, error)           { return 0, n
 func (engine) Refusals(context.Context) (workload.Refusals, error) { return nil, errNotLinux }
 func (engine) Start(context.Context, string, bool) error           { return errNotLinux }
 func (engine) StartStorageClient(context.Context) error            { return errNotLinux }
+func (engine) StorageClientOutdated(context.Context) (bool, error) { return false, errNotLinux }
+func (engine) RestartStorageClient(context.Context) error          { return errNotLinux }
 func (engine) State(context.Context, string) (workload.UnitState, error) {
 	return workload.UnitState{}, errNotLinux
 }

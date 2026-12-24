@@ -23,6 +23,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/quadlet"
@@ -48,7 +49,8 @@ func writeErase(t *testing.T, core *Core, name string, created time.Time) {
 
 // fakeStorageClient is a storage-client's StorageClientService: Sync answers
 // for each mount the status set for its container, and the statuses of
-// others, mounts it is letting go of.
+// others, mounts it is letting go of. It reports storage.Revision, or none
+// while old, as a build from before the revision does.
 type fakeStorageClient struct {
 	pbconnect.UnimplementedStorageClientServiceHandler
 
@@ -56,13 +58,28 @@ type fakeStorageClient struct {
 	statuses map[string]*pb.StorageMountStatus // by container
 	others   []*pb.StorageMountStatus
 	synced   [][]*pb.StorageMount // each Sync's mounts
+	old      bool
+}
+
+// revisionLocked is what f reports as its storage revision. f.mu is held.
+func (f *fakeStorageClient) revisionLocked() uint32 {
+	if f.old {
+		return 0
+	}
+	return storage.Revision
+}
+
+func (f *fakeStorageClient) Status(context.Context, *pb.StorageClientServiceStatusRequest) (*pb.StorageClientServiceStatusResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &pb.StorageClientServiceStatusResponse{Mounts: f.others, Revision: f.revisionLocked()}, nil
 }
 
 func (f *fakeStorageClient) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.synced = append(f.synced, req.GetMounts())
-	resp := &pb.StorageClientServiceSyncResponse{Mounts: f.others}
+	resp := &pb.StorageClientServiceSyncResponse{Mounts: f.others, Revision: f.revisionLocked()}
 	for _, m := range req.GetMounts() {
 		st, ok := f.statuses[m.GetContainer()]
 		if !ok {
@@ -74,15 +91,15 @@ func (f *fakeStorageClient) Sync(_ context.Context, req *pb.StorageClientService
 	return resp, nil
 }
 
-// hungStorageClient is a storage-client that never answers Sync until the
-// call's context ends. It sends each call it takes on calls.
+// hungStorageClient is a storage-client that never answers Status, the first
+// call of a pass, until the call's context ends. It sends each call it takes on calls.
 type hungStorageClient struct {
 	pbconnect.UnimplementedStorageClientServiceHandler
 	calls chan string
 }
 
-func (h *hungStorageClient) Sync(ctx context.Context, _ *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
-	h.calls <- "Sync"
+func (h *hungStorageClient) Status(ctx context.Context, _ *pb.StorageClientServiceStatusRequest) (*pb.StorageClientServiceStatusResponse, error) {
+	h.calls <- "Status"
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -284,7 +301,7 @@ func TestHungStorageClientBlocksOnlyFolderContainers(t *testing.T) {
 	select {
 	case <-client.calls:
 	case <-time.After(wait):
-		t.Fatalf("the storage-client wasn't synced within %v", wait)
+		t.Fatalf("the storage-client wasn't asked within %v", wait)
 	}
 	fake.Advance(storageClientTimeout)
 	var statuses []workload.Status
@@ -342,9 +359,9 @@ func TestStorageClientStartFailureBlocksNothing(t *testing.T) {
 	wantOneLogLine(t, lines, "WARN", "the test's D-Bus read failed")
 }
 
-// A pass that starts the storage-client anew, as after an update, starts no
-// container with folders. The engine's start returns once the new client
-// answers, and Mount syncs only then: the answer is the new client's, which
+// A pass that restarts the storage-client, as after an update that raised the
+// storage revision, starts no container with folders. The engine's restart
+// returns once the new client answers, and Mount syncs only then: the answer is the new client's, which
 // has mounted nothing yet, never the old one's READY. The container starts
 // once the new client reads READY.
 func TestFoldersWaitForTheNewStorageClient(t *testing.T) {
@@ -353,17 +370,17 @@ func TestFoldersWaitForTheNewStorageClient(t *testing.T) {
 	ready := func() *pb.StorageMountStatus {
 		return &pb.StorageMountStatus{State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, ReadySince: timestamppb.New(start)}
 	}
-	stopOld := serveStorageClient(t, dir, &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{"web": ready()}})
+	stopOld := serveStorageClient(t, dir, &fakeStorageClient{old: true, statuses: map[string]*pb.StorageMountStatus{"web": ready()}})
 	fresh := &fakeStorageClient{statuses: map[string]*pb.StorageMountStatus{
 		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_PENDING},
 	}}
 	engine := engineOf(core)
-	engine.During("StartStorageClient", func(context.Context) error {
+	engine.During("RestartStorageClient", func(context.Context) error {
 		stopOld()
 		if _, err := listenStorageClient(t, dir, fresh); err != nil {
 			return err
 		}
-		engine.During("StartStorageClient", nil) // it runs this program now
+		engine.During("RestartStorageClient", nil)
 		return nil
 	})
 
@@ -392,7 +409,7 @@ func TestFoldersWaitForTheNewStorageClient(t *testing.T) {
 
 	webIs(workload.StateBlocked, "waiting for its storage")
 	if calls := engine.Take(); slices.Contains(calls, "Start web") || slices.Contains(calls, "Restart web") {
-		t.Fatalf("as the storage-client started anew, the engine's calls are %q, want web not started", calls)
+		t.Fatalf("as the storage-client was restarted, the engine's calls are %q, want web not started", calls)
 	}
 
 	fresh.mu.Lock()
@@ -400,6 +417,78 @@ func TestFoldersWaitForTheNewStorageClient(t *testing.T) {
 	fresh.mu.Unlock()
 	fake.Advance(workload.PassInterval)
 	webIs(workload.StateRunning, "")
+}
+
+// A storage-client is restarted only for another storage revision, before it
+// is told anything, or, running another program, once it holds no mount.
+// Until then the Doctor says that it is old.
+func TestWhenTheStorageClientIsRestarted(t *testing.T) {
+	releasing := []*pb.StorageMountStatus{{Container: "app1", State: pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING}}
+	ready := map[string]*pb.StorageMountStatus{
+		"web": {State: pb.StorageMountState_STORAGE_MOUNT_STATE_READY, ReadySince: timestamppb.New(start)},
+	}
+	folders := []workload.Spec{folderSpec("web")}
+	none := []workload.Spec{{Name: "plain"}}
+	row := doctor.Check{Name: "Storage", OK: true, Note: true, Found: "old version, until restart"}
+	for _, tc := range []struct {
+		name     string
+		old      bool // the client reports no revision
+		outdated bool // it runs another program
+		list     []workload.Spec
+		others   []*pb.StorageMountStatus
+		restarts []int // the Syncs before each restart
+		row      bool
+	}{
+		{name: "current", list: folders},
+		{name: "outdated, a mount", outdated: true, list: folders, row: true},
+		{name: "another revision", old: true, outdated: true, list: folders, restarts: []int{0}},
+		{name: "outdated, no folders", outdated: true, list: none, restarts: []int{1}},
+		{name: "outdated, a mount releasing", outdated: true, list: none, others: releasing, row: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			core, dir := folderCore(t, clock.NewFake(start))
+			f := &fakeStorageClient{old: tc.old, statuses: ready, others: tc.others}
+			serveStorageClient(t, dir, f)
+			engine := engineOf(core)
+			engine.SetStorageClientOutdated(tc.outdated)
+			var restarts []int
+			engine.During("RestartStorageClient", func(context.Context) error {
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				restarts = append(restarts, len(f.synced))
+				f.old = false
+				return nil
+			})
+			for range 2 {
+				if _, err := core.folders.Mount(t.Context(), tc.list); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !slices.Equal(restarts, tc.restarts) {
+				t.Errorf("the storage-client was restarted after %v Syncs, want %v", restarts, tc.restarts)
+			}
+			shown := slices.ContainsFunc(core.selfStatus().Checks, row.Equal)
+			if shown != tc.row {
+				t.Errorf("the Doctor's row is shown: %v, want %v; its checks are %+v", shown, tc.row, core.selfStatus().Checks)
+			}
+		})
+	}
+}
+
+// A storage-client of another revision that can't be restarted is told
+// nothing: the pass fails.
+func TestStorageClientOfAnotherRevisionIsToldNothing(t *testing.T) {
+	core, dir := folderCore(t, clock.NewFake(start))
+	f := &fakeStorageClient{old: true}
+	serveStorageClient(t, dir, f)
+	failed := errors.New("the test's stop failed")
+	engineOf(core).During("RestartStorageClient", func(context.Context) error { return failed })
+	if _, err := core.folders.Mount(t.Context(), []workload.Spec{folderSpec("web")}); !errors.Is(err, failed) {
+		t.Errorf("Mount = %v, want %v", err, failed)
+	}
+	if len(f.synced) != 0 {
+		t.Errorf("the storage-client was synced %d times, want none", len(f.synced))
+	}
 }
 
 // A node with no folders and no storage-client does nothing for them: it

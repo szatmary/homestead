@@ -567,7 +567,7 @@ func (c *Core) SelfReport() membership.Report {
 
 // selfStatus is this node's Status as its heartbeats carry it, but for its
 // usage: the status of leader choice, with the leader it chooses; the
-// Doctor's latest checks, with the Share folders check, and what the last
+// Doctor's latest checks, with the Share folders and storage-client checks, and what the last
 // run of the fix helper failed with, if it did (fixes.go), the state of each
 // of its containers (workloads.go), the shares they can't use
 // (folders.go), or whose folders here can't be used (sharefolders.go), and
@@ -585,6 +585,9 @@ func (c *Core) selfStatus() membership.Status {
 	s.Resyncing = c.aheadOfWall()
 	s.Checks = c.latestChecks()
 	if check, shown := c.shareFolders.doctorCheck(); shown {
+		s.Checks = append(s.Checks, check)
+	}
+	if check, shown := c.folders.doctorCheck(); shown {
 		s.Checks = append(s.Checks, check)
 	}
 	s.Checks = c.fixes.annotate(s.Checks)

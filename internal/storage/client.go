@@ -260,7 +260,7 @@ func (c *client) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest
 			c.startMount(w)
 		}
 	}
-	return &pb.StorageClientServiceSyncResponse{Mounts: c.statuses()}, nil
+	return &pb.StorageClientServiceSyncResponse{Mounts: c.statuses(), Revision: Revision}, nil
 }
 
 // Status is StorageClientService.Status.
@@ -270,7 +270,7 @@ func (c *client) Status(context.Context, *pb.StorageClientServiceStatusRequest) 
 	if c.closing {
 		return nil, connect.NewError(connect.CodeUnavailable, "storage: the storage-client is stopping")
 	}
-	return &pb.StorageClientServiceStatusResponse{Mounts: c.statuses()}, nil
+	return &pb.StorageClientServiceStatusResponse{Mounts: c.statuses(), Revision: Revision}, nil
 }
 
 // statuses returns the status of each mount the client has, in order of

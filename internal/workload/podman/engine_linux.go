@@ -547,15 +547,8 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 
 // StartStorageClient writes the storage-client's unit (storageUnit) in the
 // account's unit directory, and reloads systemd if it changed. It starts the
-// unit if it isn't loaded, or is inactive or failed. If the unit's main
-// process runs another program than this one, as after an update, when the
-// program it ran is gone and /proc names it "(deleted)", it stops the unit,
-// and starts it once it has stopped. A restart job would restart each
-// container bound to the unit with it (render), and systemd would start the
-// container as soon as the new client runs, before it has mounted anything.
-// Each job is waited for: the client that answers on the socket is then the
-// one that runs now. A unit in another state, such as activating, is left to
-// it.
+// unit if it isn't loaded, or is inactive or failed, waiting for the job. A
+// unit in another state, such as active or activating, is left as it is.
 func (e *engine) StartStorageClient(ctx context.Context) error {
 	changed, err := writeFileAt(filepath.Join(e.dataDir, ".config", "systemd", "user", storageUnitName), storageUnit(e.binary, e.dataDir, e.runDir))
 	if err != nil {
@@ -567,28 +560,55 @@ func (e *engine) StartStorageClient(ctx context.Context) error {
 				return fmt.Errorf("reload systemd: %w", err)
 			}
 		}
-		active, err := property[string](ctx, s, storageUnitName, "Unit", "ActiveState")
-		switch {
-		case isNoSuchUnit(err):
-			active = "inactive"
-		case err != nil:
+		active, err := storageClientState(ctx, s)
+		if err != nil || (active != "inactive" && active != "failed") {
 			return err
 		}
-		switch active {
-		case "inactive", "failed":
-			return runJob(ctx, "start", s.StartUnitContext, storageUnitName)
-		case "active":
-			current, err := e.runsThisProgram(ctx, s)
-			if err != nil || current {
-				return err
-			}
-			if err := runJob(ctx, "stop", s.StopUnitContext, storageUnitName); err != nil {
-				return err
-			}
-			return runJob(ctx, "start", s.StartUnitContext, storageUnitName)
+		return runJob(ctx, "start", s.StartUnitContext, storageUnitName)
+	})
+}
+
+// StorageClientOutdated reports whether the storage-client's unit is active,
+// and its main process runs another program than this one, as after an
+// update, when the program it ran is gone and /proc names it "(deleted)".
+func (e *engine) StorageClientOutdated(ctx context.Context) (outdated bool, err error) {
+	err = e.withSystemd(ctx, func(s systemd) error {
+		active, err := storageClientState(ctx, s)
+		if err != nil || active != "active" {
+			return err
 		}
+		current, err := e.runsThisProgram(ctx, s)
+		if err != nil {
+			return err
+		}
+		outdated = !current
 		return nil
 	})
+	return outdated, err
+}
+
+// RestartStorageClient stops the storage-client's unit, and starts it once it
+// has stopped. A restart job would restart each container bound to the unit
+// with it (render), and systemd would start the container as soon as the new
+// client runs, before it has mounted anything. Each job is waited for: the
+// client that answers on the socket is then the one that runs now.
+func (e *engine) RestartStorageClient(ctx context.Context) error {
+	return e.withSystemd(ctx, func(s systemd) error {
+		if err := runJob(ctx, "stop", s.StopUnitContext, storageUnitName); err != nil {
+			return err
+		}
+		return runJob(ctx, "start", s.StartUnitContext, storageUnitName)
+	})
+}
+
+// storageClientState is the ActiveState of the storage-client's unit:
+// "inactive" if systemd has no such unit.
+func storageClientState(ctx context.Context, s systemd) (string, error) {
+	active, err := property[string](ctx, s, storageUnitName, "Unit", "ActiveState")
+	if isNoSuchUnit(err) {
+		return "inactive", nil
+	}
+	return active, err
 }
 
 // runsThisProgram reports whether the storage-client's main process runs this

@@ -415,6 +415,9 @@ message StorageClientServiceStatusRequest {}
 
 message StorageClientServiceStatusResponse {
   repeated StorageMountStatus mounts = 1;
+  // The storage-client's storage revision: the daemon restarts one whose
+  // revision differs from its own.
+  uint32 revision = 2;
 }
 
 message StorageClientServiceSyncRequest {
@@ -423,6 +426,9 @@ message StorageClientServiceSyncRequest {
 
 message StorageClientServiceSyncResponse {
   repeated StorageMountStatus mounts = 1;
+  // The storage-client's storage revision: the daemon restarts one whose
+  // revision differs from its own.
+  uint32 revision = 2;
 }
 
 // StorageMount is the folders of one container, as this node mounts them.

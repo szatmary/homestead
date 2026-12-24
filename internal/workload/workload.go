@@ -308,14 +308,20 @@ type Engine interface {
 	// fail it, in order.
 	DevicesCheck(ctx context.Context, shares []devices.Share) (check doctor.Check, failing []string, shown bool)
 	// StartStorageClient makes the storage-client run as a unit of its own,
-	// which holds the mounts of the containers' folders (Storage): it writes the
-	// unit, reloading if it changed, starts it if it isn't running, and
-	// starts it anew if it runs another program than this one, as after an
-	// update, stopping each container bound to it. It returns once the
-	// client that runs this program answers, or at once for a unit already
-	// activating, which it leaves to systemd: either way, what the client
-	// says is then never an old one's, whose mounts are going.
+	// which holds the mounts of the containers' folders (Storage): it writes
+	// the unit, reloading if it changed, and starts it if it isn't running.
+	// One that runs is left running, whatever program it runs. It returns
+	// once the client answers, or at once for a unit already activating,
+	// which it leaves to systemd.
 	StartStorageClient(ctx context.Context) error
+	// StorageClientOutdated reports whether the storage-client runs, and runs
+	// another program than this one, as after an update.
+	StorageClientOutdated(ctx context.Context) (bool, error)
+	// RestartStorageClient stops the storage-client, and each container bound
+	// to it, and starts it. It returns once the client that runs this program
+	// answers: what the client says is then never the old one's, whose mounts
+	// are going.
+	RestartStorageClient(ctx context.Context) error
 	// Refusals reads why the engine made no unit of each file as the files
 	// are now: in Podman's case, from one dry run of its generator, which
 	// reads them all (spec §6.12). Its answer gives a reason for any

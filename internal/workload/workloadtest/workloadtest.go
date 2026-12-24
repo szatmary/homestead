@@ -36,25 +36,26 @@ var CanRun = []doctor.Check{{Name: "Podman", OK: true, Found: "5.4.2"}, {Name: "
 type Engine struct {
 	clock clock.Clock
 
-	mu            sync.Mutex
-	checks        []doctor.Check
-	files         map[string][]byte             // by container
-	folders       map[string][]string           // the folders each container's file binds
-	namesSecret   map[string]bool               // whether each container's file names a secret: its spec has some
-	units         map[string]workload.UnitState // by container
-	foreign       map[string]bool               // the containers whose files Homestead did not write
-	noUnit        map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
-	startsTo      map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
-	failures      map[string]failedRun          // by container
-	portStart     uint16
-	failingShares []string // the shares DevicesCheck fails
-	portErr       error    // what PortStart returns besides
-	calls         []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "Refusals"
-	during        map[string]func(ctx context.Context) error
-	devices       []devices.Device    // what Devices returns
-	secrets       map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
-	secretSyncs   []map[string]string // since the last TakeSecretSyncs: what each SyncSecrets was given
-	secretsErr    error               // what SyncSecrets returns, making nothing
+	mu              sync.Mutex
+	checks          []doctor.Check
+	files           map[string][]byte             // by container
+	folders         map[string][]string           // the folders each container's file binds
+	namesSecret     map[string]bool               // whether each container's file names a secret: its spec has some
+	units           map[string]workload.UnitState // by container
+	foreign         map[string]bool               // the containers whose files Homestead did not write
+	noUnit          map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
+	startsTo        map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
+	failures        map[string]failedRun          // by container
+	portStart       uint16
+	storageOutdated bool
+	failingShares   []string // the shares DevicesCheck fails
+	portErr         error    // what PortStart returns besides
+	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "RestartStorageClient", "Refusals"
+	during          map[string]func(ctx context.Context) error
+	devices         []devices.Device    // what Devices returns
+	secrets         map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
+	secretSyncs     []map[string]string // since the last TakeSecretSyncs: what each SyncSecrets was given
+	secretsErr      error               // what SyncSecrets returns, making nothing
 }
 
 // failedRun is what a container's logs hold of its last failed run: its
@@ -305,6 +306,32 @@ func (e *Engine) Devices(ctx context.Context) ([]devices.Device, error) {
 // storage-client.
 func (e *Engine) StartStorageClient(ctx context.Context) error {
 	return e.call(ctx, "StartStorageClient")
+}
+
+// SetStorageClientOutdated sets what StorageClientOutdated answers until a
+// restart.
+func (e *Engine) SetStorageClientOutdated(outdated bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.storageOutdated = outdated
+}
+
+// StorageClientOutdated returns what SetStorageClientOutdated set. It is not
+// recorded: it only reads.
+func (e *Engine) StorageClientOutdated(context.Context) (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.storageOutdated, nil
+}
+
+// RestartStorageClient does its call, after which the storage-client is not
+// outdated unless it failed.
+func (e *Engine) RestartStorageClient(ctx context.Context) error {
+	err := e.call(ctx, "RestartStorageClient")
+	if err == nil {
+		e.SetStorageClientOutdated(false)
+	}
+	return err
 }
 
 // SyncSecrets makes the engine's secrets those of wanted, unless

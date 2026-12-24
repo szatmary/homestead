@@ -1186,13 +1186,49 @@ func staleClient(t *testing.T, sd *fakeSystemd) *engine {
 }
 
 // A storage-client that runs another program than this one, as after an
-// update replaced it, is stopped, and then started: never restarted, which
-// would restart the containers bound to it, and start each before the new
-// client had mounted anything.
-func TestStartStorageClientRestartsStale(t *testing.T) {
+// update replaced it, is left running by a start.
+func TestStartStorageClientLeavesOutdated(t *testing.T) {
 	sd := &fakeSystemd{}
 	e := staleClient(t, sd)
 	if err := e.StartStorageClient(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(sd.calls) != 0 {
+		t.Errorf("systemd was asked to %q, want nothing", sd.calls)
+	}
+}
+
+// The storage-client is outdated while it runs, and runs another program than
+// this one.
+func TestStorageClientOutdated(t *testing.T) {
+	outdated := func(e *engine, want bool) {
+		t.Helper()
+		if got, err := e.StorageClientOutdated(t.Context()); err != nil || got != want {
+			t.Errorf("StorageClientOutdated = %v, %v; want %v", got, err, want)
+		}
+	}
+	outdated(staleClient(t, &fakeSystemd{}), true)
+
+	current := testEngine(t, t.TempDir(), &fakeSystemd{props: map[string]map[string]any{storageUnitName: {"Unit.ActiveState": "active", "Service.MainPID": uint32(4242)}}})
+	runningClient(t, current, testBinary)
+	outdated(current, false)
+
+	for _, props := range []map[string]any{nil, {"Unit.ActiveState": "inactive"}, {"Unit.ActiveState": "failed"}, {"Unit.ActiveState": "activating"}} {
+		sd := &fakeSystemd{props: map[string]map[string]any{}}
+		if props != nil {
+			sd.props[storageUnitName] = props
+		}
+		outdated(testEngine(t, t.TempDir(), sd), false)
+	}
+}
+
+// The storage-client is stopped, and then started: never restarted, which
+// would restart the containers bound to it, and start each before the new
+// client had mounted anything.
+func TestRestartStorageClient(t *testing.T) {
+	sd := &fakeSystemd{}
+	e := staleClient(t, sd)
+	if err := e.RestartStorageClient(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"stop " + storageUnitName + " replace", "start " + storageUnitName + " replace"}; !slices.Equal(sd.calls, want) {
@@ -1201,16 +1237,16 @@ func TestStartStorageClientRestartsStale(t *testing.T) {
 }
 
 // Each job on the storage-client's unit is waited for: one that doesn't end
-// "done" fails the start, and a stop that fails starts nothing.
-func TestStartStorageClientWaitsForItsJobs(t *testing.T) {
+// "done" fails the call, and a stop that fails starts nothing.
+func TestStorageClientJobsAreWaitedFor(t *testing.T) {
 	inactive := &fakeSystemd{props: map[string]map[string]any{}, result: "timeout"}
 	if err := testEngine(t, t.TempDir(), inactive).StartStorageClient(t.Context()); err == nil || !strings.Contains(err.Error(), `start homestead_storage.service: systemd's job ended "timeout"`) {
 		t.Errorf("with its start timing out, StartStorageClient = %v, want the job's end", err)
 	}
 
 	stale := &fakeSystemd{result: "failed"}
-	if err := staleClient(t, stale).StartStorageClient(t.Context()); err == nil || !strings.Contains(err.Error(), `stop homestead_storage.service: systemd's job ended "failed"`) {
-		t.Errorf("with its stop failing, StartStorageClient = %v, want the job's end", err)
+	if err := staleClient(t, stale).RestartStorageClient(t.Context()); err == nil || !strings.Contains(err.Error(), `stop homestead_storage.service: systemd's job ended "failed"`) {
+		t.Errorf("with its stop failing, RestartStorageClient = %v, want the job's end", err)
 	}
 	if want := []string{"stop " + storageUnitName + " replace"}; !slices.Equal(stale.calls, want) {
 		t.Errorf("with its stop failing, systemd was asked to %q, want %q", stale.calls, want)

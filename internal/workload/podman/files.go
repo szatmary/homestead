@@ -152,9 +152,9 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 // writable (quadlet.Allow). Each Synced folder is a share of its own
 // (records.SyncedShareID), which the client mounts from its copy in charge.
 // A container with folders is bound to the storage-client's unit, and starts
-// after it: a client that stops stops the container first. A restart of the
-// client would restart the container too, so the engine never restarts it
-// (StartStorageClient).
+// after it: a client that stops stops the container first. A restart job of
+// the client's unit would restart the container too, so the engine stops and
+// starts it instead (RestartStorageClient).
 //
 // Its secret files are written by binary, the homestead program
 // (withSecretFiles).

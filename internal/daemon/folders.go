@@ -13,6 +13,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -31,6 +32,10 @@ import (
 // client is asked how they stand once a heartbeat too (watchShares), so
 // that a share that can be used again shows so within one, not at the
 // next pass.
+//
+// The storage-client holds the mounts, so an update leaves it running on its
+// old program, which the Doctor says: it is restarted only for another
+// storage revision (storage.Revision), or once it holds no mount.
 //
 // A container's Local folders are in one folder (nodefiles.LocalDir),
 // marked with the creation of the container it is of, and claimed as
@@ -57,12 +62,13 @@ const (
 // (Config.StorageClient), the containers whose Local folders are
 // marked for deletion, the shares, and the synced records.
 type folderStorage struct {
-	c      *Core
-	client pbconnect.StorageClientServiceClient
-	starts *failurelog.Log[struct{}] // of Mount's starts of the storage-client
-	asks   *failurelog.Log[struct{}] // of watchShares's calls of the storage-client
-	erases *failurelog.Log[string]   // of the deletions of folders, by container
-	claims *failurelog.Log[string]   // of the making ready of folders, by container
+	c        *Core
+	client   pbconnect.StorageClientServiceClient
+	starts   *failurelog.Log[struct{}] // of Mount's starts of the storage-client
+	replaces *failurelog.Log[struct{}] // of catchUp
+	asks     *failurelog.Log[struct{}] // of watchShares's calls of the storage-client
+	erases   *failurelog.Log[string]   // of the deletions of folders, by container
+	claims   *failurelog.Log[string]   // of the making ready of folders, by container
 
 	// mu serializes Mount and release: no Sync comes between the one whose
 	// answer says a container's folders aren't mounted and their deletion.
@@ -71,20 +77,24 @@ type folderStorage struct {
 	shares map[string]records.Share  // by ID
 	synced map[string]records.Synced // by container name
 
-	problemsMu sync.Mutex
-	problems   []membership.ShareProblem // the shares the client can't use, by its last answer, in order of ID
+	// shownMu guards what the heartbeats read of the client, without
+	// waiting for a Mount.
+	shownMu  sync.Mutex
+	problems []membership.ShareProblem // the shares the client can't use, by its last answer, in order of ID
+	outdated bool                      // it runs another program, as of the last Mount
 }
 
 var _ workload.Storage = (*folderStorage)(nil)
 
 func newFolderStorage(c *Core) *folderStorage {
 	return &folderStorage{
-		c:      c,
-		client: c.cfg.StorageClient,
-		starts: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
-		asks:   failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
-		erases: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
-		claims: failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
+		c:        c,
+		client:   c.cfg.StorageClient,
+		starts:   failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
+		replaces: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
+		asks:     failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, ""),
+		erases:   failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
+		claims:   failurelog.New[string](c.cfg.Log, slog.LevelWarn, "container"),
 	}
 }
 
@@ -123,17 +133,33 @@ func (f *folderStorage) setShares(shares []records.Share) {
 // shareProblems returns the shares the storage-client can't use, and why, by
 // its last answer, in order of ID.
 func (f *folderStorage) shareProblems() []membership.ShareProblem {
-	f.problemsMu.Lock()
-	defer f.problemsMu.Unlock()
+	f.shownMu.Lock()
+	defer f.shownMu.Unlock()
 	return slices.Clone(f.problems)
 }
 
 // setProblems keeps problems, the shares the storage-client can't use, by
 // its latest answer.
 func (f *folderStorage) setProblems(problems []membership.ShareProblem) {
-	f.problemsMu.Lock()
-	defer f.problemsMu.Unlock()
+	f.shownMu.Lock()
+	defer f.shownMu.Unlock()
 	f.problems = problems
+}
+
+// setOutdated keeps whether the storage-client runs another program than
+// this one.
+func (f *folderStorage) setOutdated(outdated bool) {
+	f.shownMu.Lock()
+	defer f.shownMu.Unlock()
+	f.outdated = outdated
+}
+
+// doctorCheck returns the note that the storage-client runs an older
+// program, and whether it is shown: while it does.
+func (f *folderStorage) doctorCheck() (doctor.Check, bool) {
+	f.shownMu.Lock()
+	defer f.shownMu.Unlock()
+	return doctor.Check{Name: "Storage", OK: true, Note: true, Found: "old version, until restart"}, f.outdated
 }
 
 // watchShares asks the storage-client how the shares its containers use
@@ -181,9 +207,12 @@ func (f *folderStorage) askShares(ctx context.Context) {
 // mounted: it waits. It then deletes the folders marked
 // for deletion that the client doesn't mount (erase). A node with no folders and
 // no storage-client runs no client. Otherwise the client is started, unless
-// it runs this program, which returns once the client that runs now answers,
-// never an old one whose mounts are going. A start that fails is logged, and
-// the client asked all the same: the containers wait on its answer alone. The
+// it runs, and asked how it stands: one of another storage revision is
+// restarted before it is told anything, which returns once the client that
+// runs this program answers, never the old one whose mounts are going. One
+// that runs another program than this one is restarted once neither it nor
+// the daemon holds a mount (catchUp). A start that fails is logged, and the
+// client asked all the same: the containers wait on its answer alone. The
 // recovery is logged once a start succeeds and the client answers: the engine
 // leaves a unit that is activating to systemd, as one restarting after a
 // crash, and its start then says nothing of the client.
@@ -220,12 +249,22 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		if !running {
 			f.erase(list, nil)
 			f.setProblems(nil)
+			f.setOutdated(false)
 			return states, nil
 		}
 	}
 	startErr := f.c.cfg.Engine.StartStorageClient(ctx)
 	if startErr != nil {
 		f.starts.Failed(struct{}{}, "starting the storage-client failed", startErr)
+	}
+	status, err := callClient(ctx, f.c, f.client.Status, &pb.StorageClientServiceStatusRequest{})
+	if err != nil {
+		return nil, fmt.Errorf("daemon: ask the storage-client how it stands: %w", err)
+	}
+	if status.GetRevision() != storage.Revision {
+		if err := f.c.cfg.Engine.RestartStorageClient(ctx); err != nil {
+			return nil, fmt.Errorf("daemon: restart the storage-client, of another storage revision: %w", err)
+		}
 	}
 	resp, err := callClient(ctx, f.c, f.client.Sync, req)
 	if err != nil {
@@ -234,6 +273,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 	if startErr == nil {
 		f.starts.Recovered(struct{}{}, "starting the storage-client works again")
 	}
+	f.catchUp(ctx, len(req.Mounts) == 0 && len(resp.GetMounts()) == 0)
 	f.erase(list, resp.GetMounts())
 	f.setProblems(problemsOf(resp.GetMounts()))
 	statuses := make(map[string]*pb.StorageMountStatus, len(resp.GetMounts()))
@@ -250,6 +290,26 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 		}
 	}
 	return states, nil
+}
+
+// catchUp restarts the storage-client if it runs another program than this
+// one and is idle: no mount is wanted of it, and it holds none, so no
+// container is bound to it. It keeps whether the client is left outdated. A
+// failure is logged, and tried again by the next pass: the mounts are as the
+// client answered, whatever it runs.
+func (f *folderStorage) catchUp(ctx context.Context, idle bool) {
+	outdated, err := f.c.cfg.Engine.StorageClientOutdated(ctx)
+	if err == nil && outdated && idle {
+		if err = f.c.cfg.Engine.RestartStorageClient(ctx); err == nil {
+			outdated = false
+		}
+	}
+	if err != nil {
+		f.replaces.Failed(struct{}{}, "replacing an old storage-client failed", err)
+	} else {
+		f.replaces.Recovered(struct{}{}, "replacing an old storage-client works again")
+	}
+	f.setOutdated(outdated)
 }
 
 // claimLocal makes the folder of the Local folders of s, if it has some,

@@ -14,6 +14,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/storage"
 )
 
 // storageClient is a node's storage-client, in memory: it mounts each
@@ -41,7 +42,7 @@ func (s *storageClient) Sync(_ context.Context, req *pb.StorageClientServiceSync
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ready := map[string]time.Time{}
-	resp := &pb.StorageClientServiceSyncResponse{}
+	resp := &pb.StorageClientServiceSyncResponse{Revision: storage.Revision}
 	for _, m := range req.GetMounts() {
 		name := m.GetContainer()
 		since, ok := s.ready[name]
@@ -53,6 +54,11 @@ func (s *storageClient) Sync(_ context.Context, req *pb.StorageClientServiceSync
 	}
 	s.ready, s.mounts = ready, req.GetMounts()
 	return resp, nil
+}
+
+// Status answers with the storage revision, and no status of a mount.
+func (s *storageClient) Status(context.Context, *pb.StorageClientServiceStatusRequest) (*pb.StorageClientServiceStatusResponse, error) {
+	return &pb.StorageClientServiceStatusResponse{Revision: storage.Revision}, nil
 }
 
 // syncedShare returns the share the last Sync asked to mount the Synced

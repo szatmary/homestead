@@ -2002,8 +2002,11 @@ func (*StorageClientServiceStatusRequest) Descriptor() ([]byte, []int) {
 }
 
 type StorageClientServiceStatusResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mounts        []*StorageMountStatus  `protobuf:"bytes,1,rep,name=mounts,proto3" json:"mounts,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Mounts []*StorageMountStatus  `protobuf:"bytes,1,rep,name=mounts,proto3" json:"mounts,omitempty"`
+	// The storage-client's storage revision: the daemon restarts one whose
+	// revision differs from its own.
+	Revision      uint32 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2043,6 +2046,13 @@ func (x *StorageClientServiceStatusResponse) GetMounts() []*StorageMountStatus {
 		return x.Mounts
 	}
 	return nil
+}
+
+func (x *StorageClientServiceStatusResponse) GetRevision() uint32 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
 }
 
 type StorageClientServiceSyncRequest struct {
@@ -2090,8 +2100,11 @@ func (x *StorageClientServiceSyncRequest) GetMounts() []*StorageMount {
 }
 
 type StorageClientServiceSyncResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Mounts        []*StorageMountStatus  `protobuf:"bytes,1,rep,name=mounts,proto3" json:"mounts,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Mounts []*StorageMountStatus  `protobuf:"bytes,1,rep,name=mounts,proto3" json:"mounts,omitempty"`
+	// The storage-client's storage revision: the daemon restarts one whose
+	// revision differs from its own.
+	Revision      uint32 `protobuf:"varint,2,opt,name=revision,proto3" json:"revision,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2131,6 +2144,13 @@ func (x *StorageClientServiceSyncResponse) GetMounts() []*StorageMountStatus {
 		return x.Mounts
 	}
 	return nil
+}
+
+func (x *StorageClientServiceSyncResponse) GetRevision() uint32 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
 }
 
 // StorageMount is the folders of one container, as this node mounts them.
@@ -2770,13 +2790,15 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x0fmtime_unix_nano\x18\x04 \x01(\x03R\rmtimeUnixNano\x12\x16\n" +
 	"\x06target\x18\x05 \x01(\tR\x06target\x12\x10\n" +
 	"\x03ino\x18\x06 \x01(\x04R\x03ino\"#\n" +
-	"!StorageClientServiceStatusRequest\"^\n" +
+	"!StorageClientServiceStatusRequest\"z\n" +
 	"\"StorageClientServiceStatusResponse\x128\n" +
-	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\"U\n" +
+	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\rR\brevision\"U\n" +
 	"\x1fStorageClientServiceSyncRequest\x122\n" +
-	"\x06mounts\x18\x01 \x03(\v2\x1a.homestead.v1.StorageMountR\x06mounts\"\\\n" +
+	"\x06mounts\x18\x01 \x03(\v2\x1a.homestead.v1.StorageMountR\x06mounts\"x\n" +
 	" StorageClientServiceSyncResponse\x128\n" +
-	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\"\xb2\x01\n" +
+	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\x12\x1a\n" +
+	"\brevision\x18\x02 \x01(\rR\brevision\"\xb2\x01\n" +
 	"\fStorageMount\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
 	"\x05local\x18\x02 \x03(\tR\x05local\x123\n" +

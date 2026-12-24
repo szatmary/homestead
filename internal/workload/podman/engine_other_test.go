@@ -49,6 +49,12 @@ func TestStartStorageClientOffLinuxRefuses(t *testing.T) {
 	if err := mustNew(t).StartStorageClient(t.Context()); !errors.Is(err, errNotLinux) {
 		t.Fatalf("StartStorageClient = %v, want %v", err, errNotLinux)
 	}
+	if _, err := mustNew(t).StorageClientOutdated(t.Context()); !errors.Is(err, errNotLinux) {
+		t.Fatalf("StorageClientOutdated = %v, want %v", err, errNotLinux)
+	}
+	if err := mustNew(t).RestartStorageClient(t.Context()); !errors.Is(err, errNotLinux) {
+		t.Fatalf("RestartStorageClient = %v, want %v", err, errNotLinux)
+	}
 }
 
 // Reading whether a container's file binds folders refuses off Linux, where
