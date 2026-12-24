@@ -34,13 +34,18 @@ const (
 	// peer before it closes, failing every call and stream on it: well
 	// inside the 2 minutes for which a storage call is retried, so a client
 	// whose server is gone dials again in time. One whose server is back
-	// hears so at once (H3Server).
+	// hears so sooner if it sends a call (QUICServer).
 	quicIdleTimeout = 10 * time.Second
 	// quicKeepAlive is how long a side lets a connection go quiet before it
 	// sends a keep-alive, so a live connection is never idle for
 	// quicIdleTimeout.
 	quicKeepAlive = 3 * time.Second
 )
+
+// connectionIDLength is the length of the connection IDs a server picks, in
+// bytes: too long for one to come up twice. A connection's reset token comes
+// from its ID, and stays the same once the server restarts (QUICServer).
+const connectionIDLength = 16
 
 // QUICConfig is the QUIC configuration of a daemon's server and of every
 // NodeH3Client.
@@ -65,8 +70,9 @@ type H3Server struct {
 // certKey is the node's certificate key, the same each time the node starts.
 // From it comes the key of the stateless resets, with which a server answers
 // packets of a connection it doesn't know: one of the node's from before it
-// restarted, whose end the client missed. The client then drops it at once,
-// not after quicIdleTimeout.
+// restarted, whose end the client missed. The client then drops it as
+// soon as it sends a call. One that only waits still takes quicIdleTimeout:
+// its keep-alives are too small for quic-go to answer with a reset.
 func QUICServer(config *tls.Config, certKey *mldsa.PrivateKey, handler http.Handler) *H3Server {
 	return &H3Server{
 		Server: &http3.Server{
@@ -82,7 +88,7 @@ func QUICServer(config *tls.Config, certKey *mldsa.PrivateKey, handler http.Hand
 // that. Those open live on until they end: close conn once Shutdown or Close
 // has returned.
 func (s *H3Server) Serve(conn net.PacketConn) error {
-	ln, err := (&quic.Transport{Conn: conn, StatelessResetKey: &s.resetKey}).ListenEarly(s.TLSConfig, s.QUICConfig)
+	ln, err := (&quic.Transport{Conn: conn, ConnectionIDLength: connectionIDLength, StatelessResetKey: &s.resetKey}).ListenEarly(s.TLSConfig, s.QUICConfig)
 	if err != nil {
 		return err
 	}

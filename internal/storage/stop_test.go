@@ -348,8 +348,9 @@ func TestUpdateTwice(t *testing.T) {
 // A daemon that passes the calls on restarts, its connection's end lost on
 // the way, and then the services behind it stop. An append sent over the dead
 // connection never ran: the node learns so from the services' notice, which
-// waits for it, and the append runs once, in the next services. The node
-// finds the connection dead as soon as the new daemon answers.
+// waits for it, and the append runs once, in the next services. The node,
+// which has a call to send, finds the connection dead as soon as the new
+// daemon answers.
 func TestStopWaitsForALostConnection(t *testing.T) {
 	for what, tc := range map[string]struct {
 		unheard time.Duration // how long the new daemon's answers are lost
