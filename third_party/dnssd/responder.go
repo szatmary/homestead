@@ -118,6 +118,7 @@ func (r *responder) Respond(ctx context.Context) error {
 	r.mutex.Unlock()
 
 	if err != nil {
+		r.conn.Close()
 		return err
 	}
 

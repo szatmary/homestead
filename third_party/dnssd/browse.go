@@ -76,7 +76,11 @@ func lookupType(ctx context.Context, service string, conn MDNSConn, add AddFunc,
 		for _, iface := range MulticastInterfaces() {
 			iface := iface
 			q := &Query{msg: m, iface: iface}
-			qs <- q
+			select {
+			case qs <- q:
+			case <-readCtx.Done():
+				return
+			}
 		}
 	}()
 

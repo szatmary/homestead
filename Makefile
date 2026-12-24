@@ -15,6 +15,7 @@ build: gen web
 
 test:
 	go test ./...
+	cd third_party/dnssd && go test ./...
 
 # Run the web page end to end against real daemons (web/playwright.config.ts).
 # The first run needs Playwright's browsers: cd web && npx playwright install chromium webkit

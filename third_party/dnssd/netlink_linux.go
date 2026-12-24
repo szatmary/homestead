@@ -11,19 +11,35 @@ import (
 // linkSubscribe subscribes to network interface updates (Ethernet cable is plugged in) via the netlink API.
 // For simplicity reasons, all network interfaces are re-announced, when network interfaces change.
 func (r *responder) linkSubscribe(ctx context.Context) {
-	done := make(chan struct{})
-	defer close(done)
-
-	ch := make(chan netlink.LinkUpdate, 1)
-	if err := netlink.LinkSubscribe(ch, done); err != nil {
-		return
+	// netlink closes the channel when a receive fails, as when a burst of
+	// link events overruns the socket: subscribe again.
+	for ctx.Err() == nil {
+		done := make(chan struct{})
+		ch := make(chan netlink.LinkUpdate, 1)
+		if err := netlink.LinkSubscribe(ch, done); err != nil {
+			return
+		}
+		r.watchLinks(ctx, ch)
+		close(done)
+		// Unblock a sender holding an update, until it closes the channel.
+		go func() {
+			for range ch {
+			}
+		}()
 	}
+}
 
+// watchLinks announces the services again on each link update, until ctx is
+// done or ch is closed.
+func (r *responder) watchLinks(ctx context.Context, ch <-chan netlink.LinkUpdate) {
 	log.Debug.Println("waiting for link updates...")
 
 	for {
 		select {
-		case update := <-ch:
+		case update, ok := <-ch:
+			if !ok {
+				return
+			}
 			iface, err := net.InterfaceByIndex(int(update.Index))
 			if err != nil {
 				log.Info.Println(err)

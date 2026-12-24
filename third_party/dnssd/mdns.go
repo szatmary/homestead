@@ -2,6 +2,7 @@ package dnssd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -253,7 +254,7 @@ func (c *mdnsConn) read(ctx context.Context) <-chan *Request {
 func (c *mdnsConn) readInto(ctx context.Context, ch chan *Request) {
 
 	isDone := func(ctx context.Context) bool {
-		return ctx.Err() == context.Canceled
+		return ctx.Err() != nil
 	}
 
 	if c.ipv4 != nil {
@@ -265,6 +266,9 @@ func (c *mdnsConn) readInto(ctx context.Context, ch chan *Request) {
 				}
 
 				n, cm, from, err := c.ipv4.ReadFrom(buf)
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
 				if err != nil {
 					continue
 				}
@@ -293,7 +297,11 @@ func (c *mdnsConn) readInto(ctx context.Context, ch chan *Request) {
 				if n > 0 {
 					m := new(dns.Msg)
 					if err := m.Unpack(buf); err == nil && !shouldIgnore(m) {
-						ch <- &Request{m, udpAddr, iface}
+						select {
+						case ch <- &Request{m, udpAddr, iface}:
+						case <-ctx.Done():
+							return
+						}
 					}
 				}
 			}
@@ -309,6 +317,9 @@ func (c *mdnsConn) readInto(ctx context.Context, ch chan *Request) {
 				}
 
 				n, cm, from, err := c.ipv6.ReadFrom(buf)
+				if errors.Is(err, net.ErrClosed) {
+					return
+				}
 				if err != nil {
 					continue
 				}
@@ -338,7 +349,11 @@ func (c *mdnsConn) readInto(ctx context.Context, ch chan *Request) {
 				if n > 0 {
 					m := new(dns.Msg)
 					if err := m.Unpack(buf); err == nil && !shouldIgnore(m) {
-						ch <- &Request{m, udpAddr, iface}
+						select {
+						case ch <- &Request{m, udpAddr, iface}:
+						case <-ctx.Done():
+							return
+						}
 					}
 				}
 			}
