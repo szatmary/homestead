@@ -14,8 +14,8 @@ enum FileOp {
   FILE_OP_FSTAT = 2; // handle; attr
   FILE_OP_SETATTR = 3; // handle, or path when handle is 0; setattr; attr
   FILE_OP_READDIR = 4; // path; entries, each with its attributes, as LSTAT answers them, or its errno
-  FILE_OP_OPEN = 5; // path, flags; handle, file_dev, file_ino
-  FILE_OP_CREATE = 6; // path, flags, mode, umask; handle, attr, file_dev, file_ino
+  FILE_OP_OPEN = 5; // path, flags; handle, file_id
+  FILE_OP_CREATE = 6; // path, flags, mode, umask; handle, attr, file_id
   FILE_OP_READ = 7; // handle, offset, size; data
   FILE_OP_WRITE = 8; // handle, offset, data; written
   FILE_OP_FSYNC = 9; // handle
@@ -101,11 +101,11 @@ message FileCallResponse {
   repeated FileDirEntry entries = 6;
   string target = 7;
   FileStatfs statfs = 8;
-  // The file opened: its device and inode number on the disk of the node
-  // that serves it, also where attr gives it no number. A file opened again
-  // in another session is the same one only if both are.
-  uint64 file_dev = 9;
-  uint64 file_ino = 10;
+  // The file opened, for the caller to compare alone: a file opened again in
+  // another session is the same one only if this is, and isn't empty. A new
+  // file never has that of one deleted, though it may take its inode number.
+  // Empty where the file's file system tells no such identity.
+  bytes file_id = 9;
 }
 
 // FileAttr is a file's attributes, without an owner: every file is shown as
@@ -209,6 +209,8 @@ service ShareService {
   //     below one sent before, and not awaited by it
   //   the session has ended, or the share isn't this node's  NotFound
   //   the call, sent again, ended before the first had run   Unavailable
+  //   the node didn't reach its services, which serve the    Unavailable, with a ShareCallNotSent
+  //     share: the call wasn't run
   rpc Call(ShareServiceCallRequest) returns (ShareServiceCallResponse);
   // Check checks that a folder on this node can be a share's, read only or
   // not: it is a folder, with its symbolic links resolved, that reaches no
@@ -296,6 +298,11 @@ message ShareServiceCallRequest {
 message ShareServiceCallResponse {
   FileCallResponse result = 1;
 }
+
+// ShareCallNotSent is the detail of ShareService.Call's Unavailable for a
+// call that the node had no connection to pass on to its services over: this
+// send of it didn't run.
+message ShareCallNotSent {}
 
 message ShareServiceCloseRequest {
   string share_id = 1; // canonical UUID text

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"strings"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -17,11 +18,11 @@ type openedFiles struct {
 // openedFile is a file open through a share on another node: what opening
 // it again takes, and its handle in a session.
 type openedFile struct {
-	path     string            // as it is now; empty once the file was removed, or replaced, through the share
-	flags    *pb.FileOpenFlags // to open it again: never to truncate it, nor exclusively
-	dev, ino uint64            // on its node's disk
-	session  *remoteSession
-	handle   uint64 // in session; 0 once the file couldn't be opened again: every call on it fails
+	path    string            // as it is now; empty once the file was removed, or replaced, through the share
+	flags   *pb.FileOpenFlags // to open it again: never to truncate it, nor exclusively
+	id      []byte            // its identity on its node (FileCallResponse.file_id)
+	session *remoteSession
+	handle  uint64 // in session; 0 once the file couldn't be opened again: every call on it fails
 }
 
 // add keeps the file that req, an OPEN or CREATE, opened in sess, as resp
@@ -32,10 +33,14 @@ func (o *openedFiles) add(sess *remoteSession, req *pb.FileCallRequest, resp *pb
 	o.open[o.last] = &openedFile{
 		path:  req.GetPath(),
 		flags: &pb.FileOpenFlags{Write: was.GetWrite(), Append: was.GetAppend(), Sync: was.GetSync(), Dsync: was.GetDsync()},
-		dev:   resp.GetFileDev(), ino: resp.GetFileIno(), session: sess, handle: resp.GetHandle(),
+		id:    resp.GetFileId(), session: sess, handle: resp.GetHandle(),
 	}
 	return o.last
 }
+
+// is reports whether the file whose identity is id is f. A file with none is
+// never known to be.
+func (f *openedFile) is(id []byte) bool { return len(id) != 0 && bytes.Equal(id, f.id) }
 
 // done follows req, which has succeeded: a file it renamed, or whose folder
 // it did, is at its new path, and one it removed, or replaced, has none.

@@ -151,7 +151,7 @@ use it now. **Remove** is greyed while a container uses the share.
   with its files open. File operations wait until it is ready again, for 10
   minutes at most. These fail, and the rest go on:
   - operations on a file that was deleted, replaced, or made read-only
-    while open;
+    while open, or on a filesystem that gives no file handles;
   - a change, such as a rename, that was sent just as Homestead stopped and
     never answered: it may or may not have been made.
 - If the share's node reboots, the container restarts.

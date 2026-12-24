@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/binary"
 	"os"
 	"syscall"
 
@@ -104,3 +105,13 @@ func setTimes(file *os.File, atime, mtime *int64) error {
 // never, on a Mac, whose inherited ACL entries leave a file's mode to the
 // umask.
 func hasDefaultACL(dir *os.File) (bool, error) { return false, nil }
+
+// fileIdentity tells file, an open file info is of, from every other, one
+// made since it was deleted with its inode number included: its device,
+// inode number and time of birth.
+func fileIdentity(_ *os.File, info os.FileInfo) ([]byte, error) {
+	st := info.Sys().(*syscall.Stat_t)
+	id := binary.BigEndian.AppendUint64(nil, deviceOf(info))
+	id = binary.BigEndian.AppendUint64(id, st.Ino)
+	return binary.BigEndian.AppendUint64(id, uint64(st.Birthtimespec.Nano())), nil
+}

@@ -27,6 +27,7 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/services"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
+	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -379,12 +380,15 @@ func (r refusingShares) Call(context.Context, *pb.ShareServiceCallRequest) (*pb.
 
 // The services' refusal of a Synced share's call reaches the caller as it
 // is, which resumes its session by it: NotFound once the services have
-// restarted. Services that can't be reached are Unavailable.
+// restarted. Services that can't be reached are Unavailable, and a CREATE
+// they never got, which didn't run, says so; one cut off may have run.
 func TestSyncedShareCallsPassTheServicesRefusalsOn(t *testing.T) {
 	refused := connect.NewError(connect.CodeNotFound, "storage: no such session")
 	for what, tc := range map[string]struct {
 		serve func(t *testing.T, s *servicestest.Supervisor)
 		want  connect.Code
+		// notSent is whether the CREATE says it wasn't passed on.
+		notSent bool
 	}{
 		"refused": {func(t *testing.T, s *servicestest.Supervisor) {
 			rpc := connect.NewServer()
@@ -392,11 +396,11 @@ func TestSyncedShareCallsPassTheServicesRefusalsOn(t *testing.T) {
 			mux := http.NewServeMux()
 			connecthttp.Mount(mux, rpc)
 			s.Serve(t, mux)
-		}, connect.CodeNotFound},
+		}, connect.CodeNotFound, false},
 		"cut off": {func(t *testing.T, s *servicestest.Supervisor) {
 			s.Serve(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
-		}, connect.CodeUnavailable},
-		"not running": {func(*testing.T, *servicestest.Supervisor) {}, connect.CodeUnavailable},
+		}, connect.CodeUnavailable, false},
+		"not running": {func(*testing.T, *servicestest.Supervisor) {}, connect.CodeUnavailable, true},
 	} {
 		t.Run(what, func(t *testing.T) {
 			supervisor := servicestest.New()
@@ -417,8 +421,14 @@ func TestSyncedShareCallsPassTheServicesRefusalsOn(t *testing.T) {
 			if _, err := client.Open(t.Context(), &pb.ShareServiceOpenRequest{ShareId: id}); connect.CodeOf(err) != tc.want {
 				t.Errorf("Open = %v, want %v", err, tc.want)
 			}
-			if _, err := client.Call(t.Context(), &pb.ShareServiceCallRequest{ShareId: id}); connect.CodeOf(err) != tc.want {
-				t.Errorf("Call = %v, want %v", err, tc.want)
+			for range 2 { // the second may find the connection of the first
+				_, err := client.Call(t.Context(), &pb.ShareServiceCallRequest{ShareId: id, Number: 1, Call: &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file"}})
+				if connect.CodeOf(err) != tc.want {
+					t.Errorf("Call = %v, want %v", err, tc.want)
+				}
+				if got := storage.IsCallNotSent(err); got != tc.notSent {
+					t.Errorf("the CREATE says it wasn't passed on: %t, want %t", got, tc.notSent)
+				}
 			}
 		})
 	}

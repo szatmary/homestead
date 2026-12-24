@@ -175,8 +175,8 @@ func TestCreateKeepsAskedMode(t *testing.T) {
 			t.Errorf("%s on disk is %v, want %v", name, info.Mode(), want)
 		}
 	}
-	if made.Mode() != 0o644 {
-		t.Errorf("create answered mode %v, want 644", made.Mode())
+	if made.info.Mode() != 0o644 {
+		t.Errorf("create answered mode %v, want 644", made.info.Mode())
 	}
 }
 
@@ -206,8 +206,8 @@ func TestCreateTakesTheMakersUmask(t *testing.T) {
 			t.Errorf("%s on disk is %v, want %v", name, info.Mode(), want)
 		}
 	}
-	if made.Mode() != 0o644 {
-		t.Errorf("create answered mode %v, want 644", made.Mode())
+	if made.info.Mode() != 0o644 {
+		t.Errorf("create answered mode %v, want 644", made.info.Mode())
 	}
 }
 

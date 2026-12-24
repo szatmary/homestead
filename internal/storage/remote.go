@@ -38,7 +38,8 @@ import (
 // a new session: every file open is opened again there, by its path as it
 // is now, while the calls wait, and the kernel keeps its handles
 // (openedFiles). A file that isn't there any more, or doesn't open, fails
-// alone, with EIO. A server that serves something else, as after a reboot,
+// alone, with EIO, as does one whose file system can't tell it from a new
+// file (fileIdentity). A server that serves something else, as after a reboot,
 // is no match: the session breaks.
 //
 // The node is waited for for noAnswerFor while it doesn't answer, and for
@@ -415,20 +416,17 @@ var errEnded = errors.New("storage: the share is broken or closed")
 // so that it runs once there, waiting between as o allows (again). A
 // refusal, by the node or of its certificate, breaks the share. An error is
 // errEnded, or the node's answer that sess is gone (sessionGone):
-// mayHaveRun then says whether req may have run in it before, as it was
-// sent, and its answer lost.
+// mayHaveRun then says whether req may have run in it before: an earlier
+// send had a connection to go over, to the node, and on to the services if
+// they serve the share (IsCallNotSent), and its answer was lost.
 func (r *remoteShare) callIn(sess *remoteSession, req *pb.FileCallRequest, o *outage) (resp *pb.FileCallResponse, mayHaveRun bool, err error) {
 	number := r.number(sess)
 	defer r.answered(sess, number)
-	// connected is set once a send of req has a connection to go over: one
-	// that never had any never reached the node.
-	var connected atomic.Bool
-	ctx := httptrace.WithClientTrace(transport.WithPeer(r.calls, r.node), &httptrace.ClientTrace{
-		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
-	})
 	for {
-		// Before this send, no answer came to any.
-		mayHaveRun = connected.Load()
+		var connected atomic.Bool
+		ctx := httptrace.WithClientTrace(transport.WithPeer(r.calls, r.node), &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+		})
 		resp, err := r.service.Call(ctx, &pb.ShareServiceCallRequest{
 			ShareId: r.share, Session: sess.id, Call: req, Number: number, Awaiting: r.awaiting(sess, number),
 		})
@@ -449,6 +447,9 @@ func (r *remoteShare) callIn(sess *remoteSession, req *pb.FileCallRequest, o *ou
 		case !passes(err):
 			r.breakWith(unreached(r.nodeName, err))
 			return nil, false, errEnded
+		}
+		if connected.Load() && !IsCallNotSent(err) {
+			mayHaveRun = true
 		}
 		if !r.again(o, err) {
 			return nil, false, errEnded
@@ -574,7 +575,7 @@ func (r *remoteShare) reopenFile(sess *remoteSession, f *openedFile, path string
 	if err != nil || resp.GetErrno() != 0 {
 		return 0, err
 	}
-	if resp.GetFileDev() == f.dev && resp.GetFileIno() == f.ino {
+	if f.is(resp.GetFileId()) {
 		return resp.GetHandle(), nil
 	}
 	_, _, err = r.callIn(sess, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: resp.GetHandle()}, o)

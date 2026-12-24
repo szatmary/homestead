@@ -127,6 +127,8 @@ type ShareServiceClient interface {
 	//     below one sent before, and not awaited by it
 	//   the session has ended, or the share isn't this node's  NotFound
 	//   the call, sent again, ended before the first had run   Unavailable
+	//   the node didn't reach its services, which serve the    Unavailable, with a ShareCallNotSent
+	//     share: the call wasn't run
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's, read only or
 	// not: it is a folder, with its symbolic links resolved, that reaches no
@@ -222,6 +224,8 @@ type ShareServiceHandler interface {
 	//     below one sent before, and not awaited by it
 	//   the session has ended, or the share isn't this node's  NotFound
 	//   the call, sent again, ended before the first had run   Unavailable
+	//   the node didn't reach its services, which serve the    Unavailable, with a ShareCallNotSent
+	//     share: the call wasn't run
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
 	// Check checks that a folder on this node can be a share's, read only or
 	// not: it is a folder, with its symbolic links resolved, that reaches no

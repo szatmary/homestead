@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -595,25 +598,130 @@ func TestShareLeftIsNotResumed(t *testing.T) {
 	})
 }
 
-// OPEN and CREATE answer the file's device and inode number, also where its
-// attributes hide the number, as on another file system than the folder's.
+// OPEN and CREATE answer the same identity for the same file, and another
+// for another; a file system that tells none has its files open all the
+// same.
 func TestOpenAnswersTheFileItself(t *testing.T) {
-	f, dir := testFolder(t, 1)
-	f.dev++ // every file is on another file system
-	created := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o644})
-	opened := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: "file", Flags: writable})
-	info, err := os.Stat(filepath.Join(dir, "file"))
-	if err != nil {
-		t.Fatal(err)
+	f, _ := testFolder(t, 1)
+	open := func(op pb.FileOp, path string) []byte {
+		return mustCall(t, f, &pb.FileCallRequest{Op: op, Path: path, Flags: writable, Mode: 0o644}).GetFileId()
 	}
-	dev, ino := deviceOf(info), attrOf(info).GetIno()
-	if created.GetAttr().GetIno() != 0 {
-		t.Errorf("CREATE's attributes number the file %d, want 0", created.GetAttr().GetIno())
+	created, opened := open(pb.FileOp_FILE_OP_CREATE, "file"), open(pb.FileOp_FILE_OP_OPEN, "file")
+	if len(created) == 0 || !bytes.Equal(created, opened) {
+		t.Errorf("CREATE and OPEN answer the identities %x and %x, want one", created, opened)
 	}
-	for what, resp := range map[string]*pb.FileCallResponse{"CREATE": created, "OPEN": opened} {
-		if resp.GetFileDev() != dev || resp.GetFileIno() != ino {
-			t.Errorf("%s answers file %d on device %d, want %d on %d", what, resp.GetFileIno(), resp.GetFileDev(), ino, dev)
+	if other := open(pb.FileOp_FILE_OP_CREATE, "other"); bytes.Equal(other, created) {
+		t.Errorf("two files have the identity %x", other)
+	}
+}
+
+// A new file that takes the path and the inode number of one deleted while
+// it was open, once the server has died, isn't the one opened again.
+func TestResumeReusedInode(t *testing.T) {
+	s := newShareTest(t)
+	r, breaks := s.openRemote(t)
+	fh := create(t, r, "file", writable)
+	path := filepath.Join(s.folder, "file")
+	inode := func() uint64 {
+		t.Helper()
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return attrOf(info).GetIno()
+	}
+	was := inode()
+	s.die()
+	reused := false
+	for range 100 {
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("new"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if reused = inode() == was; reused {
+			break
+		}
+	}
+	if !reused {
+		t.Skip("this file system gives a new file no inode number used before")
+	}
+	s.start(t, s.media())
+	wantErrno(t, r, "a WRITE to the file deleted", writeAt(fh, 0, "lost"), syscall.EIO)
+	wantInFolder(t, s.folder, "file", "new")
+	wantWorking(t, r, breaks)
+}
+
+// A file at the same path, of the same device and inode number, is the one
+// that was open only if its identity is too, and one with none never is:
+// that handle alone fails.
+func TestResumeOtherIdentity(t *testing.T) {
+	s := newShareTest(t)
+	r, breaks := s.openRemote(t)
+	other, none, kept := create(t, r, "other", writable), create(t, r, "none", writable), create(t, r, "kept", writable)
+	r.files.open[other].id[len(r.files.open[other].id)-1] ^= 1 // as of an earlier file of the same number
+	r.files.open[none].id = nil
+	s.restart(t, s.media())
+	wantErrno(t, r, "a WRITE to a file of another identity", writeAt(other, 0, "lost"), syscall.EIO)
+	wantErrno(t, r, "a WRITE to a file with none", writeAt(none, 0, "lost"), syscall.EIO)
+	mustCall(t, r, writeAt(kept, 0, "kept"))
+	wantInFolder(t, s.folder, "other", "")
+	wantWorking(t, r, breaks)
+	if (&openedFile{}).is(nil) {
+		t.Error("two files with no identity are taken for the same")
+	}
+}
+
+// A changing call that a node, answering, had no connection to pass on to
+// its services over never ran, and is run once they are back. One it had
+// passed on may have, whatever became of its later sends, and fails.
+func TestCallNotPassedOnRunsOnce(t *testing.T) {
+	refuse := func(err *connect.Error) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			_ = connecthttp.NewErrorWriter().Write(w, req, err)
+		})
+	}
+	notSent := refuse(CallNotSent(errors.New("the services are down")))
+	cut := refuse(connect.NewError(connect.CodeUnavailable, "the services went away"))
+	for what, tc := range map[string]struct {
+		first http.Handler // what the first send meets; the rest meet notSent
+		want  syscall.Errno
+	}{
+		"never passed on":    {notSent, 0},
+		"passed on at first": {cut, syscall.EIO},
+	} {
+		t.Run(what, func(t *testing.T) {
+			s := newShareTest(t)
+			r, breaks := s.openRemote(t)
+			s.die()
+			s.server = s.newServer()
+			s.server.SetView(s.media())
+			var sends atomic.Int32
+			var back atomic.Bool // the services are, having lost the session
+			s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					switch first := sends.Add(1) == 1; {
+					case back.Load():
+						next.ServeHTTP(w, req)
+					case first:
+						tc.first.ServeHTTP(w, req)
+					default:
+						notSent.ServeHTTP(w, req)
+					}
+				})
+			})
+			done := make(chan *pb.FileCallResponse, 1)
+			go func() {
+				done <- r.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: &pb.FileOpenFlags{Write: true, Exclusive: true}, Mode: 0o644})
+			}()
+			eventually(t, "the CREATE is sent twice", func() bool { return sends.Load() >= 2 })
+			back.Store(true)
+			if got := syscall.Errno((<-done).GetErrno()); got != tc.want {
+				t.Errorf("CREATE %s = %v, want %v", what, got, tc.want)
+			}
+			wantWorking(t, r, breaks)
+		})
 	}
 }
 

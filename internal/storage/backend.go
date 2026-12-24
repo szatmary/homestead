@@ -147,6 +147,8 @@ type folder struct {
 type openFile struct {
 	*os.File
 	append bool
+	info   os.FileInfo // as it was opened
+	id     []byte      // its identity (fileIdentity)
 }
 
 // openFolder opens dir, a folder on this node, through its symbolic links,
@@ -249,14 +251,14 @@ func (f *folder) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	case pb.FileOp_FILE_OP_READDIR:
 		resp.Entries, err = f.readdir(req.GetPath())
 	case pb.FileOp_FILE_OP_OPEN:
-		var info os.FileInfo
-		if resp.Handle, info, err = f.open(req.GetPath(), req.GetFlags()); err == nil {
-			resp.FileDev, resp.FileIno = deviceOf(info), attrOf(info).GetIno()
+		var file *openFile
+		if resp.Handle, file, err = f.open(req.GetPath(), req.GetFlags()); err == nil {
+			resp.FileId = file.id
 		}
 	case pb.FileOp_FILE_OP_CREATE:
-		var info os.FileInfo
-		if resp.Handle, info, err = f.create(req.GetPath(), req.GetFlags(), req.GetMode(), req.GetUmask()); err == nil {
-			resp.Attr, resp.FileDev, resp.FileIno = f.attrOf(info), deviceOf(info), attrOf(info).GetIno()
+		var file *openFile
+		if resp.Handle, file, err = f.create(req.GetPath(), req.GetFlags(), req.GetMode(), req.GetUmask()); err == nil {
+			resp.Attr, resp.FileId = f.attrOf(file.info), file.id
 		}
 	case pb.FileOp_FILE_OP_READ:
 		resp.Data, err = f.read(req.GetHandle(), req.GetOffset(), req.GetSize())
@@ -383,7 +385,7 @@ func openFlags(flags *pb.FileOpenFlags) int {
 	return f
 }
 
-func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, os.FileInfo, error) {
+func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, *openFile, error) {
 	file, err := f.root.OpenFile(path, openFlags(flags), 0)
 	if err != nil {
 		return 0, nil, err
@@ -391,14 +393,18 @@ func (f *folder) open(path string, flags *pb.FileOpenFlags) (uint64, os.FileInfo
 	return f.keep(file, flags)
 }
 
-// keep holds file, opened with flags, and returns its handle, and what it
-// is.
-func (f *folder) keep(file *os.File, flags *pb.FileOpenFlags) (uint64, os.FileInfo, error) {
+// keep holds file, opened with flags, and returns its handle, and it.
+func (f *folder) keep(file *os.File, flags *pb.FileOpenFlags) (uint64, *openFile, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return 0, nil, errors.Join(err, file.Close())
 	}
-	return f.files.keep(&openFile{File: file, append: flags.GetAppend()}), info, nil
+	id, err := fileIdentity(file, info)
+	if err != nil {
+		return 0, nil, errors.Join(err, file.Close())
+	}
+	kept := &openFile{File: file, append: flags.GetAppend(), info: info, id: id}
+	return f.files.keep(kept), kept, nil
 }
 
 // fileMode is the os.FileMode of mode bits for a file, or a folder if dir,
@@ -428,7 +434,7 @@ func fileMode(mode uint32, dir bool) os.FileMode {
 // it gets mode without the umask's bits exactly (fileMode), whatever this
 // process's umask: os.Root makes a file with no more than the permission
 // bits, so they are set afterwards. A file that was there keeps its mode.
-func (f *folder) create(path string, flags *pb.FileOpenFlags, mode, umask uint32) (uint64, os.FileInfo, error) {
+func (f *folder) create(path string, flags *pb.FileOpenFlags, mode, umask uint32) (uint64, *openFile, error) {
 	inherits, err := f.inheritsACL(path)
 	if err != nil {
 		return 0, nil, err

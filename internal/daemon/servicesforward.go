@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptrace"
 	"net/http/httputil"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -22,6 +24,7 @@ import (
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/services"
+	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -307,7 +310,14 @@ func (s *shareRouter) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 
 func (s *shareRouter) Call(ctx context.Context, req *pb.ShareServiceCallRequest) (*pb.ShareServiceCallResponse, error) {
 	if s.toServices(req.GetShareId()) {
-		resp, err := s.services.Call(ctx, req)
+		var connected atomic.Bool
+		resp, err := s.services.Call(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+		}), req)
+		if err != nil && !connected.Load() {
+			// The caller sends it again, and may in another session.
+			return nil, storage.CallNotSent(fmt.Errorf("daemon: a share call didn't reach the services: %w", err))
+		}
 		return resp, fromTheServices(err)
 	}
 	return s.local.Call(ctx, req)

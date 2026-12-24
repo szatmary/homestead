@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/binary"
 	"errors"
 	"os"
 	"strconv"
@@ -106,4 +107,31 @@ func hasDefaultACL(dir *os.File) (bool, error) {
 	default:
 		return false, &os.PathError{Op: "getxattr", Path: dir.Name(), Err: err}
 	}
+}
+
+// fileIdentity tells file, an open file info is of, from every other, one
+// made since it was deleted with its inode number included: its device, and
+// the kernel's handle of it, which holds its inode's generation. A file
+// system that gives no handles has none: it is empty.
+func fileIdentity(file *os.File, info os.FileInfo) ([]byte, error) {
+	conn, err := file.SyscallConn()
+	if err != nil {
+		return nil, err
+	}
+	var handle unix.FileHandle
+	var handleErr error
+	if err := conn.Control(func(fd uintptr) {
+		handle, _, handleErr = unix.NameToHandleAt(int(fd), "", unix.AT_EMPTY_PATH)
+	}); err != nil {
+		return nil, err
+	}
+	switch {
+	case errors.Is(handleErr, unix.EOPNOTSUPP), errors.Is(handleErr, unix.EOVERFLOW): // EOVERFLOW: it can't encode this file's
+		return nil, nil
+	case handleErr != nil:
+		return nil, &os.PathError{Op: "name_to_handle_at", Path: file.Name(), Err: handleErr}
+	}
+	id := binary.BigEndian.AppendUint64(nil, deviceOf(info))
+	id = binary.BigEndian.AppendUint32(id, uint32(handle.Type()))
+	return append(id, handle.Bytes()...), nil
 }
