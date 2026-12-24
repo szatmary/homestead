@@ -3,6 +3,7 @@ package membership
 import (
 	"bytes"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"sync"
@@ -301,21 +302,26 @@ func (t *Table) Connected() []Peer {
 
 // connected returns the peers heard from within DownAfter, in order of UUID,
 // with no rank.
-func (t *Table) connected() []Peer { return t.collect((*entry).peer) }
+func (t *Table) connected() []Peer {
+	return collect(t, func(_ uuid.UUID, e *entry) Peer { return e.peer() }, func(p Peer) uuid.UUID { return p.From })
+}
 
-// collect returns what view takes from each connected peer's entry, in order
-// of UUID. view runs while t.mu is held.
-func (t *Table) collect(view func(*entry) Peer) []Peer {
+// collect returns what view takes from the entry of each connected peer of t,
+// in order of the UUID that id gives. view runs while t.mu is held.
+func collect[T any](t *Table, view func(uuid.UUID, *entry) T, id func(T) uuid.UUID) []T {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.clock.Now()
-	var out []Peer
-	for _, e := range t.peers {
+	out := make([]T, 0, len(t.peers))
+	for peer, e := range t.peers {
 		if e.connected(now) {
-			out = append(out, view(e))
+			out = append(out, view(peer, e))
 		}
 	}
-	slices.SortFunc(out, func(x, y Peer) int { return bytes.Compare(x.From[:], y.From[:]) })
+	slices.SortFunc(out, func(x, y T) int {
+		a, b := id(x), id(y)
+		return bytes.Compare(a[:], b[:])
+	})
 	return out
 }
 
@@ -525,7 +531,7 @@ func (t *Table) skewedPairs(now time.Time) []SkewedPair {
 // of UUID, as its heartbeats report them (Heartbeat.SkewedPeers).
 func (t *Table) skewedPeers() []uuid.UUID {
 	var out []uuid.UUID
-	for _, p := range t.choices() {
+	for p := range t.choices() {
 		if p.Skewed {
 			out = append(out, p.From)
 		}
@@ -538,7 +544,7 @@ func (t *Table) skewedPeers() []uuid.UUID {
 // are not skewed. These are the storePeers of Eligibility.Eligible.
 func (t *Table) StorePeers() []uuid.UUID {
 	var out []uuid.UUID
-	for _, p := range t.choices() {
+	for p := range t.choices() {
 		if p.storePeer() {
 			out = append(out, p.From)
 		}
@@ -546,19 +552,29 @@ func (t *Table) StorePeers() []uuid.UUID {
 	return out
 }
 
-// choices returns the connected peers, in order of UUID, each ranked by the
-// member view as it is now, with only what choosing among them reads: From,
-// Tier, Eligible and Skewed. Leader, StorePeers and skewedPeers run for every
-// heartbeat this node sends or answers, so they copy none of what a peer
-// reports.
-func (t *Table) choices() []Peer {
-	out := t.collect(func(e *entry) Peer {
-		return Peer{Heartbeat: Heartbeat{From: e.hb.From, Report: Report{Tier: e.hb.Tier, Eligible: e.hb.Eligible}}, Skewed: e.skewed}
-	})
-	for i, p := range out {
-		out[i] = t.withRank(p)
+// choice is what choosing among the connected peers reads of one.
+type choice struct {
+	id               uuid.UUID
+	tier             int
+	eligible, skewed bool
+}
+
+// choices yields the connected peers, in order of UUID, each ranked by the
+// member view as it is now, with only From, Tier, Eligible and Skewed set.
+// Leader, StorePeers and skewedPeers run for every heartbeat this node sends
+// or answers, so they copy none of what a peer reports.
+func (t *Table) choices() iter.Seq[Peer] {
+	seen := collect(t, func(id uuid.UUID, e *entry) choice {
+		return choice{id: id, tier: e.hb.Tier, eligible: e.hb.Eligible, skewed: e.skewed}
+	}, func(c choice) uuid.UUID { return c.id })
+	return func(yield func(Peer) bool) {
+		for _, c := range seen {
+			p := Peer{Heartbeat: Heartbeat{From: c.id, Report: Report{Tier: c.tier, Eligible: c.eligible}}, Skewed: c.skewed}
+			if !yield(t.withRank(p)) {
+				return
+			}
+		}
 	}
-	return out
 }
 
 // Leader returns the node that should lead: the lowest Rank among this node,
@@ -576,7 +592,7 @@ func (t *Table) Leader(self Status) (id uuid.UUID, ok bool) {
 	if ranked && self.Eligible {
 		candidates = append(candidates, r)
 	}
-	for _, p := range t.choices() {
+	for p := range t.choices() {
 		if p.storePeer() && p.Eligible {
 			candidates = append(candidates, p.Rank)
 		}
