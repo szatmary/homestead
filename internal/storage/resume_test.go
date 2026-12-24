@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
@@ -701,6 +702,10 @@ func TestCallNotPassedOnRunsOnce(t *testing.T) {
 			var back atomic.Bool // the services are, having lost the session
 			s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, func(next http.Handler) http.Handler {
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					if req.URL.Path != pbconnect.ShareServiceCallProcedure {
+						next.ServeHTTP(w, req)
+						return
+					}
 					switch first := sends.Add(1) == 1; {
 					case back.Load():
 						next.ServeHTTP(w, req)

@@ -64,9 +64,10 @@ func putInCharge(t *testing.T, leader *Node, name string, owner *Node) {
 	}
 }
 
-// syncedSession is a session of a container's Synced folder, as a node's
-// storage-client opens it (openSynced).
-type syncedSession struct {
+// shareSession is a session of a share, as a node's storage-client opens it
+// (openShare): of a container's Synced folder (openSynced), or of a folder
+// on a node.
+type shareSession struct {
 	t       *testing.T
 	share   pbconnect.ShareServiceClient
 	node    uuid.UUID // the copy in charge's
@@ -81,13 +82,20 @@ type syncedSession struct {
 // It waits until the daemon has asked for one, and the copy in charge's
 // services let n in, logging each new refusal, for a test that fails.
 // checker's member list checks the copy in charge's node.
-func (c *Cluster) openSynced(t *testing.T, n, checker *Node, name, path string) *syncedSession {
+func (c *Cluster) openSynced(t *testing.T, n, checker *Node, name, path string) *shareSession {
+	t.Helper()
+	return c.openShare(t, n, checker, name+"'s "+path, func() (*pb.StorageShare, bool) { return n.storage.syncedShare(name, path) })
+}
+
+// openShare opens a session of the share find finds, which what names, as
+// openSynced does, once find finds it, and its server lets n in.
+func (c *Cluster) openShare(t *testing.T, n, checker *Node, what string, find func() (*pb.StorageShare, bool)) *shareSession {
 	t.Helper()
 	h3 := c.h3Client(t, n, checker).Client
-	var s *syncedSession
+	var s *shareSession
 	var refused string
 	c.Eventually(func() bool {
-		share, ok := n.storage.syncedShare(name, path)
+		share, ok := find()
 		if !ok {
 			return false
 		}
@@ -97,19 +105,19 @@ func (c *Cluster) openSynced(t *testing.T, n, checker *Node, name, path string) 
 		if err != nil {
 			if err.Error() != refused {
 				refused = err.Error()
-				t.Logf("%s's session of %s's %s at %s: %v", n.Name, name, path, share.GetAddress(), err)
+				t.Logf("%s's session of %s at %s: %v", n.Name, what, share.GetAddress(), err)
 			}
 			return false
 		}
-		s = &syncedSession{t: t, share: client, node: node, id: share.GetId(), session: resp.GetSession()}
+		s = &shareSession{t: t, share: client, node: node, id: share.GetId(), session: resp.GetSession()}
 		return true
-	}, n.Name+" opens no session of "+name+"'s "+path)
+	}, n.Name+" opens no session of "+what)
 	return s
 }
 
 // try runs req in the session, and returns its result, failing the test
 // if it doesn't run.
-func (s *syncedSession) try(req *pb.FileCallRequest) *pb.FileCallResponse {
+func (s *shareSession) try(req *pb.FileCallRequest) *pb.FileCallResponse {
 	s.t.Helper()
 	s.last++
 	resp, err := s.share.Call(transport.WithPeer(s.t.Context(), s.node), &pb.ShareServiceCallRequest{ShareId: s.id, Session: s.session, Call: req, Number: s.last})
@@ -121,7 +129,7 @@ func (s *syncedSession) try(req *pb.FileCallRequest) *pb.FileCallResponse {
 
 // call runs req in the session, and returns its result, failing the test
 // if it doesn't run, or fails.
-func (s *syncedSession) call(req *pb.FileCallRequest) *pb.FileCallResponse {
+func (s *shareSession) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	s.t.Helper()
 	result := s.try(req)
 	if errno := result.GetErrno(); errno != 0 {
@@ -132,7 +140,7 @@ func (s *syncedSession) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 
 // write makes the file name in the folder, with data, and syncs it: FSYNC
 // returns once another copy holds it too.
-func (s *syncedSession) write(name string, data []byte) {
+func (s *shareSession) write(name string, data []byte) {
 	s.t.Helper()
 	h := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: name, Flags: &pb.FileOpenFlags{Write: true, Exclusive: true}, Mode: 0o644}).GetHandle()
 	if written := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: h, Data: data}).GetWritten(); int(written) != len(data) {
@@ -143,7 +151,7 @@ func (s *syncedSession) write(name string, data []byte) {
 }
 
 // read returns what the file name in the folder holds.
-func (s *syncedSession) read(name string) []byte {
+func (s *shareSession) read(name string) []byte {
 	s.t.Helper()
 	h := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: name, Flags: &pb.FileOpenFlags{}}).GetHandle()
 	data := s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READ, Handle: h, Size: 4096}).GetData()

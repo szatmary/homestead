@@ -235,10 +235,15 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 	cfg.Log.Info("the services listen", "addr", ln.Addr().String(), "image_tag", cfg.ImageTag)
 	select {
 	case <-ctx.Done():
-		// The copies close first, then the reading of every call under way,
-		// so that each stream of another node's ends with an answer saying
-		// its copy closed (storage.MirrorServer.Apply), not cut short; the
+		// The share sessions finish first, while their nodes can still ask
+		// which of their calls ran (storage.ShareServer.Stop). Then the
+		// copies close, and then the reading of every call under way, so
+		// that each stream of another node's ends with an answer saying its
+		// copy closed (storage.MirrorServer.Apply), not cut short; the
 		// calls get stopGrace to end before the connections close.
+		finish, finished := context.WithTimeout(context.Background(), shareCallsLimit)
+		synced.shares.Stop(finish)
+		finished()
 		closeCopies()
 		calls.endReading()
 		graceful, cancel := context.WithTimeout(context.Background(), stopGrace)
@@ -254,6 +259,10 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 		return fmt.Errorf("services: serve on %s: %w", ln.Addr(), err)
 	}
 }
+
+// shareCallsLimit is how long the file calls running in the share sessions
+// get to end as the services stop.
+const shareCallsLimit = 10 * time.Second
 
 // stopGrace is how long the calls under way get to end as the services
 // stop, once their reading has ended, before their connections close.

@@ -29,11 +29,17 @@ const sessionAbandonedAfter = 2 * (shareKeepalive + noAnswerFor)
 // session forgets (heard). So the session holds the answers only of the
 // calls the node awaits, and of those numbered after the latest it heard
 // of, however long one of them runs. A session that goes unused, with no
-// call running, for as long as the server gives it, is given up (unused).
+// call running, for as long as the server gives it, is given up (unused). As
+// the server stops, the session tells the node what became of its calls
+// (notice).
 type session struct {
 	id    string
 	files fileServer
 	share ServedShare // as the session was opened: its callers aren't kept
+	told  func()      // closes hasNotice
+	// hasNotice is closed once the node has asked for the server's notice as
+	// it stops, and gets it; ended, once the session has ended.
+	hasNotice, ended chan struct{}
 
 	mu       sync.Mutex
 	latest   uint64              // the highest number of a call heard of
@@ -54,9 +60,17 @@ type running struct {
 // unused once it has gone unused for after, while no call runs.
 func newSession(files fileServer, sh ServedShare, after time.Duration, unused func(*session)) *session {
 	sh.Callers = nil
-	sess := &session{id: rand.Text(), files: files, share: sh, changes: map[uint64]*running{}}
+	sess := &session{id: rand.Text(), files: files, share: sh, hasNotice: make(chan struct{}), ended: make(chan struct{}), changes: map[uint64]*running{}}
+	sess.told = sync.OnceFunc(func() { close(sess.hasNotice) })
 	sess.unused = time.AfterFunc(after, func() { unused(sess) })
 	return sess
+}
+
+// end ends the session, once: its files close, and every file open in them.
+func (s *session) end() error {
+	s.unused.Stop()
+	close(s.ended)
+	return s.files.close()
 }
 
 // begin marks a call as running: the session isn't unused until it ends.
@@ -165,4 +179,22 @@ func (s *session) heard(number uint64, awaiting []uint64) {
 func (s *session) answered(number uint64) bool {
 	_, awaited := s.awaiting[number]
 	return number < s.latest && !awaited
+}
+
+// notice is what the server tells the node as it stops
+// (ShareService.AwaitStop): the answers of the calls that changed the
+// folder, but for those the node has, and the calls that still run.
+func (s *session) notice() *pb.ShareServiceAwaitStopResponse {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	notice := &pb.ShareServiceAwaitStopResponse{}
+	for number, c := range s.changes {
+		select {
+		case <-c.done:
+			notice.Answers = append(notice.Answers, &pb.ShareServiceAnswer{Number: number, Result: c.result})
+		default:
+			notice.Running = append(notice.Running, number)
+		}
+	}
+	return notice
 }

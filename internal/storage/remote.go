@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -41,6 +42,11 @@ import (
 // alone, with EIO, as does one whose file system can't tell it from a new
 // file (fileIdentity). A server that serves something else, as after a reboot,
 // is no match: the session breaks.
+//
+// A server that stops cleanly says first which calls ran (awaitStop): those
+// take their answers from its notice, the others go on in the next session,
+// and no call that changes the folder is in doubt. One that dies leaves
+// those it hadn't answered in doubt: they fail, with EIO.
 //
 // The node is waited for for noAnswerFor while it doesn't answer, and for
 // notReadyFor while it answers but isn't ready, as one that has yet to read
@@ -224,7 +230,24 @@ type remoteSession struct {
 	id      string
 	serving string              // what it serves (ShareServiceOpenResponse.serving)
 	last    uint64              // the number of the last call made
-	waiting map[uint64]struct{} // the numbers of the calls that await their answers
+	waiting map[uint64]struct{} // the numbers of the calls whose answers aren't taken in yet
+	// notice is what its server, stopping, said of its calls: nil until it
+	// does. calls, the context of its calls, then ends, and settled does
+	// once every call waiting has taken in what the notice says. Both end
+	// with the share's calls too.
+	notice   *pb.ShareServiceAwaitStopResponse
+	calls    context.Context
+	endCalls context.CancelFunc
+	settled  context.Context
+	settle   context.CancelFunc // ends settled
+}
+
+// numberedCall is a call as it is sent in a session.
+type numberedCall struct {
+	sess    *remoteSession
+	number  uint64
+	req     *pb.FileCallRequest // with the session's handle for the kernel's
+	appends bool                // the file it names is open to append
 }
 
 var _ fileServer = (*remoteShare)(nil)
@@ -246,6 +269,7 @@ func openRemoteShare(ctx context.Context, h *http.Client, sh *pb.StorageShare, l
 		return nil, openProblem(sh.GetNodeName(), err)
 	}
 	r.session = sess
+	go r.awaitStop(sess)
 	go r.keepAlive()
 	return r, nil
 }
@@ -257,7 +281,69 @@ func (r *remoteShare) openSession() (*remoteSession, error) {
 		return nil, err
 	}
 	r.served()
-	return &remoteSession{id: resp.GetSession(), serving: resp.GetServing(), waiting: map[uint64]struct{}{}}, nil
+	sess := &remoteSession{id: resp.GetSession(), serving: resp.GetServing(), waiting: map[uint64]struct{}{}}
+	sess.calls, sess.endCalls = context.WithCancel(r.calls)
+	sess.settled, sess.settle = context.WithCancel(r.calls)
+	return sess, nil
+}
+
+// awaitStop waits for the notice of sess's server, which says as it stops
+// which calls ran, until the session has ended, or the share is broken or
+// closed. It asks again retryPause after a failure.
+func (r *remoteShare) awaitStop(sess *remoteSession) {
+	for {
+		notice, err := r.service.AwaitStop(transport.WithPeer(r.calls, r.node), &pb.ShareServiceAwaitStopRequest{ShareId: r.share, Session: sess.id})
+		switch {
+		case err == nil:
+			r.stopped(sess, notice)
+			return
+		case sessionGone(err):
+			return // the next call finds it so
+		}
+		select {
+		case <-r.calls.Done():
+			return
+		case <-time.After(retryPause):
+		}
+	}
+}
+
+// stopped takes in notice, of sess's server as it stops: every call waiting
+// in sess ends as it says (outcome), and the share is resumed.
+func (r *remoteShare) stopped(sess *remoteSession, notice *pb.ShareServiceAwaitStopResponse) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	sess.notice = notice
+	sess.endCalls()
+	if len(sess.waiting) == 0 {
+		sess.settle()
+	}
+	r.resumeLocked(sess)
+}
+
+// errStopped is callIn's error for a call that the notice of its session's
+// server gives no answer to.
+var errStopped = errors.New("storage: the share's server stopped without running the call to its end")
+
+// outcome returns what the notice of c's server says of c, as callIn does:
+// its answer, or errStopped, and whether it still ran, and so may yet
+// change the folder; or errEnded once the share is broken or closed. ok is
+// false if there is no notice.
+func (r *remoteShare) outcome(c numberedCall) (resp *pb.FileCallResponse, mayHaveRun bool, err error, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c.sess.notice == nil {
+		return nil, false, nil, false
+	}
+	for _, a := range c.sess.notice.GetAnswers() {
+		if a.GetNumber() == c.number {
+			return a.GetResult(), false, nil, true
+		}
+	}
+	if r.calls.Err() != nil {
+		return nil, false, errEnded, true
+	}
+	return nil, slices.Contains(c.sess.notice.GetRunning(), c.number), errStopped, true
 }
 
 // openProblem is why a session of a share on node, by name, didn't open,
@@ -324,33 +410,34 @@ func (r *remoteShare) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	}
 	var o outage
 	for {
-		sess, sending, appendHandle, ok := r.inSession(req)
+		c, ok := r.inSession(req)
 		if !ok {
 			return errnoResponse(syscall.EIO)
 		}
-		resp, mayHaveRun, err := r.callIn(sess, sending, &o)
+		resp, mayHaveRun, err := r.callIn(c, &o)
+		took := err == nil && r.took(c.sess, req, resp)
+		r.settle(c)
 		switch {
-		case err == nil && r.took(sess, req, resp):
+		case took:
 			return resp
 		case err == nil:
 			mayHaveRun = true // the file it opened went with the session
-		case !sessionGone(err):
+		case !sessionGone(err) && err != errStopped:
 			return errnoResponse(syscall.EIO)
 		}
-		r.resume(sess)
+		r.resume(c.sess)
 		// The one place that decides whether a call goes on to another
 		// session: none that would be applied twice does.
-		if mayHaveRun && !repeatable(req, appendHandle) {
+		if mayHaveRun && !repeatable(req, c.appends) {
 			return errnoResponse(syscall.EIO)
 		}
 	}
 }
 
-// inSession waits until the share isn't being resumed, and returns its
-// session, req as it is sent there, with the session's handle for the
-// kernel's, and whether that is of a file open to append. ok is false once
-// the share is broken or closed, or if the file isn't open there.
-func (r *remoteShare) inSession(req *pb.FileCallRequest) (sess *remoteSession, sending *pb.FileCallRequest, appendHandle, ok bool) {
+// inSession waits until the share isn't being resumed, and returns req as
+// it is sent in its session, which waits for its answer until settle. ok is
+// false once the share is broken or closed, or if the file isn't open there.
+func (r *remoteShare) inSession(req *pb.FileCallRequest) (c numberedCall, ok bool) {
 	r.mu.Lock()
 	for r.resumed != nil {
 		resumed := r.resumed
@@ -358,26 +445,28 @@ func (r *remoteShare) inSession(req *pb.FileCallRequest) (sess *remoteSession, s
 		select {
 		case <-resumed:
 		case <-r.calls.Done():
-			return nil, nil, false, false
+			return numberedCall{}, false
 		}
 		r.mu.Lock()
 	}
 	defer r.mu.Unlock()
 	if req.GetHandle() == 0 {
-		return r.session, req, false, true
+		return r.session.number(req), true
 	}
 	f := r.files.open[req.GetHandle()]
 	if f == nil || f.handle == 0 {
-		return nil, nil, false, false
+		return numberedCall{}, false
 	}
 	// A shallow copy: a WRITE's data isn't copied.
-	sending = &pb.FileCallRequest{}
+	sending := &pb.FileCallRequest{}
 	req.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
 		sending.ProtoReflect().Set(fd, v)
 		return true
 	})
 	sending.Handle = f.handle
-	return r.session, sending, f.flags.GetAppend(), true
+	c = r.session.number(sending)
+	c.appends = f.flags.GetAppend()
+	return c, true
 }
 
 // took takes in resp, the node's answer to req, sent in sess: the file req
@@ -412,23 +501,26 @@ func (r *remoteShare) released(fh uint64) {
 // errEnded is callIn's error once the share is broken or closed.
 var errEnded = errors.New("storage: the share is broken or closed")
 
-// callIn sends req in sess until the node answers it, with the same number,
-// so that it runs once there, waiting between as o allows (again). A
-// refusal, by the node or of its certificate, breaks the share. An error is
-// errEnded, or the node's answer that sess is gone (sessionGone):
-// mayHaveRun then says whether req may have run in it before: an earlier
-// send had a connection to go over, to the node, and on to the services if
-// they serve the share (IsCallNotSent), and its answer was lost.
-func (r *remoteShare) callIn(sess *remoteSession, req *pb.FileCallRequest, o *outage) (resp *pb.FileCallResponse, mayHaveRun bool, err error) {
-	number := r.number(sess)
-	defer r.answered(sess, number)
+// callIn sends c until the node answers it, with the same number, so that
+// it runs once in its session, waiting between as o allows (again), or until
+// the server, stopping, has said what became of it (outcome). A refusal, by
+// the node or of its certificate, breaks the share. An error is errEnded, or
+// errStopped, or the node's answer that the session is gone (sessionGone):
+// mayHaveRun then says whether c may have run in it, or run yet: the
+// server's notice said it still ran, or, with no notice, an earlier send had
+// a connection to go over, to the node, and on to the services if they serve
+// the share (IsCallNotSent), and its answer was lost.
+func (r *remoteShare) callIn(c numberedCall, o *outage) (resp *pb.FileCallResponse, mayHaveRun bool, err error) {
 	for {
+		if resp, running, err, ok := r.outcome(c); ok {
+			return resp, running, err
+		}
 		var connected atomic.Bool
-		ctx := httptrace.WithClientTrace(transport.WithPeer(r.calls, r.node), &httptrace.ClientTrace{
+		ctx := httptrace.WithClientTrace(transport.WithPeer(c.sess.calls, r.node), &httptrace.ClientTrace{
 			GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 		})
 		resp, err := r.service.Call(ctx, &pb.ShareServiceCallRequest{
-			ShareId: r.share, Session: sess.id, Call: req, Number: number, Awaiting: r.awaiting(sess, number),
+			ShareId: r.share, Session: c.sess.id, Call: c.req, Number: c.number, Awaiting: r.awaiting(c),
 		})
 		switch {
 		case r.calls.Err() != nil:
@@ -439,6 +531,8 @@ func (r *remoteShare) callIn(sess *remoteSession, req *pb.FileCallRequest, o *ou
 		case err == nil:
 			r.served()
 			return resp.GetResult(), false, nil
+		case c.sess.calls.Err() != nil:
+			continue // the server's notice is in
 		case sessionGone(err):
 			return nil, mayHaveRun, err
 		case nodeRefused(err):
@@ -451,7 +545,7 @@ func (r *remoteShare) callIn(sess *remoteSession, req *pb.FileCallRequest, o *ou
 		if connected.Load() && !IsCallNotSent(err) {
 			mayHaveRun = true
 		}
-		if !r.again(o, err) {
+		if !r.again(c.sess.calls, o, err) {
 			return nil, false, errEnded
 		}
 	}
@@ -467,6 +561,11 @@ func (r *remoteShare) lost(cause error) error {
 func (r *remoteShare) resume(gone *remoteSession) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.resumeLocked(gone)
+}
+
+// resumeLocked is resume. r.mu is held.
+func (r *remoteShare) resumeLocked(gone *remoteSession) {
 	if r.session != gone || r.resumed != nil || r.calls.Err() != nil {
 		return
 	}
@@ -475,7 +574,7 @@ func (r *remoteShare) resume(gone *remoteSession) {
 		return
 	}
 	r.resumed = make(chan struct{})
-	go r.reopen(gone)
+	go r.reopen(gone, gone.notice != nil)
 }
 
 // errLeft is why a share no longer wanted isn't resumed.
@@ -498,8 +597,12 @@ func (r *remoteShare) leave() {
 // again in it, and makes it the share's. A session that ends meanwhile, as
 // its server restarts once more, is followed by another. The share breaks
 // if its node serves something else, or refuses it, or isn't ready in time
-// (again).
-func (r *remoteShare) reopen(gone *remoteSession) {
+// (again). With gone's server's notice in, noticed, the calls that take
+// their answers from it do first: they may open files, or move them.
+func (r *remoteShare) reopen(gone *remoteSession, noticed bool) {
+	if noticed {
+		<-gone.settled.Done()
+	}
 	var o outage
 	for {
 		sess, err := r.openSession()
@@ -514,10 +617,11 @@ func (r *remoteShare) reopen(gone *remoteSession) {
 			r.endSession(sess)
 			return
 		case err == nil:
+			go r.awaitStop(sess)
 			if err = r.reopenFiles(sess, &o); err == nil {
 				return
 			}
-			if !sessionGone(err) {
+			if !sessionGone(err) && err != errStopped {
 				r.endSession(sess)
 				return
 			}
@@ -525,7 +629,7 @@ func (r *remoteShare) reopen(gone *remoteSession) {
 			r.breakWith(openProblem(r.nodeName, err))
 			return
 		}
-		if !r.again(&o, err) {
+		if !r.again(r.calls, &o, err) {
 			return
 		}
 	}
@@ -542,6 +646,9 @@ func (r *remoteShare) reopenFiles(sess *remoteSession, o *outage) error {
 			defer r.mu.Unlock()
 			if r.calls.Err() != nil {
 				return errEnded
+			}
+			if sess.notice != nil {
+				return errStopped
 			}
 			r.session = sess
 			close(r.resumed)
@@ -571,15 +678,25 @@ func (r *remoteShare) reopenFile(sess *remoteSession, f *openedFile, path string
 	if path == "" {
 		return 0, nil
 	}
-	resp, _, err := r.callIn(sess, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: path, Flags: f.flags}, o)
+	resp, err := r.reopenCall(sess, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: path, Flags: f.flags}, o)
 	if err != nil || resp.GetErrno() != 0 {
 		return 0, err
 	}
 	if f.is(resp.GetFileId()) {
 		return resp.GetHandle(), nil
 	}
-	_, _, err = r.callIn(sess, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: resp.GetHandle()}, o)
+	_, err = r.reopenCall(sess, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RELEASE, Handle: resp.GetHandle()}, o)
 	return 0, err
+}
+
+// reopenCall runs req in sess, which isn't the share's yet (callIn).
+func (r *remoteShare) reopenCall(sess *remoteSession, req *pb.FileCallRequest, o *outage) (*pb.FileCallResponse, error) {
+	r.mu.Lock()
+	c := sess.number(req)
+	r.mu.Unlock()
+	defer r.settle(c)
+	resp, _, err := r.callIn(c, o)
+	return resp, err
 }
 
 // outage is what a call, or a resume, has met of its node's not serving it:
@@ -587,15 +704,15 @@ func (r *remoteShare) reopenFile(sess *remoteSession, f *openedFile, path string
 // hasn't served the share.
 type outage struct{ silent, unready time.Time }
 
-// again waits before another try at what failed with err, and reports
-// whether there is to be one: not once the share is broken or closed, which
-// it breaks once the node hasn't answered for noAnswerFor, or, though it
-// answers, hasn't served the share for notReadyFor. Either counts from the
-// first failure since the node last did, for any call. Only a failure of
-// the connection, or an answer, counts anew so: a call that fails on this
-// node, as one it can't encode, fails after noAnswerFor, whatever the other
-// calls do.
-func (r *remoteShare) again(o *outage, err error) bool {
+// again waits before another try at what failed with err, unless ctx ends
+// first, and reports whether there is to be one: not once the share is
+// broken or closed, which it breaks once the node hasn't answered for
+// noAnswerFor, or, though it answers, hasn't served the share for
+// notReadyFor. Either counts from the first failure since the node last did,
+// for any call. Only a failure of the connection, or an answer, counts anew
+// so: a call that fails on this node, as one it can't encode, fails after
+// noAnswerFor, whatever the other calls do.
+func (r *remoteShare) again(ctx context.Context, o *outage, err error) bool {
 	now := time.Now()
 	e, ok := errors.AsType[*connect.Error](err)
 	answered := ok && e.IsRemote()
@@ -616,8 +733,8 @@ func (r *remoteShare) again(o *outage, err error) bool {
 		giveUp, why = at, fmt.Sprintf("not ready for %v", r.notReadyFor)
 	}
 	select {
-	case <-r.calls.Done():
-		return false
+	case <-ctx.Done():
+		return r.calls.Err() == nil
 	case <-time.After(min(retryPause, time.Until(giveUp))):
 	}
 	if time.Now().Before(giveUp) {
@@ -642,30 +759,33 @@ func (r *remoteShare) served() {
 	r.servedAt = r.answeredAt
 }
 
-// number numbers a call in sess, which awaits its answer until answered.
-func (r *remoteShare) number(sess *remoteSession) uint64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	sess.last++
-	sess.waiting[sess.last] = struct{}{}
-	return sess.last
+// number numbers req in s, which waits for it until it is settled. The
+// share's mu is held.
+func (s *remoteSession) number(req *pb.FileCallRequest) numberedCall {
+	s.last++
+	s.waiting[s.last] = struct{}{}
+	return numberedCall{sess: s, number: s.last, req: req}
 }
 
-// answered marks call number of sess as answered.
-func (r *remoteShare) answered(sess *remoteSession, number uint64) {
+// settle has c's session wait for c no longer: its answer is taken in, or
+// it has none.
+func (r *remoteShare) settle(c numberedCall) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(sess.waiting, number)
+	delete(c.sess.waiting, c.number)
+	if c.sess.notice != nil && len(c.sess.waiting) == 0 {
+		c.sess.settle()
+	}
 }
 
-// awaiting returns the numbers below number of the calls of sess that await
-// their answers: every other call numbered below has its answer.
-func (r *remoteShare) awaiting(sess *remoteSession, number uint64) []uint64 {
+// awaiting returns the numbers below c's of the calls of its session that
+// await their answers: every other call numbered below has its answer.
+func (r *remoteShare) awaiting(c numberedCall) []uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var awaiting []uint64
-	for n := range sess.waiting {
-		if n < number {
+	for n := range c.sess.waiting {
+		if n < c.number {
 			awaiting = append(awaiting, n)
 		}
 	}

@@ -161,6 +161,8 @@ message FileStatfs {
 // The sessions are in the server's memory: one that restarts has none. A
 // node whose session has ended opens another, and goes on in it, with the
 // files it has open opened again, if what is served is the same (serving).
+// One that stops cleanly takes no more calls, finishes those it has, for as
+// long as it may, and tells each node which of its calls ran (AwaitStop).
 //
 // A read-only share's folder is never changed: Call refuses every call that
 // would change it, whatever the caller asks (Call).
@@ -179,6 +181,7 @@ service ShareService {
   //     write in it
   //   the share's folder doesn't open for another reason,    Internal
   //     or the machine's boot can't be told
+  //   the server is stopping                                 Unavailable
   rpc Open(ShareServiceOpenRequest) returns (ShareServiceOpenResponse);
   // Call runs one file operation in a share, in the caller's session. A
   // file error is the result's errno; a Connect error means the operation
@@ -196,7 +199,7 @@ service ShareService {
   // only those of the calls the caller awaits, and of those numbered after
   // the latest it has heard of, however long one of them runs. A number
   // counts in its session alone: a call sent and never answered in a session
-  // that has ended may have run.
+  // that has ended may have run, unless AwaitStop said.
   //
   // In a read-only share, every call but those that only read, an OPEN
   // that neither writes nor truncates, RELEASE, FSYNC and FSYNCDIR is
@@ -210,8 +213,25 @@ service ShareService {
   //   the session has ended, or the share isn't this node's  NotFound
   //   the call, sent again, ended before the first had run   Unavailable
   //   the node didn't reach its services, which serve the    Unavailable, with a ShareCallNotSent
-  //     share: the call wasn't run
+  //     share, or the server is stopping: this send wasn't
+  //     run
   rpc Call(ShareServiceCallRequest) returns (ShareServiceCallResponse);
+  // AwaitStop answers once the server is stopping, and has finished the
+  // caller's calls, or may wait for them no longer: with the answers of the
+  // calls that changed the folder, but for those the caller is known to
+  // have, and the numbers of those that still run. Every other call of the
+  // session that the caller has no answer to did not run, or only read, and
+  // none runs after.
+  //
+  // The caller keeps one such call waiting in each session, and makes it
+  // again when it fails. It doesn't count as a call running: the session
+  // goes unused all the same.
+  //
+  //   Refusal                                                Code
+  //   the session has ended, or the share isn't this node's  NotFound
+  //   the call ended before the server stopped, or the node  Unavailable
+  //     didn't reach its services
+  rpc AwaitStop(ShareServiceAwaitStopRequest) returns (ShareServiceAwaitStopResponse);
   // Check checks that a folder on this node can be a share's, read only or
   // not: it is a folder, with its symbolic links resolved, that reaches no
   // directory where Homestead keeps its own files, nor /dev, which the
@@ -300,9 +320,25 @@ message ShareServiceCallResponse {
 }
 
 // ShareCallNotSent is the detail of ShareService.Call's Unavailable for a
-// call that the node had no connection to pass on to its services over: this
-// send of it didn't run.
+// call that the node had no connection to pass on to its services over, or
+// that came as the server stops: this send of it didn't run.
 message ShareCallNotSent {}
+
+message ShareServiceAwaitStopRequest {
+  string share_id = 1; // canonical UUID text
+  string session = 2; // as Open answered it
+}
+
+message ShareServiceAwaitStopResponse {
+  repeated ShareServiceAnswer answers = 1;
+  repeated uint64 running = 2; // the numbers of the calls that may yet change the folder
+}
+
+// ShareServiceAnswer is the answer of a call that ran.
+message ShareServiceAnswer {
+  uint64 number = 1; // the call's
+  FileCallResponse result = 2;
+}
 
 message ShareServiceCloseRequest {
   string share_id = 1; // canonical UUID text

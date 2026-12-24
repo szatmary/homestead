@@ -250,7 +250,9 @@ func onCall(t *testing.T, op pb.FileOp, handle func(w http.ResponseWriter, req *
 // testPort is a node's port that a test serves over HTTP/3.
 type testPort struct {
 	addr string
-	stop func()
+	stop func() // cuts every connection
+	// shutdown stops the port once the answers under way are delivered.
+	shutdown func()
 }
 
 // serve runs server as node n's ShareService, behind ServerTLS and
@@ -313,6 +315,12 @@ func (c *testCluster) serveServices(t *testing.T, addr string, n *testNode, regi
 		_ = udp.Close()
 		serving.Wait()
 	})
+	port.shutdown = func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = h3.Shutdown(ctx)
+		port.stop()
+	}
 	t.Cleanup(port.stop)
 	return port
 }

@@ -13,9 +13,9 @@ import (
 // detail.
 var notSentDetail = string((&pb.ShareCallNotSent{}).ProtoReflect().Descriptor().FullName())
 
-// CallNotSent is the answer of a node that had no connection to pass a
-// share's call on to its services over, for err: Unavailable, with a
-// ShareCallNotSent. The call didn't run.
+// CallNotSent is the answer to a share's call that didn't run, for err:
+// Unavailable, with a ShareCallNotSent. The node had no connection to pass
+// it on to its services over, or the server is stopping.
 func CallNotSent(err error) *connect.Error {
 	answer := connect.NewError(connect.CodeUnavailable, err.Error())
 	detail, detailErr := connectproto.NewErrorDetail(&pb.ShareCallNotSent{})

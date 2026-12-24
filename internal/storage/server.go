@@ -2,8 +2,10 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -37,10 +39,15 @@ type ShareServer struct {
 	abandonedAfter time.Duration
 	// bootID tells the machine's boot: machineBootID, but in tests.
 	bootID func() (string, error)
+	calls  sync.WaitGroup // the calls running; each starts under mu, before stopping is set
+	// finished is closed once the server is stopping, and has finished its
+	// calls, or waits for them no longer (Stop).
+	finished chan struct{}
 
 	mu       sync.Mutex
 	view     ShareView
 	sessions map[string]map[uuid.UUID]*session // by share ID, then by calling node
+	stopping bool                              // Stop has begun: no session opens, and no call begins
 }
 
 var _ pbconnect.ShareServiceHandler = (*ShareServer)(nil)
@@ -85,7 +92,54 @@ func (sh ServedShare) serving(boot string) string {
 func NewShareServer(ownDirs []string, mayCheck func(node uuid.UUID) bool, log *slog.Logger) *ShareServer {
 	return &ShareServer{
 		handles: newHandleSource(), ownDirs: ownDirs, mayCheck: mayCheck, log: log, abandonedAfter: sessionAbandonedAfter, bootID: machineBootID,
-		sessions: map[string]map[uuid.UUID]*session{},
+		finished: make(chan struct{}), sessions: map[string]map[uuid.UUID]*session{},
+	}
+}
+
+// noticeLimit is how long a server that stops waits, once it has finished
+// its calls, for each node to ask which of them ran: a node whose
+// connection was cut asks again after retryPause.
+const noticeLimit = 5 * time.Second
+
+// errStopping is why a server that stops refuses a call.
+var errStopping = errors.New("storage: the share's server is stopping")
+
+// Stop stops the server cleanly, once, for good: it takes no more calls,
+// waits for those running until ctx ends, and then tells each node that has
+// a session which of its calls ran (AwaitStop). It returns once each has
+// asked, or after noticeLimit. The caller serves the port meanwhile, and
+// lets the answers under way end before it closes it.
+func (s *ShareServer) Stop(ctx context.Context) {
+	s.mu.Lock()
+	s.stopping = true
+	s.mu.Unlock()
+	ran := make(chan struct{})
+	go func() {
+		s.calls.Wait()
+		close(ran)
+	}()
+	select {
+	case <-ran:
+	case <-ctx.Done():
+		s.log.Warn("storage: calls of shares still run as their server stops: their nodes are told so")
+	}
+	close(s.finished)
+	s.mu.Lock()
+	var sessions []*session
+	for _, byNode := range s.sessions {
+		sessions = slices.AppendSeq(sessions, maps.Values(byNode))
+	}
+	s.mu.Unlock()
+	limit := time.NewTimer(noticeLimit)
+	defer limit.Stop()
+	for _, sess := range sessions {
+		select {
+		case <-sess.hasNotice:
+		case <-sess.ended:
+		case <-limit.C:
+			s.log.Warn("storage: a node didn't ask which of its calls ran, as its share's server stopped", "limit", noticeLimit)
+			return
+		}
 	}
 }
 
@@ -121,8 +175,7 @@ func (s *ShareServer) allows(id string, node uuid.UUID, sess *session) bool {
 // logging what doesn't close.
 func (s *ShareServer) end(sessions []*session) {
 	for _, sess := range sessions {
-		sess.unused.Stop()
-		if err := sess.files.close(); err != nil {
+		if err := sess.end(); err != nil {
 			s.log.Warn("storage: an ended share session's files didn't all close", "folder", sess.share.where(), "err", err)
 		}
 	}
@@ -158,10 +211,17 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 	}
 	sess := newSession(files, sh, s.abandonedAfter, func(sess *session) { s.giveUp(id, node, sess) })
 	s.mu.Lock()
-	if !s.allows(id, node, sess) {
+	var refused error
+	switch {
+	case s.stopping:
+		refused = connect.NewError(connect.CodeUnavailable, errStopping.Error())
+	case !s.allows(id, node, sess):
+		refused = connect.Errorf(connect.CodeNotFound, "storage: share %s changed as its session opened", id)
+	}
+	if refused != nil {
 		s.mu.Unlock()
 		s.end([]*session{sess})
-		return nil, connect.Errorf(connect.CodeNotFound, "storage: share %s changed as its session opened", id)
+		return nil, refused
 	}
 	if s.sessions[id] == nil {
 		s.sessions[id] = map[uuid.UUID]*session{}
@@ -249,8 +309,19 @@ func (s *ShareServer) served(id string, node uuid.UUID) (ServedShare, error) {
 	return sh, nil
 }
 
+// session returns node's session id of share, or NotFound. s.mu is held.
+func (s *ShareServer) session(share, id string, node uuid.UUID) (*session, error) {
+	sess := s.sessions[share][node]
+	if sess == nil || sess.id != id {
+		return nil, connect.Errorf(connect.CodeNotFound, "storage: node %s has no session %q of share %s", node, id, share)
+	}
+	return sess, nil
+}
+
 // Call runs one file operation in the caller's session of a share, once
-// (session.run). The operation runs outside the lock: a session ended
+// (session.run), unless the server is stopping: the call is then refused as
+// one that didn't run (CallNotSent), whether its session has ended or not.
+// The operation runs outside the lock: a session ended
 // meanwhile closes its files, and the operation fails with EIO.
 func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest) (*pb.ShareServiceCallResponse, error) {
 	node, err := caller(ctx)
@@ -258,18 +329,51 @@ func (s *ShareServer) Call(ctx context.Context, req *pb.ShareServiceCallRequest)
 		return nil, err
 	}
 	s.mu.Lock()
-	sess := s.sessions[req.GetShareId()][node]
-	s.mu.Unlock()
-	if sess == nil || sess.id != req.GetSession() {
-		return nil, connect.Errorf(connect.CodeNotFound, "storage: node %s has no session %q of share %s", node, req.GetSession(), req.GetShareId())
+	if s.stopping {
+		s.mu.Unlock()
+		return nil, CallNotSent(errStopping)
 	}
+	sess, err := s.session(req.GetShareId(), req.GetSession(), node)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	s.calls.Add(1)
+	defer s.calls.Done()
 	sess.begin()
 	defer sess.finish(s.abandonedAfter)
+	s.mu.Unlock()
 	result, err := sess.run(ctx, req.GetNumber(), req.GetAwaiting(), req.GetCall())
 	if err != nil {
 		return nil, err
 	}
 	return &pb.ShareServiceCallResponse{Result: result}, nil
+}
+
+// AwaitStop answers once the server stops (Stop), with what became of the
+// calls of the caller's session (session.notice), as storage.proto states.
+// It isn't a call running in the session, which may go unused meanwhile.
+func (s *ShareServer) AwaitStop(ctx context.Context, req *pb.ShareServiceAwaitStopRequest) (*pb.ShareServiceAwaitStopResponse, error) {
+	node, err := caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	sess, err := s.session(req.GetShareId(), req.GetSession(), node)
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	select {
+	case <-s.finished:
+		notice := sess.notice()
+		sess.told()
+		return notice, nil
+	case <-sess.ended:
+		return nil, connect.Errorf(connect.CodeNotFound, "storage: session %q of share %s has ended", req.GetSession(), req.GetShareId())
+	case <-ctx.Done():
+		return nil, connect.NewError(connect.CodeUnavailable, "storage: the call ended before the server stopped").WithCause(ctx.Err())
+	}
 }
 
 // Check checks a folder for a share, read only or not, as storage.proto

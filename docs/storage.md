@@ -152,8 +152,10 @@ use it now. **Remove** is greyed while a container uses the share.
   minutes at most. These fail, and the rest go on:
   - operations on a file that was deleted, replaced, or made read-only
     while open, or on a filesystem that gives no file handles;
-  - a change, such as a rename, that was sent just as Homestead stopped and
-    never answered: it may or may not have been made.
+  - if Homestead crashed, or was killed, a change, such as a rename, that
+    was sent and never answered: it may or may not have been made. A
+    Homestead that stops, as for an upgrade, first says which changes were
+    made; only one still running after 10 seconds fails.
 - If the share's node reboots, the container restarts.
 - Changing a share's node, folder or Read only restarts the containers that
   use it.
@@ -325,9 +327,6 @@ delete its folders on every node**, unticked.
 - **A Synced folder stalls while its copy in charge is away:** for the
   length of a restart, or up to 5 minutes after a crash. Every container
   that uses it, on any node, waits meanwhile.
-- **A restart of the services in charge restarts the containers** that use
-  their folders, on every node. Each upgrade of Homestead on that node is
-  such a restart.
 - **Every Synced file operation crosses the network** to the copy in
   charge, over Wi-Fi for a node on Wi-Fi.
 - **A Synced folder can lose recent changes** when the node in charge dies

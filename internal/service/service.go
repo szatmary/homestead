@@ -424,7 +424,9 @@ func systemdWord(s string) string {
 // _homestead account, with the umask 63 (077, as the Linux unit's), from
 // boot, and again whenever it stops. Its stderr goes to crashLogPath: launchd
 // discards a daemon's output unless it is told where to write it. The daemon
-// writes nothing to stdout, so launchd is given no file for it.
+// writes nothing to stdout, so launchd is given no file for it. A stop gets
+// 60 seconds, in which the daemon finishes the file calls of its shares:
+// launchd's own limit may be shorter.
 func launchdPlist(binaryPath, dataDir string) string {
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -452,6 +454,8 @@ func launchdPlist(binaryPath, dataDir string) string {
 	<true/>
 	<key>KeepAlive</key>
 	<true/>
+	<key>ExitTimeOut</key>
+	<integer>60</integer>
 	<key>StandardErrorPath</key>
 	<string>` + crashLogPath + `</string>
 </dict>

@@ -15,21 +15,24 @@ import (
 // portServer is the servers of this node's one port for one run of the
 // node's tasks (runRole): srv over TCP, and quic over QUIC, on UDP at the
 // same port number; and pulls, of its loopback port, over plain HTTP, which
-// nothing off the machine reaches. Each call they serve has the run's
-// context, and so ends as the run does. Once the run has ended, stopPort
-// stops them, and served then waits for every call and connection to end,
-// before the node releases its store.
+// nothing off the machine reaches. Each call srv and pulls serve has the
+// run's context, and so ends as the run does; those of quic, the nodes' file
+// calls among them, end once endQUIC is called, which stopPort does. Once
+// the run has ended, stopPort stops them, and served then waits for every
+// call and connection to end, before the node releases its store.
 type portServer struct {
-	srv    *http.Server
-	quic   *http3.Server
-	pulls  *http.Server
-	served *inflight
+	srv     *http.Server
+	quic    *http3.Server
+	endQUIC context.CancelFunc
+	pulls   *http.Server
+	served  *inflight
 }
 
 // newPortServer returns the servers of this node's port, serving handler,
 // and of its loopback port, serving pulls, for a run whose context is ctx.
 func (c *Core) newPortServer(ctx context.Context, handler, pulls http.Handler) *portServer {
 	served := newInflight()
+	quicCalls, endQUIC := context.WithCancel(context.WithoutCancel(ctx))
 	return &portServer{
 		served: served,
 		srv: &http.Server{
@@ -41,7 +44,8 @@ func (c *Core) newPortServer(ctx context.Context, handler, pulls http.Handler) *
 			BaseContext: func(net.Listener) context.Context { return ctx },
 			ConnState:   served.connState,
 		},
-		quic: c.newQUICServer(ctx, served.handler(handler)),
+		quic:    c.newQUICServer(quicCalls, served.handler(handler)),
+		endQUIC: endQUIC,
 		pulls: &http.Server{
 			Handler:     served.handler(pulls),
 			ErrorLog:    transport.ServerErrorLog(c.cfg.Log, c.cfg.Clock),
@@ -52,13 +56,17 @@ func (c *Core) newPortServer(ctx context.Context, handler, pulls http.Handler) *
 }
 
 // newQUICServer returns the QUIC server of this node's port, serving
-// handler, for a run whose context is ctx: each call's context, which is its
-// connection's, ends when ctx does too.
+// handler: each call's context, which is its connection's, ends when ctx
+// does too, and so does the reading of its body, which a stream passed on to
+// the services blocks in, whatever its context.
 func (c *Core) newQUICServer(ctx context.Context, handler http.Handler) *http3.Server {
 	srv := transport.QUICServer(transport.ServerTLS(c.nodeCertificate, c.webCertificate, c.chain, c.cfg.Log, c.cfg.Clock), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCtx, cancel := context.WithCancel(r.Context())
 		defer cancel()
-		defer context.AfterFunc(ctx, cancel)()
+		defer context.AfterFunc(ctx, func() {
+			cancel()
+			_ = r.Body.Close() // it only tells the caller to send no more
+		})()
 		handler.ServeHTTP(w, r.WithContext(callCtx))
 	}))
 	srv.Logger = c.cfg.Log
@@ -79,12 +87,46 @@ const shutdownLimit = 5 * time.Second
 // end of stream, a unary call its code. A call still under way once
 // shutdownLimit has passed does not heed its context. stopPort then says so
 // at Warn, and cuts every connection (http.Server.Close). The call runs on,
-// and served still waits for it to return. It then closes the QUIC server,
-// and every connection to it at once (http3.Server.Close). It stops the
-// loopback port's server as it does the TCP one. Any other failure is an
-// error.
-func (c *Core) stopPort(p *portServer) error {
-	return errors.Join(c.stopTCP(p.srv), p.quic.Close(), c.stopTCP(p.pulls))
+// and served still waits for it to return. It stops the loopback port's
+// server as it does the TCP one, and meanwhile the QUIC server (stopQUIC),
+// as final says: whether the node stops, rather than one of its runs. Any
+// other failure is an error.
+func (c *Core) stopPort(p *portServer, final bool) error {
+	quic := make(chan error, 1)
+	go func() { quic <- c.stopQUIC(p, final) }()
+	return errors.Join(c.stopTCP(p.srv), c.stopTCP(p.pulls), <-quic)
+}
+
+// shareCallsLimit bounds how long a node that stops waits for the file calls
+// other nodes have running in its shares. With the notices after it
+// (storage.ShareServer.Stop) and shutdownLimit, a stop takes 20 seconds at
+// most of what systemd (90 seconds, or 45 on some systems) and launchd
+// (service.launchdPlist) give it.
+const shareCallsLimit = 10 * time.Second
+
+// stopQUIC ends the calls to p's QUIC server, and closes it. As a run ends,
+// it does both at once: the share sessions are the Core's, and the nodes'
+// calls go on in them over the next run's port. As the node stops, which
+// ends the sessions, the share server first finishes its calls, and tells
+// each node which of them ran (storage.ShareServer.Stop); the connections
+// close once their last answers are delivered, or after shutdownLimit.
+func (c *Core) stopQUIC(p *portServer, final bool) error {
+	if !final {
+		p.endQUIC()
+		return p.quic.Close()
+	}
+	calls, cancel := c.withTimeout(context.Background(), shareCallsLimit)
+	defer cancel()
+	c.shares.Stop(calls)
+	p.endQUIC()
+	delivered, cancel := c.withTimeout(context.Background(), shutdownLimit)
+	defer cancel()
+	// It ends with delivered's error, context.Canceled, only when the limit
+	// has passed, as for a node cut off: it has then closed all the same.
+	if err := p.quic.Shutdown(delivered); !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return nil
 }
 
 // stopTCP stops srv, a TCP server of this node's ports, as stopPort says.

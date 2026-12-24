@@ -314,13 +314,21 @@ func (s *shareRouter) Call(ctx context.Context, req *pb.ShareServiceCallRequest)
 		resp, err := s.services.Call(httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 			GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 		}), req)
-		if err != nil && !connected.Load() {
+		if err != nil && !connected.Load() || storage.IsCallNotSent(err) {
 			// The caller sends it again, and may in another session.
-			return nil, storage.CallNotSent(fmt.Errorf("daemon: a share call didn't reach the services: %w", err))
+			return nil, storage.CallNotSent(fmt.Errorf("daemon: the services didn't take a share call: %w", err))
 		}
 		return resp, fromTheServices(err)
 	}
 	return s.local.Call(ctx, req)
+}
+
+func (s *shareRouter) AwaitStop(ctx context.Context, req *pb.ShareServiceAwaitStopRequest) (*pb.ShareServiceAwaitStopResponse, error) {
+	if s.toServices(req.GetShareId()) {
+		resp, err := s.services.AwaitStop(ctx, req)
+		return resp, fromTheServices(err)
+	}
+	return s.local.AwaitStop(ctx, req)
 }
 
 func (s *shareRouter) Close(ctx context.Context, req *pb.ShareServiceCloseRequest) (*pb.ShareServiceCloseResponse, error) {

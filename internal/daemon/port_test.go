@@ -85,7 +85,7 @@ func TestPortCutsACallThatOutlastsTheShutdownLimit(t *testing.T) {
 
 		end()
 		stopped := make(chan error, 1)
-		go func() { stopped <- core.stopPort(port) }()
+		go func() { stopped <- core.stopPort(port, false) }()
 		synctest.Wait()
 		fake.Advance(shutdownLimit - time.Second)
 		synctest.Wait()

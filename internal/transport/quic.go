@@ -30,7 +30,7 @@ const (
 	quicHandshakeTimeout = 5 * time.Second
 	// quicIdleTimeout is how long a connection may hear nothing from its
 	// peer before it closes, failing every call and stream on it: well
-	// inside the 30 seconds for which a storage call is retried, so a client
+	// inside the 2 minutes for which a storage call is retried, so a client
 	// whose server was killed dials again in time.
 	quicIdleTimeout = 10 * time.Second
 	// quicKeepAlive is how long a side lets a connection go quiet before it

@@ -30,6 +30,8 @@ const (
 	ShareServiceOpenProcedure = "/homestead.v1.ShareService/Open"
 	// ShareServiceCallProcedure is the procedure name of the ShareService's Call RPC.
 	ShareServiceCallProcedure = "/homestead.v1.ShareService/Call"
+	// ShareServiceAwaitStopProcedure is the procedure name of the ShareService's AwaitStop RPC.
+	ShareServiceAwaitStopProcedure = "/homestead.v1.ShareService/AwaitStop"
 	// ShareServiceCheckProcedure is the procedure name of the ShareService's Check RPC.
 	ShareServiceCheckProcedure = "/homestead.v1.ShareService/Check"
 	// ShareServiceBrowseProcedure is the procedure name of the ShareService's Browse RPC.
@@ -56,6 +58,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("ShareService").Methods().ByName("Call"),
 			Procedure:  ShareServiceCallProcedure,
+		}
+	})
+	shareServiceAwaitStopSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_storage_proto.Services().ByName("ShareService").Methods().ByName("AwaitStop"),
+			Procedure:  ShareServiceAwaitStopProcedure,
 		}
 	})
 	shareServiceCheckSpec = sync.OnceValue(func() connect.Spec {
@@ -97,6 +106,7 @@ type ShareServiceClient interface {
 	//     write in it
 	//   the share's folder doesn't open for another reason,    Internal
 	//     or the machine's boot can't be told
+	//   the server is stopping                                 Unavailable
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
 	// file error is the result's errno; a Connect error means the operation
@@ -114,7 +124,7 @@ type ShareServiceClient interface {
 	// only those of the calls the caller awaits, and of those numbered after
 	// the latest it has heard of, however long one of them runs. A number
 	// counts in its session alone: a call sent and never answered in a session
-	// that has ended may have run.
+	// that has ended may have run, unless AwaitStop said.
 	//
 	// In a read-only share, every call but those that only read, an OPEN
 	// that neither writes nor truncates, RELEASE, FSYNC and FSYNCDIR is
@@ -128,8 +138,25 @@ type ShareServiceClient interface {
 	//   the session has ended, or the share isn't this node's  NotFound
 	//   the call, sent again, ended before the first had run   Unavailable
 	//   the node didn't reach its services, which serve the    Unavailable, with a ShareCallNotSent
-	//     share: the call wasn't run
+	//     share, or the server is stopping: this send wasn't
+	//     run
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
+	// AwaitStop answers once the server is stopping, and has finished the
+	// caller's calls, or may wait for them no longer: with the answers of the
+	// calls that changed the folder, but for those the caller is known to
+	// have, and the numbers of those that still run. Every other call of the
+	// session that the caller has no answer to did not run, or only read, and
+	// none runs after.
+	//
+	// The caller keeps one such call waiting in each session, and makes it
+	// again when it fails. It doesn't count as a call running: the session
+	// goes unused all the same.
+	//
+	//   Refusal                                                Code
+	//   the session has ended, or the share isn't this node's  NotFound
+	//   the call ended before the server stopped, or the node  Unavailable
+	//     didn't reach its services
+	AwaitStop(context.Context, *v1.ShareServiceAwaitStopRequest) (*v1.ShareServiceAwaitStopResponse, error)
 	// Check checks that a folder on this node can be a share's, read only or
 	// not: it is a folder, with its symbolic links resolved, that reaches no
 	// directory where Homestead keeps its own files, nor /dev, which the
@@ -194,6 +221,7 @@ type ShareServiceHandler interface {
 	//     write in it
 	//   the share's folder doesn't open for another reason,    Internal
 	//     or the machine's boot can't be told
+	//   the server is stopping                                 Unavailable
 	Open(context.Context, *v1.ShareServiceOpenRequest) (*v1.ShareServiceOpenResponse, error)
 	// Call runs one file operation in a share, in the caller's session. A
 	// file error is the result's errno; a Connect error means the operation
@@ -211,7 +239,7 @@ type ShareServiceHandler interface {
 	// only those of the calls the caller awaits, and of those numbered after
 	// the latest it has heard of, however long one of them runs. A number
 	// counts in its session alone: a call sent and never answered in a session
-	// that has ended may have run.
+	// that has ended may have run, unless AwaitStop said.
 	//
 	// In a read-only share, every call but those that only read, an OPEN
 	// that neither writes nor truncates, RELEASE, FSYNC and FSYNCDIR is
@@ -225,8 +253,25 @@ type ShareServiceHandler interface {
 	//   the session has ended, or the share isn't this node's  NotFound
 	//   the call, sent again, ended before the first had run   Unavailable
 	//   the node didn't reach its services, which serve the    Unavailable, with a ShareCallNotSent
-	//     share: the call wasn't run
+	//     share, or the server is stopping: this send wasn't
+	//     run
 	Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error)
+	// AwaitStop answers once the server is stopping, and has finished the
+	// caller's calls, or may wait for them no longer: with the answers of the
+	// calls that changed the folder, but for those the caller is known to
+	// have, and the numbers of those that still run. Every other call of the
+	// session that the caller has no answer to did not run, or only read, and
+	// none runs after.
+	//
+	// The caller keeps one such call waiting in each session, and makes it
+	// again when it fails. It doesn't count as a call running: the session
+	// goes unused all the same.
+	//
+	//   Refusal                                                Code
+	//   the session has ended, or the share isn't this node's  NotFound
+	//   the call ended before the server stopped, or the node  Unavailable
+	//     didn't reach its services
+	AwaitStop(context.Context, *v1.ShareServiceAwaitStopRequest) (*v1.ShareServiceAwaitStopResponse, error)
 	// Check checks that a folder on this node can be a share's, read only or
 	// not: it is a folder, with its symbolic links resolved, that reaches no
 	// directory where Homestead keeps its own files, nor /dev, which the
@@ -276,6 +321,7 @@ func RegisterShareServiceHandler(server *connect.Server, svc ShareServiceHandler
 	server.Register(
 		connect.Method{Spec: shareServiceOpenSpec(), Handler: adapter.open},
 		connect.Method{Spec: shareServiceCallSpec(), Handler: adapter.call},
+		connect.Method{Spec: shareServiceAwaitStopSpec(), Handler: adapter.awaitStop},
 		connect.Method{Spec: shareServiceCheckSpec(), Handler: adapter.check},
 		connect.Method{Spec: shareServiceBrowseSpec(), Handler: adapter.browse},
 		connect.Method{Spec: shareServiceCloseSpec(), Handler: adapter.close},
@@ -291,6 +337,10 @@ func (UnimplementedShareServiceHandler) Open(context.Context, *v1.ShareServiceOp
 
 func (UnimplementedShareServiceHandler) Call(context.Context, *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ShareService.Call is not implemented")
+}
+
+func (UnimplementedShareServiceHandler) AwaitStop(context.Context, *v1.ShareServiceAwaitStopRequest) (*v1.ShareServiceAwaitStopResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ShareService.AwaitStop is not implemented")
 }
 
 func (UnimplementedShareServiceHandler) Check(context.Context, *v1.ShareServiceCheckRequest) (*v1.ShareServiceCheckResponse, error) {
@@ -320,6 +370,14 @@ func (c *shareServiceClient) Open(ctx context.Context, req *v1.ShareServiceOpenR
 func (c *shareServiceClient) Call(ctx context.Context, req *v1.ShareServiceCallRequest) (*v1.ShareServiceCallResponse, error) {
 	var res v1.ShareServiceCallResponse
 	if err := c.client.CallUnary(ctx, shareServiceCallSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *shareServiceClient) AwaitStop(ctx context.Context, req *v1.ShareServiceAwaitStopRequest) (*v1.ShareServiceAwaitStopResponse, error) {
+	var res v1.ShareServiceAwaitStopResponse
+	if err := c.client.CallUnary(ctx, shareServiceAwaitStopSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -369,6 +427,18 @@ func (h shareServiceHandler) call(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	res, err := h.svc.Call(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h shareServiceHandler) awaitStop(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ShareServiceAwaitStopRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.AwaitStop(ctx, &req)
 	if err != nil {
 		return err
 	}

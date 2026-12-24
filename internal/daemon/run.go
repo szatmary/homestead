@@ -102,6 +102,7 @@ func (c *Core) Run(ctx context.Context) (err error) {
 // describes them, until ctx ends or a task stops on its own: a role change
 // among them.
 func (c *Core) runRole(ctx context.Context) error {
+	node := ctx // ends as the node stops; ctx, below, as this run does
 	h := c.held.Load()
 	var stored <-chan store.Record
 	if h != nil {
@@ -204,7 +205,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	}
 
 	<-ctx.Done()
-	stopErr := c.stopPort(port)
+	stopErr := c.stopPort(port, node.Err() != nil)
 	err = tasks.wait() // the servers' tasks among them: no connection opens from here
 	port.served.closeAndWait()
 	c.client.CloseIdleConnections()

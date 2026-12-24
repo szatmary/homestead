@@ -54,9 +54,10 @@ const (
 	credentialsLabel = "homestead.credentials"
 	// stopSeconds is how long podman waits for the services to stop, as it
 	// stops their container to replace or remove it, before it kills them:
-	// above their own bound, a copy in charge's drain of its streams (30
-	// s), a hold of its calls (2 s), and the calls' grace (5 s), so that
-	// they close their copies clean, and the next start needs no catch-up.
+	// above their own bound, the file calls running (10 s), the notices of
+	// which ran (5 s), a copy in charge's drain of its streams (30 s), a
+	// hold of its calls (2 s), and the calls' grace (5 s), so that they
+	// close their copies clean, and the next start needs no catch-up.
 	stopSeconds = "60"
 	// port is the services' port in the container, which it publishes on
 	// the machine's 127.0.0.1 alone, and portURL the daemon's URL of it.

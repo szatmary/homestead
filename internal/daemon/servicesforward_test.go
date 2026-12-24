@@ -381,22 +381,26 @@ func (r refusingShares) Call(context.Context, *pb.ShareServiceCallRequest) (*pb.
 // The services' refusal of a Synced share's call reaches the caller as it
 // is, which resumes its session by it: NotFound once the services have
 // restarted. Services that can't be reached are Unavailable, and a CREATE
-// they never got, which didn't run, says so; one cut off may have run.
+// they never got, or refused as they stop, which didn't run, says so; one
+// cut off may have run.
 func TestSyncedShareCallsPassTheServicesRefusalsOn(t *testing.T) {
-	refused := connect.NewError(connect.CodeNotFound, "storage: no such session")
+	refusing := func(refusal error) func(t *testing.T, s *servicestest.Supervisor) {
+		return func(t *testing.T, s *servicestest.Supervisor) {
+			rpc := connect.NewServer()
+			pbconnect.RegisterShareServiceHandler(rpc, refusingShares{refusal: refusal})
+			mux := http.NewServeMux()
+			connecthttp.Mount(mux, rpc)
+			s.Serve(t, mux)
+		}
+	}
 	for what, tc := range map[string]struct {
 		serve func(t *testing.T, s *servicestest.Supervisor)
 		want  connect.Code
 		// notSent is whether the CREATE says it wasn't passed on.
 		notSent bool
 	}{
-		"refused": {func(t *testing.T, s *servicestest.Supervisor) {
-			rpc := connect.NewServer()
-			pbconnect.RegisterShareServiceHandler(rpc, refusingShares{refusal: refused})
-			mux := http.NewServeMux()
-			connecthttp.Mount(mux, rpc)
-			s.Serve(t, mux)
-		}, connect.CodeNotFound, false},
+		"refused":  {refusing(connect.NewError(connect.CodeNotFound, "storage: no such session")), connect.CodeNotFound, false},
+		"stopping": {refusing(storage.CallNotSent(errors.New("storage: stopping"))), connect.CodeUnavailable, true},
 		"cut off": {func(t *testing.T, s *servicestest.Supervisor) {
 			s.Serve(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }))
 		}, connect.CodeUnavailable, false},
