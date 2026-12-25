@@ -420,21 +420,11 @@ func TestLogRecord(t *testing.T) {
 	}
 }
 
-// A Read that fails after it opened the log that was started over closes it.
-func TestRunLogFailedReadClosesTheNewLog(t *testing.T) {
+// A run whose lines aren't read yet starts its log over, twice, and ends: the
+// first file and the newest are still read once a start has deleted them, and
+// no file is left open.
+func TestRunLogKeepsUp(t *testing.T) {
 	dir := newRun(t, k8sLine("stdout", "F", "one"))
-	l := openLog(t, dir, -1)
-	wantRead(t, l, false, "one")
-	rollOver(t, dir, k8sLine("stdout", "F", "two"))
-	// Podman's log can be looked at, and not read.
-	writeOnly, err := os.OpenFile(runLogPath(dir, "a"), os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := l.podman.file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	l.podman.file = writeOnly
 	// The next file opened gets the lowest free descriptor.
 	free := func() uintptr {
 		f, err := os.Open(dir)
@@ -445,8 +435,37 @@ func TestRunLogFailedReadClosesTheNewLog(t *testing.T) {
 		return f.Fd()
 	}
 	before := free()
-	if _, _, err := l.Read(workload.LogLimit{}); err == nil {
-		t.Fatal("Read of a log that can't be read succeeded")
+	l, err := openRunLog(dir, "a", -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"two", "three"} {
+		rollOver(t, dir, k8sLine("stdout", "F", "cut")+k8sLine("stdout", "F", text))
+		if err := l.KeepUp(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, containerLogPath(dir, "a"), k8sLine("stdout", "F", "last words"))
+	if err := newLogs(dir, "a", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.KeepUp(); err != nil {
+		t.Fatal(err)
+	}
+	wantRead(t, l, false, "one")
+	wantRead(t, l, true, "three", "last words")
+	wantRead(t, l, false)
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	l, err = openRunLog(dir, "a", -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rollOver(t, dir, "")
+	if err := errors.Join(l.KeepUp(), l.Close()); err != nil {
+		t.Fatal(err)
 	}
 	if after := free(); after != before {
 		t.Errorf("the next descriptor is %d, was %d: a file was left open", after, before)

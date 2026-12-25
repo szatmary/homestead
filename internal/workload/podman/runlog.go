@@ -44,7 +44,7 @@ const (
 // The old files are gone, on the disk too, before their record changes, so
 // that no crash leaves the new one beside them. Podman's is made first, which
 // tells a start from Podman starting the container's own over
-// (runLog.rolled).
+// (runLog.KeepUp).
 func newLogs(dir, name string, record *workload.LogRecord) error {
 	podman, app := runLogPath(dir, name), containerLogPath(dir, name)
 	for _, path := range []string{podman, app} {
@@ -60,12 +60,10 @@ func newLogs(dir, name string, record *workload.LogRecord) error {
 			return err
 		}
 	}
-	for _, log := range []struct{ path, content string }{{podman, ""}, {app, startLine + "\n"}} {
-		if err := os.WriteFile(log.path, []byte(log.content), 0o600); err != nil {
-			return fmt.Errorf("make %s: %w", filepath.Base(log.path), err)
-		}
+	if err := os.WriteFile(podman, nil, 0o600); err != nil {
+		return fmt.Errorf("make %s: %w", filepath.Base(podman), err)
 	}
-	return nil
+	return replaceFile(app, []byte(startLine+"\n")) // never there without startLine: a runLog may look now
 }
 
 func writeLogRecord(dir, name string, record workload.LogRecord) error {
@@ -103,6 +101,7 @@ func syncDir(dir string) error {
 // runLog is the workload.RunLog of a container's two log files.
 type runLog struct {
 	podman, app *logFile
+	next        *logFile // the newest that Podman started app over with; nil while app is in place
 	joiner      joiner
 	tail        []workload.LogLine // the lines the first Read returns
 	skipped     bool               // lines may be missing before the next
@@ -151,7 +150,19 @@ func openFiles(dir, name string) (*runLog, error) {
 		podman.close()
 		return nil, err
 	}
-	return &runLog{podman: podman, app: app}, nil
+	// A start replaces Podman's first (newLogs): app is of the same run if
+	// Podman's is still there. If not, the start hasn't made its files yet, or
+	// has just: there are none to open now.
+	l := &runLog{podman: podman, app: app}
+	same, err := podman.inPlace()
+	if err == nil && !same {
+		err = fmt.Errorf("open the logs of %s during a start: %w", name, fs.ErrNotExist)
+	}
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
 }
 
 // position is a workload.LogPosition, as JSON.
@@ -255,18 +266,10 @@ func (l *runLog) Read(limit workload.LogLimit) (lines []workload.LogLine, skippe
 		lines, l.tail = l.tail, nil
 		return lines, false, nil
 	}
-	// Asked first: what is read next is then all that the old file holds.
-	rolled, err := l.rolled()
-	if err != nil {
+	// First: what is read next is then all that the old file holds.
+	if err := l.KeepUp(); err != nil {
 		return nil, false, err
 	}
-	// Until it takes the old one's place, the new log is closed again on the
-	// way out: the next Read opens it anew.
-	defer func() {
-		if rolled != nil {
-			err = errors.Join(err, rolled.close())
-		}
-	}()
 	skipped = l.skipped
 	l.skipped = false
 	for {
@@ -293,7 +296,7 @@ func (l *runLog) Read(limit workload.LogLimit) (lines []workload.LogLine, skippe
 		if morePodman || moreApp {
 			continue
 		}
-		if rolled == nil {
+		if l.next == nil {
 			return nil, false, nil
 		}
 		// The new file may begin inside a line, and others may have come and
@@ -301,32 +304,41 @@ func (l *runLog) Read(limit workload.LogLimit) (lines []workload.LogLine, skippe
 		if err := l.app.close(); err != nil {
 			return nil, false, err
 		}
-		l.app, l.joiner = rolled, joiner{inside: true}
-		rolled, skipped = nil, true
+		l.app, l.next, l.joiner = l.next, nil, joiner{inside: true}
+		skipped = true
 	}
 }
 
-// rolled opens the container's log if Podman has started it over: conmon
-// renames a new file into its place. It is nil if it hasn't. Podman's own
-// log is then still the one open here: a start replaces it before the
-// container's (newLogs), so it is looked at after the container's is opened.
-func (l *runLog) rolled() (*logFile, error) {
-	other, err := l.app.replaced()
+// KeepUp opens the container's log if Podman has started it over: conmon
+// renames a new file into its place. Podman's own log is then still the one
+// open here: a start replaces it before the container's (newLogs), so it is
+// looked at after the container's is opened.
+func (l *runLog) KeepUp() error {
+	newest := l.app
+	if l.next != nil {
+		newest = l.next
+	}
+	other, err := newest.replaced()
 	if err != nil || !other {
-		return nil, err
+		return err
 	}
 	app, err := openLogFile(l.app.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil // a start, or a removal, has begun
+		return nil // a start, or a removal, has begun
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	same, err := l.podman.inPlace()
 	if err != nil || !same {
-		return nil, errors.Join(err, app.close())
+		return errors.Join(err, app.close())
 	}
-	return app, nil
+	passed := l.next
+	l.next = app
+	if passed != nil {
+		return passed.close()
+	}
+	return nil
 }
 
 // Replaced says whether a start has made new logs: Podman's own is another
@@ -334,7 +346,11 @@ func (l *runLog) rolled() (*logFile, error) {
 func (l *runLog) Replaced() (bool, error) { return l.podman.replaced() }
 
 func (l *runLog) Close() error {
-	return errors.Join(l.podman.close(), l.app.close())
+	err := errors.Join(l.podman.close(), l.app.close())
+	if l.next != nil {
+		err = errors.Join(err, l.next.close())
+	}
+	return err
 }
 
 // readPodman reads at most chunk bytes of Podman's log, and returns its

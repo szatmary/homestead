@@ -303,18 +303,22 @@ func TestFollowLookupFails(t *testing.T) {
 	})
 }
 
-// A start while the logs are being opened leaves them unopened: whose they
-// are isn't known. The next Poll opens them.
-func TestFollowOpensNothingDuringAStart(t *testing.T) {
-	for name, start := range map[string]func(x *harness){
-		"with a new value": func(x *harness) {
+// A start with a new value while the logs are being opened leaves them
+// unopened: whose they are isn't known. The next Poll opens them. One with the
+// same value changes nothing.
+func TestFollowOpensLogsDuringAStart(t *testing.T) {
+	for name, test := range map[string]struct {
+		start func(x *harness)
+		polls []string
+	}{
+		"with a new value": {func(x *harness) {
 			x.changeSecret("swordfish", "2")()
 			x.print("new swordfish")
-		},
-		"with the same value": func(x *harness) {
+		}, []string{unknown, "new ••••"}},
+		"with the same value": {func(x *harness) {
 			x.stopAndStart()
 			x.print("new hunter2")
-		},
+		}, []string{"new ••••"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			reconcile(t, func(x *harness) {
@@ -322,11 +326,69 @@ func TestFollowOpensNothingDuringAStart(t *testing.T) {
 				f := x.follow(10, secretSpec("a", "a/TOKEN", "1"))
 				x.engine.During("OpenLog a", func(context.Context) error {
 					x.engine.During("OpenLog a", nil)
-					start(x)
+					test.start(x)
 					return nil
 				})
+				for _, want := range test.polls {
+					x.wantPoll(f, want)
+				}
+				x.wantPoll(f)
+			})
+		})
+	}
+}
+
+// A start between the read of the lines and that of the unit is one mark,
+// with the new files.
+func TestFollowMarksAStartDuringAPollOnce(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		f := x.follow(10, spec("a", 1))
+		x.invocation(run1)
+		x.print("one")
+		x.wantPoll(f, "one")
+		x.print("two")
+		x.engine.During("State a", func(context.Context) error {
+			x.engine.During("State a", nil)
+			x.r.SetList([]workload.Spec{spec("a", 2)})
+			x.settle()
+			x.invocation(run2)
+			return nil
+		})
+		x.wantPoll(f, "two")
+		x.print("three")
+		x.wantPoll(f, restarted, "three")
+		x.wantPoll(f)
+	})
+}
+
+// A container that names no secret again, as when it was started, may have
+// been given one by systemd's own restart in between: its lines are withheld
+// until Homestead's restart, and then dropped. The next daemon knows it by
+// the file, which named the secret.
+func TestFollowASecretThatCameAndWent(t *testing.T) {
+	for name, back := range map[string]func(x *harness){
+		"the same daemon": func(x *harness) { x.r.SetList([]workload.Spec{spec("a", 1)}); x.settle() },
+		"the next daemon": func(x *harness) { x.nextDaemon(spec("a", 1)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			reconcile(t, func(x *harness) {
+				f := x.follow(-1, spec("a", 1))
+				x.print("one")
+				x.wantPoll(f, "one")
+				x.changeSecret("hunter2", "1")
+				x.invocation(run2) // systemd's own restart, once something reloaded it
+				x.print("with hunter2")
 				x.wantPoll(f, unknown)
-				x.wantPoll(f, "new ••••")
+				back(x)
+				again, err := x.r.FollowFrom("a", f.Position())
+				if err != nil {
+					t.Fatal(err)
+				}
+				x.wantPoll(again, unknown)
+				x.engine.During("Reload", nil)
+				x.after(workload.PassInterval)
+				x.print("two")
+				x.wantPoll(again, skipped, restarted, "two")
 			})
 		})
 	}
@@ -353,7 +415,8 @@ func TestFollowNotHere(t *testing.T) {
 }
 
 // run rises at each start, and ok is false as a file with other secrets is
-// written and as the unit is started.
+// written, and as the unit is started with it: a start with the same ones
+// leaves it ok.
 func TestLogSecrets(t *testing.T) {
 	reconcile(t, func(x *harness) {
 		x.values.Set("a/TOKEN", "hunter2", "1")
@@ -379,7 +442,12 @@ func TestLogSecrets(t *testing.T) {
 		}
 
 		x.engine.During("Write a", nil) // an unchanged file's write leaves it ok
-		x.engine.During("Start a", notOK)
+		x.engine.During("Start a", func(context.Context) error {
+			if _, _, ok := x.r.LogSecrets("a"); !ok {
+				t.Error("LogSecrets isn't ok during a start with the same value")
+			}
+			return nil
+		})
 		x.stopAndStart()
 		if _, third, ok := x.r.LogSecrets("a"); !ok || third <= second {
 			t.Errorf("LogSecrets after a start = %d, %v; want a run past %d, ok", third, ok, second)

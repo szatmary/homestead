@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -359,6 +361,27 @@ func TestKeepLogRefusesOtherNode(t *testing.T) {
 	}
 }
 
+// apiLogs is what r's public API answers req with, which has no follow.
+func apiLogs(t *testing.T, r *running, req *pb.WorkloadsServiceLogsRequest) []string {
+	t.Helper()
+	stream, err := workloadsAt(t, r).Logs(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var lines []*pb.LogLine
+	for {
+		msg, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			return keptTexts(lines)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, msg.GetLines()...)
+	}
+}
+
 // A worker's lines are kept through the leader, and the API still gives them
 // once the worker is gone.
 func TestKeptLogsOfANodeThatIsGone(t *testing.T) {
@@ -367,32 +390,92 @@ func TestKeptLogsOfANodeThatIsGone(t *testing.T) {
 	writeWorkload(t, a.member(t), "app2", []byte("[Homestead]\nKeepLogs=yes\n"+nodesLine(b.member(t).ID())+"\n[Container]\nImage=r.io/x\n"))
 	awaitRunning(t, b, engineOf(b.member(t)), "app2")
 	engineOf(b.member(t)).AppendLog("app2", workload.LogLine{Podman: true, Text: "pulled"}, workload.LogLine{Time: time.Now(), Text: "hello"})
-	all := func(req *pb.WorkloadsServiceLogsRequest) []string {
-		t.Helper()
-		stream, err := workloadsAt(t, a).Logs(t.Context(), req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer stream.Close()
-		var lines []*pb.LogLine
-		for {
-			msg, err := stream.Receive()
-			if err != nil {
-				return keptTexts(lines)
-			}
-			lines = append(lines, msg.GetLines()...)
-		}
-	}
 	older := &pb.WorkloadsServiceLogsRequest{Name: "app2", Before: timestamppb.New(time.Now().Add(time.Hour))}
-	a.await(t, "the lines are kept", func() bool { return len(all(older)) == 2 })
-	if got, want := all(&pb.WorkloadsServiceLogsRequest{Name: "app2"}), []string{"pulled", "hello"}; !slices.Equal(got, want) {
+	a.await(t, "the lines are kept", func() bool { return len(apiLogs(t, a, older)) == 2 })
+	if got, want := apiLogs(t, a, &pb.WorkloadsServiceLogsRequest{Name: "app2"}), []string{"pulled", "hello"}; !slices.Equal(got, want) {
 		t.Errorf("Logs = %q, want %q", got, want)
 	}
 	if err := b.shutdown(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := all(&pb.WorkloadsServiceLogsRequest{Name: "app2"}), []string{"LOG_MARK_NODE_OFFLINE", "pulled", "hello"}; !slices.Equal(got, want) {
+	if got, want := apiLogs(t, a, &pb.WorkloadsServiceLogsRequest{Name: "app2"}), []string{"LOG_MARK_NODE_OFFLINE", "pulled", "hello"}; !slices.Equal(got, want) {
 		t.Errorf("Logs of a node that is gone = %q, want %q", got, want)
+	}
+}
+
+// What a container prints while a restart stops it reaches a viewer who
+// watches, and is kept, in order, though Podman starts its log over
+// meanwhile. One with no secret has nothing withheld.
+func TestLogsThroughARestart(t *testing.T) {
+	a, b := twoNodes(t)
+	serveLogs(t, a.member(t))
+	file := "[Homestead]\nKeepLogs=yes\n" + nodesLine(b.member(t).ID()) + "\n[Container]\nImage=r.io/x\n"
+	writeWorkload(t, a.member(t), "app2", []byte(file))
+	e := engineOf(b.member(t))
+	awaitRunning(t, b, e, "app2")
+	print := func(text string) { e.AppendLog("app2", workload.LogLine{Time: time.Now(), Text: text}) }
+	print("up")
+	ctx, cancel := context.WithTimeout(t.Context(), patience)
+	defer cancel()
+	stream, err := workloadsAt(t, a).Logs(ctx, &pb.WorkloadsServiceLogsRequest{Name: "app2", Follow: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	want := []string{"up"}
+	receive := func() {
+		t.Helper()
+		var got []string
+		for len(got) < len(want) {
+			msg, err := stream.Receive()
+			if err != nil {
+				t.Fatalf("the stream ended with %v, after %q", err, got)
+			}
+			got = append(got, keptTexts(msg.GetLines())...)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the viewer got %q, want %q", got, want)
+		}
+	}
+	receive()
+
+	e.During("Restart app2", func(context.Context) error {
+		for i := range 4 {
+			if i == 2 {
+				e.RollLog("app2")
+			}
+			print(fmt.Sprintf("stopping %d", i))
+			time.Sleep(logPoll + logPoll/5)
+		}
+		return nil
+	})
+	w, ok, err := records.WorkloadNamed(a.member(t).Store(), "app2")
+	if err != nil || !ok {
+		t.Fatalf("app2: %v, %v", ok, err)
+	}
+	rec := proto.CloneOf(w.Rec)
+	rec.File = []byte("[Unit]\nDescription=another\n" + file)
+	value, err := proto.Marshal(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.member(t).Write(records.WorkloadKey("app2"), value); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"stopping 0", "stopping 1", "LOG_MARK_SKIPPED", "stopping 2", "stopping 3", "LOG_MARK_RESTARTED"}
+	receive()
+	print("up again")
+	want = append(append([]string{"up"}, want...), "up again")
+	var got []string
+	a.await(t, "the last line is kept", func() bool {
+		got = apiLogs(t, a, &pb.WorkloadsServiceLogsRequest{Name: "app2", Before: timestamppb.New(time.Now().Add(time.Hour))})
+		return slices.Contains(got, "up again")
+	})
+	if !slices.Equal(got, want) {
+		t.Errorf("kept are %q, want %q", got, want)
+	}
+	if got := apiLogs(t, a, &pb.WorkloadsServiceLogsRequest{Name: "app2", Tail: 5000}); !slices.Equal(got, want) {
+		t.Errorf("Logs = %q, want %q", got, want)
 	}
 }
 

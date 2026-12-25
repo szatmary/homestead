@@ -162,10 +162,13 @@ type container struct {
 type logRun struct {
 	written bool        // whether the last Write of its file worked, and none of other uses has begun since
 	uses    []SecretUse // the uses that file was written with
-	due     bool        // whether a restart of its unit is due, or a start being given
-	run     uint64      // Reconciler.runs as of the last start given to its unit; 0 if none
-	files   *LogRecord  // what is kept beside the log files; nil if nothing is
-	unread  bool        // files couldn't be read
+	// mixed is whether a file that may be of other uses was there since the
+	// last start: systemd's own restart may have given the container their
+	// values, and its log files hold them.
+	mixed  bool
+	run    uint64     // Reconciler.runs as of the last start given to its unit; 0 if none
+	files  *LogRecord // what is kept beside the log files; nil if nothing is
+	unread bool       // files couldn't be read
 }
 
 // holdsLinesOf says whether the log files are known to hold no lines but
@@ -379,10 +382,11 @@ func (r *Reconciler) NamesSecret(name string) (named, listed bool) {
 // LogSecrets returns the secrets whose values the logs of the container name
 // may hold, and the number of its run, which rises at each start the
 // reconciler gives its unit. ok is false while that isn't known: until its
-// file is written with the uses the list names, while its unit is to be
-// restarted, or being started, and while its log files aren't known to be of
-// the container the list has, given those values (LogRecord). It is safe to
-// call from any goroutine.
+// file is written with the uses the list names, and until a start, if its
+// log files aren't known to be of the container the list has, given those
+// values and no others (LogRecord, logRun.mixed). A restart that changes no
+// secret leaves ok as it is, since the run that ends and the one that begins
+// hold the same values. It is safe to call from any goroutine.
 func (r *Reconciler) LogSecrets(name string) (uses []SecretUse, run uint64, ok bool) {
 	l := r.logSecrets(name)
 	return l.uses, l.run, l.ok
@@ -414,7 +418,7 @@ func (r *Reconciler) logSecrets(name string) logSecrets {
 		run:    l.run,
 		id:     g.id,
 		before: g.before,
-		ok:     l.written && !l.due && slices.Equal(l.uses, g.record.Secrets) && l.holdsLinesOf(g.record),
+		ok:     l.written && !l.mixed && slices.Equal(l.uses, g.record.Secrets) && l.holdsLinesOf(g.record),
 	}
 }
 
@@ -614,8 +618,10 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		}
 		// Before the file: once it is there, systemd's own restart of the unit
 		// can give the container the new values.
+		var sameUses bool // the file there is known to be of s's
 		r.updateLogRun(s.Name, func(l *logRun) {
 			l.written = l.written && slices.Equal(l.uses, s.Secrets)
+			sameUses = l.written
 		})
 		changed, err := r.engine.Write(ctx, s)
 		if err != nil {
@@ -636,7 +642,8 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			c.restartNow()
 		}
 		r.updateLogRun(s.Name, func(l *logRun) {
-			l.written, l.uses, l.due = true, s.Secrets, c.restartDue
+			l.written, l.uses = true, s.Secrets
+			l.mixed = l.mixed || changed && !sameUses
 		})
 		written = append(written, s.Name)
 	}
@@ -724,7 +731,6 @@ func (r *Reconciler) hold(ctx context.Context, name string, c *container, detail
 		return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("stop its unit while it waits (%s): %w", detail, err)
 	}
 	c.restartNow()
-	r.updateLogRun(name, func(l *logRun) { l.due = true })
 	return Status{Name: name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil
 }
 
@@ -785,7 +791,7 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mou
 	restart := c.restartDue
 	r.updateLogRun(name, func(l *logRun) {
 		r.runs++
-		l.run, l.due = r.runs, true
+		l.run = r.runs
 	})
 	err = r.engine.Start(ctx, name, restart, c.record)
 	if err != nil && ctx.Err() != nil {
@@ -801,10 +807,10 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mou
 	if c.record != nil {
 		_, recordErr = r.readLogRecord(name, *c.record)
 	}
-	r.updateLogRun(name, func(l *logRun) { l.due = c.restartDue })
 	if c.startErr != nil {
 		return r.status(ctx, name, c, u, nil)
 	}
+	r.updateLogRun(name, func(l *logRun) { l.mixed = false }) // its log files are new
 	u, err = r.read(ctx, name, c)
 	st, err := r.unitStatus(ctx, name, c, u, err)
 	return st, cmp.Or(err, recordErr)

@@ -235,6 +235,9 @@ func (e *Engine) Start(ctx context.Context, name string, restart bool, record *w
 	}
 	u.SystemdRestarts = 0
 	e.units[name] = u
+	if old, ok := e.logs[name]; ok {
+		old.gone = true
+	}
 	e.logs[name] = e.newLogFiles()
 	if record != nil {
 		e.logRecords[name] = *record
@@ -739,6 +742,7 @@ func (v *Values) Asked() []string {
 type logFiles struct {
 	id    int                  // no other pair's
 	parts [][]workload.LogLine // what they hold, in order; a rollover, whose earlier lines are lost, begins each but the first
+	gone  bool                 // a start has deleted them: only what a runLog has open is left
 }
 
 // newLogFiles is a new pair of log files. e.mu is held.
@@ -785,6 +789,7 @@ func (e *Engine) OpenLog(name string, tail int) (workload.RunLog, error) {
 		return nil, fmt.Errorf("workloadtest: the logs of %s: %w", name, fs.ErrNotExist)
 	}
 	l := &runLog{e: e, name: name, files: files}
+	defer func() { l.opened = l.part }()
 	if tail < 0 {
 		return l, nil
 	}
@@ -819,6 +824,7 @@ func (e *Engine) ResumeLog(name string, from workload.LogPosition) (workload.Run
 	if last := len(files.parts) - 1; part < last {
 		l.part, l.next, l.skipped = last, 0, true
 	}
+	l.opened = l.part
 	return l, nil
 }
 
@@ -842,6 +848,7 @@ type runLog struct {
 	files      *logFiles
 	tail       []workload.LogLine // what the first Read gives
 	part, next int                // the line to read next
+	opened     int                // the newest part open, which is part, or the one to read after it
 	skipped    bool               // lines are missing before it
 }
 
@@ -866,8 +873,9 @@ func (l *runLog) Read(limit workload.LogLimit) (lines []workload.LogLine, skippe
 		return nil, false, nil
 	}
 	skipped, l.skipped = l.skipped, false
-	if l.next == len(l.files.parts[l.part]) && l.part+1 < len(l.files.parts) {
-		l.part, l.next, skipped = l.part+1, 0, true
+	l.keepUp()
+	if l.next == len(l.files.parts[l.part]) && l.part < l.opened {
+		l.part, l.next, skipped = l.opened, 0, true
 	}
 	bytes := 0
 	for _, line := range l.files.parts[l.part][l.next:] {
@@ -878,6 +886,20 @@ func (l *runLog) Read(limit workload.LogLimit) (lines []workload.LogLine, skippe
 	}
 	l.next += len(lines)
 	return podmanFirst(lines), skipped, nil
+}
+
+func (l *runLog) KeepUp() error {
+	l.e.mu.Lock()
+	defer l.e.mu.Unlock()
+	l.keepUp()
+	return nil
+}
+
+// keepUp is KeepUp. e.mu is held.
+func (l *runLog) keepUp() {
+	if !l.files.gone {
+		l.opened = max(l.opened, len(l.files.parts)-1)
+	}
 }
 
 func (l *runLog) Replaced() (bool, error) {

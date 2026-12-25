@@ -72,6 +72,12 @@ type RunLog interface {
 	// skipped, only at the end. skipped says that lines may be missing
 	// before these.
 	Read(limit LogLimit) (lines []LogLine, skipped bool, err error)
+	// KeepUp opens the file that Podman has started the container's log over
+	// with, if it has, as Read does, but reads nothing. Called now and then
+	// while lines are withheld, it saves the end of a run from a start, which
+	// deletes the files: at most two of the container's own are open, the one
+	// being read and the newest.
+	KeepUp() error
 	// Position is where the last Read ended. It is only for a RunLog that
 	// began at the logs' start, or at a position.
 	Position() LogPosition
@@ -199,8 +205,8 @@ func (f *Follower) Close() error {
 // A long log may take several. Lines whose values can't be known, since a
 // lookup fails, or the secrets changed and the container hasn't been
 // restarted, or its log files aren't known to be its own (LogSecrets), are
-// withheld, which one MarkSecretsUnknown says. It is
-// ErrNotHere once the container has left the node's list.
+// withheld, which one MarkSecretsUnknown says: they are read once the values
+// are known. It is ErrNotHere once the container has left the node's list.
 //
 // The values are looked up after the lines are read, and again whenever the
 // unit has started since: Podman gets a secret's newest value at each start,
@@ -211,7 +217,7 @@ func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
 	case !secrets.listed:
 		return nil, ErrNotHere
 	case !secrets.ok:
-		return f.withhold(), nil
+		return f.withhold()
 	}
 	switch {
 	case f.logGiven == secrets.id:
@@ -234,7 +240,7 @@ func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
 			return nil, err
 		}
 		if !ok {
-			return f.withhold(), nil
+			return f.withhold()
 		}
 	}
 	if f.log == nil && len(f.held) == 0 {
@@ -244,7 +250,9 @@ func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("workload: follow the logs of %s: %w", f.name, err)
 	}
-	f.observe(u)
+	if err := f.observe(u); err != nil {
+		return nil, err
+	}
 	if len(f.held) == 0 {
 		return nil, nil
 	}
@@ -257,7 +265,7 @@ func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
 		}
 		if err != nil {
 			f.unsure = true // even with only a mark held: log may have more
-			return f.withhold(), nil
+			return f.withhold()
 		}
 		f.pieces = append(f.pieces, pieces...)
 		slices.Sort(f.pieces)
@@ -269,19 +277,25 @@ func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
 }
 
 // withhold returns the mark that says lines are withheld, once until one is
-// returned.
-func (f *Follower) withhold() []LogEntry {
+// returned. The files are kept up with, so that the lines are still there
+// once they can be given.
+func (f *Follower) withhold() ([]LogEntry, error) {
+	if f.log != nil {
+		if err := f.log.KeepUp(); err != nil {
+			return nil, f.failed(err)
+		}
+	}
 	if f.unknown {
-		return nil
+		return nil, nil
 	}
 	f.unknown = true
-	return []LogEntry{{Mark: MarkSecretsUnknown}}
+	return []LogEntry{{Mark: MarkSecretsUnknown}}, nil
 }
 
 // read reads what is new into held: to the end of an old run's files, then
 // the new run's, which it opens. secrets are the container's as the Poll
 // began: ok is false if they changed while files were opened, which are then
-// left unopened, since it isn't known which run's they are.
+// left unopened, since it isn't known which of the two the files are of.
 func (f *Follower) read(secrets logSecrets) (ok bool, err error) {
 	for range maxPollReads {
 		if f.log == nil {
@@ -354,7 +368,7 @@ func (f *Follower) open(secrets logSecrets) (ok bool, err error) {
 	if err != nil {
 		return true, f.failed(err)
 	}
-	if now := f.r.logSecrets(f.name); !now.ok || now.run != secrets.run || now.id != secrets.id {
+	if now := f.r.logSecrets(f.name); !now.ok || now.id != secrets.id {
 		if err := log.Close(); err != nil {
 			return true, f.failed(err)
 		}
@@ -374,23 +388,30 @@ func (f *Follower) open(secrets logSecrets) (ok bool, err error) {
 // observe takes in the state of the unit, u, read after the lines held: a
 // new invocation in the same files is systemd's own restart, unless it is
 // the start that made them. A unit that has none, as between the two, is
-// still of the last.
-func (f *Follower) observe(u UnitState) {
+// still of the last. So is one whose files a start has replaced since they
+// were read: its invocation is taken in with the new files.
+func (f *Follower) observe(u UnitState) error {
 	invocation := strings.Trim(u.InvocationID, "0")
 	last := f.invocation
-	if invocation == "" || invocation == last {
-		return
+	if invocation == "" || invocation == last || f.log == nil {
+		return nil
+	}
+	if replaced, err := f.log.Replaced(); err != nil {
+		return f.failed(err)
+	} else if replaced {
+		return nil
 	}
 	f.invocation = invocation
 	if last == "" {
 		// A unit that isn't running, whose logs are new, has a start queued.
 		f.awaited = u.Active != "activating" && !isRunning(u.Active)
-		return
+		return nil
 	}
 	if !f.awaited {
 		f.held = append(f.held, LogEntry{Mark: MarkRestarted})
 	}
 	f.awaited = false
+	return nil
 }
 
 // take returns the entries held, blanked whole, then made valid UTF-8 and
