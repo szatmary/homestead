@@ -252,10 +252,12 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 
 // assignedTo returns the container of each workload in ws that an assignment
 // in as lists node self for, in the order of ws: its file, without its
-// [Homestead] section, which only Homestead reads (quadlet.Quadlet), and with
-// each secret its Secret= lines name renamed to the Podman secret of the
-// secret's value ID in valueIDs (workload.PodmanSecretName); the devices its
-// assignment holds; its Local, Remote and Synced folders; the secrets it
+// [Homestead] section, which only Homestead reads (quadlet.Quadlet), taken
+// after its KeepLogs= line and what was added for that alone
+// (quadlet.WithoutKeepLogs), so that ticking Keep logs changes no byte of it,
+// and with each secret its Secret= lines name renamed to the Podman secret of
+// the secret's value ID in valueIDs (workload.PodmanSecretName); the devices
+// its assignment holds; its Local, Remote and Synced folders; the secrets it
 // names, each with its value ID in valueIDs, if any, and whether it is a
 // file, with the file's mode; and when it was created. A container with no
 // assignment runs nowhere, and an assignment for a container that has no
@@ -275,7 +277,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, 
 			for i, use := range w.Secrets {
 				uses[i] = workload.SecretUse{Name: use.Name, Target: use.Target, ValueID: valueIDs[use.Name], File: use.Type == quadlet.SecretMount, Mode: use.Mode}
 			}
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(file), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Secrets: uses, Created: w.Created})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(quadlet.WithoutKeepLogs(file)), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Secrets: uses, Created: w.Created})
 		}
 	}
 	return specs

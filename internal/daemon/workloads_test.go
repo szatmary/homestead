@@ -854,3 +854,55 @@ func TestDoctorChecksDevicesOnlyForShares(t *testing.T) {
 		}
 	})
 }
+
+// Ticking Keep logs, and unticking it, changes no byte of what a node makes
+// a container's file of, so neither starts the container again, which would
+// give it new logs.
+func TestAssignedToKeepLogsLeavesTheQuadlet(t *testing.T) {
+	me := uuid.New()
+	quadletOf := func(t *testing.T, file []byte) string {
+		t.Helper()
+		if _, err := quadlet.Check("web", file); err != nil {
+			t.Fatal(err)
+		}
+		w := records.Workload{Name: "web", Rec: &pb.WorkloadRecord{File: file}}
+		got := string(assignedTo(me, []records.Workload{w}, []records.Assignment{{Name: "web", Nodes: []uuid.UUID{me}}}, nil)[0].Quadlet)
+		// The engine renders a last line the same with its ending or without.
+		if !strings.HasSuffix(got, "\n") {
+			got += "\n"
+		}
+		return got
+	}
+	for name, off := range map[string]string{
+		"no [Homestead]":    "[Container]\nImage=r.io/x\n",
+		"among other keys":  "[Homestead]\nCopies=1\n\n[Container]\nImage=r.io/x\n",
+		"no final newline":  "[Container]\nImage=r.io/x",
+		"CRLF":              "[Container]\r\nImage=r.io/x\r\n",
+		"[Service] last":    "[Container]\nImage=r.io/x\n\n[Service]\nRestart=always\n",
+		"[Homestead] first": "[Homestead]\n\n[Container]\nImage=r.io/x\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, err := quadlet.FieldsFromFile([]byte(off))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.KeepLogs = true
+			on, err := quadlet.FileFromFields(f, []byte(off))
+			if err != nil || !bytes.Contains(on, []byte("KeepLogs=yes")) {
+				t.Fatalf("ticked: %q, %v", on, err)
+			}
+			f.KeepLogs = false
+			again, err := quadlet.FileFromFields(f, on)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := quadletOf(t, []byte(off))
+			if got := quadletOf(t, on); got != want {
+				t.Errorf("ticked, the quadlet is %q, want %q", got, want)
+			}
+			if got := quadletOf(t, again); got != want {
+				t.Errorf("unticked again, the quadlet is %q, want %q", got, want)
+			}
+		})
+	}
+}
