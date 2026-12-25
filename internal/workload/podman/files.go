@@ -137,8 +137,9 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 func logRecordPath(logDir, name string) string { return filepath.Join(logDir, name+".run") }
 
 // render is the content of a container's file: the Header, then q, the
-// stored quadlet, without the lines that decide when it starts
-// (quadlet.WithoutIgnored) and those that name a secret file
+// stored quadlet, without its KeepLogs= line (quadlet.WithoutKeepLogs),
+// which only the daemon reads and which must not start the container again,
+// the lines that decide when it starts (quadlet.WithoutIgnored) and those that name a secret file
 // (quadlet.WithoutSecretFiles), and with the keys that only the engine sets: its
 // own user namespace, and logs that the account can read, in dataDir, the
 // container's own capped at a megabyte (Podman reads max-size=1mb as
@@ -177,7 +178,7 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 	if len(devs) > 0 {
 		userNS, podmanArgs = deviceUserNS(h), podmanArgs+fmt.Sprintf(" --group-add=%d", devices.G)
 	}
-	file := quadlet.WithoutSecretFiles(quadlet.WithoutIgnored(q))
+	file := quadlet.WithoutSecretFiles(quadlet.WithoutIgnored(quadlet.WithoutKeepLogs(q)))
 	file = quadlet.WithKey(file, "Container", "UserNS", userNS)
 	file = quadlet.WithKey(file, "Container", "LogDriver", "k8s-file")
 	file = quadlet.WithKey(file, "Container", "PodmanArgs", podmanArgs)

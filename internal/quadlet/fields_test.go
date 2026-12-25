@@ -952,3 +952,31 @@ func TestFieldsKeepLogsRoundTrip(t *testing.T) {
 	problemAt(t, container("[Homestead]\nKeepLogs=maybe\n"), 2, "KeepLogs=maybe")
 	problemAt(t, container("[Homestead]\nKeepLogs=yes\nKeepLogs=yes\n"), 3, "KeepLogs= is set twice")
 }
+
+// Ticking Keep logs on a file with no [Homestead] section makes one, and
+// unticking takes all of it out again. Any other section keeps its header.
+func TestFieldsKeepLogsSection(t *testing.T) {
+	const off = "[Container]\nImage=r.io/x\n"
+	f, _, err := FieldsFromFile([]byte(off))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.KeepLogs = true
+	on, err := FileFromFields(f, []byte(off))
+	if want := off + "\n[Homestead]\nKeepLogs=yes\n"; err != nil || string(on) != want {
+		t.Fatalf("ticked: got %q, %v; want %q", on, err, want)
+	}
+	f.KeepLogs = false
+	if got, err := FileFromFields(f, on); err != nil || string(got) != off {
+		t.Errorf("unticked: got %q, %v; want %q", got, err, off)
+	}
+	// A section at the top was written by hand: its header stays.
+	const noted = "[Homestead]\nKeepLogs=yes\n\n[Container]\nImage=r.io/x\n"
+	want := "[Homestead]\n\n[Container]\nImage=r.io/x\n"
+	if got, err := FileFromFields(f, []byte(noted)); err != nil || string(got) != want {
+		t.Errorf("unticked at the top: got %q, %v; want %q", got, err, want)
+	}
+	if got := WithoutKeepLogs([]byte(noted)); string(got) != want {
+		t.Errorf("WithoutKeepLogs = %q, want %q", got, want)
+	}
+}

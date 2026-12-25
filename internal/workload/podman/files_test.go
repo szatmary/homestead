@@ -629,3 +629,44 @@ func TestFileNeedsSecretFiles(t *testing.T) {
 		}
 	}
 }
+
+// Keep logs changes no byte of the file that systemd runs, so that ticking
+// it starts no container again, which would give it new logs.
+func TestRenderWithoutKeepLogs(t *testing.T) {
+	const container = "[Container]\nImage=r.io/x\n"
+	for name, off := range map[string]string{
+		"among other keys":     "[Homestead]\nCopies=1\nDevice=gpu\n\n" + container,
+		"no section":           container,
+		"no final newline":     "[Container]\nImage=r.io/x",
+		"after [Install]":      container + "\n[Install]\nWantedBy=default.target\n",
+		"CRLF":                 "[Container]\r\nImage=r.io/x\r\n",
+		"an empty [Homestead]": "[Homestead]\n\n" + container,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _, err := quadlet.FieldsFromFile([]byte(off))
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.KeepLogs = true
+			on, err := quadlet.FileFromFields(f, []byte(off))
+			if err != nil || !bytes.Contains(on, []byte("KeepLogs=yes")) {
+				t.Fatalf("ticked: %q, %v", on, err)
+			}
+			f.KeepLogs = false
+			again, err := quadlet.FileFromFields(f, on)
+			if err != nil {
+				t.Fatal(err)
+			}
+			of := func(file []byte) string {
+				return string(render(workload.Spec{Name: "a", Quadlet: file}, testBinary, testDataDir, testRunDir, nil, 0))
+			}
+			want := of([]byte(off))
+			if got := of(on); got != want {
+				t.Errorf("ticked, rendered %q, want %q", got, want)
+			}
+			if got := of(again); got != want {
+				t.Errorf("unticked again, rendered %q, want %q", got, want)
+			}
+		})
+	}
+}

@@ -134,7 +134,7 @@ func readModel(file []byte) (*model, error) {
 				m.homestead.copies = i
 			case "Failover":
 				m.homestead.failover = i
-			case "KeepLogs":
+			case keepLogsKey:
 				m.homestead.keepLogs = i
 			case "Nodes":
 				m.homestead.nodes = append(m.homestead.nodes, i)
@@ -497,7 +497,8 @@ func newFile(f Fields) []byte {
 
 const (
 	failoverStayLine = "Failover=stay"
-	keepLogsLine     = "KeepLogs=yes"
+	keepLogsKey      = "KeepLogs"
+	keepLogsLine     = keepLogsKey + "=yes"
 )
 
 func copiesLine(f Fields) string {
@@ -547,6 +548,9 @@ func (e *editor) add(after int, text string) { e.insert[after] = append(e.insert
 func (m *model) edit(f Fields) []byte {
 	e := newEditor(m.lines)
 	m.editHomestead(e, f)
+	if m.fields.KeepLogs && !f.KeepLogs {
+		e.removeKeepLogs(m.homestead.keepLogs)
+	}
 
 	// checkFile guarantees the file has its Image= line.
 	imageAt := m.image
@@ -654,12 +658,8 @@ func (m *model) editHomestead(e *editor, f Fields) {
 		// The file's Failover= line says stay, as the fields read it.
 		e.remove[h.failover] = true
 	}
-	switch {
-	case m.fields.KeepLogs == f.KeepLogs:
-	case f.KeepLogs:
+	if f.KeepLogs && !m.fields.KeepLogs {
 		added = append(added, keepLogsLine)
-	default:
-		e.remove[h.keepLogs] = true
 	}
 	added = append(added, m.editLines(e, h.devices, f.Devices, deviceLine)...)
 	added = append(added, m.editLines(e, h.local, f.Local, localLine)...)
@@ -670,6 +670,50 @@ func (m *model) editHomestead(e *editor, f Fields) {
 	added = append(added, m.editLines(e, h.remote, remotes, remoteLine)...)
 	added = append(added, m.editLines(e, h.synced, f.Synced, syncedLine)...)
 	e.addToHomestead(h.header, h.last, added)
+}
+
+// WithoutKeepLogs returns file without its KeepLogs= line, as Keep logs
+// unticked leaves it (removeKeepLogs): a file without one is returned as it
+// is. file must pass Check.
+func WithoutKeepLogs(file []byte) []byte {
+	lines, _ := parse(file)
+	e := newEditor(lines)
+	for i, l := range lines {
+		if l.kind == kindAssignment && l.section == homesteadSection && l.key == keepLogsKey {
+			e.removeKeepLogs(i)
+		}
+	}
+	if len(e.remove) == 0 {
+		return file
+	}
+	out := e.assemble(lines[len(lines)-1].eol != nil)
+	if bytes.HasPrefix(file, bom) && !bytes.HasPrefix(out, bom) {
+		out = append(bom[:len(bom):len(bom)], out...)
+	}
+	return out
+}
+
+// removeKeepLogs removes the KeepLogs= line at. A [Homestead] section at
+// the file's end that then holds nothing goes too, with the blank line
+// before it: it is the one addToHomestead makes. It is called once every
+// other change to the section is in e.
+func (e *editor) removeKeepLogs(at int) {
+	e.remove[at] = true
+	header := at
+	for e.lines[header].kind != kindHeader {
+		header--
+	}
+	for i := header; i < len(e.lines); i++ {
+		if len(e.insert[i]) > 0 || i > header && !e.remove[i] && e.lines[i].kind != kindBlank {
+			return
+		}
+	}
+	for i := header; i < len(e.lines); i++ {
+		e.remove[i] = true
+	}
+	if header > 0 && e.lines[header-1].kind == kindBlank {
+		e.remove[header-1] = true
+	}
 }
 
 // addToHomestead adds the lines texts to the [Homestead] section: after

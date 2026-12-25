@@ -334,7 +334,7 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 		default:
 			return fail("Failover=%s is not a failover: use stay or move", l.value)
 		}
-	case "KeepLogs":
+	case keepLogsKey:
 		if p.keepLogs != 0 {
 			return fail("KeepLogs= is set twice")
 		}
