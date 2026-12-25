@@ -250,10 +250,9 @@ func (l *runLog) begin(tail int) error {
 	return nil
 }
 
-func (l *runLog) Read(limit workload.LogLimit) ([]workload.LogLine, bool, error) {
+func (l *runLog) Read(limit workload.LogLimit) (lines []workload.LogLine, skipped bool, err error) {
 	if len(l.tail) > 0 {
-		lines := l.tail
-		l.tail = nil
+		lines, l.tail = l.tail, nil
 		return lines, false, nil
 	}
 	// Asked first: what is read next is then all that the old file holds.
@@ -261,7 +260,14 @@ func (l *runLog) Read(limit workload.LogLimit) ([]workload.LogLine, bool, error)
 	if err != nil {
 		return nil, false, err
 	}
-	skipped := l.skipped
+	// Until it takes the old one's place, the new log is closed again on the
+	// way out: the next Read opens it anew.
+	defer func() {
+		if rolled != nil {
+			err = errors.Join(err, rolled.close())
+		}
+	}()
+	skipped = l.skipped
 	l.skipped = false
 	for {
 		lines, podmanLost, morePodman, err := l.readPodman(readChunk, limit)
@@ -282,9 +288,6 @@ func (l *runLog) Read(limit workload.LogLimit) ([]workload.LogLine, bool, error)
 		}
 		skipped = skipped || podmanLost || appLost
 		if len(lines) > 0 || skipped {
-			if rolled != nil {
-				return lines, skipped, rolled.close() // the next Read goes on to it
-			}
 			return lines, skipped, nil
 		}
 		if morePodman || moreApp {
@@ -296,7 +299,7 @@ func (l *runLog) Read(limit workload.LogLimit) ([]workload.LogLine, bool, error)
 		// The new file may begin inside a line, and others may have come and
 		// gone between the two.
 		if err := l.app.close(); err != nil {
-			return nil, false, errors.Join(err, rolled.close())
+			return nil, false, err
 		}
 		l.app, l.joiner = rolled, joiner{inside: true}
 		rolled, skipped = nil, true
