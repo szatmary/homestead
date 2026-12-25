@@ -52,7 +52,7 @@ type Engine struct {
 	storageOutdated bool
 	failingShares   []string // the shares DevicesCheck fails
 	portErr         error    // what PortStart returns besides
-	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "StartStorageClient", "RestartStorageClient", "Refusals"
+	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "Replaced a", "StartStorageClient", "RestartStorageClient", "Refusals"
 	during          map[string]func(ctx context.Context) error
 	devices         []devices.Device    // what Devices returns
 	secrets         map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
@@ -791,6 +791,9 @@ func (l *runLog) Read() (lines []workload.LogLine, skipped bool, err error) {
 }
 
 func (l *runLog) Replaced() (bool, error) {
+	if err := l.e.call(context.Background(), "Replaced "+l.name); err != nil {
+		return false, err
+	}
 	l.e.mu.Lock()
 	defer l.e.mu.Unlock()
 	now, ok := l.e.logs[l.name]

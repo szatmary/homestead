@@ -78,8 +78,8 @@ type Follower struct {
 	tail int // the lines to start with, for the next OpenLog
 
 	log       RunLog      // the files being read; nil until opened, and between two runs
-	logUses   []SecretUse // the secrets of the run it was opened in
-	unsure    bool        // no lookup has given the values it may hold, since it was opened or a lookup failed
+	logUses   []SecretUse // the secrets of the run it was opened in; once it is closed, still those of the lines held
+	unsure    bool        // log, or the lines held, may have a value that no lookup has given: since it was opened, they were read, or a lookup failed
 	restarted bool        // the last files were read to their end: new ones are another run's
 
 	// held are the entries read and not yet returned, unblanked. No more is
@@ -152,12 +152,14 @@ func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
 	case !secrets.ok:
 		return f.withhold(), nil
 	}
-	if f.log != nil && f.unsure && !slices.Equal(f.logUses, secrets.uses) {
-		// These files may hold a value that was never looked up, and can't
-		// be now.
-		f.held = nil
-		if err := f.endRun(); err != nil {
-			return nil, err
+	if f.unsure && !slices.Equal(f.logUses, secrets.uses) {
+		// What is held, and the files, if they are open yet, may hold a value
+		// that was never looked up, and can't be now.
+		f.held, f.unsure = nil, false
+		if f.log != nil {
+			if err := f.endRun(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if len(f.held) == 0 {
@@ -188,15 +190,15 @@ func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
 			return nil, ctx.Err()
 		}
 		if err != nil {
-			f.unsure = true
+			f.unsure = true // even with only a mark held: log may have more
 			return f.withhold(), nil
 		}
-		f.unsure = false
 		f.pieces = append(f.pieces, pieces...)
 		slices.Sort(f.pieces)
 		f.pieces = slices.Compact(f.pieces)
 		f.blank, f.looked = blankPieces(f.pieces), now
 	}
+	f.unsure = false
 	return f.take(), nil
 }
 
@@ -235,6 +237,7 @@ func (f *Follower) read(secrets logSecrets) (ok bool, err error) {
 		}
 		for _, line := range lines {
 			f.held = append(f.held, LogEntry{LogLine: line})
+			f.unsure = true
 		}
 		switch {
 		case !replaced:

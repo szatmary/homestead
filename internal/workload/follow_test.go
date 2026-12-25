@@ -158,6 +158,72 @@ func TestFollowDropsARunItNeverHadTheValuesOf(t *testing.T) {
 	})
 }
 
+// A new value and its restart come while a Poll reads the old files, whose
+// values were never looked up, as they were empty until then: their lines are
+// dropped, though the files are closed by the next Poll.
+func TestFollowDropsHeldLinesOfAnEndedRun(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		f := x.follow(10, secretSpec("a", "a/TOKEN", "1"))
+		x.wantPoll(f)
+		x.print("with hunter2")
+		x.duringReplaced(func() { x.changeSecret("swordfish", "2")() })
+		x.wantPoll(f, unknown)
+		x.print("now swordfish")
+		x.wantPoll(f, restarted, "now ••••")
+	})
+}
+
+// So are lines whose Poll failed before it knew of systemd's own restart,
+// which gave the container a value that is gone by the next Poll.
+func TestFollowDropsHeldLinesOfAFailedPoll(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		f := x.follow(10, secretSpec("a", "a/TOKEN", "1"))
+		x.print("with hunter2")
+		x.wantPoll(f, "with ••••")
+		x.values.Set("a/TOKEN", "between", "2")
+		x.print("with between")
+		x.engine.During("State a", failWith(errors.New("systemd is away")))
+		if _, err := f.Poll(t.Context()); err == nil {
+			t.Error("Poll worked with no unit state")
+		}
+		x.engine.During("State a", nil)
+		x.changeSecret("swordfish", "3")()
+		x.print("now swordfish")
+		x.wantPoll(f, restarted, "now ••••")
+	})
+}
+
+// So are lines printed after a lookup failed with no line held yet, as when
+// systemd's own restart gave the container a newer value.
+func TestFollowDropsLinesPrintedAfterAFailedLookup(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		f := x.follow(10, secretSpec("a", "a/TOKEN", "1"))
+		x.invocation(run1)
+		x.print("with hunter2")
+		x.wantPoll(f, "with ••••")
+		x.values.Set("a/TOKEN", "between", "2")
+		x.invocation(run2)
+		x.wantPoll(f, unknown)
+		x.print("with between")
+		x.changeSecret("swordfish", "3")()
+		x.print("now swordfish")
+		x.wantPoll(f, restarted, "now ••••")
+	})
+}
+
+// duringReplaced runs do in the next Replaced of a's logs, before it
+// answers.
+func (x *harness) duringReplaced(do func()) {
+	x.engine.During("Replaced a", func(context.Context) error {
+		x.engine.During("Replaced a", nil)
+		do()
+		return nil
+	})
+}
+
 // A value that only systemd's own restart gave the container, newer than the
 // list's, was replaced before it was looked up: the old files' lines are
 // dropped.
