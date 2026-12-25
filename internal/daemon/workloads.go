@@ -194,8 +194,8 @@ type listed struct {
 // share server the shares on this node and the nodes that use each
 // (servedShares), and the share router the Synced folders' shares, which
 // the services serve (syncedShareIDs); the check of share folders the
-// shares; and the reconciler, as its list, the containers that l assigns
-// to this node (assignedTo).
+// shares; the reconciler, as its list, the containers that l assigns to
+// this node (assignedTo); and the log keeper those whose logs are kept.
 func (c *Core) setWorkloads(l listed) {
 	c.folders.setErased(l.erased)
 	c.folders.setShares(l.shares)
@@ -204,7 +204,9 @@ func (c *Core) setWorkloads(l listed) {
 	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
 	c.shareRouter.setSynced(syncedShareIDs(l.workloads))
 	c.shareFolders.set(l.shares)
-	c.reconciler.SetList(assignedTo(c.id.ID, l.workloads, l.assignments, l.secretValueIDs))
+	mine := assignedTo(c.id.ID, l.workloads, l.assignments, l.secretValueIDs)
+	c.reconciler.SetList(mine)
+	c.logsToKeep.set(mine, l.workloads)
 }
 
 // listedWorkloads returns the workload, assignment, erase, share and synced

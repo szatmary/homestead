@@ -460,6 +460,9 @@ type Core struct {
 	// write a file back.
 	reconciler  *workload.Reconciler
 	reconciling sync.Mutex
+	// logsToKeep are the containers of the reconciler's list whose logs are
+	// kept (runLogKeeper).
+	logsToKeep logsToKeep
 	// secretValues looks up the values of the secrets this node's containers
 	// name, for the reconciler and for the lookup Podman makes on the local
 	// socket as a container starts, for the Core's life. It keeps none.
@@ -576,6 +579,7 @@ func NewCore(cfg Config) (*Core, error) {
 	c.shareFolders = newShareFolders(c)
 	c.secretValues = newSecretValues(c, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, c.secretValues, cfg.Clock, cfg.Log)
+	c.logsToKeep.due = make(chan struct{}, 1)
 	c.doctorDue = make(chan struct{}, 1)
 	c.fixes = newRootFixes(cfg.FixHelper, cfg.Log)
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)

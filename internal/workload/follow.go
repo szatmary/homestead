@@ -97,16 +97,16 @@ const maxLogText = 4096
 // the new one's; the next goes on from there.
 const maxPollReads = 3
 
-// maxPollMarks is more marks than one Poll returns: each read may find lines
+// MaxPollMarks is more marks than one Poll returns: each read may find lines
 // skipped, or open files that are another run's, maybe after lines that were
 // lost, and the unit's invocation may be a new one.
-const maxPollMarks = 3*maxPollReads + 1
+const MaxPollMarks = 3*maxPollReads + 1
 
 // Follower follows the logs of a container on this node, through its
 // restarts, with the values of its secrets blanked. One goroutine uses it at
 // a time.
 type Follower struct {
-	// Limit bounds what one Poll returns, but for up to maxPollMarks marks.
+	// Limit bounds what one Poll returns, but for up to MaxPollMarks marks.
 	Limit LogLimit
 
 	r    *Reconciler

@@ -42,6 +42,8 @@ type workloadsService struct {
 	imageFolders func(ctx context.Context, image string) ([]string, error)
 	// logs reads the logs of a container on a node (Config.Logs).
 	logs func(ctx context.Context, node uuid.UUID, name string, tail uint32, follow bool, send func([]*pb.LogLine) error) error
+	// readKept reads a page of a container's kept logs (Config.KeptLogs).
+	readKept func(ctx context.Context, req *pb.LogReadRequest) (*pb.LogReadResponse, error)
 }
 
 // Create stores the container's definition, with the new values of its
@@ -841,6 +843,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		Devices:  f.GetDevices(),
 		Local:    f.GetLocal(),
 		Synced:   f.GetSynced(),
+		KeepLogs: f.GetKeepLogs(),
 	}
 	for _, r := range f.GetRemote() {
 		fields.Remote = append(fields.Remote, quadlet.Remote{Share: r.GetShareId(), Path: r.GetPath(), ReadOnly: r.GetReadOnly()})
@@ -885,7 +888,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
 func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, Local: f.Local, Synced: f.Synced}
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, Local: f.Local, Synced: f.Synced, KeepLogs: f.KeepLogs}
 	if f.Failover == quadlet.FailoverStay {
 		out.Failover = pb.Failover_FAILOVER_STAY
 	}

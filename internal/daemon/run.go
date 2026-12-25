@@ -26,23 +26,22 @@ import (
 
 // Run runs this member until ctx ends: it serves its one port, and its
 // loopback port, at which its machine pulls the registry's images
-// (registry.go), exchanges
-// heartbeats, samples its usage, renews its certificates when they need it
+// (registry.go), exchanges heartbeats, samples its usage, renews its certificates when they need it
 // (renewCerts), announces itself on the local network, and finds its peers
 // there (findPeers), and runs the Doctor and its containers (runDoctor,
-// runWorkloads). A member
-// that holds a store also keeps it in step with its peers' (replicator), runs
-// the leader's housekeeping, places the cluster's containers, reads the
-// platforms of their images, sweeps the secret store, and claims the
-// cluster's name, while it leads (housekeep, runPlacer, runPlatformReader,
-// runKVSweep, holdClusterName), keeps what it
-// holds in memory in step with its store, watches its own role (watchRole),
-// and seals its store once it holds the data key (sealStore), and runs the
-// services container (runServices); a worker follows the member list
-// instead (followMembers), and removes the services container
-// (removeServices). Run returns nil once ctx
-// has ended and everything it started has stopped, the calls it was serving
-// included; its containers run on (spec §6.4, "Leaving").
+// runWorkloads), whose logs it sends to be kept if they are to be
+// (runLogKeeper). A member that holds a store also keeps it in step with
+// its peers' (replicator), runs the leader's housekeeping, places the
+// cluster's containers, reads the platforms of their images, sweeps the
+// secret store and the kept logs, and claims the cluster's name, while it
+// leads (housekeep, runPlacer, runPlatformReader, runKVSweep, sweepLogs,
+// holdClusterName), keeps what it holds in memory in step with its store,
+// watches its own role (watchRole), and seals its store once it holds the
+// data key (sealStore), and runs the services container (runServices); a
+// worker follows the member list instead (followMembers), and removes the
+// services container (removeServices). Run returns nil once ctx has ended
+// and everything it started has stopped, the calls it was serving included;
+// its containers run on (spec §6.4, "Leaving").
 //
 // A member whose port listens on loopback only, which nothing on the local
 // network reaches, neither announces itself nor claims the cluster's name
@@ -177,6 +176,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("root's jobs", func() error { return c.runFixes(ctx) })
 	tasks.start("the storage-client's shares", func() error { return c.folders.watchShares(ctx) })
 	tasks.start("workloads", func() error { return c.runWorkloads(ctx) })
+	tasks.start("the log keeper", func() error { return c.runLogKeeper(ctx) })
 	tasks.start("leaving", func() error {
 		select {
 		case <-ctx.Done():
@@ -191,6 +191,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
 		tasks.start("the placer", func() error { return c.runPlacer(ctx) })
 		tasks.start("the secret store's sweep", func() error { return c.runKVSweep(ctx, h) })
+		tasks.start("the kept logs' sweep", func() error { return c.runSweep(ctx, "the kept logs' sweep", c.sweepLogs) })
 		tasks.start("the platform reader", func() error { return c.runPlatformReader(ctx) })
 		if !c.listensOnLoopback() { // nothing on the local network reaches it: it claims no name there (Run)
 			tasks.start("the cluster's name", func() error { return c.holdClusterName(ctx) })
@@ -504,7 +505,8 @@ func (r *workRun) stop() {
 
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
-// Members, SecretValue, Leave, MoveSyncedOff, and IssueSetupCode; and Log.
+// Members, SecretValue, Leave, MoveSyncedOff, and IssueSetupCode; and Log
+// and KeepLog.
 type storePeerService struct {
 	peerLogs
 	*replication.Server

@@ -154,6 +154,10 @@ func (peerService) Log(context.Context, *pb.PeerLogRequest, pbconnect.PeerServic
 	return connect.NewError(connect.CodeUnimplemented, "replication tests run no containers")
 }
 
+func (peerService) KeepLog(context.Context, *pb.KeepLogRequest) (*pb.KeepLogResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests keep no logs")
+}
+
 // skewLog records the peers that markSkewed was called for.
 type skewLog struct {
 	mu    sync.Mutex

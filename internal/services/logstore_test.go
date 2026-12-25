@@ -123,6 +123,51 @@ func (n *testNode) logFiles(t *testing.T, owner *pb.LogOwner) (files []string, b
 	return files, bytes
 }
 
+// Lines sent again, as after an answer that got lost, aren't kept twice:
+// neither all of them, nor the first of more. Without again, lines the same
+// as the last are kept, as an app may print one twice at one time.
+func TestLogAppendAgain(t *testing.T) {
+	_, logs := startLogs(t)
+	node, other := uuid.New(), uuid.New()
+	again := func(lines ...*pb.LogLine) {
+		t.Helper()
+		if _, err := logs.Append(t.Context(), &pb.LogAppendRequest{Owner: app1, NodeId: node.String(), Lines: lines, Again: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(want ...string) {
+		t.Helper()
+		if got := texts(read(t, logs, &pb.LogReadRequest{Owner: app1, NodeId: new(node.String())}).GetLines()); !slices.Equal(got, want) {
+			t.Fatalf("Read = %q, want %q", got, want)
+		}
+	}
+	appendLines(t, logs, app1, other, logLine(10, "one"), logLine(20, "two"))
+	again(logLine(10, "one"), logLine(20, "two"))
+	want("one", "two")
+	again(logLine(10, "one"), logLine(20, "two"))
+	want("one", "two")
+	again(logLine(20, "two"), logLine(30, "three"))
+	want("one", "two", "three")
+	again(logLine(40, "three"))
+	want("one", "two", "three", "three")
+	appendLines(t, logs, app1, node, logLine(40, "three"))
+	want("one", "two", "three", "three", "three")
+
+	// The last lines may be in two files.
+	app2 := &pb.LogOwner{Container: "app2", Created: app1.GetCreated()}
+	big := strings.Repeat("x", 1<<20)
+	batch := []*pb.LogLine{logLine(50, big), logLine(51, big), logLine(52, big)}
+	appendLines(t, logs, app2, node, batch...)
+	last := []*pb.LogLine{logLine(53, big), logLine(54, "after")}
+	appendLines(t, logs, app2, node, last...)
+	if _, err := logs.Append(t.Context(), &pb.LogAppendRequest{Owner: app2, NodeId: node.String(), Lines: last, Again: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, logs, &pb.LogReadRequest{Owner: app2}).GetLines(); len(got) != 1 || got[0].GetText() != "after" {
+		t.Errorf("the newest page has %d lines, want one: after, kept once", len(got))
+	}
+}
+
 // Lines of two nodes are read merged by their times, the oldest first, each
 // with its node; or those of one node alone.
 func TestLogAppendRead(t *testing.T) {

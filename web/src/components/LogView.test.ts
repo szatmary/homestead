@@ -29,6 +29,16 @@ function mark(m: LogMark, nodeId = A.nodeId): Line {
   return { mark: m, nodeId };
 }
 
+// A line the app printed sec seconds into a minute.
+function at(sec: number, text: string, nodeId = A.nodeId): Line {
+  return { ...app(text, nodeId), time: timestampFromDate(new Date(2026, 11, 4, 9, 5, sec)) };
+}
+
+// A message of a call's first lines, with older ones kept.
+function withMore(...lines: Line[]): WorkloadsServiceLogsResponse {
+  return create(WorkloadsServiceLogsResponseSchema, { lines, more: true });
+}
+
 function message(...lines: Line[]): WorkloadsServiceLogsResponse {
   return create(WorkloadsServiceLogsResponseSchema, { lines });
 }
@@ -182,4 +192,110 @@ describe("LogView", () => {
     await screen.findByText("three");
     expect(log.scrollTop).toBe(1000);
   });
+
+  // The log, as a box of 200 px with lines of 100 px each.
+  function layOut(): HTMLElement {
+    const log = screen.getByRole("log");
+    Object.defineProperty(log, "scrollHeight", { get: () => 100 * within(log).queryAllByRole("listitem").length });
+    Object.defineProperty(log, "clientHeight", { value: 200 });
+    return log;
+  }
+
+  async function scrollTo(log: HTMLElement, top: number): Promise<void> {
+    log.scrollTop = top;
+    await fireEvent.scroll(log);
+  }
+
+  it("loads older lines at the top", async () => {
+    const { requests, call } = renderLogs();
+    const log = layOut();
+    const live = await call(0);
+    live.push(withMore({ source: LogSource.PODMAN, text: "pulled", nodeId: A.nodeId }, at(8, "eight"), at(7, "seven"), at(9, "nine")));
+    await screen.findByText("nine");
+    await scrollTo(log, 100);
+    expect(requests).toHaveLength(1);
+    await scrollTo(log, 0);
+    const older = await call(1);
+    expect(requests[1]).toMatchObject({ name: "app1", follow: false, before: at(7, "").time });
+    expect(requests[1]?.nodeId).toBeUndefined();
+    await scrollTo(log, 0); // one call at a time
+    older.push(withMore(at(3, "three")));
+    older.push(withMore(at(4, "four")));
+    older.end();
+    await screen.findByText("four");
+    expect(requests).toHaveLength(2);
+    expect(rows().map((r) => r?.replace(/^.*:\d\d /, "").trim())).toEqual(["three", "four", "pulled", "eight", "seven", "nine"]);
+    expect(log.scrollTop).toBe(200); // the same lines are in view
+
+    // New lines come below; and what comes says nothing of older ones.
+    live.push(message(at(10, "ten")));
+    await screen.findByText("ten");
+    await scrollTo(log, 0);
+    const last = await call(2);
+    expect(requests[2]?.before).toEqual(at(3, "").time);
+    last.push(message(at(1, "one")));
+    last.end();
+    await screen.findByText("one");
+    await scrollTo(log, 0);
+    expect(requests).toHaveLength(3); // no more are kept
+  });
+
+  it("asks for no older lines where none are kept", async () => {
+    const { requests, call } = renderLogs();
+    const log = layOut();
+    (await call(0)).push(message(at(1, "one"), at(2, "two"), at(3, "three")));
+    await screen.findByText("three");
+    await scrollTo(log, 0);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("says why older lines don't come, and asks again", async () => {
+    const { call } = renderLogs();
+    const log = layOut();
+    (await call(0)).push(withMore(at(1, "one"), at(2, "two"), at(3, "three")));
+    await screen.findByText("three");
+    await scrollTo(log, 0);
+    (await call(1)).fail(new ConnectError("the kept logs can't be reached now", Code.Unavailable));
+    expect((await screen.findByRole("alert")).textContent).toContain("the kept logs can't be reached now");
+    await scrollTo(log, 0);
+    const again = await call(2);
+    again.push(message(at(0, "zero")));
+    again.end();
+    await screen.findByText("zero");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("names the node of kept lines from one it has left", async () => {
+    const { call } = renderLogs();
+    (await call(0)).push(message(at(1, "before", B.nodeId), at(2, "after")));
+    expect((await screen.findByText("after")).closest("li")?.textContent).toContain(A.nodeName);
+    expect(screen.getByText("before").closest("li")?.querySelector(".node")?.textContent).toBeTruthy();
+  });
+
+  // The newest lines make room for older ones, and the stream is opened
+  // again for them.
+  it("goes back to the newest lines at the bottom", async () => {
+    const { requests, call } = renderLogs();
+    const log = layOut();
+    const live = await call(0);
+    const lines = (from: number, n: number): Line[] => Array.from({ length: n }, (_, i) => ({ ...at(9, `line ${from + i}`) }));
+    live.push(withMore(...lines(1000, 4999), at(9, "newest")));
+    await screen.findByText("newest", undefined, { timeout: 20_000 });
+    await scrollTo(log, 0);
+    const older = await call(1);
+    older.push(withMore(...lines(0, 500)));
+    older.end();
+    await screen.findByText("line 0", undefined, { timeout: 20_000 });
+    expect(rows()).toHaveLength(5000);
+    expect(screen.queryByText("newest")).toBeNull();
+    expect(log.scrollTop).toBe(50_000); // the same lines are in view
+    live.push(message(at(10, "not next to the rest")));
+    await scrollTo(log, 1000);
+    expect(requests).toHaveLength(2);
+    await scrollTo(log, log.scrollHeight - 200);
+    (await call(2)).push(message(at(11, "now")));
+    await screen.findByText("now", undefined, { timeout: 20_000 });
+    expect(live.aborted).toBe(true);
+    expect(rows()).toHaveLength(1);
+  }, 60_000);
 });

@@ -4,20 +4,25 @@
      node, of the one picked, or of all of them, each line then with its
      node. It stays at the bottom until the user scrolls up, and again once
      they are back there. A stream that ends is opened again; its lines
-     replace those shown. -->
+     replace those shown. At the top, the older lines that are kept are
+     called for, a page at a time: the newest make room for them, and are
+     back once the user is at the bottom. -->
 <script lang="ts">
+  import type { Timestamp } from "@bufbuild/protobuf/wkt";
   import type { Client } from "@connectrpc/connect";
+  import { tick } from "svelte";
   import type { WorkloadOnNode, WorkloadsService, WorkloadsServiceLogsResponse } from "../gen/homestead/v1/public_pb";
   import { LogMark, LogSource, type LogLine } from "../gen/homestead/v1/records_pb";
   import { contractError } from "../lib/api";
   import { clockSeconds, dateTime, logMarkName, unknownNode } from "../lib/format";
+  import { errorText } from "../lib/outcomes";
   import { WatchLoop } from "../lib/watch";
 
   // The most lines held, marks included: the oldest go first.
   const MAX_LINES = 5000;
-  // How near the bottom counts as there, in pixels: scrollTop may be a
-  // fraction.
-  const AT_BOTTOM_PX = 4;
+  // How near an end of the box counts as there, in pixels: scrollTop may be
+  // a fraction.
+  const AT_END_PX = 4;
 
   // nodes are the container's rows.
   let {
@@ -47,7 +52,10 @@
   // The node whose logs are shown; empty for all of them, as once the
   // container has left the one picked.
   const nodeId = $derived(nodes.some((n) => n.nodeId === picked) ? picked : "");
-  const showNodes = $derived(nodeId === "" && nodes.length > 1);
+  // Kept lines may be from a node the container has left.
+  const showNodes = $derived(
+    nodeId === "" && (nodes.length > 1 || (lines?.some((l) => l.line.nodeId !== nodes[0]?.nodeId) ?? false)),
+  );
 
   let nextKey = 0;
   function shown(line: LogLine): ShownLine {
@@ -58,15 +66,41 @@
     return { key: nextKey++, line, node };
   }
 
+  const request = $derived({ name, ...(nodeId === "" ? {} : { nodeId }) });
+  // Whether older lines than those shown may be kept.
+  let more = false;
+  // Whether the newest lines have made room for older ones: the stream's no
+  // longer go with those shown.
+  let detached = false;
+  // Counts the streams opened to be back at the newest lines.
+  let restarts = $state(0);
+  // The call for older lines, while there is one, and why the last failed.
+  let older: AbortController | undefined;
+  let olderError = $state.raw<string | undefined>(undefined);
+
+  function endOlder(): void {
+    older?.abort();
+    older = undefined;
+    olderError = undefined;
+  }
+
   $effect(() => {
-    const request = { name, follow: true, ...(nodeId === "" ? {} : { nodeId }) };
+    void restarts;
+    const following = { ...request, follow: true };
     const loop = new WatchLoop<WorkloadsServiceLogsResponse>("LogView", " of the logs", {
-      open: (signal) => workloads.logs(request, { signal }),
+      open: (signal) => workloads.logs(following, { signal }),
       apply: (response, first, signal) => {
         if (signal.aborted) return; // another node was picked
-        const held = first || lines === undefined ? [] : lines;
-        if (first || response.lines.length > 0) lines = [...held, ...response.lines.map(shown)].slice(-MAX_LINES);
         error = undefined;
+        if (detached) return;
+        if (first) {
+          endOlder();
+          more = response.more;
+        }
+        if (!first && response.lines.length === 0) return;
+        const all = [...(first ? [] : (lines ?? [])), ...response.lines.map(shown)];
+        if (all.length > MAX_LINES) more = true;
+        lines = all.slice(-MAX_LINES);
       },
       closed: () => {},
       failed: (text) => (error = text),
@@ -74,19 +108,70 @@
     loop.start();
     return () => {
       loop.stop();
+      endOlder();
       lines = undefined;
       error = undefined;
-      following = true;
+      more = false;
+      detached = false;
+      atBottom = true;
     };
   });
 
   let box: HTMLElement;
-  let following = true;
+  let atBottom = true;
   $effect(() => {
-    if (lines !== undefined && following) box.scrollTop = box.scrollHeight;
+    if (lines !== undefined && atBottom) box.scrollTop = box.scrollHeight;
   });
   function onscroll(): void {
-    following = box.scrollHeight - box.scrollTop - box.clientHeight <= AT_BOTTOM_PX;
+    atBottom = box.scrollHeight - box.scrollTop - box.clientHeight <= AT_END_PX;
+    if (atBottom && detached) restarts++;
+    else if (box.scrollTop <= AT_END_PX) void loadOlder();
+  }
+
+  function isOlder(a: Timestamp, b: Timestamp): boolean {
+    return a.seconds < b.seconds || (a.seconds === b.seconds && a.nanos < b.nanos);
+  }
+
+  function oldestTime(): Timestamp | undefined {
+    let oldest: Timestamp | undefined;
+    for (const { line } of lines ?? []) {
+      if (line.time && (!oldest || isOlder(line.time, oldest))) oldest = line.time;
+    }
+    return oldest;
+  }
+
+  // Puts the kept lines from before those shown above them, and leaves the
+  // same lines in view.
+  async function loadOlder(): Promise<void> {
+    const before = oldestTime();
+    if (!more || older || !before) return;
+    olderError = undefined;
+    const call = new AbortController();
+    older = call;
+    try {
+      const page: LogLine[] = [];
+      let pageMore = false;
+      for await (const response of workloads.logs({ ...request, before }, { signal: call.signal })) {
+        page.push(...response.lines);
+        pageMore = response.more;
+      }
+      if (call.signal.aborted) return;
+      const all = [...page.map(shown), ...(lines ?? [])];
+      more = pageMore;
+      const height = box.scrollHeight;
+      const top = box.scrollTop;
+      lines = all;
+      await tick();
+      box.scrollTop = top + box.scrollHeight - height;
+      if (all.length > MAX_LINES) {
+        detached = true;
+        lines = all.slice(0, MAX_LINES);
+      }
+    } catch (err) {
+      if (!call.signal.aborted) olderError = errorText(err);
+    } finally {
+      if (older === call) older = undefined;
+    }
   }
 </script>
 
@@ -104,6 +189,7 @@
     <button type="button" onclick={onclose}>Close</button>
   </div>
   {#if error}<p class="error" role="alert"><bdi>{error}</bdi></p>{/if}
+  {#if olderError}<p class="error" role="alert"><bdi>{olderError}</bdi></p>{/if}
   <!-- Focusable, to scroll it with the keys. -->
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="box" role="log" aria-label="Logs of {name}" aria-live="off" tabindex="0" bind:this={box} {onscroll}>

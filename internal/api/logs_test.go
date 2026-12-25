@@ -19,7 +19,9 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
+	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -113,12 +115,13 @@ type logsFixture struct {
 	auth   *auth.Service
 	client pbconnect.WorkloadsServiceClient
 	names  map[string]string // the nodes' names, by ID
+	kept   *servicestest.Logs
 }
 
 func newLogsFixture(t *testing.T, logs ...*nodeLog) (*logsFixture, []uuid.UUID) {
 	t.Helper()
 	n := newFakeNode(t)
-	x := &logsFixture{fakeNode: n, auth: auth.NewService(openNode{n}, n.clk), names: map[string]string{}}
+	x := &logsFixture{fakeNode: n, auth: auth.NewService(openNode{n}, n.clk), names: map[string]string{}, kept: &servicestest.Logs{}}
 	byNode := map[uuid.UUID]*nodeLog{}
 	var ids []uuid.UUID
 	for i, l := range logs {
@@ -130,10 +133,41 @@ func newLogsFixture(t *testing.T, logs ...*nodeLog) (*logsFixture, []uuid.UUID) 
 	x.logs = newNodeLogs(byNode)
 	create(t, n.service(t), "app1", whoami)
 	n.assign(t, "app1", assigned(ids...))
-	srv := mountConfig(t, Config{Node: n, Auth: x.auth, Logs: x.logs.logs})
+	srv := mountConfig(t, Config{Node: n, Auth: x.auth, Logs: x.logs.logs, KeptLogs: x.readKept})
 	x.client = pbconnect.NewWorkloadsServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
 	return x, ids
 }
+
+// readKept is Config.KeptLogs.
+func (x *logsFixture) readKept(ctx context.Context, req *pb.LogReadRequest) (*pb.LogReadResponse, error) {
+	resp, err := x.kept.Read(ctx, req)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeUnavailable, "the kept logs can't be reached now").WithCause(err)
+	}
+	return resp, nil
+}
+
+// keep has lines of app1 kept, as from node.
+func (x *logsFixture) keep(t *testing.T, node uuid.UUID, lines ...*pb.LogLine) {
+	t.Helper()
+	w, ok, err := records.WorkloadNamed(x.st, "app1")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	owner := &pb.LogOwner{Container: "app1", Created: timestamppb.New(w.Created)}
+	if _, err := x.kept.Append(t.Context(), &pb.LogAppendRequest{Owner: owner, NodeId: node.String(), Lines: lines}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// keptAt is line, of Podman's or a mark, as it is kept sec seconds after
+// start.
+func keptAt(sec int, line *pb.LogLine) *pb.LogLine {
+	line.Time = timestamppb.New(start.Add(time.Duration(sec) * time.Second))
+	return line
+}
+
+func skipped() *pb.LogLine { return &pb.LogLine{Mark: pb.LogMark_LOG_MARK_SKIPPED} }
 
 // openLogs calls Logs with req until the test ends.
 func (x *logsFixture) openLogs(t *testing.T, ctx context.Context, req *pb.WorkloadsServiceLogsRequest) pbconnect.WorkloadsServiceLogsClientStream {
@@ -352,7 +386,7 @@ func TestLogsSlowNode(t *testing.T) {
 			}
 		}
 		return inner(ctx, node, name, tail, follow, send)
-	}})
+	}, KeptLogs: x.readKept})
 	x.client = pbconnect.NewWorkloadsServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
 	x.logs.nodes[ids[1]].first = []*pb.LogLine{appLine(0, "late")}
 	advancing, stop := context.WithCancel(t.Context())
@@ -413,4 +447,151 @@ func TestLogsStopsWhenTokenRevoked(t *testing.T) {
 		t.Fatalf("a message came once the token was revoked: %v", msg)
 	}
 	wantCode(t, "Logs once the token is revoked", err, connect.CodeUnauthenticated, "")
+}
+
+// page makes a call of Logs that ends, and returns its lines, whether it says
+// that there are more, and the oldest time among the lines.
+func (x *logsFixture) page(t *testing.T, req *pb.WorkloadsServiceLogsRequest) (shown []string, more bool, oldest *timestamppb.Timestamp) {
+	t.Helper()
+	stream := x.openLogs(t, t.Context(), req)
+	for first := true; ; first = false {
+		msg, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			return shown, more, oldest
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !first && msg.GetMore() != more {
+			t.Error("the messages of one call differ in more")
+		}
+		more = msg.GetMore()
+		shown = append(shown, x.shown(msg.GetLines())...)
+		for _, l := range msg.GetLines() {
+			if at := l.GetTime(); at != nil && (oldest == nil || at.AsTime().Before(oldest.AsTime())) {
+				oldest = at
+			}
+		}
+	}
+}
+
+// The first lines are filled up from the kept ones, and none comes twice,
+// though the kept ones hold what the node gives too.
+func TestLogsFillsFromKept(t *testing.T) {
+	x, ids := newLogsFixture(t, &nodeLog{first: []*pb.LogLine{podmanLine("pulled"), appLine(10, "same time"), appLine(10, "ten"), appLine(11, "eleven")}})
+	x.keep(t, ids[0], keptAt(1, podmanLine("pulled")), appLine(1, "one"), appLine(2, "two"), keptAt(9, skipped()),
+		keptAt(10, podmanLine("pulled")), appLine(10, "rolled away"), appLine(10, "same time"), appLine(10, "ten"), appLine(11, "eleven"), appLine(12, "twelve"))
+	for _, c := range []struct {
+		tail uint32
+		want []string
+		more bool
+	}{
+		{0, []string{"a: pulled", "a: one", "a: two", "a: LOG_MARK_SKIPPED", "a: rolled away", "a: pulled", "a: same time", "a: ten", "a: eleven"}, false},
+		{6, []string{"a: two", "a: LOG_MARK_SKIPPED", "a: rolled away", "a: pulled", "a: same time", "a: ten", "a: eleven"}, true},
+		// The lines of the oldest one's time come with it: a call for those
+		// before it can't give them.
+		{2, []string{"a: pulled", "a: rolled away", "a: same time", "a: ten", "a: eleven"}, true},
+		{1, []string{"a: eleven"}, true},
+	} {
+		got, more, _ := x.page(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", Tail: c.tail})
+		if !slices.Equal(got, c.want) || more != c.more {
+			t.Errorf("Logs with a tail of %d = %q, more %v; want %q, %v", c.tail, got, more, c.want, c.more)
+		}
+	}
+}
+
+// Lines of a node that the container has left are given with the others, and
+// with node_id only those of that node are.
+func TestLogsKeptOfAnotherNode(t *testing.T) {
+	x, ids := newLogsFixture(t, &nodeLog{first: []*pb.LogLine{appLine(10, "ten")}}, &nodeLog{})
+	x.assign(t, "app1", assigned(ids[0]))
+	x.keep(t, ids[1], appLine(1, "one"), appLine(2, "two"))
+	if got, _, _ := x.page(t, &pb.WorkloadsServiceLogsRequest{Name: "app1"}); !slices.Equal(got, []string{"b: one", "b: two", "a: ten"}) {
+		t.Errorf("Logs = %q, want b's kept lines and a's", got)
+	}
+	if got, _, _ := x.page(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", NodeId: new(ids[0].String())}); !slices.Equal(got, []string{"a: ten"}) {
+		t.Errorf("Logs of a = %q, want a's line", got)
+	}
+	before := &pb.WorkloadsServiceLogsRequest{Name: "app1", NodeId: new(ids[1].String()), Before: appLine(2, "").Time}
+	if got, more, _ := x.page(t, before); !slices.Equal(got, []string{"b: one"}) || more {
+		t.Errorf("Logs of b before its second line = %q, more %v; want its first, and no more", got, more)
+	}
+}
+
+func TestLogsBefore(t *testing.T) {
+	x, ids := newLogsFixture(t, &nodeLog{err: errors.New("the node was asked")})
+	var all []string
+	for i := range 1300 {
+		x.keep(t, ids[0], appLine(i/2, fmt.Sprint(i))) // two of each time
+		all = append(all, fmt.Sprint("a: ", i))
+	}
+	var got []string
+	before := appLine(650, "").Time
+	for _, want := range []struct {
+		lines int
+		more  bool
+	}{{700, true}, {600, false}} {
+		lines, more, oldest := x.page(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", Before: before, Tail: 699})
+		if len(lines) != want.lines || more != want.more {
+			t.Fatalf("Logs before %v = %d lines, more %v; want %d, %v", before.AsTime(), len(lines), more, want.lines, want.more)
+		}
+		got, before = append(lines, got...), oldest
+	}
+	if !slices.Equal(got, all) {
+		t.Errorf("the pages have %d lines, want each of the %d once, in order", len(got), len(all))
+	}
+	if messages, err := x.callLogs(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", Before: before}); err != nil || len(messages) != 1 || len(messages[0]) != 0 {
+		t.Errorf("Logs before the first line = %q, %v; want one empty message", messages, err)
+	}
+}
+
+func TestLogsBeforeAndFollow(t *testing.T) {
+	x, _ := newLogsFixture(t, &nodeLog{})
+	_, err := x.callLogs(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", Before: timestamppb.New(start), Follow: true})
+	wantCode(t, "Logs before a time that follow", err, connect.CodeInvalidArgument, "before")
+	for _, before := range []*timestamppb.Timestamp{{}, {Seconds: 1 << 40}, {Seconds: 1, Nanos: -1}} {
+		_, err := x.callLogs(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", Before: before})
+		wantCode(t, fmt.Sprintf("Logs before %v", before), err, connect.CodeInvalidArgument, "before")
+	}
+	_, err = x.callLogs(t, &pb.WorkloadsServiceLogsRequest{Name: "app2", Before: timestamppb.New(start)})
+	wantCode(t, "Logs of an unknown container", err, connect.CodeNotFound, "no container is called app2")
+	_, err = x.callLogs(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", NodeId: new("b"), Before: timestamppb.New(start)})
+	wantCode(t, "Logs of no node ID", err, connect.CodeInvalidArgument, "is not a node ID")
+}
+
+// While the kept logs can't be reached, the node's lines are given all the
+// same, and there may be more.
+func TestLogsKeptAway(t *testing.T) {
+	x, _ := newLogsFixture(t, &nodeLog{first: []*pb.LogLine{appLine(1, "one")}})
+	x.kept.SetAway(true)
+	if got, more, _ := x.page(t, &pb.WorkloadsServiceLogsRequest{Name: "app1"}); !slices.Equal(got, []string{"a: one"}) || !more {
+		t.Errorf("Logs = %q, more %v; want a's line, and maybe more", got, more)
+	}
+	_, err := x.callLogs(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", Before: timestamppb.New(start)})
+	wantCode(t, "Logs before a time", err, connect.CodeUnavailable, "the kept logs can't be reached now")
+}
+
+// An offline node's kept lines come after its mark; and once it answers,
+// only what they don't hold.
+func TestLogsOfflineShowsKept(t *testing.T) {
+	x, ids := newLogsFixture(t,
+		&nodeLog{first: []*pb.LogLine{appLine(2, "two")}},
+		&nodeLog{err: ErrNodeOffline})
+	b := ids[1]
+	x.keep(t, b, appLine(0, "zero"), keptAt(1, podmanLine("pulled")), appLine(1, "one"), appLine(3, "three"))
+	stream := x.openLogs(t, t.Context(), &pb.WorkloadsServiceLogsRequest{Name: "app1", Tail: 3, Follow: true})
+	x.wantLines(t, stream, "b: LOG_MARK_NODE_OFFLINE", "b: pulled", "b: one", "a: two", "b: three")
+
+	// The older line that its tail holds is for a call with before to give.
+	x.logs.change(b, func(l *nodeLog) {
+		l.err, l.first = nil, []*pb.LogLine{podmanLine("pulled"), appLine(0, "zero"), appLine(1, "one"), appLine(3, "three"), appLine(4, "four")}
+	})
+	tried := len(x.logs.tailsOf(b))
+	eventually(t, "the node is tried again", func() bool {
+		x.clk.Advance(membership.Interval)
+		return len(x.logs.tailsOf(b)) > tried
+	})
+	x.wantLines(t, stream, "b: four")
+	x.logs.nodes[b].next <- []*pb.LogLine{podmanLine("pulled"), appLine(5, "five")}
+	x.wantLines(t, stream, "b: pulled", "b: five")
 }

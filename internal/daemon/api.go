@@ -44,6 +44,7 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 			return c.cfg.Registry.Folders(ctx, image)
 		},
 		Logs:     c.logs,
+		KeptLogs: c.readKeptLogs,
 		Registry: images,
 		Log:      c.cfg.Log,
 	})

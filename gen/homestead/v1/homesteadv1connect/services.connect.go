@@ -407,7 +407,9 @@ var (
 // LogServiceClient is a client for the homestead.v1.LogService service.
 type LogServiceClient interface {
 	// Append keeps lines, of one node's run of an owner, after those kept
-	// already. It returns once they are as durable as a Synced write is.
+	// already. It returns once they are as durable as a Synced write is. A
+	// caller that doesn't know whether an earlier call kept its lines sends
+	// them again with again set, and lines after them if it has more.
 	Append(context.Context, *v1.LogAppendRequest) (*v1.LogAppendResponse, error)
 	// Read returns an owner's newest lines older than a time, those of every
 	// node merged by their times, the oldest first: at most 500, and at most
@@ -429,7 +431,9 @@ func NewLogServiceClient(client *connect.Client) LogServiceClient {
 // LogServiceHandler is an implementation of the homestead.v1.LogService service.
 type LogServiceHandler interface {
 	// Append keeps lines, of one node's run of an owner, after those kept
-	// already. It returns once they are as durable as a Synced write is.
+	// already. It returns once they are as durable as a Synced write is. A
+	// caller that doesn't know whether an earlier call kept its lines sends
+	// them again with again set, and lines after them if it has more.
 	Append(context.Context, *v1.LogAppendRequest) (*v1.LogAppendResponse, error)
 	// Read returns an owner's newest lines older than a time, those of every
 	// node merged by their times, the oldest first: at most 500, and at most

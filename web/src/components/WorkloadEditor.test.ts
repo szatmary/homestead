@@ -1,6 +1,6 @@
 import { create, toJsonString, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
-import { fireEvent, render, screen, within } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import HELLO_WORLD from "../../../examples/hello.container?raw";
 import App from "../App.svelte";
@@ -921,6 +921,19 @@ describe("WorkloadEditor", () => {
       await fireEvent.input(copiesBox(), { target: { value: "3" } });
       await fireEvent.click(radio("Wait for it"));
       expect(await sent(fileFromFields)).toMatchObject({ copies: 3, allNodes: false, failover: Failover.STAY });
+    });
+
+    it("Keep logs is off until it is ticked, and on where the file has it", async () => {
+      const box = () => screen.getByRole("checkbox", { name: "Keep logs" }) as HTMLInputElement;
+      const fileFromFields = await editing(copiesOf(IMAGE, 1));
+      expect(box().checked).toBe(false);
+      await fireEvent.click(box());
+      expect(await sent(fileFromFields)).toMatchObject({ keepLogs: true });
+      cleanup();
+      const again = await editing(create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, keepLogs: true }));
+      expect(box().checked).toBe(true);
+      await fireEvent.click(box());
+      expect(await sent(again)).toMatchObject({ keepLogs: false });
     });
 
     it("Copies may be every node instead, which has no number and no If its node goes away", async () => {

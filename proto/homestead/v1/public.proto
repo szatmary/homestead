@@ -933,10 +933,23 @@ service WorkloadsService {
   // arrive. After a connection to a node broke, LOG_MARK_SKIPPED comes
   // before its new lines.
   //
-  // Access: read. NotFound when no container has the name, or it isn't
-  // assigned to node_id, also once that comes to be so; InvalidArgument when
-  // node_id is not a node ID, or tail is over 5000. Like Watch, the stream
-  // may end at any time, and the caller calls Logs again.
+  // Lines that are kept, as keep_logs says, make up the first lines to tail
+  // where the nodes have fewer: those from before what the nodes gave, of
+  // any node that kept some, or of node_id alone. No line comes twice. An
+  // offline node's come after its LOG_MARK_NODE_OFFLINE. more then says that
+  // there are older ones, which a call with before gives: the newest kept
+  // lines older than that time, tail in all, and then every other line of
+  // the oldest time among them, so that going on with before set to that
+  // time skips none; and the stream ends. Lines stay kept once keep_logs is
+  // off, until the container is removed.
+  //
+  // Access: read. NotFound when no container has the name, or, without
+  // before, it isn't assigned to node_id, also once that comes to be so;
+  // InvalidArgument when node_id is not a node ID, tail is over 5000, or
+  // before comes with follow, or isn't between 1970 and 2262; Unavailable,
+  // "the kept logs can't be reached now", with before alone: without it, more
+  // is then set. Like Watch, the stream may end at any time, and the caller calls
+  // Logs again.
   rpc Logs(WorkloadsServiceLogsRequest) returns (stream WorkloadsServiceLogsResponse);
 }
 
@@ -987,6 +1000,7 @@ message WorkloadFields {
   // The secrets it gets as read-only files, in the order of their lines
   // Secret=<secret>,type=mount,target=<path>,mode=<mode>.
   repeated WorkloadSecretFile secret_files = 16;
+  bool keep_logs = 17; // its logs are kept on the leader-eligible nodes, 100 MiB of them: KeepLogs=yes
 }
 
 // WorkloadSecretFile is a secret the container gets as a read-only file,
@@ -1279,9 +1293,10 @@ message WorkloadsServiceLogsRequest {
   optional string node_id = 2; // the node to read, canonical UUID text; unset for every node it is assigned to
   uint32 tail = 3; // how many lines to start with, marks not counted, at most 5000; 0 for 500
   bool follow = 4; // go on with new lines, rather than end after the first
+  google.protobuf.Timestamp before = 5; // give the kept lines older than this instead
 }
 
 message WorkloadsServiceLogsResponse {
   repeated LogLine lines = 1; // the next lines and marks, at most 500, each with its node_id
-  bool more = 2; // there are kept lines from before these; never set yet, as none are kept
+  bool more = 2; // there are, or may be, kept lines from before the call's first; on each message of its first lines
 }

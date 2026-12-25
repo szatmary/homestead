@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -50,11 +48,11 @@ func (c *Core) kv() kvClient { return kvClient{c: c} }
 // folder, where routeToCopyInCharge says they are now, each call bounded
 // by kvTimeout: an error wrapping errKVUnavailable if it says nowhere.
 func (k kvClient) service() (pbconnect.KVServiceClient, error) {
-	route, err := k.c.routeToCopyInCharge(records.KVName)
+	client, err := k.c.copyInCharge(records.KVName, kvTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", errKVUnavailable, err)
 	}
-	return pbconnect.NewKVServiceClient(connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: route.next, Timeout: kvTimeout}, route.to("").String()))), nil
+	return pbconnect.NewKVServiceClient(client), nil
 }
 
 // Put makes the KV's file id hold sealed, and returns once it is as
@@ -106,21 +104,18 @@ func (k kvClient) List(ctx context.Context) ([]string, error) {
 
 // kvFailed is err, of the call of the KV that what names, as kvClient
 // returns it: nil for none; errKVNoFile for NotFound; wrapping
-// errKVUnavailable for a call that got no answer, as when the node of the
-// services in charge, or the services, can't be reached, for one that
-// timed out (DeadlineExceeded), and for Unavailable, which the services in
-// charge answer while their copy isn't. Any other answer, which the KV never
+// errKVUnavailable for a call that the services in charge didn't answer
+// (notInCharge). Any other answer, which the KV never
 // should give, as InvalidArgument for an ID this node made, is an error
 // naming its code: a fault, not a wait.
 func kvFailed(what string, err error) error {
 	if err == nil {
 		return nil
 	}
-	answered, ok := errors.AsType[*connect.Error](err)
 	switch code := connect.CodeOf(err); {
 	case code == connect.CodeNotFound:
 		return fmt.Errorf("%w: %s: %w", errKVNoFile, what, err)
-	case !ok, !answered.IsRemote(), code == connect.CodeUnavailable, code == connect.CodeDeadlineExceeded:
+	case notInCharge(err):
 		return fmt.Errorf("%w: %s: %w", errKVUnavailable, what, err)
 	default:
 		return fmt.Errorf("daemon: the secret store answered %v to %s: %w", code, what, err)

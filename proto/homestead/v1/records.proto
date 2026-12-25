@@ -312,12 +312,21 @@ enum LogMark {
 }
 
 // LogLine is a line of a container's logs on one node, with the values of
-// the container's secrets blanked, or a mark, which has no source, time or
-// text.
+// the container's secrets blanked, or a mark, which has no source or text.
 message LogLine {
   LogSource source = 1; // UNSPECIFIED for a mark
-  google.protobuf.Timestamp time = 2; // when the app wrote it; unset for Podman's lines, which carry none
+  // When the app wrote it. Podman's lines and the marks carry none, but for
+  // kept ones: when their node read them, or the time of the app's line read
+  // after them, if that is earlier.
+  google.protobuf.Timestamp time = 2;
   string text = 3; // at most 4 KiB
   LogMark mark = 4; // UNSPECIFIED for a line
   string node_id = 5; // the node it is from, canonical UUID text; unset between nodes, where the callee is that node
+}
+
+// LogOwner is whose log lines are kept: one container, apart from any
+// earlier or later one of its name.
+message LogOwner {
+  string container = 1; // its name
+  google.protobuf.Timestamp created = 2; // its creation
 }

@@ -154,7 +154,7 @@ func logLine(e workload.LogEntry) *pb.LogLine {
 	return &pb.LogLine{Source: pb.LogSource_LOG_SOURCE_APP, Time: timestamppb.New(e.Time), Text: e.Text}
 }
 
-// peerLogs is PeerService.Log, as every node serves it.
+// peerLogs is PeerService's Log and KeepLog, as every node serves them.
 type peerLogs struct{ core *Core }
 
 // Log sends the logs of a container here (followLog) to a node that holds

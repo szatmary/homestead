@@ -2041,15 +2041,17 @@ func (x *Unplaced) GetReason() string {
 }
 
 // LogLine is a line of a container's logs on one node, with the values of
-// the container's secrets blanked, or a mark, which has no source, time or
-// text.
+// the container's secrets blanked, or a mark, which has no source or text.
 type LogLine struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Source        LogSource              `protobuf:"varint,1,opt,name=source,proto3,enum=homestead.v1.LogSource" json:"source,omitempty"` // UNSPECIFIED for a mark
-	Time          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`                                  // when the app wrote it; unset for Podman's lines, which carry none
-	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`                                  // at most 4 KiB
-	Mark          LogMark                `protobuf:"varint,4,opt,name=mark,proto3,enum=homestead.v1.LogMark" json:"mark,omitempty"`       // UNSPECIFIED for a line
-	NodeId        string                 `protobuf:"bytes,5,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`                // the node it is from, canonical UUID text; unset between nodes, where the callee is that node
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Source LogSource              `protobuf:"varint,1,opt,name=source,proto3,enum=homestead.v1.LogSource" json:"source,omitempty"` // UNSPECIFIED for a mark
+	// When the app wrote it. Podman's lines and the marks carry none, but for
+	// kept ones: when their node read them, or the time of the app's line read
+	// after them, if that is earlier.
+	Time          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`
+	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`                            // at most 4 KiB
+	Mark          LogMark                `protobuf:"varint,4,opt,name=mark,proto3,enum=homestead.v1.LogMark" json:"mark,omitempty"` // UNSPECIFIED for a line
+	NodeId        string                 `protobuf:"bytes,5,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`          // the node it is from, canonical UUID text; unset between nodes, where the callee is that node
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2117,6 +2119,60 @@ func (x *LogLine) GetNodeId() string {
 		return x.NodeId
 	}
 	return ""
+}
+
+// LogOwner is whose log lines are kept: one container, apart from any
+// earlier or later one of its name.
+type LogOwner struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Container     string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"` // its name
+	Created       *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=created,proto3" json:"created,omitempty"`     // its creation
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LogOwner) Reset() {
+	*x = LogOwner{}
+	mi := &file_homestead_v1_records_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LogOwner) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LogOwner) ProtoMessage() {}
+
+func (x *LogOwner) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LogOwner.ProtoReflect.Descriptor instead.
+func (*LogOwner) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *LogOwner) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *LogOwner) GetCreated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Created
+	}
+	return nil
 }
 
 var File_homestead_v1_records_proto protoreflect.FileDescriptor
@@ -2255,7 +2311,10 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x12\n" +
 	"\x04text\x18\x03 \x01(\tR\x04text\x12)\n" +
 	"\x04mark\x18\x04 \x01(\x0e2\x15.homestead.v1.LogMarkR\x04mark\x12\x17\n" +
-	"\anode_id\x18\x05 \x01(\tR\x06nodeId*p\n" +
+	"\anode_id\x18\x05 \x01(\tR\x06nodeId\"^\n" +
+	"\bLogOwner\x12\x1c\n" +
+	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x124\n" +
+	"\acreated\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\acreated*p\n" +
 	"\tNodeState\x12\x1a\n" +
 	"\x16NODE_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12NODE_STATE_PENDING\x10\x01\x12\x17\n" +
@@ -2328,7 +2387,7 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
@@ -2359,7 +2418,8 @@ var file_homestead_v1_records_proto_goTypes = []any{
 	(*Platform)(nil),              // 26: homestead.v1.Platform
 	(*Unplaced)(nil),              // 27: homestead.v1.Unplaced
 	(*LogLine)(nil),               // 28: homestead.v1.LogLine
-	(*timestamppb.Timestamp)(nil), // 29: google.protobuf.Timestamp
+	(*LogOwner)(nil),              // 29: homestead.v1.LogOwner
+	(*timestamppb.Timestamp)(nil), // 30: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
 	8,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
@@ -2367,29 +2427,30 @@ var file_homestead_v1_records_proto_depIdxs = []int32{
 	0,  // 2: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
 	1,  // 3: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
 	9,  // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	29, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	29, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
+	30, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	30, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
 	11, // 7: homestead.v1.NodeRecord.pending_podman:type_name -> homestead.v1.PodmanCheck
-	29, // 8: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	29, // 9: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	29, // 10: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
+	30, // 8: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	30, // 9: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	30, // 10: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
 	26, // 11: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
-	29, // 12: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
-	29, // 13: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
+	30, // 12: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
+	30, // 13: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
 	27, // 14: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
 	22, // 15: homestead.v1.AssignmentRecord.devices:type_name -> homestead.v1.DeviceRecord
 	19, // 16: homestead.v1.AssignmentRecord.spares:type_name -> homestead.v1.NodeIDs
 	5,  // 17: homestead.v1.Device.kind:type_name -> homestead.v1.DeviceKind
 	20, // 18: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
-	29, // 19: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
+	30, // 19: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
 	6,  // 20: homestead.v1.LogLine.source:type_name -> homestead.v1.LogSource
-	29, // 21: homestead.v1.LogLine.time:type_name -> google.protobuf.Timestamp
+	30, // 21: homestead.v1.LogLine.time:type_name -> google.protobuf.Timestamp
 	7,  // 22: homestead.v1.LogLine.mark:type_name -> homestead.v1.LogMark
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	30, // 23: homestead.v1.LogOwner.created:type_name -> google.protobuf.Timestamp
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }
@@ -2403,7 +2464,7 @@ func file_homestead_v1_records_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

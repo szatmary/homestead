@@ -36,6 +36,7 @@ type Fields struct {
 	// AllNodes, where nothing moves, FileFromFields does not use it, and
 	// writes no Failover=.
 	Failover Failover
+	KeepLogs bool     // its logs are kept: the file's KeepLogs=yes
 	Devices  []string // the shares it names in Device=, in order
 	Local    []string // the paths of its Local folders, in order
 	Remote   []Remote // its Remote folders, in order
@@ -76,6 +77,7 @@ type homesteadLines struct {
 	last     int   // index of its last assignment; -1 if none
 	copies   int   // index of the Copies= line; -1 if none
 	failover int   // index of the Failover= line; -1 if none
+	keepLogs int   // index of the KeepLogs= line; -1 if none
 	nodes    []int // every Nodes= line
 	devices  []int // every Device= line
 	local    []int // every Local= line
@@ -102,8 +104,9 @@ func readModel(file []byte) (*model, error) {
 		return nil, problems
 	}
 	placement := def.Placement
-	m := &model{lines: lines, image: -1, exec: -1, env: env, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1}}
+	m := &model{lines: lines, image: -1, exec: -1, env: env, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1, keepLogs: -1}}
 	m.fields.Copies, m.fields.AllNodes, m.fields.Failover = placement.Copies, placement.All, placement.Failover
+	m.fields.KeepLogs = placement.KeepLogs
 	m.fields.Devices = def.Devices
 	for _, id := range placement.Nodes {
 		m.fields.Nodes = append(m.fields.Nodes, id.String())
@@ -131,6 +134,8 @@ func readModel(file []byte) (*model, error) {
 				m.homestead.copies = i
 			case "Failover":
 				m.homestead.failover = i
+			case "KeepLogs":
+				m.homestead.keepLogs = i
 			case "Nodes":
 				m.homestead.nodes = append(m.homestead.nodes, i)
 			case "Device":
@@ -459,6 +464,9 @@ func newFile(f Fields) []byte {
 	if !f.AllNodes && f.Failover == FailoverStay {
 		b.WriteString(failoverStayLine + "\n")
 	}
+	if f.KeepLogs {
+		b.WriteString(keepLogsLine + "\n")
+	}
 	for _, name := range f.Devices {
 		b.WriteString(deviceLine(name) + "\n")
 	}
@@ -487,7 +495,10 @@ func newFile(f Fields) []byte {
 	return []byte(b.String())
 }
 
-const failoverStayLine = "Failover=stay"
+const (
+	failoverStayLine = "Failover=stay"
+	keepLogsLine     = "KeepLogs=yes"
+)
 
 func copiesLine(f Fields) string {
 	if f.AllNodes {
@@ -642,6 +653,13 @@ func (m *model) editHomestead(e *editor, f Fields) {
 	default:
 		// The file's Failover= line says stay, as the fields read it.
 		e.remove[h.failover] = true
+	}
+	switch {
+	case m.fields.KeepLogs == f.KeepLogs:
+	case f.KeepLogs:
+		added = append(added, keepLogsLine)
+	default:
+		e.remove[h.keepLogs] = true
 	}
 	added = append(added, m.editLines(e, h.devices, f.Devices, deviceLine)...)
 	added = append(added, m.editLines(e, h.local, f.Local, localLine)...)

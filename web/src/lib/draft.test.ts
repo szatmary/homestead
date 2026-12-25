@@ -659,6 +659,7 @@ describe("the form's fields", () => {
       failover: Failover.MOVE,
       folders: [],
       devices: [],
+      keepLogs: false,
       secretFiles: [],
     });
   });

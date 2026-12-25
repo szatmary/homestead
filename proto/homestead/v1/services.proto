@@ -156,7 +156,9 @@ service KVService {
 // first.
 service LogService {
   // Append keeps lines, of one node's run of an owner, after those kept
-  // already. It returns once they are as durable as a Synced write is.
+  // already. It returns once they are as durable as a Synced write is. A
+  // caller that doesn't know whether an earlier call kept its lines sends
+  // them again with again set, and lines after them if it has more.
   rpc Append(LogAppendRequest) returns (LogAppendResponse);
   // Read returns an owner's newest lines older than a time, those of every
   // node merged by their times, the oldest first: at most 500, and at most
@@ -196,13 +198,6 @@ message KVListResponse {
   repeated string ids = 1; // each file's value ID, its name, in order
 }
 
-// LogOwner is whose log lines are kept: one container, apart from any
-// earlier or later one of its name.
-message LogOwner {
-  string container = 1; // its name
-  google.protobuf.Timestamp created = 2; // its creation
-}
-
 message LogAppendRequest {
   LogOwner owner = 1;
   string node_id = 2; // the node the lines are from, canonical UUID text
@@ -210,6 +205,9 @@ message LogAppendRequest {
   // carries a time, those of Podman and the marks too. Their node_id is not
   // read.
   repeated LogLine lines = 3;
+  // again says that an earlier call may have kept the first of lines: those
+  // that are the last kept of the node already aren't kept twice.
+  bool again = 4;
 }
 
 message LogAppendResponse {}

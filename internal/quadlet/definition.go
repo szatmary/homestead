@@ -33,12 +33,14 @@ const (
 )
 
 // Placement says where a container runs: how many copies, on which nodes,
-// and what a copy does when its node is gone (spec §5.1).
+// and what a copy does when its node is gone (spec §5.1); and whether its
+// logs are kept.
 type Placement struct {
 	Copies   uint32      // how many copies run, from 1; 0 when All
 	All      bool        // one copy on every node that can run it
 	Nodes    []uuid.UUID // the nodes that may run it, in file order, without duplicates; none for any node
 	Failover Failover    // not used when All, where nothing moves: FailoverMove then, as the file has no Failover=
+	KeepLogs bool        // its logs are kept on the leader-eligible nodes
 }
 
 // Copies are a uint32, as the API's copies are, so that no conversion
@@ -279,6 +281,7 @@ type placementReader struct {
 	placement Placement
 	copies    int          // the line of Copies=, or 0
 	failover  int          // the line of Failover=, or 0
+	keepLogs  int          // the line of KeepLogs=, or 0
 	devices   []string     // the Device= values, in order
 	folders   []folderLine // the Local=, Remote= and Synced= lines, in order
 	synced    int          // the line of the first Synced=, or 0
@@ -331,6 +334,15 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 		default:
 			return fail("Failover=%s is not a failover: use stay or move", l.value)
 		}
+	case "KeepLogs":
+		if p.keepLogs != 0 {
+			return fail("KeepLogs= is set twice")
+		}
+		p.keepLogs = l.number
+		if l.value != "yes" {
+			return fail("KeepLogs=%s is not yes: leave the line out to keep no logs", l.value)
+		}
+		p.placement.KeepLogs = true
 	case "Device":
 		if problem := deviceProblem(l.value, p.devices); problem != "" {
 			return fail("%s", problem)
@@ -345,7 +357,7 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 	case "Placement":
 		return fail("Placement= is gone: use Copies= with a number of copies, or all")
 	default:
-		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, Device=, Local=, Remote= and Synced=", l.key)
+		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, KeepLogs=, Device=, Local=, Remote= and Synced=", l.key)
 	}
 	return Problem{}, false
 }

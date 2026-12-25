@@ -117,7 +117,7 @@ func compareKept(a, b keptLine) int {
 		cmp.Compare(a.first, b.first), cmp.Compare(a.index, b.index))
 }
 
-func (l *logService) Append(_ context.Context, req *pb.LogAppendRequest) (*pb.LogAppendResponse, error) {
+func (l *logService) Append(ctx context.Context, req *pb.LogAppendRequest) (*pb.LogAppendResponse, error) {
 	dir, err := ownerDir(req.GetOwner())
 	if err != nil {
 		return nil, err
@@ -133,11 +133,20 @@ func (l *logService) Append(_ context.Context, req *pb.LogAppendRequest) (*pb.Lo
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err // the caller gave up, and may have sent the lines again already
+	}
 	f, err := folderInCharge(l.synced, logsKey, "kept logs")
 	if err != nil {
 		return nil, err
 	}
-	if err := l.append(f, path.Join(dir, req.GetNodeId()), records); err != nil {
+	nodeDir := path.Join(dir, req.GetNodeId())
+	if req.GetAgain() {
+		if records, err = l.notKept(f, nodeDir, records); err != nil {
+			return nil, fileFailed(err)
+		}
+	}
+	if err := l.append(f, nodeDir, records); err != nil {
 		return nil, fileFailed(err)
 	}
 	if err := l.trim(f, dir); err != nil {
@@ -258,8 +267,9 @@ func invalidArgument(err error) error {
 	return connect.NewError(connect.CodeInvalidArgument, "services: "+err.Error()).WithCause(err)
 }
 
-// logRecord is a line as a file holds it.
+// logRecord is a line, without its node, and as a file holds it.
 type logRecord struct {
+	line *pb.LogLine
 	data []byte
 	at   int64
 }
@@ -279,7 +289,7 @@ func encodeLine(line *pb.LogLine) (logRecord, error) {
 	}
 	data := append(protowire.AppendVarint(nil, uint64(len(body))), body...)
 	data = binary.LittleEndian.AppendUint32(data, crc32.Checksum(body, logChecksum))
-	return logRecord{data: data, at: at}, nil
+	return logRecord{line: kept, data: data, at: at}, nil
 }
 
 // decodeLines returns the lines of data, a file's bytes, and how many of
@@ -319,6 +329,29 @@ func decodeLines(data []byte) (lines []*pb.LogLine, whole int64, err error) {
 		whole += int64(end)
 	}
 	return lines, whole, nil
+}
+
+// notKept returns records without the first of them that are the last lines
+// of dir, one node's folder of an owner, already: as many as are.
+func (l *logService) notKept(f syncedFiles, dir string, records []logRecord) ([]logRecord, error) {
+	files, err := nodeFiles(f, dir)
+	if err != nil {
+		return nil, err
+	}
+	var last []*pb.LogLine // the lines of the last files, enough of them
+	for i := len(files) - 1; i >= 0 && len(last) < len(records); i-- {
+		lines, _, err := l.load(f, files[i], true)
+		if err != nil {
+			return nil, err
+		}
+		last = append(lines, last...)
+	}
+	for n := min(len(last), len(records)); n > 0; n-- {
+		if slices.EqualFunc(last[len(last)-n:], records[:n], func(line *pb.LogLine, r logRecord) bool { return proto.Equal(line, r.line) }) {
+			return records[n:], nil
+		}
+	}
+	return records, nil
 }
 
 // append writes records after the lines of dir, one node's folder of an

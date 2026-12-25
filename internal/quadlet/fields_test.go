@@ -916,3 +916,39 @@ func TestCheckFieldsSecretFiles(t *testing.T) {
 		}
 	}
 }
+
+// KeepLogs=yes is a field: read, written, and taken out line by line. A
+// file without it keeps no logs, and any other value is a problem.
+func TestFieldsKeepLogsRoundTrip(t *testing.T) {
+	const off = "[Homestead]\nCopies=1\nDevice=gpu\n\n[Container]\nImage=r.io/x\n"
+	const on = "[Homestead]\nCopies=1\nDevice=gpu\nKeepLogs=yes\n\n[Container]\nImage=r.io/x\n"
+	f, settings, err := FieldsFromFile([]byte(off))
+	if err != nil || f.KeepLogs {
+		t.Fatalf("FieldsFromFile with no KeepLogs= = %+v, %v; want it off", f, err)
+	}
+	f.KeepLogs = true
+	if got, err := FileFromFields(f, []byte(off)); err != nil || string(got) != on {
+		t.Errorf("ticked: got %q, %v; want %q", got, err, on)
+	}
+	f, settings, err = FieldsFromFile([]byte(on))
+	if err != nil || !f.KeepLogs || len(settings) != 0 {
+		t.Fatalf("FieldsFromFile = %+v, %v, %v; want KeepLogs, and no setting", f, settings, err)
+	}
+	if got, err := FileFromFields(f, []byte(on)); err != nil || string(got) != on {
+		t.Errorf("no change: got %q, %v", got, err)
+	}
+	f.KeepLogs = false
+	if got, err := FileFromFields(f, []byte(on)); err != nil || string(got) != off {
+		t.Errorf("unticked: got %q, %v; want %q", got, err, off)
+	}
+	want := "[Homestead]\nCopies=1\nKeepLogs=yes\n\n[Container]\nImage=r.io/x\n"
+	fresh, err := FileFromFields(Fields{Image: "r.io/x", Copies: 1, KeepLogs: true}, nil)
+	if err != nil || string(fresh) != want {
+		t.Errorf("new file: got %q, %v; want %q", fresh, err, want)
+	}
+	if def, err := Check("x", fresh); err != nil || !def.Placement.KeepLogs {
+		t.Errorf("Check = %+v, %v; want KeepLogs", def.Placement, err)
+	}
+	problemAt(t, container("[Homestead]\nKeepLogs=maybe\n"), 2, "KeepLogs=maybe")
+	problemAt(t, container("[Homestead]\nKeepLogs=yes\nKeepLogs=yes\n"), 3, "KeepLogs= is set twice")
+}

@@ -48,6 +48,8 @@ const (
 	PeerServiceIssueSetupCodeProcedure = "/homestead.v1.PeerService/IssueSetupCode"
 	// PeerServiceLogProcedure is the procedure name of the PeerService's Log RPC.
 	PeerServiceLogProcedure = "/homestead.v1.PeerService/Log"
+	// PeerServiceKeepLogProcedure is the procedure name of the PeerService's KeepLog RPC.
+	PeerServiceKeepLogProcedure = "/homestead.v1.PeerService/KeepLog"
 	// MirrorServiceApplyProcedure is the procedure name of the MirrorService's Apply RPC.
 	MirrorServiceApplyProcedure = "/homestead.v1.MirrorService/Apply"
 	// MirrorServiceListingProcedure is the procedure name of the MirrorService's Listing RPC.
@@ -138,6 +140,13 @@ var (
 			StreamType: connect.StreamTypeServer,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Log"),
 			Procedure:  PeerServiceLogProcedure,
+		}
+	})
+	peerServiceKeepLogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("KeepLog"),
+			Procedure:  PeerServiceKeepLogProcedure,
 		}
 	})
 )
@@ -252,6 +261,14 @@ type PeerServiceClient interface {
 	// any other is PermissionDenied. NotFound when the responder's list has no
 	// such container, also once it has left it.
 	Log(context.Context, *v1.PeerLogRequest) (PeerServiceLogClientStream, error)
+	// KeepLog keeps lines of a container that the caller runs, with Keep logs
+	// on, in the cluster's kept logs (LogService), as the caller's. The caller
+	// has blanked its secrets' values. It returns once they are kept. Only the
+	// leader answers: any other node is Unavailable, as the leader is while
+	// the kept logs can't be reached, and the caller sends the lines again.
+	// PermissionDenied when the leader's records assign no such container to
+	// the caller, or its Keep logs is off.
+	KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -430,6 +447,14 @@ type PeerServiceHandler interface {
 	// any other is PermissionDenied. NotFound when the responder's list has no
 	// such container, also once it has left it.
 	Log(context.Context, *v1.PeerLogRequest, PeerServiceLogServerStream) error
+	// KeepLog keeps lines of a container that the caller runs, with Keep logs
+	// on, in the cluster's kept logs (LogService), as the caller's. The caller
+	// has blanked its secrets' values. It returns once they are kept. Only the
+	// leader answers: any other node is Unavailable, as the leader is while
+	// the kept logs can't be reached, and the caller sends the lines again.
+	// PermissionDenied when the leader's records assign no such container to
+	// the caller, or its Keep logs is off.
+	KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error)
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -448,6 +473,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceMoveSyncedOffSpec(), Handler: adapter.moveSyncedOff},
 		connect.Method{Spec: peerServiceIssueSetupCodeSpec(), Handler: adapter.issueSetupCode},
 		connect.Method{Spec: peerServiceLogSpec(), Handler: adapter.log},
+		connect.Method{Spec: peerServiceKeepLogSpec(), Handler: adapter.keepLog},
 	)
 }
 
@@ -543,6 +569,10 @@ func (UnimplementedPeerServiceHandler) Log(context.Context, *v1.PeerLogRequest, 
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Log is not implemented")
 }
 
+func (UnimplementedPeerServiceHandler) KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.KeepLog is not implemented")
+}
+
 type peerServiceClient struct {
 	client *connect.Client
 }
@@ -633,6 +663,14 @@ func (c *peerServiceClient) Log(ctx context.Context, req *v1.PeerLogRequest) (Pe
 		return PeerServiceLogClientStream{}, err
 	}
 	return PeerServiceLogClientStream{stream: stream}, nil
+}
+
+func (c *peerServiceClient) KeepLog(ctx context.Context, req *v1.KeepLogRequest) (*v1.KeepLogResponse, error) {
+	var res v1.KeepLogResponse
+	if err := c.client.CallUnary(ctx, peerServiceKeepLogSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 type peerServiceHandler struct{ svc PeerServiceHandler }
@@ -755,6 +793,18 @@ func (h peerServiceHandler) log(ctx context.Context, _ connect.Spec, stream conn
 		return err
 	}
 	return h.svc.Log(ctx, &req, PeerServiceLogServerStream{stream: stream})
+}
+
+func (h peerServiceHandler) keepLog(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.KeepLogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.KeepLog(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 var (

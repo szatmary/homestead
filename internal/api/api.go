@@ -172,6 +172,10 @@ type Config struct {
 	// NotFound; nil is the end of the logs without follow, and with it, of
 	// the connection: WorkloadsService.Logs.
 	Logs func(ctx context.Context, node uuid.UUID, name string, tail uint32, follow bool, send func([]*pb.LogLine) error) error
+	// KeptLogs reads a page of a container's kept logs, as LogService.Read
+	// does: it is Unavailable, in words for the caller, while they can't be
+	// reached.
+	KeptLogs func(ctx context.Context, req *pb.LogReadRequest) (*pb.LogReadResponse, error)
 	// Registry makes this node's own calls of the cluster's registry, which
 	// need no login: whatever host a call's URL names, it goes to the
 	// services in charge of the registry's folder. ImagesService reads and
@@ -212,7 +216,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
 	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
 	pbconnect.RegisterImagesServiceHandler(rpc, imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port})
-	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs})
+	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
 	forwarded := Forwarder(cfg.Node, cfg.Log, services)

@@ -4,12 +4,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -46,7 +48,10 @@ func (s workloadsService) Logs(ctx context.Context, req *pb.WorkloadsServiceLogs
 	if tail > maxLogTail {
 		return connect.Errorf(connect.CodeInvalidArgument, "tail is %d, and can be at most %d", tail, maxLogTail)
 	}
-	nodes, err := s.logNodes(req)
+	if req.Before != nil {
+		return s.keptLogs(ctx, req, tail, stream)
+	}
+	created, nodes, err := s.logNodes(req)
 	if err != nil {
 		return err
 	}
@@ -57,14 +62,15 @@ func (s workloadsService) Logs(ctx context.Context, req *pb.WorkloadsServiceLogs
 	defer cancel()
 	reader := logReader{read: s.logs, clock: s.node.Clock(), name: req.GetName(), tail: uint32(tail), follow: req.GetFollow(), out: make(chan nodeLines)}
 	reading := map[uuid.UUID]context.CancelFunc{}
-	first := &firstLines{tail: tail, waiting: map[uuid.UUID]bool{}, lines: map[uuid.UUID][]*pb.LogLine{}} // nil once sent
+	first := newFirstLines(tail) // nil once sent
+	var shown keptShown          // of the first lines, once they are sent
 	readFrom := func(nodes []uuid.UUID) {
 		for node, stop := range reading {
 			if !slices.Contains(nodes, node) {
 				stop()
 				delete(reading, node)
 				if first != nil {
-					delete(first.waiting, node)
+					first.leave(node)
 				}
 			}
 		}
@@ -75,31 +81,31 @@ func (s workloadsService) Logs(ctx context.Context, req *pb.WorkloadsServiceLogs
 			ctx, stop := context.WithCancel(ctx)
 			reading[node] = stop
 			if first != nil {
-				first.waiting[node] = true
+				first.wait(node)
 			}
 			readers.Go(func() { reader.run(ctx, node) })
 		}
 	}
 	readFrom(nodes)
 
-	send := func(lines []*pb.LogLine) error {
-		if err := authorize(ctx, s.auth, pbconnect.WorkloadsServiceLogsProcedure); err != nil {
+	send := func(lines []*pb.LogLine) error { return s.sendLogs(ctx, stream, lines, false) }
+	sendFirst := func() error {
+		readCtx, cancel := ctx, context.CancelFunc(func() {})
+		if req.GetFollow() {
+			readCtx, cancel = context.WithTimeout(ctx, firstLinesLimit)
+		}
+		defer cancel()
+		err := first.fill(func(before *timestamppb.Timestamp) (*pb.LogReadResponse, error) {
+			return s.readKept(readCtx, &pb.LogReadRequest{Owner: logOwner(req.GetName(), created), NodeId: req.NodeId, Before: before})
+		})
+		away := connect.CodeOf(err) == connect.CodeUnavailable
+		if err != nil && !away {
 			return err
 		}
-		return stream.Send(&pb.WorkloadsServiceLogsResponse{Lines: lines})
-	}
-	sendFirst := func() error {
-		lines := first.merged()
+		lines, more := first.merged()
+		shown = first.keptShown(lines, more)
 		first = nil
-		if len(lines) == 0 {
-			return send(nil)
-		}
-		for m := range slices.Chunk(lines, maxLogLines) {
-			if err := send(m); err != nil {
-				return err
-			}
-		}
-		return nil
+		return s.sendLogs(ctx, stream, lines, more || away)
 	}
 
 	var late <-chan time.Time // the first lines wait no longer
@@ -133,15 +139,17 @@ func (s workloadsService) Logs(ctx context.Context, req *pb.WorkloadsServiceLogs
 				err = got.err
 			case first != nil:
 				first.add(got)
-			case len(got.lines) > 0:
-				err = send(got.lines)
+			default:
+				if lines := shown.unsent(got); len(lines) > 0 {
+					err = send(lines)
+				}
 			}
 		case <-alive.C():
 			if first == nil {
 				err = send(nil)
 			}
 		case <-look.C():
-			if nodes, err = s.logNodes(req); err == nil {
+			if _, nodes, err = s.logNodes(req); err == nil {
 				readFrom(nodes)
 			}
 		}
@@ -151,43 +159,114 @@ func (s workloadsService) Logs(ctx context.Context, req *pb.WorkloadsServiceLogs
 	}
 }
 
-// logNodes returns the nodes whose logs req asks for: the one it names, or
-// each that its container is assigned to.
-func (s workloadsService) logNodes(req *pb.WorkloadsServiceLogsRequest) ([]uuid.UUID, error) {
-	name, st := req.GetName(), s.node.Store()
-	_, ok, err := records.WorkloadNamed(st, name)
+// sendLogs sends lines, in messages of at most maxLogLines, each with more,
+// once the caller's credential is checked again: one empty message for no
+// lines.
+func (s workloadsService) sendLogs(ctx context.Context, stream pbconnect.WorkloadsServiceLogsServerStream, lines []*pb.LogLine, more bool) error {
+	for {
+		n := min(len(lines), maxLogLines)
+		if err := authorize(ctx, s.auth, pbconnect.WorkloadsServiceLogsProcedure); err != nil {
+			return err
+		}
+		if err := stream.Send(&pb.WorkloadsServiceLogsResponse{Lines: lines[:n], More: more}); err != nil {
+			return err
+		}
+		if lines = lines[n:]; len(lines) == 0 {
+			return nil
+		}
+	}
+}
+
+// keptLogs sends what Logs gives for req, which has before: the last tail of
+// the kept lines older than it.
+func (s workloadsService) keptLogs(ctx context.Context, req *pb.WorkloadsServiceLogsRequest, tail int, stream pbconnect.WorkloadsServiceLogsServerStream) error {
+	if req.GetFollow() {
+		return connect.NewError(connect.CodeInvalidArgument, "before gives older lines alone: it can't come with follow")
+	}
+	if at := req.GetBefore(); at.CheckValid() != nil || !at.AsTime().After(time.Unix(0, 0)) || at.AsTime().After(time.Unix(0, math.MaxInt64)) {
+		return connect.NewError(connect.CodeInvalidArgument, "before is not a time from 1970 to 2262")
+	}
+	created, err := s.containerCreated(req.GetName())
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if req.NodeId != nil {
+		if _, err := logNode(req); err != nil {
+			return err
+		}
+	}
+	first := newFirstLines(tail) // of no node
+	if err := first.fill(func(before *timestamppb.Timestamp) (*pb.LogReadResponse, error) {
+		return s.readKept(ctx, &pb.LogReadRequest{Owner: logOwner(req.GetName(), created), NodeId: req.NodeId, Before: cmp.Or(before, req.GetBefore())})
+	}); err != nil {
+		return err
+	}
+	lines, more := first.merged()
+	return s.sendLogs(ctx, stream, lines, more)
+}
+
+func logOwner(name string, created time.Time) *pb.LogOwner {
+	return &pb.LogOwner{Container: name, Created: timestamppb.New(created)}
+}
+
+// containerCreated is when the container name was created. It is NotFound if
+// there is none.
+func (s workloadsService) containerCreated(name string) (time.Time, error) {
+	w, ok, err := records.WorkloadNamed(s.node.Store(), name)
+	if err != nil {
+		return time.Time{}, err
 	}
 	if !ok {
-		return nil, noContainer(name)
+		return time.Time{}, noContainer(name)
 	}
-	assignments, err := records.Assignments(st)
+	return w.Created, nil
+}
+
+// logNode is the node that req names.
+func logNode(req *pb.WorkloadsServiceLogsRequest) (uuid.UUID, error) {
+	node, err := uuid.Parse(req.GetNodeId())
+	if err != nil || node.String() != req.GetNodeId() {
+		return uuid.Nil, connect.Errorf(connect.CodeInvalidArgument, "node_id %q is not a node ID", req.GetNodeId())
+	}
+	return node, nil
+}
+
+// logNodes returns when the container of req was created, and the nodes
+// whose logs req asks for: the one it names, or each that its container is
+// assigned to.
+func (s workloadsService) logNodes(req *pb.WorkloadsServiceLogsRequest) (created time.Time, nodes []uuid.UUID, err error) {
+	name := req.GetName()
+	created, err = s.containerCreated(name)
 	if err != nil {
-		return nil, err
+		return created, nil, err
 	}
-	var nodes []uuid.UUID // none while the leader hasn't placed it
+	assignments, err := records.Assignments(s.node.Store())
+	if err != nil {
+		return created, nil, err
+	}
+	// None while the leader hasn't placed it.
 	if i := slices.IndexFunc(assignments, func(a records.Assignment) bool { return a.Name == name }); i >= 0 {
 		nodes = assignments[i].Nodes
 	}
 	if req.NodeId == nil {
-		return nodes, nil
+		return created, nodes, nil
 	}
-	node, err := uuid.Parse(req.GetNodeId())
-	if err != nil || node.String() != req.GetNodeId() {
-		return nil, connect.Errorf(connect.CodeInvalidArgument, "node_id %q is not a node ID", req.GetNodeId())
+	node, err := logNode(req)
+	if err != nil {
+		return created, nil, err
 	}
 	if !slices.Contains(nodes, node) {
-		return nil, connect.Errorf(connect.CodeNotFound, "%s doesn't run on that node", name)
+		return created, nil, connect.Errorf(connect.CodeNotFound, "%s doesn't run on that node", name)
 	}
-	return []uuid.UUID{node}, nil
+	return created, []uuid.UUID{node}, nil
 }
 
 // nodeLines is what a logReader hands on.
 type nodeLines struct {
 	node     uuid.UUID
 	lines    []*pb.LogLine // the next, with their node_id
-	allFirst bool          // the node's first lines have all been handed on
+	allFirst bool          // the node's first lines have all been handed on, or it has none to give now
+	silent   bool          // the node didn't answer, and is tried again
 	err      error         // the node's logs can't be read
 }
 
@@ -235,7 +314,7 @@ func (r logReader) run(ctx context.Context, node uuid.UUID) {
 		if ctx.Err() != nil {
 			return
 		}
-		end := nodeLines{allFirst: true}
+		end := nodeLines{allFirst: true, silent: err != nil && !answered}
 		switch {
 		case connect.CodeOf(err) == connect.CodeNotFound:
 			offline = false
@@ -262,65 +341,4 @@ func (r logReader) run(ctx context.Context, node uuid.UUID) {
 		case <-r.clock.After(membership.Interval):
 		}
 	}
-}
-
-// firstLines gathers the first lines of a stream, of each node its last
-// tail lines, until every node has given its own.
-type firstLines struct {
-	tail    int
-	waiting map[uuid.UUID]bool // the nodes that haven't given all of theirs
-	lines   map[uuid.UUID][]*pb.LogLine
-}
-
-func (f *firstLines) add(got nodeLines) {
-	f.lines[got.node] = lastLines(append(f.lines[got.node], got.lines...), f.tail)
-	if got.allFirst {
-		delete(f.waiting, got.node)
-	}
-}
-
-// merged returns the last tail of the lines, by time, each node's in the
-// order it gave them: a line or a mark with no time goes with the node's
-// next line that has one, and after every line if there is none.
-func (f *firstLines) merged() []*pb.LogLine {
-	type timed struct {
-		line *pb.LogLine
-		at   time.Time
-	}
-	var all []timed
-	for _, lines := range f.lines {
-		own := make([]timed, len(lines))
-		next := time.Unix(1<<40, 0) // after any line
-		for i, line := range slices.Backward(lines) {
-			// A clock set back doesn't change a node's order.
-			if t := line.GetTime(); t != nil && t.AsTime().Before(next) {
-				next = t.AsTime()
-			}
-			own[i] = timed{line, next}
-		}
-		all = append(all, own...)
-	}
-	// Of equal times, by node: the order is the same at each call.
-	slices.SortStableFunc(all, func(a, b timed) int {
-		return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.line.GetNodeId(), b.line.GetNodeId()))
-	})
-	lines := make([]*pb.LogLine, len(all))
-	for i, l := range all {
-		lines[i] = l.line
-	}
-	return lastLines(lines, f.tail)
-}
-
-// lastLines returns the last n lines of lines, and the marks among them and
-// after them.
-func lastLines(lines []*pb.LogLine, n int) []*pb.LogLine {
-	for i, line := range slices.Backward(lines) {
-		if line.GetMark() != pb.LogMark_LOG_MARK_UNSPECIFIED {
-			continue
-		}
-		if n--; n == 0 {
-			return lines[i:]
-		}
-	}
-	return lines
 }

@@ -216,6 +216,8 @@ export interface FormFields {
   folders: FormFolder[];
   // The names of the shared devices it uses.
   devices: string[];
+  // Whether its logs are kept.
+  keepLogs: boolean;
 }
 
 // The number of copies the form offers first: a new container's, and one
@@ -236,6 +238,7 @@ export function blankForm(): FormFields {
     failover: Failover.MOVE,
     folders: [],
     devices: [],
+    keepLogs: false,
   };
 }
 
@@ -267,6 +270,7 @@ export function formOf(fields: WorkloadFields): FormFields {
       ...fields.synced.map((path) => ({ path, keptOn: SYNCED, readOnly: false })),
     ],
     devices: [...fields.devices],
+    keepLogs: fields.keepLogs,
   };
 }
 
@@ -339,6 +343,7 @@ export function fieldsOf(form: FormFields, container: string): WorkloadFields | 
     remote: form.folders.filter(isRemote).map((f) => ({ shareId: f.keptOn, path: f.path, readOnly: f.readOnly })),
     synced: form.folders.filter((f) => f.keptOn === SYNCED).map((f) => f.path),
     devices: [...form.devices],
+    keepLogs: form.keepLogs,
   });
 }
 

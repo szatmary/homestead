@@ -3,8 +3,8 @@
 //   /preview.html                the Frame, logged in (then #/nodes,
 //                                #/nodes/<id>, #/workloads/db, #/settings),
 //                                with one container, db, whose folders
-//                                are Synced and whose password is a
-//                                secret
+//                                are Synced, whose password is a secret,
+//                                and whose logs are kept
 //   /preview.html?screen=open    the Frame of a cluster with no password
 //   /preview.html?screen=setup   the setup form
 //   /preview.html?screen=login   the login form
@@ -12,8 +12,13 @@
 import { create } from "@bufbuild/protobuf";
 import { mount } from "svelte";
 import App from "./App.svelte";
-import { SyncedState, WorkloadFieldsSchema } from "./gen/homestead/v1/public_pb";
-import { Failover, WorkloadState } from "./gen/homestead/v1/records_pb";
+import {
+  SyncedState,
+  WorkloadFieldsSchema,
+  WorkloadsServiceLogsResponseSchema,
+  type WorkloadsServiceLogsRequest,
+} from "./gen/homestead/v1/public_pb";
+import { Failover, LogSource, WorkloadState } from "./gen/homestead/v1/records_pb";
 import { createClients } from "./lib/api";
 import { fixtureTransport, LEADER_ID, viewThenHold, WORKER_ID, type FixtureStart } from "./testing/fixtures";
 import { container, onNode, viewOf } from "./testing/workloads";
@@ -46,6 +51,7 @@ const db = container("db", "docker.io/library/postgres:17", [], {
     failover: Failover.MOVE,
     nodes: [LEADER_ID, WORKER_ID],
     synced: ["/config", "/data"],
+    keepLogs: true,
     environment: [
       { key: "TZ", value: "Europe/London" },
       { key: "POSTGRES_PASSWORD", secret: "db/POSTGRES_PASSWORD" },
@@ -60,7 +66,24 @@ const db = container("db", "docker.io/library/postgres:17", [], {
   ],
 });
 
+// db's logs: a line a second since KEPT_LINES seconds before the page was
+// opened, each call giving 500, and one that follows no new ones.
+const KEPT_LINES = 6000;
+const opened = Math.floor(Date.now() / 1000);
+async function* logs(req: WorkloadsServiceLogsRequest, ctx: { signal: AbortSignal }) {
+  const end = req.before ? Number(req.before.seconds) - opened + KEPT_LINES : KEPT_LINES;
+  const first = Math.max(0, end - 500);
+  const lines = Array.from({ length: end - first }, (_, i) => ({
+    source: LogSource.APP,
+    time: { seconds: BigInt(opened - KEPT_LINES + first + i) },
+    text: `checkpoint ${first + i} complete`,
+    nodeId: LEADER_ID,
+  }));
+  yield create(WorkloadsServiceLogsResponseSchema, { lines, more: first > 0 });
+  if (req.follow) await new Promise((done) => ctx.signal.addEventListener("abort", done));
+}
+
 const transport = fixtureTransport(start(new URLSearchParams(location.search).get("screen")), {
-  workloads: { watch: (_req, ctx) => viewThenHold(viewOf(db), ctx.signal) },
+  workloads: { watch: (_req, ctx) => viewThenHold(viewOf(db), ctx.signal), logs },
 });
 mount(App, { target, props: { clients: createClients(transport) } });

@@ -8,8 +8,8 @@
      why it can't, if so, and, for a number of copies, what a copy does when
      its node goes away; its folders: the paths in the container kept on the
      node it runs on, the same on every node of its list, or each a whole
-     share, which it may only read; and, read-only, the settings only in its
-     file. It edits fields in place, and calls onedit after every change, and
+     share, which it may only read; whether its logs are kept; and,
+     read-only, the settings only in its file. It edits fields in place, and calls onedit after every change, and
      onimage, if given, once an image is entered. -->
 <script lang="ts">
   import { SvelteMap } from "svelte/reactivity";
@@ -574,6 +574,15 @@
     {#if shares.length === 0 && fields.folders.length > 0}
       <p class="hint"><a href="#/storage">Add a share in Storage</a></p>
     {/if}
+  </fieldset>
+
+  <fieldset class="section">
+    <legend>{FIELD.logs}</legend>
+    <label class="tick">
+      <input type="checkbox" bind:checked={fields.keepLogs} />
+      Keep logs
+    </label>
+    <p class="hint">100 MiB, on store nodes</p>
   </fieldset>
 </fieldset>
 

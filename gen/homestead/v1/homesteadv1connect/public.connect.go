@@ -1870,10 +1870,23 @@ type WorkloadsServiceClient interface {
 	// arrive. After a connection to a node broke, LOG_MARK_SKIPPED comes
 	// before its new lines.
 	//
-	// Access: read. NotFound when no container has the name, or it isn't
-	// assigned to node_id, also once that comes to be so; InvalidArgument when
-	// node_id is not a node ID, or tail is over 5000. Like Watch, the stream
-	// may end at any time, and the caller calls Logs again.
+	// Lines that are kept, as keep_logs says, make up the first lines to tail
+	// where the nodes have fewer: those from before what the nodes gave, of
+	// any node that kept some, or of node_id alone. No line comes twice. An
+	// offline node's come after its LOG_MARK_NODE_OFFLINE. more then says that
+	// there are older ones, which a call with before gives: the newest kept
+	// lines older than that time, tail in all, and then every other line of
+	// the oldest time among them, so that going on with before set to that
+	// time skips none; and the stream ends. Lines stay kept once keep_logs is
+	// off, until the container is removed.
+	//
+	// Access: read. NotFound when no container has the name, or, without
+	// before, it isn't assigned to node_id, also once that comes to be so;
+	// InvalidArgument when node_id is not a node ID, tail is over 5000, or
+	// before comes with follow, or isn't between 1970 and 2262; Unavailable,
+	// "the kept logs can't be reached now", with before alone: without it, more
+	// is then set. Like Watch, the stream may end at any time, and the caller calls
+	// Logs again.
 	Logs(context.Context, *v1.WorkloadsServiceLogsRequest) (WorkloadsServiceLogsClientStream, error)
 }
 
@@ -2004,10 +2017,23 @@ type WorkloadsServiceHandler interface {
 	// arrive. After a connection to a node broke, LOG_MARK_SKIPPED comes
 	// before its new lines.
 	//
-	// Access: read. NotFound when no container has the name, or it isn't
-	// assigned to node_id, also once that comes to be so; InvalidArgument when
-	// node_id is not a node ID, or tail is over 5000. Like Watch, the stream
-	// may end at any time, and the caller calls Logs again.
+	// Lines that are kept, as keep_logs says, make up the first lines to tail
+	// where the nodes have fewer: those from before what the nodes gave, of
+	// any node that kept some, or of node_id alone. No line comes twice. An
+	// offline node's come after its LOG_MARK_NODE_OFFLINE. more then says that
+	// there are older ones, which a call with before gives: the newest kept
+	// lines older than that time, tail in all, and then every other line of
+	// the oldest time among them, so that going on with before set to that
+	// time skips none; and the stream ends. Lines stay kept once keep_logs is
+	// off, until the container is removed.
+	//
+	// Access: read. NotFound when no container has the name, or, without
+	// before, it isn't assigned to node_id, also once that comes to be so;
+	// InvalidArgument when node_id is not a node ID, tail is over 5000, or
+	// before comes with follow, or isn't between 1970 and 2262; Unavailable,
+	// "the kept logs can't be reached now", with before alone: without it, more
+	// is then set. Like Watch, the stream may end at any time, and the caller calls
+	// Logs again.
 	Logs(context.Context, *v1.WorkloadsServiceLogsRequest, WorkloadsServiceLogsServerStream) error
 }
 

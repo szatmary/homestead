@@ -136,6 +136,15 @@ service PeerService {
   // any other is PermissionDenied. NotFound when the responder's list has no
   // such container, also once it has left it.
   rpc Log(PeerLogRequest) returns (stream PeerLogResponse);
+
+  // KeepLog keeps lines of a container that the caller runs, with Keep logs
+  // on, in the cluster's kept logs (LogService), as the caller's. The caller
+  // has blanked its secrets' values. It returns once they are kept. Only the
+  // leader answers: any other node is Unavailable, as the leader is while
+  // the kept logs can't be reached, and the caller sends the lines again.
+  // PermissionDenied when the leader's records assign no such container to
+  // the caller, or its Keep logs is off.
+  rpc KeepLog(KeepLogRequest) returns (KeepLogResponse);
 }
 
 // MirrorService is how the owner of a Synced folder, the node whose copy is
@@ -399,6 +408,14 @@ message PeerLogRequest {
 message PeerLogResponse {
   repeated LogLine lines = 1; // the next lines and marks, at most 500, with no node_id
 }
+
+message KeepLogRequest {
+  LogOwner owner = 1; // the container
+  repeated LogLine lines = 2; // each with a time, as LogAppendRequest's
+  bool again = 3; // an earlier call may have kept the first of them, as LogAppendRequest's
+}
+
+message KeepLogResponse {}
 
 message MergeRequest {
   repeated DigestEntry digest = 1; // the caller's digest

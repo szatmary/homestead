@@ -169,7 +169,7 @@ its copy in charge moves; its message says why.
 | --------------------------------- | ------ | ----------------------------------------------------------------------------------------- |
 | `WorkloadsService/List`           | read   | Returns every container, and the shares.                                                  |
 | `WorkloadsService/Watch`          | read   | Streams the containers and the shares.                                                    |
-| `WorkloadsService/Logs`           | read   | Streams what a container prints, on one of its nodes or all of them.                      |
+| `WorkloadsService/Logs`           | read   | Streams what a container prints, on one of its nodes or all of them, and its kept lines.  |
 | `WorkloadsService/Create`         | write  | Stores a new container and its secrets, for the leader to place. At most 1 MiB in all.    |
 | `WorkloadsService/Update`         | write  | Replaces a container's definition, and the values of its secrets. At most 1 MiB in all.   |
 | `WorkloadsService/Remove`         | write  | Removes a container, and its folders and secrets if asked.                                |

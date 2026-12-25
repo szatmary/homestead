@@ -499,7 +499,7 @@ func TestCheckRemote(t *testing.T) {
 }
 
 func TestUnknownHomesteadKeyListsAllKeys(t *testing.T) {
-	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, Device=, Local=, Remote= and Synced=")
+	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, KeepLogs=, Device=, Local=, Remote= and Synced=")
 }
 
 // twoNodes is a Nodes= line naming two nodes, as a Synced folder needs.

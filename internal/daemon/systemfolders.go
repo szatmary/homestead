@@ -1,11 +1,15 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -18,8 +22,9 @@ import (
 // are (syncedHolders), but none is placed, and nothing mounts one. The
 // services in charge of the registry's folder serve the registry
 // (registry.go), those in charge of the KV's, the KV (kv.go), and those in
-// charge of the logs', the kept logs: this node's calls of each go where routeToCopyInCharge says, by the owner of
-// each that the synced records name (setSystemOwners).
+// charge of the logs', the kept logs (keptlogs.go): this node's calls of each
+// go where routeToCopyInCharge says, by the owner of each that the synced
+// records name (setSystemOwners).
 
 // syncedHolders returns ws, the containers, and the system folders after
 // them, each as the workload of no container that keeps it: under its
@@ -121,4 +126,25 @@ func (c *Core) routeToCopyInCharge(name string) (servicesRoute, error) {
 		base:  url.URL{Scheme: "https", Host: addr, Path: servicesPrefix},
 		next:  callsTo{node: owner, next: c.h3.Client.Transport},
 	}, nil
+}
+
+// copyInCharge returns the client of the services in charge of the system
+// folder name, where routeToCopyInCharge says they are now, each call bounded
+// by timeout, or its error.
+func (c *Core) copyInCharge(name string, timeout time.Duration) (*connect.Client, error) {
+	route, err := c.routeToCopyInCharge(name)
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewClient(connecthttp.NewTransport(&http.Client{Transport: route.next, Timeout: timeout}, route.to("").String())), nil
+}
+
+// notInCharge says whether err, of a call of copyInCharge's client, is that
+// the services in charge didn't answer it: their node, or they, can't be
+// reached; it timed out; or it is Unavailable, which services answer while
+// their copy isn't in charge, as while its charge moves.
+func notInCharge(err error) bool {
+	answered, ok := errors.AsType[*connect.Error](err)
+	code := connect.CodeOf(err)
+	return !ok || !answered.IsRemote() || code == connect.CodeUnavailable || code == connect.CodeDeadlineExceeded
 }

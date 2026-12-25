@@ -16,38 +16,44 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// kvSweepInterval is how often the leader sweeps the KV (runKVSweep).
-const kvSweepInterval = 10 * time.Minute
+// sweepInterval is how often the leader sweeps the KV, and the kept logs
+// (runSweep).
+const sweepInterval = 10 * time.Minute
 
-// runKVSweep sweeps the KV (kvSweep.once) every kvSweepInterval while this
-// node leads, over h, the store it holds, until ctx ends. The sweep's
-// memory lasts this run alone: a role change ends the run. A sweep that
-// fails, or waits for a node that holds the store, is logged at Warn when
-// the failures start, or their error changes, and the next that works at
-// Info: nothing is lost by one, as the files it would have deleted wait for
-// the next. While this node does not lead it sweeps nothing: the node that
-// leads sweeps, and a failure logged while this node led is closed, at
-// Info.
+// runKVSweep sweeps the KV (kvSweep.once) as runSweep does, over h, the
+// store this node holds. The sweep's memory lasts this run alone: a role
+// change ends the run.
 func (c *Core) runKVSweep(ctx context.Context, h *holding) error {
-	tick := c.cfg.Clock.NewTicker(kvSweepInterval)
+	sweep := kvSweep{c: c, s: h.store}
+	return c.runSweep(ctx, "the secret store's sweep", sweep.once)
+}
+
+// runSweep calls once, the sweep that what names, every sweepInterval, until
+// ctx ends. A sweep that fails, or waits for a node that holds the store, is
+// logged at Warn when the failures start, or their error changes, and the
+// next that works at Info: nothing is lost by one, as what it would have
+// deleted waits for the next. While this node does not lead once sweeps
+// nothing: the node that leads sweeps, and a failure logged while this node
+// led is closed, at Info.
+func (c *Core) runSweep(ctx context.Context, what string, once func(context.Context) error) error {
+	tick := c.cfg.Clock.NewTicker(sweepInterval)
 	defer tick.Stop()
 	failures := failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, "")
-	sweep := kvSweep{c: c, s: h.store}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C():
 		}
-		switch err := sweep.once(ctx); {
+		switch err := once(ctx); {
 		case err == nil:
-			failures.Recovered(struct{}{}, "the secret store's sweep works again")
+			failures.Recovered(struct{}{}, what+" works again")
 		case errors.Is(err, ErrNotLeader), errors.Is(err, ErrNoLeader):
-			failures.Recovered(struct{}{}, "the secret store's sweep stopped: this node does not lead")
+			failures.Recovered(struct{}{}, what+" stopped: this node does not lead")
 		case errors.Is(err, errStoreNodesAway):
-			failures.Failed(struct{}{}, "the secret store's sweep waits: it deletes nothing while a node that holds the store is away", err)
+			failures.Failed(struct{}{}, what+" waits: it deletes nothing while a node that holds the store is away", err)
 		case ctx.Err() == nil: // a sweep cut short because the node stops is no failure
-			failures.Failed(struct{}{}, "the secret store's sweep failed", err)
+			failures.Failed(struct{}{}, what+" failed", err)
 		}
 	}
 }
