@@ -577,9 +577,14 @@ func TestFollowAListTakenBack(t *testing.T) {
 		f := x.follow(10, secretSpec("a", "a/TOKEN", "1"))
 		x.print("one")
 		x.wantPoll(f, "one")
-		x.r.SetList([]workload.Spec{spec("a", 1)})
-		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
-		x.settle()
+		// Both come while a pass runs, which has its list already.
+		x.engine.During("Installed", func(context.Context) error {
+			x.engine.During("Installed", nil)
+			x.r.SetList([]workload.Spec{spec("a", 1)})
+			x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
+			return nil
+		})
+		x.after(workload.PassInterval)
 		x.print("two hunter2")
 		x.wantPoll(f, "two ••••")
 	})
