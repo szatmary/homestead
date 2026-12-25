@@ -1,10 +1,13 @@
 package services
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"math"
@@ -32,8 +35,9 @@ import (
 //
 //	<container>/<creation>/<node>/<first>
 //
-// an owner's lines from one node, in files of length-delimited LogLines, in
-// the order they were appended. <creation> and <first> are nanoseconds since
+// an owner's lines from one node, in files of records, in the order they were
+// appended: a LogLine's length as a varint, the LogLine, and the CRC-32C of
+// the LogLine, 4 bytes little-endian. <creation> and <first> are nanoseconds since
 // 1970: the container's creation, and the time of the file's first line, or
 // one past the name before it, should that line be no later, as after the
 // node's clock stepped back, so that a node's files are in the order of
@@ -46,6 +50,12 @@ const (
 	logReadLines  = 500       // a Read's lines, but for those of its oldest time
 	logReadBytes  = 1 << 20   // a Read's bytes of lines, likewise
 )
+
+// logChecksum is the table of a record's checksum, and checksumBytes its
+// length.
+var logChecksum = crc32.MakeTable(crc32.Castagnoli)
+
+const checksumBytes = 4
 
 // logsKey is the logs' Synced folder.
 var logsKey = folderKey{container: records.LogsName, path: records.LogsFolder}
@@ -263,14 +273,22 @@ func encodeLine(line *pb.LogLine) (logRecord, error) {
 	}
 	kept := proto.CloneOf(line)
 	kept.NodeId = ""
-	data, err := proto.MarshalOptions{}.MarshalAppend(protowire.AppendVarint(nil, uint64(proto.Size(kept))), kept)
-	return logRecord{data: data, at: at}, err
+	body, err := proto.Marshal(kept)
+	if err != nil {
+		return logRecord{}, err
+	}
+	data := append(protowire.AppendVarint(nil, uint64(len(body))), body...)
+	data = binary.LittleEndian.AppendUint32(data, crc32.Checksum(body, logChecksum))
+	return logRecord{data: data, at: at}, nil
 }
 
 // decodeLines returns the lines of data, a file's bytes, and how many of
-// them the whole records take: a record that data ends within, or zeros to
-// its end, as a crash leaves a write half done, is not one.
+// them the whole records take. A crash leaves the last write half done: a
+// record that data ends within, or one that fails its checksum and runs into
+// the zeros data ends in, is torn, and ends the records. A record that fails
+// its checksum anywhere else is an error.
 func decodeLines(data []byte) (lines []*pb.LogLine, whole int64, err error) {
+	written := len(bytes.TrimRight(data, "\x00")) // the bytes before the zeros data ends in
 	for rest := data; len(rest) > 0; {
 		size, n := protowire.ConsumeVarint(rest)
 		if n < 0 {
@@ -279,16 +297,26 @@ func decodeLines(data []byte) (lines []*pb.LogLine, whole int64, err error) {
 			}
 			break
 		}
-		if size > uint64(len(rest)-n) || size == 0 && !slices.ContainsFunc(rest, func(b byte) bool { return b != 0 }) {
+		if left := len(rest) - n - checksumBytes; left < 0 || size > uint64(left) {
 			break
 		}
+		body := rest[n : n+int(size)]
+		end := n + int(size) + checksumBytes
+		// No record is empty, as a line has a time: zeros are no record,
+		// though they are the checksum of nothing.
+		if size == 0 || crc32.Checksum(body, logChecksum) != binary.LittleEndian.Uint32(rest[end-checksumBytes:]) {
+			if int(whole)+end > written {
+				break
+			}
+			return nil, 0, fmt.Errorf("the record at byte %d is damaged", whole)
+		}
 		line := &pb.LogLine{}
-		if err := proto.Unmarshal(rest[n:n+int(size)], line); err != nil {
-			return nil, 0, err
+		if err := proto.Unmarshal(body, line); err != nil {
+			return nil, 0, fmt.Errorf("the record at byte %d: %w", whole, err)
 		}
 		lines = append(lines, line)
-		rest = rest[n+int(size):]
-		whole = int64(len(data) - len(rest))
+		rest = rest[end:]
+		whole += int64(end)
 	}
 	return lines, whole, nil
 }

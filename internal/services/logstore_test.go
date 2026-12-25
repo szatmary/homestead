@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
@@ -366,10 +367,17 @@ func TestLogDelete(t *testing.T) {
 // A record half written at a file's end, as a crash leaves one, is not read,
 // and is cut off before lines are appended after it.
 func TestLogTornRecord(t *testing.T) {
+	cut, err := encodeLine(logLine(2, "a line cut in its text"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zeros := make([]byte, 4096)
 	for name, torn := range map[string][]byte{
-		"a length alone":  {0x80},
-		"a record cut":    {0x20, 0x08, 0x01},
-		"a tail of zeros": {0, 0, 0, 0},
+		"a length, then zeros":            append([]byte{0x20}, zeros...),
+		"a record cut in its text, zeros": append(slices.Clone(cut.data[:len(cut.data)-12]), zeros...),
+		"a length alone":                  {0x80},
+		"a record cut":                    {0x20, 0x08, 0x01},
+		"a tail of zeros":                 {0, 0, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, logs := startLogs(t)
@@ -394,6 +402,56 @@ func TestLogTornRecord(t *testing.T) {
 				t.Errorf("Read after an append = %q, want both lines", got)
 			}
 		})
+	}
+}
+
+// A record that runs into the zeros a file ends in is torn, wherever it was
+// cut; a whole one ending in a zero byte is not.
+func TestLogDecodeTornAtEveryByte(t *testing.T) {
+	encode := func(text string) []byte {
+		r, err := encodeLine(logLine(1, text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.data
+	}
+	first, second := encode("first"), encode("the second line")
+	endsInZero := second
+	for i := 0; endsInZero[len(endsInZero)-1] != 0; i++ {
+		if i == 100_000 {
+			t.Fatal("no record found that ends in a zero byte")
+		}
+		endsInZero = encode("line " + strconv.Itoa(i))
+	}
+	zeros := make([]byte, 4096)
+	decodes := func(what string, data []byte, lines int, whole int) {
+		t.Helper()
+		got, n, err := decodeLines(data)
+		if err != nil || len(got) != lines || n != int64(whole) {
+			t.Errorf("%s: %d lines of %d bytes, %v, want %d of %d", what, len(got), n, err, lines, whole)
+		}
+	}
+	for _, record := range [][]byte{second, endsInZero} {
+		both := slices.Concat(first, record)
+		decodes("a whole record", both, 2, len(both))
+		decodes("a whole record, then zeros", slices.Concat(both, zeros), 2, len(both))
+		for cut := range len(record) {
+			part := slices.Concat(first, record[:cut])
+			decodes(fmt.Sprintf("cut at %d", cut), part, 1, len(first))
+			torn := slices.Concat(part, zeros)
+			if bytes.HasPrefix(torn, both) {
+				continue // the bytes cut were zeros: the record is whole
+			}
+			decodes(fmt.Sprintf("cut at %d, then zeros", cut), torn, 1, len(first))
+		}
+	}
+	// Damage anywhere but the tail is an error.
+	for i := range first {
+		damaged := slices.Concat(first, second)
+		damaged[i] ^= 0x01
+		if lines, _, err := decodeLines(damaged); err == nil && i > 0 {
+			t.Errorf("byte %d damaged: %d lines, want an error", i, len(lines))
+		}
 	}
 }
 
