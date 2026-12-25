@@ -26,7 +26,7 @@ const (
 
 // sweepOnce runs one sweep of s, and fails the test unless it works and the
 // KV then holds the files want, in any order.
-func sweepOnce(t *testing.T, s *kvSweep, kv *servicestest.KV, want ...string) {
+func sweepOnce(t *testing.T, s *sweep[string], kv *servicestest.KV, want ...string) {
 	t.Helper()
 	if err := s.once(t.Context()); err != nil {
 		t.Fatalf("a sweep: %v", err)
@@ -52,7 +52,7 @@ func TestTheSweepWaitsOneSweep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sweep := &kvSweep{c: core, s: core.Store()}
+	sweep := core.newKVSweep(core.Store())
 	sweepOnce(t, sweep, kv, named, unnamedValueID, laterValueID)
 
 	var dk secrets.DataKey
@@ -90,7 +90,8 @@ func TestASweepDeletesNothingWhileItsNodeDoesntLead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	follower := &kvSweep{c: member.member(t), s: member.member(t).Store(), unnamed: map[string]bool{unnamedValueID: true}}
+	follower := member.member(t).newKVSweep(member.member(t).Store())
+	follower.unnamed = map[string]bool{unnamedValueID: true}
 	if err := follower.once(t.Context()); !errors.Is(err, ErrNotLeader) {
 		t.Fatalf("a sweep on the node that doesn't lead = %v, want ErrNotLeader", err)
 	}
@@ -101,7 +102,7 @@ func TestASweepDeletesNothingWhileItsNodeDoesntLead(t *testing.T) {
 		t.Fatalf("after a sweep on the node that doesn't lead the KV holds %q, want %s still", got, unnamedValueID)
 	}
 
-	sweep := &kvSweep{c: leader.member(t), s: leader.member(t).Store()} // as a node that comes to lead has it
+	sweep := leader.member(t).newKVSweep(leader.member(t).Store()) // as a node that comes to lead has it
 	sweepOnce(t, sweep, kv, unnamedValueID)
 	sweepOnce(t, sweep, kv)
 }
@@ -119,7 +120,8 @@ func TestTheSweepWaitsForEveryStoreNode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sweep := &kvSweep{c: core, s: core.Store(), unnamed: map[string]bool{unnamedValueID: true}}
+	sweep := core.newKVSweep(core.Store())
+	sweep.unnamed = map[string]bool{unnamedValueID: true}
 	if err := sweep.once(t.Context()); !errors.Is(err, errStoreNodesAway) || !strings.Contains(err.Error(), peer.ID.String()) {
 		t.Fatalf("a sweep while a node that holds the store is away = %v, want errStoreNodesAway, naming it", err)
 	}

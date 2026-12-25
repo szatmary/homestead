@@ -15,9 +15,10 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 )
 
-// The leader's sweep deletes the kept lines of each container that is gone,
-// though another has its name since, and none while a node that holds the
-// store is away.
+// The leader's sweep deletes the kept lines of each container that no record
+// had in two sweeps in a row, though another has its name since: as a split
+// heals, the record of a live one may be still to come. It deletes none, and
+// begins again, while a node that holds the store is away.
 func TestLogSweep(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
@@ -41,18 +42,33 @@ func TestLogSweep(t *testing.T) {
 	}
 
 	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED) // a node that holds the store, not heard from
-	if err := core.sweepLogs(t.Context()); !errors.Is(err, errStoreNodesAway) {
-		t.Fatalf("a sweep while a node that holds the store is away = %v, want errStoreNodesAway", err)
+	once := core.newLogSweep().once
+	for range 2 {
+		if err := once(t.Context()); !errors.Is(err, errStoreNodesAway) {
+			t.Fatalf("a sweep while a node that holds the store is away = %v, want errStoreNodesAway", err)
+		}
+		want(owners...)
 	}
-	want(owners...)
 	core.Table().Observe(membership.Heartbeat{From: peer.ID, Report: membership.Report{Tier: 2}, Wall: fake.Now()})
-	if err := core.sweepLogs(t.Context()); err != nil {
+	sweep := func() {
+		t.Helper()
+		if err := once(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	want(owners...)
+	writeWorkload(t, core, "app2", []byte("[Container]\nImage=r.io/x\n")) // the split heals
+	owners = append(owners, ownerOf(t, core, "app2"))
+	line := &pb.LogLine{Source: pb.LogSource_LOG_SOURCE_APP, Time: timestamppb.New(start), Text: "one"}
+	if _, err := logs.Append(t.Context(), &pb.LogAppendRequest{Owner: owners[3], NodeId: core.ID().String(), Lines: []*pb.LogLine{line}}); err != nil {
 		t.Fatal(err)
 	}
-	want(live)
+	sweep()
+	want(live, owners[3])
 
 	logs.SetAway(true)
-	if err := core.sweepLogs(t.Context()); !errors.Is(err, errLogsUnavailable) {
+	if err := once(t.Context()); !errors.Is(err, errLogsUnavailable) {
 		t.Errorf("a sweep while the kept logs can't be reached = %v, want errLogsUnavailable", err)
 	}
 }

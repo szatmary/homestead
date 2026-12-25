@@ -2,8 +2,7 @@ package daemon
 
 import (
 	"context"
-	"errors"
-	"fmt"
+	"time"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -12,54 +11,47 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// sweepLogs deletes the kept lines of each container that no workload record
-// has, by its name and creation (runSweep). Unless this node leads, it is
-// ErrNotLeader or ErrNoLeader, and deletes nothing; nor does it, with an
-// error wrapping errStoreNodesAway, while a node that holds the store is away
-// (storeNodesAway), whose records may be still to come. A container whose
-// Keep logs is off keeps its lines.
-func (c *Core) sweepLogs(ctx context.Context) error {
-	if err := c.checkLeading(); err != nil {
-		return err
+// logOwnerKey is a pb.LogOwner as a key: its creation in UTC.
+type logOwnerKey struct {
+	container string
+	created   time.Time
+}
+
+// newLogSweep returns the sweep of the kept lines of each container that no
+// workload record has, by its name and creation. A container whose Keep logs
+// is off keeps its lines.
+func (c *Core) newLogSweep() *sweep[logOwnerKey] {
+	return &sweep[logOwnerKey]{
+		c:    c,
+		what: "the kept logs' sweep",
+		of:   "the logs of containers that are gone",
+		list: func(ctx context.Context) ([]logOwnerKey, error) {
+			kept, err := callKeptLogs(c, "list the containers", func(logs pbconnect.LogServiceClient) (*pb.LogListResponse, error) {
+				return logs.List(ctx, &pb.LogListRequest{})
+			})
+			keys := make([]logOwnerKey, len(kept.GetOwners()))
+			for i, owner := range kept.GetOwners() {
+				keys[i] = logOwnerKey{owner.GetContainer(), owner.GetCreated().AsTime()}
+			}
+			return keys, err
+		},
+		named: func() (func(logOwnerKey) bool, error) {
+			var ws []records.Workload
+			err := c.WithStore(func(s *store.Store, _ *secrets.Keyring) (err error) {
+				ws, err = records.Workloads(s)
+				return err
+			})
+			named := make(map[logOwnerKey]bool, len(ws))
+			for _, w := range ws {
+				named[logOwnerKey{w.Name, w.Created.UTC()}] = true
+			}
+			return func(key logOwnerKey) bool { return named[key] }, err
+		},
+		delete: func(ctx context.Context, key logOwnerKey) (bool, error) {
+			_, err := callKeptLogs(c, "delete a container's lines", func(logs pbconnect.LogServiceClient) (*pb.LogDeleteResponse, error) {
+				return logs.Delete(ctx, &pb.LogDeleteRequest{Owner: logOwner(key.container, key.created)})
+			})
+			return err == nil, err
+		},
 	}
-	if away := c.storeNodesAway(); len(away) > 0 {
-		return fmt.Errorf("%w: %v", errStoreNodesAway, away)
-	}
-	kept, err := callKeptLogs(c, "list the containers", func(logs pbconnect.LogServiceClient) (*pb.LogListResponse, error) {
-		return logs.List(ctx, &pb.LogListRequest{})
-	})
-	if err != nil {
-		return err
-	}
-	// Read after the list: the leader keeps no line of a container before its
-	// record is stored (keepLog).
-	var ws []records.Workload
-	if err := c.WithStore(func(s *store.Store, _ *secrets.Keyring) (err error) {
-		ws, err = records.Workloads(s)
-		return err
-	}); err != nil {
-		return err
-	}
-	live := make(map[string]records.Workload, len(ws))
-	for _, w := range ws {
-		live[w.Name] = w
-	}
-	var errs []error
-	deleted := 0
-	for _, owner := range kept.GetOwners() {
-		if w, ok := live[owner.GetContainer()]; ok && w.Created.Equal(owner.GetCreated().AsTime()) {
-			continue
-		}
-		if _, err := callKeptLogs(c, "delete a container's lines", func(logs pbconnect.LogServiceClient) (*pb.LogDeleteResponse, error) {
-			return logs.Delete(ctx, &pb.LogDeleteRequest{Owner: owner})
-		}); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		deleted++
-	}
-	if deleted > 0 {
-		c.cfg.Log.Info("the kept logs' sweep deleted the logs of containers that are gone", "containers", deleted)
-	}
-	return errors.Join(errs...)
 }

@@ -111,11 +111,14 @@ func podmanLine(text string) *pb.LogLine {
 // app1 on each node of nodes, called a, b, and so on, and nothing else.
 type logsFixture struct {
 	*fakeNode
-	logs   *nodeLogs
-	auth   *auth.Service
-	client pbconnect.WorkloadsServiceClient
-	names  map[string]string // the nodes' names, by ID
-	kept   *servicestest.Logs
+	logs    *nodeLogs
+	auth    *auth.Service
+	client  pbconnect.WorkloadsServiceClient
+	names   map[string]string // the nodes' names, by ID
+	version string            // app1's
+	kept    *servicestest.Logs
+	// hangKept has the kept logs answer no call before its context ends.
+	hangKept bool
 }
 
 func newLogsFixture(t *testing.T, logs ...*nodeLog) (*logsFixture, []uuid.UUID) {
@@ -131,7 +134,7 @@ func newLogsFixture(t *testing.T, logs ...*nodeLog) (*logsFixture, []uuid.UUID) 
 		ids = append(ids, id)
 	}
 	x.logs = newNodeLogs(byNode)
-	create(t, n.service(t), "app1", whoami)
+	x.version = create(t, n.service(t), "app1", whoami)
 	n.assign(t, "app1", assigned(ids...))
 	srv := mountConfig(t, Config{Node: n, Auth: x.auth, Logs: x.logs.logs, KeptLogs: x.readKept})
 	x.client = pbconnect.NewWorkloadsServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
@@ -140,6 +143,13 @@ func newLogsFixture(t *testing.T, logs ...*nodeLog) (*logsFixture, []uuid.UUID) 
 
 // readKept is Config.KeptLogs.
 func (x *logsFixture) readKept(ctx context.Context, req *pb.LogReadRequest) (*pb.LogReadResponse, error) {
+	if x.hangKept {
+		select {
+		case <-ctx.Done():
+			return nil, connect.NewError(connect.CodeUnavailable, "the kept logs can't be reached now").WithCause(ctx.Err())
+		case <-time.After(10 * time.Second): // as the daemon's call gives up
+		}
+	}
 	resp, err := x.kept.Read(ctx, req)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeUnavailable, "the kept logs can't be reached now").WithCause(err)
@@ -560,15 +570,33 @@ func TestLogsBeforeAndFollow(t *testing.T) {
 }
 
 // While the kept logs can't be reached, the node's lines are given all the
-// same, and there may be more.
+// same, within a while; and there may be more, if the container's are kept.
 func TestLogsKeptAway(t *testing.T) {
 	x, _ := newLogsFixture(t, &nodeLog{first: []*pb.LogLine{appLine(1, "one")}})
 	x.kept.SetAway(true)
-	if got, more, _ := x.page(t, &pb.WorkloadsServiceLogsRequest{Name: "app1"}); !slices.Equal(got, []string{"a: one"}) || !more {
-		t.Errorf("Logs = %q, more %v; want a's line, and maybe more", got, more)
+	want := func(what string, wantMore bool) {
+		t.Helper()
+		if got, more, _ := x.page(t, &pb.WorkloadsServiceLogsRequest{Name: "app1"}); !slices.Equal(got, []string{"a: one"}) || more != wantMore {
+			t.Errorf("Logs of a container %s = %q, more %v; want a's line, and more %v", what, got, more, wantMore)
+		}
 	}
+	want("that keeps no logs", false)
+	keeps := fileSource("[Homestead]\nKeepLogs=yes\n[Container]\nImage=r.io/x\n")
+	if _, err := x.service(t).Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "app1", Version: x.version, Source: keeps}); err != nil {
+		t.Fatal(err)
+	}
+	want("that keeps its logs", true)
 	_, err := x.callLogs(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", Before: timestamppb.New(start)})
 	wantCode(t, "Logs before a time", err, connect.CodeUnavailable, "the kept logs can't be reached now")
+
+	// They take longer than a caller is to wait.
+	x.kept.SetAway(false)
+	x.hangKept = true
+	began := time.Now()
+	want("whose kept logs don't answer", true)
+	if took := time.Since(began); took > 3*firstLinesLimit {
+		t.Errorf("Logs took %v while the kept logs didn't answer", took)
+	}
 }
 
 // An offline node's kept lines come after its mark; and once it answers,

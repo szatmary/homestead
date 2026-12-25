@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -393,4 +394,55 @@ func TestKeptLogsOfANodeThatIsGone(t *testing.T) {
 	if got, want := all(&pb.WorkloadsServiceLogsRequest{Name: "app2"}), []string{"LOG_MARK_NODE_OFFLINE", "pulled", "hello"}; !slices.Equal(got, want) {
 		t.Errorf("Logs of a node that is gone = %q, want %q", got, want)
 	}
+}
+
+// A container made again under the name, with the same file, has none of the
+// earlier one's lines among its own, though the keeper looks before the
+// reconciler has started it again.
+func TestKeeperOfAContainerMadeAgain(t *testing.T) {
+	const file = "[Homestead]\nKeepLogs=yes\n[Container]\nImage=r.io/x\n"
+	x := newKeeping(t, "KeepLogs=yes\n", "")
+	x.keep()
+	x.print("old")
+	x.untilKept("old")
+	goOn := make(chan struct{})
+	x.engine.During("Installed", func(ctx context.Context) error {
+		select {
+		case <-goOn:
+		case <-ctx.Done():
+		}
+		return nil
+	})
+	writeWorkload(t, x.core, "app1", []byte(file))
+	x.reload()
+	x.pass(3 * keepInterval)
+	if got := x.kept(); !slices.Equal(got, []string{"old"}) {
+		t.Errorf("before the restart %q are kept, want the earlier container's alone", got)
+	}
+	x.engine.Take()
+	close(goOn)
+	x.until("app1 is started again", func() bool { return slices.Contains(x.engine.Take(), "Restart app1") })
+	x.print("new")
+	x.untilKept("old", "new")
+	if n := len(x.logs.Owners()); n != 2 {
+		t.Errorf("the lines have %d owners, want one each", n)
+	}
+}
+
+// The lines held are sent though the logs can't be read on.
+func TestKeeperSendsWhatItHoldsWhilePollsFail(t *testing.T) {
+	x := newKeeping(t, "KeepLogs=yes\n", "")
+	x.keep()
+	x.print("one")
+	x.untilKept("one")
+	// The next look gives two; each later one fails.
+	looks := 0
+	x.engine.During("Replaced app1", func(context.Context) error {
+		if looks++; looks > 1 {
+			return errors.New("the disk is away")
+		}
+		x.print("two")
+		return nil
+	})
+	x.untilKept("one", "two")
 }

@@ -79,7 +79,7 @@ func asValueLost(refused *connect.Error) (*workload.ValueLostError, bool) {
 // answers it, if it can't reach the KV; Internal, naming the code, if the
 // KV answers as it never should (kvFailed). A value whose record is never
 // written stays in the KV until the leader's sweep deletes it
-// (kvSweep.once).
+// (newKVSweep).
 func (c *Core) storeSecretValue(ctx context.Context, name string, value []byte) (store.Record, error) {
 	var dk secrets.DataKey
 	err := c.WithStore(func(s *store.Store, k *secrets.Keyring) (err error) {

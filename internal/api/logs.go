@@ -29,7 +29,8 @@ const (
 	// message.
 	logsKeepalive = 15 * time.Second
 	// firstLinesLimit is how long the first lines of a stream that follows
-	// wait for the nodes that haven't answered.
+	// wait for the nodes that haven't answered; and how long any call's then
+	// wait for the kept ones.
 	firstLinesLimit = 2 * time.Second
 )
 
@@ -51,7 +52,7 @@ func (s workloadsService) Logs(ctx context.Context, req *pb.WorkloadsServiceLogs
 	if req.Before != nil {
 		return s.keptLogs(ctx, req, tail, stream)
 	}
-	created, nodes, err := s.logNodes(req)
+	w, nodes, err := s.logNodes(req)
 	if err != nil {
 		return err
 	}
@@ -90,13 +91,10 @@ func (s workloadsService) Logs(ctx context.Context, req *pb.WorkloadsServiceLogs
 
 	send := func(lines []*pb.LogLine) error { return s.sendLogs(ctx, stream, lines, false) }
 	sendFirst := func() error {
-		readCtx, cancel := ctx, context.CancelFunc(func() {})
-		if req.GetFollow() {
-			readCtx, cancel = context.WithTimeout(ctx, firstLinesLimit)
-		}
+		readCtx, cancel := context.WithTimeout(ctx, firstLinesLimit)
 		defer cancel()
 		err := first.fill(func(before *timestamppb.Timestamp) (*pb.LogReadResponse, error) {
-			return s.readKept(readCtx, &pb.LogReadRequest{Owner: logOwner(req.GetName(), created), NodeId: req.NodeId, Before: before})
+			return s.readKept(readCtx, &pb.LogReadRequest{Owner: logOwner(w), NodeId: req.NodeId, Before: before})
 		})
 		away := connect.CodeOf(err) == connect.CodeUnavailable
 		if err != nil && !away {
@@ -105,7 +103,7 @@ func (s workloadsService) Logs(ctx context.Context, req *pb.WorkloadsServiceLogs
 		lines, more := first.merged()
 		shown = first.keptShown(lines, more)
 		first = nil
-		return s.sendLogs(ctx, stream, lines, more || away)
+		return s.sendLogs(ctx, stream, lines, more || away && w.Placement.KeepLogs)
 	}
 
 	var late <-chan time.Time // the first lines wait no longer
@@ -186,7 +184,7 @@ func (s workloadsService) keptLogs(ctx context.Context, req *pb.WorkloadsService
 	if at := req.GetBefore(); at.CheckValid() != nil || !at.AsTime().After(time.Unix(0, 0)) || at.AsTime().After(time.Unix(0, math.MaxInt64)) {
 		return connect.NewError(connect.CodeInvalidArgument, "before is not a time from 1970 to 2262")
 	}
-	created, err := s.containerCreated(req.GetName())
+	w, err := s.container(req.GetName())
 	if err != nil {
 		return err
 	}
@@ -197,7 +195,7 @@ func (s workloadsService) keptLogs(ctx context.Context, req *pb.WorkloadsService
 	}
 	first := newFirstLines(tail) // of no node
 	if err := first.fill(func(before *timestamppb.Timestamp) (*pb.LogReadResponse, error) {
-		return s.readKept(ctx, &pb.LogReadRequest{Owner: logOwner(req.GetName(), created), NodeId: req.NodeId, Before: cmp.Or(before, req.GetBefore())})
+		return s.readKept(ctx, &pb.LogReadRequest{Owner: logOwner(w), NodeId: req.NodeId, Before: cmp.Or(before, req.GetBefore())})
 	}); err != nil {
 		return err
 	}
@@ -205,21 +203,20 @@ func (s workloadsService) keptLogs(ctx context.Context, req *pb.WorkloadsService
 	return s.sendLogs(ctx, stream, lines, more)
 }
 
-func logOwner(name string, created time.Time) *pb.LogOwner {
-	return &pb.LogOwner{Container: name, Created: timestamppb.New(created)}
+func logOwner(w records.Workload) *pb.LogOwner {
+	return &pb.LogOwner{Container: w.Name, Created: timestamppb.New(w.Created)}
 }
 
-// containerCreated is when the container name was created. It is NotFound if
-// there is none.
-func (s workloadsService) containerCreated(name string) (time.Time, error) {
+// container returns the container name. It is NotFound if there is none.
+func (s workloadsService) container(name string) (records.Workload, error) {
 	w, ok, err := records.WorkloadNamed(s.node.Store(), name)
 	if err != nil {
-		return time.Time{}, err
+		return records.Workload{}, err
 	}
 	if !ok {
-		return time.Time{}, noContainer(name)
+		return records.Workload{}, noContainer(name)
 	}
-	return w.Created, nil
+	return w, nil
 }
 
 // logNode is the node that req names.
@@ -231,34 +228,34 @@ func logNode(req *pb.WorkloadsServiceLogsRequest) (uuid.UUID, error) {
 	return node, nil
 }
 
-// logNodes returns when the container of req was created, and the nodes
-// whose logs req asks for: the one it names, or each that its container is
+// logNodes returns the container of req, and the nodes whose logs req asks
+// for: the one it names, or each that its container is
 // assigned to.
-func (s workloadsService) logNodes(req *pb.WorkloadsServiceLogsRequest) (created time.Time, nodes []uuid.UUID, err error) {
+func (s workloadsService) logNodes(req *pb.WorkloadsServiceLogsRequest) (w records.Workload, nodes []uuid.UUID, err error) {
 	name := req.GetName()
-	created, err = s.containerCreated(name)
+	w, err = s.container(name)
 	if err != nil {
-		return created, nil, err
+		return w, nil, err
 	}
 	assignments, err := records.Assignments(s.node.Store())
 	if err != nil {
-		return created, nil, err
+		return w, nil, err
 	}
 	// None while the leader hasn't placed it.
 	if i := slices.IndexFunc(assignments, func(a records.Assignment) bool { return a.Name == name }); i >= 0 {
 		nodes = assignments[i].Nodes
 	}
 	if req.NodeId == nil {
-		return created, nodes, nil
+		return w, nodes, nil
 	}
 	node, err := logNode(req)
 	if err != nil {
-		return created, nil, err
+		return w, nil, err
 	}
 	if !slices.Contains(nodes, node) {
-		return created, nil, connect.Errorf(connect.CodeNotFound, "%s doesn't run on that node", name)
+		return w, nil, connect.Errorf(connect.CodeNotFound, "%s doesn't run on that node", name)
 	}
-	return created, []uuid.UUID{node}, nil
+	return w, []uuid.UUID{node}, nil
 }
 
 // nodeLines is what a logReader hands on.

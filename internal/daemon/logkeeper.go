@@ -146,20 +146,19 @@ func (k *logKeeper) run(ctx context.Context) error {
 	defer tick.Stop()
 	sent := k.c.cfg.Clock.Now() // when lines were last sent
 	for {
-		err := k.poll(ctx)
+		err, sends := k.poll(ctx), false
 		// A full keeper doesn't wait, unless its last send failed.
-		if now := k.c.cfg.Clock.Now(); err == nil && len(k.lines) > 0 && (now.Sub(sent) >= keepInterval || k.full() && !k.again) {
-			sent = now
-			err = k.send(ctx)
-			if err == nil {
-				k.failures.Recovered(k.name, "a container's logs are kept again")
-			}
+		if now := k.c.cfg.Clock.Now(); len(k.lines) > 0 && (now.Sub(sent) >= keepInterval || k.full() && !k.again) {
+			sent, sends = now, true
+			err = errors.Join(err, k.send(ctx))
 		}
-		if ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
 			return nil
-		}
-		if err != nil {
+		case err != nil:
 			k.failures.Failed(k.name, "keeping a container's logs failed", err)
+		case sends:
+			k.failures.Recovered(k.name, "a container's logs are kept again")
 		}
 		select {
 		case <-ctx.Done():
@@ -196,8 +195,8 @@ func (k *logKeeper) poll(ctx context.Context) error {
 		return nil
 	}
 	if k.follow == nil {
-		// As the daemon starts, and as the container is new, its secrets
-		// aren't known yet: that isn't worth a mark.
+		// As the daemon starts, and as the container is new, what its logs
+		// hold isn't known yet: that isn't worth a mark.
 		if _, _, ok := k.c.reconciler.LogSecrets(k.name); !ok {
 			return nil
 		}

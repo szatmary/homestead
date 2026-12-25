@@ -1885,7 +1885,7 @@ type WorkloadsServiceClient interface {
 	// InvalidArgument when node_id is not a node ID, tail is over 5000, or
 	// before comes with follow, or isn't between 1970 and 2262; Unavailable,
 	// "the kept logs can't be reached now", with before alone: without it, more
-	// is then set. Like Watch, the stream may end at any time, and the caller calls
+	// is then set if keep_logs is on. Like Watch, the stream may end at any time, and the caller calls
 	// Logs again.
 	Logs(context.Context, *v1.WorkloadsServiceLogsRequest) (WorkloadsServiceLogsClientStream, error)
 }
@@ -2032,7 +2032,7 @@ type WorkloadsServiceHandler interface {
 	// InvalidArgument when node_id is not a node ID, tail is over 5000, or
 	// before comes with follow, or isn't between 1970 and 2262; Unavailable,
 	// "the kept logs can't be reached now", with before alone: without it, more
-	// is then set. Like Watch, the stream may end at any time, and the caller calls
+	// is then set if keep_logs is on. Like Watch, the stream may end at any time, and the caller calls
 	// Logs again.
 	Logs(context.Context, *v1.WorkloadsServiceLogsRequest, WorkloadsServiceLogsServerStream) error
 }
