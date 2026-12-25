@@ -12,19 +12,22 @@ import (
 	"syscall"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/storage"
 )
 
 // A system Synced folder (records.SystemFolders), the registry's
-// (registry.go) or the KV's (kv.go), as the services read and write it: the
-// calls a FUSE mount of the folder would make, to a copy in charge of it.
+// (registry.go), the KV's (kv.go) or the logs' (logstore.go), as the
+// services read and write it: the calls a FUSE mount of the folder would
+// make, to a copy in charge of it.
 
 // syncedFiles is the system folder key (ociregistry.Files) in copy, this
 // node's copy in charge of it, as one server's request uses it, or one
-// KVService call (clusterRegistry.current, kvService.files): every call
-// reaches the copy the request began with. A file open holds a session of
+// KVService or LogService call (clusterRegistry.current, folderInCharge):
+// every call reaches the copy the request began with. A file open holds a session of
 // the copy of its own (storage.Session), which its Close ends; every other
 // call runs in one of its own. A READ or WRITE carries at most
 // storage.MaxCallBytes. A call that fails as the copy closed under it, its
@@ -44,6 +47,28 @@ const (
 	systemFolderMode = 0o700
 	systemFileMode   = 0o600
 )
+
+// folderInCharge returns the system folder key in this node's copy in charge
+// of it, or Unavailable while it has none open: another node's copy is in
+// charge, or this node's hasn't opened yet. words is what the error calls
+// the folder.
+func folderInCharge(s *synced, key folderKey, words string) (syncedFiles, error) {
+	open := s.copyInCharge(key)
+	if open == nil {
+		return syncedFiles{}, connect.Errorf(connect.CodeUnavailable, "services: this node's copy of the %s isn't open in charge", words)
+	}
+	return syncedFiles{key: key, copy: open, synced: s}, nil
+}
+
+// fileFailed is err, of a call to a system folder, as the call of the
+// service is answered it: Unavailable if the copy closed under it
+// (syncedFiles.failed), and err itself otherwise.
+func fileFailed(err error) error {
+	if errors.Is(err, ociregistry.ErrUnavailable) {
+		return connect.NewError(connect.CodeUnavailable, err.Error())
+	}
+	return err
+}
 
 // call runs req in a session of its own, and returns its answer, or its
 // error (failed).
@@ -127,7 +152,20 @@ func (f syncedFiles) Rename(from, to string) error {
 	if _, err := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_RENAME, Path: from, NewPath: to}); err != nil {
 		return err
 	}
+	return f.syncDir(dir)
+}
+
+// syncDir syncs the folder dir, which returns once another copy has its
+// entries too, if one is connected.
+func (f syncedFiles) syncDir(dir string) error {
 	_, err := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: dir})
+	return err
+}
+
+// Truncate cuts the file name to size bytes.
+func (f syncedFiles) Truncate(name string, size int64) error {
+	n := uint64(size)
+	_, err := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SETATTR, Path: name, Setattr: &pb.FileSetattr{Size: &n}})
 	return err
 }
 
@@ -138,7 +176,7 @@ func (f syncedFiles) Remove(name string) error {
 
 // ReadDir lists the folder name, in order of name, each entry with its
 // attributes as READDIR answers them: the registry's sweep ages each file
-// by its time, and the KV's list gives it. An entry whose attributes can't
+// by its time, the KV's list gives it, and the kept logs go by their sizes. An entry whose attributes can't
 // be read is an error: every file of the folder is the services' own.
 func (f syncedFiles) ReadDir(name string) ([]fs.DirEntry, error) {
 	resp, err := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READDIR, Path: name})

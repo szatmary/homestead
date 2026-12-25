@@ -16,6 +16,8 @@ const (
 	ServicesServiceName = "homestead.v1.ServicesService"
 	// KVServiceName is the fully-qualified name of the KVService service.
 	KVServiceName = "homestead.v1.KVService"
+	// LogServiceName is the fully-qualified name of the LogService service.
+	LogServiceName = "homestead.v1.LogService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -38,6 +40,14 @@ const (
 	KVServiceDeleteProcedure = "/homestead.v1.KVService/Delete"
 	// KVServiceListProcedure is the procedure name of the KVService's List RPC.
 	KVServiceListProcedure = "/homestead.v1.KVService/List"
+	// LogServiceAppendProcedure is the procedure name of the LogService's Append RPC.
+	LogServiceAppendProcedure = "/homestead.v1.LogService/Append"
+	// LogServiceReadProcedure is the procedure name of the LogService's Read RPC.
+	LogServiceReadProcedure = "/homestead.v1.LogService/Read"
+	// LogServiceListProcedure is the procedure name of the LogService's List RPC.
+	LogServiceListProcedure = "/homestead.v1.LogService/List"
+	// LogServiceDeleteProcedure is the procedure name of the LogService's Delete RPC.
+	LogServiceDeleteProcedure = "/homestead.v1.LogService/Delete"
 )
 
 var (
@@ -357,6 +367,191 @@ func (h kVServiceHandler) list(ctx context.Context, _ connect.Spec, stream conne
 		return err
 	}
 	res, err := h.svc.List(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	logServiceAppendSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("LogService").Methods().ByName("Append"),
+			Procedure:  LogServiceAppendProcedure,
+		}
+	})
+	logServiceReadSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("LogService").Methods().ByName("Read"),
+			Procedure:  LogServiceReadProcedure,
+		}
+	})
+	logServiceListSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("LogService").Methods().ByName("List"),
+			Procedure:  LogServiceListProcedure,
+		}
+	})
+	logServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("LogService").Methods().ByName("Delete"),
+			Procedure:  LogServiceDeleteProcedure,
+		}
+	})
+)
+
+// LogServiceClient is a client for the homestead.v1.LogService service.
+type LogServiceClient interface {
+	// Append keeps lines, of one node's run of an owner, after those kept
+	// already. It returns once they are as durable as a Synced write is.
+	Append(context.Context, *v1.LogAppendRequest) (*v1.LogAppendResponse, error)
+	// Read returns an owner's newest lines older than a time, those of every
+	// node merged by their times, the oldest first: at most 500, and at most
+	// 1 MiB of them, and then every other line of the oldest time returned, so
+	// that reading before that time skips none.
+	Read(context.Context, *v1.LogReadRequest) (*v1.LogReadResponse, error)
+	// List names every owner that lines are kept of.
+	List(context.Context, *v1.LogListRequest) (*v1.LogListResponse, error)
+	// Delete deletes every line of an owner; one with none is no error.
+	Delete(context.Context, *v1.LogDeleteRequest) (*v1.LogDeleteResponse, error)
+}
+
+// NewLogServiceClient constructs a client for the homestead.v1.LogService service. Multiple service
+// clients may share a single connect.Client.
+func NewLogServiceClient(client *connect.Client) LogServiceClient {
+	return &logServiceClient{client: client}
+}
+
+// LogServiceHandler is an implementation of the homestead.v1.LogService service.
+type LogServiceHandler interface {
+	// Append keeps lines, of one node's run of an owner, after those kept
+	// already. It returns once they are as durable as a Synced write is.
+	Append(context.Context, *v1.LogAppendRequest) (*v1.LogAppendResponse, error)
+	// Read returns an owner's newest lines older than a time, those of every
+	// node merged by their times, the oldest first: at most 500, and at most
+	// 1 MiB of them, and then every other line of the oldest time returned, so
+	// that reading before that time skips none.
+	Read(context.Context, *v1.LogReadRequest) (*v1.LogReadResponse, error)
+	// List names every owner that lines are kept of.
+	List(context.Context, *v1.LogListRequest) (*v1.LogListResponse, error)
+	// Delete deletes every line of an owner; one with none is no error.
+	Delete(context.Context, *v1.LogDeleteRequest) (*v1.LogDeleteResponse, error)
+}
+
+// RegisterLogServiceHandler registers svc as the homestead.v1.LogService implementation on server.
+func RegisterLogServiceHandler(server *connect.Server, svc LogServiceHandler) {
+	adapter := logServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: logServiceAppendSpec(), Handler: adapter.append},
+		connect.Method{Spec: logServiceReadSpec(), Handler: adapter.read},
+		connect.Method{Spec: logServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: logServiceDeleteSpec(), Handler: adapter.delete},
+	)
+}
+
+// UnimplementedLogServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedLogServiceHandler struct{}
+
+func (UnimplementedLogServiceHandler) Append(context.Context, *v1.LogAppendRequest) (*v1.LogAppendResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LogService.Append is not implemented")
+}
+
+func (UnimplementedLogServiceHandler) Read(context.Context, *v1.LogReadRequest) (*v1.LogReadResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LogService.Read is not implemented")
+}
+
+func (UnimplementedLogServiceHandler) List(context.Context, *v1.LogListRequest) (*v1.LogListResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LogService.List is not implemented")
+}
+
+func (UnimplementedLogServiceHandler) Delete(context.Context, *v1.LogDeleteRequest) (*v1.LogDeleteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.LogService.Delete is not implemented")
+}
+
+type logServiceClient struct {
+	client *connect.Client
+}
+
+func (c *logServiceClient) Append(ctx context.Context, req *v1.LogAppendRequest) (*v1.LogAppendResponse, error) {
+	var res v1.LogAppendResponse
+	if err := c.client.CallUnary(ctx, logServiceAppendSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *logServiceClient) Read(ctx context.Context, req *v1.LogReadRequest) (*v1.LogReadResponse, error) {
+	var res v1.LogReadResponse
+	if err := c.client.CallUnary(ctx, logServiceReadSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *logServiceClient) List(ctx context.Context, req *v1.LogListRequest) (*v1.LogListResponse, error) {
+	var res v1.LogListResponse
+	if err := c.client.CallUnary(ctx, logServiceListSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *logServiceClient) Delete(ctx context.Context, req *v1.LogDeleteRequest) (*v1.LogDeleteResponse, error) {
+	var res v1.LogDeleteResponse
+	if err := c.client.CallUnary(ctx, logServiceDeleteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type logServiceHandler struct{ svc LogServiceHandler }
+
+func (h logServiceHandler) append(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LogAppendRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Append(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h logServiceHandler) read(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LogReadRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Read(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h logServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LogListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.List(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h logServiceHandler) delete(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.LogDeleteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Delete(ctx, &req)
 	if err != nil {
 		return err
 	}

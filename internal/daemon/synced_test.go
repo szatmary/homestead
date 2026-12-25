@@ -534,9 +534,9 @@ func TestHeartbeatCarriesTheServicesPositions(t *testing.T) {
 // charge, its generation and the one before, as the synced record names
 // them; the nodes its container is assigned to as the callers; and the
 // container's creation. The system folders are among them, the
-// registry's and the KV's, as the leader put them in charge, with no
-// callers, each created at its fixed time (records.SystemFolders). The
-// creations of containers removed with their data are erased.
+// registry's, the KV's and the logs', as the leader put them in charge,
+// with no callers, each created at its fixed time (records.SystemFolders).
+// The creations of containers removed with their data are erased.
 func TestServicesAreToldTheSyncedFolders(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
@@ -574,9 +574,14 @@ func TestServicesAreToldTheSyncedFolders(t *testing.T) {
 		Container: records.KVName, Path: records.KVFolder, ShareId: records.SyncedShareID(records.KVName, records.KVFolder).String(),
 		Owner: kv.Owner.String(), Generation: 1, Copies: copies, Created: timestamppb.New(records.KVCreated),
 	}
+	logs := syncedOf(t, core, records.LogsName)
+	lines := &pb.ServicesSynced{
+		Container: records.LogsName, Path: records.LogsFolder, ShareId: records.SyncedShareID(records.LogsName, records.LogsFolder).String(),
+		Owner: logs.Owner.String(), Generation: 1, Copies: copies, Created: timestamppb.New(records.LogsCreated),
+	}
 	want := &pb.SetSyncedRequest{
 		SelfNode: core.ID().String(),
-		Folders:  []*pb.ServicesSynced{folder("/config"), folder("/data"), images, values},
+		Folders:  []*pb.ServicesSynced{folder("/config"), folder("/data"), images, values, lines},
 		Erased:   []*pb.ServicesErased{{Container: "web", Created: timestamppb.New(erased)}},
 	}
 	if got := services.last(t); !proto.Equal(got, want) {

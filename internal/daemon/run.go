@@ -275,9 +275,9 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //     checks (transport.RequireNode): PeerService; ShareService, which
 //     serves the shares on this node (c.shares), and those of the Synced
 //     folders, which this node's services keep (c.shareRouter), compressed
-//     with zstd (transport.NodeCompression); the services' MirrorService
-//     and KVService, under servicesPrefix (intoServices), and their
-//     registry, under it too (intoRegistry); and then the public services,
+//     with zstd (transport.NodeCompression); the services' MirrorService,
+//     KVService and LogService, under servicesPrefix (intoServices), and
+//     their registry, under it too (intoRegistry); and then the public services,
 //     which a member reaches the leader's through, to relay a joining
 //     node's calls (join.Server), and to forward a public API call
 //     (api.Forwarder).

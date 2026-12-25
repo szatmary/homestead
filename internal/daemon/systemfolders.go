@@ -12,13 +12,13 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 )
 
-// The cluster's system folders (records.SystemFolders), the registry's and
-// the KV's, are Synced folders of its own, which no container has: each is
+// The cluster's system folders (records.SystemFolders), the registry's, the
+// KV's and the logs', are Synced folders of its own, which no container has: each is
 // fed, and its copy in charge picked and moved, as a container's folders
 // are (syncedHolders), but none is placed, and nothing mounts one. The
 // services in charge of the registry's folder serve the registry
-// (registry.go), and those in charge of the KV's, the KV (kv.go): this
-// node's calls of either go where routeToCopyInCharge says, by the owner of
+// (registry.go), those in charge of the KV's, the KV (kv.go), and those in
+// charge of the logs', the kept logs: this node's calls of each go where routeToCopyInCharge says, by the owner of
 // each that the synced records name (setSystemOwners).
 
 // syncedHolders returns ws, the containers, and the system folders after

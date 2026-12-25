@@ -35,7 +35,8 @@ import (
 // (servicestest.Supervisor.Serve): their MirrorService answers Read with
 // the path it was asked for, and each request of an Apply stream with the
 // sequence of its last call, as it comes; their ShareService answers Open
-// with "synced-session". Each records the headers of each call.
+// with "synced-session", and their LogService a List with none. Each records
+// the headers of each call.
 type fakeServices struct {
 	pbconnect.UnimplementedMirrorServiceHandler
 	pbconnect.UnimplementedShareServiceHandler
@@ -51,6 +52,7 @@ func serveFakeServices(t *testing.T, r *running) *fakeServices {
 	rpc := connect.NewServer()
 	pbconnect.RegisterMirrorServiceHandler(rpc, f)
 	pbconnect.RegisterShareServiceHandler(rpc, f)
+	pbconnect.RegisterLogServiceHandler(rpc, fakeLogs{f: f})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc, transport.NodeCompression())
 	servicesOf(r).Serve(t, mux)
@@ -60,6 +62,18 @@ func serveFakeServices(t *testing.T, r *running) *fakeServices {
 // servicesOf returns r's services, as its test supervisor keeps them.
 func servicesOf(r *running) *servicestest.Supervisor {
 	return r.cfg.Services.(*servicestest.Supervisor)
+}
+
+// fakeLogs is the fake services' LogService, whose Read and others are
+// named as MirrorService's are.
+type fakeLogs struct {
+	pbconnect.UnimplementedLogServiceHandler
+	f *fakeServices
+}
+
+func (l fakeLogs) List(ctx context.Context, _ *pb.LogListRequest) (*pb.LogListResponse, error) {
+	l.f.hear(ctx)
+	return &pb.LogListResponse{}, nil
 }
 
 // hear records the headers of the call whose context ctx is: none, for a
@@ -604,5 +618,32 @@ func TestWorkerTakesNoCallsForServices(t *testing.T) {
 	}
 	if heard := squatter.calls(); len(heard) != 0 {
 		t.Errorf("the worker's services' port heard %d calls, want none", len(heard))
+	}
+}
+
+// A node that holds the store has its LogService call forwarded to this
+// node's services, which keep the containers' logs; a worker, whose
+// certificate must not read them, is refused.
+func TestPeerLogCallsNeedAStore(t *testing.T) {
+	leader, member, _, memberServices := twoMembers(t)
+	logs := pbconnect.NewLogServiceClient(connect.NewClient(servicesUnder(t, leader, member)))
+	if _, err := logs.List(transport.WithPeer(t.Context(), member.member(t).ID()), &pb.LogListRequest{}); err != nil {
+		t.Errorf("a store node's LogService call = %v, want the services' answer", err)
+	}
+	if heard := memberServices.calls(); len(heard) != 1 {
+		t.Errorf("the services heard %d calls, want the LogService call", len(heard))
+	}
+
+	worker := joinedDaemon(t, leader, daemonConfig(t, shortDir(t), "pi-garage", clock.Real()), pb.Priority_PRIORITY_NEVER)
+	member.await(t, "the member knows the worker", func() bool {
+		_, known := member.member(t).view.state(worker.member(t).ID())
+		return known
+	})
+	logs = pbconnect.NewLogServiceClient(connect.NewClient(servicesUnder(t, worker, member)))
+	if _, err := logs.List(transport.WithPeer(t.Context(), member.member(t).ID()), &pb.LogListRequest{}); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Errorf("a worker's LogService call = %v, want PermissionDenied", err)
+	}
+	if heard := memberServices.calls(); len(heard) != 1 {
+		t.Errorf("after a worker's LogService call, the services heard %d calls, want still 1", len(heard))
 	}
 }

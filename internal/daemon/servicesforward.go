@@ -37,15 +37,15 @@ import (
 //     the node client, to that node, under servicesPrefix;
 //   - a node's MirrorService call under servicesPrefix, behind the peer
 //     checks, goes to this node's services, naming the caller, and so does
-//     its KVService call, from a node that holds the store alone
-//     (intoServices);
+//     its KVService or LogService call, from a node that holds the store
+//     alone (intoServices);
 //   - a node's ShareService call of a Synced folder's share goes to this
 //     node's services too (shareRouter); every other share is this node's
 //     own.
 
 // servicesPrefix is the path under which a node's port serves its services'
-// MirrorService and KVService to other nodes: the path of each call is the
-// procedure's after it.
+// MirrorService, KVService and LogService to other nodes: the path of each
+// call is the procedure's after it.
 const servicesPrefix = "/services"
 
 // mirrorService describes MirrorService, whose calls alone the services
@@ -55,6 +55,10 @@ var mirrorService = pb.File_homestead_v1_peer_proto.Services().ByName("MirrorSer
 // kvService describes KVService, which the daemon of a node that holds the
 // store calls on the services in charge of the KV's folder (kv.go).
 var kvService = pb.File_homestead_v1_services_proto.Services().ByName("KVService")
+
+// logService describes LogService, which the daemon of a node that holds the
+// store calls on the services in charge of the kept logs' folder.
+var logService = pb.File_homestead_v1_services_proto.Services().ByName("LogService")
 
 // procedureOf reports whether path is the procedure of a method of service.
 func procedureOf(service protoreflect.ServiceDescriptor, path string) bool {
@@ -115,13 +119,13 @@ func (c *Core) fromServices() http.Handler {
 }
 
 // intoServices serves another node's MirrorService call to this node's
-// services, under servicesPrefix, and its KVService call, if the calling
-// node holds the store: a worker's certificate can't read the containers'
-// secret values. It must be served behind the peer checks
+// services, under servicesPrefix, and its KVService or LogService call, if
+// the calling node holds the store: a worker's certificate can't read the
+// containers' secret values, nor their kept logs. It must be served behind the peer checks
 // (transport.RequireNode), which name the caller. The call goes to the
 // services through their port's client, which sends the token, naming the
-// caller in services.CallerNodeHeader. A KVService call from a node that
-// holds no store, which no node's daemon makes, is PermissionDenied, and
+// caller in services.CallerNodeHeader. A KVService or LogService call from
+// a node that holds no store, which no node's daemon makes, is PermissionDenied, and
 // logged at Warn, naming the node; a call of any other service is
 // PermissionDenied; one the services can't be reached for, Unavailable,
 // and logged once until its error changes, and again once a call is
@@ -137,14 +141,14 @@ func (c *Core) intoServices() http.Handler {
 		}
 		switch {
 		case procedureOf(mirrorService, procedure):
-		case procedureOf(kvService, procedure):
+		case procedureOf(kvService, procedure), procedureOf(logService, procedure):
 			if !c.view.ranked(caller) {
-				c.cfg.Log.Warn("daemon: a node's call of the KV was refused: it holds no store", "node", c.nodeLabel(caller), "procedure", procedure)
+				c.cfg.Log.Warn("daemon: a node's call of the services was refused: it holds no store", "node", c.nodeLabel(caller), "procedure", procedure)
 				writeError(w, r, connect.NewError(connect.CodePermissionDenied, "daemon: refused: the calling node holds no store"))
 				return
 			}
 		default:
-			writeError(w, r, connect.Errorf(connect.CodePermissionDenied, "daemon: a node calls the services' MirrorService and KVService alone, not %s", procedure))
+			writeError(w, r, connect.Errorf(connect.CodePermissionDenied, "daemon: a node calls the services' MirrorService, KVService and LogService alone, not %s", procedure))
 			return
 		}
 		forward(w, r, forwarding{

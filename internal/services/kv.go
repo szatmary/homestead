@@ -10,7 +10,6 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
-	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/records"
 )
 
@@ -32,14 +31,9 @@ type kvService struct{ synced *synced }
 var _ pbconnect.KVServiceHandler = kvService{}
 
 // files returns the KV's folder in this node's copy in charge of it, or
-// Unavailable while it has none open: another node's copy is in charge, or
-// this node's hasn't opened yet.
+// Unavailable (folderInCharge).
 func (k kvService) files() (syncedFiles, error) {
-	open := k.synced.copyInCharge(kvKey)
-	if open == nil {
-		return syncedFiles{}, connect.NewError(connect.CodeUnavailable, "services: this node's copy of the secret store isn't open in charge")
-	}
-	return syncedFiles{key: kvKey, copy: open, synced: k.synced}, nil
+	return folderInCharge(k.synced, kvKey, "secret store")
 }
 
 func (k kvService) Put(_ context.Context, req *pb.KVPutRequest) (*pb.KVPutResponse, error) {
@@ -147,16 +141,6 @@ func readValue(f syncedFiles, id string) ([]byte, error) {
 	sealed := make([]byte, r.Size())
 	_, err = r.ReadAt(sealed, 0)
 	return sealed, errors.Join(err, r.Close())
-}
-
-// fileFailed is err, of a call to the KV's folder, as the call is answered
-// it: Unavailable if the copy closed under it (syncedFiles.failed), and
-// err itself otherwise.
-func fileFailed(err error) error {
-	if errors.Is(err, ociregistry.ErrUnavailable) {
-		return connect.NewError(connect.CodeUnavailable, err.Error())
-	}
-	return err
 }
 
 // valueFailed is fileFailed, for a call of the file id: NotFound if there

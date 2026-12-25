@@ -8,13 +8,15 @@ import type { Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { HeartbeatMirror } from "./peer_pb";
 import { file_homestead_v1_peer } from "./peer_pb";
+import type { LogLine } from "./records_pb";
+import { file_homestead_v1_records } from "./records_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file homestead/v1/services.proto.
  */
 export const file_homestead_v1_services: GenFile = /*@__PURE__*/
-  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QilgEKFlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USEQoJaW1hZ2VfdGFnGAEgASgJEjAKCXBvc2l0aW9ucxgCIAMoCzIdLmhvbWVzdGVhZC52MS5IZWFydGJlYXRNaXJyb3ISDwoHdmVyc2lvbhgDIAEoCRIXCgpkYXRhX2J5dGVzGAQgASgESACIAQFCDQoLX2RhdGFfYnl0ZXMiggEKEFNldFN5bmNlZFJlcXVlc3QSEQoJc2VsZl9ub2RlGAEgASgJEi0KB2ZvbGRlcnMYAiADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNTeW5jZWQSLAoGZXJhc2VkGAMgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzRXJhc2VkIlAKDlNlcnZpY2VzRXJhc2VkEhEKCWNvbnRhaW5lchgBIAEoCRIrCgdjcmVhdGVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCITChFTZXRTeW5jZWRSZXNwb25zZSLdAQoOU2VydmljZXNTeW5jZWQSEQoJY29udGFpbmVyGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIc2hhcmVfaWQYAyABKAkSDQoFb3duZXIYBCABKAkSEgoKZ2VuZXJhdGlvbhgFIAEoBBIQCghwcmV2aW91cxgGIAEoCRIVCg1wcmV2aW91c19nb25lGAcgASgIEg4KBmNvcGllcxgIIAMoCRIPCgdjYWxsZXJzGAkgAygJEisKB2NyZWF0ZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIioKDEtWUHV0UmVxdWVzdBIKCgJpZBgBIAEoCRIOCgZzZWFsZWQYAiABKAwiDwoNS1ZQdXRSZXNwb25zZSIaCgxLVkdldFJlcXVlc3QSCgoCaWQYASABKAkiHwoNS1ZHZXRSZXNwb25zZRIOCgZzZWFsZWQYASABKAwiHQoPS1ZEZWxldGVSZXF1ZXN0EgoKAmlkGAEgASgJIhIKEEtWRGVsZXRlUmVzcG9uc2UiDwoNS1ZMaXN0UmVxdWVzdCIdCg5LVkxpc3RSZXNwb25zZRILCgNpZHMYASADKAkytAEKD1NlcnZpY2VzU2VydmljZRJTCgZTdGF0dXMSIy5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXF1ZXN0GiQuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USTAoJU2V0U3luY2VkEh4uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlcXVlc3QaHy5ob21lc3RlYWQudjEuU2V0U3luY2VkUmVzcG9uc2UylwIKCUtWU2VydmljZRI+CgNQdXQSGi5ob21lc3RlYWQudjEuS1ZQdXRSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLktWUHV0UmVzcG9uc2USPgoDR2V0EhouaG9tZXN0ZWFkLnYxLktWR2V0UmVxdWVzdBobLmhvbWVzdGVhZC52MS5LVkdldFJlc3BvbnNlEkcKBkRlbGV0ZRIdLmhvbWVzdGVhZC52MS5LVkRlbGV0ZVJlcXVlc3QaHi5ob21lc3RlYWQudjEuS1ZEZWxldGVSZXNwb25zZRJBCgRMaXN0EhsuaG9tZXN0ZWFkLnYxLktWTGlzdFJlcXVlc3QaHC5ob21lc3RlYWQudjEuS1ZMaXN0UmVzcG9uc2VCrgEKEGNvbS5ob21lc3RlYWQudjFCDVNlcnZpY2VzUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_homestead_v1_peer]);
+  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QilgEKFlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USEQoJaW1hZ2VfdGFnGAEgASgJEjAKCXBvc2l0aW9ucxgCIAMoCzIdLmhvbWVzdGVhZC52MS5IZWFydGJlYXRNaXJyb3ISDwoHdmVyc2lvbhgDIAEoCRIXCgpkYXRhX2J5dGVzGAQgASgESACIAQFCDQoLX2RhdGFfYnl0ZXMiggEKEFNldFN5bmNlZFJlcXVlc3QSEQoJc2VsZl9ub2RlGAEgASgJEi0KB2ZvbGRlcnMYAiADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNTeW5jZWQSLAoGZXJhc2VkGAMgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzRXJhc2VkIlAKDlNlcnZpY2VzRXJhc2VkEhEKCWNvbnRhaW5lchgBIAEoCRIrCgdjcmVhdGVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCITChFTZXRTeW5jZWRSZXNwb25zZSLdAQoOU2VydmljZXNTeW5jZWQSEQoJY29udGFpbmVyGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIc2hhcmVfaWQYAyABKAkSDQoFb3duZXIYBCABKAkSEgoKZ2VuZXJhdGlvbhgFIAEoBBIQCghwcmV2aW91cxgGIAEoCRIVCg1wcmV2aW91c19nb25lGAcgASgIEg4KBmNvcGllcxgIIAMoCRIPCgdjYWxsZXJzGAkgAygJEisKB2NyZWF0ZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIioKDEtWUHV0UmVxdWVzdBIKCgJpZBgBIAEoCRIOCgZzZWFsZWQYAiABKAwiDwoNS1ZQdXRSZXNwb25zZSIaCgxLVkdldFJlcXVlc3QSCgoCaWQYASABKAkiHwoNS1ZHZXRSZXNwb25zZRIOCgZzZWFsZWQYASABKAwiHQoPS1ZEZWxldGVSZXF1ZXN0EgoKAmlkGAEgASgJIhIKEEtWRGVsZXRlUmVzcG9uc2UiDwoNS1ZMaXN0UmVxdWVzdCIdCg5LVkxpc3RSZXNwb25zZRILCgNpZHMYASADKAkiSgoITG9nT3duZXISEQoJY29udGFpbmVyGAEgASgJEisKB2NyZWF0ZWQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wInAKEExvZ0FwcGVuZFJlcXVlc3QSJQoFb3duZXIYASABKAsyFi5ob21lc3RlYWQudjEuTG9nT3duZXISDwoHbm9kZV9pZBgCIAEoCRIkCgVsaW5lcxgDIAMoCzIVLmhvbWVzdGVhZC52MS5Mb2dMaW5lIhMKEUxvZ0FwcGVuZFJlc3BvbnNlIoUBCg5Mb2dSZWFkUmVxdWVzdBIlCgVvd25lchgBIAEoCzIWLmhvbWVzdGVhZC52MS5Mb2dPd25lchIqCgZiZWZvcmUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhQKB25vZGVfaWQYAyABKAlIAIgBAUIKCghfbm9kZV9pZCJFCg9Mb2dSZWFkUmVzcG9uc2USJAoFbGluZXMYASADKAsyFS5ob21lc3RlYWQudjEuTG9nTGluZRIMCgRtb3JlGAIgASgIIhAKDkxvZ0xpc3RSZXF1ZXN0IjkKD0xvZ0xpc3RSZXNwb25zZRImCgZvd25lcnMYASADKAsyFi5ob21lc3RlYWQudjEuTG9nT3duZXIiOQoQTG9nRGVsZXRlUmVxdWVzdBIlCgVvd25lchgBIAEoCzIWLmhvbWVzdGVhZC52MS5Mb2dPd25lciITChFMb2dEZWxldGVSZXNwb25zZTK0AQoPU2VydmljZXNTZXJ2aWNlElMKBlN0YXR1cxIjLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N0YXR1c1JlcXVlc3QaJC5ob21lc3RlYWQudjEuU2VydmljZXNTdGF0dXNSZXNwb25zZRJMCglTZXRTeW5jZWQSHi5ob21lc3RlYWQudjEuU2V0U3luY2VkUmVxdWVzdBofLmhvbWVzdGVhZC52MS5TZXRTeW5jZWRSZXNwb25zZTKXAgoJS1ZTZXJ2aWNlEj4KA1B1dBIaLmhvbWVzdGVhZC52MS5LVlB1dFJlcXVlc3QaGy5ob21lc3RlYWQudjEuS1ZQdXRSZXNwb25zZRI+CgNHZXQSGi5ob21lc3RlYWQudjEuS1ZHZXRSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLktWR2V0UmVzcG9uc2USRwoGRGVsZXRlEh0uaG9tZXN0ZWFkLnYxLktWRGVsZXRlUmVxdWVzdBoeLmhvbWVzdGVhZC52MS5LVkRlbGV0ZVJlc3BvbnNlEkEKBExpc3QSGy5ob21lc3RlYWQudjEuS1ZMaXN0UmVxdWVzdBocLmhvbWVzdGVhZC52MS5LVkxpc3RSZXNwb25zZTKsAgoKTG9nU2VydmljZRJJCgZBcHBlbmQSHi5ob21lc3RlYWQudjEuTG9nQXBwZW5kUmVxdWVzdBofLmhvbWVzdGVhZC52MS5Mb2dBcHBlbmRSZXNwb25zZRJDCgRSZWFkEhwuaG9tZXN0ZWFkLnYxLkxvZ1JlYWRSZXF1ZXN0Gh0uaG9tZXN0ZWFkLnYxLkxvZ1JlYWRSZXNwb25zZRJDCgRMaXN0EhwuaG9tZXN0ZWFkLnYxLkxvZ0xpc3RSZXF1ZXN0Gh0uaG9tZXN0ZWFkLnYxLkxvZ0xpc3RSZXNwb25zZRJJCgZEZWxldGUSHi5ob21lc3RlYWQudjEuTG9nRGVsZXRlUmVxdWVzdBofLmhvbWVzdGVhZC52MS5Mb2dEZWxldGVSZXNwb25zZUKuAQoQY29tLmhvbWVzdGVhZC52MUINU2VydmljZXNQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_timestamp, file_homestead_v1_peer, file_homestead_v1_records]);
 
 /**
  * @generated from message homestead.v1.ServicesStatusRequest
@@ -385,6 +387,198 @@ export const KVListResponseSchema: GenMessage<KVListResponse> = /*@__PURE__*/
   messageDesc(file_homestead_v1_services, 13);
 
 /**
+ * LogOwner is whose log lines are kept: one container, apart from any
+ * earlier or later one of its name.
+ *
+ * @generated from message homestead.v1.LogOwner
+ */
+export type LogOwner = Message<"homestead.v1.LogOwner"> & {
+  /**
+   * its name
+   *
+   * @generated from field: string container = 1;
+   */
+  container: string;
+
+  /**
+   * its creation
+   *
+   * @generated from field: google.protobuf.Timestamp created = 2;
+   */
+  created?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.LogOwner.
+ * Use `create(LogOwnerSchema)` to create a new message.
+ */
+export const LogOwnerSchema: GenMessage<LogOwner> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 14);
+
+/**
+ * @generated from message homestead.v1.LogAppendRequest
+ */
+export type LogAppendRequest = Message<"homestead.v1.LogAppendRequest"> & {
+  /**
+   * @generated from field: homestead.v1.LogOwner owner = 1;
+   */
+  owner?: LogOwner | undefined;
+
+  /**
+   * the node the lines are from, canonical UUID text
+   *
+   * @generated from field: string node_id = 2;
+   */
+  nodeId: string;
+
+  /**
+   * lines are the lines and marks, in the order the node read them. Each
+   * carries a time, those of Podman and the marks too. Their node_id is not
+   * read.
+   *
+   * @generated from field: repeated homestead.v1.LogLine lines = 3;
+   */
+  lines: LogLine[];
+};
+
+/**
+ * Describes the message homestead.v1.LogAppendRequest.
+ * Use `create(LogAppendRequestSchema)` to create a new message.
+ */
+export const LogAppendRequestSchema: GenMessage<LogAppendRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 15);
+
+/**
+ * @generated from message homestead.v1.LogAppendResponse
+ */
+export type LogAppendResponse = Message<"homestead.v1.LogAppendResponse"> & {
+};
+
+/**
+ * Describes the message homestead.v1.LogAppendResponse.
+ * Use `create(LogAppendResponseSchema)` to create a new message.
+ */
+export const LogAppendResponseSchema: GenMessage<LogAppendResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 16);
+
+/**
+ * @generated from message homestead.v1.LogReadRequest
+ */
+export type LogReadRequest = Message<"homestead.v1.LogReadRequest"> & {
+  /**
+   * @generated from field: homestead.v1.LogOwner owner = 1;
+   */
+  owner?: LogOwner | undefined;
+
+  /**
+   * only lines older than it; unset: the newest
+   *
+   * @generated from field: google.protobuf.Timestamp before = 2;
+   */
+  before?: Timestamp | undefined;
+
+  /**
+   * only that node's lines; unset: every node's
+   *
+   * @generated from field: optional string node_id = 3;
+   */
+  nodeId?: string | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.LogReadRequest.
+ * Use `create(LogReadRequestSchema)` to create a new message.
+ */
+export const LogReadRequestSchema: GenMessage<LogReadRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 17);
+
+/**
+ * @generated from message homestead.v1.LogReadResponse
+ */
+export type LogReadResponse = Message<"homestead.v1.LogReadResponse"> & {
+  /**
+   * the oldest first, each with its node_id
+   *
+   * @generated from field: repeated homestead.v1.LogLine lines = 1;
+   */
+  lines: LogLine[];
+
+  /**
+   * older lines are kept than these
+   *
+   * @generated from field: bool more = 2;
+   */
+  more: boolean;
+};
+
+/**
+ * Describes the message homestead.v1.LogReadResponse.
+ * Use `create(LogReadResponseSchema)` to create a new message.
+ */
+export const LogReadResponseSchema: GenMessage<LogReadResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 18);
+
+/**
+ * @generated from message homestead.v1.LogListRequest
+ */
+export type LogListRequest = Message<"homestead.v1.LogListRequest"> & {
+};
+
+/**
+ * Describes the message homestead.v1.LogListRequest.
+ * Use `create(LogListRequestSchema)` to create a new message.
+ */
+export const LogListRequestSchema: GenMessage<LogListRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 19);
+
+/**
+ * @generated from message homestead.v1.LogListResponse
+ */
+export type LogListResponse = Message<"homestead.v1.LogListResponse"> & {
+  /**
+   * @generated from field: repeated homestead.v1.LogOwner owners = 1;
+   */
+  owners: LogOwner[];
+};
+
+/**
+ * Describes the message homestead.v1.LogListResponse.
+ * Use `create(LogListResponseSchema)` to create a new message.
+ */
+export const LogListResponseSchema: GenMessage<LogListResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 20);
+
+/**
+ * @generated from message homestead.v1.LogDeleteRequest
+ */
+export type LogDeleteRequest = Message<"homestead.v1.LogDeleteRequest"> & {
+  /**
+   * @generated from field: homestead.v1.LogOwner owner = 1;
+   */
+  owner?: LogOwner | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.LogDeleteRequest.
+ * Use `create(LogDeleteRequestSchema)` to create a new message.
+ */
+export const LogDeleteRequestSchema: GenMessage<LogDeleteRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 21);
+
+/**
+ * @generated from message homestead.v1.LogDeleteResponse
+ */
+export type LogDeleteResponse = Message<"homestead.v1.LogDeleteResponse"> & {
+};
+
+/**
+ * Describes the message homestead.v1.LogDeleteResponse.
+ * Use `create(LogDeleteResponseSchema)` to create a new message.
+ */
+export const LogDeleteResponseSchema: GenMessage<LogDeleteResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 22);
+
+/**
  * ServicesService is the services container's API: `homestead services`,
  * which runs in the container homestead-services on each leader-eligible
  * node, from an image made of the node's own binary. Its daemon calls it at
@@ -515,4 +709,70 @@ export const KVService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_homestead_v1_services, 1);
+
+/**
+ * LogService keeps the logs of the containers with Keep logs on, in the
+ * cluster's system Synced folder /lines of the reserved name logs, which the
+ * services in charge of it serve on the same port, behind the same token.
+ * The daemon calls the LogService of its own services when their copy of
+ * the folder is in charge; otherwise it calls, through its own port, the
+ * one of the node whose copy is, under /services of that node's address,
+ * over the node client, and that node's daemon forwards the call to its
+ * services. Services whose copy of the folder isn't in charge answer
+ * Unavailable; a node that holds no store is refused; a container's name or
+ * node ID that isn't one, and a time that
+ * isn't after 1970, are InvalidArgument.
+ *
+ * Each owner's lines are apart, at most 100 MiB of them: the oldest go
+ * first.
+ *
+ * @generated from service homestead.v1.LogService
+ */
+export const LogService: GenService<{
+  /**
+   * Append keeps lines, of one node's run of an owner, after those kept
+   * already. It returns once they are as durable as a Synced write is.
+   *
+   * @generated from rpc homestead.v1.LogService.Append
+   */
+  append: {
+    methodKind: "unary";
+    input: typeof LogAppendRequestSchema;
+    output: typeof LogAppendResponseSchema;
+  },
+  /**
+   * Read returns an owner's newest lines older than a time, those of every
+   * node merged by their times, the oldest first: at most 500, and at most
+   * 1 MiB of them, and then every other line of the oldest time returned, so
+   * that reading before that time skips none.
+   *
+   * @generated from rpc homestead.v1.LogService.Read
+   */
+  read: {
+    methodKind: "unary";
+    input: typeof LogReadRequestSchema;
+    output: typeof LogReadResponseSchema;
+  },
+  /**
+   * List names every owner that lines are kept of.
+   *
+   * @generated from rpc homestead.v1.LogService.List
+   */
+  list: {
+    methodKind: "unary";
+    input: typeof LogListRequestSchema;
+    output: typeof LogListResponseSchema;
+  },
+  /**
+   * Delete deletes every line of an owner; one with none is no error.
+   *
+   * @generated from rpc homestead.v1.LogService.Delete
+   */
+  delete: {
+    methodKind: "unary";
+    input: typeof LogDeleteRequestSchema;
+    output: typeof LogDeleteResponseSchema;
+  },
+}> = /*@__PURE__*/
+  serviceDesc(file_homestead_v1_services, 2);
 
