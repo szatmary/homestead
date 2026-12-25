@@ -76,10 +76,6 @@ func (f *fakeSystemd) StartUnitContext(ctx context.Context, name, mode string, c
 	return f.job("start", name, mode, ch)
 }
 
-func (f *fakeSystemd) RestartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error) {
-	return f.job("restart", name, mode, ch)
-}
-
 // StopUnitContext stops a unit as systemd does: a failed unit stays failed,
 // and loaded, so that its failed state can be reset; any other is left
 // inactive, and unloaded at once, as nothing refers to it.
@@ -219,16 +215,18 @@ func TestStateOfNoUnitIsInactive(t *testing.T) {
 }
 
 func TestStartAndRestartUseReplace(t *testing.T) {
-	sd := &fakeSystemd{}
+	sd := &fakeSystemd{props: map[string]map[string]any{}}
 	e := testEngine(t, t.TempDir(), sd)
 	ctx := context.Background()
 	if err := e.Start(ctx, "a", false); err != nil {
 		t.Fatal(err)
 	}
+	sd.props["homestead-a.service"] = loadedUnit("active", "success")
 	if err := e.Start(ctx, "a", true); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"start homestead-a.service replace", "restart homestead-a.service replace"}
+	want := []string{"start homestead-a.service replace",
+		"stop homestead-a.service replace", "reset-failed homestead-a.service", "start homestead-a.service replace"}
 	if !slices.Equal(sd.calls, want) {
 		t.Errorf("calls = %v, want %v", sd.calls, want)
 	}
@@ -892,7 +890,7 @@ func TestEngineDirectories(t *testing.T) {
 }
 
 // Start gives the container new log files, so that a failure's lines are
-// this run's, and an old process keeps writing to the old ones; Remove
+// this run's, and what has the old ones open doesn't write to them; Remove
 // deletes both log files.
 func TestStartMakesNewLogs(t *testing.T) {
 	e := testEngine(t, t.TempDir(), &fakeSystemd{})
@@ -948,10 +946,55 @@ func secretFileOf(t *testing.T, e *engine, name string) string {
 	return dir
 }
 
-// jobSystemd calls atJob as each start or restart is queued.
+// A restart stops the unit, and waits for that, before it gives the
+// container new logs: the old process could else start its log over, onto the
+// new one's path. A stop that fails leaves the logs, and starts nothing.
+func TestRestartMakesNewLogsOnceStopped(t *testing.T) {
+	for _, stopFails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the stop fails %v", stopFails), func(t *testing.T) {
+			sd := &jobSystemd{fakeSystemd: fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit("active", "success")}}}
+			e := testEngine(t, t.TempDir(), &sd.fakeSystemd)
+			e.connect = func(context.Context) (systemd, error) { return sd, nil }
+			logs := writeLogs(t, e, "a")
+			wantOld := func(when string, want bool) {
+				t.Helper()
+				for _, p := range logs {
+					got, err := os.ReadFile(p)
+					if err != nil || (string(got) == "the last run\n") != want {
+						t.Errorf("%s, %s is %q, %v; want the last run's %v", when, filepath.Base(p), got, err, want)
+					}
+				}
+			}
+			started := false
+			sd.atStop = func() {
+				wantOld("as the stop is queued", true)
+				if stopFails {
+					sd.result = "timeout"
+				}
+			}
+			sd.atJob = func() {
+				started = true
+				wantOld("as the start is queued", false)
+			}
+			err := e.Start(context.Background(), "a", true)
+			if (err != nil) != stopFails || started == stopFails {
+				t.Errorf("Start = %v, and queued a start %v; want an error %v, a start %v", err, started, stopFails, !stopFails)
+			}
+			wantOld("after Start", stopFails)
+		})
+	}
+}
+
+// jobSystemd calls atStop as each stop is queued, and atJob as each start
+// is.
 type jobSystemd struct {
 	fakeSystemd
-	atJob func()
+	atStop, atJob func()
+}
+
+func (j *jobSystemd) StopUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error) {
+	j.atStop()
+	return j.fakeSystemd.StopUnitContext(ctx, name, mode, ch)
 }
 
 func (j *jobSystemd) StartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error) {
@@ -959,14 +1002,10 @@ func (j *jobSystemd) StartUnitContext(ctx context.Context, name, mode string, ch
 	return j.fakeSystemd.StartUnitContext(ctx, name, mode, ch)
 }
 
-func (j *jobSystemd) RestartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error) {
-	j.atJob()
-	return j.fakeSystemd.RestartUnitContext(ctx, name, mode, ch)
-}
-
 // systemd deletes only the folder that the unit's definition names when it
 // stops: Start deletes it, before it queues the job, when the file names none,
-// and leaves it to systemd when the file names it.
+// and leaves it to systemd when the file names it. A restart's stop deletes
+// it either way (Stop).
 func TestStartDeletesSecretFilesTheFileNoLongerKeeps(t *testing.T) {
 	kept := Header + "\n[Service]\nRuntimeDirectory=" + nodefiles.SecretsRuntimeDirectory("a") + "\n"
 	for _, tc := range []struct {
@@ -989,8 +1028,8 @@ func TestStartDeletesSecretFilesTheFileNoLongerKeeps(t *testing.T) {
 				queued := false
 				sd.atJob = func() {
 					queued = true
-					if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) != tc.gone {
-						t.Errorf("the folder as the job is queued: %v, want gone %v", err, tc.gone)
+					if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) != (tc.gone || restart) {
+						t.Errorf("the folder as the job is queued: %v, want gone %v", err, tc.gone || restart)
 					}
 				}
 				if err := e.Start(context.Background(), "a", restart); err != nil {

@@ -49,7 +49,6 @@ type systemd interface {
 	GetUnitPropertyContext(ctx context.Context, unit, prop string) (*dbus.Property, error)
 	GetUnitTypePropertyContext(ctx context.Context, unit, unitType, prop string) (*dbus.Property, error)
 	StartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error)
-	RestartUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error)
 	StopUnitContext(ctx context.Context, name, mode string, ch chan<- string) (int, error)
 	ResetFailedUnitContext(ctx context.Context, name string) error
 	ReloadContext(ctx context.Context) error
@@ -505,10 +504,12 @@ func (e *engine) Reload(ctx context.Context) error {
 }
 
 // Start gives the container two new log files (newLogs), so that what they
-// hold is of this run alone (conmon appends to the container's log), then starts the unit, or
-// restarts it if restart is true. If the container's file names no folder of
-// secret files, it deletes the one an earlier definition left
-// (removeSecretFiles).
+// hold is of this run alone (conmon appends to the container's log), then
+// starts the unit. If restart is true, it first stops the unit, and waits for
+// that (Stop): conmon starts a full log over by renaming a new file onto its
+// path, so an old one that still ran could put its lines in the new run's
+// log. If the container's file names no folder of secret files, it deletes
+// the one an earlier definition left (removeSecretFiles).
 func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 	file, err := readOwnFile(e.dir, name)
 	if err != nil {
@@ -517,6 +518,11 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 	keeps, err := namesSecretFolder(file, name)
 	if err != nil {
 		return err
+	}
+	if restart {
+		if err := e.Stop(ctx, name); err != nil {
+			return fmt.Errorf("stop it, to start it again: %w", err)
+		}
 	}
 	if !keeps {
 		if err := e.removeSecretFiles(name); err != nil {
@@ -530,14 +536,10 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 		return err
 	}
 	return e.withSystemd(ctx, func(s systemd) error {
-		verb, job := "start", s.StartUnitContext
-		if restart {
-			verb, job = "restart", s.RestartUnitContext
-		}
 		// No channel: the job's result is not waited for, since an image may
 		// download for minutes. State says how it goes.
-		if _, err := job(ctx, unitName(name), jobMode, nil); err != nil {
-			return fmt.Errorf("%s %s: %w", verb, unitName(name), err)
+		if _, err := s.StartUnitContext(ctx, unitName(name), jobMode, nil); err != nil {
+			return fmt.Errorf("start %s: %w", unitName(name), err)
 		}
 		return nil
 	})

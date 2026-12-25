@@ -34,7 +34,8 @@ const (
 )
 
 // newLogs gives the container name new log files in dir, in place of those
-// it has: an old process that still runs keeps writing to the old ones.
+// it has, once the unit has stopped (engine.Start). A runLog open on the old
+// ones can still read them to their end.
 // Podman's is replaced first, which tells a start from Podman starting the
 // container's own over (runLog.rolled).
 func newLogs(dir, name string) error {

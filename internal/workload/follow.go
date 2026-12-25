@@ -52,7 +52,8 @@ type RunLog interface {
 	// says that lines may be missing before these.
 	Read() (lines []LogLine, skipped bool, err error)
 	// Replaced says whether a start has given the container new files, which
-	// this RunLog doesn't read. What still runs may write to its files yet.
+	// this RunLog doesn't read. Its own are complete then: a start waits
+	// until the old run has stopped.
 	Replaced() (bool, error)
 	Close() error
 }

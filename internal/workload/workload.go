@@ -284,11 +284,12 @@ type Engine interface {
 	// Reload makes the engine take in the files as they are now, making a
 	// unit of each.
 	Reload(ctx context.Context) error
-	// Start starts the container's unit, or restarts it if restart is true,
-	// which starts it if it is stopped. It returns once the start is queued,
-	// and does not wait for its result, which may take minutes while an
-	// image downloads: State says how the start goes. The container gets
-	// new log files: what still runs keeps writing to the old ones.
+	// Start starts the container's unit, with new log files. If restart is
+	// true, it first stops the unit, if it is not inactive, and waits for
+	// that, so that nothing of the old run writes to them; if the stop
+	// fails, it changes and starts nothing. It returns once the start is
+	// queued, and does not wait for its result, which may take minutes while
+	// an image downloads: State says how the start goes.
 	Start(ctx context.Context, name string, restart bool) error
 	// State reads the container's unit.
 	State(ctx context.Context, name string) (UnitState, error)
