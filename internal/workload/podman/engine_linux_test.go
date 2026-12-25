@@ -891,9 +891,10 @@ func TestEngineDirectories(t *testing.T) {
 	}
 }
 
-// Start empties both logs, so that a failure's lines are this run's;
-// Remove deletes both log files.
-func TestStartEmptiesTheRunLog(t *testing.T) {
+// Start gives the container new log files, so that a failure's lines are
+// this run's, and an old process keeps writing to the old ones; Remove
+// deletes both log files.
+func TestStartMakesNewLogs(t *testing.T) {
 	e := testEngine(t, t.TempDir(), &fakeSystemd{})
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -904,13 +905,24 @@ func TestStartEmptiesTheRunLog(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	old, err := os.OpenFile(ctr, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
 	if err := e.Start(context.Background(), "a", false); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{run, ctr} {
-		if got, err := os.ReadFile(f); err != nil || len(got) != 0 {
-			t.Errorf("%s after Start = %q, %v; want it empty", filepath.Base(f), got, err)
+	if _, err := old.WriteString("the old process\n"); err != nil {
+		t.Fatal(err)
+	}
+	for f, want := range map[string]string{run: "", ctr: startLine + "\n"} {
+		if got, err := os.ReadFile(f); err != nil || string(got) != want {
+			t.Errorf("%s after Start = %q, %v; want %q", filepath.Base(f), got, err, want)
 		}
+	}
+	if got, err := failedRun(e.logDir, "a", ran(3)); err != nil || !slices.Equal(got, []string{"exit status 3"}) {
+		t.Errorf("failedRun of new logs = %q, %v; want the exit status alone", got, err)
 	}
 	put(t, e.dir, "homestead-a.container", Header+"\n")
 	if err := e.Remove(context.Background(), "a"); err != nil {

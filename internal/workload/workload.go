@@ -287,7 +287,8 @@ type Engine interface {
 	// Start starts the container's unit, or restarts it if restart is true,
 	// which starts it if it is stopped. It returns once the start is queued,
 	// and does not wait for its result, which may take minutes while an
-	// image downloads: State says how the start goes.
+	// image downloads: State says how the start goes. The container gets
+	// new log files: what still runs keeps writing to the old ones.
 	Start(ctx context.Context, name string, restart bool) error
 	// State reads the container's unit.
 	State(ctx context.Context, name string) (UnitState, error)
@@ -299,6 +300,11 @@ type Engine interface {
 	// log has no line: "did not start", or "exit status N" alone. It is an
 	// error if the log cannot be read.
 	FailedRun(ctx context.Context, name string, run UnitState) ([]string, error)
+	// OpenLog opens the container's two log files, as they are now: of what
+	// they hold, the RunLog reads the last tail lines in all, Podman's
+	// first, or from the start if tail is negative. Its error wraps
+	// fs.ErrNotExist if the container has none, as before its first start.
+	OpenLog(name string, tail int) (RunLog, error)
 	// PortStart is the lowest port that a process without root may listen
 	// on; 0 where there is no such limit.
 	PortStart(ctx context.Context) (uint16, error)

@@ -83,11 +83,18 @@ var errNotK8sLine = errors.New("not a k8s-file log line (time, stream, F or P, t
 // k8sText is the text of a line of a k8s-file log: "<time> <stream> <F|P>
 // <text>". A line that is not one is errNotK8sLine.
 func k8sText(line string) (string, bool, error) {
-	f := strings.SplitN(line, " ", 4)
-	if len(f) < 4 || (f[2] != "F" && f[2] != "P") {
+	f, ok := k8sFields(line)
+	if !ok {
 		return "", false, errNotK8sLine
 	}
 	return f[3], true, nil
+}
+
+// k8sFields returns the time, stream, F or P, and text of a line of a
+// k8s-file log; ok is false for a line that is not one.
+func k8sFields(line string) (f []string, ok bool) {
+	f = strings.SplitN(line, " ", 4)
+	return f, len(f) == 4 && (f[2] == "F" || f[2] == "P")
 }
 
 // lastLines reads the end of the file at path, and returns the last

@@ -1,0 +1,331 @@
+package workload
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// LogLine is a line of a container's logs.
+type LogLine struct {
+	Podman bool      // Podman or the unit's other commands wrote it, not the container
+	Time   time.Time // when it was written; zero for Podman's, which have none
+	Text   string
+}
+
+// LogMark is something that happened between two lines of a container's
+// logs.
+type LogMark int
+
+const (
+	// MarkNone: the entry is a line.
+	MarkNone LogMark = iota
+	// MarkRestarted: the container was started again.
+	MarkRestarted
+	// MarkSkipped: lines may be missing, as when Podman starts the
+	// container's log over.
+	MarkSkipped
+	// MarkSecretsUnknown: lines are withheld, since the values they may
+	// hold aren't known now.
+	MarkSecretsUnknown
+)
+
+// LogEntry is a line, or a mark, which has no text.
+type LogEntry struct {
+	LogLine
+	Mark LogMark
+}
+
+// RunLog reads a container's two log files, those of the run they were
+// opened in: Podman's, and the container's own, on through each time Podman
+// starts that one over. One goroutine uses it at a time.
+type RunLog interface {
+	// Read returns the whole lines written since the last Read, Podman's
+	// first, as they were written: with the secrets' values, uncut, and not
+	// always valid UTF-8. It reads at most 1 MiB at a time, so there may be
+	// more: it returns no line, and not skipped, only at the end. skipped
+	// says that lines may be missing before these.
+	Read() (lines []LogLine, skipped bool, err error)
+	// Replaced says whether a start has given the container new files, which
+	// this RunLog doesn't read. What still runs may write to its files yet.
+	Replaced() (bool, error)
+	Close() error
+}
+
+// ErrNotHere is the error for a container that the node's list doesn't
+// have.
+var ErrNotHere = errors.New("workload: this node runs no such container")
+
+// maxLogText is the most bytes of text a LogEntry has.
+const maxLogText = 4096
+
+// maxPollReads bounds what one Poll reads, of an old run's files and then
+// the new one's; the next goes on from there.
+const maxPollReads = 3
+
+// Follower follows the logs of a container on this node, through its
+// restarts, with the values of its secrets blanked. One goroutine uses it at
+// a time.
+type Follower struct {
+	r    *Reconciler
+	name string
+	tail int // the lines to start with, for the next OpenLog
+
+	log       RunLog      // the files being read; nil until opened, and between two runs
+	logUses   []SecretUse // the secrets of the run it was opened in
+	unsure    bool        // no lookup has given the values it may hold, since it was opened or a lookup failed
+	restarted bool        // the last files were read to their end: new ones are another run's
+
+	// held are the entries read and not yet returned, unblanked. No more is
+	// read while there are some, as while a lookup fails.
+	held []LogEntry
+	// blank blanks every value looked up so far, pieces: a run's old files
+	// are read on after a start with new values. nil until a lookup worked.
+	blank  func([]string) []string
+	pieces []string
+	looked lookedUp // what pieces were last looked up for
+
+	invocation string // the unit's, as last read; "" if none
+	// awaited is whether a start was queued and the unit hasn't begun it:
+	// its next invocation is no restart of systemd's own.
+	awaited bool
+	unknown bool // MarkSecretsUnknown was returned, and no line since
+}
+
+// lookedUp is what a lookup of a run's values was for: a run, its secrets,
+// and its unit's state after the lines were read. While all of it stays,
+// nothing has started that could have been given other values.
+type lookedUp struct {
+	run         uint64
+	uses        []SecretUse
+	invocation  string
+	active      string
+	activeSince time.Time
+}
+
+func (l lookedUp) equal(o lookedUp) bool {
+	return l.run == o.run && slices.Equal(l.uses, o.uses) && l.invocation == o.invocation &&
+		l.active == o.active && l.activeSince.Equal(o.activeSince)
+}
+
+// Follow returns a Follower of the logs of the container name, from their
+// last tail lines, or from their start if tail is negative. It opens
+// nothing: the first Poll does. It is ErrNotHere if the node's list has no
+// such container.
+func (r *Reconciler) Follow(name string, tail int) (*Follower, error) {
+	if !r.logSecrets(name).listed {
+		return nil, ErrNotHere
+	}
+	return &Follower{r: r, name: name, tail: tail}, nil
+}
+
+// Close closes the files that are open.
+func (f *Follower) Close() error {
+	if f.log == nil {
+		return nil
+	}
+	err := f.log.Close()
+	f.log = nil
+	return err
+}
+
+// Poll looks once for what is new, and returns it: nothing, if nothing is.
+// A long log may take several. Lines whose values can't be known, since a
+// lookup fails, or the secrets changed and the container hasn't been
+// restarted, are withheld, which one MarkSecretsUnknown says. It is
+// ErrNotHere once the container has left the node's list.
+//
+// The values are looked up after the lines are read, and again whenever the
+// unit has started since: Podman gets a secret's newest value at each start,
+// so a value of the ID the list names is then the one the lines may hold.
+func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
+	secrets := f.r.logSecrets(f.name)
+	switch {
+	case !secrets.listed:
+		return nil, ErrNotHere
+	case !secrets.ok:
+		return f.withhold(), nil
+	}
+	if f.log != nil && f.unsure && !slices.Equal(f.logUses, secrets.uses) {
+		// These files may hold a value that was never looked up, and can't
+		// be now.
+		f.held = nil
+		if err := f.endRun(); err != nil {
+			return nil, err
+		}
+	}
+	if len(f.held) == 0 {
+		ok, err := f.read(secrets)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return f.withhold(), nil
+		}
+	}
+	if f.log == nil && len(f.held) == 0 {
+		return nil, nil // not started yet
+	}
+	u, err := f.r.engine.State(ctx, f.name)
+	if err != nil {
+		return nil, fmt.Errorf("workload: follow the logs of %s: %w", f.name, err)
+	}
+	f.observe(u)
+	if len(f.held) == 0 {
+		return nil, nil
+	}
+	now := lookedUp{run: secrets.run, uses: secrets.uses, invocation: u.InvocationID, active: u.Active, activeSince: u.ActiveSince}
+	// While a unit starts, Podman may look up the values at any moment.
+	if f.blank == nil || u.Active == "activating" || !f.looked.equal(now) {
+		pieces, err := secretPieces(ctx, f.r.values, secrets.uses)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			f.unsure = true
+			return f.withhold(), nil
+		}
+		f.unsure = false
+		f.pieces = append(f.pieces, pieces...)
+		slices.Sort(f.pieces)
+		f.pieces = slices.Compact(f.pieces)
+		f.blank, f.looked = blankPieces(f.pieces), now
+	}
+	return f.take(), nil
+}
+
+// withhold returns the mark that says lines are withheld, once until one is
+// returned.
+func (f *Follower) withhold() []LogEntry {
+	if f.unknown {
+		return nil
+	}
+	f.unknown = true
+	return []LogEntry{{Mark: MarkSecretsUnknown}}
+}
+
+// read reads what is new into held: to the end of an old run's files, then
+// the new run's, which it opens. secrets are the container's as the Poll
+// began: ok is false if they changed while files were opened, which are then
+// left unopened, since it isn't known which run's they are.
+func (f *Follower) read(secrets logSecrets) (ok bool, err error) {
+	for range maxPollReads {
+		if f.log == nil {
+			if ok, err := f.open(secrets); err != nil || !ok || f.log == nil {
+				return ok, err
+			}
+		}
+		// Asked first: what is read next is then all an ended run wrote.
+		replaced, err := f.log.Replaced()
+		if err != nil {
+			return true, f.failed(err)
+		}
+		lines, skipped, err := f.log.Read()
+		if err != nil {
+			return true, f.failed(err)
+		}
+		if skipped {
+			f.held = append(f.held, LogEntry{Mark: MarkSkipped})
+		}
+		for _, line := range lines {
+			f.held = append(f.held, LogEntry{LogLine: line})
+		}
+		switch {
+		case !replaced:
+			return true, nil
+		case len(lines) == 0 && !skipped:
+			if err := f.endRun(); err != nil {
+				return true, err
+			}
+		}
+	}
+	return true, nil
+}
+
+// endRun closes the files of a run that a start has ended.
+func (f *Follower) endRun() error {
+	f.restarted = true
+	if err := f.Close(); err != nil {
+		return f.failed(err)
+	}
+	return nil
+}
+
+// open opens the files of the container's run, whose secrets are secrets,
+// if it has any: ok is false if that changed meanwhile.
+func (f *Follower) open(secrets logSecrets) (ok bool, err error) {
+	log, err := f.r.engine.OpenLog(f.name, f.tail)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil // the container was never started
+	}
+	if err != nil {
+		return true, f.failed(err)
+	}
+	if now := f.r.logSecrets(f.name); !now.ok || now.run != secrets.run || !slices.Equal(now.uses, secrets.uses) {
+		if err := log.Close(); err != nil {
+			return true, f.failed(err)
+		}
+		return false, nil
+	}
+	f.log, f.logUses, f.unsure, f.tail = log, secrets.uses, true, -1
+	if f.restarted {
+		f.held = append(f.held, LogEntry{Mark: MarkRestarted})
+		f.restarted, f.awaited = false, true
+	}
+	return true, nil
+}
+
+// observe takes in the state of the unit, u, read after the lines held: a
+// new invocation in the same files is systemd's own restart, unless it is
+// the start that made them.
+func (f *Follower) observe(u UnitState) {
+	last := f.invocation
+	f.invocation = strings.Trim(u.InvocationID, "0")
+	if last == f.invocation {
+		return
+	}
+	if last == "" {
+		// A unit that isn't running, whose logs are new, has a start queued.
+		f.awaited = u.Active != "activating" && !isRunning(u.Active)
+		return
+	}
+	if !f.awaited {
+		f.held = append(f.held, LogEntry{Mark: MarkRestarted})
+	}
+	f.awaited = false
+}
+
+// take returns the entries held, blanked whole, then made valid UTF-8 and
+// cut to maxLogText.
+func (f *Follower) take() []LogEntry {
+	entries := f.held
+	f.held, f.unknown = nil, false
+	texts := make([]string, len(entries))
+	for i, e := range entries {
+		texts[i] = e.Text
+	}
+	for i, text := range f.blank(texts) {
+		entries[i].Text = cut(strings.ToValidUTF8(text, "\uFFFD"), maxLogText)
+	}
+	return entries
+}
+
+// cut returns at most the first n bytes of s, ending on a character.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return strings.Clone(s[:n]) // not keeping all of s
+}
+
+func (f *Follower) failed(err error) error {
+	return fmt.Errorf("workload: follow the logs of %s: %w", f.name, err)
+}

@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode"
 
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/devices"
@@ -94,11 +93,13 @@ type Reconciler struct {
 	running           atomic.Bool   // whether Run runs
 
 	mu       sync.Mutex
-	list     []Spec         // the containers the node is to run
-	listed   bool           // whether SetList has been called
-	checks   []doctor.Check // the Doctor's latest checks
-	checked  bool           // whether SetChecks has been called
-	statuses []Status       // as the last pass found them, sorted by name
+	list     []Spec            // the containers the node is to run
+	listed   bool              // whether SetList has been called
+	checks   []doctor.Check    // the Doctor's latest checks
+	checked  bool              // whether SetChecks has been called
+	statuses []Status          // as the last pass found them, sorted by name
+	runs     uint64            // the starts given to units since the daemon started, of every container
+	logRuns  map[string]logRun // what each container's logs may hold, by container (LogSecrets)
 
 	// Only Run's goroutine uses the rest.
 	containers map[string]*container // what the passes remember of each container
@@ -153,6 +154,15 @@ type container struct {
 	secrets []SecretUse
 }
 
+// logRun is what the reconciler says of the run whose logs a container has
+// (LogSecrets).
+type logRun struct {
+	written bool        // whether the last Write of its file worked, and none of other uses has begun since
+	uses    []SecretUse // the uses that file was written with
+	due     bool        // whether a restart of its unit is due, or a start being given
+	run     uint64      // Reconciler.runs as of the last start given to its unit; 0 if none
+}
+
 // failure is what one run of a container's unit that failed shows.
 type failure struct {
 	invocation string // the run's invocation ID
@@ -178,6 +188,7 @@ func NewReconciler(e Engine, s Storage, v SecretValues, c clock.Clock, log *slog
 		due:               make(chan struct{}, 1),
 		containers:        map[string]*container{},
 		reloadDue:         true,
+		logRuns:           map[string]logRun{},
 	}
 }
 
@@ -322,6 +333,50 @@ func (r *Reconciler) NamesSecret(name string) (named, listed bool) {
 	return false, r.listed
 }
 
+// LogSecrets returns the secrets whose values the logs of the container name
+// may hold, and the number of its run, which rises at each start the
+// reconciler gives its unit. ok is false while that isn't known: until its
+// file is written with the uses the list names, and while its unit is to be
+// restarted, or being started. It is safe to call from any goroutine.
+func (r *Reconciler) LogSecrets(name string) (uses []SecretUse, run uint64, ok bool) {
+	l := r.logSecrets(name)
+	return l.uses, l.run, l.ok
+}
+
+// logSecrets is what LogSecrets returns, and whether the list has the
+// container.
+type logSecrets struct {
+	listed bool
+	uses   []SecretUse
+	run    uint64
+	ok     bool
+}
+
+func (r *Reconciler) logSecrets(name string) logSecrets {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	i := slices.IndexFunc(r.list, func(s Spec) bool { return s.Name == name })
+	if i < 0 {
+		return logSecrets{}
+	}
+	l := r.logRuns[name]
+	return logSecrets{
+		listed: true,
+		uses:   slices.Clone(l.uses),
+		run:    l.run,
+		ok:     l.written && !l.due && slices.Equal(l.uses, r.list[i].Secrets),
+	}
+}
+
+// updateLogRun changes what LogSecrets says of the container name.
+func (r *Reconciler) updateLogRun(name string, change func(l *logRun)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	l := r.logRuns[name]
+	change(&l)
+	r.logRuns[name] = l
+}
+
 // Statuses returns the status of each container, as the last pass found
 // it, sorted by name. It is a copy, and safe to call from any goroutine.
 func (r *Reconciler) Statuses() []Status {
@@ -450,6 +505,9 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			delete(r.containers, name)
 		}
 	}
+	r.mu.Lock()
+	maps.DeleteFunc(r.logRuns, func(name string, _ logRun) bool { return !listed[name] })
+	r.mu.Unlock()
 
 	installed, err := r.engine.Installed(ctx)
 	o.called(callList, err)
@@ -491,6 +549,11 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			}
 			mountedSince[s.Name] = st.Since
 		}
+		// Before the file: once it is there, systemd's own restart of the unit
+		// can give the container the new values.
+		r.updateLogRun(s.Name, func(l *logRun) {
+			l.written = l.written && slices.Equal(l.uses, s.Secrets)
+		})
 		changed, err := r.engine.Write(ctx, s)
 		if err != nil {
 			o.add(c.failed(s.Name, err.Error(), time.Time{}), fmt.Errorf("write its file: %w", err))
@@ -500,6 +563,9 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			c.restartNow()
 			r.reloadDue = true
 		}
+		r.updateLogRun(s.Name, func(l *logRun) {
+			l.written, l.uses, l.due = true, s.Secrets, c.restartDue
+		})
 		written = append(written, s.Name)
 	}
 
@@ -585,6 +651,7 @@ func (r *Reconciler) hold(ctx context.Context, name string, c *container, detail
 		return c.failed(name, err.Error(), time.Time{}), fmt.Errorf("stop its unit while it waits (%s): %w", detail, err)
 	}
 	c.restartNow()
+	r.updateLogRun(name, func(l *logRun) { l.due = true })
 	return Status{Name: name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil
 }
 
@@ -643,6 +710,10 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mou
 		return r.status(ctx, name, c, u, nil)
 	}
 	restart := c.restartDue
+	r.updateLogRun(name, func(l *logRun) {
+		r.runs++
+		l.run, l.due = r.runs, true
+	})
 	err = r.engine.Start(ctx, name, restart)
 	if err != nil && ctx.Err() != nil {
 		// Cut short because the node stops: no failure, and no start that
@@ -650,10 +721,13 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mou
 		return r.status(ctx, name, c, u, nil)
 	}
 	c.lastStart, c.startErr = now, err
+	if c.startErr == nil {
+		c.started(restart)
+	}
+	r.updateLogRun(name, func(l *logRun) { l.due = c.restartDue })
 	if c.startErr != nil {
 		return r.status(ctx, name, c, u, nil)
 	}
-	c.started(restart)
 	u, err = r.read(ctx, name, c)
 	return r.unitStatus(ctx, name, c, u, err)
 }
@@ -744,85 +818,18 @@ func withheld(u UnitState) string {
 // failed already (Reconciler.lookupFailed).
 var errLookupsFailed = errors.New("workload: a lookup of a value failed in this pass, which looks up no more")
 
-// errOtherValue is blanker's error for a lookup that gives a value of
-// another ID than the run was given: which value the run had is not known.
-var errOtherValue = errors.New("workload: the lookup gives a value of another ID than the run was given")
-
-// secretRedaction stands in a failure report for a secret's value.
-const secretRedaction = "••••"
-
-// minFileLineBlanked is the fewest characters other than white space that
-// a line of a file secret's value holds for blanker to blank it, when the
-// value has more than one line that is not blank: a shorter one, such as a
-// JSON file's { or ], would wipe those characters from the whole report. A
-// value of one such line is the secret itself, blanked however short.
-const minFileLineBlanked = 8
-
-// blanker looks up the value of each secret that uses names, once, and
-// returns blank, which returns lines with each of those values replaced by
-// secretRedaction, wherever it appears: each line of the value, since a log
-// splits one that spans lines. The values live only as long as blank. Its
-// error is the lookup's, if one fails, a *ValueLostError among them; after
-// one fails, but for a lost value, the pass looks up no more, and it is
-// errLookupsFailed (Reconciler.lookupFailed). It is errOtherValue for a
-// lookup that gives a value of another ID than uses names, as on a node
-// that holds a store between a secret's change and its new list. A line of
-// a value that holds only white space is not blanked, nor, in a file's value
-// of more than one other line, a line with fewer than minFileLineBlanked
-// characters other than white space, nor a value printed encoded, as in
-// base64, which is not found.
+// blanker is Blanker, by the pass's rule: after a lookup fails, but for a
+// lost value, the pass looks up no more, and it is errLookupsFailed
+// (Reconciler.lookupFailed).
 func (r *Reconciler) blanker(ctx context.Context, uses []SecretUse) (func(lines []string) []string, error) {
-	var pieces []string
-	for _, use := range uses {
-		if r.lookupFailed {
-			return nil, errLookupsFailed
-		}
-		value, valueID, err := r.values.Value(ctx, use.Name)
-		if err != nil {
-			if _, lost := errors.AsType[*ValueLostError](err); !lost {
-				r.lookupFailed = true
-			}
-			return nil, err
-		}
-		if valueID != use.ValueID {
-			return nil, errOtherValue
-		}
-		var lines []string // the value's, but for blank ones
-		for line := range strings.Lines(string(value)) {
-			if line = strings.TrimRight(line, "\r\n"); nonSpace(line) > 0 {
-				lines = append(lines, line)
-			}
-		}
-		if use.File && len(lines) > 1 {
-			lines = slices.DeleteFunc(lines, func(line string) bool { return nonSpace(line) < minFileLineBlanked })
-		}
-		pieces = append(pieces, lines...)
+	if len(uses) > 0 && r.lookupFailed {
+		return nil, errLookupsFailed
 	}
-	// Where two start at the same place, the longer is replaced.
-	slices.SortFunc(pieces, func(a, b string) int { return len(b) - len(a) })
-	oldNew := make([]string, 0, 2*len(pieces))
-	for _, piece := range pieces {
-		oldNew = append(oldNew, piece, secretRedaction)
+	blank, err := Blanker(ctx, r.values, uses)
+	if _, lost := errors.AsType[*ValueLostError](err); err != nil && !lost && !errors.Is(err, errOtherValue) {
+		r.lookupFailed = true
 	}
-	replacer := strings.NewReplacer(oldNew...)
-	return func(lines []string) []string {
-		out := make([]string, len(lines))
-		for i, line := range lines {
-			out[i] = replacer.Replace(line)
-		}
-		return out
-	}, nil
-}
-
-// nonSpace returns how many characters of s are other than white space.
-func nonSpace(s string) int {
-	n := 0
-	for _, c := range s {
-		if !unicode.IsSpace(c) {
-			n++
-		}
-	}
-	return n
+	return blank, err
 }
 
 // unreadable is the detail of a failed unit whose run's log cannot be

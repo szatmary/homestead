@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -46,11 +47,12 @@ type Engine struct {
 	noUnit          map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
 	startsTo        map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
 	failures        map[string]failedRun          // by container
+	logs            map[string]*logFiles          // the log files at each container's paths
 	portStart       uint16
 	storageOutdated bool
 	failingShares   []string // the shares DevicesCheck fails
 	portErr         error    // what PortStart returns besides
-	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "StartStorageClient", "RestartStorageClient", "Refusals"
+	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "StartStorageClient", "RestartStorageClient", "Refusals"
 	during          map[string]func(ctx context.Context) error
 	devices         []devices.Device    // what Devices returns
 	secrets         map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
@@ -82,6 +84,7 @@ func New(c clock.Clock) *Engine {
 		noUnit:      map[string]workload.Refusal{},
 		startsTo:    map[string]string{},
 		failures:    map[string]failedRun{},
+		logs:        map[string]*logFiles{},
 		during:      map[string]func(context.Context) error{},
 	}
 }
@@ -156,6 +159,7 @@ func (e *Engine) Remove(ctx context.Context, name string) error {
 	delete(e.folders, name)
 	delete(e.namesSecret, name)
 	delete(e.units, name)
+	delete(e.logs, name)
 	return nil
 }
 
@@ -204,7 +208,8 @@ func (e *Engine) Reload(ctx context.Context) error {
 }
 
 // Start leaves the unit active from the clock's time, or in the state
-// SetStartsTo set for it, with its ActiveSince as it was.
+// SetStartsTo set for it, with its ActiveSince as it was. The container has
+// new, empty log files.
 func (e *Engine) Start(ctx context.Context, name string, restart bool) error {
 	call := "Start " + name
 	if restart {
@@ -225,6 +230,7 @@ func (e *Engine) Start(ctx context.Context, name string, restart bool) error {
 	}
 	u.SystemdRestarts = 0
 	e.units[name] = u
+	e.logs[name] = &logFiles{}
 	return nil
 }
 
@@ -689,3 +695,106 @@ func (v *Values) Asked() []string {
 	v.asked = nil
 	return asked
 }
+
+// logFiles is a container's pair of log files, as a RunLog reads them.
+type logFiles struct {
+	parts [][]workload.LogLine // what they hold, in order; a rollover, whose earlier lines are lost, begins each but the first
+}
+
+// AppendLog adds lines to the log files the container name has now, giving
+// it new ones if it has none.
+func (e *Engine) AppendLog(name string, lines ...workload.LogLine) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	l, ok := e.logs[name]
+	if !ok {
+		l = &logFiles{}
+		e.logs[name] = l
+	}
+	if len(l.parts) == 0 {
+		l.parts = [][]workload.LogLine{nil}
+	}
+	last := len(l.parts) - 1
+	l.parts[last] = append(l.parts[last], lines...)
+}
+
+// RollLog has Podman start the container's log over: a RunLog that reads on
+// says that lines were skipped.
+func (e *Engine) RollLog(name string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.logs[name].parts = append(e.logs[name].parts, nil)
+}
+
+// OpenLog opens the container's log files, which a start or AppendLog gave
+// it. Without a rollover, a tail is of all their lines, Podman's first.
+func (e *Engine) OpenLog(name string, tail int) (workload.RunLog, error) {
+	if err := e.call(context.Background(), "OpenLog "+name); err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	files, ok := e.logs[name]
+	if !ok {
+		return nil, fmt.Errorf("workloadtest: the logs of %s: %w", name, fs.ErrNotExist)
+	}
+	l := &runLog{e: e, name: name, files: files}
+	if tail < 0 {
+		return l, nil
+	}
+	if l.part = max(0, len(files.parts)-1); l.part < len(files.parts) {
+		l.next = len(files.parts[l.part])
+		lines := podmanFirst(files.parts[l.part])
+		l.tail = lines[max(0, len(lines)-tail):]
+	}
+	return l, nil
+}
+
+// podmanFirst returns lines, Podman's before the container's.
+func podmanFirst(lines []workload.LogLine) []workload.LogLine {
+	return slices.SortedStableFunc(slices.Values(lines), func(a, b workload.LogLine) int {
+		switch {
+		case a.Podman == b.Podman:
+			return 0
+		case a.Podman:
+			return -1
+		}
+		return 1
+	})
+}
+
+// runLog reads files, those the container name of e had as it was opened.
+type runLog struct {
+	e          *Engine
+	name       string
+	files      *logFiles
+	tail       []workload.LogLine // what the first Read gives
+	part, next int                // the line to read next
+}
+
+func (l *runLog) Read() (lines []workload.LogLine, skipped bool, err error) {
+	l.e.mu.Lock()
+	defer l.e.mu.Unlock()
+	if len(l.tail) > 0 {
+		lines, l.tail = l.tail, nil
+		return lines, false, nil
+	}
+	if l.part >= len(l.files.parts) {
+		return nil, false, nil
+	}
+	if l.next == len(l.files.parts[l.part]) && l.part+1 < len(l.files.parts) {
+		l.part, l.next, skipped = l.part+1, 0, true
+	}
+	lines = podmanFirst(l.files.parts[l.part][l.next:])
+	l.next += len(lines)
+	return lines, skipped, nil
+}
+
+func (l *runLog) Replaced() (bool, error) {
+	l.e.mu.Lock()
+	defer l.e.mu.Unlock()
+	now, ok := l.e.logs[l.name]
+	return ok && now != l.files, nil
+}
+
+func (l *runLog) Close() error { return nil }

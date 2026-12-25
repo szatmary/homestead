@@ -504,8 +504,8 @@ func (e *engine) Reload(ctx context.Context) error {
 	})
 }
 
-// Start empties the container's two logs, so that what they hold is of this
-// run alone (conmon appends to the container's log), then starts the unit, or
+// Start gives the container two new log files (newLogs), so that what they
+// hold is of this run alone (conmon appends to the container's log), then starts the unit, or
 // restarts it if restart is true. If the container's file names no folder of
 // secret files, it deletes the one an earlier definition left
 // (removeSecretFiles).
@@ -526,10 +526,8 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", e.logDir, err)
 	}
-	for _, path := range []string{runLogPath(e.logDir, name), containerLogPath(e.logDir, name)} {
-		if err := os.WriteFile(path, nil, 0o600); err != nil {
-			return fmt.Errorf("empty %s: %w", filepath.Base(path), err)
-		}
+	if err := newLogs(e.logDir, name); err != nil {
+		return err
 	}
 	return e.withSystemd(ctx, func(s systemd) error {
 		verb, job := "start", s.StartUnitContext
@@ -704,6 +702,15 @@ func (e *engine) FailedRun(ctx context.Context, name string, run workload.UnitSt
 		return nil, fmt.Errorf("read why %s failed: %w", unitName(name), err)
 	}
 	return lines, nil
+}
+
+// OpenLog opens the container's two logs.
+func (e *engine) OpenLog(name string, tail int) (workload.RunLog, error) {
+	l, err := openRunLog(e.logDir, name, tail)
+	if err != nil {
+		return nil, fmt.Errorf("open the logs of %s: %w", name, err)
+	}
+	return l, nil
 }
 
 // PortStart reads the lowest port that a process without root may listen on.
