@@ -121,15 +121,15 @@ func (c *Core) fromServices() http.Handler {
 // intoServices serves another node's MirrorService call to this node's
 // services, under servicesPrefix, and its KVService or LogService call, if
 // the calling node holds the store: a worker's certificate can't read the
-// containers' secret values, nor their kept logs. It must be served behind the peer checks
-// (transport.RequireNode), which name the caller. The call goes to the
-// services through their port's client, which sends the token, naming the
-// caller in services.CallerNodeHeader. A KVService or LogService call from
-// a node that holds no store, which no node's daemon makes, is PermissionDenied, and
-// logged at Warn, naming the node; a call of any other service is
-// PermissionDenied; one the services can't be reached for, Unavailable,
-// and logged once until its error changes, and again once a call is
-// answered.
+// containers' secret values, nor their kept logs. It must be served behind
+// the peer checks (transport.RequireNode), which name the caller. The call
+// goes to the services through their port's client, which sends the token,
+// naming the caller in services.CallerNodeHeader. A KVService or LogService
+// call from a node that holds no store, which no node's daemon makes, is
+// PermissionDenied, and logged at Warn, naming the node; a call of any other
+// service is PermissionDenied; one the services can't be reached for,
+// Unavailable, and logged once until its error changes, and again once a call
+// is answered.
 func (c *Core) intoServices() http.Handler {
 	failures := failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, "")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

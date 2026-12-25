@@ -10,8 +10,8 @@ import "homestead/v1/records.proto";
 // node serves it on its one port, as Connect and as JSON over HTTPS. Its
 // messages are its own: it takes only the NodeState, Priority, WorkloadState,
 // Failover, DiskEncryption and DeviceKind enums, and the Device and LogLine
-// messages, which a node reports as it reads them, from records.proto, so that
-// replication can change without changing this API.
+// messages, which a node reports as it reads them, from records.proto, so
+// that replication can change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call
 // is allowed with no credential, and the web page says so, and offers to set
@@ -948,8 +948,8 @@ service WorkloadsService {
   // InvalidArgument when node_id is not a node ID, tail is over 5000, or
   // before comes with follow, or isn't between 1970 and 2262; Unavailable,
   // "the kept logs can't be reached now", with before alone: without it, more
-  // is then set if keep_logs is on. Like Watch, the stream may end at any time, and the caller calls
-  // Logs again.
+  // is then set if keep_logs is on. Like Watch, the stream may end at any
+  // time, and the caller calls Logs again.
   rpc Logs(WorkloadsServiceLogsRequest) returns (stream WorkloadsServiceLogsResponse);
 }
 

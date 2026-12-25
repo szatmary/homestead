@@ -9,8 +9,9 @@
      its node goes away; its folders: the paths in the container kept on the
      node it runs on, the same on every node of its list, or each a whole
      share, which it may only read; whether its logs are kept; and,
-     read-only, the settings only in its file. It edits fields in place, and calls onedit after every change, and
-     onimage, if given, once an image is entered. -->
+     read-only, the settings only in its file. It edits fields in place, and
+     calls onedit after every change, and onimage, if given, once an image is
+     entered. -->
 <script lang="ts">
   import { SvelteMap } from "svelte/reactivity";
   import type { Share, WorkloadSetting } from "../gen/homestead/v1/public_pb";

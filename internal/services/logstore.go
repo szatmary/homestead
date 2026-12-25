@@ -37,11 +37,11 @@ import (
 //
 // an owner's lines from one node, in files of records, in the order they were
 // appended: a LogLine's length as a varint, the LogLine, and the CRC-32C of
-// the LogLine, 4 bytes little-endian. <creation> and <first> are nanoseconds since
-// 1970: the container's creation, and the time of the file's first line, or
-// one past the name before it, should that line be no later, as after the
-// node's clock stepped back, so that a node's files are in the order of
-// their names.
+// the LogLine, 4 bytes little-endian. <creation> and <first> are nanoseconds
+// since 1970: the container's creation, and the time of the file's first
+// line, or one past the name before it, should that line be no later, as
+// after the node's clock stepped back, so that a node's files are in the
+// order of their names.
 
 // The limits of the kept logs.
 const (

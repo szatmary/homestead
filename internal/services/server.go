@@ -176,11 +176,10 @@ func prepare(cfg Config, d transport.Dialer) (link, error) {
 // serve serves the services on ln, over TLS with l's certificate, HTTP/2
 // alone, until ctx ends, and closes ln: behind the token check,
 // ServicesService, KVService, LogService, the cluster's registry at /v2/,
-// and for the nodes the daemon names as callers (requireCaller), MirrorService and
-// ShareService, whose streams may be compressed with zstd
-// (transport.NodeCompression).
-// Their calls to other nodes go through l's client of their daemon
-// (throughDaemon), at its host:port. cfg is checked.
+// and for the nodes the daemon names as callers (requireCaller),
+// MirrorService and ShareService, whose streams may be compressed with zstd
+// (transport.NodeCompression). Their calls to other nodes go through l's
+// client of their daemon (throughDaemon), at its host:port. cfg is checked.
 func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 	synced := newSynced(cfg.DataDir, l.daemonAddr, &http.Client{Transport: throughDaemon{token: cfg.Token, next: l.toDaemon}}, cfg.Log)
 	registry := newClusterRegistry(synced, cfg.Log)

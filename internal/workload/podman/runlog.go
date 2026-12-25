@@ -338,9 +338,9 @@ func (l *runLog) Close() error {
 }
 
 // readPodman reads at most chunk bytes of Podman's log, and returns its
-// lines, no more than limit, but for empty ones and the container IDs that Podman prints. lost
-// says that a line was dropped, or the file started over; more, that
-// something was read.
+// lines, no more than limit, but for empty ones and the container IDs that
+// Podman prints. lost says that a line was dropped, or the file started over;
+// more, that something was read.
 func (l *runLog) readPodman(chunk int64, limit workload.LogLimit) (lines []workload.LogLine, lost, more bool, err error) {
 	raw, lost, _, more, err := l.podman.read(chunk, limit)
 	for _, line := range raw {
@@ -528,10 +528,11 @@ func (f *logFile) compare() (same, exists bool, err error) {
 }
 
 // read reads at most chunk bytes, and returns the whole lines in them, no
-// more than limit, with no line ending. A line that isn't finished is left for later. over says
-// that the file was started over in place, as a smaller size or another
-// first line tells, and is read from its start; lost, that it was, or that a
-// line longer than chunk is dropped; more, that something was read.
+// more than limit, with no line ending. A line that isn't finished is left
+// for later. over says that the file was started over in place, as a smaller
+// size or another first line tells, and is read from its start; lost, that it
+// was, or that a line longer than chunk is dropped; more, that something was
+// read.
 func (f *logFile) read(chunk int64, limit workload.LogLimit) (lines []string, lost, over, more bool, err error) {
 	info, err := f.file.Stat()
 	if err != nil {

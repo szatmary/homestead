@@ -35,12 +35,12 @@ type sweep[K comparable] struct {
 	unnamed map[K]bool // the things no record named in the last sweep
 }
 
-// run sweeps (once) every sweepInterval, until ctx ends. A sweep that fails, or waits for a node that holds the store, is
-// logged at Warn when the failures start, or their error changes, and the
-// next that works at Info: nothing is lost by one, as what it would have
-// deleted waits for the next. While this node does not lead it sweeps
-// nothing: the node that leads sweeps, and a failure logged while this node
-// led is closed, at Info.
+// run sweeps (once) every sweepInterval, until ctx ends. A sweep that fails,
+// or waits for a node that holds the store, is logged at Warn when the
+// failures start, or their error changes, and the next that works at Info:
+// nothing is lost by one, as what it would have deleted waits for the next.
+// While this node does not lead it sweeps nothing: the node that leads
+// sweeps, and a failure logged while this node led is closed, at Info.
 func (s *sweep[K]) run(ctx context.Context) error {
 	tick := s.c.cfg.Clock.NewTicker(sweepInterval)
 	defer tick.Stop()

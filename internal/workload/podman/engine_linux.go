@@ -505,12 +505,13 @@ func (e *engine) Reload(ctx context.Context) error {
 }
 
 // Start gives the container two new log files, and their record (newLogs),
-// so that what they hold is of this run alone (conmon appends to the container's log), then
-// starts the unit. If restart is true, it first stops the unit, and waits for
-// that (Stop): conmon starts a full log over by renaming a new file onto its
-// path, so an old one that still ran could put its lines in the new run's
-// log. If the container's file names no folder of secret files, it deletes
-// the one an earlier definition left (removeSecretFiles).
+// so that what they hold is of this run alone (conmon appends to the
+// container's log), then starts the unit. If restart is true, it first stops
+// the unit, and waits for that (Stop): conmon starts a full log over by
+// renaming a new file onto its path, so an old one that still ran could put
+// its lines in the new run's log. If the container's file names no folder of
+// secret files, it deletes the one an earlier definition left
+// (removeSecretFiles).
 func (e *engine) Start(ctx context.Context, name string, restart bool, record *workload.LogRecord) error {
 	file, err := readOwnFile(e.dir, name)
 	if err != nil {

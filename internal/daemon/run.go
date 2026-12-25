@@ -26,22 +26,22 @@ import (
 
 // Run runs this member until ctx ends: it serves its one port, and its
 // loopback port, at which its machine pulls the registry's images
-// (registry.go), exchanges heartbeats, samples its usage, renews its certificates when they need it
-// (renewCerts), announces itself on the local network, and finds its peers
-// there (findPeers), and runs the Doctor and its containers (runDoctor,
-// runWorkloads), whose logs it sends to be kept if they are to be
-// (runLogKeeper). A member that holds a store also keeps it in step with
-// its peers' (replicator), runs the leader's housekeeping, places the
-// cluster's containers, reads the platforms of their images, sweeps the
+// (registry.go), exchanges heartbeats, samples its usage, renews its
+// certificates when they need it (renewCerts), announces itself on the local
+// network, and finds its peers there (findPeers), and runs the Doctor and its
+// containers (runDoctor, runWorkloads), whose logs it sends to be kept if
+// they are to be (runLogKeeper). A member that holds a store also keeps it in
+// step with its peers' (replicator), runs the leader's housekeeping, places
+// the cluster's containers, reads the platforms of their images, sweeps the
 // secret store and the kept logs, and claims the cluster's name, while it
 // leads (housekeep, runPlacer, runPlatformReader, newKVSweep, newLogSweep,
 // holdClusterName), keeps what it holds in memory in step with its store,
 // watches its own role (watchRole), and seals its store once it holds the
 // data key (sealStore), and runs the services container (runServices); a
 // worker follows the member list instead (followMembers), and removes the
-// services container (removeServices). Run returns nil once ctx has ended
-// and everything it started has stopped, the calls it was serving included;
-// its containers run on (spec §6.4, "Leaving").
+// services container (removeServices). Run returns nil once ctx has ended and
+// everything it started has stopped, the calls it was serving included; its
+// containers run on (spec §6.4, "Leaving").
 //
 // A member whose port listens on loopback only, which nothing on the local
 // network reaches, neither announces itself nor claims the cluster's name
@@ -278,9 +278,9 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //     folders, which this node's services keep (c.shareRouter), compressed
 //     with zstd (transport.NodeCompression); the services' MirrorService,
 //     KVService and LogService, under servicesPrefix (intoServices), and
-//     their registry, under it too (intoRegistry); and then the public services,
-//     which a member reaches the leader's through, to relay a joining
-//     node's calls (join.Server), and to forward a public API call
+//     their registry, under it too (intoRegistry); and then the public
+//     services, which a member reaches the leader's through, to relay a
+//     joining node's calls (join.Server), and to forward a public API call
 //     (api.Forwarder).
 //   - A connection of this node's services, which send
 //     transport.ServicesServerName, goes to their calls to other nodes

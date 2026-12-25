@@ -699,8 +699,8 @@ export const KVService: GenService<{
  * over the node client, and that node's daemon forwards the call to its
  * services. Services whose copy of the folder isn't in charge answer
  * Unavailable; a node that holds no store is refused; a container's name or
- * node ID that isn't one, and a time that
- * isn't after 1970, are InvalidArgument.
+ * node ID that isn't one, and a time that isn't after 1970, are
+ * InvalidArgument.
  *
  * Each owner's lines are apart, at most 100 MiB of them: the oldest go
  * first.

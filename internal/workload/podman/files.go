@@ -139,14 +139,14 @@ func logRecordPath(logDir, name string) string { return filepath.Join(logDir, na
 // render is the content of a container's file: the Header, then q, the
 // stored quadlet, without its KeepLogs= line (quadlet.WithoutKeepLogs),
 // which only the daemon reads and which must not start the container again,
-// the lines that decide when it starts (quadlet.WithoutIgnored) and those that name a secret file
-// (quadlet.WithoutSecretFiles), and with the keys that only the engine sets: its
-// own user namespace, and logs that the account can read, in dataDir, the
-// container's own capped at a megabyte (Podman reads max-size=1mb as
-// 1,000,000 bytes). It has TimeoutStartSec=900 in its [Service] section
-// unless q sets one there (quadlet.WithDefault). q must pass quadlet.Allow.
-// The Header ends with q's own line ending, as the lines added do: CRLF if
-// q's first line ends so.
+// the lines that decide when it starts (quadlet.WithoutIgnored) and those
+// that name a secret file (quadlet.WithoutSecretFiles), and with the keys
+// that only the engine sets: its own user namespace, and logs that the
+// account can read, in dataDir, the container's own capped at a megabyte
+// (Podman reads max-size=1mb as 1,000,000 bytes). It has TimeoutStartSec=900
+// in its [Service] section unless q sets one there (quadlet.WithDefault). q
+// must pass quadlet.Allow. The Header ends with q's own line ending, as the
+// lines added do: CRLF if q's first line ends so.
 //
 // The storage-client mounts the container's folders, in runDir: each Local
 // folder is bound from its own mount point (nodefiles.MountPoint), and each

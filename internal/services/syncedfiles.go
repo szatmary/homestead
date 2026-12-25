@@ -27,9 +27,9 @@ import (
 // syncedFiles is the system folder key (ociregistry.Files) in copy, this
 // node's copy in charge of it, as one server's request uses it, or one
 // KVService or LogService call (clusterRegistry.current, folderInCharge):
-// every call reaches the copy the request began with. A file open holds a session of
-// the copy of its own (storage.Session), which its Close ends; every other
-// call runs in one of its own. A READ or WRITE carries at most
+// every call reaches the copy the request began with. A file open holds a
+// session of the copy of its own (storage.Session), which its Close ends;
+// every other call runs in one of its own. A READ or WRITE carries at most
 // storage.MaxCallBytes. A call that fails as the copy closed under it, its
 // charge moved or the copy opened anew, as synced has it, fails unavailable
 // (ociregistry.ErrUnavailable).
@@ -176,8 +176,9 @@ func (f syncedFiles) Remove(name string) error {
 
 // ReadDir lists the folder name, in order of name, each entry with its
 // attributes as READDIR answers them: the registry's sweep ages each file
-// by its time, the KV's list gives it, and the kept logs go by their sizes. An entry whose attributes can't
-// be read is an error: every file of the folder is the services' own.
+// by its time, the KV's list gives it, and the kept logs go by their sizes.
+// An entry whose attributes can't be read is an error: every file of the
+// folder is the services' own.
 func (f syncedFiles) ReadDir(name string) ([]fs.DirEntry, error) {
 	resp, err := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_READDIR, Path: name})
 	if err != nil {
