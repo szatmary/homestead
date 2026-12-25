@@ -373,13 +373,15 @@ func (f *Follower) open(secrets logSecrets) (ok bool, err error) {
 
 // observe takes in the state of the unit, u, read after the lines held: a
 // new invocation in the same files is systemd's own restart, unless it is
-// the start that made them.
+// the start that made them. A unit that has none, as between the two, is
+// still of the last.
 func (f *Follower) observe(u UnitState) {
+	invocation := strings.Trim(u.InvocationID, "0")
 	last := f.invocation
-	f.invocation = strings.Trim(u.InvocationID, "0")
-	if last == f.invocation {
+	if invocation == "" || invocation == last {
 		return
 	}
+	f.invocation = invocation
 	if last == "" {
 		// A unit that isn't running, whose logs are new, has a start queued.
 		f.awaited = u.Active != "activating" && !isRunning(u.Active)

@@ -651,3 +651,24 @@ func TestFailedRunOfUnknownValues(t *testing.T) {
 		}
 	})
 }
+
+// A unit between two invocations, or stopped, has none: systemd's restart
+// is one mark, and a stop is none.
+func TestFollowNoInvocationBetweenTwo(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		f := x.follow(10, spec("a", 1))
+		x.invocation(run1)
+		x.print("one")
+		x.wantPoll(f, "one")
+		x.invocation("")
+		x.print("stopping")
+		x.wantPoll(f, "stopping")
+		x.invocation(run2)
+		x.print("two")
+		x.wantPoll(f, "two", restarted)
+		x.invocation("00000000000000000000000000000000")
+		x.print("stopped")
+		x.wantPoll(f, "stopped")
+		x.wantPoll(f)
+	})
+}
