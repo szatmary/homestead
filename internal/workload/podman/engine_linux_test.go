@@ -218,11 +218,11 @@ func TestStartAndRestartUseReplace(t *testing.T) {
 	sd := &fakeSystemd{props: map[string]map[string]any{}}
 	e := testEngine(t, t.TempDir(), sd)
 	ctx := context.Background()
-	if err := e.Start(ctx, "a", false); err != nil {
+	if err := e.Start(ctx, "a", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	sd.props["homestead-a.service"] = loadedUnit("active", "success")
-	if err := e.Start(ctx, "a", true); err != nil {
+	if err := e.Start(ctx, "a", true, nil); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"start homestead-a.service replace",
@@ -238,7 +238,7 @@ func TestStartDoesNotWait(t *testing.T) {
 	e := testEngine(t, t.TempDir(), &sd.fakeSystemd)
 	e.connect = func(context.Context) (systemd, error) { return sd, nil }
 	done := make(chan error, 1)
-	go func() { done <- e.Start(context.Background(), "a", false) }()
+	go func() { done <- e.Start(context.Background(), "a", false, nil) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -908,7 +908,7 @@ func TestStartMakesNewLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer old.Close()
-	if err := e.Start(context.Background(), "a", false); err != nil {
+	if err := e.Start(context.Background(), "a", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := old.WriteString("the old process\n"); err != nil {
@@ -976,7 +976,7 @@ func TestRestartMakesNewLogsOnceStopped(t *testing.T) {
 				started = true
 				wantOld("as the start is queued", false)
 			}
-			err := e.Start(context.Background(), "a", true)
+			err := e.Start(context.Background(), "a", true, nil)
 			if (err != nil) != stopFails || started == stopFails {
 				t.Errorf("Start = %v, and queued a start %v; want an error %v, a start %v", err, started, stopFails, !stopFails)
 			}
@@ -1032,7 +1032,7 @@ func TestStartDeletesSecretFilesTheFileNoLongerKeeps(t *testing.T) {
 						t.Errorf("the folder as the job is queued: %v, want gone %v", err, tc.gone || restart)
 					}
 				}
-				if err := e.Start(context.Background(), "a", restart); err != nil {
+				if err := e.Start(context.Background(), "a", restart, nil); err != nil {
 					t.Fatal(err)
 				}
 				if !queued {

@@ -37,23 +37,67 @@ const (
 )
 
 // newLogs gives the container name new log files in dir, in place of those
-// it has, once the unit has stopped (engine.Start). A runLog open on the old
-// ones can still read them to their end.
-// Podman's is replaced first, which tells a start from Podman starting the
-// container's own over (runLog.rolled).
-func newLogs(dir, name string) error {
-	for _, log := range []struct{ path, content string }{
-		{runLogPath(dir, name), ""},
-		{containerLogPath(dir, name), startLine + "\n"},
-	} {
-		if err := os.Remove(log.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("remove the last run's %s: %w", filepath.Base(log.path), err)
+// it has, once the unit has stopped (engine.Start), and record, if it isn't
+// nil, as theirs. A runLog open on the old ones can still read them to their
+// end.
+//
+// The old files are gone, on the disk too, before their record changes, so
+// that no crash leaves the new one beside them. Podman's is made first, which
+// tells a start from Podman starting the container's own over
+// (runLog.rolled).
+func newLogs(dir, name string, record *workload.LogRecord) error {
+	podman, app := runLogPath(dir, name), containerLogPath(dir, name)
+	for _, path := range []string{podman, app} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove the last run's %s: %w", filepath.Base(path), err)
 		}
+	}
+	if record != nil {
+		if err := syncDir(dir); err != nil {
+			return fmt.Errorf("remove the last run's logs: %w", err)
+		}
+		if err := writeLogRecord(dir, name, *record); err != nil {
+			return err
+		}
+	}
+	for _, log := range []struct{ path, content string }{{podman, ""}, {app, startLine + "\n"}} {
 		if err := os.WriteFile(log.path, []byte(log.content), 0o600); err != nil {
 			return fmt.Errorf("make %s: %w", filepath.Base(log.path), err)
 		}
 	}
 	return nil
+}
+
+func writeLogRecord(dir, name string, record workload.LogRecord) error {
+	b, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("encode what the logs of %s are of: %w", name, err)
+	}
+	return replaceFile(logRecordPath(dir, name), b)
+}
+
+func readLogRecord(dir, name string) (*workload.LogRecord, error) {
+	path := logRecordPath(dir, name)
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	record := &workload.LogRecord{}
+	if err := json.Unmarshal(b, record); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return record, nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
 
 // runLog is the workload.RunLog of a container's two log files.

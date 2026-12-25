@@ -1,6 +1,7 @@
 package workload
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -100,6 +101,8 @@ type Reconciler struct {
 	statuses []Status          // as the last pass found them, sorted by name
 	runs     uint64            // the starts given to units since the daemon started, of every container
 	logRuns  map[string]logRun // what each container's logs may hold, by container (LogSecrets)
+	given    map[string]given  // the listed containers' LogRecords
+	givens   uint64            // the last given.id
 
 	// Only Run's goroutine uses the rest.
 	containers map[string]*container // what the passes remember of each container
@@ -146,12 +149,12 @@ type container struct {
 	// that each run is read once; nil if none was, or its read failed. It
 	// lasts as long as the container is in the list (spec §5.11).
 	failure *failure
-	// secrets are the secrets it names, as the list last gave it, with the
-	// IDs of their values (blanker). Before a list there are none: a pass
-	// with no list runs only a container whose file names none, so no log
-	// of a run given a value is read before the list says which
-	// (runInstalled).
-	secrets []SecretUse
+	// record is what a start of it keeps beside its logs, as the list last
+	// gave it: its secrets, with the IDs of their values, among them
+	// (blanker). It is nil before a list: a pass with no list runs only a
+	// container whose file names no secret, so no log of a run given a value
+	// is read before the list says which (runInstalled).
+	record *LogRecord
 }
 
 // logRun is what the reconciler says of the run whose logs a container has
@@ -161,6 +164,31 @@ type logRun struct {
 	uses    []SecretUse // the uses that file was written with
 	due     bool        // whether a restart of its unit is due, or a start being given
 	run     uint64      // Reconciler.runs as of the last start given to its unit; 0 if none
+	files   *LogRecord  // what is kept beside the log files; nil if nothing is
+	unread  bool        // files couldn't be read
+}
+
+// holdsLinesOf says whether the log files are known to hold no lines but
+// those of the container want is of, given want's secrets. Files with no
+// record were made before records were kept: only a container with no secrets
+// is taken to have made them.
+func (l logRun) holdsLinesOf(want LogRecord) bool {
+	switch {
+	case l.unread:
+		return false
+	case l.files == nil:
+		return len(want.Secrets) == 0
+	}
+	return l.files.equal(want)
+}
+
+// given is the LogRecord that the list gives a container, and which it is:
+// each time it changes it has a new id. before is the id of the one it
+// replaced; 0 if the container was not listed then, or was another of the
+// name.
+type given struct {
+	record     LogRecord
+	id, before uint64
 }
 
 // failure is what one run of a container's unit that failed shows.
@@ -189,6 +217,7 @@ func NewReconciler(e Engine, s Storage, v SecretValues, c clock.Clock, log *slog
 		containers:        map[string]*container{},
 		reloadDue:         true,
 		logRuns:           map[string]logRun{},
+		given:             map[string]given{},
 	}
 }
 
@@ -199,6 +228,20 @@ func NewReconciler(e Engine, s Storage, v SecretValues, c clock.Clock, log *slog
 func (r *Reconciler) SetList(specs []Spec) {
 	r.mu.Lock()
 	r.list, r.listed = slices.Clone(specs), true
+	last := r.given
+	r.given = make(map[string]given, len(specs))
+	for _, s := range specs {
+		g, ok := last[s.Name]
+		if record := s.logRecord(); !ok || !g.record.equal(record) {
+			r.givens++
+			now := given{record: record, id: r.givens}
+			if ok && g.record.Created.Equal(record.Created) {
+				now.before = g.id
+			}
+			g = now
+		}
+		r.given[s.Name] = g
+	}
 	r.mu.Unlock()
 	r.wake()
 }
@@ -336,8 +379,10 @@ func (r *Reconciler) NamesSecret(name string) (named, listed bool) {
 // LogSecrets returns the secrets whose values the logs of the container name
 // may hold, and the number of its run, which rises at each start the
 // reconciler gives its unit. ok is false while that isn't known: until its
-// file is written with the uses the list names, and while its unit is to be
-// restarted, or being started. It is safe to call from any goroutine.
+// file is written with the uses the list names, while its unit is to be
+// restarted, or being started, and while its log files aren't known to be of
+// the container the list has, given those values (LogRecord). It is safe to
+// call from any goroutine.
 func (r *Reconciler) LogSecrets(name string) (uses []SecretUse, run uint64, ok bool) {
 	l := r.logSecrets(name)
 	return l.uses, l.run, l.ok
@@ -349,14 +394,17 @@ type logSecrets struct {
 	listed bool
 	uses   []SecretUse
 	run    uint64
-	ok     bool
+	// id and before are given's: a run of the container's that ended was
+	// given the values of before or id, or others that aren't known.
+	id, before uint64
+	ok         bool
 }
 
 func (r *Reconciler) logSecrets(name string) logSecrets {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	i := slices.IndexFunc(r.list, func(s Spec) bool { return s.Name == name })
-	if i < 0 {
+	g, ok := r.given[name]
+	if !ok {
 		return logSecrets{}
 	}
 	l := r.logRuns[name]
@@ -364,8 +412,22 @@ func (r *Reconciler) logSecrets(name string) logSecrets {
 		listed: true,
 		uses:   slices.Clone(l.uses),
 		run:    l.run,
-		ok:     l.written && !l.due && slices.Equal(l.uses, r.list[i].Secrets),
+		id:     g.id,
+		before: g.before,
+		ok:     l.written && !l.due && slices.Equal(l.uses, g.record.Secrets) && l.holdsLinesOf(g.record),
 	}
+}
+
+// readLogRecord takes in what is kept beside the log files of the container
+// name, and returns whether they may hold another container's lines, or
+// other values, than want says: a start is owed then.
+func (r *Reconciler) readLogRecord(name string, want LogRecord) (owed bool, err error) {
+	files, err := r.engine.LogRecord(name)
+	r.updateLogRun(name, func(l *logRun) { l.files, l.unread = files, err != nil })
+	if err != nil {
+		return false, fmt.Errorf("read what its logs are of: %w", err)
+	}
+	return files != nil && !files.equal(want), nil
 }
 
 // updateLogRun changes what LogSecrets says of the container name.
@@ -529,9 +591,10 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	start := r.portStart(ctx)
 	written := make([]string, 0, len(list)) // the containers whose files are the list's
 	mountedSince := map[string]time.Time{}  // of each one with folders
+	recordErrs := map[string]error{}        // of each one whose readLogRecord failed
 	for _, s := range list {
 		c := r.container(s.Name)
-		c.secrets = s.Secrets
+		c.record = new(s.logRecord())
 		if low := s.lowPorts(start); len(low) > 0 {
 			detail := fmt.Sprintf("port %d below %d: %s", low[0], start, doctor.FixCommand)
 			o.add(Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: c.restarts}, nil)
@@ -563,6 +626,15 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			c.restartNow()
 			r.reloadDue = true
 		}
+		// The last daemon may have written the file and stopped before the
+		// restart; or the container was made again, with the same file.
+		owed, err := r.readLogRecord(s.Name, *c.record)
+		if err != nil {
+			recordErrs[s.Name] = err
+		}
+		if owed && !c.restartDue {
+			c.restartNow()
+		}
 		r.updateLogRun(s.Name, func(l *logRun) {
 			l.written, l.uses, l.due = true, s.Secrets, c.restartDue
 		})
@@ -582,7 +654,8 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			o.add(c.failed(name, reloadErr.Error(), time.Time{}), nil)
 			continue
 		}
-		o.add(r.runUnit(ctx, name, c, mountedSince[name]))
+		st, err := r.runUnit(ctx, name, c, mountedSince[name])
+		o.add(st, cmp.Or(err, recordErrs[name]))
 	}
 	return o
 }
@@ -714,7 +787,7 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mou
 		r.runs++
 		l.run, l.due = r.runs, true
 	})
-	err = r.engine.Start(ctx, name, restart)
+	err = r.engine.Start(ctx, name, restart, c.record)
 	if err != nil && ctx.Err() != nil {
 		// Cut short because the node stops: no failure, and no start that
 		// holds the next back. The next pass reads the unit and decides.
@@ -724,12 +797,17 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mou
 	if c.startErr == nil {
 		c.started(restart)
 	}
+	var recordErr error
+	if c.record != nil {
+		_, recordErr = r.readLogRecord(name, *c.record)
+	}
 	r.updateLogRun(name, func(l *logRun) { l.due = c.restartDue })
 	if c.startErr != nil {
 		return r.status(ctx, name, c, u, nil)
 	}
 	u, err = r.read(ctx, name, c)
-	return r.unitStatus(ctx, name, c, u, err)
+	st, err := r.unitStatus(ctx, name, c, u, err)
+	return st, cmp.Or(err, recordErr)
 }
 
 // unitStatus returns the container's status from what reading its unit
@@ -784,13 +862,21 @@ func (r *Reconciler) status(ctx context.Context, name string, c *container, u Un
 // Podman's start fails for it, and its log is not read. A log that cannot
 // be read, or a unit with no run, is said, with systemd's result beside it,
 // and is tried again on the next pass; so is a run whose secrets' values
-// the lookup can't give now, whose log is not read (withheld).
+// the lookup can't give now, or aren't known (LogSecrets), whose log is not
+// read (withheld).
 func (r *Reconciler) failedDetail(ctx context.Context, name string, c *container, u UnitState) string {
 	if strings.Trim(u.InvocationID, "0") == "" {
 		return unreadable(errors.New("the unit has no invocation ID"), u)
 	}
 	if c.failure == nil || c.failure.invocation != u.InvocationID {
-		blank, err := r.blanker(ctx, c.secrets)
+		var uses []SecretUse
+		if c.record != nil {
+			if !r.logSecrets(name).ok {
+				return withheld(u)
+			}
+			uses = c.record.Secrets
+		}
+		blank, err := r.blanker(ctx, uses)
 		if lost, ok := errors.AsType[*ValueLostError](err); ok {
 			c.failure = &failure{invocation: u.InvocationID, detail: fmt.Sprintf("failed (%s): %s", u.Result, lost.Words)}
 			return c.failure.detail

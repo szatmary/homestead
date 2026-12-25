@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -24,7 +26,7 @@ func k8sLine(stream, tag, text string) string {
 func newRun(t *testing.T, appLog string) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := newLogs(dir, "a"); err != nil {
+	if err := newLogs(dir, "a", nil); err != nil {
 		t.Fatal(err)
 	}
 	write(t, containerLogPath(dir, "a"), appLog)
@@ -220,7 +222,7 @@ func TestRunLogReplaced(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer old.Close()
-	if err := newLogs(dir, "a"); err != nil {
+	if err := newLogs(dir, "a", nil); err != nil {
 		t.Fatal(err)
 	}
 	write(t, containerLogPath(dir, "a"), k8sLine("stdout", "F", "the new run"))
@@ -338,7 +340,7 @@ func TestRunLogResumeOfAnotherRun(t *testing.T) {
 			l.Read(workload.LogLimit{})
 			from := l.Position()
 			l.Close() // so that the new files may get the old ones' inodes
-			if err := newLogs(dir, "a"); err != nil {
+			if err := newLogs(dir, "a", nil); err != nil {
 				t.Fatal(err)
 			}
 			write(t, containerLogPath(dir, "a"), strings.Replace(k8sLine("stdout", "F", "one"), "20:30", "20:31", 1))
@@ -374,5 +376,46 @@ func TestRunLogReadsNoMoreThanTheLimit(t *testing.T) {
 	lines, _, err := l.Read(workload.LogLimit{Lines: 10, Bytes: 50})
 	if err != nil || len(lines) != 1 || len(lines[0].Text) != 100 {
 		t.Errorf("Read of at most 50 bytes = %q, %v; want the one line", texts(lines), err)
+	}
+}
+
+// Each start keeps the record of its logs beside them, or leaves the last
+// one's; and one that fails to leaves no logs beside the last one's.
+func TestLogRecord(t *testing.T) {
+	dir := newRun(t, k8sLine("stdout", "F", "one"))
+	want := func(want *workload.LogRecord) {
+		t.Helper()
+		got, err := readLogRecord(dir, "a")
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("the record is %+v, %v; want %+v", got, err, want)
+		}
+	}
+	want(nil)
+	record := &workload.LogRecord{
+		Created: time.Date(2026, 12, 10, 20, 30, 0, 428833518, time.UTC),
+		Secrets: []workload.SecretUse{{Name: "a/TOKEN", Target: "/run/token", ValueID: "1", File: true, Mode: 0o400}},
+	}
+	for _, r := range []*workload.LogRecord{record, nil} {
+		if err := newLogs(dir, "a", r); err != nil {
+			t.Fatal(err)
+		}
+		want(record)
+	}
+
+	write(t, containerLogPath(dir, "a"), k8sLine("stdout", "F", "with the first value"))
+	if err := os.Remove(logRecordPath(dir, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(logRecordPath(dir, "a"), "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := newLogs(dir, "a", record); err == nil {
+		t.Fatal("newLogs worked with its record not written")
+	}
+	if _, err := openRunLog(dir, "a", -1); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("openRunLog after that = %v, want no logs", err)
+	}
+	if _, err := readLogRecord(dir, "a"); err == nil {
+		t.Error("a record that can't be read is no error")
 	}
 }

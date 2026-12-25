@@ -29,7 +29,7 @@ func TestEngineRunsAContainer(t *testing.T) {
 	if changed, err := e.Write(ctx, hello); err != nil || changed {
 		t.Fatalf("Write of the same file = %v, %v; want unchanged", changed, err)
 	}
-	if err := e.Start(ctx, "hello", false); err == nil {
+	if err := e.Start(ctx, "hello", false, nil); err == nil {
 		t.Fatal("Start before a Reload made the unit worked")
 	}
 	if err := e.Reload(ctx); err != nil {
@@ -38,7 +38,7 @@ func TestEngineRunsAContainer(t *testing.T) {
 	if u, err := e.State(ctx, "hello"); err != nil || u != (workload.UnitState{Found: true, Active: "inactive"}) {
 		t.Fatalf("after the Reload, the unit is %+v, %v; want found and inactive", u, err)
 	}
-	if err := e.Start(ctx, "hello", true); err != nil {
+	if err := e.Start(ctx, "hello", true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if u := e.Unit("hello"); u.Active != "active" || !u.ActiveSince.Equal(t0) {
@@ -90,7 +90,7 @@ func TestEngineControls(t *testing.T) {
 	before := t0.Add(-time.Hour)
 	e.Install(workload.Spec{Name: "crashing", Quadlet: []byte("[Container]\nImage=x\n")}, workload.UnitState{Found: true, Active: "failed", ActiveSince: before, SystemdRestarts: 3})
 	e.SetStartsTo("crashing", "failed")
-	if err := e.Start(ctx, "crashing", false); err != nil {
+	if err := e.Start(ctx, "crashing", false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if u := e.Unit("crashing"); u.Active != "failed" || !u.ActiveSince.Equal(before) || u.SystemdRestarts != 0 {

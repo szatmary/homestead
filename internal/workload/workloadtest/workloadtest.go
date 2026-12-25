@@ -49,10 +49,12 @@ type Engine struct {
 	failures        map[string]failedRun          // by container
 	logsMade        int                           // how many pairs of log files there were
 	logs            map[string]*logFiles          // the log files at each container's paths
+	logRecords      map[string]workload.LogRecord // what is kept beside them
 	portStart       uint16
 	storageOutdated bool
 	failingShares   []string // the shares DevicesCheck fails
 	portErr         error    // what PortStart returns besides
+	logRecordErr    error    // what LogRecord returns, and nothing else
 	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "ResumeLog a", "Replaced a", "StartStorageClient", "RestartStorageClient", "Refusals"
 	during          map[string]func(ctx context.Context) error
 	devices         []devices.Device    // what Devices returns
@@ -86,6 +88,7 @@ func New(c clock.Clock) *Engine {
 		startsTo:    map[string]string{},
 		failures:    map[string]failedRun{},
 		logs:        map[string]*logFiles{},
+		logRecords:  map[string]workload.LogRecord{},
 		during:      map[string]func(context.Context) error{},
 	}
 }
@@ -161,6 +164,7 @@ func (e *Engine) Remove(ctx context.Context, name string) error {
 	delete(e.namesSecret, name)
 	delete(e.units, name)
 	delete(e.logs, name)
+	delete(e.logRecords, name)
 	return nil
 }
 
@@ -211,7 +215,7 @@ func (e *Engine) Reload(ctx context.Context) error {
 // Start leaves the unit active from the clock's time, or in the state
 // SetStartsTo set for it, with its ActiveSince as it was. The container has
 // new, empty log files.
-func (e *Engine) Start(ctx context.Context, name string, restart bool) error {
+func (e *Engine) Start(ctx context.Context, name string, restart bool, record *workload.LogRecord) error {
 	call := "Start " + name
 	if restart {
 		call = "Restart " + name
@@ -232,7 +236,40 @@ func (e *Engine) Start(ctx context.Context, name string, restart bool) error {
 	u.SystemdRestarts = 0
 	e.units[name] = u
 	e.logs[name] = e.newLogFiles()
+	if record != nil {
+		e.logRecords[name] = *record
+	}
 	return nil
+}
+
+// LogRecord isn't among the calls recorded.
+func (e *Engine) LogRecord(name string) (*workload.LogRecord, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.logRecordErr != nil {
+		return nil, e.logRecordErr
+	}
+	record, ok := e.logRecords[name]
+	if !ok {
+		return nil, nil
+	}
+	return &record, nil
+}
+
+// SetLogRecordError has LogRecord fail with err from now on, or no longer,
+// if err is nil.
+func (e *Engine) SetLogRecordError(err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.logRecordErr = err
+}
+
+// DropLogRecord leaves the container's logs without a record, as a daemon
+// that kept none left them.
+func (e *Engine) DropLogRecord(name string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.logRecords, name)
 }
 
 // State returns the unit of the container name, which is inactive, and not
@@ -411,13 +448,14 @@ func (e *Engine) SetChecks(checks []doctor.Check) {
 // unit, unless u is the zero UnitState: what a machine that booted has of a
 // container that ran before, or, with no unit, of one whose file was written
 // and not yet made a unit. A u that is not Found but is active is a unit
-// that runs from a file since refused.
+// that runs from a file since refused. Its logs' record is s's.
 func (e *Engine) Install(s workload.Spec, u workload.UnitState) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.files[s.Name], e.folders[s.Name], e.namesSecret[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders()), len(s.Secrets) > 0
 	if u != (workload.UnitState{}) {
 		e.units[s.Name] = u
+		e.logRecords[s.Name] = workload.LogRecord{Created: s.Created, Secrets: s.Secrets}
 	}
 }
 

@@ -70,12 +70,13 @@ func (engine) DevicesCheck(context.Context, []devices.Share) (doctor.Check, []st
 }
 
 // PortStart returns 0: there is no low-port limit where no container runs.
-func (engine) PortStart(context.Context) (uint16, error)           { return 0, nil }
-func (engine) Refusals(context.Context) (workload.Refusals, error) { return nil, errNotLinux }
-func (engine) Start(context.Context, string, bool) error           { return errNotLinux }
-func (engine) StartStorageClient(context.Context) error            { return errNotLinux }
-func (engine) StorageClientOutdated(context.Context) (bool, error) { return false, errNotLinux }
-func (engine) RestartStorageClient(context.Context) error          { return errNotLinux }
+func (engine) PortStart(context.Context) (uint16, error)                      { return 0, nil }
+func (engine) Refusals(context.Context) (workload.Refusals, error)            { return nil, errNotLinux }
+func (engine) Start(context.Context, string, bool, *workload.LogRecord) error { return errNotLinux }
+func (engine) LogRecord(string) (*workload.LogRecord, error)                  { return nil, errNotLinux }
+func (engine) StartStorageClient(context.Context) error                       { return errNotLinux }
+func (engine) StorageClientOutdated(context.Context) (bool, error)            { return false, errNotLinux }
+func (engine) RestartStorageClient(context.Context) error                     { return errNotLinux }
 func (engine) State(context.Context, string) (workload.UnitState, error) {
 	return workload.UnitState{}, errNotLinux
 }

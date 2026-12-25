@@ -133,6 +133,9 @@ func logDir(dataDir string) string { return filepath.Join(dataDir, "logs") }
 func runLogPath(logDir, name string) string       { return filepath.Join(logDir, name+".podman.log") }
 func containerLogPath(logDir, name string) string { return filepath.Join(logDir, name+".log") }
 
+// logRecordPath is the workload.LogRecord of the two, as JSON.
+func logRecordPath(logDir, name string) string { return filepath.Join(logDir, name+".run") }
+
 // render is the content of a container's file: the Header, then q, the
 // stored quadlet, without the lines that decide when it starts
 // (quadlet.WithoutIgnored) and those that name a secret file
@@ -391,9 +394,15 @@ func writeFileAt(path string, content []byte) (changed bool, err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", dir, err)
 	}
+	return true, replaceFile(path, content)
+}
+
+// replaceFile puts content at path atomically, readable by its owner alone.
+func replaceFile(path string, content []byte) error {
+	dir, file := filepath.Dir(path), filepath.Base(path)
 	tmp, err := os.CreateTemp(dir, ".homestead-*.tmp") // mode 0600
 	if err != nil {
-		return false, fmt.Errorf("write %s: %w", file, err)
+		return fmt.Errorf("write %s: %w", file, err)
 	}
 	defer os.Remove(tmp.Name()) // a no-op once renamed
 	_, werr := tmp.Write(content)
@@ -404,12 +413,12 @@ func writeFileAt(path string, content []byte) (changed bool, err error) {
 		werr = cerr
 	}
 	if werr != nil {
-		return false, fmt.Errorf("write %s: %w", file, werr)
+		return fmt.Errorf("write %s: %w", file, werr)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return false, fmt.Errorf("write %s: %w", file, err)
+		return fmt.Errorf("write %s: %w", file, err)
 	}
-	return true, nil
+	return nil
 }
 
 // removeFile deletes homestead-<name>.container from dir if Homestead wrote

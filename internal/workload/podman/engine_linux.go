@@ -399,12 +399,13 @@ func shareNames(shares []devices.Share) []string {
 	return names
 }
 
-// Remove stops the container's unit, deletes its file and its two log files.
+// Remove stops the container's unit, deletes its file and its two log files,
+// and then their record.
 func (e *engine) Remove(ctx context.Context, name string) error {
 	if err := e.remove(ctx, name); err != nil {
 		return err
 	}
-	for _, path := range []string{runLogPath(e.logDir, name), containerLogPath(e.logDir, name)} {
+	for _, path := range []string{runLogPath(e.logDir, name), containerLogPath(e.logDir, name), logRecordPath(e.logDir, name)} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove %s: %w", filepath.Base(path), err)
 		}
@@ -503,14 +504,14 @@ func (e *engine) Reload(ctx context.Context) error {
 	})
 }
 
-// Start gives the container two new log files (newLogs), so that what they
-// hold is of this run alone (conmon appends to the container's log), then
+// Start gives the container two new log files, and their record (newLogs),
+// so that what they hold is of this run alone (conmon appends to the container's log), then
 // starts the unit. If restart is true, it first stops the unit, and waits for
 // that (Stop): conmon starts a full log over by renaming a new file onto its
 // path, so an old one that still ran could put its lines in the new run's
 // log. If the container's file names no folder of secret files, it deletes
 // the one an earlier definition left (removeSecretFiles).
-func (e *engine) Start(ctx context.Context, name string, restart bool) error {
+func (e *engine) Start(ctx context.Context, name string, restart bool, record *workload.LogRecord) error {
 	file, err := readOwnFile(e.dir, name)
 	if err != nil {
 		return err
@@ -532,7 +533,7 @@ func (e *engine) Start(ctx context.Context, name string, restart bool) error {
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return fmt.Errorf("create %s: %w", e.logDir, err)
 	}
-	if err := newLogs(e.logDir, name); err != nil {
+	if err := newLogs(e.logDir, name, record); err != nil {
 		return err
 	}
 	return e.withSystemd(ctx, func(s systemd) error {
@@ -722,6 +723,11 @@ func (e *engine) ResumeLog(name string, from workload.LogPosition) (workload.Run
 		return nil, fmt.Errorf("open the logs of %s where they were left: %w", name, err)
 	}
 	return l, nil
+}
+
+// LogRecord reads the record of the container's two logs.
+func (e *engine) LogRecord(name string) (*workload.LogRecord, error) {
+	return readLogRecord(e.logDir, name)
 }
 
 // PortStart reads the lowest port that a process without root may listen on.

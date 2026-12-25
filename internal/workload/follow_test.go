@@ -3,9 +3,11 @@ package workload_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/szatmary/homestead/internal/workload"
@@ -452,5 +454,200 @@ func TestFollowLimit(t *testing.T) {
 		x.wantPoll(f, "one", "two")
 		x.wantPoll(f, "three")
 		x.wantPoll(f)
+	})
+}
+
+// nextDaemon ends the daemon, as in the middle of a call, and has another
+// run list on the same machine.
+func (x *harness) nextDaemon(list ...workload.Spec) {
+	x.t.Helper()
+	x.cancel()
+	if err := <-x.done; err != nil {
+		x.t.Fatal(err)
+	}
+	x.r = workload.NewReconciler(x.engine, x.storage, x.values, x.clock, slog.New(x.lines))
+	x.r.SetChecks(workloadtest.CanRun)
+	x.r.SetList(list)
+	x.start()
+}
+
+func untilStopped(ctx context.Context) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A daemon that stops between the write of a new value's file and the restart
+// leaves the old value in the logs, which the next one can't look up: it
+// gives none of them, and makes the restart.
+func TestFollowAfterADaemonThatOwedARestart(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		f := x.follow(-1, secretSpec("a", "a/TOKEN", "1"))
+		x.print("one")
+		x.wantPoll(f, "one")
+		x.print("with hunter2")
+		x.values.Set("a/TOKEN", "swordfish", "2")
+		x.engine.During("Restart a", untilStopped)
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "2")})
+		x.settle()
+
+		x.engine.During("Restart a", failWith(errors.New("systemd is away")))
+		x.nextDaemon(secretSpec("a", "a/TOKEN", "2"))
+		again := x.reopen(f)
+		x.wantPoll(again, unknown)
+		fresh, err := x.r.Follow("a", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.wantPoll(fresh, unknown)
+
+		x.engine.During("Restart a", nil)
+		x.after(workload.StartLimit)
+		x.print("now swordfish")
+		x.wantPoll(again, skipped, restarted, "now ••••")
+		x.wantPoll(fresh, "now ••••")
+	})
+}
+
+// A restart fails, systemd's own gives the container the new value in the old
+// files, and the value changes again: the one between is never looked up, so
+// the rest of the old files is dropped.
+func TestFollowDropsAValueBetweenTwoChanges(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		f := x.follow(10, secretSpec("a", "a/TOKEN", "1"))
+		x.print("with hunter2")
+		x.wantPoll(f, "with ••••")
+		x.changeSecret("between", "2")
+		x.invocation(run2)
+		x.print("with between")
+		x.wantPoll(f, unknown)
+		x.changeSecret("swordfish", "3")()
+		x.print("now swordfish")
+		x.wantPoll(f, restarted, "now ••••")
+	})
+}
+
+// created is s, created sec seconds after t0.
+func created(s workload.Spec, sec int) workload.Spec {
+	s.Created = t0.Add(time.Duration(sec) * time.Second)
+	return s
+}
+
+// A container made again under the name, with the same file, is started
+// again, and none of the earlier one's lines are taken for its own, neither
+// before that nor after.
+func TestFollowAContainerMadeAgain(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		old := x.follow(-1, created(spec("a", 1), 1))
+		x.print("one")
+		x.wantPoll(old, "one")
+		x.print("two")
+		var again *workload.Follower
+		// Before the pass has written anything.
+		x.engine.During("Installed", func(context.Context) error {
+			x.engine.During("Installed", nil)
+			f, err := x.r.FollowFrom("a", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			again = f
+			x.wantPoll(again, unknown)
+			x.wantPoll(old, unknown)
+			return nil
+		})
+		// And before the restart.
+		x.engine.During("Restart a", func(context.Context) error {
+			x.wantPoll(again)
+			return nil
+		})
+		x.r.SetList([]workload.Spec{created(spec("a", 1), 2)})
+		x.settle()
+		x.print("three")
+		x.wantPoll(again, "three")
+		x.wantPoll(old, restarted, "three")
+	})
+}
+
+// Going back to a list as no pass has seen another leaves the follower where
+// it is.
+func TestFollowAListTakenBack(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		f := x.follow(10, secretSpec("a", "a/TOKEN", "1"))
+		x.print("one")
+		x.wantPoll(f, "one")
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.r.SetList([]workload.Spec{secretSpec("a", "a/TOKEN", "1")})
+		x.settle()
+		x.print("two hunter2")
+		x.wantPoll(f, "two ••••")
+	})
+}
+
+// Logs with no record, as a daemon that kept none left them, are given only
+// for a container with no secrets, until its next start; those whose record
+// can't be read, for none.
+func TestFollowLogsWithNoRecord(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		x.follow(10, secretSpec("a", "a/TOKEN", "1"))
+		x.print("with an earlier value")
+		x.engine.DropLogRecord("a")
+		x.engine.Take()
+		x.nextDaemon(secretSpec("a", "a/TOKEN", "1"))
+		f, err := x.r.Follow("a", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.wantPoll(f, unknown)
+		if calls := x.engine.Take(); slices.Contains(calls, "Restart a") {
+			t.Errorf("the calls are %q: a running container was restarted", calls)
+		}
+		x.stopAndStart()
+		x.print("now hunter2")
+		x.wantPoll(f, "now ••••")
+	})
+	reconcile(t, func(x *harness) {
+		x.follow(10, spec("a", 1))
+		x.print("one")
+		x.engine.DropLogRecord("a")
+		x.nextDaemon(spec("a", 1))
+		f, err := x.r.Follow("a", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.wantPoll(f, "one")
+
+		x.engine.SetLogRecordError(errors.New("the disk is away"))
+		x.nextDaemon(spec("a", 1))
+		if f, err = x.r.Follow("a", 10); err != nil {
+			t.Fatal(err)
+		}
+		x.wantPoll(f, unknown)
+		if text := strings.Join(x.lines.Take(), "\n"); !strings.Contains(text, "the disk is away") {
+			t.Errorf("the log says %q, want why the record can't be read", text)
+		}
+		x.engine.SetLogRecordError(nil)
+		x.after(workload.PassInterval)
+		x.wantPoll(f, "one")
+	})
+}
+
+// A run that failed before its values were known shows none of its log.
+func TestFailedRunOfUnknownValues(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		x.engine.SetFailedRun("a", []string{"with an earlier value"})
+		x.engine.SetStartsTo("a", "failed")
+		x.follow(10, secretSpec("a", "a/TOKEN", "1"))
+		x.engine.SetLogRecordError(errors.New("the disk is away"))
+		x.engine.Update("a", func(u *workload.UnitState) { u.InvocationID = run2 })
+		x.after(workload.PassInterval)
+		for _, s := range x.r.Statuses() {
+			if strings.Contains(s.Detail, "earlier value") {
+				t.Errorf("the status says %q", s.Detail)
+			}
+		}
 	})
 }

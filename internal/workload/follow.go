@@ -117,11 +117,12 @@ type Follower struct {
 	// end of the last files closed.
 	done, ended LogPosition
 
-	log       RunLog      // the files being read; nil until opened, and between two runs
-	logUses   []SecretUse // the secrets of the run it was opened in; once it is closed, still those of the lines held
-	unsure    bool        // log, or the lines held, may have a value that no lookup has given: since it was opened, they were read, or a lookup failed
-	restarted bool        // the last files were read to their end: new ones are another run's
-	lost      bool        // lines of the last files may never have been read
+	log       RunLog // the files being read; nil until opened, and between two runs
+	logRun    uint64 // the run it was opened in, and
+	logGiven  uint64 // the id of its logSecrets; once it is closed, still those of the lines held
+	unsure    bool   // log, or the lines held, may have a value that no lookup has given: since it was opened, they were read, or a lookup failed
+	restarted bool   // the last files were read to their end: new ones are another run's
+	lost      bool   // lines of the last files may never have been read
 
 	// held are the entries read and not yet returned, unblanked. No more is
 	// read while there are some, as while a lookup fails.
@@ -197,7 +198,8 @@ func (f *Follower) Close() error {
 // Poll looks once for what is new, and returns it: nothing, if nothing is.
 // A long log may take several. Lines whose values can't be known, since a
 // lookup fails, or the secrets changed and the container hasn't been
-// restarted, are withheld, which one MarkSecretsUnknown says. It is
+// restarted, or its log files aren't known to be its own (LogSecrets), are
+// withheld, which one MarkSecretsUnknown says. It is
 // ErrNotHere once the container has left the node's list.
 //
 // The values are looked up after the lines are read, and again whenever the
@@ -211,9 +213,14 @@ func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
 	case !secrets.ok:
 		return f.withhold(), nil
 	}
-	if f.unsure && !slices.Equal(f.logUses, secrets.uses) {
+	switch {
+	case f.logGiven == secrets.id:
+	case f.logRun == secrets.run:
+		f.logGiven = secrets.id // the list went back to what the files are of
+	case f.unsure || f.logGiven != secrets.before:
 		// What is held, and the files, if they are open yet, may hold a value
-		// that was never looked up, and can't be now.
+		// that was never looked up, and can't be now, as one that came and
+		// went between the two; or they are another container's of the name.
 		f.held, f.unsure = nil, false
 		if f.log != nil {
 			if err := f.endRun(); err != nil {
@@ -347,13 +354,13 @@ func (f *Follower) open(secrets logSecrets) (ok bool, err error) {
 	if err != nil {
 		return true, f.failed(err)
 	}
-	if now := f.r.logSecrets(f.name); !now.ok || now.run != secrets.run || !slices.Equal(now.uses, secrets.uses) {
+	if now := f.r.logSecrets(f.name); !now.ok || now.run != secrets.run || now.id != secrets.id {
 		if err := log.Close(); err != nil {
 			return true, f.failed(err)
 		}
 		return false, nil
 	}
-	f.log, f.logUses, f.unsure, f.tail, f.from = log, secrets.uses, true, -1, ""
+	f.log, f.logRun, f.logGiven, f.unsure, f.tail, f.from = log, secrets.run, secrets.id, true, -1, ""
 	if f.lost {
 		f.held, f.lost = append(f.held, LogEntry{Mark: MarkSkipped}), false
 	}
