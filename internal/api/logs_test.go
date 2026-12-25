@@ -119,6 +119,8 @@ type logsFixture struct {
 	kept    *servicestest.Logs
 	// hangKept has the kept logs answer no call before its context ends.
 	hangKept bool
+	// keptErr, if set, is what every call of the kept logs gives.
+	keptErr error
 }
 
 func newLogsFixture(t *testing.T, logs ...*nodeLog) (*logsFixture, []uuid.UUID) {
@@ -143,6 +145,9 @@ func newLogsFixture(t *testing.T, logs ...*nodeLog) (*logsFixture, []uuid.UUID) 
 
 // readKept is Config.KeptLogs.
 func (x *logsFixture) readKept(ctx context.Context, req *pb.LogReadRequest) (*pb.LogReadResponse, error) {
+	if x.keptErr != nil {
+		return nil, x.keptErr
+	}
 	if x.hangKept {
 		select {
 		case <-ctx.Done():
@@ -597,6 +602,18 @@ func TestLogsKeptAway(t *testing.T) {
 	if took := time.Since(began); took > 3*firstLinesLimit {
 		t.Errorf("Logs took %v while the kept logs didn't answer", took)
 	}
+}
+
+// Whatever the kept logs say is wrong, the node's lines are given; a call
+// for older lines, which the kept logs alone have, says it.
+func TestLogsKeptFail(t *testing.T) {
+	x, _ := newLogsFixture(t, &nodeLog{first: []*pb.LogLine{appLine(1, "one")}})
+	x.keptErr = connect.NewError(connect.CodeInternal, "a record is damaged")
+	if got, _, _ := x.page(t, &pb.WorkloadsServiceLogsRequest{Name: "app1"}); !slices.Equal(got, []string{"a: one"}) {
+		t.Errorf("Logs = %q, want a's line", got)
+	}
+	_, err := x.callLogs(t, &pb.WorkloadsServiceLogsRequest{Name: "app1", Before: timestamppb.New(start)})
+	wantCode(t, "Logs before a time", err, connect.CodeInternal, "a record is damaged")
 }
 
 // An offline node's kept lines come after its mark; and once it answers,

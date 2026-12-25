@@ -96,9 +96,12 @@ func (s workloadsService) Logs(ctx context.Context, req *pb.WorkloadsServiceLogs
 		err := first.fill(func(before *timestamppb.Timestamp) (*pb.LogReadResponse, error) {
 			return s.readKept(readCtx, &pb.LogReadRequest{Owner: logOwner(w), NodeId: req.NodeId, Before: before})
 		})
-		away := connect.CodeOf(err) == connect.CodeUnavailable
-		if err != nil && !away {
-			return err
+		// The node's own lines are given whatever is wrong with the kept
+		// ones. That they can't be reached is no news; anything else is
+		// logged, as no caller is told it.
+		away := err != nil
+		if away && connect.CodeOf(err) != connect.CodeUnavailable && ctx.Err() == nil {
+			s.log.Warn("reading a container's kept logs failed", "container", req.GetName(), "err", err)
 		}
 		lines, more := first.merged()
 		shown = first.keptShown(lines, more)

@@ -216,7 +216,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
 	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
 	pbconnect.RegisterImagesServiceHandler(rpc, imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port})
-	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs})
+	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
 	forwarded := Forwarder(cfg.Node, cfg.Log, services)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"slices"
@@ -44,6 +45,7 @@ type workloadsService struct {
 	logs func(ctx context.Context, node uuid.UUID, name string, tail uint32, follow bool, send func([]*pb.LogLine) error) error
 	// readKept reads a page of a container's kept logs (Config.KeptLogs).
 	readKept func(ctx context.Context, req *pb.LogReadRequest) (*pb.LogReadResponse, error)
+	log      *slog.Logger // Config.Log
 }
 
 // Create stores the container's definition, with the new values of its
