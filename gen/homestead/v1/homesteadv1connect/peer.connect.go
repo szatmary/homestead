@@ -46,6 +46,8 @@ const (
 	PeerServiceMoveSyncedOffProcedure = "/homestead.v1.PeerService/MoveSyncedOff"
 	// PeerServiceIssueSetupCodeProcedure is the procedure name of the PeerService's IssueSetupCode RPC.
 	PeerServiceIssueSetupCodeProcedure = "/homestead.v1.PeerService/IssueSetupCode"
+	// PeerServiceLogProcedure is the procedure name of the PeerService's Log RPC.
+	PeerServiceLogProcedure = "/homestead.v1.PeerService/Log"
 	// MirrorServiceApplyProcedure is the procedure name of the MirrorService's Apply RPC.
 	MirrorServiceApplyProcedure = "/homestead.v1.MirrorService/Apply"
 	// MirrorServiceListingProcedure is the procedure name of the MirrorService's Listing RPC.
@@ -129,6 +131,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("IssueSetupCode"),
 			Procedure:  PeerServiceIssueSetupCodeProcedure,
+		}
+	})
+	peerServiceLogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("Log"),
+			Procedure:  PeerServiceLogProcedure,
 		}
 	})
 )
@@ -234,6 +243,15 @@ type PeerServiceClient interface {
 	// any other node refuses it with FailedPrecondition and a NotLeader
 	// detail.
 	IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error)
+	// Log streams the logs of a container that the responder runs, for
+	// WorkloadsService.Logs: first its last lines, then, with follow, an empty
+	// message, which says that those were all, the new lines as they are
+	// printed, and an empty message every 15 s. Without follow the stream ends
+	// after the last lines. The values of the container's secrets are blanked
+	// before a line is sent. Only a caller that holds the store is answered:
+	// any other is PermissionDenied. NotFound when the responder's list has no
+	// such container, also once it has left it.
+	Log(context.Context, *v1.PeerLogRequest) (PeerServiceLogClientStream, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -279,6 +297,26 @@ func (s PeerServiceMembersClientStream) Receive() (*v1.MembersResponse, error) {
 // Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
 // stream abandoned before io.EOF.
 func (s PeerServiceMembersClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// PeerServiceLogClientStream is the client stream for the PeerService's Log RPC.
+type PeerServiceLogClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PeerServiceLogClientStream) Receive() (*v1.PeerLogResponse, error) {
+	var res v1.PeerLogResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PeerServiceLogClientStream) Close() error {
 	return s.stream.Close()
 }
 
@@ -383,6 +421,15 @@ type PeerServiceHandler interface {
 	// any other node refuses it with FailedPrecondition and a NotLeader
 	// detail.
 	IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error)
+	// Log streams the logs of a container that the responder runs, for
+	// WorkloadsService.Logs: first its last lines, then, with follow, an empty
+	// message, which says that those were all, the new lines as they are
+	// printed, and an empty message every 15 s. Without follow the stream ends
+	// after the last lines. The values of the container's secrets are blanked
+	// before a line is sent. Only a caller that holds the store is answered:
+	// any other is PermissionDenied. NotFound when the responder's list has no
+	// such container, also once it has left it.
+	Log(context.Context, *v1.PeerLogRequest, PeerServiceLogServerStream) error
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -400,6 +447,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceLeaveSpec(), Handler: adapter.leave},
 		connect.Method{Spec: peerServiceMoveSyncedOffSpec(), Handler: adapter.moveSyncedOff},
 		connect.Method{Spec: peerServiceIssueSetupCodeSpec(), Handler: adapter.issueSetupCode},
+		connect.Method{Spec: peerServiceLogSpec(), Handler: adapter.log},
 	)
 }
 
@@ -430,6 +478,21 @@ func (s PeerServiceMembersServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s PeerServiceMembersServerStream) Send(res *v1.MembersResponse) error {
+	return s.stream.Send(res)
+}
+
+// PeerServiceLogServerStream is the server stream for the PeerService's Log RPC.
+type PeerServiceLogServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PeerServiceLogServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PeerServiceLogServerStream) Send(res *v1.PeerLogResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -474,6 +537,10 @@ func (UnimplementedPeerServiceHandler) MoveSyncedOff(context.Context, *v1.MoveSy
 
 func (UnimplementedPeerServiceHandler) IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.IssueSetupCode is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) Log(context.Context, *v1.PeerLogRequest, PeerServiceLogServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Log is not implemented")
 }
 
 type peerServiceClient struct {
@@ -558,6 +625,14 @@ func (c *peerServiceClient) IssueSetupCode(ctx context.Context, req *v1.IssueSet
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *peerServiceClient) Log(ctx context.Context, req *v1.PeerLogRequest) (PeerServiceLogClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, peerServiceLogSpec(), req)
+	if err != nil {
+		return PeerServiceLogClientStream{}, err
+	}
+	return PeerServiceLogClientStream{stream: stream}, nil
 }
 
 type peerServiceHandler struct{ svc PeerServiceHandler }
@@ -672,6 +747,14 @@ func (h peerServiceHandler) issueSetupCode(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h peerServiceHandler) log(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PeerLogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Log(ctx, &req, PeerServiceLogServerStream{stream: stream})
 }
 
 var (

@@ -126,6 +126,16 @@ service PeerService {
   // any other node refuses it with FailedPrecondition and a NotLeader
   // detail.
   rpc IssueSetupCode(IssueSetupCodeRequest) returns (IssueSetupCodeResponse);
+
+  // Log streams the logs of a container that the responder runs, for
+  // WorkloadsService.Logs: first its last lines, then, with follow, an empty
+  // message, which says that those were all, the new lines as they are
+  // printed, and an empty message every 15 s. Without follow the stream ends
+  // after the last lines. The values of the container's secrets are blanked
+  // before a line is sent. Only a caller that holds the store is answered:
+  // any other is PermissionDenied. NotFound when the responder's list has no
+  // such container, also once it has left it.
+  rpc Log(PeerLogRequest) returns (stream PeerLogResponse);
 }
 
 // MirrorService is how the owner of a Synced folder, the node whose copy is
@@ -379,6 +389,16 @@ message SecretValueResponse {
 // of a value the KV lost, which tells it from a responder that holds no
 // store: the caller's container shows the refusal's words.
 message SecretValueLost {}
+
+message PeerLogRequest {
+  string name = 1; // the container's
+  uint32 tail = 2; // how many lines to start with; 0 for none
+  bool follow = 3; // go on with new lines
+}
+
+message PeerLogResponse {
+  repeated LogLine lines = 1; // the next lines and marks, at most 500, with no node_id
+}
 
 message MergeRequest {
   repeated DigestEntry digest = 1; // the caller's digest

@@ -64,6 +64,7 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 		"/homestead.v1.WorkloadsService/ImageFolders":   {Access: AccessWrite},
 		"/homestead.v1.WorkloadsService/List":           read,
 		"/homestead.v1.WorkloadsService/Watch":          read,
+		"/homestead.v1.WorkloadsService/Logs":           read,
 	}
 	defined := map[string]bool{}
 	services := pb.File_homestead_v1_public_proto.Services()

@@ -115,6 +115,8 @@ const (
 	WorkloadsServiceListProcedure = "/homestead.v1.WorkloadsService/List"
 	// WorkloadsServiceWatchProcedure is the procedure name of the WorkloadsService's Watch RPC.
 	WorkloadsServiceWatchProcedure = "/homestead.v1.WorkloadsService/Watch"
+	// WorkloadsServiceLogsProcedure is the procedure name of the WorkloadsService's Logs RPC.
+	WorkloadsServiceLogsProcedure = "/homestead.v1.WorkloadsService/Logs"
 )
 
 var (
@@ -1778,6 +1780,13 @@ var (
 			Procedure:  WorkloadsServiceWatchProcedure,
 		}
 	})
+	workloadsServiceLogsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Logs"),
+			Procedure:  WorkloadsServiceLogsProcedure,
+		}
+	})
 )
 
 // WorkloadsServiceClient is a client for the homestead.v1.WorkloadsService service.
@@ -1846,6 +1855,26 @@ type WorkloadsServiceClient interface {
 	// a node, a token or a session is stored. Access: read. Like NodesService's,
 	// the stream may end at any time, and the caller calls Watch again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest) (WorkloadsServiceWatchClientStream, error)
+	// Logs streams what a container prints, and what Podman says as it runs it,
+	// from one of the nodes it is assigned to, or from all of them. First come
+	// the last lines there are now, tail in all, the nodes' merged by time, a
+	// node's Podman lines, which carry none, before the app's lines they came
+	// with; at least one message, empty if there are no lines. Without follow,
+	// the stream then ends. With it, new lines follow as they are printed, and
+	// an empty message every 15 s.
+	//
+	// A node that is offline is no error: it gives one LOG_MARK_NODE_OFFLINE,
+	// and the others go on. With follow it is tried again, and the first lines
+	// don't wait more than a moment for a node that is slow: the last lines of
+	// a node that answers later, or that the container moves to, come as they
+	// arrive. After a connection to a node broke, LOG_MARK_SKIPPED comes
+	// before its new lines.
+	//
+	// Access: read. NotFound when no container has the name, or it isn't
+	// assigned to node_id, also once that comes to be so; InvalidArgument when
+	// node_id is not a node ID, or tail is over 5000. Like Watch, the stream
+	// may end at any time, and the caller calls Logs again.
+	Logs(context.Context, *v1.WorkloadsServiceLogsRequest) (WorkloadsServiceLogsClientStream, error)
 }
 
 // NewWorkloadsServiceClient constructs a client for the homestead.v1.WorkloadsService service.
@@ -1871,6 +1900,26 @@ func (s WorkloadsServiceWatchClientStream) Receive() (*v1.WorkloadsServiceWatchR
 // Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
 // stream abandoned before io.EOF.
 func (s WorkloadsServiceWatchClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// WorkloadsServiceLogsClientStream is the client stream for the WorkloadsService's Logs RPC.
+type WorkloadsServiceLogsClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s WorkloadsServiceLogsClientStream) Receive() (*v1.WorkloadsServiceLogsResponse, error) {
+	var res v1.WorkloadsServiceLogsResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s WorkloadsServiceLogsClientStream) Close() error {
 	return s.stream.Close()
 }
 
@@ -1940,6 +1989,26 @@ type WorkloadsServiceHandler interface {
 	// a node, a token or a session is stored. Access: read. Like NodesService's,
 	// the stream may end at any time, and the caller calls Watch again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest, WorkloadsServiceWatchServerStream) error
+	// Logs streams what a container prints, and what Podman says as it runs it,
+	// from one of the nodes it is assigned to, or from all of them. First come
+	// the last lines there are now, tail in all, the nodes' merged by time, a
+	// node's Podman lines, which carry none, before the app's lines they came
+	// with; at least one message, empty if there are no lines. Without follow,
+	// the stream then ends. With it, new lines follow as they are printed, and
+	// an empty message every 15 s.
+	//
+	// A node that is offline is no error: it gives one LOG_MARK_NODE_OFFLINE,
+	// and the others go on. With follow it is tried again, and the first lines
+	// don't wait more than a moment for a node that is slow: the last lines of
+	// a node that answers later, or that the container moves to, come as they
+	// arrive. After a connection to a node broke, LOG_MARK_SKIPPED comes
+	// before its new lines.
+	//
+	// Access: read. NotFound when no container has the name, or it isn't
+	// assigned to node_id, also once that comes to be so; InvalidArgument when
+	// node_id is not a node ID, or tail is over 5000. Like Watch, the stream
+	// may end at any time, and the caller calls Logs again.
+	Logs(context.Context, *v1.WorkloadsServiceLogsRequest, WorkloadsServiceLogsServerStream) error
 }
 
 // RegisterWorkloadsServiceHandler registers svc as the homestead.v1.WorkloadsService implementation
@@ -1956,6 +2025,7 @@ func RegisterWorkloadsServiceHandler(server *connect.Server, svc WorkloadsServic
 		connect.Method{Spec: workloadsServiceImageFoldersSpec(), Handler: adapter.imageFolders},
 		connect.Method{Spec: workloadsServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: workloadsServiceWatchSpec(), Handler: adapter.watch},
+		connect.Method{Spec: workloadsServiceLogsSpec(), Handler: adapter.logs},
 	)
 }
 
@@ -1971,6 +2041,21 @@ func (s WorkloadsServiceWatchServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s WorkloadsServiceWatchServerStream) Send(res *v1.WorkloadsServiceWatchResponse) error {
+	return s.stream.Send(res)
+}
+
+// WorkloadsServiceLogsServerStream is the server stream for the WorkloadsService's Logs RPC.
+type WorkloadsServiceLogsServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s WorkloadsServiceLogsServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s WorkloadsServiceLogsServerStream) Send(res *v1.WorkloadsServiceLogsResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -2011,6 +2096,10 @@ func (UnimplementedWorkloadsServiceHandler) List(context.Context, *v1.WorkloadsS
 
 func (UnimplementedWorkloadsServiceHandler) Watch(context.Context, *v1.WorkloadsServiceWatchRequest, WorkloadsServiceWatchServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Watch is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) Logs(context.Context, *v1.WorkloadsServiceLogsRequest, WorkloadsServiceLogsServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Logs is not implemented")
 }
 
 type workloadsServiceClient struct {
@@ -2087,6 +2176,14 @@ func (c *workloadsServiceClient) Watch(ctx context.Context, req *v1.WorkloadsSer
 		return WorkloadsServiceWatchClientStream{}, err
 	}
 	return WorkloadsServiceWatchClientStream{stream: stream}, nil
+}
+
+func (c *workloadsServiceClient) Logs(ctx context.Context, req *v1.WorkloadsServiceLogsRequest) (WorkloadsServiceLogsClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, workloadsServiceLogsSpec(), req)
+	if err != nil {
+		return WorkloadsServiceLogsClientStream{}, err
+	}
+	return WorkloadsServiceLogsClientStream{stream: stream}, nil
 }
 
 type workloadsServiceHandler struct{ svc WorkloadsServiceHandler }
@@ -2193,4 +2290,12 @@ func (h workloadsServiceHandler) watch(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	return h.svc.Watch(ctx, &req, WorkloadsServiceWatchServerStream{stream: stream})
+}
+
+func (h workloadsServiceHandler) logs(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceLogsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Logs(ctx, &req, WorkloadsServiceLogsServerStream{stream: stream})
 }

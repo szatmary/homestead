@@ -1,6 +1,7 @@
 // How the page writes the API's values: sizes, percents, GPU readings,
-// times, roles, priorities, devices' kinds, containers' states, failover, images' platforms
-// and problems, and nodes the page has no name for.
+// times, roles, priorities, devices' kinds, containers' states, marks in their
+// logs, failover, images' platforms and problems, and nodes the page has no
+// name for.
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
@@ -14,7 +15,7 @@ import {
   type WorkloadPlatform,
   type WorkloadProblem,
 } from "../gen/homestead/v1/public_pb";
-import { DeviceKind, DiskEncryption, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, DiskEncryption, LogMark, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 
 const UNITS = ["B", "K", "M", "G", "T", "P", "E"] as const;
 
@@ -117,6 +118,11 @@ export function clockTime(t: Timestamp): string {
   return `${twoDigits(d.getHours())}:${twoDigits(d.getMinutes())}`;
 }
 
+// The local time of day, as HH:MM:SS.
+export function clockSeconds(t: Timestamp): string {
+  return `${clockTime(t)}:${twoDigits(timestampDate(t).getSeconds())}`;
+}
+
 // The local date, as YYYY-MM-DD.
 export function calendarDate(t: Timestamp): string {
   const d = timestampDate(t);
@@ -165,6 +171,22 @@ export function workloadStateName(state: WorkloadState): string {
       return "offline";
     case WorkloadState.UNSPECIFIED:
       throw new Error("workloadStateName: UNSPECIFIED; the API always sets a state");
+  }
+}
+
+// What happened between two lines of a container's logs, in a few words.
+export function logMarkName(mark: LogMark): string {
+  switch (mark) {
+    case LogMark.RESTARTED:
+      return "restarted";
+    case LogMark.SKIPPED:
+      return "lines skipped";
+    case LogMark.SECRETS_UNKNOWN:
+      return "secrets unknown";
+    case LogMark.NODE_OFFLINE:
+      return "node offline";
+    case LogMark.UNSPECIFIED:
+      throw new Error("logMarkName: UNSPECIFIED is a line, not a mark");
   }
 }
 

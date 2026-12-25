@@ -9,9 +9,9 @@ import "homestead/v1/records.proto";
 // The public API: what browsers, the command-line tool and scripts call. Every
 // node serves it on its one port, as Connect and as JSON over HTTPS. Its
 // messages are its own: it takes only the NodeState, Priority, WorkloadState,
-// Failover, DiskEncryption and DeviceKind enums, and the Device message, which
-// a node reports as it reads it, from records.proto, so that replication can
-// change without changing this API.
+// Failover, DiskEncryption and DeviceKind enums, and the Device and LogLine
+// messages, which a node reports as it reads them, from records.proto, so that
+// replication can change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call
 // is allowed with no credential, and the web page says so, and offers to set
@@ -918,6 +918,26 @@ service WorkloadsService {
   // a node, a token or a session is stored. Access: read. Like NodesService's,
   // the stream may end at any time, and the caller calls Watch again.
   rpc Watch(WorkloadsServiceWatchRequest) returns (stream WorkloadsServiceWatchResponse);
+  // Logs streams what a container prints, and what Podman says as it runs it,
+  // from one of the nodes it is assigned to, or from all of them. First come
+  // the last lines there are now, tail in all, the nodes' merged by time, a
+  // node's Podman lines, which carry none, before the app's lines they came
+  // with; at least one message, empty if there are no lines. Without follow,
+  // the stream then ends. With it, new lines follow as they are printed, and
+  // an empty message every 15 s.
+  //
+  // A node that is offline is no error: it gives one LOG_MARK_NODE_OFFLINE,
+  // and the others go on. With follow it is tried again, and the first lines
+  // don't wait more than a moment for a node that is slow: the last lines of
+  // a node that answers later, or that the container moves to, come as they
+  // arrive. After a connection to a node broke, LOG_MARK_SKIPPED comes
+  // before its new lines.
+  //
+  // Access: read. NotFound when no container has the name, or it isn't
+  // assigned to node_id, also once that comes to be so; InvalidArgument when
+  // node_id is not a node ID, or tail is over 5000. Like Watch, the stream
+  // may end at any time, and the caller calls Logs again.
+  rpc Logs(WorkloadsServiceLogsRequest) returns (stream WorkloadsServiceLogsResponse);
 }
 
 // WorkloadPort publishes a container port on a host port.
@@ -1252,4 +1272,16 @@ message WorkloadsServiceWatchRequest {}
 
 message WorkloadsServiceWatchResponse {
   WorkloadsView view = 1;
+}
+
+message WorkloadsServiceLogsRequest {
+  string name = 1; // the container's
+  optional string node_id = 2; // the node to read, canonical UUID text; unset for every node it is assigned to
+  uint32 tail = 3; // how many lines to start with, marks not counted, at most 5000; 0 for 500
+  bool follow = 4; // go on with new lines, rather than end after the first
+}
+
+message WorkloadsServiceLogsResponse {
+  repeated LogLine lines = 1; // the next lines and marks, at most 500, each with its node_id
+  bool more = 2; // there are kept lines from before these; never set yet, as none are kept
 }

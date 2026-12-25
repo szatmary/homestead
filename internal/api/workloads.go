@@ -34,12 +34,14 @@ import (
 // (Forwarder).
 type workloadsService struct {
 	node Node
-	auth *auth.Service // authenticates a Watch's caller again as it wakes
+	auth *auth.Service // authenticates a Watch's caller again as it wakes, and a Logs' as it sends
 	// dataDirs are the directories where Homestead keeps its own files, which
 	// a container may not mount (quadlet.Allow).
 	dataDirs []string
 	// imageFolders reads the folders an image names (Config.ImageFolders).
 	imageFolders func(ctx context.Context, image string) ([]string, error)
+	// logs reads the logs of a container on a node (Config.Logs).
+	logs func(ctx context.Context, node uuid.UUID, name string, tail uint32, follow bool, send func([]*pb.LogLine) error) error
 }
 
 // Create stores the container's definition, with the new values of its

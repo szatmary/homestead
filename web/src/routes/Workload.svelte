@@ -5,11 +5,12 @@
      up, its restarts, links to open it, and Move for a copy that waits for
      its node; below the rows, that the image's platforms are being read, or
      why they could not be, if so; each Synced folder, with how each store
-     node's copy of it stands; and the editor of its definition, which the
-     rest of the page keeps updating around. -->
+     node's copy of it stands; its logs, once Logs is pressed; and the editor
+     of its definition, which the rest of the page keeps updating around. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { flushSync, onMount } from "svelte";
+  import LogView from "../components/LogView.svelte";
   import MoveCopyDialog from "../components/MoveCopyDialog.svelte";
   import NoContainer from "../components/NoContainer.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
@@ -55,6 +56,7 @@
     return () => clearInterval(tick);
   });
 
+  let showLogs = $state(false);
   // The container as it was when the user opened the dialog, which the
   // dialog keeps until it closes, even once Watch shows the container gone.
   let removing = $state.raw<HeldWorkload | null>(null);
@@ -92,6 +94,7 @@
       {#if goesDown !== ""}<p class="hint">{goesDown}</p>{/if}
     </div>
     <div class="buttons">
+      <button type="button" aria-expanded={showLogs} onclick={() => (showLogs = !showLogs)}>Logs</button>
       <button type="button" class="danger" onclick={() => (removing = workload)}>Remove…</button>
     </div>
   </div>
@@ -160,6 +163,8 @@
       </div>
     </section>
   {/if}
+
+  {#if showLogs}<LogView {name} nodes={workload.nodes} {workloads} onclose={() => (showLogs = false)} />{/if}
 
   {#if !removed}<WorkloadEditor {workloads} {secrets} approved={store.approved} shares={view.shares} {workload} />{/if}
 {/if}

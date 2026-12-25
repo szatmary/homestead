@@ -17,6 +17,8 @@
 //   - view.go: the cluster as a node sees it, which NodesService reports;
 //   - watch.go: NodesService.Watch, and the events between two views;
 //     and how every Watch waits for its next look at its view;
+//   - logs.go: WorkloadsService.Logs, which merges the logs of a container's
+//     nodes;
 //   - convert.go: a node's facts and usage, as the API's messages.
 package api
 
@@ -161,6 +163,15 @@ type Config struct {
 	// ImageFolders reads the folders an image's configuration names from its
 	// registry, as registry.Client.Folders does: WorkloadsService.ImageFolders.
 	ImageFolders func(ctx context.Context, image string) ([]string, error)
+	// Logs has node send the logs of the container name: its last tail lines,
+	// and, with follow, then an empty send, which says that those were all,
+	// the new lines as they are printed, and an empty send now and then,
+	// until ctx ends. send, which may keep what it is given, blocks while
+	// nothing more can be taken; its error ends Logs. A node that can't be
+	// reached is ErrNodeOffline, and one that has no such container,
+	// NotFound; nil is the end of the logs without follow, and with it, of
+	// the connection: WorkloadsService.Logs.
+	Logs func(ctx context.Context, node uuid.UUID, name string, tail uint32, follow bool, send func([]*pb.LogLine) error) error
 	// Registry makes this node's own calls of the cluster's registry, which
 	// need no login: whatever host a call's URL names, it goes to the
 	// services in charge of the registry's folder. ImagesService reads and
@@ -201,7 +212,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
 	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
 	pbconnect.RegisterImagesServiceHandler(rpc, imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port})
-	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders})
+	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
 	forwarded := Forwarder(cfg.Node, cfg.Log, services)

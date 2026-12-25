@@ -27,9 +27,10 @@ curl --cacert web-ca.crt \
 - An error has an HTTP error status, and a body with Connect's code and a
   message:
   `{"code":"invalid_argument","message":"api: the node's id: \"nope\" is not a UUID: invalid UUID length: 4"}`.
-- `NodesService/Watch` and `WorkloadsService/Watch` stream their answers, which
-  curl can't read. Use a Connect client made from the proto files, such as
-  `connectrpc.com/connect` for Go or `@connectrpc/connect` for TypeScript.
+- `NodesService/Watch`, `WorkloadsService/Watch` and `WorkloadsService/Logs`
+  stream their answers, which curl can't read. Use a Connect client made from
+  the proto files, such as `connectrpc.com/connect` for Go or
+  `@connectrpc/connect` for TypeScript.
 
 ## TLS
 
@@ -168,6 +169,7 @@ its copy in charge moves; its message says why.
 | --------------------------------- | ------ | ----------------------------------------------------------------------------------------- |
 | `WorkloadsService/List`           | read   | Returns every container, and the shares.                                                  |
 | `WorkloadsService/Watch`          | read   | Streams the containers and the shares.                                                    |
+| `WorkloadsService/Logs`           | read   | Streams what a container prints, on one of its nodes or all of them.                      |
 | `WorkloadsService/Create`         | write  | Stores a new container and its secrets, for the leader to place. At most 1 MiB in all.    |
 | `WorkloadsService/Update`         | write  | Replaces a container's definition, and the values of its secrets. At most 1 MiB in all.   |
 | `WorkloadsService/Remove`         | write  | Removes a container, and its folders and secrets if asked.                                |

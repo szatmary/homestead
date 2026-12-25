@@ -8,16 +8,18 @@ import {
   SyncedState,
   WorkloadFieldsSchema,
   WorkloadSettingSchema,
+  WorkloadsServiceLogsResponseSchema,
   WorkloadsServiceWatchResponseSchema,
   type NodesServiceWatchResponse,
   type WorkloadsServiceFileFromFieldsRequest,
+  type WorkloadsServiceLogsResponse,
   type WorkloadsServiceMoveRequest,
   type WorkloadsServiceUpdateRequest,
   type WorkloadsServiceWatchResponse,
   type Workload,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
-import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, LogSource, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { Feed } from "../testing/feed";
 import {
@@ -94,6 +96,26 @@ describe("Workload", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "whoami" })).toBeTruthy();
     expect(screen.getAllByText(IMAGE).length).toBeGreaterThan(0);
     expect(screen.getByText("running 2 of 2 copies")).toBeTruthy();
+  });
+
+  it("shows the logs once Logs is pressed, and ends their call as they are closed", async () => {
+    const logs = new Feed<WorkloadsServiceLogsResponse>();
+    logs.push(create(WorkloadsServiceLogsResponseSchema, { lines: [{ source: LogSource.APP, text: "hello", nodeId: "id-1" }] }));
+    let calls = 0;
+    renderPage(viewOf(container("whoami", IMAGE, [RUNNING])), undefined, {
+      logs: (_req, ctx) => {
+        calls++;
+        return logs.serve(ctx.signal);
+      },
+    });
+    const button = await screen.findByRole("button", { name: "Logs" });
+    expect(calls).toBe(0);
+    await fireEvent.click(button);
+    expect(await screen.findByText("hello")).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("log")).toBeNull();
+    await vi.waitFor(() => expect(logs.aborted).toBe(true));
+    expect(calls).toBe(1);
   });
 
   it("has no Edit link, and no page at the hash that was the editor's", async () => {

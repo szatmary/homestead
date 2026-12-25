@@ -150,6 +150,10 @@ func (peerService) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests issue no setup codes")
 }
 
+func (peerService) Log(context.Context, *pb.PeerLogRequest, pbconnect.PeerServiceLogServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "replication tests run no containers")
+}
+
 // skewLog records the peers that markSkewed was called for.
 type skewLog struct {
 	mu    sync.Mutex

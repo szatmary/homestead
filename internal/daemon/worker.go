@@ -253,9 +253,11 @@ func sameMember(a, b nodefiles.Member) bool {
 // workerPeerService is PeerService as a worker serves it: it answers
 // heartbeats, and refuses RenewCert, Leave, MoveSyncedOff and
 // IssueSetupCode, as a node that does not lead, naming the leader
-// (join.Server). It holds no store, so it refuses the calls that carry
-// store records, Members and SecretValue, with FailedPrecondition.
+// (join.Server); and sends the logs of its containers (peerLogs). It holds
+// no store, so it refuses the calls that carry store records, Members and
+// SecretValue, with FailedPrecondition.
 type workerPeerService struct {
+	peerLogs
 	id     uuid.UUID
 	runner *membership.Runner
 	joins  *join.Server

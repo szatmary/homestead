@@ -388,6 +388,113 @@ func (DeviceKind) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{5}
 }
 
+// LogSource is who wrote a line of a container's logs.
+type LogSource int32
+
+const (
+	LogSource_LOG_SOURCE_UNSPECIFIED LogSource = 0
+	LogSource_LOG_SOURCE_APP         LogSource = 1 // the container
+	LogSource_LOG_SOURCE_PODMAN      LogSource = 2 // Podman, or the unit's other commands
+)
+
+// Enum value maps for LogSource.
+var (
+	LogSource_name = map[int32]string{
+		0: "LOG_SOURCE_UNSPECIFIED",
+		1: "LOG_SOURCE_APP",
+		2: "LOG_SOURCE_PODMAN",
+	}
+	LogSource_value = map[string]int32{
+		"LOG_SOURCE_UNSPECIFIED": 0,
+		"LOG_SOURCE_APP":         1,
+		"LOG_SOURCE_PODMAN":      2,
+	}
+)
+
+func (x LogSource) Enum() *LogSource {
+	p := new(LogSource)
+	*p = x
+	return p
+}
+
+func (x LogSource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (LogSource) Descriptor() protoreflect.EnumDescriptor {
+	return file_homestead_v1_records_proto_enumTypes[6].Descriptor()
+}
+
+func (LogSource) Type() protoreflect.EnumType {
+	return &file_homestead_v1_records_proto_enumTypes[6]
+}
+
+func (x LogSource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use LogSource.Descriptor instead.
+func (LogSource) EnumDescriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{6}
+}
+
+// LogMark is something that happened between two lines of a container's
+// logs.
+type LogMark int32
+
+const (
+	LogMark_LOG_MARK_UNSPECIFIED     LogMark = 0 // none: the entry is a line
+	LogMark_LOG_MARK_RESTARTED       LogMark = 1 // the container was started again
+	LogMark_LOG_MARK_SKIPPED         LogMark = 2 // lines may be missing, as when Podman starts a full log over
+	LogMark_LOG_MARK_SECRETS_UNKNOWN LogMark = 3 // lines are withheld: the values they may hold aren't known now
+	LogMark_LOG_MARK_NODE_OFFLINE    LogMark = 4 // the node doesn't answer; it is tried again
+)
+
+// Enum value maps for LogMark.
+var (
+	LogMark_name = map[int32]string{
+		0: "LOG_MARK_UNSPECIFIED",
+		1: "LOG_MARK_RESTARTED",
+		2: "LOG_MARK_SKIPPED",
+		3: "LOG_MARK_SECRETS_UNKNOWN",
+		4: "LOG_MARK_NODE_OFFLINE",
+	}
+	LogMark_value = map[string]int32{
+		"LOG_MARK_UNSPECIFIED":     0,
+		"LOG_MARK_RESTARTED":       1,
+		"LOG_MARK_SKIPPED":         2,
+		"LOG_MARK_SECRETS_UNKNOWN": 3,
+		"LOG_MARK_NODE_OFFLINE":    4,
+	}
+)
+
+func (x LogMark) Enum() *LogMark {
+	p := new(LogMark)
+	*p = x
+	return p
+}
+
+func (x LogMark) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (LogMark) Descriptor() protoreflect.EnumDescriptor {
+	return file_homestead_v1_records_proto_enumTypes[7].Descriptor()
+}
+
+func (LogMark) Type() protoreflect.EnumType {
+	return &file_homestead_v1_records_proto_enumTypes[7]
+}
+
+func (x LogMark) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use LogMark.Descriptor instead.
+func (LogMark) EnumDescriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{7}
+}
+
 type Disk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mount         string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"`
@@ -1933,6 +2040,85 @@ func (x *Unplaced) GetReason() string {
 	return ""
 }
 
+// LogLine is a line of a container's logs on one node, with the values of
+// the container's secrets blanked, or a mark, which has no source, time or
+// text.
+type LogLine struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Source        LogSource              `protobuf:"varint,1,opt,name=source,proto3,enum=homestead.v1.LogSource" json:"source,omitempty"` // UNSPECIFIED for a mark
+	Time          *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=time,proto3" json:"time,omitempty"`                                  // when the app wrote it; unset for Podman's lines, which carry none
+	Text          string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`                                  // at most 4 KiB
+	Mark          LogMark                `protobuf:"varint,4,opt,name=mark,proto3,enum=homestead.v1.LogMark" json:"mark,omitempty"`       // UNSPECIFIED for a line
+	NodeId        string                 `protobuf:"bytes,5,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`                // the node it is from, canonical UUID text; unset between nodes, where the callee is that node
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LogLine) Reset() {
+	*x = LogLine{}
+	mi := &file_homestead_v1_records_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LogLine) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LogLine) ProtoMessage() {}
+
+func (x *LogLine) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LogLine.ProtoReflect.Descriptor instead.
+func (*LogLine) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *LogLine) GetSource() LogSource {
+	if x != nil {
+		return x.Source
+	}
+	return LogSource_LOG_SOURCE_UNSPECIFIED
+}
+
+func (x *LogLine) GetTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Time
+	}
+	return nil
+}
+
+func (x *LogLine) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *LogLine) GetMark() LogMark {
+	if x != nil {
+		return x.Mark
+	}
+	return LogMark_LOG_MARK_UNSPECIFIED
+}
+
+func (x *LogLine) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
 var File_homestead_v1_records_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_records_proto_rawDesc = "" +
@@ -2063,7 +2249,13 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\avariant\x18\x03 \x01(\tR\avariant\";\n" +
 	"\bUnplaced\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason*p\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xc2\x01\n" +
+	"\aLogLine\x12/\n" +
+	"\x06source\x18\x01 \x01(\x0e2\x17.homestead.v1.LogSourceR\x06source\x12.\n" +
+	"\x04time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04time\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\x12)\n" +
+	"\x04mark\x18\x04 \x01(\x0e2\x15.homestead.v1.LogMarkR\x04mark\x12\x17\n" +
+	"\anode_id\x18\x05 \x01(\tR\x06nodeId*p\n" +
 	"\tNodeState\x12\x1a\n" +
 	"\x16NODE_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12NODE_STATE_PENDING\x10\x01\x12\x17\n" +
@@ -2110,7 +2302,17 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x13DEVICE_KIND_OPTICAL\x10\v\x12\x13\n" +
 	"\x0fDEVICE_KIND_KVM\x10\f\x12\x18\n" +
 	"\x14DEVICE_KIND_DMA_HEAP\x10\r\x12\x15\n" +
-	"\x11DEVICE_KIND_OTHER\x10\x0eB\xad\x01\n" +
+	"\x11DEVICE_KIND_OTHER\x10\x0e*R\n" +
+	"\tLogSource\x12\x1a\n" +
+	"\x16LOG_SOURCE_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eLOG_SOURCE_APP\x10\x01\x12\x15\n" +
+	"\x11LOG_SOURCE_PODMAN\x10\x02*\x8a\x01\n" +
+	"\aLogMark\x12\x18\n" +
+	"\x14LOG_MARK_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12LOG_MARK_RESTARTED\x10\x01\x12\x14\n" +
+	"\x10LOG_MARK_SKIPPED\x10\x02\x12\x1c\n" +
+	"\x18LOG_MARK_SECRETS_UNKNOWN\x10\x03\x12\x19\n" +
+	"\x15LOG_MARK_NODE_OFFLINE\x10\x04B\xad\x01\n" +
 	"\x10com.homestead.v1B\fRecordsProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
 var (
@@ -2125,8 +2327,8 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_records_proto_rawDescData
 }
 
-var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
@@ -2134,54 +2336,60 @@ var file_homestead_v1_records_proto_goTypes = []any{
 	(DiskEncryption)(0),           // 3: homestead.v1.DiskEncryption
 	(Failover)(0),                 // 4: homestead.v1.Failover
 	(DeviceKind)(0),               // 5: homestead.v1.DeviceKind
-	(*Disk)(nil),                  // 6: homestead.v1.Disk
-	(*Facts)(nil),                 // 7: homestead.v1.Facts
-	(*NodeRecord)(nil),            // 8: homestead.v1.NodeRecord
-	(*PodmanCheck)(nil),           // 9: homestead.v1.PodmanCheck
-	(*SecretRecord)(nil),          // 10: homestead.v1.SecretRecord
-	(*KeyWrapRecord)(nil),         // 11: homestead.v1.KeyWrapRecord
-	(*TokenRecord)(nil),           // 12: homestead.v1.TokenRecord
-	(*SessionRecord)(nil),         // 13: homestead.v1.SessionRecord
-	(*SettingRecord)(nil),         // 14: homestead.v1.SettingRecord
-	(*WorkloadRecord)(nil),        // 15: homestead.v1.WorkloadRecord
-	(*AssignmentRecord)(nil),      // 16: homestead.v1.AssignmentRecord
-	(*NodeIDs)(nil),               // 17: homestead.v1.NodeIDs
-	(*DeviceNode)(nil),            // 18: homestead.v1.DeviceNode
-	(*Device)(nil),                // 19: homestead.v1.Device
-	(*DeviceRecord)(nil),          // 20: homestead.v1.DeviceRecord
-	(*EraseRecord)(nil),           // 21: homestead.v1.EraseRecord
-	(*ShareRecord)(nil),           // 22: homestead.v1.ShareRecord
-	(*SyncedRecord)(nil),          // 23: homestead.v1.SyncedRecord
-	(*Platform)(nil),              // 24: homestead.v1.Platform
-	(*Unplaced)(nil),              // 25: homestead.v1.Unplaced
-	(*timestamppb.Timestamp)(nil), // 26: google.protobuf.Timestamp
+	(LogSource)(0),                // 6: homestead.v1.LogSource
+	(LogMark)(0),                  // 7: homestead.v1.LogMark
+	(*Disk)(nil),                  // 8: homestead.v1.Disk
+	(*Facts)(nil),                 // 9: homestead.v1.Facts
+	(*NodeRecord)(nil),            // 10: homestead.v1.NodeRecord
+	(*PodmanCheck)(nil),           // 11: homestead.v1.PodmanCheck
+	(*SecretRecord)(nil),          // 12: homestead.v1.SecretRecord
+	(*KeyWrapRecord)(nil),         // 13: homestead.v1.KeyWrapRecord
+	(*TokenRecord)(nil),           // 14: homestead.v1.TokenRecord
+	(*SessionRecord)(nil),         // 15: homestead.v1.SessionRecord
+	(*SettingRecord)(nil),         // 16: homestead.v1.SettingRecord
+	(*WorkloadRecord)(nil),        // 17: homestead.v1.WorkloadRecord
+	(*AssignmentRecord)(nil),      // 18: homestead.v1.AssignmentRecord
+	(*NodeIDs)(nil),               // 19: homestead.v1.NodeIDs
+	(*DeviceNode)(nil),            // 20: homestead.v1.DeviceNode
+	(*Device)(nil),                // 21: homestead.v1.Device
+	(*DeviceRecord)(nil),          // 22: homestead.v1.DeviceRecord
+	(*EraseRecord)(nil),           // 23: homestead.v1.EraseRecord
+	(*ShareRecord)(nil),           // 24: homestead.v1.ShareRecord
+	(*SyncedRecord)(nil),          // 25: homestead.v1.SyncedRecord
+	(*Platform)(nil),              // 26: homestead.v1.Platform
+	(*Unplaced)(nil),              // 27: homestead.v1.Unplaced
+	(*LogLine)(nil),               // 28: homestead.v1.LogLine
+	(*timestamppb.Timestamp)(nil), // 29: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
-	6,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
+	8,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
 	3,  // 1: homestead.v1.Facts.disk_encryption:type_name -> homestead.v1.DiskEncryption
 	0,  // 2: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
 	1,  // 3: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
-	7,  // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	26, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	26, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
-	9,  // 7: homestead.v1.NodeRecord.pending_podman:type_name -> homestead.v1.PodmanCheck
-	26, // 8: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	26, // 9: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	26, // 10: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
-	24, // 11: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
-	26, // 12: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
-	26, // 13: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
-	25, // 14: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
-	20, // 15: homestead.v1.AssignmentRecord.devices:type_name -> homestead.v1.DeviceRecord
-	17, // 16: homestead.v1.AssignmentRecord.spares:type_name -> homestead.v1.NodeIDs
+	9,  // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
+	29, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	29, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
+	11, // 7: homestead.v1.NodeRecord.pending_podman:type_name -> homestead.v1.PodmanCheck
+	29, // 8: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	29, // 9: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	29, // 10: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
+	26, // 11: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
+	29, // 12: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
+	29, // 13: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
+	27, // 14: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
+	22, // 15: homestead.v1.AssignmentRecord.devices:type_name -> homestead.v1.DeviceRecord
+	19, // 16: homestead.v1.AssignmentRecord.spares:type_name -> homestead.v1.NodeIDs
 	5,  // 17: homestead.v1.Device.kind:type_name -> homestead.v1.DeviceKind
-	18, // 18: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
-	26, // 19: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
-	20, // [20:20] is the sub-list for method output_type
-	20, // [20:20] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	20, // 18: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
+	29, // 19: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
+	6,  // 20: homestead.v1.LogLine.source:type_name -> homestead.v1.LogSource
+	29, // 21: homestead.v1.LogLine.time:type_name -> google.protobuf.Timestamp
+	7,  // 22: homestead.v1.LogLine.mark:type_name -> homestead.v1.LogMark
+	23, // [23:23] is the sub-list for method output_type
+	23, // [23:23] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }
@@ -2194,8 +2402,8 @@ func file_homestead_v1_records_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   20,
+			NumEnums:      8,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

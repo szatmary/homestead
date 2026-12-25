@@ -1185,12 +1185,20 @@ func serve(t *testing.T, n *fakeNode) (pbconnect.WorkloadsServiceClient, *httpte
 // HTTP, until the test ends, and returns the server.
 func mount(t *testing.T, node Node, a *auth.Service) *httptest.Server {
 	t.Helper()
+	return mountConfig(t, Config{Node: node, Auth: a})
+}
+
+// mountConfig is mount for a cfg that needs more than a node and its
+// authentication: its Errors and Log are set here.
+func mountConfig(t *testing.T, cfg Config) *httptest.Server {
+	t.Helper()
 	mux := http.NewServeMux()
 	errs := Errors{}
 	for _, field := range []*error{&errs.NoLeader, &errs.NotLeader, &errs.InvalidChange, &errs.NotApproved, &errs.LastEligible, &errs.HandoffTimeout, &errs.HandoffUnconfirmed} {
 		*field = io.ErrUnexpectedEOF
 	}
-	Mount(mux, Config{Node: node, Auth: a, Errors: errs, Log: slog.New(slog.DiscardHandler)})
+	cfg.Errors, cfg.Log = errs, slog.New(slog.DiscardHandler)
+	Mount(mux, cfg)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv

@@ -293,3 +293,31 @@ message Unplaced {
   string node_id = 1;
   string reason = 2; // never empty
 }
+
+// LogSource is who wrote a line of a container's logs.
+enum LogSource {
+  LOG_SOURCE_UNSPECIFIED = 0;
+  LOG_SOURCE_APP = 1; // the container
+  LOG_SOURCE_PODMAN = 2; // Podman, or the unit's other commands
+}
+
+// LogMark is something that happened between two lines of a container's
+// logs.
+enum LogMark {
+  LOG_MARK_UNSPECIFIED = 0; // none: the entry is a line
+  LOG_MARK_RESTARTED = 1; // the container was started again
+  LOG_MARK_SKIPPED = 2; // lines may be missing, as when Podman starts a full log over
+  LOG_MARK_SECRETS_UNKNOWN = 3; // lines are withheld: the values they may hold aren't known now
+  LOG_MARK_NODE_OFFLINE = 4; // the node doesn't answer; it is tried again
+}
+
+// LogLine is a line of a container's logs on one node, with the values of
+// the container's secrets blanked, or a mark, which has no source, time or
+// text.
+message LogLine {
+  LogSource source = 1; // UNSPECIFIED for a mark
+  google.protobuf.Timestamp time = 2; // when the app wrote it; unset for Podman's lines, which carry none
+  string text = 3; // at most 4 KiB
+  LogMark mark = 4; // UNSPECIFIED for a line
+  string node_id = 5; // the node it is from, canonical UUID text; unset between nodes, where the callee is that node
+}
