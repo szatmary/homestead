@@ -68,7 +68,7 @@ func openLog(t *testing.T, dir string, tail int) *runLog {
 // want.
 func wantRead(t *testing.T, l *runLog, skipped bool, want ...string) {
 	t.Helper()
-	lines, gotSkipped, err := l.Read()
+	lines, gotSkipped, err := l.Read(workload.LogLimit{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func texts(lines []workload.LogLine) []string {
 
 func TestRunLogJoinsPartials(t *testing.T) {
 	l := openLog(t, newRun(t, k8sLine("stdout", "P", "hun")+k8sLine("stdout", "F", "ter2")), -1)
-	lines, skipped, err := l.Read()
+	lines, skipped, err := l.Read(workload.LogLimit{})
 	if err != nil || skipped || len(lines) != 1 {
 		t.Fatalf("Read = %+v, %v, %v; want one line", lines, skipped, err)
 	}
@@ -115,7 +115,7 @@ func TestRunLogJoinsAcrossReads(t *testing.T) {
 func TestRunLogPodmansLines(t *testing.T) {
 	dir := newRun(t, k8sLine("stdout", "F", "up"))
 	write(t, runLogPath(dir, "a"), "pulling\n"+hexID+"\n\ndone\n")
-	lines, _, err := openLog(t, dir, -1).Read()
+	lines, _, err := openLog(t, dir, -1).Read(workload.LogLimit{})
 	want := []workload.LogLine{{Podman: true, Text: "pulling"}, {Podman: true, Text: "done"}}
 	if err != nil || len(lines) != 3 || !slices.Equal(lines[:2], want) || lines[2].Podman || lines[2].Text != "up" {
 		t.Errorf("Read = %+v, %v; want Podman's two lines, then up", lines, err)
@@ -140,7 +140,7 @@ func TestRunLogTailDropsSplitLine(t *testing.T) {
 		dir := newRun(t, k8sLine("stdout", "P", "hun")+rest)
 		write(t, containerLogPath(dir, "a"), pad)
 		l := openLog(t, dir, 10)
-		lines, _, err := l.Read()
+		lines, _, err := l.Read(workload.LogLimit{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -247,7 +247,7 @@ func TestRunLogDropsAnEndlessLine(t *testing.T) {
 	var got []string
 	skips := 0
 	for range 10 {
-		lines, skipped, err := l.Read()
+		lines, skipped, err := l.Read(workload.LogLimit{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -264,5 +264,115 @@ func TestRunLogDropsAnEndlessLine(t *testing.T) {
 func TestOpenRunLogWithNoFiles(t *testing.T) {
 	if _, err := openRunLog(t.TempDir(), "a", 10); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("openRunLog = %v, want fs.ErrNotExist", err)
+	}
+}
+
+// resume returns a RunLog that reads on where l has read to.
+func resume(t *testing.T, dir string, l *runLog) *runLog {
+	t.Helper()
+	r, err := resumeRunLog(dir, "a", l.Position())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	return r
+}
+
+func TestRunLogResumes(t *testing.T) {
+	dir := newRun(t, k8sLine("stdout", "F", "one"))
+	write(t, runLogPath(dir, "a"), "pulled\n")
+	l := openLog(t, dir, -1)
+	wantRead(t, resume(t, dir, l), false, "pulled", "one") // from where nothing was read yet
+	wantRead(t, l, false, "pulled", "one")
+	r := resume(t, dir, l)
+	wantRead(t, r, false)
+	write(t, containerLogPath(dir, "a"), k8sLine("stdout", "F", "two"))
+	write(t, runLogPath(dir, "a"), "died\n")
+	wantRead(t, r, false, "died", "two")
+	wantRead(t, resume(t, dir, l), false, "died", "two")
+	wantRead(t, resume(t, dir, r), false)
+}
+
+// A line that the position splits is given whole, once, and no line that was
+// given already, though it came between the pieces.
+func TestRunLogResumesInsideASplitLine(t *testing.T) {
+	dir := newRun(t, k8sLine("stdout", "P", "hun")+k8sLine("stderr", "F", "oops"))
+	l := openLog(t, dir, -1)
+	wantRead(t, l, false, "oops")
+	r := resume(t, dir, l)
+	write(t, containerLogPath(dir, "a"), k8sLine("stdout", "F", "ter2")+k8sLine("stdout", "F", "next"))
+	wantRead(t, r, false, "hunter2", "next")
+}
+
+// The rest of one of Podman's lines too long to be read stays dropped.
+func TestRunLogResumesInsideAnEndlessLine(t *testing.T) {
+	dir := newRun(t, "")
+	write(t, runLogPath(dir, "a"), strings.Repeat("x", readChunk+10))
+	l := openLog(t, dir, -1)
+	wantRead(t, l, true)
+	r := resume(t, dir, l)
+	write(t, runLogPath(dir, "a"), "hunter2\nnext\n")
+	wantRead(t, r, false, "next")
+}
+
+// Podman started the container's log over since: lines may be missing, and
+// the new file may begin inside one.
+func TestRunLogResumesAfterARollover(t *testing.T) {
+	dir := newRun(t, k8sLine("stdout", "F", "one"))
+	l := openLog(t, dir, -1)
+	wantRead(t, l, false, "one")
+	rollOver(t, dir, k8sLine("stdout", "F", "ter2")+k8sLine("stdout", "F", "two"))
+	r := resume(t, dir, l)
+	wantRead(t, r, true, "two")
+	write(t, containerLogPath(dir, "a"), k8sLine("stdout", "F", "three"))
+	r = resume(t, dir, r)
+	wantRead(t, r, false, "three")
+}
+
+func TestRunLogResumeOfAnotherRun(t *testing.T) {
+	for name, podman := range map[string]string{"with lines of Podman's": "pulled\n", "with none": ""} {
+		t.Run(name, func(t *testing.T) {
+			dir := newRun(t, k8sLine("stdout", "F", "one"))
+			write(t, runLogPath(dir, "a"), podman)
+			l := openLog(t, dir, -1)
+			l.Read(workload.LogLimit{})
+			from := l.Position()
+			l.Close() // so that the new files may get the old ones' inodes
+			if err := newLogs(dir, "a"); err != nil {
+				t.Fatal(err)
+			}
+			write(t, containerLogPath(dir, "a"), strings.Replace(k8sLine("stdout", "F", "one"), "20:30", "20:31", 1))
+			if _, err := resumeRunLog(dir, "a", from); !errors.Is(err, workload.ErrOtherRun) {
+				t.Errorf("resumeRunLog = %v, want ErrOtherRun", err)
+			}
+		})
+	}
+}
+
+// The position names no text of the log, which may hold a secret's value.
+func TestRunLogPositionHoldsNoText(t *testing.T) {
+	dir := newRun(t, k8sLine("stdout", "F", "hunter2")+k8sLine("stdout", "P", "hunter2"))
+	write(t, runLogPath(dir, "a"), "hunter2\n")
+	l := openLog(t, dir, -1)
+	wantRead(t, l, false, "hunter2", "hunter2")
+	if p := string(l.Position()); strings.Contains(p, "hunter2") || strings.Contains(p, "aHVudGVyMg") {
+		t.Errorf("the position is %q", p)
+	}
+}
+
+func TestRunLogReadsNoMoreThanTheLimit(t *testing.T) {
+	dir := newRun(t, k8sLine("stdout", "F", "one")+k8sLine("stdout", "F", "two")+k8sLine("stdout", "F", "three"))
+	write(t, runLogPath(dir, "a"), "pulled\nmade\n")
+	l := openLog(t, dir, -1)
+	for _, want := range [][]string{{"pulled", "made"}, {"one"}, {"two", "three"}, nil} { // the first line of the container's log is the start's
+		lines, skipped, err := l.Read(workload.LogLimit{Lines: 2, Bytes: 1 << 20})
+		if err != nil || skipped || !slices.Equal(texts(lines), want) {
+			t.Errorf("Read = %q, %v, %v; want %q", texts(lines), skipped, err, want)
+		}
+	}
+	write(t, containerLogPath(dir, "a"), k8sLine("stdout", "F", strings.Repeat("x", 100))+k8sLine("stdout", "F", "after"))
+	lines, _, err := l.Read(workload.LogLimit{Lines: 10, Bytes: 50})
+	if err != nil || len(lines) != 1 || len(lines[0].Text) != 100 {
+		t.Errorf("Read of at most 50 bytes = %q, %v; want the one line", texts(lines), err)
 	}
 }

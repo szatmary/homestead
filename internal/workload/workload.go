@@ -306,6 +306,12 @@ type Engine interface {
 	// first, or from the start if tail is negative. Its error wraps
 	// fs.ErrNotExist if the container has none, as before its first start.
 	OpenLog(name string, tail int) (RunLog, error)
+	// ResumeLog is OpenLog, but reads on from where another RunLog of the
+	// container was at from, its Position: no line it had read is given
+	// again, and one it had read a part of is given whole. If Podman has
+	// started the container's own log over since, the first Read says that
+	// lines were skipped. It is ErrOtherRun if a start has.
+	ResumeLog(name string, from LogPosition) (RunLog, error)
 	// PortStart is the lowest port that a process without root may listen
 	// on; 0 where there is no such limit.
 	PortStart(ctx context.Context) (uint16, error)

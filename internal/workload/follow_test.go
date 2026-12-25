@@ -393,3 +393,64 @@ func TestLogSecrets(t *testing.T) {
 		x.settle()
 	})
 }
+
+// reopen returns a Follower of a that goes on from where f is, as another
+// daemon does after this one.
+func (x *harness) reopen(f *workload.Follower) *workload.Follower {
+	x.t.Helper()
+	again, err := x.r.FollowFrom("a", f.Position())
+	if err != nil {
+		x.t.Fatal(err)
+	}
+	x.t.Cleanup(func() { again.Close() })
+	return again
+}
+
+func TestFollowFromAPosition(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		f := x.follow(-1, spec("a", 1))
+		x.print("one", "two")
+		x.wantPoll(x.reopen(f), "one", "two") // f has given none yet
+		x.wantPoll(f, "one", "two")
+		x.print("three")
+		x.wantPoll(x.reopen(f), "three")
+		x.engine.RollLog("a")
+		x.print("four")
+		rolled := x.reopen(f)
+		x.wantPoll(rolled, skipped, "four")
+		x.wantPoll(x.reopen(rolled))
+
+		x.r.SetList([]workload.Spec{spec("a", 2)}) // a start gives it new files
+		x.settle()
+		x.print("five")
+		x.wantPoll(x.reopen(rolled), skipped, restarted, "five")
+	})
+}
+
+// Lines withheld aren't passed over: the position stays before them.
+func TestFollowPositionBeforeWithheldLines(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		f := x.follow(-1, secretSpec("a", "a/TOKEN", "1"))
+		x.print("one")
+		x.wantPoll(f, "one")
+		x.values.SetError(errKVAway)
+		x.invocation(run2) // which calls for a new lookup
+		x.print("with hunter2")
+		x.wantPoll(f, unknown)
+		again := x.reopen(f)
+		x.values.SetError(nil)
+		x.wantPoll(again, "with ••••")
+	})
+}
+
+func TestFollowLimit(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		f := x.follow(-1, spec("a", 1))
+		f.Limit = workload.LogLimit{Lines: 2, Bytes: 1 << 20}
+		x.print("one", "two", "three")
+		x.wantPoll(f, "one", "two")
+		x.wantPoll(f, "three")
+		x.wantPoll(f)
+	})
+}

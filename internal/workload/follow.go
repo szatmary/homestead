@@ -41,16 +41,40 @@ type LogEntry struct {
 	Mark LogMark
 }
 
+// LogLimit bounds the lines that one call returns: none of Lines or more,
+// nor after Bytes of text, which the last line may go past. The zero value
+// is no bound.
+type LogLimit struct{ Lines, Bytes int }
+
+// Less is what is left of l after lines of bytes in all; full says that it
+// is nothing.
+func (l LogLimit) Less(lines, bytes int) (rest LogLimit, full bool) {
+	if l == (LogLimit{}) {
+		return l, false
+	}
+	rest = LogLimit{Lines: l.Lines - lines, Bytes: l.Bytes - bytes}
+	return rest, rest.Lines <= 0 || rest.Bytes <= 0
+}
+
+// LogPosition says how far a RunLog has read, and of which files, in its
+// Engine's own form, for Engine.ResumeLog. It holds no text of the logs.
+// The zero value is no position.
+type LogPosition string
+
 // RunLog reads a container's two log files, those of the run they were
 // opened in: Podman's, and the container's own, on through each time Podman
 // starts that one over. One goroutine uses it at a time.
 type RunLog interface {
 	// Read returns the whole lines written since the last Read, Podman's
 	// first, as they were written: with the secrets' values, uncut, and not
-	// always valid UTF-8. It reads at most 1 MiB at a time, so there may be
-	// more: it returns no line, and not skipped, only at the end. skipped
-	// says that lines may be missing before these.
-	Read() (lines []LogLine, skipped bool, err error)
+	// always valid UTF-8. It reads at most 1 MiB at a time, and returns no
+	// more than limit, so there may be more: it returns no line, and not
+	// skipped, only at the end. skipped says that lines may be missing
+	// before these.
+	Read(limit LogLimit) (lines []LogLine, skipped bool, err error)
+	// Position is where the last Read ended. It is only for a RunLog that
+	// began at the logs' start, or at a position.
+	Position() LogPosition
 	// Replaced says whether a start has given the container new files, which
 	// this RunLog doesn't read. Its own are complete then: a start waits
 	// until the old run has stopped.
@@ -62,6 +86,10 @@ type RunLog interface {
 // have.
 var ErrNotHere = errors.New("workload: this node runs no such container")
 
+// ErrOtherRun is Engine.ResumeLog's error for a position in the files of a
+// run that a start has ended since.
+var ErrOtherRun = errors.New("workload: the container was started again since, with new logs")
+
 // maxLogText is the most bytes of text a LogEntry has.
 const maxLogText = 4096
 
@@ -69,18 +97,31 @@ const maxLogText = 4096
 // the new one's; the next goes on from there.
 const maxPollReads = 3
 
+// maxPollMarks is more marks than one Poll returns: each read may find lines
+// skipped, or open files that are another run's, maybe after lines that were
+// lost, and the unit's invocation may be a new one.
+const maxPollMarks = 3*maxPollReads + 1
+
 // Follower follows the logs of a container on this node, through its
 // restarts, with the values of its secrets blanked. One goroutine uses it at
 // a time.
 type Follower struct {
+	// Limit bounds what one Poll returns, but for up to maxPollMarks marks.
+	Limit LogLimit
+
 	r    *Reconciler
 	name string
-	tail int // the lines to start with, for the next OpenLog
+	tail int         // the lines to start with, for the next OpenLog
+	from LogPosition // where to start instead, if set
+	// done is the position after the entries returned, and ended that of the
+	// end of the last files closed.
+	done, ended LogPosition
 
 	log       RunLog      // the files being read; nil until opened, and between two runs
 	logUses   []SecretUse // the secrets of the run it was opened in; once it is closed, still those of the lines held
 	unsure    bool        // log, or the lines held, may have a value that no lookup has given: since it was opened, they were read, or a lookup failed
 	restarted bool        // the last files were read to their end: new ones are another run's
+	lost      bool        // lines of the last files may never have been read
 
 	// held are the entries read and not yet returned, unblanked. No more is
 	// read while there are some, as while a lookup fails.
@@ -124,6 +165,24 @@ func (r *Reconciler) Follow(name string, tail int) (*Follower, error) {
 	}
 	return &Follower{r: r, name: name, tail: tail}, nil
 }
+
+// FollowFrom is Follow from the logs' start, or, if from isn't the zero
+// value, from what another Follower of the container had returned when from
+// was its Position. If the container has other files by then, it gives
+// MarkSkipped, as lines of the old ones may never have been read, and
+// MarkRestarted if a start made them.
+func (r *Reconciler) FollowFrom(name string, from LogPosition) (*Follower, error) {
+	f, err := r.Follow(name, -1)
+	if err != nil {
+		return nil, err
+	}
+	f.from, f.done = from, from
+	return f, nil
+}
+
+// Position is the position after all that Poll has returned, for FollowFrom.
+// Lines withheld come after it. It is only for a Follower with no tail.
+func (f *Follower) Position() LogPosition { return f.done }
 
 // Close closes the files that are open.
 func (f *Follower) Close() error {
@@ -228,7 +287,15 @@ func (f *Follower) read(secrets logSecrets) (ok bool, err error) {
 		if err != nil {
 			return true, f.failed(err)
 		}
-		lines, skipped, err := f.log.Read()
+		bytes := 0
+		for _, e := range f.held {
+			bytes += len(e.Text)
+		}
+		rest, full := f.Limit.Less(len(f.held), bytes)
+		if full {
+			return true, nil
+		}
+		lines, skipped, err := f.log.Read(rest)
 		if err != nil {
 			return true, f.failed(err)
 		}
@@ -254,6 +321,7 @@ func (f *Follower) read(secrets logSecrets) (ok bool, err error) {
 // endRun closes the files of a run that a start has ended.
 func (f *Follower) endRun() error {
 	f.restarted = true
+	f.ended = f.log.Position()
 	if err := f.Close(); err != nil {
 		return f.failed(err)
 	}
@@ -263,7 +331,16 @@ func (f *Follower) endRun() error {
 // open opens the files of the container's run, whose secrets are secrets,
 // if it has any: ok is false if that changed meanwhile.
 func (f *Follower) open(secrets logSecrets) (ok bool, err error) {
-	log, err := f.r.engine.OpenLog(f.name, f.tail)
+	var log RunLog
+	if f.from != "" {
+		log, err = f.r.engine.ResumeLog(f.name, f.from)
+		if errors.Is(err, ErrOtherRun) {
+			f.from, f.lost, f.restarted = "", true, true
+		}
+	}
+	if f.from == "" {
+		log, err = f.r.engine.OpenLog(f.name, f.tail)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil // the container was never started
 	}
@@ -276,7 +353,10 @@ func (f *Follower) open(secrets logSecrets) (ok bool, err error) {
 		}
 		return false, nil
 	}
-	f.log, f.logUses, f.unsure, f.tail = log, secrets.uses, true, -1
+	f.log, f.logUses, f.unsure, f.tail, f.from = log, secrets.uses, true, -1, ""
+	if f.lost {
+		f.held, f.lost = append(f.held, LogEntry{Mark: MarkSkipped}), false
+	}
 	if f.restarted {
 		f.held = append(f.held, LogEntry{Mark: MarkRestarted})
 		f.restarted, f.awaited = false, true
@@ -309,6 +389,10 @@ func (f *Follower) observe(u UnitState) {
 func (f *Follower) take() []LogEntry {
 	entries := f.held
 	f.held, f.unknown = nil, false
+	f.done = f.ended
+	if f.log != nil {
+		f.done = f.log.Position()
+	}
 	texts := make([]string, len(entries))
 	for i, e := range entries {
 		texts[i] = e.Text

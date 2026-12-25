@@ -47,12 +47,13 @@ type Engine struct {
 	noUnit          map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
 	startsTo        map[string]string             // the ActiveState a start leaves a container's unit in, if not "active"
 	failures        map[string]failedRun          // by container
+	logsMade        int                           // how many pairs of log files there were
 	logs            map[string]*logFiles          // the log files at each container's paths
 	portStart       uint16
 	storageOutdated bool
 	failingShares   []string // the shares DevicesCheck fails
 	portErr         error    // what PortStart returns besides
-	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "Replaced a", "StartStorageClient", "RestartStorageClient", "Refusals"
+	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "ResumeLog a", "Replaced a", "StartStorageClient", "RestartStorageClient", "Refusals"
 	during          map[string]func(ctx context.Context) error
 	devices         []devices.Device    // what Devices returns
 	secrets         map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
@@ -230,7 +231,7 @@ func (e *Engine) Start(ctx context.Context, name string, restart bool) error {
 	}
 	u.SystemdRestarts = 0
 	e.units[name] = u
-	e.logs[name] = &logFiles{}
+	e.logs[name] = e.newLogFiles()
 	return nil
 }
 
@@ -698,7 +699,14 @@ func (v *Values) Asked() []string {
 
 // logFiles is a container's pair of log files, as a RunLog reads them.
 type logFiles struct {
+	id    int                  // no other pair's
 	parts [][]workload.LogLine // what they hold, in order; a rollover, whose earlier lines are lost, begins each but the first
+}
+
+// newLogFiles is a new pair of log files. e.mu is held.
+func (e *Engine) newLogFiles() *logFiles {
+	e.logsMade++
+	return &logFiles{id: e.logsMade}
 }
 
 // AppendLog adds lines to the log files the container name has now, giving
@@ -708,7 +716,7 @@ func (e *Engine) AppendLog(name string, lines ...workload.LogLine) {
 	defer e.mu.Unlock()
 	l, ok := e.logs[name]
 	if !ok {
-		l = &logFiles{}
+		l = e.newLogFiles()
 		e.logs[name] = l
 	}
 	if len(l.parts) == 0 {
@@ -750,6 +758,32 @@ func (e *Engine) OpenLog(name string, tail int) (workload.RunLog, error) {
 	return l, nil
 }
 
+// ResumeLog opens the container's log files where a RunLog of them was at
+// from.
+func (e *Engine) ResumeLog(name string, from workload.LogPosition) (workload.RunLog, error) {
+	if err := e.call(context.Background(), "ResumeLog "+name); err != nil {
+		return nil, err
+	}
+	var id, part, next int
+	if _, err := fmt.Sscanf(string(from), positionFormat, &id, &part, &next); err != nil {
+		return nil, fmt.Errorf("workloadtest: the position %q: %w", from, err)
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	files, ok := e.logs[name]
+	if !ok {
+		return nil, fmt.Errorf("workloadtest: the logs of %s: %w", name, fs.ErrNotExist)
+	}
+	if files.id != id {
+		return nil, workload.ErrOtherRun
+	}
+	l := &runLog{e: e, name: name, files: files, part: part, next: next}
+	if last := len(files.parts) - 1; part < last {
+		l.part, l.next, l.skipped = last, 0, true
+	}
+	return l, nil
+}
+
 // podmanFirst returns lines, Podman's before the container's.
 func podmanFirst(lines []workload.LogLine) []workload.LogLine {
 	return slices.SortedStableFunc(slices.Values(lines), func(a, b workload.LogLine) int {
@@ -770,9 +804,20 @@ type runLog struct {
 	files      *logFiles
 	tail       []workload.LogLine // what the first Read gives
 	part, next int                // the line to read next
+	skipped    bool               // lines are missing before it
 }
 
-func (l *runLog) Read() (lines []workload.LogLine, skipped bool, err error) {
+// positionFormat is a position: the files' ID, and the part and line to read
+// next.
+const positionFormat = "%d/%d/%d"
+
+func (l *runLog) Position() workload.LogPosition {
+	l.e.mu.Lock()
+	defer l.e.mu.Unlock()
+	return workload.LogPosition(fmt.Sprintf(positionFormat, l.files.id, l.part, l.next))
+}
+
+func (l *runLog) Read(limit workload.LogLimit) (lines []workload.LogLine, skipped bool, err error) {
 	l.e.mu.Lock()
 	defer l.e.mu.Unlock()
 	if len(l.tail) > 0 {
@@ -782,12 +827,19 @@ func (l *runLog) Read() (lines []workload.LogLine, skipped bool, err error) {
 	if l.part >= len(l.files.parts) {
 		return nil, false, nil
 	}
+	skipped, l.skipped = l.skipped, false
 	if l.next == len(l.files.parts[l.part]) && l.part+1 < len(l.files.parts) {
 		l.part, l.next, skipped = l.part+1, 0, true
 	}
-	lines = podmanFirst(l.files.parts[l.part][l.next:])
+	bytes := 0
+	for _, line := range l.files.parts[l.part][l.next:] {
+		if _, full := limit.Less(len(lines), bytes); full {
+			break
+		}
+		lines, bytes = append(lines, line), bytes+len(line.Text)
+	}
 	l.next += len(lines)
-	return lines, skipped, nil
+	return podmanFirst(lines), skipped, nil
 }
 
 func (l *runLog) Replaced() (bool, error) {

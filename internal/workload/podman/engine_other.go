@@ -60,6 +60,9 @@ func (engine) FailedRun(context.Context, string, workload.UnitState) ([]string, 
 	return nil, errNotLinux
 }
 func (engine) OpenLog(string, int) (workload.RunLog, error) { return nil, errNotLinux }
+func (engine) ResumeLog(string, workload.LogPosition) (workload.RunLog, error) {
+	return nil, errNotLinux
+}
 
 // DevicesCheck shows nothing: no container runs, so none uses a device.
 func (engine) DevicesCheck(context.Context, []devices.Share) (doctor.Check, []string, bool) {

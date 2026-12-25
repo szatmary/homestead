@@ -2,6 +2,8 @@ package podman
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/szatmary/homestead/internal/workload"
@@ -65,6 +68,36 @@ type runLog struct {
 // their last tail lines in all, Podman's first, or from their start if tail
 // is negative.
 func openRunLog(dir, name string, tail int) (*runLog, error) {
+	l, err := openFiles(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.begin(tail); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+// resumeRunLog opens the logs of the container name in dir, to read on from
+// where another runLog was at from (Engine.ResumeLog).
+func resumeRunLog(dir, name string, from workload.LogPosition) (*runLog, error) {
+	var p position
+	if err := json.Unmarshal([]byte(from), &p); err != nil {
+		return nil, fmt.Errorf("the position %q: %w", from, err)
+	}
+	l, err := openFiles(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := l.resume(p); err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+func openFiles(dir, name string) (*runLog, error) {
 	podman, err := openLogFile(runLogPath(dir, name))
 	if err != nil {
 		return nil, err
@@ -74,12 +107,68 @@ func openRunLog(dir, name string, tail int) (*runLog, error) {
 		podman.close()
 		return nil, err
 	}
-	l := &runLog{podman: podman, app: app}
-	if err := l.begin(tail); err != nil {
-		l.Close()
-		return nil, err
+	return &runLog{podman: podman, app: app}, nil
+}
+
+// position is a workload.LogPosition, as JSON.
+type position struct{ Podman, App filePosition }
+
+// filePosition is how far a logFile has read, and which file it is: its
+// inode, which another file may get once it is gone, and its first bytes,
+// as the length and SHA-256 of the logFile's head.
+type filePosition struct {
+	Inode  uint64
+	Head   int
+	SHA256 []byte
+	Offset int64
+	Inside bool // logFile.inside
+}
+
+func (l *runLog) Position() workload.LogPosition {
+	b, err := json.Marshal(position{Podman: l.podman.position(), App: l.app.position()})
+	if err != nil {
+		panic(fmt.Sprintf("podman: encode a position: %v", err)) // nothing in it can fail
 	}
-	return l, nil
+	return workload.LogPosition(b)
+}
+
+// resume goes to from. The container's own log is read again up to there,
+// and what it gives is dropped: the joiner then has the pieces of each line
+// that isn't finished, as it had at from.
+func (l *runLog) resume(from position) error {
+	same, err := l.podman.is(from.Podman)
+	if err != nil {
+		return err
+	}
+	if !same {
+		return workload.ErrOtherRun
+	}
+	l.podman.offset, l.podman.inside = from.Podman.Offset, from.Podman.Inside
+	if same, err = l.app.is(from.App); err != nil {
+		return err
+	}
+	whole, err := l.app.startsRun()
+	if err != nil {
+		return err
+	}
+	l.joiner = joiner{inside: !whole}
+	if !same {
+		if whole {
+			return workload.ErrOtherRun
+		}
+		l.skipped = true
+		return nil
+	}
+	for l.app.offset < from.App.Offset {
+		_, _, more, err := l.readApp(min(readChunk, from.App.Offset-l.app.offset), workload.LogLimit{})
+		if err != nil {
+			return err
+		}
+		if !more {
+			return workload.ErrOtherRun // it was started over as it was read
+		}
+	}
+	return nil
 }
 
 // begin finds where to start: at the logs' start, or, for a tail, at the
@@ -104,11 +193,11 @@ func (l *runLog) begin(tail int) error {
 		return err
 	}
 	l.joiner.inside = !whole || cut
-	podman, _, _, err := l.readPodman(readWindow)
+	podman, _, _, err := l.readPodman(readWindow, workload.LogLimit{})
 	if err != nil {
 		return err
 	}
-	app, _, _, err := l.readApp(readWindow)
+	app, _, _, err := l.readApp(readWindow, workload.LogLimit{})
 	if err != nil {
 		return err
 	}
@@ -117,7 +206,7 @@ func (l *runLog) begin(tail int) error {
 	return nil
 }
 
-func (l *runLog) Read() ([]workload.LogLine, bool, error) {
+func (l *runLog) Read(limit workload.LogLimit) ([]workload.LogLine, bool, error) {
 	if len(l.tail) > 0 {
 		lines := l.tail
 		l.tail = nil
@@ -131,15 +220,22 @@ func (l *runLog) Read() ([]workload.LogLine, bool, error) {
 	skipped := l.skipped
 	l.skipped = false
 	for {
-		lines, podmanLost, morePodman, err := l.readPodman(readChunk)
+		lines, podmanLost, morePodman, err := l.readPodman(readChunk, limit)
 		if err != nil {
 			return nil, false, err
 		}
-		app, appLost, moreApp, err := l.readApp(readChunk)
-		if err != nil {
-			return nil, false, err
+		bytes := 0
+		for _, line := range lines {
+			bytes += len(line.Text)
 		}
-		lines = append(lines, app...)
+		var appLost, moreApp bool
+		if rest, full := limit.Less(len(lines), bytes); !full {
+			var app []workload.LogLine
+			if app, appLost, moreApp, err = l.readApp(readChunk, rest); err != nil {
+				return nil, false, err
+			}
+			lines = append(lines, app...)
+		}
 		skipped = skipped || podmanLost || appLost
 		if len(lines) > 0 || skipped {
 			if rolled != nil {
@@ -194,12 +290,12 @@ func (l *runLog) Close() error {
 	return errors.Join(l.podman.close(), l.app.close())
 }
 
-// readPodman reads at most limit bytes of Podman's log, and returns its
-// lines, but for empty ones and the container IDs that Podman prints. lost
+// readPodman reads at most chunk bytes of Podman's log, and returns its
+// lines, no more than limit, but for empty ones and the container IDs that Podman prints. lost
 // says that a line was dropped, or the file started over; more, that
 // something was read.
-func (l *runLog) readPodman(limit int64) (lines []workload.LogLine, lost, more bool, err error) {
-	raw, lost, _, more, err := l.podman.read(limit)
+func (l *runLog) readPodman(chunk int64, limit workload.LogLimit) (lines []workload.LogLine, lost, more bool, err error) {
+	raw, lost, _, more, err := l.podman.read(chunk, limit)
 	for _, line := range raw {
 		if line != "" && !containerID.MatchString(line) {
 			lines = append(lines, workload.LogLine{Podman: true, Text: line})
@@ -210,8 +306,8 @@ func (l *runLog) readPodman(limit int64) (lines []workload.LogLine, lost, more b
 
 // readApp is readPodman for the container's own log, whose split lines it
 // joins. It leaves out a line that isn't of the k8s-file format.
-func (l *runLog) readApp(limit int64) (lines []workload.LogLine, lost, more bool, err error) {
-	raw, lost, over, more, err := l.app.read(limit)
+func (l *runLog) readApp(chunk int64, limit workload.LogLimit) (lines []workload.LogLine, lost, more bool, err error) {
+	raw, lost, over, more, err := l.app.read(chunk, limit)
 	if err != nil {
 		return nil, false, false, err
 	}
@@ -292,6 +388,7 @@ func (j *joiner) add(line string) (joined workload.LogLine, ok, dropped bool) {
 type logFile struct {
 	path   string
 	file   *os.File
+	inode  uint64
 	offset int64  // all before it is read
 	head   []byte // the file's first bytes, at most headBytes
 	inside bool   // offset is inside a line whose start wasn't read: the rest is dropped
@@ -302,7 +399,30 @@ func openLogFile(path string) (*logFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &logFile{path: path, file: file}, nil
+	info, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return &logFile{path: path, file: file, inode: uint64(info.Sys().(*syscall.Stat_t).Ino)}, nil
+}
+
+func (f *logFile) position() filePosition {
+	sum := sha256.Sum256(f.head)
+	return filePosition{Inode: f.inode, Head: len(f.head), SHA256: sum[:], Offset: f.offset, Inside: f.inside}
+}
+
+// is says whether p is a position in the file as it is now.
+func (f *logFile) is(p filePosition) (bool, error) {
+	info, err := f.file.Stat()
+	if err != nil {
+		return false, err
+	}
+	head, err := f.at(0, int64(p.Head))
+	if err != nil {
+		return false, err
+	}
+	sum := sha256.Sum256(head)
+	return f.inode == p.Inode && info.Size() >= p.Offset && bytes.Equal(sum[:], p.SHA256), nil
 }
 
 func (f *logFile) close() error { return f.file.Close() }
@@ -360,12 +480,12 @@ func (f *logFile) compare() (same, exists bool, err error) {
 	return os.SameFile(now, open), true, nil
 }
 
-// read reads at most limit bytes, and returns the whole lines in them, with
-// no line ending. A line that isn't finished is left for later. over says
+// read reads at most chunk bytes, and returns the whole lines in them, no
+// more than limit, with no line ending. A line that isn't finished is left for later. over says
 // that the file was started over in place, as a smaller size or another
 // first line tells, and is read from its start; lost, that it was, or that a
-// line longer than limit is dropped; more, that something was read.
-func (f *logFile) read(limit int64) (lines []string, lost, over, more bool, err error) {
+// line longer than chunk is dropped; more, that something was read.
+func (f *logFile) read(chunk int64, limit workload.LogLimit) (lines []string, lost, over, more bool, err error) {
 	info, err := f.file.Stat()
 	if err != nil {
 		return nil, false, false, false, err
@@ -378,17 +498,17 @@ func (f *logFile) read(limit int64) (lines []string, lost, over, more bool, err 
 		f.offset, f.inside, over = 0, false, true
 	}
 	f.head = head
-	data, err := f.at(f.offset, min(limit, max(0, info.Size()-f.offset)))
+	data, err := f.at(f.offset, min(chunk, max(0, info.Size()-f.offset)))
 	if err != nil {
 		return nil, false, false, false, err
 	}
-	end := bytes.LastIndexByte(data, '\n') + 1
+	end := wholeLines(data, limit)
 	switch {
 	case end > 0:
 		data = data[:end]
-	case int64(len(data)) == limit: // none of a line's ends: too long
+	case int64(len(data)) == chunk: // none of a line's ends: too long
 		lost, f.inside = !f.inside, true
-		f.offset += limit
+		f.offset += chunk
 		return nil, lost || over, over, true, nil
 	default:
 		return nil, over, over, false, nil
@@ -402,4 +522,21 @@ func (f *logFile) read(limit int64) (lines []string, lost, over, more bool, err 
 		lines = append(lines, strings.TrimRight(line, "\r\n"))
 	}
 	return lines, over, over, true, nil
+}
+
+// wholeLines is how many bytes the whole lines that data begins with take, of
+// which it counts no more than limit.
+func wholeLines(data []byte, limit workload.LogLimit) int {
+	if limit == (workload.LogLimit{}) {
+		return bytes.LastIndexByte(data, '\n') + 1
+	}
+	end := 0
+	for n := 0; n < limit.Lines && end < limit.Bytes; n++ {
+		i := bytes.IndexByte(data[end:], '\n')
+		if i < 0 {
+			break
+		}
+		end += i + 1
+	}
+	return end
 }

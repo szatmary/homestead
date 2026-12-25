@@ -715,6 +715,15 @@ func (e *engine) OpenLog(name string, tail int) (workload.RunLog, error) {
 	return l, nil
 }
 
+// ResumeLog opens the container's two logs, to read on from from.
+func (e *engine) ResumeLog(name string, from workload.LogPosition) (workload.RunLog, error) {
+	l, err := resumeRunLog(e.logDir, name, from)
+	if err != nil {
+		return nil, fmt.Errorf("open the logs of %s where they were left: %w", name, err)
+	}
+	return l, nil
+}
+
 // PortStart reads the lowest port that a process without root may listen on.
 func (e *engine) PortStart(ctx context.Context) (uint16, error) {
 	text, err := os.ReadFile(portStartPath)
