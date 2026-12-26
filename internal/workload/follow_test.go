@@ -394,6 +394,68 @@ func TestFollowASecretThatCameAndWent(t *testing.T) {
 	}
 }
 
+// The doubt outlasts the daemon that wrote both files: the next, which finds
+// the file and the record of the logs as the list has them, still gives none
+// of the lines, and makes the restart that is owed, once.
+func TestFollowASecretThatCameAndWentBeforeThisDaemon(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		f := x.follow(-1, spec("a", 1))
+		x.print("one")
+		x.wantPoll(f, "one")
+		x.changeSecret("hunter2", "1")
+		x.invocation(run2) // systemd's own restart, once something reloaded it
+		x.print("with hunter2")
+		x.r.SetList([]workload.Spec{spec("a", 1)})
+		x.settle()
+
+		x.engine.During("Restart a", failWith(errors.New("systemd is away")))
+		x.nextDaemon(spec("a", 1))
+		again := x.reopen(f)
+		x.wantPoll(again, unknown)
+		fresh, err := x.r.Follow("a", 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.wantPoll(fresh, unknown)
+
+		x.engine.During("Reload", nil)
+		x.engine.During("Restart a", nil)
+		x.after(workload.StartLimit)
+		x.print("two")
+		x.wantPoll(again, skipped, restarted, "two")
+		x.wantPoll(fresh, "two")
+		x.engine.Take()
+		x.after(workload.StartLimit)
+		x.nextDaemon(spec("a", 1))
+		if calls := x.engine.Take(); slices.Contains(calls, "Restart a") {
+			t.Errorf("the calls are %q: the container was restarted again", calls)
+		}
+	})
+}
+
+// A daemon whose first pass changes the file, and no secret, as an update
+// may, withholds nothing while it restarts the container.
+func TestFollowThroughTheNextDaemonsRestart(t *testing.T) {
+	reconcile(t, func(x *harness) {
+		x.values.Set("a/TOKEN", "hunter2", "1")
+		f := x.follow(-1, secretSpec("a", "a/TOKEN", "1"))
+		x.print("one")
+		x.wantPoll(f, "one")
+		x.print("two hunter2")
+		x.engine.During("Restart a", func(context.Context) error {
+			x.engine.During("Restart a", nil)
+			x.wantPoll(x.reopen(f), "two ••••")
+			return nil
+		})
+		changed := secretSpec("a", "a/TOKEN", "1")
+		changed.Quadlet = append(changed.Quadlet, "Exec=x\n"...)
+		x.nextDaemon(changed)
+		if calls := x.engine.Take(); !slices.Contains(calls, "Restart a") {
+			t.Errorf("the calls are %q, want a restart", calls)
+		}
+	})
+}
+
 // stopAndStart has a's unit end, and the reconciler start it again.
 func (x *harness) stopAndStart() {
 	x.engine.Update("a", func(u *workload.UnitState) { u.Active = "inactive" })

@@ -372,29 +372,48 @@ func writeFile(dir, name string, content []byte) (changed bool, err error) {
 	return writeFileAt(filepath.Join(dir, fileName(name)), content)
 }
 
+// writeContainer is writeFile for s, whose file is content: before that
+// takes the place of the one there, it marks the record of s's logs in
+// logDir, if it should be (mixLogs).
+func writeContainer(dir, logDir string, s workload.Spec, content []byte) (changed bool, err error) {
+	exists, same, err := compareFile(filepath.Join(dir, fileName(s.Name)), content)
+	if err != nil || same {
+		return false, err
+	}
+	if err := mixLogs(logDir, s, exists); err != nil {
+		return false, err
+	}
+	return writeFile(dir, s.Name, content)
+}
+
 // writeFileAt writes the file at path, creating its directory if it is
 // missing, 0700, atomically and readable by its owner alone: environment
 // values may be private. changed is false if the file held content already. A
 // file that Homestead did not write is not touched.
 func writeFileAt(path string, content []byte) (changed bool, err error) {
-	dir, file := filepath.Dir(path), filepath.Base(path)
-	exists, err := ownFile(path)
-	if err != nil {
+	_, same, err := compareFile(path, content)
+	if err != nil || same {
 		return false, err
 	}
-	if exists {
-		have, err := os.ReadFile(path)
-		if err != nil {
-			return false, fmt.Errorf("read %s: %w", file, err)
-		}
-		if string(have) == string(content) {
-			return false, nil
-		}
-	}
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", dir, err)
 	}
 	return true, replaceFile(path, content)
+}
+
+// compareFile says whether there is a file at path, which must be
+// Homestead's, and whether it holds content.
+func compareFile(path string, content []byte) (exists, same bool, err error) {
+	exists, err = ownFile(path)
+	if err != nil || !exists {
+		return exists, false, err
+	}
+	have, err := os.ReadFile(path)
+	if err != nil {
+		return true, false, fmt.Errorf("read %s: %w", filepath.Base(path), err)
+	}
+	return true, string(have) == string(content), nil
 }
 
 // replaceFile puts content at path atomically, readable by its owner alone.

@@ -162,13 +162,9 @@ type container struct {
 type logRun struct {
 	written bool        // whether the last Write of its file worked, and none of other uses has begun since
 	uses    []SecretUse // the uses that file was written with
-	// mixed is whether a file that may be of other uses was there since the
-	// last start: systemd's own restart may have given the container their
-	// values, and its log files hold them.
-	mixed  bool
-	run    uint64     // Reconciler.runs as of the last start given to its unit; 0 if none
-	files  *LogRecord // what is kept beside the log files; nil if nothing is
-	unread bool       // files couldn't be read
+	run     uint64      // Reconciler.runs as of the last start given to its unit; 0 if none
+	files   *LogRecord  // what is kept beside the log files; nil if nothing is
+	unread  bool        // files couldn't be read
 }
 
 // holdsLinesOf says whether the log files are known to hold no lines but
@@ -384,7 +380,7 @@ func (r *Reconciler) NamesSecret(name string) (named, listed bool) {
 // reconciler gives its unit. ok is false while that isn't known: until its
 // file is written with the uses the list names, and until a start, if its
 // log files aren't known to be of the container the list has, given those
-// values and no others (LogRecord, logRun.mixed). A restart that changes no
+// values and no others (LogRecord). A restart that changes no
 // secret leaves ok as it is, since the run that ends and the one that begins
 // hold the same values. It is safe to call from any goroutine.
 func (r *Reconciler) LogSecrets(name string) (uses []SecretUse, run uint64, ok bool) {
@@ -418,7 +414,7 @@ func (r *Reconciler) logSecrets(name string) logSecrets {
 		run:    l.run,
 		id:     g.id,
 		before: g.before,
-		ok:     l.written && !l.mixed && slices.Equal(l.uses, g.record.Secrets) && l.holdsLinesOf(g.record),
+		ok:     l.written && slices.Equal(l.uses, g.record.Secrets) && l.holdsLinesOf(g.record),
 	}
 }
 
@@ -618,10 +614,8 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		}
 		// Before the file: once it is there, systemd's own restart of the unit
 		// can give the container the new values.
-		var sameUses bool // the file there is known to be of s's
 		r.updateLogRun(s.Name, func(l *logRun) {
 			l.written = l.written && slices.Equal(l.uses, s.Secrets)
-			sameUses = l.written
 		})
 		changed, err := r.engine.Write(ctx, s)
 		if err != nil {
@@ -632,8 +626,9 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 			c.restartNow()
 			r.reloadDue = true
 		}
-		// The last daemon may have written the file and stopped before the
-		// restart; or the container was made again, with the same file.
+		// The last daemon may have written the file, or another and then this
+		// one again, and stopped before the restart; or the container was made
+		// again, with the same file.
 		owed, err := r.readLogRecord(s.Name, *c.record)
 		if err != nil {
 			recordErrs[s.Name] = err
@@ -643,7 +638,6 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		}
 		r.updateLogRun(s.Name, func(l *logRun) {
 			l.written, l.uses = true, s.Secrets
-			l.mixed = l.mixed || changed && !sameUses
 		})
 		written = append(written, s.Name)
 	}
@@ -810,7 +804,6 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mou
 	if c.startErr != nil {
 		return r.status(ctx, name, c, u, nil)
 	}
-	r.updateLogRun(name, func(l *logRun) { l.mixed = false }) // its log files are new
 	u, err = r.read(ctx, name, c)
 	st, err := r.unitStatus(ctx, name, c, u, err)
 	return st, cmp.Or(err, recordErr)

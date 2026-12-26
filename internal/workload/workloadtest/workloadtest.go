@@ -149,6 +149,12 @@ func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) && slices.Equal(e.folders[s.Name], s.Folders()) {
 		return false, nil
 	}
+	if record, ok := e.logRecords[s.Name]; ok && record.MayMix(s) {
+		record.Mixed = true
+		e.logRecords[s.Name] = record
+	} else if _, exists := e.files[s.Name]; !ok && exists {
+		e.logRecords[s.Name] = workload.LogRecord{Mixed: true}
+	}
 	e.files[s.Name], e.folders[s.Name], e.namesSecret[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders()), len(s.Secrets) > 0
 	return true, nil
 }

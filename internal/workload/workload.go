@@ -95,10 +95,19 @@ type Spec struct {
 type LogRecord struct {
 	Created time.Time
 	Secrets []SecretUse
+	// Mixed is whether the container's file may have named other secrets
+	// since that start (Engine.Write): systemd's own restart may have given
+	// the container their values, and the log files hold them.
+	Mixed bool
 }
 
+// MayMix says whether a file of s, in place of the one there, puts the log
+// files that l is the record of in doubt (Mixed): they have no record, or
+// one of other secrets.
+func (l *LogRecord) MayMix(s Spec) bool { return l == nil || !slices.Equal(l.Secrets, s.Secrets) }
+
 func (l LogRecord) equal(o LogRecord) bool {
-	return l.Created.Equal(o.Created) && slices.Equal(l.Secrets, o.Secrets)
+	return l.Created.Equal(o.Created) && slices.Equal(l.Secrets, o.Secrets) && l.Mixed == o.Mixed
 }
 
 // logRecord is the LogRecord of a start of s.
@@ -288,7 +297,10 @@ type Engine interface {
 	Needs(ctx context.Context, name string) (Needs, error)
 	// Write writes the file of s, unless it holds that already: changed
 	// says whether it did. A file that Homestead did not write is not
-	// overwritten: it is an error wrapping ErrForeignFile.
+	// overwritten: it is an error wrapping ErrForeignFile. Before a file
+	// takes the place of another, the record of the container's logs is made
+	// Mixed if it should be (LogRecord.MayMix), on the disk too: it outlasts
+	// this daemon, until a start.
 	Write(ctx context.Context, s Spec) (changed bool, err error)
 	// Remove stops the container's unit if it is not inactive, then deletes
 	// its file. It may run for several containers at once (RemoveAll).

@@ -241,7 +241,8 @@ func (e *engine) Needs(ctx context.Context, name string) (workload.Needs, error)
 // running a definition the node would now refuse, or with a device that
 // isn't there. A definition refused loses its logs too, as Remove does; one
 // whose device isn't here keeps them, which say what it did before the
-// device went.
+// device went. Before a file changes, the record of the logs is marked if it
+// should be (mixLogs).
 func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	own := nodefiles.OwnDirs(e.dataDir)
 	err := quadlet.Allow(s.Quadlet, own...)
@@ -265,7 +266,7 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
 		return false, fmt.Errorf("create %s: %w", e.logDir, err)
 	}
-	return writeFile(e.dir, s.Name, render(s, e.binary, e.dataDir, e.runDir, devs, h))
+	return writeContainer(e.dir, e.logDir, s, render(s, e.binary, e.dataDir, e.runDir, devs, h))
 }
 
 // refuse returns why Write refuses a container, refusal, once its unit is

@@ -471,3 +471,56 @@ func TestRunLogKeepsUp(t *testing.T) {
 		t.Errorf("the next descriptor is %d, was %d: a file was left open", after, before)
 	}
 }
+
+// Before a file that names other secrets takes the place of one, the record
+// of the logs is marked, and stays so though the first file comes back, until
+// a start.
+func TestWriteContainerMarksTheLogs(t *testing.T) {
+	dir, logDir := t.TempDir(), t.TempDir()
+	secrets := []workload.SecretUse{{Name: "a/TOKEN", Target: "TOKEN", ValueID: "1"}}
+	put := func(text string, uses []workload.SecretUse, want *workload.LogRecord) {
+		t.Helper()
+		if _, err := writeContainer(dir, logDir, workload.Spec{Name: "a", Secrets: uses}, []byte(Header+"\n"+text)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readLogRecord(logDir, "a")
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("after %q the record is %+v, %v; want %+v", text, got, err, want)
+		}
+	}
+	started := func(record workload.LogRecord) {
+		t.Helper()
+		if err := newLogs(logDir, "a", &record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("one", secrets, nil)                              // there was no run
+	put("one", secrets, nil)                              // the same file: a run with no record is left alone
+	put("two", secrets, &workload.LogRecord{Mixed: true}) // which secrets the first file named isn't known
+
+	started(workload.LogRecord{Secrets: secrets})
+	put("three", secrets, &workload.LogRecord{Secrets: secrets})
+	put("four", nil, &workload.LogRecord{Secrets: secrets, Mixed: true})
+	put("three", secrets, &workload.LogRecord{Secrets: secrets, Mixed: true})
+	started(workload.LogRecord{Secrets: secrets})
+	put("three", secrets, &workload.LogRecord{Secrets: secrets})
+
+	if err := os.WriteFile(logRecordPath(logDir, "a"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	put("five", secrets, &workload.LogRecord{Mixed: true})
+
+	// A record that can't be marked keeps the file from being written.
+	if err := os.Remove(logRecordPath(logDir, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(logRecordPath(logDir, "a"), "in the way"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeContainer(dir, logDir, workload.Spec{Name: "a"}, []byte(Header+"\nsix")); err == nil {
+		t.Error("the file was written, and the record not marked")
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, fileName("a"))); err != nil || string(b) != Header+"\nfive" {
+		t.Errorf("the file is %q, %v; want it as it was", b, err)
+	}
+}

@@ -90,6 +90,31 @@ func readLogRecord(dir, name string) (*workload.LogRecord, error) {
 	return record, nil
 }
 
+// mixLogs makes the record of the logs of s in dir Mixed, on the disk too,
+// before a file of s is written, if it should be (workload.LogRecord.MayMix).
+// hadFile is whether another file is there: with neither a file nor a record,
+// there was no run. A record that can't be read is replaced, as nothing is
+// known of the logs.
+func mixLogs(dir string, s workload.Spec, hadFile bool) error {
+	record, err := readLogRecord(dir, s.Name)
+	switch {
+	case err != nil:
+		record = &workload.LogRecord{}
+	case record == nil && !hadFile, record != nil && (record.Mixed || !record.MayMix(s)):
+		return nil
+	case record == nil:
+		record = &workload.LogRecord{}
+	}
+	record.Mixed = true
+	if err := writeLogRecord(dir, s.Name, *record); err != nil {
+		return err
+	}
+	if err := syncDir(dir); err != nil {
+		return fmt.Errorf("mark the logs of %s: %w", s.Name, err)
+	}
+	return nil
+}
+
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
 	if err != nil {
