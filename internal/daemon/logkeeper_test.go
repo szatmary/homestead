@@ -239,6 +239,42 @@ func TestKeeperStoreAway(t *testing.T) {
 	x.untilKept(want...)
 }
 
+// A keeper that is full keeps up with the container's log all the same: once
+// there is room, it goes on with the lines after a rollover, though a restart
+// has deleted their file.
+func TestKeeperFullKeepsUp(t *testing.T) {
+	x := newKeeping(t, "KeepLogs=yes\n", "")
+	k := &logKeeper{c: x.core, name: "app1", created: time.Now()}
+	defer k.close()
+	poll := func() []string {
+		t.Helper()
+		if err := k.poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return keptTexts(k.lines)
+	}
+	for i := range keepLines {
+		x.print(fmt.Sprint(i))
+	}
+	for !k.full() {
+		poll()
+	}
+	x.engine.RollLog("app1")
+	x.print("last words")
+	poll()
+	if err := x.engine.Start(t.Context(), "app1", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := keptTexts(k.lines)
+	for range 4 {
+		k.lines, k.bytes = nil, 0
+		got = append(got, poll()...)
+	}
+	if n := len(got); n != keepLines+3 || !slices.Equal(got[n-3:], []string{"LOG_MARK_SKIPPED", "last words", "LOG_MARK_RESTARTED"}) {
+		t.Errorf("%d lines and marks were read, the last %q; want each, a skip, the last words and the restart", n, got[max(0, n-3):])
+	}
+}
+
 // The bound holds for bytes too.
 func TestKeeperHoldsAMebibyte(t *testing.T) {
 	x := newKeeping(t, "KeepLogs=yes\n", "")

@@ -188,11 +188,12 @@ func (k *logKeeper) full() bool {
 	return full
 }
 
-// poll looks once for new lines, unless there is no room for them.
+// poll looks once for new lines. If there is no room for them, it only keeps
+// up with the container's log.
 func (k *logKeeper) poll(ctx context.Context) error {
 	room, full := k.room()
 	if full {
-		return nil
+		return k.follow.KeepUp() // which gave the lines held
 	}
 	if k.follow == nil {
 		// As the daemon starts, and as the container is new, what its logs

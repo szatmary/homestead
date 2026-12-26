@@ -276,14 +276,25 @@ func (f *Follower) Poll(ctx context.Context) ([]LogEntry, error) {
 	return f.take(), nil
 }
 
+// KeepUp is for a caller that has no room for what Poll returns, in place of
+// Poll: it reads nothing, but a start then deletes less that is unread
+// (RunLog.KeepUp).
+func (f *Follower) KeepUp() error {
+	if f.log == nil {
+		return nil
+	}
+	if err := f.log.KeepUp(); err != nil {
+		return f.failed(err)
+	}
+	return nil
+}
+
 // withhold returns the mark that says lines are withheld, once until one is
 // returned. The files are kept up with, so that the lines are still there
 // once they can be given.
 func (f *Follower) withhold() ([]LogEntry, error) {
-	if f.log != nil {
-		if err := f.log.KeepUp(); err != nil {
-			return nil, f.failed(err)
-		}
+	if err := f.KeepUp(); err != nil {
+		return nil, err
 	}
 	if f.unknown {
 		return nil, nil
