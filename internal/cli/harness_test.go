@@ -725,11 +725,21 @@ func newStubNode(t *testing.T, register func(*connect.Server, *calls)) stubNode 
 	c, addr, record := newTestCA(t), freeAddr(t), &calls{}
 	rpc := connect.NewServer()
 	pbconnect.RegisterClusterServiceHandler(rpc, stubInfo{ca: c.pem})
+	pbconnect.RegisterSetupServiceHandler(rpc, stubSetup{})
 	register(rpc, record)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
 	c.serveNode(t, addr, mux)
 	return stubNode{url: "https://" + addr, ca: c.pem, calls: record}
+}
+
+// stubSetup answers that a stub node's cluster has an admin password.
+type stubSetup struct {
+	pbconnect.UnimplementedSetupServiceHandler
+}
+
+func (stubSetup) Status(context.Context, *pb.SetupServiceStatusRequest) (*pb.SetupServiceStatusResponse, error) {
+	return &pb.SetupServiceStatusResponse{PasswordSet: true}, nil
 }
 
 // stubToken and stubTokenID are the token that a stub node's TokenService

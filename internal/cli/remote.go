@@ -26,6 +26,7 @@ import (
 // call it.
 type remoteCluster struct {
 	url       string
+	hasToken  bool // false for a login to an open cluster
 	client    *http.Client
 	nodes     pbconnect.NodesServiceClient
 	secrets   pbconnect.SecretsServiceClient
@@ -44,9 +45,14 @@ func (c *invocation) connect() (*remoteCluster, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the saved login's cluster CA: %w", err)
 	}
-	conn := connect.NewClient(connecthttp.NewTransport(client, cfg.URL), bearer(cfg.Token))
+	var auth []connect.ClientInterceptor
+	if cfg.Token != "" {
+		auth = append(auth, bearer(cfg.Token))
+	}
+	conn := connect.NewClient(connecthttp.NewTransport(client, cfg.URL), auth...)
 	return &remoteCluster{
 		url:       cfg.URL,
+		hasToken:  cfg.Token != "",
 		client:    client,
 		nodes:     pbconnect.NewNodesServiceClient(conn),
 		secrets:   pbconnect.NewSecretsServiceClient(conn),
@@ -79,6 +85,9 @@ func (r *remoteCluster) close() { r.client.CloseIdleConnections() }
 // again; any other is callError's.
 func (r *remoteCluster) fail(err error) error {
 	if a, ok := answer(err); ok && a.Code() == connect.CodeUnauthenticated {
+		if !r.hasToken {
+			return fmt.Errorf("the cluster has an admin password now. Run homestead login %s again", r.url)
+		}
 		return fmt.Errorf("the cluster no longer accepts the token that homestead login saved: it was revoked, or the cluster was made anew. Run homestead login %s again", r.url)
 	}
 	return callError(r.url, err)

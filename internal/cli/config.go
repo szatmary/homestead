@@ -20,7 +20,8 @@ type clientConfig struct {
 	// call.
 	URL string `json:"url"`
 	// Token is a write token, which the remote commands send as
-	// "Authorization: Bearer <Token>".
+	// "Authorization: Bearer <Token>". It and TokenID are empty for a
+	// cluster that had no admin password at login, which needs none.
 	Token string `json:"token"`
 	// TokenID is the token's id, which TokenService.Revoke takes.
 	TokenID string `json:"token_id"`
@@ -116,10 +117,13 @@ func loadConfig(configDir string) (clientConfig, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return clientConfig{}, fmt.Errorf("the saved login, %s, is not valid JSON: run homestead login again: %w", path, err)
 	}
-	for _, field := range []struct{ name, value string }{{"url", cfg.URL}, {"token", cfg.Token}, {"token_id", cfg.TokenID}, {"ca_cert_pem", cfg.CACertPEM}} {
+	for _, field := range []struct{ name, value string }{{"url", cfg.URL}, {"ca_cert_pem", cfg.CACertPEM}} {
 		if field.value == "" {
 			return clientConfig{}, fmt.Errorf("the saved login, %s, has no %s: run homestead login again", path, field.name)
 		}
+	}
+	if (cfg.Token == "") != (cfg.TokenID == "") {
+		return clientConfig{}, fmt.Errorf("the saved login, %s, has a token or its id without the other: run homestead login again", path)
 	}
 	return cfg, nil
 }

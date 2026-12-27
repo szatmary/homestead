@@ -13,7 +13,8 @@ homestead build ./app -t team/app:1.0
 ```
 
 It sends the folder to the cluster, prints the build's output, and puts the
-image in the registry. An image that had the tag is replaced. A build that
+image in the registry. A cluster with no admin password needs none at login.
+An image that had the tag is replaced. A build that
 fails says why, and puts nothing in the registry.
 
 - The folder needs a `Containerfile` or a `Dockerfile`. All of the folder is

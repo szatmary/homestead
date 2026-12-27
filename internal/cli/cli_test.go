@@ -170,6 +170,29 @@ func TestLoginRequiresFingerprintConfirmation(t *testing.T) {
 	admin.succeeds(t, "", "nodes")
 }
 
+// A cluster with no admin password is open: it allows every call, and makes
+// no token. Login asks for no password there, and the commands work with
+// none; once a password is set, they ask for a login again.
+func TestLoginToAnOpenCluster(t *testing.T) {
+	n := startNode(t, "leader", noGPU)
+	admin := userOf(t, n)
+	admin.initialized(t, n)
+
+	r := admin.succeeds(t, "yes\n", "login", n.url())
+	if strings.Contains(r.stdout, passwordPrompt) {
+		t.Errorf("login to an open cluster asked for a password: %v", r)
+	}
+	wantIn(t, "login's output", r.stdout, "no admin password")
+	admin.succeeds(t, "", "nodes")
+
+	setUp(t, n)
+	if r := admin.run("", "nodes"); r.code != 1 {
+		t.Errorf("homestead nodes, once a password is set = %v, want exit 1", r)
+	} else {
+		wantIn(t, "nodes' error", r.stderr, "homestead login")
+	}
+}
+
 // savedLoginPath is where u's login is saved, as the brief names it.
 func savedLoginPath(u *user) string {
 	return filepath.Join(u.env.ConfigDir, "homestead", "client.json")

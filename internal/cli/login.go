@@ -33,7 +33,7 @@ const passwordPrompt = "Admin password: "
 //  2. it prints the fingerprint of the cluster CA certificate that came;
 //  3. it asks the user to confirm it, by typing yes, or matches it against
 //     --ca-fingerprint;
-//  4. only then does it ask for the admin password, which it sends, as every
+//  4. only then, if the cluster has an admin password, does it ask for it, which it sends, as every
 //     later call, over a client that trusts that CA alone.
 //
 // With the password it opens a session, makes a write token named after this
@@ -74,6 +74,20 @@ func (c *invocation) login(args []string) error {
 	if err := c.confirm(fingerprint, expected); err != nil {
 		return err
 	}
+	status, err := pbconnect.NewSetupServiceClient(connect.NewClient(connecthttp.NewTransport(client, base))).Status(context.Background(), &pb.SetupServiceStatusRequest{})
+	if err != nil {
+		return callError(base, err)
+	}
+	// An open cluster allows every call, and makes no token. One whose
+	// password is being reset is not open: Login says so.
+	if !status.GetPasswordSet() && !status.GetNeeded() {
+		path, err := saveConfig(c.env.ConfigDir, clientConfig{URL: base, CACertPEM: string(caPEM)})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(c.out, "Logged in to the cluster at %s, which has no admin password, so no token is needed. Saved in %s.\n", base, path)
+		return nil
+	}
 	password, err := c.readHidden(passwordPrompt, "the admin password")
 	if err != nil {
 		return err
@@ -108,7 +122,7 @@ func (c *invocation) login(args []string) error {
 //   - a login to another cluster keeps its token, which retire names.
 func (c *invocation) retire(client *http.Client, saved clientConfig, fingerprint string, replaced clientConfig, replacedErr error) error {
 	switch {
-	case errors.Is(replacedErr, os.ErrNotExist):
+	case errors.Is(replacedErr, os.ErrNotExist), replacedErr == nil && replaced.TokenID == "":
 		return nil
 	case replacedErr != nil:
 		return fmt.Errorf("the saved login that this one replaces could not be read, so any token it held is not revoked: %w", replacedErr)
