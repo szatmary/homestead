@@ -181,6 +181,58 @@ func TestFailedBuildSaysItsLastLine(t *testing.T) {
 	})
 }
 
+// A folder that nothing reads, as its build waits for the node's builder,
+// holds up no other call between the nodes: heartbeats go through, and one
+// node leads. The folder enters through the node that builds, and so passes
+// between the two both ways.
+func TestFolderThatWaitsHoldsUpNoHeartbeat(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := builderCluster(t)
+		release := make(chan struct{})
+		b.podman.Start = func(ctx context.Context, _ podmancmd.Command) error {
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		first := c.startBuild(t.Context(), t, a)
+		if err := first.stream.CloseSend(); err != nil {
+			t.Fatal(err)
+		}
+		first.awaitOutput("pulling the builder\n")
+
+		folder := strings.Repeat("x", 8<<20)
+		build := c.publicAPI(t, browserAddr, b).images.Build
+		waiting := make(chan error, 1)
+		go func() {
+			_, err := imagebuild.Call(t.Context(), build, imagebuild.Request{Repository: "team/large", Tag: "1.0", Platform: "linux/" + runtime.GOARCH},
+				io.NopCloser(strings.NewReader(folder)), io.Discard)
+			waiting <- err
+		}()
+		for range 10 {
+			c.Advance(oneRound)
+			if !leads(a, a, b, w)() || b.Core.IsLeader() {
+				t.Fatalf("%s does not lead alone while a folder waits", a.Name)
+			}
+			if !holdsConnected(a, b) || !holdsConnected(b, a) {
+				t.Fatal("the nodes lose each other while a folder waits")
+			}
+		}
+		close(release)
+		if _, err := first.result(); err != nil {
+			t.Errorf("the first build = %v, want it built", err)
+		}
+		if err := <-waiting; err != nil {
+			t.Errorf("the build that waited = %v, want it built", err)
+		}
+		if got := b.podman.Src(); got != folder {
+			t.Errorf("%s built a folder of %d bytes, want the %d sent", b.Name, len(got), len(folder))
+		}
+	})
+}
+
 // endless is a folder that never ends.
 type endless struct{ closed atomic.Bool }
 

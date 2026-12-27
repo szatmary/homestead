@@ -31,6 +31,10 @@ const (
 	// ping before it closes the connection, failing every call and stream on
 	// it.
 	pingTimeout = 5 * time.Second
+	// connectionWindow is how many bytes that no call has read yet a side
+	// takes on one connection: more than its calls can hold together, each
+	// of which has a window of its own.
+	connectionWindow = 1 << 30
 )
 
 // Dialer opens the network connections that clients use. Production passes
@@ -408,6 +412,15 @@ func newTransport(d Dialer, config *tls.Config) *http.Transport {
 // call and stream on it. On the server, that ends the streams of a client
 // that went away without closing its connection, which would otherwise last
 // until TCP gives up.
+//
+// A call whose body nothing reads yet, as the folder of an image build that
+// waits, holds up no other call on its connection, heartbeats among them:
+// it fills its own window, not the connection's, connectionWindow. By
+// default a server's is no larger than one call's.
 func HTTP2Config() *http.HTTP2Config {
-	return &http.HTTP2Config{SendPingTimeout: silenceBeforePing, PingTimeout: pingTimeout}
+	return &http.HTTP2Config{
+		SendPingTimeout:               silenceBeforePing,
+		PingTimeout:                   pingTimeout,
+		MaxReceiveBufferPerConnection: connectionWindow,
+	}
 }
