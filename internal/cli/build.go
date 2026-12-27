@@ -74,11 +74,12 @@ func buildable(folder string, files fs.FS) error {
 
 // pack writes files to w as a tar archive: folders, regular files and
 // symlinks, with their modes, all of them root's, as whoever sends them is
-// no one in the build.
+// no one in the build. It leaves out sockets, which an archive can't hold:
+// git, for one, may keep one in its folder.
 func pack(w io.Writer, files fs.FS) error {
 	archive := tar.NewWriter(w)
 	err := fs.WalkDir(files, ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil || name == "." {
+		if err != nil || name == "." || entry.Type() == fs.ModeSocket {
 			return err
 		}
 		info, err := entry.Info()
@@ -111,8 +112,12 @@ func pack(w io.Writer, files fs.FS) error {
 			return err
 		}
 		defer file.Close()
-		if _, err := io.Copy(archive, file); err != nil {
+		n, err := io.Copy(archive, file)
+		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
+		}
+		if n < header.Size {
+			return fmt.Errorf("%s shrank as it was read", name)
 		}
 		return nil
 	})

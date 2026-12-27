@@ -17,7 +17,8 @@ image in the registry. An image that had the tag is replaced. A build that
 fails says why, and puts nothing in the registry.
 
 - The folder needs a `Containerfile` or a `Dockerfile`. All of the folder is
-  sent; a `.containerignore` or `.dockerignore` keeps files out of the image.
+  sent, but for sockets; a `.containerignore` or `.dockerignore` keeps files
+  out of the image.
 - `--platform linux/arm64` or `linux/amd64` picks the CPU type. Without it,
   the image is for the leader's. The build runs on a store node of that CPU
   type, a Mac too: with none connected, it is refused.

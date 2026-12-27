@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,8 +200,8 @@ func folderOf(t *testing.T, files map[string]string) string {
 	return dir
 }
 
-// build sends all of the folder, its files, subfolders and symlinks, with
-// their modes and as root's, prints the build's output, and then that the
+// build sends all of the folder but its sockets: its files, subfolders and
+// symlinks, with their modes and as root's. It prints the build's output, and then that the
 // image is built.
 func TestBuildSendsTheFolder(t *testing.T) {
 	dir := folderOf(t, map[string]string{"Containerfile": "FROM scratch\n", "app/run.sh": "#!/bin/sh\n", "app/big": strings.Repeat("x", 300_000)})
@@ -213,6 +215,12 @@ func TestBuildSendsTheFolder(t *testing.T) {
 	if err := os.Symlink(dir, link); err != nil {
 		t.Fatal(err)
 	}
+	t.Chdir(dir) // a socket's path is short
+	socket, err := net.Listen("unix", "socket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.Close()
 	want := map[string]string{
 		"Containerfile": "0 644 0:0 FROM scratch\n",
 		"app/":          "5 755 0:0 ",
@@ -239,6 +247,30 @@ func TestBuildSendsTheFolder(t *testing.T) {
 	}
 	if want := "Build team/app 1.0, Build team/app 1.0 linux/amd64"; calls.String() != want {
 		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// shrinking is a folder whose file named name is emptied as it is opened.
+type shrinking struct {
+	fs.FS
+	dir, name string
+}
+
+func (s shrinking) Open(name string) (fs.File, error) {
+	if name == s.name {
+		if err := os.Truncate(filepath.Join(s.dir, name), 0); err != nil {
+			return nil, err
+		}
+	}
+	return s.FS.Open(name)
+}
+
+// The file that shrinks as it is read is the one the error names, not the
+// next.
+func TestPackNamesTheFileThatShrank(t *testing.T) {
+	dir := folderOf(t, map[string]string{"a": "some", "b": "more"})
+	if err := pack(io.Discard, shrinking{FS: os.DirFS(dir), dir: dir, name: "a"}); err == nil || !strings.HasPrefix(err.Error(), "a shrank") {
+		t.Errorf("pack = %v, want an error that names a", err)
 	}
 }
 
