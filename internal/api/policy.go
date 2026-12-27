@@ -56,7 +56,8 @@ type Policy struct {
 	// Access is what the call needs of its caller.
 	Access Access
 	// Mutates says the call writes to the store, or is the leader's to
-	// decide, so only the leader can serve it: a node that does not lead forwards it (Forwarder).
+	// decide, so only the leader can serve it: a node that does not lead
+	// forwards it (Forwarder).
 	Mutates bool
 	// MakesToken says the call issues an API token, so it is refused while
 	// the cluster is open, not allowed as every other call is then: setting
