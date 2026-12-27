@@ -19,7 +19,8 @@ import (
 
 // Command is one run of podman: with Args, the daemon's own environment and
 // Env, and Stdin as its standard input, none if nil. What it writes goes to
-// Stdout and Stderr as it comes, or nowhere if nil.
+// Stdout and Stderr as it comes, or nowhere if nil: if they are one, in
+// order. A Runner returns once every Write has.
 type Command struct {
 	Args           []string
 	Env            []string
@@ -56,28 +57,87 @@ func (execRunner) Run(ctx context.Context, c Command) error {
 	return run(ctx, path, c)
 }
 
+// waitDelay bounds the wait for a podman killed as its context ended to let
+// go of its output: a process it started may hold it open still. So a
+// caller's bound on a podman call holds. It also bounds, once podman has
+// exited, the wait for a read of its standard input.
+const waitDelay = 2 * time.Second
+
 // run runs c with the podman at path. One killed as ctx ended fails with
 // ctx's error, not as a podman that exited.
 func run(ctx context.Context, path string, c Command) error {
-	err := execCommand(ctx, path, c).Run()
+	err := runCopying(ctx, execCommand(ctx, path, c), c.Stdout, c.Stderr)
 	if err != nil && ctx.Err() != nil {
 		return fmt.Errorf("podman was stopped: %w", ctx.Err())
 	}
 	return err
 }
 
-// waitDelay bounds the wait for a podman killed as its context ended to let
-// go of its output: a process it started may hold it open still. So a
-// caller's bound on a podman call holds.
-const waitDelay = 2 * time.Second
+// runCopying runs cmd, made with ctx, and copies its output to stdout and
+// stderr, to its end; once ctx ends, for waitDelay at most. Cmd's own copy
+// would be given up waitDelay after any exit, however slowly a writer takes
+// what a podman that worked wrote.
+func runCopying(ctx context.Context, cmd *exec.Cmd, stdout, stderr io.Writer) error {
+	var pipes []io.Closer
+	var copies []func() error
+	add := func(w io.Writer, pipe func() (io.ReadCloser, error)) error {
+		r, err := pipe()
+		if err != nil {
+			return err
+		}
+		pipes = append(pipes, r)
+		copies = append(copies, func() error {
+			defer r.Close() // a failed write ends podman's writes too
+			_, err := io.Copy(w, r)
+			return err
+		})
+		return nil
+	}
+	if stdout != nil {
+		if err := add(stdout, cmd.StdoutPipe); err != nil {
+			return err
+		}
+	}
+	switch {
+	case stderr == nil:
+	case stderr == stdout:
+		cmd.Stderr = cmd.Stdout // one pipe, which keeps the order
+	default:
+		if err := add(stderr, cmd.StderrPipe); err != nil {
+			return err
+		}
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	defer context.AfterFunc(ctx, func() {
+		time.Sleep(waitDelay)
+		for _, p := range pipes {
+			p.Close()
+		}
+	})()
+	copied := make(chan error, len(copies))
+	for _, c := range copies {
+		go func() { copied <- c() }()
+	}
+	var copyErr error
+	for range copies {
+		copyErr = errors.Join(copyErr, <-copied)
+	}
+	// Wait closes the pipes: it comes once they are read.
+	if err := cmd.Wait(); err != nil {
+		return err
+	}
+	return copyErr
+}
 
 // execCommand returns the command that runs c with the podman at path, with
-// the process attributes that its arguments need (sysProcAttr). Once ctx
-// ends, it is killed, and waited for waitDelay at most.
+// the process attributes that its arguments need (sysProcAttr), and without
+// its output (runCopying). Once ctx ends, it is killed.
 func execCommand(ctx context.Context, path string, c Command) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, path, podmanArgs(c.Args)...)
 	cmd.Env = append(os.Environ(), c.Env...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.Stdin, c.Stdout, c.Stderr
+	cmd.Stdin = c.Stdin
 	cmd.SysProcAttr = sysProcAttr(c.Args)
 	cmd.WaitDelay = waitDelay
 	return cmd
