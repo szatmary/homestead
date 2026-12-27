@@ -70,7 +70,8 @@ func New(podman podmancmd.Runner, registry *http.Client) *Builder {
 // Build builds the folder whose tar archive src is, puts the image in the
 // registry under req's name and tag, and returns its digest. It waits for
 // any other build of b to end first. The output of the build, which says
-// why one fails, goes to log as it comes. Once ctx ends, so does the build.
+// why one fails (FailedError), goes to log as it comes. Once ctx ends, so
+// does the build.
 // Whatever comes of it, its container is removed before Build returns; a
 // removal that fails is an error, though the image is in the registry.
 //
@@ -94,7 +95,7 @@ func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.
 		err = errors.Join(err, b.removeContainer(context.WithoutCancel(ctx)))
 	}()
 	// Podman keeps no log of the container's: its output goes to log alone.
-	if err := b.run(ctx, "create the builder", podmancmd.Command{Stderr: log, Args: []string{
+	if err := b.runLogged(ctx, "create the builder", podmancmd.Command{Stderr: log, Args: []string{
 		"create", "--name", containerName, "--userns=auto:size=65536", "--log-driver=none", builderImage,
 		"buildah", "build", "--storage-driver=vfs", "--isolation=chroot", "--disable-compression=false", "--tag", "oci:" + outDir, srcDir,
 	}}); err != nil {
@@ -103,7 +104,7 @@ func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.
 	if err := b.run(ctx, "copy the folder in", podmancmd.Command{Stdin: src, Args: []string{"cp", "-", containerName + ":" + srcDir}}); err != nil {
 		return "", err
 	}
-	if err := b.run(ctx, "the build failed", podmancmd.Command{Stdout: log, Stderr: log, Args: []string{"start", "--attach", containerName}}); err != nil {
+	if err := b.runLogged(ctx, "the build failed", podmancmd.Command{Stdout: log, Stderr: log, Args: []string{"start", "--attach", containerName}}); err != nil {
 		return "", err
 	}
 	return b.copyOut(ctx, req)
@@ -140,4 +141,47 @@ func (b *Builder) run(ctx context.Context, what string, c podmancmd.Command) err
 		return fmt.Errorf("imagebuild: %w", err)
 	}
 	return nil
+}
+
+// runLogged runs podman as run does, with its output, or its Stderr alone,
+// going to a log. An error once it wrote a line is a FailedError.
+func (b *Builder) runLogged(ctx context.Context, what string, c podmancmd.Command) error {
+	out := &tail{w: c.Stderr}
+	if c.Stdout != nil {
+		c.Stdout = out // the same log: one writer keeps the order
+	}
+	c.Stderr = out
+	err := b.run(ctx, what, c)
+	if line := podmancmd.FinalLine(out.end); err != nil && line != "" {
+		return &FailedError{Line: line, err: err}
+	}
+	return err
+}
+
+// FailedError is the error of a build, or of the pull of its builder, that
+// failed once it had written to the log: Line is the last it wrote, which
+// says why.
+type FailedError struct {
+	Line string
+	err  error
+}
+
+func (e *FailedError) Error() string { return e.err.Error() + ": " + e.Line }
+
+func (e *FailedError) Unwrap() error { return e.err }
+
+// maxLine is the most bytes of a line that a failed build's error holds.
+const maxLine = 1 << 10
+
+// tail passes what it is written on to w, and keeps the last maxLine bytes.
+type tail struct {
+	w   io.Writer
+	end []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	n, err := t.w.Write(p)
+	t.end = append(t.end, p[:n]...)
+	t.end = t.end[max(0, len(t.end)-maxLine):]
+	return n, err
 }
