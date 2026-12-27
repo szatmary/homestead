@@ -1,8 +1,34 @@
 # Registry
 
-The cluster has an image registry of its own. Build an image on your
-computer, push it to any node, and run it from a container file like any
-other image.
+The cluster has an image registry of its own. Have the cluster build an
+image, or push one from your computer to any node, and run it from a
+container file like any other image.
+
+## Building an image
+
+With the `homestead` command, once `homestead login` has logged it in:
+
+```sh
+homestead build ./app -t team/app:1.0
+```
+
+It sends the folder to the cluster, prints the build's output, and puts the
+image in the registry. An image that had the tag is replaced. A build that
+fails says why, and puts nothing in the registry.
+
+- The folder needs a `Containerfile` or a `Dockerfile`. All of the folder is
+  sent; a `.containerignore` or `.dockerignore` keeps files out of the image.
+- `--platform linux/arm64` or `linux/amd64` picks the CPU type. Without it,
+  the image is for the leader's. The build runs on a store node of that CPU
+  type, a Mac too: with none connected, it is refused.
+- A node runs one build at a time, and another waits. Stopping the command
+  stops the build.
+- Buildah builds it, in a container of its own, deleted after, with none of
+  the cluster's secrets or folders. The build can reach the internet, and
+  what else the node's network lets a container reach.
+- `FROM` can't name an image in the cluster's own registry.
+- Building needs a login or a token that can write
+  ([API](api.md#imagesservice-the-clusters-images)).
 
 ## Pushing an image
 
@@ -98,6 +124,11 @@ Image=registry.homestead.internal/team/app:1.0
 
 ## Costs
 
+- **A build is slow and can be large.** Each starts from nothing, and
+  downloads all it needs again. It copies the image's whole file system for
+  each step, and has no limit of CPU, memory or disk: a node whose disk
+  fills also stops taking pushes. The first build on a node downloads the
+  builder, 671 MB, which stays there.
 - **Every store node holds every image:** on its disk, or on a Mac, in
   Podman's VM disk.
 - **Pushes and pulls stop while the registry's copy in charge is away:**

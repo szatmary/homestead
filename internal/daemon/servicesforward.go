@@ -289,17 +289,28 @@ func (s *shareRouter) toServices(id string) bool {
 	return s.synced[id]
 }
 
+// answerOf returns the answer of another server that err, of a call this
+// node made for a caller of its own, is, for that caller; false when the
+// server gave none. Connect would hide one it takes for another server's,
+// and answer Internal.
+func answerOf(err error) (*connect.Error, bool) {
+	e, ok := errors.AsType[*connect.Error](err)
+	if !ok || !e.IsRemote() {
+		return nil, false
+	}
+	return connect.NewError(e.Code(), e.Message()).WithCause(err), true
+}
+
 // fromTheServices is err, of a share call to the services, as the caller
 // hears it: a refusal of theirs as they gave it, which tells a session that
 // has ended from one that hasn't (NotFound), and any other failure, as of
-// services that are restarting, Unavailable. Connect would hide a refusal
-// it takes for another server's, and answer Internal.
+// services that are restarting, Unavailable.
 func fromTheServices(err error) error {
 	if err == nil {
 		return nil
 	}
-	if refused, ok := errors.AsType[*connect.Error](err); ok && refused.IsRemote() {
-		return connect.NewError(refused.Code(), refused.Message()).WithCause(err)
+	if refused, ok := answerOf(err); ok {
+		return refused
 	}
 	return connect.NewError(connect.CodeUnavailable, fmt.Sprintf("daemon: a share call to the services failed: %v", err)).WithCause(err)
 }

@@ -255,7 +255,9 @@ func sameMember(a, b nodefiles.Member) bool {
 // IssueSetupCode, as a node that does not lead, naming the leader
 // (join.Server), and KeepLog; and sends the logs of its containers
 // (peerLogs). It holds no store, so it refuses the calls that carry store
-// records, Members and SecretValue, with FailedPrecondition.
+// records, Members and SecretValue, with FailedPrecondition; and
+// BuildImage, as only a node that holds one may put an image in the
+// registry.
 type workerPeerService struct {
 	peerLogs
 	id     uuid.UUID
@@ -291,6 +293,10 @@ func (w workerPeerService) Members(context.Context, *pb.MembersRequest, pbconnec
 
 func (w workerPeerService) SecretValue(context.Context, *pb.SecretValueRequest) (*pb.SecretValueResponse, error) {
 	return nil, w.holdsNoStore("SecretValue")
+}
+
+func (w workerPeerService) BuildImage(context.Context, pbconnect.PeerServiceBuildImageServerStream) error {
+	return w.holdsNoStore("BuildImage")
 }
 
 func (w workerPeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {

@@ -13,7 +13,8 @@ import (
 	"github.com/szatmary/homestead/internal/registry"
 )
 
-// The image commands, which call ImagesService: image list and image rm.
+// The image commands, which call ImagesService: image list and image rm;
+// and build, in build.go.
 
 // listImages is `homestead image list`: a row for each tag of the cluster's
 // registry, with the size of its image, then the registry's size in all,
@@ -55,10 +56,9 @@ func (c *invocation) removeImage(args []string) error {
 	if err != nil {
 		return err
 	}
-	// No repository's name holds ":", nor does a tag.
-	repo, tag, _ := strings.Cut(strings.TrimPrefix(image, registry.ClusterHost+"/"), ":")
-	if repo == "" || tag == "" {
-		return usageError{fmt.Errorf("image rm takes REPOSITORY:TAG, as team/app:1.0, and was given %q", image)}
+	repo, tag, err := imageNamed("image rm", image)
+	if err != nil {
+		return err
 	}
 	r, err := c.connect()
 	if err != nil {
@@ -70,6 +70,17 @@ func (c *invocation) removeImage(args []string) error {
 	}
 	fmt.Fprintf(c.out, "Image %s:%s is deleted.\n", repo, tag)
 	return nil
+}
+
+// imageNamed returns the repository and tag of image, which command was
+// given as REPOSITORY:TAG.
+func imageNamed(command, image string) (repo, tag string, err error) {
+	// No repository's name holds ":", nor does a tag.
+	repo, tag, _ = strings.Cut(strings.TrimPrefix(image, registry.ClusterHost+"/"), ":")
+	if repo == "" || tag == "" {
+		return "", "", usageError{fmt.Errorf("%s takes REPOSITORY:TAG, as team/app:1.0, and was given %q", command, image)}
+	}
+	return repo, tag, nil
 }
 
 // imageFail is fail, for an image command's call: its Unavailable is the

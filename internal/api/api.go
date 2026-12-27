@@ -14,6 +14,7 @@
 //   - forward.go: forwarding to the leader, and the caller's address;
 //   - setup.go, authsvc.go, tokens.go, cluster.go, nodes.go, secrets.go,
 //     shares.go, images.go, workloads.go: one service each;
+//   - imagebuilds.go: ImagesService.Build, which picks the node that builds;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
 //   - watch.go: NodesService.Watch, and the events between two views;
 //     and how every Watch waits for its next look at its view;
@@ -24,6 +25,7 @@ package api
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -37,6 +39,7 @@ import (
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/imagebuild"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -181,6 +184,11 @@ type Config struct {
 	// services in charge of the registry's folder. ImagesService reads and
 	// deletes the images through it.
 	Registry *http.Client
+	// BuildImage has node build req's image from the folder whose tar
+	// archive src is, writing the build's output to log, puts it in the
+	// registry, and returns its digest. It closes src, or leaves it to the
+	// caller. Its error is the answer of ImagesService.Build, with its code.
+	BuildImage func(ctx context.Context, node uuid.UUID, req imagebuild.Request, src io.ReadCloser, log io.Writer) (digest string, err error)
 	// Log is where a call that fails for a reason no caller is told is
 	// logged, and a call that could not be forwarded to the leader.
 	Log *slog.Logger
@@ -215,7 +223,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
 	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
-	pbconnect.RegisterImagesServiceHandler(rpc, imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port})
+	pbconnect.RegisterImagesServiceHandler(rpc, imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port, build: cfg.BuildImage})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))

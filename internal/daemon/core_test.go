@@ -26,6 +26,7 @@ import (
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
+	"github.com/szatmary/homestead/internal/imagebuild/imagebuildtest"
 	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
@@ -69,6 +70,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		GPU:           noGPU{},
 		Engine:        workloadtest.New(c),
 		Registry:      newFakeRegistry(),
+		Podman:        &imagebuildtest.Podman{},
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     noFixHelper,
 		Services:      servicestest.New(),

@@ -43,10 +43,11 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 			defer cancel()
 			return c.cfg.Registry.Folders(ctx, image)
 		},
-		Logs:     c.logs,
-		KeptLogs: c.readKeptLogs,
-		Registry: images,
-		Log:      c.cfg.Log,
+		Logs:       c.logs,
+		KeptLogs:   c.readKeptLogs,
+		Registry:   images,
+		BuildImage: c.buildImage,
+		Log:        c.cfg.Log,
 	})
 }
 

@@ -55,8 +55,8 @@ func (a Access) allows(p auth.Principal) bool {
 type Policy struct {
 	// Access is what the call needs of its caller.
 	Access Access
-	// Mutates says the call writes to the store, so only the leader can
-	// serve it: a node that does not lead forwards it (Forwarder).
+	// Mutates says the call writes to the store, or is the leader's to
+	// decide, so only the leader can serve it: a node that does not lead forwards it (Forwarder).
 	Mutates bool
 	// MakesToken says the call issues an API token, so it is refused while
 	// the cluster is open, not allowed as every other call is then: setting
@@ -106,6 +106,8 @@ var Policies = map[string]Policy{
 	// that holds the store: it changes the registry's folder, not the store.
 	pbconnect.ImagesServiceListProcedure:   {Access: AccessRead},
 	pbconnect.ImagesServiceRemoveProcedure: {Access: AccessWrite},
+	// A build writes nothing to the store, but the leader picks its node.
+	pbconnect.ImagesServiceBuildProcedure: {Access: AccessWrite, Mutates: true},
 
 	pbconnect.WorkloadsServiceCreateProcedure:         {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceUpdateProcedure:         {Access: AccessWrite, Mutates: true},

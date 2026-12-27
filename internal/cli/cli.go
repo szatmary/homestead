@@ -25,6 +25,7 @@
 //     errors that every call of it shares;
 //   - nodes.go, secrets.go, workloads.go, images.go, tokens.go: the remote
 //     commands: nodes and node, secret, workload, image, token;
+//   - build.go: homestead build, which sends a folder to be built;
 //   - nodelist.go: how nodes shows the cluster's nodes;
 //   - show.go: what status and nodes show alike;
 //   - enum.go: how the tool names the values of the protos' enums.
@@ -107,6 +108,10 @@ Remote commands call the cluster's API with the token that login saves.
                                        allows; replaces one of the same name
   homestead workload list              list the containers, with their state on each node
   homestead workload remove NAME       stop and remove a container on the nodes that run it
+  homestead build FOLDER -t REPOSITORY:TAG [--platform linux/arm64|linux/amd64]
+                                       build the folder's Containerfile, or Dockerfile,
+                                       on a leader-eligible node, by default of the
+                                       leader's CPU type, into the cluster's registry
   homestead image list                 list the images in the cluster's registry, with
                                        their sizes
   homestead image rm REPOSITORY:TAG    delete an image's tag; the space its image alone
@@ -297,6 +302,7 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"workload add":    c.addWorkload,
 		"workload list":   c.listWorkloads,
 		"workload remove": c.removeWorkload,
+		"build":           c.build,
 		"image list":      c.listImages,
 		"image rm":        c.removeImage,
 		"token create":    c.createToken,

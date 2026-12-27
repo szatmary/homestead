@@ -272,6 +272,10 @@ func (clientFunc) KeepLog(context.Context, *pb.KeepLogRequest) (*pb.KeepLogRespo
 	panic("membership test: a Runner sends only heartbeats, but it called KeepLog")
 }
 
+func (clientFunc) BuildImage(context.Context) (pbconnect.PeerServiceBuildImageClientStream, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called BuildImage")
+}
+
 // handlerOf answers as r does, with the caller that the network names, as
 // ServeHeartbeat does with the caller that RequireNode names. The network has
 // no remote addresses, so it learns none from the call.

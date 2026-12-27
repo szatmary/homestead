@@ -28,7 +28,7 @@ minutes, or wait for it if you said so, and the web page says why.
   another machine, or be kept in sync on the machines that store the CA
   ([Storage](docs/storage.md)).
 - **Devices,** such as GPUs, can be shared with containers.
-- **Images:** push your own images from your computer to the cluster's
+- **Images:** have the cluster build your own images, or push them to its
   registry, and run them like any other ([Registry](docs/registry.md)).
 - The **Doctor** checks what each machine needs to run containers. A small
   root helper, `homestead-fix`, sets up what it can.
@@ -132,7 +132,7 @@ macOS. Windows is not a goal for now.
 
 - [Storage](docs/storage.md): the folders a container keeps its files in,
   shares, and Synced folders.
-- [Registry](docs/registry.md): pushing your own images, and running them.
+- [Registry](docs/registry.md): building or pushing your own images, and running them.
 - [API](docs/api.md): calling the API from scripts.
 - [Security](SECURITY.md): what Homestead protects, what it doesn't yet, and
   how to report a problem.

@@ -32,6 +32,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
+	"github.com/szatmary/homestead/internal/imagebuild/imagebuildtest"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/registry"
@@ -118,6 +119,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		GPU:           gpu,
 		Engine:        workloadtest.New(c),
 		Registry:      noRegistry{},
+		Podman:        &imagebuildtest.Podman{},
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
 		Services:      servicestest.New(),

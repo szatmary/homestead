@@ -145,6 +145,13 @@ service PeerService {
   // PermissionDenied when the leader's records assign no such container to
   // the caller, or its Keep logs is off.
   rpc KeepLog(KeepLogRequest) returns (KeepLogResponse);
+
+  // BuildImage builds an image on the responder, for ImagesService.Build,
+  // whose messages and refusals it has. The platform is the responder's.
+  // Only a caller that holds the store is answered: any other is
+  // PermissionDenied. A worker, which builds nothing, refuses it with
+  // FailedPrecondition.
+  rpc BuildImage(stream ImagesServiceBuildRequest) returns (stream ImagesServiceBuildResponse);
 }
 
 // MirrorService is how the owner of a Synced folder, the node whose copy is

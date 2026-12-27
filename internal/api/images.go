@@ -15,8 +15,10 @@ import (
 	"slices"
 
 	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/imagebuild"
 	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
@@ -24,7 +26,7 @@ import (
 
 // imagesService is ImagesService: the images in the cluster's own registry,
 // which it reads and deletes over the registry's own protocol, as a client
-// of the registry would.
+// of the registry would, and has the nodes build.
 type imagesService struct {
 	node Node
 	// registry makes this node's own calls of the cluster's registry, which
@@ -33,6 +35,9 @@ type imagesService struct {
 	registry *http.Client
 	// port is this node's port, which push_address names.
 	port string
+	// build has a node build an image (Config.BuildImage): Build, in
+	// imagebuilds.go.
+	build func(ctx context.Context, node uuid.UUID, req imagebuild.Request, src io.ReadCloser, log io.Writer) (digest string, err error)
 }
 
 // maxRegistryAnswer is the most bytes read of one answer of the registry:
@@ -111,10 +116,8 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 // neither carries anything else into the call's path.
 func (s imagesService) Remove(ctx context.Context, req *pb.ImagesServiceRemoveRequest) (*pb.ImagesServiceRemoveResponse, error) {
 	repo, tag := req.GetRepository(), req.GetTag()
-	for _, err := range []error{ociregistry.CheckName(repo), ociregistry.CheckTag(tag)} {
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
-		}
+	if err := checkImage(repo, tag); err != nil {
+		return nil, err
 	}
 	path := "/v2/" + repo + "/manifests/" + tag
 	a, err := s.call(ctx, http.MethodDelete, path, "")
@@ -128,6 +131,17 @@ func (s imagesService) Remove(ctx context.Context, req *pb.ImagesServiceRemoveRe
 		return nil, connect.Errorf(connect.CodeNotFound, "no image %s:%s", repo, tag)
 	}
 	return nil, a.unexpected(http.MethodDelete, path)
+}
+
+// checkImage returns an InvalidArgument error unless repo and tag name an
+// image by the registry's grammar.
+func checkImage(repo, tag string) error {
+	for _, err := range []error{ociregistry.CheckName(repo), ociregistry.CheckTag(tag)} {
+		if err != nil {
+			return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+		}
+	}
+	return nil
 }
 
 // pushAddress is where a client pushes to this node: its hostname under

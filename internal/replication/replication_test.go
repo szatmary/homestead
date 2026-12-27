@@ -158,6 +158,10 @@ func (peerService) KeepLog(context.Context, *pb.KeepLogRequest) (*pb.KeepLogResp
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests keep no logs")
 }
 
+func (peerService) BuildImage(context.Context, pbconnect.PeerServiceBuildImageServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "replication tests build no images")
+}
+
 // skewLog records the peers that markSkewed was called for.
 type skewLog struct {
 	mu    sync.Mutex

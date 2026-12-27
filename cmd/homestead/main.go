@@ -164,7 +164,8 @@ func runDaemon(args []string) (err error) {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return fmt.Errorf("find the daemon's own executable: %w", err)
 	}
-	supervisor, err := servicesctl.New(dataDir, servicesctl.Binary(exe), podmancmd.New(), log)
+	runner := podmancmd.New()
+	supervisor, err := servicesctl.New(dataDir, servicesctl.Binary(exe), runner, log)
 	if err != nil {
 		return fmt.Errorf("set up the services container: %w", err)
 	}
@@ -184,6 +185,7 @@ func runDaemon(args []string) (err error) {
 		Discoverer:    lan,
 		GPU:           nodeinfo.DetectGPU(),
 		Engine:        engine,
+		Podman:        runner,
 		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https", Cluster: "http://" + registry.LoopbackAddr},
 		StorageClient: storage.NewLocalClient(dataDir),
 		FixHelper:     daemon.RunFixHelper,

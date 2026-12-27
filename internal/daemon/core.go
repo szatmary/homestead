@@ -76,6 +76,7 @@
 //   - registry.go: the calls of the cluster's registry, which the port and
 //     the loopback port take, and send on to the services in charge of its
 //     folder;
+//   - imagebuilds.go: the image builds, on this node and on others;
 //   - sharefolders.go: the check of the folders of the shares this node
 //     keeps, once a heartbeat, for its heartbeats and the Doctor;
 //   - fixes.go: root's jobs on this node, which the fix helper does;
@@ -108,10 +109,12 @@ import (
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/hlc"
+	"github.com/szatmary/homestead/internal/imagebuild"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/podmancmd"
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/storage"
@@ -170,6 +173,10 @@ type Config struct {
 	// needs to (workloads.go). The daemon passes podman.New's; tests pass
 	// one in memory (workloadtest).
 	Engine workload.Engine
+	// Podman runs this machine's podman, which builds images (imagebuilds.go).
+	// The daemon passes podmancmd.New's; tests pass their own
+	// (imagebuildtest).
+	Podman podmancmd.Runner
 	// Registry reads the platforms of each container's image, which the
 	// leader's placer places it by (platforms.go), and the folders an image
 	// names, which the form offers a new container. The daemon passes a
@@ -214,6 +221,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"Discoverer", cfg.Discoverer == nil},
 		{"GPU", cfg.GPU == nil},
 		{"Engine", cfg.Engine == nil},
+		{"Podman", cfg.Podman == nil},
 		{"Registry", cfg.Registry == nil},
 		{"StorageClient", cfg.StorageClient == nil},
 		{"FixHelper", cfg.FixHelper == nil},
@@ -463,6 +471,9 @@ type Core struct {
 	// logsToKeep are the containers of the reconciler's list whose logs are
 	// kept (runLogKeeper).
 	logsToKeep logsToKeep
+	// imageBuilder builds images on this node, one at a time
+	// (imagebuilds.go).
+	imageBuilder *imagebuild.Builder
 	// secretValues looks up the values of the secrets this node's containers
 	// name, for the reconciler and for the lookup Podman makes on the local
 	// socket as a container starts, for the Core's life. It keeps none.
@@ -579,6 +590,7 @@ func NewCore(cfg Config) (*Core, error) {
 	c.shareFolders = newShareFolders(c)
 	c.secretValues = newSecretValues(c, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, c.secretValues, cfg.Clock, cfg.Log)
+	c.imageBuilder = imagebuild.New(cfg.Podman, c.registryClient())
 	c.logsToKeep.due = make(chan struct{}, 1)
 	c.doctorDue = make(chan struct{}, 1)
 	c.fixes = newRootFixes(cfg.FixHelper, cfg.Log)

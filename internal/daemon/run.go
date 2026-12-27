@@ -396,10 +396,11 @@ func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.Peer
 		return workerPeerService{peerLogs: peerLogs{c}, id: c.id.ID, runner: runner, joins: c.joins}
 	}
 	return storePeerService{
-		peerLogs: peerLogs{c},
-		Server:   replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
-		runner:   runner,
-		joins:    c.joins,
+		peerLogs:   peerLogs{c},
+		peerBuilds: peerBuilds{c},
+		Server:     replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
+		runner:     runner,
+		joins:      c.joins,
 	}
 }
 
@@ -505,10 +506,11 @@ func (r *workRun) stop() {
 
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
-// Members, SecretValue, Leave, MoveSyncedOff, and IssueSetupCode; and Log
-// and KeepLog.
+// Members, SecretValue, Leave, MoveSyncedOff, and IssueSetupCode; Log and
+// KeepLog; and BuildImage.
 type storePeerService struct {
 	peerLogs
+	peerBuilds
 	*replication.Server
 	runner *membership.Runner
 	joins  *join.Server

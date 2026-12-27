@@ -50,6 +50,8 @@ const (
 	PeerServiceLogProcedure = "/homestead.v1.PeerService/Log"
 	// PeerServiceKeepLogProcedure is the procedure name of the PeerService's KeepLog RPC.
 	PeerServiceKeepLogProcedure = "/homestead.v1.PeerService/KeepLog"
+	// PeerServiceBuildImageProcedure is the procedure name of the PeerService's BuildImage RPC.
+	PeerServiceBuildImageProcedure = "/homestead.v1.PeerService/BuildImage"
 	// MirrorServiceApplyProcedure is the procedure name of the MirrorService's Apply RPC.
 	MirrorServiceApplyProcedure = "/homestead.v1.MirrorService/Apply"
 	// MirrorServiceListingProcedure is the procedure name of the MirrorService's Listing RPC.
@@ -147,6 +149,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("KeepLog"),
 			Procedure:  PeerServiceKeepLogProcedure,
+		}
+	})
+	peerServiceBuildImageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeBidi,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("BuildImage"),
+			Procedure:  PeerServiceBuildImageProcedure,
 		}
 	})
 )
@@ -269,6 +278,12 @@ type PeerServiceClient interface {
 	// PermissionDenied when the leader's records assign no such container to
 	// the caller, or its Keep logs is off.
 	KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error)
+	// BuildImage builds an image on the responder, for ImagesService.Build,
+	// whose messages and refusals it has. The platform is the responder's.
+	// Only a caller that holds the store is answered: any other is
+	// PermissionDenied. A worker, which builds nothing, refuses it with
+	// FailedPrecondition.
+	BuildImage(context.Context) (PeerServiceBuildImageClientStream, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -334,6 +349,42 @@ func (s PeerServiceLogClientStream) Receive() (*v1.PeerLogResponse, error) {
 // Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
 // stream abandoned before io.EOF.
 func (s PeerServiceLogClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// PeerServiceBuildImageClientStream is the client stream for the PeerService's BuildImage RPC.
+type PeerServiceBuildImageClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s PeerServiceBuildImageClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s PeerServiceBuildImageClientStream) Send(req *v1.ImagesServiceBuildRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseSend closes the request side of the stream.
+func (s PeerServiceBuildImageClientStream) CloseSend() error {
+	return s.stream.CloseSend()
+}
+
+// Receive returns the next response message from the server.
+func (s PeerServiceBuildImageClientStream) Receive() (*v1.ImagesServiceBuildResponse, error) {
+	var res v1.ImagesServiceBuildResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PeerServiceBuildImageClientStream) Close() error {
 	return s.stream.Close()
 }
 
@@ -455,6 +506,12 @@ type PeerServiceHandler interface {
 	// PermissionDenied when the leader's records assign no such container to
 	// the caller, or its Keep logs is off.
 	KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error)
+	// BuildImage builds an image on the responder, for ImagesService.Build,
+	// whose messages and refusals it has. The platform is the responder's.
+	// Only a caller that holds the store is answered: any other is
+	// PermissionDenied. A worker, which builds nothing, refuses it with
+	// FailedPrecondition.
+	BuildImage(context.Context, PeerServiceBuildImageServerStream) error
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -474,6 +531,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceIssueSetupCodeSpec(), Handler: adapter.issueSetupCode},
 		connect.Method{Spec: peerServiceLogSpec(), Handler: adapter.log},
 		connect.Method{Spec: peerServiceKeepLogSpec(), Handler: adapter.keepLog},
+		connect.Method{Spec: peerServiceBuildImageSpec(), Handler: adapter.buildImage},
 	)
 }
 
@@ -519,6 +577,30 @@ func (s PeerServiceLogServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s PeerServiceLogServerStream) Send(res *v1.PeerLogResponse) error {
+	return s.stream.Send(res)
+}
+
+// PeerServiceBuildImageServerStream is the server stream for the PeerService's BuildImage RPC.
+type PeerServiceBuildImageServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s PeerServiceBuildImageServerStream) Receive() (*v1.ImagesServiceBuildRequest, error) {
+	var req v1.ImagesServiceBuildRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PeerServiceBuildImageServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PeerServiceBuildImageServerStream) Send(res *v1.ImagesServiceBuildResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -571,6 +653,10 @@ func (UnimplementedPeerServiceHandler) Log(context.Context, *v1.PeerLogRequest, 
 
 func (UnimplementedPeerServiceHandler) KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.KeepLog is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) BuildImage(context.Context, PeerServiceBuildImageServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.BuildImage is not implemented")
 }
 
 type peerServiceClient struct {
@@ -671,6 +757,14 @@ func (c *peerServiceClient) KeepLog(ctx context.Context, req *v1.KeepLogRequest)
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *peerServiceClient) BuildImage(ctx context.Context) (PeerServiceBuildImageClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, peerServiceBuildImageSpec())
+	if err != nil {
+		return PeerServiceBuildImageClientStream{}, err
+	}
+	return PeerServiceBuildImageClientStream{stream: stream}, nil
 }
 
 type peerServiceHandler struct{ svc PeerServiceHandler }
@@ -805,6 +899,10 @@ func (h peerServiceHandler) keepLog(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h peerServiceHandler) buildImage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	return h.svc.BuildImage(ctx, PeerServiceBuildImageServerStream{stream: stream})
 }
 
 var (

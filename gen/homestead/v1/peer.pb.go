@@ -3211,7 +3211,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\tavailable\x18\x01 \x01(\bR\tavailable\x12\x18\n" +
 	"\apercent\x18\x02 \x01(\x01R\apercent\x12\x1e\n" +
 	"\bmem_used\x18\x03 \x01(\x04H\x00R\amemUsed\x88\x01\x01B\v\n" +
-	"\t_mem_used2\xb4\a\n" +
+	"\t_mem_used2\x99\b\n" +
 	"\vPeerService\x12L\n" +
 	"\tHeartbeat\x12\x1e.homestead.v1.HeartbeatRequest\x1a\x1f.homestead.v1.HeartbeatResponse\x12@\n" +
 	"\x05Merge\x12\x1a.homestead.v1.MergeRequest\x1a\x1b.homestead.v1.MergeResponse\x12R\n" +
@@ -3224,7 +3224,9 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\rMoveSyncedOff\x12\".homestead.v1.MoveSyncedOffRequest\x1a#.homestead.v1.MoveSyncedOffResponse\x12[\n" +
 	"\x0eIssueSetupCode\x12#.homestead.v1.IssueSetupCodeRequest\x1a$.homestead.v1.IssueSetupCodeResponse\x12D\n" +
 	"\x03Log\x12\x1c.homestead.v1.PeerLogRequest\x1a\x1d.homestead.v1.PeerLogResponse0\x01\x12F\n" +
-	"\aKeepLog\x12\x1c.homestead.v1.KeepLogRequest\x1a\x1d.homestead.v1.KeepLogResponse2\xc0\x04\n" +
+	"\aKeepLog\x12\x1c.homestead.v1.KeepLogRequest\x1a\x1d.homestead.v1.KeepLogResponse\x12c\n" +
+	"\n" +
+	"BuildImage\x12'.homestead.v1.ImagesServiceBuildRequest\x1a(.homestead.v1.ImagesServiceBuildResponse(\x010\x012\xc0\x04\n" +
 	"\rMirrorService\x12^\n" +
 	"\x05Apply\x12'.homestead.v1.MirrorServiceApplyRequest\x1a(.homestead.v1.MirrorServiceApplyResponse(\x010\x01\x12b\n" +
 	"\aListing\x12).homestead.v1.MirrorServiceListingRequest\x1a*.homestead.v1.MirrorServiceListingResponse0\x01\x12_\n" +
@@ -3309,6 +3311,8 @@ var file_homestead_v1_peer_proto_goTypes = []any{
 	(*Device)(nil),                       // 58: homestead.v1.Device
 	(*durationpb.Duration)(nil),          // 59: google.protobuf.Duration
 	(WorkloadState)(0),                   // 60: homestead.v1.WorkloadState
+	(*ImagesServiceBuildRequest)(nil),    // 61: homestead.v1.ImagesServiceBuildRequest
+	(*ImagesServiceBuildResponse)(nil),   // 62: homestead.v1.ImagesServiceBuildResponse
 }
 var file_homestead_v1_peer_proto_depIdxs = []int32{
 	51, // 0: homestead.v1.MirrorServiceApplyRequest.ops:type_name -> homestead.v1.MirrorOp
@@ -3364,32 +3368,34 @@ var file_homestead_v1_peer_proto_depIdxs = []int32{
 	16, // 50: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
 	27, // 51: homestead.v1.PeerService.Log:input_type -> homestead.v1.PeerLogRequest
 	29, // 52: homestead.v1.PeerService.KeepLog:input_type -> homestead.v1.KeepLogRequest
-	0,  // 53: homestead.v1.MirrorService.Apply:input_type -> homestead.v1.MirrorServiceApplyRequest
-	1,  // 54: homestead.v1.MirrorService.Listing:input_type -> homestead.v1.MirrorServiceListingRequest
-	3,  // 55: homestead.v1.MirrorService.Blocks:input_type -> homestead.v1.MirrorServiceBlocksRequest
-	5,  // 56: homestead.v1.MirrorService.Read:input_type -> homestead.v1.MirrorServiceReadRequest
-	7,  // 57: homestead.v1.MirrorService.Hold:input_type -> homestead.v1.MirrorServiceHoldRequest
-	9,  // 58: homestead.v1.MirrorService.Log:input_type -> homestead.v1.MirrorServiceLogRequest
-	41, // 59: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
-	32, // 60: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
-	34, // 61: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
-	36, // 62: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
-	19, // 63: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
-	22, // 64: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
-	25, // 65: homestead.v1.PeerService.SecretValue:output_type -> homestead.v1.SecretValueResponse
-	13, // 66: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
-	15, // 67: homestead.v1.PeerService.MoveSyncedOff:output_type -> homestead.v1.MoveSyncedOffResponse
-	17, // 68: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
-	28, // 69: homestead.v1.PeerService.Log:output_type -> homestead.v1.PeerLogResponse
-	30, // 70: homestead.v1.PeerService.KeepLog:output_type -> homestead.v1.KeepLogResponse
-	11, // 71: homestead.v1.MirrorService.Apply:output_type -> homestead.v1.MirrorServiceApplyResponse
-	2,  // 72: homestead.v1.MirrorService.Listing:output_type -> homestead.v1.MirrorServiceListingResponse
-	4,  // 73: homestead.v1.MirrorService.Blocks:output_type -> homestead.v1.MirrorServiceBlocksResponse
-	6,  // 74: homestead.v1.MirrorService.Read:output_type -> homestead.v1.MirrorServiceReadResponse
-	8,  // 75: homestead.v1.MirrorService.Hold:output_type -> homestead.v1.MirrorServiceHoldResponse
-	10, // 76: homestead.v1.MirrorService.Log:output_type -> homestead.v1.MirrorServiceLogResponse
-	59, // [59:77] is the sub-list for method output_type
-	41, // [41:59] is the sub-list for method input_type
+	61, // 53: homestead.v1.PeerService.BuildImage:input_type -> homestead.v1.ImagesServiceBuildRequest
+	0,  // 54: homestead.v1.MirrorService.Apply:input_type -> homestead.v1.MirrorServiceApplyRequest
+	1,  // 55: homestead.v1.MirrorService.Listing:input_type -> homestead.v1.MirrorServiceListingRequest
+	3,  // 56: homestead.v1.MirrorService.Blocks:input_type -> homestead.v1.MirrorServiceBlocksRequest
+	5,  // 57: homestead.v1.MirrorService.Read:input_type -> homestead.v1.MirrorServiceReadRequest
+	7,  // 58: homestead.v1.MirrorService.Hold:input_type -> homestead.v1.MirrorServiceHoldRequest
+	9,  // 59: homestead.v1.MirrorService.Log:input_type -> homestead.v1.MirrorServiceLogRequest
+	41, // 60: homestead.v1.PeerService.Heartbeat:output_type -> homestead.v1.HeartbeatResponse
+	32, // 61: homestead.v1.PeerService.Merge:output_type -> homestead.v1.MergeResponse
+	34, // 62: homestead.v1.PeerService.PushRecords:output_type -> homestead.v1.PushRecordsResponse
+	36, // 63: homestead.v1.PeerService.Replicate:output_type -> homestead.v1.ReplicateResponse
+	19, // 64: homestead.v1.PeerService.RenewCert:output_type -> homestead.v1.RenewCertResponse
+	22, // 65: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
+	25, // 66: homestead.v1.PeerService.SecretValue:output_type -> homestead.v1.SecretValueResponse
+	13, // 67: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
+	15, // 68: homestead.v1.PeerService.MoveSyncedOff:output_type -> homestead.v1.MoveSyncedOffResponse
+	17, // 69: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
+	28, // 70: homestead.v1.PeerService.Log:output_type -> homestead.v1.PeerLogResponse
+	30, // 71: homestead.v1.PeerService.KeepLog:output_type -> homestead.v1.KeepLogResponse
+	62, // 72: homestead.v1.PeerService.BuildImage:output_type -> homestead.v1.ImagesServiceBuildResponse
+	11, // 73: homestead.v1.MirrorService.Apply:output_type -> homestead.v1.MirrorServiceApplyResponse
+	2,  // 74: homestead.v1.MirrorService.Listing:output_type -> homestead.v1.MirrorServiceListingResponse
+	4,  // 75: homestead.v1.MirrorService.Blocks:output_type -> homestead.v1.MirrorServiceBlocksResponse
+	6,  // 76: homestead.v1.MirrorService.Read:output_type -> homestead.v1.MirrorServiceReadResponse
+	8,  // 77: homestead.v1.MirrorService.Hold:output_type -> homestead.v1.MirrorServiceHoldResponse
+	10, // 78: homestead.v1.MirrorService.Log:output_type -> homestead.v1.MirrorServiceLogResponse
+	60, // [60:79] is the sub-list for method output_type
+	41, // [41:60] is the sub-list for method input_type
 	41, // [41:41] is the sub-list for extension type_name
 	41, // [41:41] is the sub-list for extension extendee
 	0,  // [0:41] is the sub-list for field type_name

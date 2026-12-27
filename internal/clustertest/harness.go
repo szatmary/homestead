@@ -35,6 +35,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
+	"github.com/szatmary/homestead/internal/imagebuild/imagebuildtest"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
@@ -84,6 +85,8 @@ type Node struct {
 	// engine is the machine's containers, in memory, which outlast the
 	// node's restarts, as a machine's files do.
 	engine *workloadtest.Engine
+	// podman is the machine's podman, as image builds run it.
+	podman *imagebuildtest.Podman
 	// storage is the machine's storage-client, in memory, which outlasts
 	// the node's restarts too.
 	storage *storageClient
@@ -303,6 +306,7 @@ func (c *Cluster) newNode(tier int) *Node {
 		log:      &nodeLog{t: c.t},
 	}
 	n.engine = workloadtest.New(n.clock)
+	n.podman = &imagebuildtest.Podman{Out: imagebuildtest.Layout}
 	n.services = newServicesContainer(c.net, n)
 	n.pullsAddr = net.JoinHostPort(fmt.Sprintf("127.0.0.%d", len(c.nodes)+1), loopbackPort)
 	n.pulls = &http.Transport{DialContext: c.net.dialer(n.pullsAddr).DialContext}
@@ -361,6 +365,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		GPU:           n.gpu,
 		Engine:        n.engine,
 		Registry:      machineRegistry{cluster: &registry.Client{HTTP: &http.Client{Transport: n.pulls}, Cluster: "http://" + n.pullsAddr}},
+		Podman:        n.podman,
 		StorageClient: n.storage.client(),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // a test node has no root's jobs
 		Services:      n.services,

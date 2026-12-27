@@ -28,7 +28,8 @@ curl --cacert web-ca.crt \
   message:
   `{"code":"invalid_argument","message":"api: the node's id: \"nope\" is not a UUID: invalid UUID length: 4"}`.
 - `NodesService/Watch`, `WorkloadsService/Watch` and `WorkloadsService/Logs`
-  stream their answers, which curl can't read. Use a Connect client made from
+  stream their answers, and `ImagesService/Build` its requests too, which curl
+  can't do. Use a Connect client made from
   the proto files, such as `connectrpc.com/connect` for Go or
   `@connectrpc/connect` for TypeScript.
 
@@ -154,14 +155,15 @@ No call returns a secret's value.
 
 ### ImagesService: the cluster's images
 
-The images pushed to the cluster's own registry ([Registry](registry.md)).
-Each call is `unavailable` while the registry can't be reached, as while
-its copy in charge moves; its message says why.
+The images in the cluster's own registry ([Registry](registry.md)). List
+and Remove are `unavailable` while the registry can't be reached, as while
+its copy in charge moves; their message says why.
 
 | Method                   | Access | Does                                                                             |
 | ------------------------ | ------ | -------------------------------------------------------------------------------- |
 | `ImagesService/List`     | read   | Lists each tag and its size, the registry's size and copies, and where to push.  |
 | `ImagesService/Remove`   | write  | Deletes a tag; what its image alone used is freed an hour after the last push.   |
+| `ImagesService/Build`    | write  | Builds the folder it is sent, and puts the image in the registry.                |
 
 ### WorkloadsService: containers
 

@@ -34,6 +34,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
+	"github.com/szatmary/homestead/internal/imagebuild/imagebuildtest"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/logtest"
 	"github.com/szatmary/homestead/internal/membership"
@@ -121,6 +122,7 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		GPU:           noGPU{},
 		Engine:        workloadtest.New(c),
 		Registry:      newFakeRegistry(),
+		Podman:        &imagebuildtest.Podman{},
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     noFixHelper,
 		Services:      servicestest.New(),

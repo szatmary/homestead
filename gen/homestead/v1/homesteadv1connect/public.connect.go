@@ -94,6 +94,8 @@ const (
 	ImagesServiceListProcedure = "/homestead.v1.ImagesService/List"
 	// ImagesServiceRemoveProcedure is the procedure name of the ImagesService's Remove RPC.
 	ImagesServiceRemoveProcedure = "/homestead.v1.ImagesService/Remove"
+	// ImagesServiceBuildProcedure is the procedure name of the ImagesService's Build RPC.
+	ImagesServiceBuildProcedure = "/homestead.v1.ImagesService/Build"
 	// WorkloadsServiceCreateProcedure is the procedure name of the WorkloadsService's Create RPC.
 	WorkloadsServiceCreateProcedure = "/homestead.v1.WorkloadsService/Create"
 	// WorkloadsServiceUpdateProcedure is the procedure name of the WorkloadsService's Update RPC.
@@ -1611,6 +1613,13 @@ var (
 			Procedure:  ImagesServiceRemoveProcedure,
 		}
 	})
+	imagesServiceBuildSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeBidi,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("ImagesService").Methods().ByName("Build"),
+			Procedure:  ImagesServiceBuildProcedure,
+		}
+	})
 )
 
 // ImagesServiceClient is a client for the homestead.v1.ImagesService service.
@@ -1626,12 +1635,66 @@ type ImagesServiceClient interface {
 	// for a repository or tag that breaks the registry's grammar; NotFound
 	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
+	// Build builds the folder it is sent, with its Containerfile or
+	// Dockerfile, on a leader-eligible node of the platform's CPU type, and
+	// puts the image in the registry under the tag, in place of any image the
+	// tag named. The first request names the image, and each after it holds
+	// the next bytes of a tar archive of the folder. The responses hold the
+	// build's output as it comes, and then the last, the image's digest. A
+	// node runs one build at a time: another waits. A caller that goes away
+	// ends its build. Access: write.
+	//
+	//   Refusal                                                Code
+	//   a repository, tag or platform that is none, or         InvalidArgument
+	//     requests in any other order
+	//   no such node is connected                              FailedPrecondition
+	//   the build failed, as it does without a Containerfile:  Aborted
+	//     the last line of its output, or why it didn't run;
+	//     the registry then holds nothing of it
+	//   the node that builds stops, or doesn't answer          Unavailable
+	Build(context.Context) (ImagesServiceBuildClientStream, error)
 }
 
 // NewImagesServiceClient constructs a client for the homestead.v1.ImagesService service. Multiple
 // service clients may share a single connect.Client.
 func NewImagesServiceClient(client *connect.Client) ImagesServiceClient {
 	return &imagesServiceClient{client: client}
+}
+
+// ImagesServiceBuildClientStream is the client stream for the ImagesService's Build RPC.
+type ImagesServiceBuildClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s ImagesServiceBuildClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s ImagesServiceBuildClientStream) Send(req *v1.ImagesServiceBuildRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseSend closes the request side of the stream.
+func (s ImagesServiceBuildClientStream) CloseSend() error {
+	return s.stream.CloseSend()
+}
+
+// Receive returns the next response message from the server.
+func (s ImagesServiceBuildClientStream) Receive() (*v1.ImagesServiceBuildResponse, error) {
+	var res v1.ImagesServiceBuildResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s ImagesServiceBuildClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // ImagesServiceHandler is an implementation of the homestead.v1.ImagesService service.
@@ -1647,6 +1710,24 @@ type ImagesServiceHandler interface {
 	// for a repository or tag that breaks the registry's grammar; NotFound
 	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
+	// Build builds the folder it is sent, with its Containerfile or
+	// Dockerfile, on a leader-eligible node of the platform's CPU type, and
+	// puts the image in the registry under the tag, in place of any image the
+	// tag named. The first request names the image, and each after it holds
+	// the next bytes of a tar archive of the folder. The responses hold the
+	// build's output as it comes, and then the last, the image's digest. A
+	// node runs one build at a time: another waits. A caller that goes away
+	// ends its build. Access: write.
+	//
+	//   Refusal                                                Code
+	//   a repository, tag or platform that is none, or         InvalidArgument
+	//     requests in any other order
+	//   no such node is connected                              FailedPrecondition
+	//   the build failed, as it does without a Containerfile:  Aborted
+	//     the last line of its output, or why it didn't run;
+	//     the registry then holds nothing of it
+	//   the node that builds stops, or doesn't answer          Unavailable
+	Build(context.Context, ImagesServiceBuildServerStream) error
 }
 
 // RegisterImagesServiceHandler registers svc as the homestead.v1.ImagesService implementation on
@@ -1656,7 +1737,32 @@ func RegisterImagesServiceHandler(server *connect.Server, svc ImagesServiceHandl
 	server.Register(
 		connect.Method{Spec: imagesServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: imagesServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: imagesServiceBuildSpec(), Handler: adapter.build},
 	)
+}
+
+// ImagesServiceBuildServerStream is the server stream for the ImagesService's Build RPC.
+type ImagesServiceBuildServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s ImagesServiceBuildServerStream) Receive() (*v1.ImagesServiceBuildRequest, error) {
+	var req v1.ImagesServiceBuildRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s ImagesServiceBuildServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s ImagesServiceBuildServerStream) Send(res *v1.ImagesServiceBuildResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedImagesServiceHandler returns CodeUnimplemented from all methods.
@@ -1668,6 +1774,10 @@ func (UnimplementedImagesServiceHandler) List(context.Context, *v1.ImagesService
 
 func (UnimplementedImagesServiceHandler) Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.Remove is not implemented")
+}
+
+func (UnimplementedImagesServiceHandler) Build(context.Context, ImagesServiceBuildServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.Build is not implemented")
 }
 
 type imagesServiceClient struct {
@@ -1688,6 +1798,14 @@ func (c *imagesServiceClient) Remove(ctx context.Context, req *v1.ImagesServiceR
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *imagesServiceClient) Build(ctx context.Context) (ImagesServiceBuildClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, imagesServiceBuildSpec())
+	if err != nil {
+		return ImagesServiceBuildClientStream{}, err
+	}
+	return ImagesServiceBuildClientStream{stream: stream}, nil
 }
 
 type imagesServiceHandler struct{ svc ImagesServiceHandler }
@@ -1714,6 +1832,10 @@ func (h imagesServiceHandler) remove(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h imagesServiceHandler) build(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	return h.svc.Build(ctx, ImagesServiceBuildServerStream{stream: stream})
 }
 
 var (

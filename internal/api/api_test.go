@@ -55,6 +55,7 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 		"/homestead.v1.SharesService/Browse":            {Access: AccessWrite},
 		"/homestead.v1.ImagesService/List":              read,
 		"/homestead.v1.ImagesService/Remove":            {Access: AccessWrite},
+		"/homestead.v1.ImagesService/Build":             write,
 		"/homestead.v1.WorkloadsService/Create":         write,
 		"/homestead.v1.WorkloadsService/Update":         write,
 		"/homestead.v1.WorkloadsService/Remove":         write,
