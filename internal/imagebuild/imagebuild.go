@@ -1,0 +1,132 @@
+// Package imagebuild builds container images on this node: Buildah builds
+// the folder it is sent in a container made for that build alone, and the
+// daemon puts the image in the cluster's registry (push.go). A build runs
+// arbitrary commands, so its container is given no secret, no folder of the
+// node's and no login: the folder is copied in, and the image copied out.
+package imagebuild
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"runtime"
+
+	"github.com/szatmary/homestead/internal/ociregistry"
+	"github.com/szatmary/homestead/internal/podmancmd"
+)
+
+const (
+	// builderImage is Buildah's own image, for each CPU type.
+	builderImage = "quay.io/buildah/stable@sha256:50124839f55e07941d6561c5461889ab6d6509abb941fdee3224d53d56c0c92d"
+	// containerName names the container of the node's one build.
+	containerName = "homestead-build"
+	// srcDir is where the folder to build is copied in the container: a
+	// folder that the builder's image has, empty, as podman copies into no
+	// other.
+	srcDir = "/srv"
+	// outDir is where the build writes the image, as an OCI layout.
+	outDir = "/out"
+)
+
+// Request is what to build: the image's repository and tag in the cluster's
+// registry, and its platform, linux/arm64 or linux/amd64.
+type Request struct{ Repository, Tag, Platform string }
+
+// check returns an error unless this node can build r.
+func (r Request) check() error {
+	if err := ociregistry.CheckName(r.Repository); err != nil {
+		return err
+	}
+	if err := ociregistry.CheckTag(r.Tag); err != nil {
+		return err
+	}
+	if native := "linux/" + runtime.GOARCH; r.Platform != native {
+		return fmt.Errorf("this node builds for %s, not %q", native, r.Platform)
+	}
+	return nil
+}
+
+// Builder builds images on this node, one at a time.
+type Builder struct {
+	podman   podmancmd.Runner
+	registry *http.Client
+	building chan struct{} // holds a value while a build runs
+}
+
+// New returns a Builder that runs podman, and puts the images in the
+// cluster's registry through registry, which reaches it at
+// registry.ClusterHost and needs no login.
+func New(podman podmancmd.Runner, registry *http.Client) *Builder {
+	return &Builder{podman: podman, registry: registry, building: make(chan struct{}, 1)}
+}
+
+// Build builds the folder whose tar archive src is, puts the image in the
+// registry under req's name and tag, and returns its digest. It waits for
+// any other build of b to end first. The output of the build, which says
+// why one fails, goes to log as it comes. Once ctx ends, so does the build.
+// Whatever comes of it, its container is gone when Build returns.
+func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.Writer) (digest string, err error) {
+	if err := req.check(); err != nil {
+		return "", fmt.Errorf("imagebuild: %w", err)
+	}
+	select {
+	case b.building <- struct{}{}:
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	defer func() { <-b.building }()
+
+	// A daemon that died as it built left its container.
+	if err := b.removeContainer(ctx); err != nil {
+		return "", err
+	}
+	defer func() {
+		err = errors.Join(err, b.removeContainer(context.WithoutCancel(ctx)))
+	}()
+	// Podman keeps no log of the container's: its output goes to log alone.
+	if err := b.run(ctx, "create the builder", podmancmd.Command{Stderr: log, Args: []string{
+		"create", "--name", containerName, "--userns=auto:size=65536", "--log-driver=none", builderImage,
+		"buildah", "build", "--storage-driver=vfs", "--isolation=chroot", "--disable-compression=false", "--tag", "oci:" + outDir, srcDir,
+	}}); err != nil {
+		return "", err
+	}
+	if err := b.run(ctx, "copy the folder in", podmancmd.Command{Stdin: src, Args: []string{"cp", "-", containerName + ":" + srcDir}}); err != nil {
+		return "", err
+	}
+	if err := b.run(ctx, "the build failed", podmancmd.Command{Stdout: log, Stderr: log, Args: []string{"start", "--attach", containerName}}); err != nil {
+		return "", err
+	}
+	return b.copyOut(ctx, req)
+}
+
+// removeContainer removes the build's container, if there is one, with the
+// volumes that podman made for it, where Buildah keeps its layers.
+func (b *Builder) removeContainer(ctx context.Context) error {
+	return b.run(ctx, "remove the builder", podmancmd.Command{Args: []string{"rm", "--force", "--time=0", "--volumes", "--ignore", containerName}})
+}
+
+// copyOut puts the image that the build wrote in the registry, as podman
+// copies it out of the container, and returns its digest.
+func (b *Builder) copyOut(ctx context.Context, req Request) (digest string, err error) {
+	r, w := io.Pipe()
+	pushed := make(chan struct{})
+	go func() {
+		defer close(pushed)
+		digest, err = b.push(ctx, req, r)
+		r.CloseWithError(err) // a push that failed ends the copy
+	}()
+	// A copy that failed fails the push, which reads the archive to its end.
+	w.CloseWithError(b.run(ctx, "copy the image out", podmancmd.Command{Stdout: w, Args: []string{"cp", containerName + ":" + outDir, "-"}}))
+	<-pushed
+	return digest, err
+}
+
+// run runs podman; what names the run in its error.
+func (b *Builder) run(ctx context.Context, what string, c podmancmd.Command) error {
+	if _, err := podmancmd.Output(ctx, b.podman, what, c); err != nil {
+		return fmt.Errorf("imagebuild: %w", err)
+	}
+	return nil
+}
