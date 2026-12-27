@@ -33,6 +33,7 @@ import (
 	"github.com/szatmary/homestead/internal/logfile"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/podmancmd"
 	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/service"
 	"github.com/szatmary/homestead/internal/services"
@@ -163,7 +164,7 @@ func runDaemon(args []string) (err error) {
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return fmt.Errorf("find the daemon's own executable: %w", err)
 	}
-	supervisor, err := servicesctl.New(dataDir, servicesctl.Binary(exe), servicesctl.NewRunner(), log)
+	supervisor, err := servicesctl.New(dataDir, servicesctl.Binary(exe), podmancmd.New(), log)
 	if err != nil {
 		return fmt.Errorf("set up the services container: %w", err)
 	}

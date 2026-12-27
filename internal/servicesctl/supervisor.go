@@ -12,7 +12,7 @@
 //   - image.go: the image, made of the binary, and its tag;
 //   - credentials.go: the token every call to the services carries, and
 //     the certificate of their port;
-//   - runner.go: running podman, and what its failures say;
+//   - failure.go: running podman (podmancmd), and what a failure says;
 //   - lastlines.go: the services' last log lines, which the daemon's log
 //     gets when they fail;
 //   - machine_darwin.go, machine_other.go: Podman's machine on a Mac, and
@@ -40,6 +40,7 @@ import (
 
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/podmancmd"
 	"github.com/szatmary/homestead/internal/services"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -72,7 +73,7 @@ const (
 type Supervisor struct {
 	dataDir string
 	binary  string // the binary the image is made of
-	run     Runner
+	run     podmancmd.Runner
 	log     *slog.Logger
 	creds   credentials
 	http    *http.Client // calls the services' port with the token (services.PortClient)
@@ -96,8 +97,8 @@ type Supervisor struct {
 // daemon's own, on a Mac the Linux binary beside it, which the container
 // runs in Podman's machine. It reads the token and the port's certificate
 // from dataDir, and makes each first if it is missing (loadCredentials). run
-// runs podman: NewRunner's, but in tests.
-func New(dataDir, binary string, run Runner, log *slog.Logger) (*Supervisor, error) {
+// runs podman: podmancmd.New's, but in tests.
+func New(dataDir, binary string, run podmancmd.Runner, log *slog.Logger) (*Supervisor, error) {
 	creds, err := loadCredentials(dataDir, time.Now())
 	if err != nil {
 		return nil, err
@@ -238,7 +239,7 @@ func (s *Supervisor) ensureImage(ctx context.Context, image string) error {
 	switch {
 	case err == nil:
 		return nil
-	case !exitedWith(err, 1):
+	case !podmancmd.ExitedWith(err, 1):
 		return err
 	}
 	archive, err := imageArchive(s.binary)
@@ -278,9 +279,9 @@ func (s *Supervisor) container(ctx context.Context) (c inspected, exists bool, e
 	case err != nil:
 		return inspected{}, false, err
 	}
-	f := strings.Fields(finalLine(out))
+	f := strings.Fields(podmancmd.FinalLine(out))
 	if len(f) != 3 || !strings.HasPrefix(f[2], "credentials=") {
-		return inspected{}, false, fail(unexpectedOutput, fmt.Errorf("servicesctl: podman container inspect said %q, not the container's status, image and credentials label", finalLine(out)))
+		return inspected{}, false, fail(unexpectedOutput, fmt.Errorf("servicesctl: podman container inspect said %q, not the container's status, image and credentials label", podmancmd.FinalLine(out)))
 	}
 	return inspected{status: f[0], image: f[1], credentials: strings.TrimPrefix(f[2], "credentials=")}, true, nil
 }
@@ -387,7 +388,7 @@ func (s *Supervisor) started() {
 // data goes with them: then they are killed at once.
 func (s *Supervisor) Remove(ctx context.Context, keepVolume bool) error {
 	err := s.remove(ctx, keepVolume)
-	if errors.Is(err, errNoPodman) {
+	if errors.Is(err, podmancmd.ErrNotInstalled) {
 		return nil
 	}
 	return err

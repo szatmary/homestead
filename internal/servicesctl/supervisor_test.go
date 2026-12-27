@@ -32,6 +32,7 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/podmancmd"
 	"github.com/szatmary/homestead/internal/services"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -570,8 +571,8 @@ func TestRemoveWithNoPodmanHasNothingToRemove(t *testing.T) {
 
 type noPodman struct{}
 
-func (noPodman) Podman(context.Context, []string, io.Reader, ...string) ([]byte, error) {
-	return nil, fmt.Errorf("%w: exec: \"podman\": executable file not found in $PATH", errNoPodman)
+func (noPodman) Run(context.Context, podmancmd.Command) error {
+	return fmt.Errorf("%w: exec: \"podman\": executable file not found in $PATH", podmancmd.ErrNotInstalled)
 }
 
 // fakeServices answers Status with tag, version and dataBytes, or fails
@@ -1055,25 +1056,4 @@ func TestCheckIsBoundedWhileTheLogReadHangs(t *testing.T) {
 			t.Errorf("the daemon's log = %q, want why the services' last lines are missing", logs)
 		}
 	})
-}
-
-// A podman killed as its context ends is waited for no longer than
-// podmanWaitDelay past the kill, though a process it started still holds
-// its output open, as rootless podman's own child in the account's user
-// namespace may: so a bound on a podman call, as logTimeout, holds.
-func TestKilledPodmanIsWaitedForAtMostTheWaitDelay(t *testing.T) {
-	script := filepath.Join(t.TempDir(), "podman")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 20 &\nwait\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := podmanCommand(ctx, script, nil, nil, []string{"logs"}).CombinedOutput()
-	if took, limit := time.Since(start), podmanWaitDelay+5*time.Second; took > limit {
-		t.Errorf("the killed podman was waited for %v, want at most %v", took, limit)
-	}
-	if err == nil {
-		t.Error("the killed podman's run succeeded, want it to fail")
-	}
 }

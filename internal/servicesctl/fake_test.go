@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/szatmary/homestead/internal/podmancmd"
 )
 
 // podmanCall is one call a fakePodman was given.
@@ -51,7 +53,7 @@ type fakeAnswer struct {
 const hangFor = time.Hour
 
 // exitStatus is the error of a podman that exited with a status other than
-// 0, as an *exec.ExitError of NewRunner's is.
+// 0, as an *exec.ExitError of podmancmd.New's is.
 type exitStatus int
 
 func (e exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
@@ -71,7 +73,14 @@ func newFakePodman() *fakePodman {
 	return &fakePodman{images: map[string]bool{}, machine: "running", answers: map[string]fakeAnswer{}}
 }
 
-func (f *fakePodman) Podman(ctx context.Context, env []string, stdin io.Reader, args ...string) ([]byte, error) {
+func (f *fakePodman) Run(ctx context.Context, c podmancmd.Command) error {
+	out, err := f.answer(ctx, c.Env, c.Stdin, c.Args...)
+	c.Stdout.Write(out)
+	return err
+}
+
+// answer records the call, and returns what podman writes, and how it exits.
+func (f *fakePodman) answer(ctx context.Context, env []string, stdin io.Reader, args ...string) ([]byte, error) {
 	call := podmanCall{args: slices.Clone(args), env: slices.Clone(env)}
 	if stdin != nil {
 		data, err := io.ReadAll(stdin)
