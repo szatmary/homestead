@@ -104,7 +104,7 @@ func TestBuildPutsTheImageInTheRegistry(t *testing.T) {
 		return nil
 	}}
 	client := newRegistry(t)
-	digest, err := New(podman, client).Build(t.Context(), app, strings.NewReader("the folder"), &log)
+	digest, err := New(podman, client, slog.New(slog.DiscardHandler)).Build(t.Context(), app, strings.NewReader("the folder"), &log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,6 +128,29 @@ func TestBuildPutsTheImageInTheRegistry(t *testing.T) {
 	}
 }
 
+// An image that is in the registry is built, though its container's removal
+// then fails: that is logged, and the next build removes the container.
+func TestFailedRemovalIsNoFailedBuild(t *testing.T) {
+	podman := &imagebuildtest.Podman{Out: imagebuildtest.Layout}
+	runner := runnerFunc(func(ctx context.Context, c podmancmd.Command) error {
+		if err := podman.Run(ctx, c); err != nil {
+			return err
+		}
+		if len(podman.Calls()) > 1 && c.Args[0] == "rm" {
+			return imagebuildtest.ExitStatus(125)
+		}
+		return nil
+	})
+	var logged bytes.Buffer
+	digest, err := New(runner, newRegistry(t), slog.New(slog.NewTextHandler(&logged, nil))).Build(t.Context(), app, strings.NewReader(""), io.Discard)
+	if err != nil || digest != imagebuildtest.Digest(imagebuildtest.Manifest) {
+		t.Errorf("Build = %q, %v, want the image built", digest, err)
+	}
+	if !strings.Contains(logged.String(), "remove the builder") {
+		t.Errorf("the log is %q, want the removal's failure", logged.String())
+	}
+}
+
 func TestFailedBuildUploadsNothing(t *testing.T) {
 	podman := &imagebuildtest.Podman{Out: imagebuildtest.Layout, Start: func(_ context.Context, c podmancmd.Command) error {
 		io.WriteString(c.Stdout, "STEP 1/1\n"+strings.Repeat("x", maxLine)+"\n")
@@ -137,7 +160,7 @@ func TestFailedBuildUploadsNothing(t *testing.T) {
 	}}
 	client := newRegistry(t)
 	var log bytes.Buffer
-	_, err := New(podman, client).Build(t.Context(), app, strings.NewReader(""), &log)
+	_, err := New(podman, client, slog.New(slog.DiscardHandler)).Build(t.Context(), app, strings.NewReader(""), &log)
 	if !podmancmd.ExitedWith(err, 7) || !strings.Contains(err.Error(), "the build failed") {
 		t.Errorf("Build = %v, want the build's failure", err)
 	}
@@ -158,7 +181,7 @@ func TestCutOffUploadIsNotBuilt(t *testing.T) {
 	gone := errors.New("the client went away")
 	src, w := io.Pipe()
 	w.CloseWithError(gone)
-	if _, err := New(podman, newRegistry(t)).Build(t.Context(), app, src, io.Discard); !errors.Is(err, gone) {
+	if _, err := New(podman, newRegistry(t), slog.New(slog.DiscardHandler)).Build(t.Context(), app, src, io.Discard); !errors.Is(err, gone) {
 		t.Errorf("Build = %v, want %v", err, gone)
 	}
 	wantCalls(t, podman.Calls(), rmCall, createCall, copyInCall, rmCall)
@@ -174,7 +197,7 @@ func TestFailedCopyOutNamesNoImage(t *testing.T) {
 		return imagebuildtest.ExitStatus(125)
 	}}
 	client := newRegistry(t)
-	if _, err := New(podman, client).Build(t.Context(), app, strings.NewReader(""), io.Discard); !podmancmd.ExitedWith(err, 125) {
+	if _, err := New(podman, client, slog.New(slog.DiscardHandler)).Build(t.Context(), app, strings.NewReader(""), io.Discard); !podmancmd.ExitedWith(err, 125) {
 		t.Errorf("Build = %v, want podman's failure", err)
 	}
 	wantNoImage(t, client)
@@ -194,7 +217,7 @@ func TestIndexCantSteerTheDaemonsCalls(t *testing.T) {
 	podman := &imagebuildtest.Podman{Out: func(w io.Writer) error {
 		return imagebuildtest.LayoutOf(w, imagebuildtest.Manifest, "../../../../elsewhere")
 	}}
-	if _, err := New(podman, client).Build(t.Context(), app, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "digest") {
+	if _, err := New(podman, client, slog.New(slog.DiscardHandler)).Build(t.Context(), app, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "digest") {
 		t.Errorf("Build = %v, want the digest refused", err)
 	}
 	wantNoImage(t, client)
@@ -205,7 +228,7 @@ func TestManifestCutShortIsRefused(t *testing.T) {
 	large := imagebuildtest.Manifest + strings.Repeat(" ", maxAnswer)
 	podman := &imagebuildtest.Podman{Out: func(w io.Writer) error { return imagebuildtest.LayoutOf(w, large, imagebuildtest.Digest(large)) }}
 	client := newRegistry(t)
-	if _, err := New(podman, client).Build(t.Context(), app, strings.NewReader(""), io.Discard); err == nil {
+	if _, err := New(podman, client, slog.New(slog.DiscardHandler)).Build(t.Context(), app, strings.NewReader(""), io.Discard); err == nil {
 		t.Error("Build of an image whose manifest is too large succeeded, want an error")
 	}
 	wantNoImage(t, client)
@@ -220,7 +243,7 @@ func TestHungRemovalEnds(t *testing.T) {
 			return ctx.Err()
 		})
 		start := time.Now()
-		if _, err := New(hung, nil).Build(t.Context(), app, strings.NewReader(""), io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := New(hung, nil, slog.New(slog.DiscardHandler)).Build(t.Context(), app, strings.NewReader(""), io.Discard); !errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("Build = %v, want the removal timed out", err)
 		}
 		if took := time.Since(start); took != removeTimeout {
@@ -235,7 +258,7 @@ func TestRefusedUploadFailsTheBuild(t *testing.T) {
 	client := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "the disk is full", http.StatusInsufficientStorage)
 	}))
-	_, err := New(podman, client).Build(t.Context(), app, strings.NewReader(""), io.Discard)
+	_, err := New(podman, client, slog.New(slog.DiscardHandler)).Build(t.Context(), app, strings.NewReader(""), io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "the disk is full") {
 		t.Errorf("Build = %v, want what the registry said", err)
 	}
@@ -259,7 +282,7 @@ func TestCancelledBuildRemovesItsContainer(t *testing.T) {
 		return err
 	})
 	client := newRegistry(t)
-	if _, err := New(runner, client).Build(ctx, app, strings.NewReader(""), io.Discard); !errors.Is(err, context.Canceled) {
+	if _, err := New(runner, client, slog.New(slog.DiscardHandler)).Build(ctx, app, strings.NewReader(""), io.Discard); !errors.Is(err, context.Canceled) {
 		t.Errorf("Build = %v, want it cancelled", err)
 	}
 	if !removed {
@@ -281,7 +304,7 @@ func TestSecondBuildWaitsForTheFirst(t *testing.T) {
 			<-release
 			return imagebuildtest.ExitStatus(1)
 		}}
-		b := New(podman, nil) // no build here gets as far as the registry
+		b := New(podman, nil, slog.New(slog.DiscardHandler)) // no build here gets as far as the registry
 		build := func(ctx context.Context) chan error {
 			done := make(chan error, 1)
 			go func() {
@@ -326,7 +349,7 @@ func TestBadRequestsAreRefused(t *testing.T) {
 		req := app
 		change(&req)
 		podman := &imagebuildtest.Podman{}
-		if _, err := New(podman, nil).Build(t.Context(), req, strings.NewReader(""), io.Discard); err == nil {
+		if _, err := New(podman, nil, slog.New(slog.DiscardHandler)).Build(t.Context(), req, strings.NewReader(""), io.Discard); err == nil {
 			t.Errorf("%s: Build(%+v) succeeded, want it refused", name, req)
 		}
 		wantCalls(t, podman.Calls())

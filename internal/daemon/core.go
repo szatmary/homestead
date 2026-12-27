@@ -590,7 +590,7 @@ func NewCore(cfg Config) (*Core, error) {
 	c.shareFolders = newShareFolders(c)
 	c.secretValues = newSecretValues(c, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, c.secretValues, cfg.Clock, cfg.Log)
-	c.imageBuilder = imagebuild.New(cfg.Podman, c.registryClient())
+	c.imageBuilder = imagebuild.New(cfg.Podman, c.registryClient(), cfg.Log)
 	c.logsToKeep.due = make(chan struct{}, 1)
 	c.doctorDue = make(chan struct{}, 1)
 	c.fixes = newRootFixes(cfg.FixHelper, cfg.Log)

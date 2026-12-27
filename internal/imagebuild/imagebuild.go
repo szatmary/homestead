@@ -7,9 +7,9 @@ package imagebuild
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"runtime"
 	"time"
@@ -57,14 +57,15 @@ func (r Request) check() error {
 type Builder struct {
 	podman   podmancmd.Runner
 	registry *http.Client
+	log      *slog.Logger
 	building chan struct{} // holds a value while a build runs
 }
 
 // New returns a Builder that runs podman, and puts the images in the
 // cluster's registry through registry, which reaches it at
-// registry.ClusterHost and needs no login.
-func New(podman podmancmd.Runner, registry *http.Client) *Builder {
-	return &Builder{podman: podman, registry: registry, building: make(chan struct{}, 1)}
+// registry.ClusterHost and needs no login. It logs the removals that fail.
+func New(podman podmancmd.Runner, registry *http.Client, log *slog.Logger) *Builder {
+	return &Builder{podman: podman, registry: registry, log: log, building: make(chan struct{}, 1)}
 }
 
 // Build builds the folder whose tar archive src is, puts the image in the
@@ -72,8 +73,10 @@ func New(podman podmancmd.Runner, registry *http.Client) *Builder {
 // any other build of b to end first. The output of the build, which says
 // why one fails (FailedError), goes to log as it comes. Once ctx ends, so
 // does the build.
-// Whatever comes of it, its container is removed before Build returns; a
-// removal that fails is an error, though the image is in the registry.
+//
+// Whatever comes of it, its container is removed before Build returns. A
+// removal that fails changes nothing of the build's outcome: it is logged,
+// and the next build tries again.
 //
 // A Write to log must fail once ctx ends: Build waits for it.
 func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.Writer) (digest string, err error) {
@@ -92,7 +95,9 @@ func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.
 		return "", err
 	}
 	defer func() {
-		err = errors.Join(err, b.removeContainer(context.WithoutCancel(ctx)))
+		if err := b.removeContainer(context.WithoutCancel(ctx)); err != nil {
+			b.log.Warn("imagebuild: a build's container stays until the next build", "err", err)
+		}
 	}()
 	// Podman keeps no log of the container's: its output goes to log alone.
 	if err := b.runLogged(ctx, "create the builder", podmancmd.Command{Stderr: log, Args: []string{
