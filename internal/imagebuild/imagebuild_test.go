@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/ociregistry"
@@ -92,9 +93,12 @@ const (
 
 var manifest = fmt.Sprintf(`{"schemaVersion":2,"config":{"digest":%q},"layers":[{"digest":%q}]}`, digestOf(config), digestOf(layer))
 
-// layout writes the test image to w as podman copies /out: a tar of an OCI
-// layout, its blobs before its index.
-func layout(w io.Writer) error {
+// layout writes the test image to w as podman copies /out.
+func layout(w io.Writer) error { return layoutOf(w, manifest, digestOf(manifest)) }
+
+// layoutOf writes to w a tar of an OCI layout, its blobs before its index:
+// the test image's, with manifest, whose index names the image digest.
+func layoutOf(w io.Writer, manifest, digest string) error {
 	tw := tar.NewWriter(w)
 	tw.WriteHeader(&tar.Header{Name: "out/blobs/sha256", Typeflag: tar.TypeDir, Mode: 0o755})
 	file := func(name, content string) {
@@ -104,7 +108,7 @@ func layout(w io.Writer) error {
 	for _, b := range []string{config, layer, manifest} {
 		file("out/blobs/sha256/"+strings.TrimPrefix(digestOf(b), "sha256:"), b)
 	}
-	file("out/index.json", fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"mediaType":%q,"digest":%q}]}`, registry.OCIManifest, digestOf(manifest)))
+	file("out/index.json", fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"mediaType":%q,"digest":%q}]}`, registry.OCIManifest, digest))
 	file("out/oci-layout", `{"imageLayoutVersion":"1.0.0"}`)
 	return tw.Close()
 }
@@ -250,6 +254,53 @@ func TestFailedCopyOutNamesNoImage(t *testing.T) {
 		t.Errorf("Build = %v, want podman's failure", err)
 	}
 	wantNoImage(t, client)
+}
+
+// A build writes its image's index as it likes. A digest in it that is a
+// path would lead the daemon's own calls elsewhere on the services' port,
+// whose mux redirects a path with ".." to where it leads.
+func TestIndexCantSteerTheDaemonsCalls(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.Handle("/v2/", ociregistry.New(folder(t.TempDir()), clock.Real(), slog.New(slog.DiscardHandler)))
+	mux.HandleFunc("/elsewhere", func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("the build's index led the daemon to /elsewhere")
+		io.WriteString(w, manifest)
+	})
+	client := serve(t, mux)
+	podman := &fakePodman{out: func(w io.Writer) error { return layoutOf(w, manifest, "../../../../elsewhere") }}
+	if _, err := New(podman, client).Build(t.Context(), app, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), "digest") {
+		t.Errorf("Build = %v, want the digest refused", err)
+	}
+	wantNoImage(t, client)
+}
+
+// A manifest too large to be read whole is refused, not cut short.
+func TestManifestCutShortIsRefused(t *testing.T) {
+	large := manifest + strings.Repeat(" ", maxAnswer)
+	podman := &fakePodman{out: func(w io.Writer) error { return layoutOf(w, large, digestOf(large)) }}
+	client := newRegistry(t)
+	if _, err := New(podman, client).Build(t.Context(), app, strings.NewReader(""), io.Discard); err == nil {
+		t.Error("Build of an image whose manifest is too large succeeded, want an error")
+	}
+	wantNoImage(t, client)
+}
+
+// A podman that hangs as it removes the container holds the node's builds
+// for removeTimeout at most.
+func TestHungRemovalEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hung := runnerFunc(func(ctx context.Context, _ podmancmd.Command) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		start := time.Now()
+		if _, err := New(hung, nil).Build(t.Context(), app, strings.NewReader(""), io.Discard); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Build = %v, want the removal timed out", err)
+		}
+		if took := time.Since(start); took != removeTimeout {
+			t.Errorf("the hung removal took %v, want %v", took, removeTimeout)
+		}
+	})
 }
 
 // A registry that refuses a blob ends the build with what it said.

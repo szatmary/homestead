@@ -398,10 +398,18 @@ type digest string
 
 var digestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 
+// CheckDigest returns an error unless s is a sha256 digest.
+func CheckDigest(s string) error {
+	if !digestPattern.MatchString(s) {
+		return fmt.Errorf("%q isn't a sha256 digest", s)
+	}
+	return nil
+}
+
 // parseDigest checks s is a digest, and answers DIGEST_INVALID if it isn't.
 func parseDigest(s string) (digest, error) {
-	if !digestPattern.MatchString(s) {
-		return "", fail(http.StatusBadRequest, codeDigestInvalid, "%q isn't a sha256 digest", s)
+	if err := CheckDigest(s); err != nil {
+		return "", fail(http.StatusBadRequest, codeDigestInvalid, "%v", err)
 	}
 	return digest(s), nil
 }

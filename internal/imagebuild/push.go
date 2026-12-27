@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"path"
 	"sync"
 
+	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/registry"
 )
 
@@ -64,6 +66,10 @@ func (b *Builder) push(ctx context.Context, req Request, layout io.Reader) (dige
 		return "", fmt.Errorf("imagebuild: the build wrote %d images, not 1", n)
 	}
 	image := images.Manifests[0]
+	// The build wrote the index: its digest goes in a URL's path below.
+	if err := ociregistry.CheckDigest(image.Digest); err != nil {
+		return "", fmt.Errorf("imagebuild: the built image's index: %w", err)
+	}
 	// The layout keeps the manifest among its blobs, and so it was sent.
 	get, err := http.NewRequestWithContext(ctx, http.MethodGet, req.url("blobs/"+image.Digest, nil), nil)
 	if err != nil {
@@ -72,6 +78,9 @@ func (b *Builder) push(ctx context.Context, req Request, layout io.Reader) (dige
 	manifest, err := b.call(get, http.StatusOK)
 	if err != nil {
 		return "", err
+	}
+	if got := fmt.Sprintf("sha256:%x", sha256.Sum256(manifest)); got != image.Digest {
+		return "", fmt.Errorf("imagebuild: the built image's manifest is %s as read, not %s: it is over %d bytes, or changed", got, image.Digest, maxAnswer)
 	}
 	put, err := http.NewRequestWithContext(ctx, http.MethodPut, req.url("manifests/"+req.Tag, nil), bytes.NewReader(manifest))
 	if err != nil {
@@ -87,6 +96,9 @@ func (b *Builder) push(ctx context.Context, req Request, layout io.Reader) (dige
 // pushBlob sends the blob digest, the next size bytes of r, which it leaves
 // at their end.
 func (b *Builder) pushBlob(ctx context.Context, req Request, digest string, size int64, r io.Reader) error {
+	if err := ociregistry.CheckDigest(digest); err != nil {
+		return fmt.Errorf("imagebuild: a blob of the built image: %w", err)
+	}
 	body := &closeNoted{Reader: r, closed: make(chan struct{})}
 	post, err := http.NewRequestWithContext(ctx, http.MethodPost, req.url("blobs/uploads/", url.Values{"digest": {digest}}), body)
 	if err != nil {

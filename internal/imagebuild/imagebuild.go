@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"time"
 
 	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/podmancmd"
@@ -28,6 +29,10 @@ const (
 	srcDir = "/srv"
 	// outDir is where the build writes the image, as an OCI layout.
 	outDir = "/out"
+	// removeTimeout bounds the removal of the container, so that a podman
+	// that hangs doesn't hold the node's builds. The many files of a large
+	// build take minutes to delete from an SD card.
+	removeTimeout = 10 * time.Minute
 )
 
 // Request is what to build: the image's repository and tag in the cluster's
@@ -66,7 +71,10 @@ func New(podman podmancmd.Runner, registry *http.Client) *Builder {
 // registry under req's name and tag, and returns its digest. It waits for
 // any other build of b to end first. The output of the build, which says
 // why one fails, goes to log as it comes. Once ctx ends, so does the build.
-// Whatever comes of it, its container is gone when Build returns.
+// Whatever comes of it, its container is removed before Build returns; a
+// removal that fails is an error, though the image is in the registry.
+//
+// A Write to log must fail once ctx ends: Build waits for it.
 func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.Writer) (digest string, err error) {
 	if err := req.check(); err != nil {
 		return "", fmt.Errorf("imagebuild: %w", err)
@@ -103,7 +111,10 @@ func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.
 
 // removeContainer removes the build's container, if there is one, with the
 // volumes that podman made for it, where Buildah keeps its layers.
+// It takes removeTimeout at most: what is left then, the next build removes.
 func (b *Builder) removeContainer(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, removeTimeout)
+	defer cancel()
 	return b.run(ctx, "remove the builder", podmancmd.Command{Args: []string{"rm", "--force", "--time=0", "--volumes", "--ignore", containerName}})
 }
 
