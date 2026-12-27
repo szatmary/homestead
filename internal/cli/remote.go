@@ -45,11 +45,7 @@ func (c *invocation) connect() (*remoteCluster, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the saved login's cluster CA: %w", err)
 	}
-	var auth []connect.ClientInterceptor
-	if cfg.Token != "" {
-		auth = append(auth, bearer(cfg.Token))
-	}
-	conn := connect.NewClient(connecthttp.NewTransport(client, cfg.URL), auth...)
+	conn := connect.NewClient(connecthttp.NewTransport(client, cfg.URL), cfg.auth()...)
 	return &remoteCluster{
 		url:       cfg.URL,
 		hasToken:  cfg.Token != "",
@@ -60,6 +56,15 @@ func (c *invocation) connect() (*remoteCluster, error) {
 		images:    pbconnect.NewImagesServiceClient(conn),
 		tokens:    pbconnect.NewTokenServiceClient(conn),
 	}, nil
+}
+
+// auth authenticates the calls of the login cfg: with its token, or with
+// nothing, for a cluster that had no password.
+func (cfg clientConfig) auth() []connect.ClientInterceptor {
+	if cfg.Token == "" {
+		return nil
+	}
+	return []connect.ClientInterceptor{bearer(cfg.Token)}
 }
 
 // bearer sends token with every call, as "Authorization: Bearer <token>".

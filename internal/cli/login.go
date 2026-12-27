@@ -33,8 +33,9 @@ const passwordPrompt = "Admin password: "
 //  2. it prints the fingerprint of the cluster CA certificate that came;
 //  3. it asks the user to confirm it, by typing yes, or matches it against
 //     --ca-fingerprint;
-//  4. only then, if the cluster has an admin password, does it ask for it, which it sends, as every
-//     later call, over a client that trusts that CA alone.
+//  4. only then, if the cluster has an admin password, does it ask for it,
+//     which it sends, as every later call, over a client that trusts that CA
+//     alone.
 //
 // With the password it opens a session, makes a write token named after this
 // machine (tokenName), saves it with the URL and the CA (config.go), and
@@ -78,15 +79,16 @@ func (c *invocation) login(args []string) error {
 	if err != nil {
 		return callError(base, err)
 	}
-	// An open cluster allows every call, and makes no token. One whose
-	// password is being reset is not open: Login says so.
-	if !status.GetPasswordSet() && !status.GetNeeded() {
-		path, err := saveConfig(c.env.ConfigDir, clientConfig{URL: base, CACertPEM: string(caPEM)})
+	// A cluster with no password allows every call, and makes no token.
+	if !status.GetPasswordSet() {
+		replaced, replacedErr := loadConfig(c.env.ConfigDir) // read before the new login takes its place
+		saved := clientConfig{URL: base, CACertPEM: string(caPEM)}
+		path, err := saveConfig(c.env.ConfigDir, saved)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(c.out, "Logged in to the cluster at %s, which has no admin password, so no token is needed. Saved in %s.\n", base, path)
-		return nil
+		return c.retire(client, saved, fingerprint, replaced, replacedErr)
 	}
 	password, err := c.readHidden(passwordPrompt, "the admin password")
 	if err != nil {
@@ -135,7 +137,7 @@ func (c *invocation) retire(client *http.Client, saved clientConfig, fingerprint
 		fmt.Fprintf(c.out, "The login this one replaces was to another cluster, at %s: its token there, id %s, is not revoked.\n", replaced.URL, replaced.TokenID)
 		return nil
 	}
-	tokens := pbconnect.NewTokenServiceClient(connect.NewClient(connecthttp.NewTransport(client, saved.URL), bearer(saved.Token)))
+	tokens := pbconnect.NewTokenServiceClient(connect.NewClient(connecthttp.NewTransport(client, saved.URL), saved.auth()...))
 	_, err = tokens.Revoke(context.Background(), &pb.TokenServiceRevokeRequest{Id: replaced.TokenID})
 	if a, ok := answer(err); ok && a.Code() == connect.CodeNotFound {
 		fmt.Fprintf(c.out, "The token of the login this one replaces, id %s, was revoked already.\n", replaced.TokenID)

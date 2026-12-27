@@ -193,6 +193,20 @@ func TestLoginToAnOpenCluster(t *testing.T) {
 	}
 }
 
+// A login to an open cluster names the token of the login it replaces, which
+// was to another cluster, as a login with a password does.
+func TestLoginToAnOpenClusterNamesTheTokenItLeaves(t *testing.T) {
+	withPassword := newCluster(t, noGPU)
+	open := startNode(t, "leader", noGPU)
+	userOf(t, open).initialized(t, open)
+	old, err := loadConfig(withPassword.admin.env.ConfigDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := withPassword.admin.succeeds(t, "yes\n", "login", open.url())
+	wantIn(t, "login's output", r.stdout, old.TokenID, "not revoked")
+}
+
 // savedLoginPath is where u's login is saved, as the brief names it.
 func savedLoginPath(u *user) string {
 	return filepath.Join(u.env.ConfigDir, "homestead", "client.json")
