@@ -112,8 +112,12 @@ var Policies = map[string]Policy{
 
 	// The registry's copy in charge takes an image's deletion from any node
 	// that holds the store: it changes the registry's folder, not the store.
-	pbconnect.ImagesServiceListProcedure:   {Access: AccessRead},
-	pbconnect.ImagesServiceRemoveProcedure: {Access: AccessWrite},
+	// Old images are deleted by what the leader knows the containers name.
+	pbconnect.ImagesServiceListProcedure:          {Access: AccessRead},
+	pbconnect.ImagesServiceRemoveProcedure:        {Access: AccessWrite},
+	pbconnect.ImagesServiceListOldProcedure:       {Access: AccessRead},
+	pbconnect.ImagesServiceRemoveOldProcedure:     {Access: AccessWrite, Mutates: true},
+	pbconnect.ImagesServiceRemoveOldTagsProcedure: {Access: AccessWrite, Mutates: true},
 
 	// The leader runs the builds, and knows how each stands; the calls that
 	// change a recipe are its too, as it must not be building it. A

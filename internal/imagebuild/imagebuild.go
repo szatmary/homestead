@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	// builderImage is Buildah's own image, for each CPU type.
-	builderImage = "quay.io/buildah/stable@sha256:50124839f55e07941d6561c5461889ab6d6509abb941fdee3224d53d56c0c92d"
+	// BuilderImage is Buildah's own image, for each CPU type.
+	BuilderImage = "quay.io/buildah/stable@sha256:50124839f55e07941d6561c5461889ab6d6509abb941fdee3224d53d56c0c92d"
 	// containerName names the container of the node's one build.
 	containerName = "homestead-build"
 	// srcDir is where the folder to build is copied in the container: a
@@ -101,7 +101,7 @@ func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.
 	}()
 	// Podman keeps no log of the container's: its output goes to log alone.
 	if err := b.runLogged(ctx, "create the builder", podmancmd.Command{Stderr: log, Args: []string{
-		"create", "--name", containerName, "--userns=auto:size=65536", "--log-driver=none", builderImage,
+		"create", "--name", containerName, "--userns=auto:size=65536", "--log-driver=none", BuilderImage,
 		"buildah", "build", "--storage-driver=vfs", "--isolation=chroot", "--disable-compression=false", "--tag", "oci:" + outDir, srcDir,
 	}}); err != nil {
 		return "", err

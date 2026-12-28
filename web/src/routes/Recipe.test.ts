@@ -3,13 +3,13 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
-import { RecipeBuild_State, RecipeBuildSchema, RecipeSchema } from "../gen/homestead/v1/public_pb";
+import { ImagesServiceListResponseSchema, RecipeBuild_State, RecipeBuildSchema, RecipeSchema } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
 import { fixtureRecipe, fixtureTransport, type FixtureOverrides } from "../testing/fixtures";
 
-function renderRecipe(recipes: FixtureOverrides["recipes"] = {}) {
+function renderRecipe(recipes: FixtureOverrides["recipes"] = {}, images: FixtureOverrides["images"] = {}) {
   location.hash = "#/images/home%2Fdashboard";
-  render(App, { props: { clients: createClients(fixtureTransport(undefined, { recipes })) } });
+  render(App, { props: { clients: createClients(fixtureTransport(undefined, { recipes, images })) } });
 }
 
 const button = () => screen.findByRole("button", { name: "Build and deploy" });
@@ -104,8 +104,28 @@ describe("Recipe", () => {
     expect(await screen.findByText("web: this container changed since you opened it")).toBeTruthy();
   });
 
+  it("shows the image a build pushed", async () => {
+    let listed = create(ImagesServiceListResponseSchema, { recipes: ["home/dashboard"] });
+    const build = builds(RecipeBuild_State.BUILT);
+    renderRecipe(
+      {
+        build: () => {
+          listed = create(ImagesServiceListResponseSchema, {
+            recipes: listed.recipes,
+            images: [{ repository: "home/dashboard", tag: "abc1234" }],
+          });
+          return build();
+        },
+        deploy: () => ({}),
+      },
+      { list: () => listed },
+    );
+    await fireEvent.click(await button());
+    expect(await screen.findByRole("button", { name: "Remove home/dashboard:abc1234" })).toBeTruthy();
+  });
+
   it("has no editing control", async () => {
-    renderRecipe();
+    renderRecipe({}, { list: () => ({ recipes: ["home/dashboard"] }) });
     await screen.findByText(/FROM docker.io/);
     const page = document.querySelector("main")!;
     expect([...page.querySelectorAll("button, input, textarea, select, [contenteditable]")].map((c) => c.textContent)).toEqual(

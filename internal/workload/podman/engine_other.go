@@ -50,6 +50,10 @@ func (engine) PullClusterImagesFrom(string) error { return nil }
 // files, so it has none of Homestead's to list, and leaving has nothing to remove.
 func (engine) Installed(context.Context) ([]string, error) { return nil, nil }
 
+// OldImages returns none: with no container to run, the engine keeps no image.
+func (engine) OldImages(context.Context, []string) ([]workload.OldImage, error) { return nil, nil }
+func (engine) RemoveOldImages(context.Context, []string, []string) error        { return errNotLinux }
+
 // Reload returns nil: with no files written, there is no unit to make of them.
 func (engine) Reload(context.Context) error { return nil }
 

@@ -88,6 +88,12 @@ export const IMAGE_REMOVE: Meanings = {
   [Code.NotFound]: "This image was removed already.",
 };
 
+// ImagesService.ListOld, RemoveOld and RemoveOldTags: their Unavailable is a
+// node or the registry not answering.
+export const OLD_IMAGES: Meanings = {
+  [Code.Unavailable]: "Can't reach the old images now.",
+};
+
 // RecipesService's calls.
 export const RECIPE: Meanings = {
   [Code.Unavailable]: "Can't reach the recipes now.",

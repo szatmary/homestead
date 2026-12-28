@@ -3,15 +3,47 @@
      or a note shows its fix: a command typed at the node as code, saying on
      which node, with a button that copies it; any other fix, as where to
      set something, or what a note says, as plain text. An offline node
-     shows only that it is offline: its last results are stale. -->
+     shows only that it is offline: its last results are stale. Then the old
+     images each node keeps, which take space and which nothing uses, and
+     last the registry's (public.proto, ImagesService.ListOld). -->
 <script lang="ts">
+  import type { Client } from "@connectrpc/connect";
+  import { onMount } from "svelte";
+  import OldImages from "../components/OldImages.svelte";
+  import type { ImagesService, ImagesServiceListOldResponse, OldImage } from "../gen/homestead/v1/public_pb";
   import { problemsOf } from "../lib/doctor";
   import { offline, version } from "../lib/format";
-  import { errorText } from "../lib/outcomes";
+  import { errorText, OLD_IMAGES } from "../lib/outcomes";
   import { nodeHref } from "../lib/route";
   import type { ClusterStore, HeldNode } from "../lib/state.svelte";
 
-  let { store }: { store: ClusterStore } = $props();
+  let { store, images }: { store: ClusterStore; images: Client<typeof ImagesService> } = $props();
+
+  let old = $state.raw<ImagesServiceListOldResponse | null>(null);
+  let oldError = $state<string | null>(null);
+
+  // The newest listing alone counts: one asked for before a delete may answer
+  // after one asked for since.
+  let newest = 0;
+
+  async function loadOld(): Promise<void> {
+    const mine = ++newest;
+    try {
+      const listed = await images.listOld({});
+      if (mine !== newest) return;
+      old = listed;
+      oldError = null;
+    } catch (err) {
+      if (mine === newest) oldError = errorText(err, OLD_IMAGES);
+    }
+  }
+
+  onMount(() => {
+    void loadOld();
+  });
+
+  // One whose tag another image took has only its ID.
+  const oldName = (image: OldImage): string => image.names.join(", ") || image.id.slice(0, 12);
 
   // The two fixes typed at the node, by a person with sudo (doctor.FixCommand
   // and doctor.InstallCommand). The page copies its own text of one, and only
@@ -39,6 +71,7 @@
 
 <h1>Doctor</h1>
 <p class="hint">What each node needs to run containers, and what it found.</p>
+{#if oldError}<p class="error" role="alert"><bdi>{oldError}</bdi></p>{/if}
 
 {#each nodes as node (node.id)}
   {@const built = version(node.version)}
@@ -92,8 +125,42 @@
         {/each}
       </ul>
     {/if}
+    {#if node.connected}
+      {@const here = old?.nodes.find((n) => n.nodeId === node.id)}
+      {#if here && here.error !== ""}
+        <p class="error"><bdi>Old images: {here.error}</bdi></p>
+      {:else if here}
+        <OldImages
+          rows={here.images.map((i) => ({ key: i.id, name: oldName(i), sizeBytes: i.sizeBytes, time: i.createdAt }))}
+          from={node.name}
+          note="Downloaded again if used again"
+          remove={(rows) => images.removeOld({ nodeId: node.id, ids: rows.map((r) => r.key) })}
+          onchange={() => void loadOld()}
+        />
+      {/if}
+    {/if}
   </section>
 {/each}
+
+{#if old !== null && (old.registry.length > 0 || old.registryError !== "")}
+  <section class="node" aria-labelledby="doctor-registry">
+    <h2 id="doctor-registry"><a href="#/images">Registry</a></h2>
+    {#if old.registryError !== ""}
+      <p class="error"><bdi>Old images: {old.registryError}</bdi></p>
+    {:else}
+      <OldImages
+        rows={old.registry.map((i) => {
+          const name = `${i.repository}:${i.tag}`;
+          return { key: name, name, sizeBytes: i.sizeBytes, time: i.pushedAt };
+        })}
+        from="the registry"
+        note="Gone for good; space freed an hour after the last push"
+        remove={(rows) => images.removeOldTags({ tags: rows.map((r) => r.key) })}
+        onchange={() => void loadOld()}
+      />
+    {/if}
+  </section>
+{/if}
 
 <style>
   .node {

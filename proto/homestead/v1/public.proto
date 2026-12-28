@@ -868,8 +868,9 @@ message SharesServiceRemoveResponse {}
 // Remove are Unavailable while that copy doesn't answer, as while its charge
 // moves, their message saying why: try again.
 service ImagesService {
-  // List lists every tag of every repository, sorted by repository, then
-  // tag, with the registry's size in all and the address to push to. The
+  // List lists every tag of every repository, sorted by repository, then the
+  // latest pushed first: the first of a repository is its latest image. It
+  // gives the registry's size in all and the address to push to. The
   // tags a recipe's build holds its platforms under as it runs, which start
   // "_building-", are left out. It names the recipes too, and is Unavailable
   // while they can't be reached. Access: read.
@@ -881,6 +882,27 @@ service ImagesService {
   // for a repository or tag that breaks the registry's grammar; NotFound
   // when the repository has no such tag.
   rpc Remove(ImagesServiceRemoveRequest) returns (ImagesServiceRemoveResponse);
+  // ListOld lists the old images that take space: on each connected node,
+  // the images Podman keeps there that no container on the node was made
+  // from, running or not, that no container's definition names, and that
+  // aren't Homestead's own; and in the registry, the tags that aren't their
+  // repository's latest, and that no container's definition names. Access:
+  // read. What can't be listed says why in the answer, and hides nothing
+  // else.
+  rpc ListOld(ImagesServiceListOldRequest) returns (ImagesServiceListOldResponse);
+  // RemoveOld deletes old images from a node, each checked again as ListOld
+  // lists them. One that is gone already is passed over. Access: write.
+  // FailedPrecondition when one is no longer old, and nothing is deleted;
+  // Aborted, with Podman's words, when Podman doesn't delete one, and those
+  // before it are deleted; Unavailable when the node can't be reached;
+  // InvalidArgument when node_id is no node's UUID, or no ID is given.
+  rpc RemoveOld(ImagesServiceRemoveOldRequest) returns (ImagesServiceRemoveOldResponse);
+  // RemoveOldTags deletes old tags from the registry, as Remove does, but
+  // each checked again as ListOld lists them. One that is gone already is
+  // passed over. Access: write. FailedPrecondition when one is no longer
+  // old, and nothing is deleted; Unavailable as Remove's, and those before it
+  // are deleted; InvalidArgument when no tag is given.
+  rpc RemoveOldTags(ImagesServiceRemoveOldTagsRequest) returns (ImagesServiceRemoveOldTagsResponse);
 }
 
 // Image is a tag of a repository in the cluster's registry, and the image it
@@ -892,12 +914,14 @@ message Image {
   // Its configuration and its layers, as pushed; for an index, the sum of
   // its images'.
   uint64 size_bytes = 4;
+  google.protobuf.Timestamp pushed_at = 5; // when the tag was last pushed, to the second
+  repeated string used_by = 6; // the containers whose definitions name it, by tag or by digest, an index's images' included, sorted
 }
 
 message ImagesServiceListRequest {}
 
 message ImagesServiceListResponse {
-  repeated Image images = 1; // sorted by repository, then tag
+  repeated Image images = 1; // sorted by repository, then the latest pushed first
   uint64 total_bytes = 2; // every configuration and layer that a tag names, each counted once
   string push_address = 3; // the node that answers: on a worker, the leader; as "<hostname>.local:<port>", which its web certificate names
   // Each node's copy of the registry's Synced folder, as Workload.synced
@@ -915,6 +939,43 @@ message ImagesServiceRemoveRequest {
 }
 
 message ImagesServiceRemoveResponse {}
+
+// OldImage is an image a node keeps that nothing uses.
+message OldImage {
+  string id = 1; // Podman's: 64 hex digits
+  repeated string names = 2; // with their tags; none once another image took its tag
+  uint64 size_bytes = 3; // layers it shares with other images included, which stay until the last of these goes
+  google.protobuf.Timestamp created_at = 4; // when the image was made
+}
+
+// NodeOldImages are the old images on a node.
+message NodeOldImages {
+  string node_id = 1;
+  string node_name = 2;
+  repeated OldImage images = 3; // the largest first
+  string error = 4; // why they couldn't be listed, in a few words; empty if they were
+}
+
+message ImagesServiceListOldRequest {}
+
+message ImagesServiceListOldResponse {
+  repeated NodeOldImages nodes = 1; // the connected nodes that have some, or that couldn't list them, by name
+  repeated Image registry = 2; // the old tags in the registry, as List sorts them, which RemoveOldTags deletes
+  string registry_error = 3; // why the registry's couldn't be listed; empty if they were
+}
+
+message ImagesServiceRemoveOldRequest {
+  string node_id = 1;
+  repeated string ids = 2; // as OldImage.id
+}
+
+message ImagesServiceRemoveOldResponse {}
+
+message ImagesServiceRemoveOldTagsRequest {
+  repeated string tags = 1; // each as "<repository>:<tag>"
+}
+
+message ImagesServiceRemoveOldTagsResponse {}
 
 // WorkloadsService runs containers on the cluster's nodes. A container is a
 // Podman container, stored as a Quadlet file whose [Homestead] section says

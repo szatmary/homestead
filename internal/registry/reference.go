@@ -51,6 +51,21 @@ func CheckReference(image string) error {
 	return err
 }
 
+// Canonical returns image, a fully qualified reference, with what it leaves
+// out written out, and the tag beside a digest left out, so that two
+// references name the same tag or digest of a registry only if they are equal.
+func Canonical(image string) (string, error) {
+	ref, err := parseReference(image)
+	if err != nil {
+		return "", err
+	}
+	separator := ":"
+	if digestPattern.MatchString(ref.tagOrDigest) {
+		separator = "@"
+	}
+	return ref.apiHost + "/" + ref.repository + separator + ref.tagOrDigest, nil
+}
+
 // digestPattern is the form of a content digest: an algorithm, a colon and
 // lowercase hex.
 var digestPattern = regexp.MustCompile(`^[a-z0-9]+:[a-f0-9]+$`)

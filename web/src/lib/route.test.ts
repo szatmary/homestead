@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { nodeHref, parseRoute, recipeHref, workloadHref } from "./route";
+import { imageHref, nodeHref, parseRoute, workloadHref } from "./route";
 
 const ID = "6f1c2b9e-3d4a-4e5f-8a7b-0c1d2e3f4a5b";
 
@@ -25,9 +25,9 @@ describe("parseRoute", () => {
     expect(parseRoute("#/containers/hello")).toEqual({ page: "workload", name: "hello" });
   });
 
-  it("opens a recipe, whose name holds a slash", () => {
-    expect(recipeHref("team/app")).toBe("#/images/team%2Fapp");
-    expect(parseRoute(recipeHref("team/app"))).toEqual({ page: "recipe", name: "team/app" });
+  it("opens an image, whose name holds a slash", () => {
+    expect(imageHref("team/app")).toBe("#/images/team%2Fapp");
+    expect(parseRoute(imageHref("team/app"))).toEqual({ page: "image", repository: "team/app" });
   });
 
   it("says when no page has the hash", () => {

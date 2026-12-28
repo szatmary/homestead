@@ -16,6 +16,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/membership"
@@ -38,6 +39,8 @@ type registryFake struct {
 	// goneTags are listed with their repository's tags, and name no
 	// manifest, as tags deleted since the tags were listed; by repository.
 	goneTags map[string][]string
+	// pushed is when a tag was pushed, by "repository:tag"; start if unset.
+	pushed map[string]time.Time
 	// status, when not 0, is the status every call is answered with.
 	status int
 	// calls are the calls made, as "METHOD path".
@@ -51,7 +54,7 @@ type fakeManifest struct {
 }
 
 func newRegistryFake() *registryFake {
-	return &registryFake{tags: map[string]map[string]string{}, manifests: map[string]fakeManifest{}, goneTags: map[string][]string{}}
+	return &registryFake{tags: map[string]map[string]string{}, manifests: map[string]fakeManifest{}, pushed: map[string]time.Time{}, goneTags: map[string][]string{}}
 }
 
 // client is the client ImagesService calls the registry through: every call
@@ -133,6 +136,13 @@ func (f *registryFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", manifest.mediaType)
+		if d != ref {
+			pushed, ok := f.pushed[repo+":"+ref]
+			if !ok {
+				pushed = start
+			}
+			w.Header().Set("Last-Modified", pushed.UTC().Format(http.TimeFormat))
+		}
 		w.Write(manifest.body)
 	case http.MethodDelete:
 		if _, ok := f.tags[repo][ref]; !ok {
@@ -223,7 +233,7 @@ func imagesFixture(t *testing.T, reg *http.Client) imagesService {
 	return imagesService{node: n, registry: reg, port: "7443", recipes: recipesOver(t, &recipeServicesStub{})}
 }
 
-// List lists each tag, sorted by repository then tag, with the digest of its
+// List lists each tag, by repository, the latest pushed first, with the digest of its
 // manifest or index, and its image's size: its configuration and layers, or
 // for an index, its images'. The total counts a layer that two tags share
 // once. Remove deletes a tag alone: the layer its image shares stays counted.
@@ -235,6 +245,7 @@ func TestImagesListAndRemove(t *testing.T) {
 	arm64 := reg.put(t, "team/app", "", registry.OCIManifest, imageOf(blob("config arm64", 1_000), blob("app 2.0 arm64", 5_000_000)))
 	two := reg.put(t, "team/app", "2.0", registry.OCIIndex, indexOf(amd64, arm64))
 	tool := reg.put(t, "other/tool", "latest", registry.DockerManifest, imageOf(blob("config tool", 500), blob("tool", 700)))
+	reg.pushed["team/app:1.0"] = start.Add(-time.Hour)
 	// A platform of a build under way, which List leaves out.
 	reg.put(t, "team/app", "_building-arm64", registry.OCIManifest, imageOf(blob("config amd64", 1_000), base))
 	s := imagesFixture(t, reg.client())
@@ -255,12 +266,12 @@ func TestImagesListAndRemove(t *testing.T) {
 			t.Errorf("List %s says to push to %q, want node-a.local:7443", what, resp.GetPushAddress())
 		}
 	}
-	toolImage := &pb.Image{Repository: "other/tool", Tag: "latest", Digest: tool, SizeBytes: 1_200}
-	twoImage := &pb.Image{Repository: "team/app", Tag: "2.0", Digest: two, SizeBytes: 7_001_000 + 5_001_000}
+	toolImage := &pb.Image{Repository: "other/tool", Tag: "latest", Digest: tool, SizeBytes: 1_200, PushedAt: timestamppb.New(start)}
+	twoImage := &pb.Image{Repository: "team/app", Tag: "2.0", Digest: two, SizeBytes: 7_001_000 + 5_001_000, PushedAt: timestamppb.New(start)}
 	list("of three tags", []*pb.Image{
 		toolImage,
-		{Repository: "team/app", Tag: "1.0", Digest: one, SizeBytes: 6_001_000},
 		twoImage,
+		{Repository: "team/app", Tag: "1.0", Digest: one, SizeBytes: 6_001_000, PushedAt: timestamppb.New(start.Add(-time.Hour))},
 	}, 1_200+6_001_000+3_001_000+5_001_000)
 
 	if _, err := s.Remove(t.Context(), &pb.ImagesServiceRemoveRequest{Repository: "team/app", Tag: "1.0"}); err != nil {
@@ -284,7 +295,7 @@ func TestImagesListLeavesOutWhatGoesMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []*pb.Image{{Repository: "team/app", Tag: "1.0", Digest: d, SizeBytes: 30}}; !protoSliceEqual(resp.GetImages(), want) || resp.GetTotalBytes() != 30 {
+	if want := []*pb.Image{{Repository: "team/app", Tag: "1.0", Digest: d, SizeBytes: 30, PushedAt: timestamppb.New(start)}}; !protoSliceEqual(resp.GetImages(), want) || resp.GetTotalBytes() != 30 {
 		t.Errorf("List = %v, %d bytes in all; want %v, 30 bytes", resp.GetImages(), resp.GetTotalBytes(), want)
 	}
 }
@@ -350,7 +361,7 @@ func TestImagesListLeavesOutAnIndexsMissingImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List = %v", err)
 	}
-	if want := []*pb.Image{{Repository: "team/app", Tag: "1.0", Digest: index, SizeBytes: 30}}; !protoSliceEqual(resp.GetImages(), want) || resp.GetTotalBytes() != 30 {
+	if want := []*pb.Image{{Repository: "team/app", Tag: "1.0", Digest: index, SizeBytes: 30, PushedAt: timestamppb.New(start)}}; !protoSliceEqual(resp.GetImages(), want) || resp.GetTotalBytes() != 30 {
 		t.Errorf("List = %v, %d bytes in all; want %v, 30 bytes", resp.GetImages(), resp.GetTotalBytes(), want)
 	}
 }

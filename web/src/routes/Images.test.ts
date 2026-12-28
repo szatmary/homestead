@@ -1,4 +1,5 @@
 import { create } from "@bufbuild/protobuf";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,7 @@ import {
   type SyncedCopy,
 } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
+import { dateTime } from "../lib/format";
 import { fixtureTransport, type FixtureOverrides } from "../testing/fixtures";
 
 // Two nodes' copies of the registry's folder: node-a's in the state a,
@@ -23,31 +25,33 @@ function copies(a: SyncedState, b: SyncedState): SyncedCopy[] {
   ];
 }
 
-// Two tags of team/app, whose images share a layer, so the registry holds
+const PUSHED = timestampFromDate(new Date(2026, 11, 3, 18, 5));
+
+// Two tags of team/app, the latest first, whose images share a layer, so the registry holds
 // less than their sizes add up to; both copies of the registry's folder are
 // in sync.
 const LISTED = create(ImagesServiceListResponseSchema, {
   images: [
-    { repository: "team/app", tag: "1.0", digest: "sha256:1111", sizeBytes: 8_000_000n },
-    { repository: "team/app", tag: "2.0", digest: "sha256:2222", sizeBytes: 9_500_000n },
+    { repository: "team/app", tag: "2.0", digest: "sha256:2222", sizeBytes: 9_500_000n, pushedAt: PUSHED, usedBy: ["web"] },
+    { repository: "team/app", tag: "1.0", digest: "sha256:1111", sizeBytes: 8_000_000n, pushedAt: PUSHED },
   ],
   totalBytes: 12_000_000n,
   pushAddress: "node-a.local:7443",
   synced: copies(SyncedState.IN_SYNC, SyncedState.IN_SYNC),
 });
 
-function renderImages(images: FixtureOverrides["images"]) {
-  location.hash = "#/images";
+function renderImages(images: FixtureOverrides["images"], hash = "#/images") {
+  location.hash = hash;
   render(App, { props: { clients: createClients(fixtureTransport(undefined, { images })) } });
 }
 
-// The text of each row of the table: the image, and its size.
+// The text of each row of the table: its first two columns.
 // (textContent keeps the template's own spaces around a name.)
 function rows(): string[][] {
   return screen
     .getAllByRole("row")
     .slice(1)
-    .map((r) => [...r.querySelectorAll("td")].slice(0, 2).map((c) => c.textContent?.trim() ?? ""));
+    .map((r) => [...r.querySelectorAll("td")].slice(0, 2).map((c) => c.textContent?.replace(/\s+/g, " ").trim() ?? ""));
 }
 
 afterEach(() => {
@@ -55,14 +59,14 @@ afterEach(() => {
 });
 
 describe("Images", () => {
-  it("lists each tag and its size, and the registry's size in all", async () => {
+  it("lists the latest image of each repository alone, and the registry's size in all", async () => {
     renderImages({ list: () => LISTED });
     expect(await screen.findByRole("heading", { name: "Images" })).toBeTruthy();
-    await screen.findByText("team/app:1.0");
-    expect(rows()).toEqual([
-      ["team/app:1.0", "8M"],
-      ["team/app:2.0", "9.5M"],
-    ]);
+    const link = await screen.findByRole("link", { name: "team/app:2.0" });
+    expect(link.getAttribute("href")).toBe("#/images/team%2Fapp");
+    expect(rows()).toEqual([["team/app:2.0 +1 older", "9.5M"]]);
+    expect(screen.getByText(dateTime(PUSHED))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
     expect(screen.getByText("12M in all")).toBeTruthy();
   });
 
@@ -119,6 +123,34 @@ describe("Images", () => {
     expect(await screen.findByText("Can't reach the images now. (it answered 503 Service Unavailable)")).toBeTruthy();
   });
 
+  it("lists a recipe with no image", async () => {
+    renderImages({ list: () => create(ImagesServiceListResponseSchema, { recipes: ["team/new"] }) });
+    const link = await screen.findByRole("link", { name: "team/new" });
+    expect(link.getAttribute("href")).toBe("#/images/team%2Fnew");
+    expect(rows()).toEqual([["team/new", ""]]);
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
+    expect(screen.queryByText(/in all$/)).toBeNull();
+  });
+});
+
+describe("Image", () => {
+  it("shows every tag, the latest first, and the containers that use each", async () => {
+    renderImages({ list: () => LISTED }, "#/images/team%2Fapp");
+    expect(await screen.findByRole("heading", { name: "team/app" })).toBeTruthy();
+    await screen.findByText("1.0");
+    expect(rows()).toEqual([
+      ["2.0", "9.5M"],
+      ["1.0", "8M"],
+    ]);
+    expect(screen.getByRole("link", { name: "web" }).getAttribute("href")).toBe("#/containers/web");
+    expect(screen.queryByRole("heading", { name: "Recipe" })).toBeNull();
+  });
+
+  it("says when there are none", async () => {
+    renderImages({ list: () => LISTED }, "#/images/team%2Fother");
+    expect(await screen.findByText("No images")).toBeTruthy();
+  });
+
   it("removes a tag once the dialog is confirmed, and lists the images again", async () => {
     let listed: ImagesServiceListResponse = LISTED;
     const remove = vi.fn((req: ImagesServiceRemoveRequest) => {
@@ -128,32 +160,13 @@ describe("Images", () => {
       });
       return {};
     });
-    renderImages({ list: () => listed, remove });
+    renderImages({ list: () => listed, remove }, "#/images/team%2Fapp");
     await fireEvent.click(await screen.findByRole("button", { name: "Remove team/app:1.0" }));
     const dialog = screen.getByRole("dialog", { name: "Remove team/app:1.0?" });
     expect(within(dialog).getByText("Space freed an hour after the last push")).toBeTruthy();
     await fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(remove.mock.calls[0]?.[0]).toMatchObject({ repository: "team/app", tag: "1.0" });
-    await vi.waitFor(() => expect(rows()).toEqual([["team/app:2.0", "9.5M"]]));
-  });
-
-  it("links an image with a recipe", async () => {
-    renderImages({ list: () => create(ImagesServiceListResponseSchema, { ...LISTED, recipes: ["team/app"] }) });
-    const links = await screen.findAllByRole("link", { name: "team/app" });
-    expect(links.map((l) => l.getAttribute("href"))).toEqual(["#/images/team%2Fapp", "#/images/team%2Fapp"]);
-    expect(rows()).toEqual([
-      ["team/app:1.0", "8M"],
-      ["team/app:2.0", "9.5M"],
-    ]);
-  });
-
-  it("lists a recipe with no image", async () => {
-    renderImages({ list: () => create(ImagesServiceListResponseSchema, { recipes: ["team/new"] }) });
-    const link = await screen.findByRole("link", { name: "team/new" });
-    expect(link.getAttribute("href")).toBe("#/images/team%2Fnew");
-    expect(rows()).toEqual([["team/new", ""]]);
-    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
-    expect(screen.queryByText(/in all$/)).toBeNull();
+    await vi.waitFor(() => expect(rows()).toEqual([["2.0", "9.5M"]]));
   });
 });

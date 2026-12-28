@@ -110,6 +110,13 @@ const (
 	ImagesServiceListProcedure = "/homestead.v1.ImagesService/List"
 	// ImagesServiceRemoveProcedure is the procedure name of the ImagesService's Remove RPC.
 	ImagesServiceRemoveProcedure = "/homestead.v1.ImagesService/Remove"
+	// ImagesServiceListOldProcedure is the procedure name of the ImagesService's ListOld RPC.
+	ImagesServiceListOldProcedure = "/homestead.v1.ImagesService/ListOld"
+	// ImagesServiceRemoveOldProcedure is the procedure name of the ImagesService's RemoveOld RPC.
+	ImagesServiceRemoveOldProcedure = "/homestead.v1.ImagesService/RemoveOld"
+	// ImagesServiceRemoveOldTagsProcedure is the procedure name of the ImagesService's RemoveOldTags
+	// RPC.
+	ImagesServiceRemoveOldTagsProcedure = "/homestead.v1.ImagesService/RemoveOldTags"
 	// WorkloadsServiceCreateProcedure is the procedure name of the WorkloadsService's Create RPC.
 	WorkloadsServiceCreateProcedure = "/homestead.v1.WorkloadsService/Create"
 	// WorkloadsServiceUpdateProcedure is the procedure name of the WorkloadsService's Update RPC.
@@ -1917,12 +1924,34 @@ var (
 			Procedure:  ImagesServiceRemoveProcedure,
 		}
 	})
+	imagesServiceListOldSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("ImagesService").Methods().ByName("ListOld"),
+			Procedure:  ImagesServiceListOldProcedure,
+		}
+	})
+	imagesServiceRemoveOldSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("ImagesService").Methods().ByName("RemoveOld"),
+			Procedure:  ImagesServiceRemoveOldProcedure,
+		}
+	})
+	imagesServiceRemoveOldTagsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("ImagesService").Methods().ByName("RemoveOldTags"),
+			Procedure:  ImagesServiceRemoveOldTagsProcedure,
+		}
+	})
 )
 
 // ImagesServiceClient is a client for the homestead.v1.ImagesService service.
 type ImagesServiceClient interface {
-	// List lists every tag of every repository, sorted by repository, then
-	// tag, with the registry's size in all and the address to push to. The
+	// List lists every tag of every repository, sorted by repository, then the
+	// latest pushed first: the first of a repository is its latest image. It
+	// gives the registry's size in all and the address to push to. The
 	// tags a recipe's build holds its platforms under as it runs, which start
 	// "_building-", are left out. It names the recipes too, and is Unavailable
 	// while they can't be reached. Access: read.
@@ -1934,6 +1963,27 @@ type ImagesServiceClient interface {
 	// for a repository or tag that breaks the registry's grammar; NotFound
 	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
+	// ListOld lists the old images that take space: on each connected node,
+	// the images Podman keeps there that no container on the node was made
+	// from, running or not, that no container's definition names, and that
+	// aren't Homestead's own; and in the registry, the tags that aren't their
+	// repository's latest, and that no container's definition names. Access:
+	// read. What can't be listed says why in the answer, and hides nothing
+	// else.
+	ListOld(context.Context, *v1.ImagesServiceListOldRequest) (*v1.ImagesServiceListOldResponse, error)
+	// RemoveOld deletes old images from a node, each checked again as ListOld
+	// lists them. One that is gone already is passed over. Access: write.
+	// FailedPrecondition when one is no longer old, and nothing is deleted;
+	// Aborted, with Podman's words, when Podman doesn't delete one, and those
+	// before it are deleted; Unavailable when the node can't be reached;
+	// InvalidArgument when node_id is no node's UUID, or no ID is given.
+	RemoveOld(context.Context, *v1.ImagesServiceRemoveOldRequest) (*v1.ImagesServiceRemoveOldResponse, error)
+	// RemoveOldTags deletes old tags from the registry, as Remove does, but
+	// each checked again as ListOld lists them. One that is gone already is
+	// passed over. Access: write. FailedPrecondition when one is no longer
+	// old, and nothing is deleted; Unavailable as Remove's, and those before it
+	// are deleted; InvalidArgument when no tag is given.
+	RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error)
 }
 
 // NewImagesServiceClient constructs a client for the homestead.v1.ImagesService service. Multiple
@@ -1944,8 +1994,9 @@ func NewImagesServiceClient(client *connect.Client) ImagesServiceClient {
 
 // ImagesServiceHandler is an implementation of the homestead.v1.ImagesService service.
 type ImagesServiceHandler interface {
-	// List lists every tag of every repository, sorted by repository, then
-	// tag, with the registry's size in all and the address to push to. The
+	// List lists every tag of every repository, sorted by repository, then the
+	// latest pushed first: the first of a repository is its latest image. It
+	// gives the registry's size in all and the address to push to. The
 	// tags a recipe's build holds its platforms under as it runs, which start
 	// "_building-", are left out. It names the recipes too, and is Unavailable
 	// while they can't be reached. Access: read.
@@ -1957,6 +2008,27 @@ type ImagesServiceHandler interface {
 	// for a repository or tag that breaks the registry's grammar; NotFound
 	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
+	// ListOld lists the old images that take space: on each connected node,
+	// the images Podman keeps there that no container on the node was made
+	// from, running or not, that no container's definition names, and that
+	// aren't Homestead's own; and in the registry, the tags that aren't their
+	// repository's latest, and that no container's definition names. Access:
+	// read. What can't be listed says why in the answer, and hides nothing
+	// else.
+	ListOld(context.Context, *v1.ImagesServiceListOldRequest) (*v1.ImagesServiceListOldResponse, error)
+	// RemoveOld deletes old images from a node, each checked again as ListOld
+	// lists them. One that is gone already is passed over. Access: write.
+	// FailedPrecondition when one is no longer old, and nothing is deleted;
+	// Aborted, with Podman's words, when Podman doesn't delete one, and those
+	// before it are deleted; Unavailable when the node can't be reached;
+	// InvalidArgument when node_id is no node's UUID, or no ID is given.
+	RemoveOld(context.Context, *v1.ImagesServiceRemoveOldRequest) (*v1.ImagesServiceRemoveOldResponse, error)
+	// RemoveOldTags deletes old tags from the registry, as Remove does, but
+	// each checked again as ListOld lists them. One that is gone already is
+	// passed over. Access: write. FailedPrecondition when one is no longer
+	// old, and nothing is deleted; Unavailable as Remove's, and those before it
+	// are deleted; InvalidArgument when no tag is given.
+	RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error)
 }
 
 // RegisterImagesServiceHandler registers svc as the homestead.v1.ImagesService implementation on
@@ -1966,6 +2038,9 @@ func RegisterImagesServiceHandler(server *connect.Server, svc ImagesServiceHandl
 	server.Register(
 		connect.Method{Spec: imagesServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: imagesServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: imagesServiceListOldSpec(), Handler: adapter.listOld},
+		connect.Method{Spec: imagesServiceRemoveOldSpec(), Handler: adapter.removeOld},
+		connect.Method{Spec: imagesServiceRemoveOldTagsSpec(), Handler: adapter.removeOldTags},
 	)
 }
 
@@ -1978,6 +2053,18 @@ func (UnimplementedImagesServiceHandler) List(context.Context, *v1.ImagesService
 
 func (UnimplementedImagesServiceHandler) Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.Remove is not implemented")
+}
+
+func (UnimplementedImagesServiceHandler) ListOld(context.Context, *v1.ImagesServiceListOldRequest) (*v1.ImagesServiceListOldResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.ListOld is not implemented")
+}
+
+func (UnimplementedImagesServiceHandler) RemoveOld(context.Context, *v1.ImagesServiceRemoveOldRequest) (*v1.ImagesServiceRemoveOldResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.RemoveOld is not implemented")
+}
+
+func (UnimplementedImagesServiceHandler) RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.RemoveOldTags is not implemented")
 }
 
 type imagesServiceClient struct {
@@ -1995,6 +2082,30 @@ func (c *imagesServiceClient) List(ctx context.Context, req *v1.ImagesServiceLis
 func (c *imagesServiceClient) Remove(ctx context.Context, req *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error) {
 	var res v1.ImagesServiceRemoveResponse
 	if err := c.client.CallUnary(ctx, imagesServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *imagesServiceClient) ListOld(ctx context.Context, req *v1.ImagesServiceListOldRequest) (*v1.ImagesServiceListOldResponse, error) {
+	var res v1.ImagesServiceListOldResponse
+	if err := c.client.CallUnary(ctx, imagesServiceListOldSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *imagesServiceClient) RemoveOld(ctx context.Context, req *v1.ImagesServiceRemoveOldRequest) (*v1.ImagesServiceRemoveOldResponse, error) {
+	var res v1.ImagesServiceRemoveOldResponse
+	if err := c.client.CallUnary(ctx, imagesServiceRemoveOldSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *imagesServiceClient) RemoveOldTags(ctx context.Context, req *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error) {
+	var res v1.ImagesServiceRemoveOldTagsResponse
+	if err := c.client.CallUnary(ctx, imagesServiceRemoveOldTagsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -2020,6 +2131,42 @@ func (h imagesServiceHandler) remove(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	res, err := h.svc.Remove(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h imagesServiceHandler) listOld(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImagesServiceListOldRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListOld(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h imagesServiceHandler) removeOld(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImagesServiceRemoveOldRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RemoveOld(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h imagesServiceHandler) removeOldTags(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImagesServiceRemoveOldTagsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RemoveOldTags(ctx, &req)
 	if err != nil {
 		return err
 	}

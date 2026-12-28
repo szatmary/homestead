@@ -272,6 +272,14 @@ func (clientFunc) KeepLog(context.Context, *pb.KeepLogRequest) (*pb.KeepLogRespo
 	panic("membership test: a Runner sends only heartbeats, but it called KeepLog")
 }
 
+func (clientFunc) OldImages(context.Context, *pb.OldImagesRequest) (*pb.OldImagesResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called OldImages")
+}
+
+func (clientFunc) RemoveOldImages(context.Context, *pb.RemoveOldImagesRequest) (*pb.RemoveOldImagesResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called RemoveOldImages")
+}
+
 func (clientFunc) GitSSH(context.Context) (pbconnect.PeerServiceGitSSHClientStream, error) {
 	panic("membership test: a Runner sends only heartbeats, but it called GitSSH")
 }

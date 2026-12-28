@@ -88,8 +88,8 @@ Deploy an older tag to roll back.
 
 ## The Images tab
 
-An image with a recipe, or a recipe with no image yet, links to the recipe's
-page: its address, the files and commits of `main`, and the last build with
+An image's page shows its history, then its recipe, if it has one; a recipe
+with no image yet has a page too. The recipe shows its address, the files and commits of `main`, and the last build with
 its log. **Build and deploy** builds `main` and, if that works, deploys the
 tag built. The page makes both calls: close it during a build, and the build
 goes on but nothing is deployed. Nothing else there changes anything.

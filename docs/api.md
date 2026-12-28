@@ -186,14 +186,18 @@ No call returns a secret's value.
 
 ### ImagesService: the cluster's images
 
-The images in the cluster's own registry ([Registry](registry.md)). List
-and Remove are `unavailable` while the registry can't be reached, as while
+The images in the cluster's own registry ([Registry](registry.md)), and the
+old ones its nodes keep. List,
+Remove and RemoveOldTags are `unavailable` while the registry can't be reached, as while
 its copy in charge moves; their message says why.
 
 | Method                   | Access | Does                                                                             |
 | ------------------------ | ------ | -------------------------------------------------------------------------------- |
-| `ImagesService/List`     | read   | Lists each tag and its size, the registry's size and copies, and the recipes.    |
+| `ImagesService/List`     | read   | Lists each tag, the latest first, the registry's size and copies, and recipes.   |
 | `ImagesService/Remove`   | write  | Deletes a tag; what its image alone used is freed an hour after the last push.   |
+| `ImagesService/ListOld`  | read   | Lists the images nothing uses, on each connected node and in the registry.       |
+| `ImagesService/RemoveOld` | write | Deletes images nothing uses from a node.                                         |
+| `ImagesService/RemoveOldTags` | write | Deletes tags nothing uses from the registry, but never the latest.          |
 
 ### RecipesService: image recipes
 

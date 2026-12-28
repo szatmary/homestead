@@ -63,6 +63,7 @@ type Engine struct {
 	secrets         map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
 	secretSyncs     []map[string]string // since the last TakeSecretSyncs: what each SyncSecrets was given
 	secretsErr      error               // what SyncSecrets returns, making nothing
+	oldImages       []workload.OldImage // what OldImages returns
 	pullsFrom       string              // what PullClusterImagesFrom was last given
 }
 
@@ -95,6 +96,36 @@ func New(c clock.Clock) *Engine {
 		logRecords:  map[string]workload.LogRecord{},
 		during:      map[string]func(context.Context) error{},
 	}
+}
+
+// SetOldImages has images be what OldImages returns, whatever it is to keep.
+func (e *Engine) SetOldImages(images ...workload.OldImage) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.oldImages = images
+}
+
+// OldImages returns what SetOldImages set and RemoveOldImages hasn't
+// deleted, and records no call.
+func (e *Engine) OldImages(context.Context, []string) ([]workload.OldImage, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.oldImages), nil
+}
+
+// RemoveOldImages deletes ids from the old images, if keep names none of
+// them, and records no call.
+func (e *Engine) RemoveOldImages(_ context.Context, keep, ids []string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	asked := func(i workload.OldImage) bool { return slices.Contains(ids, i.ID) }
+	for _, i := range e.oldImages {
+		if asked(i) && slices.ContainsFunc(i.Names, func(name string) bool { return slices.Contains(keep, name) }) {
+			return workload.ErrImageUsed
+		}
+	}
+	e.oldImages = slices.DeleteFunc(e.oldImages, asked)
+	return nil
 }
 
 // PullClusterImagesFrom keeps addr, and records no call.

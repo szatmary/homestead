@@ -26,7 +26,7 @@ import (
 
 const (
 	rmCall     = "rm --force --time=0 --volumes --ignore homestead-build"
-	createCall = "create --name homestead-build --userns=auto:size=65536 --log-driver=none " + builderImage +
+	createCall = "create --name homestead-build --userns=auto:size=65536 --log-driver=none " + BuilderImage +
 		" buildah build --storage-driver=vfs --isolation=chroot --disable-compression=false --tag oci:/out /srv"
 	copyInCall  = "cp - homestead-build:/srv"
 	startCall   = "start --attach homestead-build"

@@ -4,6 +4,7 @@
      cannot run it, or why no node takes it. A row opens the container's page,
      but for its other links. -->
 <script lang="ts">
+  import ImageName from "../components/ImageName.svelte";
   import WorkloadMachines from "../components/WorkloadMachines.svelte";
   import { workloadHref } from "../lib/route";
   import { machines, rowNote, runningWords } from "../lib/workload";
@@ -31,7 +32,7 @@
           <a href={workloadHref(w.name)}><bdi>{w.name}</bdi></a>
           {#if w.fields.group}<span class="group"><bdi>{w.fields.group}</bdi></span>{/if}
         </span>
-        <span class="image"><bdi>{w.fields.image}</bdi></span>
+        <span class="image"><ImageName image={w.fields.image} /></span>
         <WorkloadMachines nodes={machines(w)} />
         <span class="count">{runningWords(w)}</span>
         {#if note}<span class="note">{note}</span>{/if}
@@ -65,7 +66,7 @@
   .row {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(5rem, 9rem) minmax(7rem, 1fr) minmax(0, 2fr) 11rem 6rem;
+    grid-template-columns: minmax(5rem, 9rem) minmax(7rem, 1fr) minmax(0, 1fr) 11rem 6rem;
     align-items: center;
     gap: 0.25rem 0.75rem;
     padding: 0.6rem 0.75rem;
@@ -108,7 +109,6 @@
 
   .image {
     color: var(--muted);
-    overflow-wrap: anywhere;
   }
 
   .count {

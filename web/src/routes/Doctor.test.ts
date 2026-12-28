@@ -1,19 +1,24 @@
 import { create } from "@bufbuild/protobuf";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
   ClusterSnapshotSchema,
   DoctorCheckSchema,
+  ImagesServiceListOldResponseSchema,
   NodeSchema,
   type ClusterSnapshot,
   type DoctorCheck,
+  type ImagesServiceRemoveOldRequest,
+  type ImagesServiceRemoveOldTagsRequest,
   type Node,
 } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
 import {
   eligibleNode,
   type FixtureOverrides,
+  fixtureOldImages,
   fixtureSnapshot,
   fixtureTransport,
   LEADER_VERSION,
@@ -21,10 +26,11 @@ import {
   snapshotThenHold,
 } from "../testing/fixtures";
 
-function renderDoctor(snapshot: ClusterSnapshot = fixtureSnapshot(), nodes: FixtureOverrides["nodes"] = {}) {
+function renderDoctor(snapshot: ClusterSnapshot = fixtureSnapshot(), images: FixtureOverrides["images"] = { listOld: () => ({}) }) {
   location.hash = "#/doctor";
   const transport = fixtureTransport(undefined, {
-    nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal), ...nodes },
+    nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) },
+    images,
   });
   render(App, { props: { clients: createClients(transport) } });
 }
@@ -234,5 +240,97 @@ describe("Doctor, a fix to type at the node", () => {
     await screen.findByRole("heading", { name: "Doctor" });
     expect(within(garage()).getByText("add 4,194,304 to /etc/subuid and /etc/subgid")).toBeTruthy();
     expect(within(garage()).queryByRole("button")).toBeNull();
+  });
+});
+
+describe("Doctor, old images", () => {
+  const leader = () => screen.getByRole("region", { name: "nuc-office" });
+
+  it("lists each node's, one with no name by its ID, and why when a node can't", async () => {
+    renderDoctor(fixtureSnapshot(), {});
+    await screen.findByText(/2 old images/);
+    expect(within(leader()).getByText(/2 old images/).textContent?.trim()).toBe("2 old images, up to 500M");
+    expect(within(leader()).getByText("docker.io/library/postgres:16")).toBeTruthy();
+    expect(within(leader()).getByText("9a1c3e5f7b2d")).toBeTruthy();
+    expect(within(garage()).getByText("Old images: Podman didn't answer")).toBeTruthy();
+    const attic = screen.getByRole("region", { name: "pi-attic" });
+    expect(within(attic).queryByText(/old image/i)).toBeNull();
+  });
+
+  it("deletes one from its node once confirmed, and lists them again", async () => {
+    let old = fixtureOldImages();
+    const [postgres, unnamed] = old.nodes[0]!.images;
+    const removeOld = vi.fn((_: ImagesServiceRemoveOldRequest) => {
+      old = fixtureOldImages();
+      old.nodes[0]!.images = [unnamed!];
+      return {};
+    });
+    renderDoctor(fixtureSnapshot(), { listOld: () => old, removeOld });
+    const name = "Delete docker.io/library/postgres:16 from nuc-office";
+    await fireEvent.click(await screen.findByRole("button", { name, hidden: true }));
+    expect(removeOld).not.toHaveBeenCalled();
+    const dialog = screen.getByRole("dialog", { name: `${name}?` });
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/1 old image,/)).toBeTruthy();
+    expect(removeOld.mock.calls[0]?.[0]).toMatchObject({ nodeId: leaderNode().id, ids: [postgres!.id] });
+  });
+
+  it("deletes all of a node's, naming each first", async () => {
+    const removeOld = vi.fn((_: ImagesServiceRemoveOldRequest) => ({}));
+    renderDoctor(fixtureSnapshot(), { removeOld });
+    await fireEvent.click(await screen.findByRole("button", { name: "Delete all old images from nuc-office", hidden: true }));
+    const dialog = screen.getByRole("dialog", { name: "Delete 2 images from nuc-office?" });
+    expect(within(dialog).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+      "docker.io/library/postgres:16",
+      "9a1c3e5f7b2d",
+    ]);
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(removeOld.mock.calls[0]?.[0].ids).toEqual(fixtureOldImages().nodes[0]!.images.map((i) => i.id));
+  });
+
+  it("deletes the registry's by tag", async () => {
+    const removeOldTags = vi.fn((_: ImagesServiceRemoveOldTagsRequest) => ({}));
+    renderDoctor(fixtureSnapshot(), { removeOldTags });
+    const name = "Delete home/dashboard:1.4 from the registry";
+    await fireEvent.click(await screen.findByRole("button", { name, hidden: true }));
+    const dialog = screen.getByRole("dialog", { name: `${name}?` });
+    expect(within(dialog).getByText(/Gone for good/)).toBeTruthy();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(removeOldTags.mock.calls[0]?.[0].tags).toEqual(["home/dashboard:1.4"]);
+  });
+
+  it("shows the nodes' when the registry's can't be listed, and why", async () => {
+    renderDoctor(fixtureSnapshot(), {
+      listOld: () => create(ImagesServiceListOldResponseSchema, { nodes: fixtureOldImages().nodes, registryError: "no answer" }),
+    });
+    expect(await screen.findByText(/2 old images/)).toBeTruthy();
+    const registry = screen.getByRole("region", { name: "Registry" });
+    expect(within(registry).getByText("Old images: no answer")).toBeTruthy();
+  });
+
+  it("keeps the dialog, saying why, when Podman deletes none", async () => {
+    renderDoctor(fixtureSnapshot(), {
+      removeOld: () => {
+        throw new ConnectError("an image is in use again", Code.FailedPrecondition);
+      },
+    });
+    await fireEvent.click(
+      await screen.findByRole("button", { name: "Delete docker.io/library/postgres:16 from nuc-office", hidden: true }),
+    );
+    const dialog = screen.getByRole("dialog");
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await within(dialog).findByText(/an image is in use again/)).toBeTruthy();
+  });
+
+  it("still shows the checks when they can't be listed", async () => {
+    renderDoctor(fixtureSnapshot(), {
+      listOld: () => {
+        throw new ConnectError("no leader", Code.Unavailable);
+      },
+    });
+    expect(await screen.findByText("Can't reach the old images now. (no leader)")).toBeTruthy();
+    expect(within(garage()).getByText("not installed")).toBeTruthy();
   });
 });

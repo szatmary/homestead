@@ -74,12 +74,14 @@ Image=registry.homestead.internal/team/app:1.0
 
 ## Listing and deleting
 
-- The **Images** tab lists each tag with the size of its image: its
-  configuration and layers, compressed, as pushed. An image built for
+- The **Images** tab lists the latest tag of each image, by when it was
+  pushed. Click one for its history: every tag, with the containers that
+  use it. A size is that of the image's configuration and layers,
+  compressed, as pushed. An image built for
   several platforms counts each platform's. The size in all counts a layer
   that two images share once.
-- `homestead image list` prints the same.
-- **Remove** on the tab, or `homestead image rm team/app:1.0`, deletes a
+- `homestead image list` prints every tag.
+- **Remove** on the image's page, or `homestead image rm team/app:1.0`, deletes a
   tag. The command takes the name a container file uses too,
   `registry.homestead.internal/team/app:1.0`.
 - **Deleting a tag frees its space an hour after the last push.** The tag
@@ -89,7 +91,14 @@ Image=registry.homestead.internal/team/app:1.0
   first of them perhaps hours before the last, then the manifest that
   names them. A registry pushed to at least hourly frees nothing until a
   quiet hour comes. An upload left unfinished is deleted after 24 hours.
-- A node that pulled the image keeps it.
+- A node that pulled the image keeps it. The **Doctor** lists the old images
+  on each connected node: those no container there was made from, running or
+  not, and no container's definition names. It lists the registry's too: the
+  tags before the latest that no container's definition names. Delete them
+  there. Nothing deletes them by itself. Images share layers, so deleting
+  several can free less than their sizes add up to.
+- **An old image may be your own.** On a node, one you pulled or built by
+  hand as the `homestead` account, and run no container from, is listed too.
 - Scripts list and delete images through the API's `ImagesService`
   ([API](api.md)).
 

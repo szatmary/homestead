@@ -391,11 +391,12 @@ func (c *Core) heartbeatReady(ctx context.Context) bool {
 // (storePeerService).
 func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.PeerServiceHandler {
 	if h == nil {
-		return workerPeerService{peerLogs: peerLogs{c}, peerBuilds: peerBuilds{c}, id: c.id.ID, runner: runner, joins: c.joins}
+		return workerPeerService{peerLogs: peerLogs{c}, peerBuilds: peerBuilds{c}, peerImages: peerImages{c}, id: c.id.ID, runner: runner, joins: c.joins}
 	}
 	return storePeerService{
 		peerLogs:    peerLogs{c},
 		peerBuilds:  peerBuilds{c},
+		peerImages:  peerImages{c},
 		peerGit:     peerGit{c},
 		peerRecipes: peerRecipes{c},
 		Server:      replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
@@ -507,10 +508,11 @@ func (r *workRun) stop() {
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
 // Members, SecretValue, Leave, MoveSyncedOff, and IssueSetupCode; Log and
-// KeepLog; BuildImage; GitSSH; and RecipePushed.
+// KeepLog; BuildImage; OldImages and RemoveOldImages; GitSSH; and RecipePushed.
 type storePeerService struct {
 	peerLogs
 	peerBuilds
+	peerImages
 	peerGit
 	peerRecipes
 	*replication.Server

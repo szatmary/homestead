@@ -192,7 +192,9 @@ func namedDigest(s string) (digest, error) {
 }
 
 // getManifest answers GET and HEAD of a manifest, by tag or by digest, with
-// the media type it was put with.
+// the media type it was put with; and by tag, with when the tag was last put,
+// as Last-Modified. It answers no call by that time: two puts in one second
+// share it.
 func (s *Server) getManifest(w http.ResponseWriter, r *http.Request, repo repository, ref string) error {
 	d, err := s.manifestDigest(repo, ref)
 	if err != nil {
@@ -215,6 +217,17 @@ func (s *Server) getManifest(w http.ResponseWriter, r *http.Request, repo reposi
 	}
 	w.Header().Set("Content-Type", string(mediaType))
 	w.Header().Set("Docker-Content-Digest", string(d))
+	if ref != string(d) {
+		info, err := s.files.Stat(repo.tagFile(ref))
+		if errors.Is(err, fs.ErrNotExist) {
+			// The tag was deleted since it was read.
+			return manifestUnknown(repo, ref)
+		}
+		if err != nil {
+			return err
+		}
+		w.Header().Set("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
+	}
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
 	return nil
 }

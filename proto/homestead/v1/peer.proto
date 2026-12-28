@@ -165,6 +165,13 @@ service PeerService {
   //   the node stops the build                               Unavailable
   rpc BuildImage(stream BuildImageRequest) returns (stream BuildImageResponse);
 
+  // OldImages lists the images that the responder's Podman keeps and nothing
+  // uses, for ImagesService.ListOld, and RemoveOldImages deletes some of
+  // them, for ImagesService.RemoveOld, whose refusals are its own. Only a
+  // caller that holds the store is answered: any other is PermissionDenied.
+  rpc OldImages(OldImagesRequest) returns (OldImagesResponse);
+  rpc RemoveOldImages(RemoveOldImagesRequest) returns (RemoveOldImagesResponse);
+
   // GitSSH carries the bytes of an SSH connection to the responder, which
   // serves git over it from its copy in charge of the recipes: the requests
   // are what the SSH client sent, and the responses what the responder
@@ -433,6 +440,21 @@ message SecretValueResponse {
 // of a value the KV lost, which tells it from a responder that holds no
 // store: the caller's container shows the refusal's words.
 message SecretValueLost {}
+
+message OldImagesRequest {
+  repeated string keep = 1; // the images that the cluster's containers name, as their files do, which aren't old
+}
+
+message OldImagesResponse {
+  repeated OldImage images = 1; // the largest first
+}
+
+message RemoveOldImagesRequest {
+  repeated string keep = 1; // as OldImagesRequest's
+  repeated string ids = 2; // as OldImage.id
+}
+
+message RemoveOldImagesResponse {}
 
 message PeerLogRequest {
   string name = 1; // the container's

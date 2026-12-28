@@ -1,43 +1,49 @@
 <!-- The Images tab: the images in the cluster's registry (public.proto,
-     ImagesService), each tag with its image's size, a name that has a recipe
-     linking to it, one with no image yet included; the registry's size
+     ImagesService), each by its latest tag alone, how many it has before
+     that, and a link to its page, which shows them all; a recipe with no
+     image yet too; the registry's size
      in all, which counts a layer two images share once, marked "not synced"
      while a copy of the registry's folder isn't in sync, as a push the copy
-     in charge alone holds; Remove deletes a tag, after asking. Then the
+     in charge alone holds. Then the
      steps to push an image from a computer to the node that answered, and
      to run it. -->
 <script lang="ts">
+  import ImageName from "../components/ImageName.svelte";
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
-  import RemoveImageDialog from "../components/RemoveImageDialog.svelte";
   import {
     SyncedState,
     type Image,
     type ImagesService,
     type ImagesServiceListResponse,
   } from "../gen/homestead/v1/public_pb";
-  import { bytes } from "../lib/format";
+  import { bytes, dateTime } from "../lib/format";
   import { errorText, IMAGES_LIST } from "../lib/outcomes";
-  import { recipeHref } from "../lib/route";
+  import { imageHref } from "../lib/route";
 
   let { images }: { images: Client<typeof ImagesService> } = $props();
 
   const uid = $props.id();
   let listed = $state.raw<ImagesServiceListResponse | null>(null);
   let listError = $state<string | null>(null);
-  let removing = $state.raw<Image | null>(null);
   const notSynced = $derived(listed !== null && listed.synced.some((c) => c.state !== SyncedState.IN_SYNC));
 
-  // A row for each tag, and one for each recipe with no image yet, by name.
-  const rows = $derived.by((): { repository: string; image?: Image }[] => {
+  // A row for each repository, with its latest image, the first the API
+  // lists, and one for each recipe with no image yet, by name.
+  const rows = $derived.by((): { repository: string; latest?: Image; older: number }[] => {
     if (listed === null) return [];
-    const images = listed.images.map((image) => ({ repository: image.repository, image }));
-    const built = new Set(images.map((r) => r.repository));
-    const unbuilt = listed.recipes.filter((name) => !built.has(name)).map((repository) => ({ repository }));
-    // As the API sorts: by code unit, and the sort keeps a name's tags in order.
-    return [...images, ...unbuilt].sort((a, b) => (a.repository < b.repository ? -1 : a.repository > b.repository ? 1 : 0));
+    const byName = new Map<string, { repository: string; latest?: Image; older: number }>();
+    for (const image of listed.images) {
+      const row = byName.get(image.repository);
+      if (row === undefined) byName.set(image.repository, { repository: image.repository, latest: image, older: 0 });
+      else row.older++;
+    }
+    for (const repository of listed.recipes) {
+      if (!byName.has(repository)) byName.set(repository, { repository, older: 0 });
+    }
+    // As the API sorts: by code unit.
+    return [...byName.values()].sort((a, b) => (a.repository < b.repository ? -1 : 1));
   });
-  const recipes = $derived(new Set(listed?.recipes));
 
   async function load(): Promise<void> {
     listError = null;
@@ -67,30 +73,18 @@
         <tr>
           <th scope="col">Image</th>
           <th scope="col">Size</th>
-          <th scope="col"><span class="visually-hidden">Actions</span></th>
+          <th scope="col">Pushed</th>
         </tr>
       </thead>
       <tbody>
-        {#each rows as { repository, image } (`${repository}:${image?.tag ?? ""}`)}
+        {#each rows as { repository, latest, older } (repository)}
           <tr>
             <td>
-              <bdi>
-                {#if recipes.has(repository)}<a href={recipeHref(repository)}>{repository}</a>{:else}{repository}{/if}{#if image}:{image.tag}{/if}
-              </bdi>
+              <a href={imageHref(repository)}><ImageName image={latest ? `${repository}:${latest.tag}` : repository} /></a>
+              {#if older > 0}<span class="hint">+{older} older</span>{/if}
             </td>
-            <td>{#if image}{bytes(image.sizeBytes)}{/if}</td>
-            <td class="row-actions">
-              {#if image}
-                <button
-                  type="button"
-                  class="danger"
-                  aria-label="Remove {image.repository}:{image.tag}"
-                  onclick={() => (removing = image)}
-                >
-                  Remove
-                </button>
-              {/if}
-            </td>
+            <td class="fixed">{#if latest}{bytes(latest.sizeBytes)}{/if}</td>
+            <td class="fixed">{#if latest?.pushedAt}{dateTime(latest.pushedAt)}{/if}</td>
           </tr>
         {/each}
       </tbody>
@@ -145,17 +139,6 @@
   </ol>
 {/if}
 
-{#if removing !== null}
-  <RemoveImageDialog
-    image={removing}
-    {images}
-    onclose={() => (removing = null)}
-    onremoved={() => {
-      void load();
-    }}
-  />
-{/if}
-
 <style>
   table {
     width: 100%;
@@ -171,13 +154,21 @@
   }
 
   th {
+    overflow-wrap: normal;
     color: var(--muted);
     font-weight: 600;
   }
 
-  .row-actions {
-    text-align: right;
+  .fixed {
     white-space: nowrap;
+  }
+
+  /* A date takes two lines. */
+  @media (max-width: 700px) {
+    .fixed {
+      overflow-wrap: normal;
+      white-space: normal;
+    }
   }
 
   h2 {

@@ -14,8 +14,11 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/ociregistry"
@@ -37,6 +40,10 @@ type imagesService struct {
 	port string
 	// recipes reaches the services in charge of the recipes, which List names.
 	recipes Recipes
+	// oldImages and removeOldImages are Config.OldImages and
+	// Config.RemoveOldImages.
+	oldImages       func(ctx context.Context, node uuid.UUID, keep []string) ([]*pb.OldImage, error)
+	removeOldImages func(ctx context.Context, node uuid.UUID, keep, ids []string) error
 }
 
 // maxRegistryAnswer is the most bytes read of one answer of the registry:
@@ -64,20 +71,35 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 	if err != nil {
 		return nil, err
 	}
+	users, err := s.imageUsers()
+	if err != nil {
+		return nil, err
+	}
+	images, total, err := s.tags(ctx, users)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.ImagesServiceListResponse{
+		Images:      images,
+		TotalBytes:  total,
+		PushAddress: push,
+		Recipes:     recipeNames,
+		Synced:      copies.copiesOf(records.RegistryName, []string{records.RegistryFolder}, nodes),
+	}, nil
+}
+
+// tags reads every tag from the registry, as ImagesServiceListResponse gives
+// them, and the size of what they name in all. users is imageUsers'.
+func (s imagesService) tags(ctx context.Context, users map[string][]string) (images []*pb.Image, total uint64, err error) {
 	var catalog struct {
 		Repositories []string `json:"repositories"`
 	}
 	found, err := s.getJSON(ctx, "/v2/_catalog", &catalog)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if !found {
-		return nil, errors.New("api: the registry has no catalog")
-	}
-	resp := &pb.ImagesServiceListResponse{
-		PushAddress: push,
-		Recipes:     recipeNames,
-		Synced:      copies.copiesOf(records.RegistryName, []string{records.RegistryFolder}, nodes),
+		return nil, 0, errors.New("api: the registry has no catalog")
 	}
 	blobs := map[string]uint64{} // the size of each blob a tag names, by digest
 	for _, repo := range catalog.Repositories {
@@ -86,7 +108,7 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 		}
 		found, err := s.getJSON(ctx, "/v2/"+repo+"/tags/list", &list)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if !found {
 			continue // the sweep deleted it, emptied, since the catalog named it
@@ -97,25 +119,53 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 			}
 			m, found, err := s.manifest(ctx, repo, tag)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			if !found {
 				continue // deleted since the tags were listed
 			}
 			size, err := s.size(ctx, repo, m, blobs)
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
-			resp.Images = append(resp.Images, &pb.Image{Repository: repo, Tag: tag, Digest: m.digest, SizeBytes: size})
+			image := &pb.Image{Repository: repo, Tag: tag, Digest: m.digest, SizeBytes: size, PushedAt: timestamppb.New(m.pushed)}
+			name := registry.ClusterHost + "/" + repo
+			image.UsedBy = slices.Concat(users[name+":"+tag], users[name+"@"+m.digest])
+			// The registry keeps an index's images only while a tag names it.
+			for _, d := range m.Manifests {
+				image.UsedBy = append(image.UsedBy, users[name+"@"+d.Digest]...)
+			}
+			slices.Sort(image.UsedBy)
+			images = append(images, image)
 		}
 	}
 	for _, size := range blobs {
-		resp.TotalBytes += size
+		total += size
 	}
-	slices.SortFunc(resp.Images, func(a, b *pb.Image) int {
-		return cmp.Or(cmp.Compare(a.GetRepository(), b.GetRepository()), cmp.Compare(a.GetTag(), b.GetTag()))
+	slices.SortFunc(images, func(a, b *pb.Image) int {
+		return cmp.Or(cmp.Compare(a.GetRepository(), b.GetRepository()),
+			b.GetPushedAt().AsTime().Compare(a.GetPushedAt().AsTime()),
+			cmp.Compare(b.GetTag(), a.GetTag()))
 	})
-	return resp, nil
+	return images, total, nil
+}
+
+// imageUsers returns the names of the containers whose definitions name each
+// image, by its canonical reference (registry.Canonical).
+func (s imagesService) imageUsers() (map[string][]string, error) {
+	all, err := records.Workloads(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
+	users := map[string][]string{}
+	for _, w := range all {
+		ref, err := registry.Canonical(w.Image)
+		if err != nil {
+			return nil, fmt.Errorf("api: the container %s: %w", w.Name, err)
+		}
+		users[ref] = append(users[ref], w.Name)
+	}
+	return users, nil
 }
 
 // recipeNames returns the names of the recipes, sorted.
@@ -186,6 +236,7 @@ func (s imagesService) pushAddress() (string, error) {
 // which its media type says.
 type manifest struct {
 	digest string
+	pushed time.Time // when the tag it was read by was last pushed; zero if it was read by its digest
 	index  bool
 	// Config and Layers are an image's: its blobs.
 	Config descriptor   `json:"config"`
@@ -229,6 +280,11 @@ func (s imagesService) manifest(ctx context.Context, repo, ref string) (m manife
 	}
 	sum := sha256.Sum256(a.body)
 	m.digest = "sha256:" + hex.EncodeToString(sum[:])
+	if !strings.Contains(ref, ":") {
+		if m.pushed, err = http.ParseTime(a.lastModified); err != nil {
+			return manifest{}, false, fmt.Errorf("api: when %s of %s was pushed: %w", ref, repo, err)
+		}
+	}
 	return m, true, nil
 }
 
@@ -284,9 +340,10 @@ func (s imagesService) getJSON(ctx context.Context, path string, v any) (found b
 
 // registryAnswer is the registry's answer to one call.
 type registryAnswer struct {
-	status      int
-	contentType string
-	body        []byte
+	status       int
+	contentType  string
+	lastModified string
+	body         []byte
 }
 
 // unexpected is the error of a, an answer the call of method at path
@@ -326,7 +383,7 @@ func (s imagesService) call(ctx context.Context, method, path, accept string) (r
 	case len(body) > maxRegistryAnswer:
 		return registryAnswer{}, fmt.Errorf("api: the registry's answer to %s %s is over %d bytes", method, path, maxRegistryAnswer)
 	}
-	return registryAnswer{status: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), body: body}, nil
+	return registryAnswer{status: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), lastModified: resp.Header.Get("Last-Modified"), body: body}, nil
 }
 
 // unreachable is the Unavailable of a call of the registry that got no

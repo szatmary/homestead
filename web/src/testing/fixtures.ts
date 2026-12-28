@@ -19,6 +19,7 @@ import {
   GpuMeasurementSchema,
   GpuUsageSchema,
   ImagesService,
+  ImagesServiceListOldResponseSchema,
   ImagesServiceListResponseSchema,
   NodeDeviceSchema,
   NodeDiskSchema,
@@ -45,6 +46,7 @@ import {
   type ClusterSnapshot,
   type DoctorCheck,
   type GpuUsage,
+  type ImagesServiceListOldResponse,
   type ImagesServiceListResponse,
   type Node,
   type NodeDevice,
@@ -461,18 +463,23 @@ export function fixtureImages(): ImagesServiceListResponse {
         tag: "latest",
         digest: "sha256:3b9f0c2e7d41a6851f0e9c3d7b2a5e8f4c1d6b0a9e3f7c2d5b8a1e4f0c6d9b37",
         sizeBytes: 12_700_000n,
-      },
-      {
-        repository: "home/dashboard",
-        tag: "1.4",
-        digest: "sha256:8e1d4a7c0f3b6e9d2a5c8f1b4e7a0d3c6f9b2e5a8d1c4f7b0e3a6d9c2f5b8e14",
-        sizeBytes: 48_200_000n,
+        pushedAt: timestampFromDate(new Date(2026, 10, 28, 9, 12)),
+        usedBy: ["backup"],
       },
       {
         repository: "home/dashboard",
         tag: "1.5",
         digest: "sha256:c4f7a0d3e6b9c2f5a8e1d4b7c0f3a6e9d2b5c8f1a4e7d0b3c6f9a2e5d8b1c4f7",
         sizeBytes: 49_100_000n,
+        pushedAt: timestampFromDate(new Date(2026, 11, 3, 18, 5)),
+        usedBy: ["dashboard"],
+      },
+      {
+        repository: "home/dashboard",
+        tag: "1.4",
+        digest: "sha256:8e1d4a7c0f3b6e9d2a5c8f1b4e7a0d3c6f9b2e5a8d1c4f7b0e3a6d9c2f5b8e14",
+        sizeBytes: 48_200_000n,
+        pushedAt: timestampFromDate(new Date(2026, 10, 30, 17, 40)),
       },
     ],
     totalBytes: 71_600_000n,
@@ -482,6 +489,34 @@ export function fixtureImages(): ImagesServiceListResponse {
       { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/images", state: SyncedState.IN_SYNC },
       { nodeId: ELIGIBLE_ID, nodeName: "pi-garage", folder: "/images", state: SyncedState.IN_SYNC },
     ],
+  });
+}
+
+// The old images: two on the leader, one of them with no name left, a node
+// whose Podman doesn't answer, and the registry's.
+export function fixtureOldImages(): ImagesServiceListOldResponse {
+  return create(ImagesServiceListOldResponseSchema, {
+    nodes: [
+      {
+        nodeId: LEADER_ID,
+        nodeName: "nuc-office",
+        images: [
+          {
+            id: "5d2f8b1e4a7c0d3f6b9e2c5a8f1d4b7e0a3c6d9f2b5e8a1c4d7f0b3e6a9c2d5f",
+            names: ["docker.io/library/postgres:16"],
+            sizeBytes: 451_000_000n,
+            createdAt: timestampFromDate(new Date(2026, 8, 14, 3, 20)),
+          },
+          {
+            id: "9a1c3e5f7b2d4f6a8c0e1b3d5f7a9c2e4b6d8f0a1c3e5b7d9f2a4c6e8b0d1f3a",
+            sizeBytes: 49_000_000n,
+            createdAt: timestampFromDate(new Date(2026, 10, 2, 12, 0)),
+          },
+        ],
+      },
+      { nodeId: ELIGIBLE_ID, nodeName: "pi-garage", error: "Podman didn't answer" },
+    ],
+    registry: fixtureImages().images.filter((i) => i.tag === "1.4"),
   });
 }
 
@@ -661,6 +696,18 @@ export function fixtureTransport(
       list: () => {
         session();
         return fixtureImages();
+      },
+      listOld: () => {
+        session();
+        return fixtureOldImages();
+      },
+      removeOld: () => {
+        session();
+        return {};
+      },
+      removeOldTags: () => {
+        session();
+        return {};
       },
       remove: () => {
         session();

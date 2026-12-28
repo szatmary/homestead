@@ -310,10 +310,31 @@ type Refusals func(name string) Refusal
 // ErrForeignFile refuses to overwrite a file that Homestead did not write.
 var ErrForeignFile = errors.New("workload: a file Homestead did not write has this container's name")
 
+// ErrImageUsed is RemoveOldImages' error for an image that something uses.
+var ErrImageUsed = errors.New("the image is in use")
+
+// OldImage is an image a node's engine keeps that nothing uses.
+type OldImage struct {
+	ID      string   // 64 hex digits
+	Names   []string // with their tags; none once another image took its tag
+	Size    int64    // in bytes, the layers it shares with other images included
+	Created time.Time
+}
+
 // Engine runs containers on this node, each from a file Homestead writes,
 // as a unit the engine makes of it. Each method that takes a container's
 // name finds its file and its unit by it.
 type Engine interface {
+	// OldImages returns the images the engine keeps that nothing uses, the
+	// largest first: no container of the engine's was made from one, running
+	// or not, keep, fully qualified references, names none, by tag or by
+	// digest, and none is Homestead's own.
+	OldImages(ctx context.Context, keep []string) ([]OldImage, error)
+	// RemoveOldImages deletes the images ids, by OldImage.ID, that OldImages
+	// returns now, in order, until one fails. One that is gone is passed
+	// over; if one is there but not old, it deletes none, and its error wraps
+	// ErrImageUsed. Once it deletes, ctx's end doesn't stop it.
+	RemoveOldImages(ctx context.Context, keep, ids []string) error
 	// PullClusterImagesFrom has the node's containers pull the images of the
 	// cluster's own registry from addr, a loopback host:port, from their next
 	// pull on: nothing that runs is changed.

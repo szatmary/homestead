@@ -1,8 +1,9 @@
-<!-- An image's recipe, the git repository it is built from (public.proto,
+<!-- The recipe of an image, on its page (Image.svelte), the git repository it is built from (public.proto,
      RecipesService): where it is, the files and commits of main, and the last
      build with its log. Nothing here edits it. The one button builds main and,
      if that works, deploys the tag built: the page makes both calls, so
-     closing it during a build deploys nothing. -->
+     closing it during a build deploys nothing. It tells the page of each
+     build that ends (onbuilt). -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
@@ -20,7 +21,7 @@
   import { buildStateName, dateTime, fileSize } from "../lib/format";
   import { errorText, RECIPE } from "../lib/outcomes";
 
-  let { recipes, name }: { recipes: Client<typeof RecipesService>; name: string } = $props();
+  let { recipes, name, onbuilt }: { recipes: Client<typeof RecipesService>; name: string; onbuilt: () => void } = $props();
 
   // The files a recipe is built by, shown without being asked for.
   const BUILT_BY = ["Containerfile", "Dockerfile"];
@@ -101,6 +102,7 @@
     } finally {
       building = false;
     }
+    onbuilt();
     // A build of a recipe from elsewhere fetched it.
     await load();
   }
@@ -121,7 +123,7 @@
   });
 </script>
 
-<h1><bdi>{name}</bdi></h1>
+<h2>Recipe</h2>
 
 {#if loadError}<p class="error" role="alert"><bdi>{loadError}</bdi></p>{/if}
 {#if recipe === null}
@@ -136,7 +138,7 @@
   {#if result}<p role="status">{result}</p>{/if}
   {#if buildError}<p class="error" role="alert"><bdi>{buildError}</bdi></p>{/if}
 
-  <h2>Last build</h2>
+  <h3>Last build</h3>
   {#if building && ended === null}
     <p>building</p>
   {:else if last === undefined}
@@ -147,7 +149,7 @@
   {/if}
   {#if output !== ""}<pre aria-label="Build log">{output}</pre>{/if}
 
-  <h2>Files</h2>
+  <h3>Files</h3>
   {#if tree === null}
     <p class="hint">No files</p>
   {:else}
@@ -173,7 +175,7 @@
     </ul>
   {/if}
 
-  <h2>Commits</h2>
+  <h3>Commits</h3>
   {#if commits.length === 0}
     <p class="hint">No commits</p>
   {:else}
@@ -195,6 +197,11 @@
   h2 {
     margin-top: 1.5rem;
     font-size: 1.125rem;
+  }
+
+  h3 {
+    margin-top: 1.25rem;
+    font-size: 1rem;
   }
 
   code {

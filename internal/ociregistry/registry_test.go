@@ -1084,3 +1084,21 @@ func TestAFailureTellsTheClientNothing(t *testing.T) {
 		t.Errorf("logged %q, want the failure, at ERROR", logged)
 	}
 }
+
+// A manifest read by its tag says when the tag was last put; one read by
+// its digest says no time.
+func TestAManifestByTagSaysWhenItWasPut(t *testing.T) {
+	r := newRegistry(t)
+	before := time.Now().Add(-time.Second).Truncate(time.Second)
+	m := r.pushImage("team/app", "1.0", []byte("config"), []byte("layer"))
+	resp, body := r.call("GET", "/v2/team/app/manifests/1.0", nil)
+	wantStatus(t, resp, body, http.StatusOK)
+	if put, err := http.ParseTime(resp.Header.Get("Last-Modified")); err != nil || put.Before(before) || put.After(time.Now()) {
+		t.Errorf("Last-Modified by tag = %q (%v), want now", resp.Header.Get("Last-Modified"), err)
+	}
+	resp, body = r.call("GET", "/v2/team/app/manifests/"+sha(m), nil)
+	wantStatus(t, resp, body, http.StatusOK)
+	if got := resp.Header.Get("Last-Modified"); got != "" {
+		t.Errorf("Last-Modified by digest = %q, want none", got)
+	}
+}

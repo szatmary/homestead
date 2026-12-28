@@ -43,11 +43,13 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 			defer cancel()
 			return c.imagesOf(image).Folders(ctx, image)
 		},
-		Logs:     c.logs,
-		KeptLogs: c.readKeptLogs,
-		Registry: images,
-		Recipes:  apiRecipes{c},
-		Log:      c.cfg.Log,
+		Logs:            c.logs,
+		OldImages:       c.oldImages,
+		RemoveOldImages: c.removeOldImages,
+		KeptLogs:        c.readKeptLogs,
+		Registry:        images,
+		Recipes:         apiRecipes{c},
+		Log:             c.cfg.Log,
 	})
 }
 
