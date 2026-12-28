@@ -59,3 +59,16 @@ func TestWebLinesStayInTheFile(t *testing.T) {
 		t.Errorf("FieldsFromFile settings = %v, %v; want %v", settings, err, want)
 	}
 }
+
+// A range may publish every port: only the first few are looked at.
+func TestWebTargetsAreFew(t *testing.T) {
+	file := "[Container]\nImage=r.io/x\nPublishPort=127.0.0.1:1-100:1-100\nPublishPort=1000-60000:1000-60000\n"
+	def, err := Check("x", []byte(file))
+	if err != nil || len(def.Web) != 16 || def.Web[0].Port != 1000 || def.Web[15].Port != 1015 {
+		t.Errorf("Web = %v, %v; want ports 1000 to 1015", def.Web, err)
+	}
+	def, err = Check("x", []byte("[Homestead]\nWeb=50000\n"+file))
+	if want := []WebTarget{{"127.0.0.1", 50000, "/"}}; err != nil || !reflect.DeepEqual(def.Web, want) {
+		t.Errorf("Web = %v, %v; want %v", def.Web, err, want)
+	}
+}

@@ -206,7 +206,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 	var publishLine int              // the line of the first PublishPort=, or 0
 	var secretFiles []mount          // where the type=mount Secret= lines put files, in line order
 	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
-	var web publishedWeb             // the TCP ports of them, by where the node dials each
+	var web []publishing             // the TCP ports of them, with where the node dials each
 	for i, l := range lines {
 		if l.kind == kindAssignment && l.section == containerSection {
 			if m, ok := mountOf(l); ok {
@@ -241,10 +241,11 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 			if err != nil {
 				problems = append(problems, Problem{l.number, "PublishPort=: " + err.Error()})
 			}
+			// A value's ports are one range.
+			if len(taken) > 0 && taken[0].Proto == protocolTCP {
+				web = append(web, publishingOf(taken[0].Port, taken[len(taken)-1].Port, ip))
+			}
 			for _, hp := range taken {
-				if hp.Proto == protocolTCP {
-					web.publish(hp.Port, ip)
-				}
 				if !published[hp] {
 					published[hp] = true
 					ports = append(ports, hp)

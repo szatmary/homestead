@@ -965,4 +965,4 @@ func (l *runLog) Replaced() (bool, error) {
 func (l *runLog) Close() error { return nil }
 
 // NoWeb is the WebProbe of a node whose containers serve no web pages.
-func NoWeb(context.Context, quadlet.WebTarget, bool) bool { return false }
+func NoWeb(context.Context, quadlet.WebTarget, string, bool) bool { return false }

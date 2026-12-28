@@ -57,17 +57,31 @@ func TestProbeHTTP(t *testing.T) {
 		}
 	}()
 
+	// A server that picks its certificate by the name asked for, as Caddy
+	// does, and routes by it.
+	var sni, host string
+	named := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { sni, host = r.TLS.ServerName, r.Host }))
+	named.StartTLS()
+	defer named.Close()
+	at := target(t, named.Listener.Addr())
+	want := fmt.Sprintf("hub1.local:%d", at.Port)
+	if !ProbeHTTP(ctx, at, "hub1.local", true) || sni != "hub1.local" || host != want {
+		t.Errorf("asked with ServerName %q and Host %q, want %q and %q", sni, host, "hub1.local", want)
+	}
+
 	for name, c := range map[string]struct {
 		addr        net.Addr
 		https, want bool
 	}{
-		"HTTP":             {plain.Listener.Addr(), false, true},
-		"HTTP asked TLS":   {plain.Listener.Addr(), true, false},
-		"HTTPS":            {secure.Listener.Addr(), true, true},
-		"another, as HTTP": {other.Addr(), false, false},
-		"another, as TLS":  {other.Addr(), true, false},
+		"HTTP":           {plain.Listener.Addr(), false, true},
+		"HTTP asked TLS": {plain.Listener.Addr(), true, false},
+		// Go answers 400, as nginx does: no page.
+		"HTTPS asked plain": {secure.Listener.Addr(), false, false},
+		"HTTPS":             {secure.Listener.Addr(), true, true},
+		"another, as HTTP":  {other.Addr(), false, false},
+		"another, as TLS":   {other.Addr(), true, false},
 	} {
-		if got := ProbeHTTP(ctx, target(t, c.addr), c.https); got != c.want {
+		if got := ProbeHTTP(ctx, target(t, c.addr), "hub1.local", c.https); got != c.want {
 			t.Errorf("%s: ProbeHTTP = %v, want %v", name, got, c.want)
 		}
 	}
@@ -82,7 +96,7 @@ func TestWebWatcher(t *testing.T) {
 	var mu sync.Mutex
 	var tries []string
 	answers := map[string]bool{}
-	probe := func(_ context.Context, t quadlet.WebTarget, https bool) bool {
+	probe := func(_ context.Context, t quadlet.WebTarget, _ string, https bool) bool {
 		mu.Lock()
 		defer mu.Unlock()
 		try := fmt.Sprintf("%d %v", t.Port, https)
@@ -93,7 +107,7 @@ func TestWebWatcher(t *testing.T) {
 		list:     []Spec{{Name: "app", Web: []quadlet.WebTarget{at(22), at(80)}}},
 		statuses: []Status{{Name: "app", State: StateRunning, RunningSince: start}},
 	}
-	w := NewWebWatcher(r, probe, c)
+	w := NewWebWatcher(r, "hub1.local", probe, c)
 	look := func(after time.Duration, want ...string) []WebPage {
 		t.Helper()
 		c.Advance(after)
@@ -118,6 +132,17 @@ func TestWebWatcher(t *testing.T) {
 	if got := look(30 * time.Second); !slices.Equal(got, want) {
 		t.Errorf("between tries, pages = %v, want %v", got, want)
 	}
+	// Once the start window is over, what never answered is left an hour,
+	// so that a server that isn't HTTP isn't sent junk for ever.
+	look(10*time.Minute, "80 false")
+	look(time.Minute, "80 false")
+	look(time.Hour, "22 true", "22 false", "80 false")
+	// What has answered is still looked at each minute, though it stops.
+	answers["80 false"] = false
+	if got := look(time.Minute, "80 false", "80 true"); got != nil {
+		t.Errorf("pages = %v once nothing answers", got)
+	}
+	look(time.Minute, "80 false", "80 true")
 	// A new run's pages aren't the last one's.
 	r.statuses[0].RunningSince = c.Now()
 	if got := w.Annotate(r.Statuses())[0].Web; got != nil {

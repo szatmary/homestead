@@ -46,8 +46,10 @@
     overflow-wrap: anywhere;
   }
 
-  .machine :global(a) {
-    position: relative; /* above the row's link */
+  /* Above the row's link: the links, and the dot, for its title. */
+  .machine :global(a),
+  .dot {
+    position: relative;
     z-index: 1;
   }
 

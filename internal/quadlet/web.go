@@ -24,17 +24,21 @@ type WebTarget struct {
 	Path    string // starts "/"
 }
 
-// publishedWeb is the TCP host ports a file publishes, in file order, each
-// with the address the node dials for it: "" for one published on loopback
-// addresses alone, which no browser elsewhere can open.
-type publishedWeb struct {
-	ports   []uint16
-	address map[uint16]string
+// maxWebTargets is the most places a node looks for one container's pages: a
+// range may publish thousands of ports.
+const maxWebTargets = 16
+
+// publishing is the TCP host ports of one PublishPort= line, with the address
+// the node dials for them: "" for loopback addresses, which no browser
+// elsewhere can open.
+type publishing struct {
+	from, to uint16
+	address  string
 }
 
-// publish takes in that port is published on ip: "" or an unspecified
-// address for every one of the node's.
-func (w *publishedWeb) publish(port uint16, ip string) {
+// publishingOf is the publishing of the ports from to to on ip: "" or an
+// unspecified address for every one of the node's.
+func publishingOf(from, to uint16, ip string) publishing {
 	address := ip
 	if ip == "" {
 		address = loopbackAddress
@@ -46,16 +50,21 @@ func (w *publishedWeb) publish(port uint16, ip string) {
 			address = ""
 		}
 	}
-	if w.address == nil {
-		w.address = map[uint16]string{}
+	return publishing{from, to, address}
+}
+
+// addressOf returns the address the node dials for port, "" if it is on
+// loopback addresses alone; ok is false if all don't publish it.
+func addressOf(all []publishing, port uint16) (address string, ok bool) {
+	for _, p := range all {
+		if port >= p.from && port <= p.to {
+			if p.address != "" {
+				return p.address, true
+			}
+			ok = true
+		}
 	}
-	before, seen := w.address[port]
-	if !seen {
-		w.ports = append(w.ports, port)
-	}
-	if before == "" {
-		w.address[port] = address
-	}
+	return "", ok
 }
 
 // webLine is a Web= line.
@@ -84,27 +93,33 @@ func (p *placementReader) readWeb(l line) (problem Problem, bad bool) {
 }
 
 // webTargets returns where the node looks for web pages: at the ports of the
-// Web= lines, or, with none, at / of every TCP port published. A port
-// published on loopback alone is left out. A container using another's
-// network, networkOf, has none: that one's carry its pages.
-func (p *placementReader) webTargets(published publishedWeb, networkOf string) []WebTarget {
+// Web= lines, or, with none, at / of every TCP port published, the first
+// maxWebTargets. A port published on loopback alone is left out. A container
+// using another's network, networkOf, has none: that one's carry its pages.
+func (p *placementReader) webTargets(published []publishing, networkOf string) []WebTarget {
 	if networkOf != "" {
 		return nil
 	}
-	lines := p.web
-	if len(lines) == 0 {
-		for _, port := range published.ports {
-			lines = append(lines, webLine{port: port, path: "/"})
-		}
-	}
 	var targets []WebTarget
-	for _, l := range lines {
-		address, ok := published.address[l.port]
+	for _, l := range p.web {
+		address, ok := addressOf(published, l.port)
 		if !ok {
 			address = loopbackAddress // the host network's
 		}
-		if address != "" {
+		if address != "" && len(targets) < maxWebTargets {
 			targets = append(targets, WebTarget{address, l.port, l.path})
+		}
+	}
+	if len(p.web) > 0 {
+		return targets
+	}
+	for _, r := range published {
+		for n := int(r.from); n <= int(r.to) && len(targets) < maxWebTargets; n++ {
+			port := uint16(n)
+			address, _ := addressOf(published, port)
+			if address != "" && !slices.ContainsFunc(targets, func(t WebTarget) bool { return t.Port == port }) {
+				targets = append(targets, WebTarget{address, port, "/"})
+			}
 		}
 	}
 	return targets
