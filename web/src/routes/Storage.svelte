@@ -57,7 +57,7 @@
           <td><bdi>{shareNode(s)}</bdi></td>
           <td><bdi>{s.path}</bdi>{#if s.readOnly}<span class="hint read-only">read only</span>{/if}</td>
           <td id="{uid}-users-{i}"><bdi>{s.usedBy.join(", ")}</bdi></td>
-          <td class="actions">
+          <td class="row-actions">
             <button type="button" aria-label="Edit {s.name}" onclick={() => (editing = s)}>Edit</button>
             <button
               type="button"
@@ -117,7 +117,7 @@
     font-weight: 600;
   }
 
-  .actions {
+  .row-actions {
     text-align: right;
     white-space: nowrap;
   }

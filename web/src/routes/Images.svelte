@@ -79,7 +79,7 @@
               </bdi>
             </td>
             <td>{#if image}{bytes(image.sizeBytes)}{/if}</td>
-            <td class="actions">
+            <td class="row-actions">
               {#if image}
                 <button
                   type="button"
@@ -175,7 +175,7 @@
     font-weight: 600;
   }
 
-  .actions {
+  .row-actions {
     text-align: right;
     white-space: nowrap;
   }
