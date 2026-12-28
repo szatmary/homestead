@@ -17,7 +17,7 @@ import (
 var (
 	idPattern     = regexp.MustCompile(`^[0-9a-f]{4}$`)
 	portPattern   = regexp.MustCompile(`^\d+-\d+(\.\d+)*$`)
-	serialPattern = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+	serialPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
 	pathPattern   = regexp.MustCompile(`^[A-Za-z0-9/:.,_@+-]+$`)
 )
 

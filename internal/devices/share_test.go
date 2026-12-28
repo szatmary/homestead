@@ -30,6 +30,8 @@ var intelGPU = Device{
 func TestNewShareIdentity(t *testing.T) {
 	quoted := sdr
 	quoted.Serial = `a"b`
+	colon := sdr
+	colon.Serial = "stx:1090:0"
 	for _, tc := range []struct {
 		name string
 		d    Device
@@ -42,6 +44,8 @@ func TestNewShareIdentity(t *testing.T) {
 			Share{Name: "x", Node: nodeA, Vendor: "0bda", Product: "2838", Port: "1-1.3"}},
 		{"a serial a udev rule can't match", quoted, []Listing{{Node: nodeA, Connected: true, Devices: []Device{quoted}}},
 			Share{Name: "x", Node: nodeA, Vendor: "0bda", Product: "2838", Port: "1-1.3"}},
+		{"a serial with colons", colon, []Listing{{Node: nodeA, Connected: true, Devices: []Device{colon}}},
+			Share{Name: "x", Node: nodeA, Vendor: "0bda", Product: "2838", Serial: "stx:1090:0"}},
 		{"a GPU", intelGPU, []Listing{{Node: nodeA, Connected: true, Devices: []Device{intelGPU}}},
 			Share{Name: "x", Node: nodeA, Path: "pci0000:00/0000:00:02.0", Many: true}},
 	} {
