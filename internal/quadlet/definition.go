@@ -95,20 +95,22 @@ func NameFromFileName(fileName string) (string, error) {
 	return name, nil
 }
 
-// RegistryName, KVName and LogsName are the names the cluster keeps its
-// system Synced folders under (records.SystemFolders), as a container keeps
-// its own: the registry's; the KV's, which holds the containers' secret
-// values; and the kept logs'. The records of each folder go by its name.
+// RegistryName, KVName, LogsName and RecipesName are the names the cluster
+// keeps its system Synced folders under (records.SystemFolders), as a
+// container keeps its own: the registry's; the KV's, which holds the
+// containers' secret values; the kept logs'; and the image recipes'. The
+// records of each folder go by its name.
 const (
 	RegistryName = "registry"
 	KVName       = "kv"
 	LogsName     = "logs"
+	RecipesName  = "recipes"
 )
 
 // SystemFolderNames is the name of every system Synced folder, which no
 // container may take (CheckWorkloadName): records.SystemFolders names
 // these alone.
-var SystemFolderNames = []string{RegistryName, KVName, LogsName}
+var SystemFolderNames = []string{RegistryName, KVName, LogsName, RecipesName}
 
 // CheckName applies the DNS-label rule to the name of a container, or of
 // what keeps Synced folders as one does: lowercase letters, digits and

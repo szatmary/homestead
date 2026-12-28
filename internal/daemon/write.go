@@ -338,6 +338,8 @@ func (c *Core) applied(r store.Record) error {
 			return c.reloadProbation()
 		case records.SettingCurrentDataKey:
 			return c.refreshKeyring()
+		case records.SettingGitPort:
+			return c.reloadSettings()
 		}
 	}
 	return nil
@@ -352,6 +354,9 @@ func (c *Core) reload() error {
 		return err
 	}
 	if err := c.reloadProbation(); err != nil {
+		return err
+	}
+	if err := c.reloadSettings(); err != nil {
 		return err
 	}
 	return c.reloadWorkloads()
@@ -446,6 +451,16 @@ func wake(ch chan struct{}) {
 	case ch <- struct{}{}:
 	default: // a wake-up is already pending
 	}
+}
+
+// reloadSettings reloads the cluster's settings from the store.
+func (c *Core) reloadSettings() error {
+	settings, err := records.Settings(c.heldStore("reloadSettings").store)
+	if err != nil {
+		return fmt.Errorf("daemon: load the settings: %w", err)
+	}
+	c.setGitPort(settings.GetGitPort())
+	return nil
 }
 
 // reloadProbation reloads the cluster's probation period from the store.

@@ -44,7 +44,7 @@ import (
 //     own.
 
 // servicesPrefix is the path under which a node's port serves its services'
-// MirrorService, KVService and LogService to other nodes: the path of each
+// MirrorService, KVService, LogService and RecipeService to other nodes: the path of each
 // call is the procedure's after it.
 const servicesPrefix = "/services"
 
@@ -59,6 +59,10 @@ var kvService = pb.File_homestead_v1_services_proto.Services().ByName("KVService
 // logService describes LogService, which the daemon of a node that holds the
 // store calls on the services in charge of the kept logs' folder.
 var logService = pb.File_homestead_v1_services_proto.Services().ByName("LogService")
+
+// recipeService describes RecipeService, which the daemon of a node that
+// holds the store calls on the services in charge of the recipes' folder.
+var recipeService = pb.File_homestead_v1_services_proto.Services().ByName("RecipeService")
 
 // procedureOf reports whether path is the procedure of a method of service.
 func procedureOf(service protoreflect.ServiceDescriptor, path string) bool {
@@ -119,8 +123,8 @@ func (c *Core) fromServices() http.Handler {
 }
 
 // intoServices serves another node's MirrorService call to this node's
-// services, under servicesPrefix, and its KVService or LogService call, if
-// the calling node holds the store: a worker's certificate can't read the
+// services, under servicesPrefix, and its KVService, LogService or
+// RecipeService call, if the calling node holds the store: a worker's certificate can't read the
 // containers' secret values, nor their kept logs. It must be served behind
 // the peer checks (transport.RequireNode), which name the caller. The call
 // goes to the services through their port's client, which sends the token,
@@ -141,14 +145,14 @@ func (c *Core) intoServices() http.Handler {
 		}
 		switch {
 		case procedureOf(mirrorService, procedure):
-		case procedureOf(kvService, procedure), procedureOf(logService, procedure):
+		case procedureOf(kvService, procedure), procedureOf(logService, procedure), procedureOf(recipeService, procedure):
 			if !c.view.ranked(caller) {
 				c.cfg.Log.Warn("daemon: a node's call of the services was refused: it holds no store", "node", c.nodeLabel(caller), "procedure", procedure)
 				writeError(w, r, connect.NewError(connect.CodePermissionDenied, "daemon: refused: the calling node holds no store"))
 				return
 			}
 		default:
-			writeError(w, r, connect.Errorf(connect.CodePermissionDenied, "daemon: a node calls the services' MirrorService, KVService and LogService alone, not %s", procedure))
+			writeError(w, r, connect.Errorf(connect.CodePermissionDenied, "daemon: a node calls the services' MirrorService, KVService, LogService and RecipeService alone, not %s", procedure))
 			return
 		}
 		forward(w, r, forwarding{

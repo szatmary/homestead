@@ -378,12 +378,16 @@ func (c *Cluster) config(n *Node) daemon.Config {
 // node started at, n.addr; an address with a host listens at it.
 func (c *Cluster) listener(n *Node) func(addr string) (net.Listener, error) {
 	return func(addr string) (net.Listener, error) {
-		host, _, err := net.SplitHostPort(addr)
+		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("clustertest: %s listens on %q: %w", n.Name, addr, err)
 		}
 		if host == "" {
-			addr = n.addr
+			ip, _, err := net.SplitHostPort(n.addr)
+			if err != nil {
+				return nil, err
+			}
+			addr = net.JoinHostPort(ip, port)
 		}
 		return c.net.listen(addr)
 	}

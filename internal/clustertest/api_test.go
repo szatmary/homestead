@@ -58,6 +58,8 @@ type publicAPI struct {
 	secrets   pbconnect.SecretsServiceClient
 	workloads pbconnect.WorkloadsServiceClient
 	images    pbconnect.ImagesServiceClient
+	sshKeys   pbconnect.SSHKeyServiceClient
+	settings  pbconnect.SettingsServiceClient
 }
 
 // publicAPI returns n's public API as the caller at address from calls it,
@@ -85,6 +87,8 @@ func apiAt(client *http.Client, baseURL string) publicAPI {
 		secrets:   pbconnect.NewSecretsServiceClient(conn),
 		workloads: pbconnect.NewWorkloadsServiceClient(conn),
 		images:    pbconnect.NewImagesServiceClient(conn),
+		sshKeys:   pbconnect.NewSSHKeyServiceClient(conn),
+		settings:  pbconnect.NewSettingsServiceClient(conn),
 	}
 }
 

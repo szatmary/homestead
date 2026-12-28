@@ -130,7 +130,8 @@ func SyncedShareID(container, path string) uuid.UUID {
 // folders: each one folder of a reserved name, which no container can take
 // (quadlet.CheckWorkloadName), and which no container uses. The registry's
 // holds the cluster's images; the KV's, the sealed values of the
-// containers' secrets; the logs', the kept lines of the containers' logs.
+// containers' secrets; the logs', the kept lines of the containers' logs;
+// the recipes', the git repositories of the image recipes.
 // Their creations are fixed, so that the claims and
 // erase records of their copies work as for a container's folders.
 const (
@@ -140,14 +141,17 @@ const (
 	KVFolder       = "/values"
 	LogsName       = quadlet.LogsName
 	LogsFolder     = "/lines"
+	RecipesName    = quadlet.RecipesName
+	RecipesFolder  = "/repos"
 )
 
-// RegistryCreated, KVCreated and LogsCreated are the creations of the
-// registry's folder, the KV's and the logs'.
+// RegistryCreated, KVCreated, LogsCreated and RecipesCreated are the
+// creations of the registry's folder, the KV's, the logs' and the recipes'.
 var (
 	RegistryCreated = time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
 	KVCreated       = time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
 	LogsCreated     = time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	RecipesCreated  = time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
 )
 
 // SystemFolder is one of the cluster's system folders: the folder Folder of
@@ -158,12 +162,13 @@ type SystemFolder struct {
 	Words        string // what a refused move calls it
 }
 
-// SystemFolders is every system folder: the registry's, the KV's and the
-// logs'.
+// SystemFolders is every system folder: the registry's, the KV's, the logs'
+// and the recipes'.
 var SystemFolders = []SystemFolder{
 	{Name: RegistryName, Folder: RegistryFolder, Created: RegistryCreated, Words: "image registry"},
 	{Name: KVName, Folder: KVFolder, Created: KVCreated, Words: "secret store"},
 	{Name: LogsName, Folder: LogsFolder, Created: LogsCreated, Words: "kept logs"},
+	{Name: RecipesName, Folder: RecipesFolder, Created: RecipesCreated, Words: "recipes"},
 }
 
 // SystemFolderNamed returns the system folder of the name name; ok is

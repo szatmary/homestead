@@ -216,6 +216,7 @@ func (c *Core) takeMembers(list join.MemberList) error {
 	c.announceViewChange()
 	c.cached.take(list.Members)
 	c.setWorkloads(l)
+	c.setGitPort(list.Settings.GetGitPort())
 	priority, ranked := c.view.own()
 	if !ranked {
 		return nil
@@ -293,6 +294,12 @@ func (w workerPeerService) Members(context.Context, *pb.MembersRequest, pbconnec
 
 func (w workerPeerService) SecretValue(context.Context, *pb.SecretValueRequest) (*pb.SecretValueResponse, error) {
 	return nil, w.holdsNoStore("SecretValue")
+}
+
+// GitSSH refuses a git connection another node passes on: a worker keeps no
+// copy of the recipes.
+func (w workerPeerService) GitSSH(context.Context, pbconnect.PeerServiceGitSSHServerStream) error {
+	return connect.NewError(connect.CodeUnavailable, "daemon: this node is a worker, which keeps no recipes")
 }
 
 func (w workerPeerService) BuildImage(context.Context, pbconnect.PeerServiceBuildImageServerStream) error {

@@ -16,7 +16,7 @@ import "homestead/v1/records.proto";
 // Access. While no admin password is set, the cluster is open: every call
 // is allowed with no credential, and the web page says so, and offers to set
 // one (SetupService.Complete, with no code). The one exception is
-// TokenService.Create, which is refused then: setting the first password
+// TokenService.Create and SSHKeyService.Add, which are refused then: setting the first password
 // revokes no token, so a token made while the cluster is open would outlive
 // it. Once a password is set, each call says what it needs:
 //   - none: anyone may call it.
@@ -178,6 +178,76 @@ message TokenServiceRevokeRequest {
 }
 
 message TokenServiceRevokeResponse {}
+
+// SettingsService reads and sets the settings of the cluster.
+service SettingsService {
+  // Get returns every setting, as it applies, its default if it was never
+  // set. Access: read.
+  rpc Get(SettingsServiceGetRequest) returns (SettingsServiceGetResponse);
+  // Set sets the settings named, and leaves the others; every node applies
+  // them as it takes them in. Access: write. InvalidArgument when none is
+  // named, or a port isn't 1024 to 65535, or is one Homestead uses already.
+  rpc Set(SettingsServiceSetRequest) returns (SettingsServiceSetResponse);
+}
+
+message SettingsServiceGetRequest {}
+
+message SettingsServiceGetResponse {
+  ClusterSettings settings = 1;
+}
+
+message SettingsServiceSetRequest {
+  ClusterSettings settings = 1; // those to set
+}
+
+message SettingsServiceSetResponse {
+  ClusterSettings settings = 1; // every setting, after the change
+}
+
+// SSHKeyService manages the SSH public keys that may push and fetch the
+// image recipes. A key may do what the admin may with recipes.
+service SSHKeyService {
+  // Add adds a public key. Access: write. InvalidArgument for a line that
+  // isn't one public key, or a name that isn't 1 to 64 bytes of UTF-8 with
+  // no control characters. AlreadyExists when the key was added already.
+  // FailedPrecondition while the cluster is open, with no admin password
+  // set: set one first.
+  rpc Add(SSHKeyServiceAddRequest) returns (SSHKeyServiceAddResponse);
+  // List lists every key, oldest first. Access: read.
+  rpc List(SSHKeyServiceListRequest) returns (SSHKeyServiceListResponse);
+  // Remove deletes a key: a connection that offers it is refused from then
+  // on. Access: write. NotFound when no key has the id.
+  rpc Remove(SSHKeyServiceRemoveRequest) returns (SSHKeyServiceRemoveResponse);
+}
+
+// SSHKey describes a public key.
+message SSHKey {
+  string id = 1; // the hex SHA-256 of the key, which Remove takes
+  string name = 2; // what the user called it
+  string fingerprint = 3; // as ssh-keygen -l shows it: SHA256:...
+  google.protobuf.Timestamp created = 4; // when it was added
+}
+
+message SSHKeyServiceAddRequest {
+  string name = 1; // what to call the key; empty: its line's comment
+  string public_key = 2; // one authorized_keys line, with no options
+}
+
+message SSHKeyServiceAddResponse {
+  SSHKey key = 1;
+}
+
+message SSHKeyServiceListRequest {}
+
+message SSHKeyServiceListResponse {
+  repeated SSHKey keys = 1; // every key, oldest first
+}
+
+message SSHKeyServiceRemoveRequest {
+  string id = 1;
+}
+
+message SSHKeyServiceRemoveResponse {}
 
 // ClusterService tells a caller which cluster it has reached, before the caller
 // trusts it.

@@ -579,9 +579,14 @@ func TestServicesAreToldTheSyncedFolders(t *testing.T) {
 		Container: records.LogsName, Path: records.LogsFolder, ShareId: records.SyncedShareID(records.LogsName, records.LogsFolder).String(),
 		Owner: logs.Owner.String(), Generation: 1, Copies: copies, Created: timestamppb.New(records.LogsCreated),
 	}
+	recipes := syncedOf(t, core, records.RecipesName)
+	repositories := &pb.ServicesSynced{
+		Container: records.RecipesName, Path: records.RecipesFolder, ShareId: records.SyncedShareID(records.RecipesName, records.RecipesFolder).String(),
+		Owner: recipes.Owner.String(), Generation: 1, Copies: copies, Created: timestamppb.New(records.RecipesCreated),
+	}
 	want := &pb.SetSyncedRequest{
 		SelfNode: core.ID().String(),
-		Folders:  []*pb.ServicesSynced{folder("/config"), folder("/data"), images, values, lines},
+		Folders:  []*pb.ServicesSynced{folder("/config"), folder("/data"), images, values, lines, repositories},
 		Erased:   []*pb.ServicesErased{{Container: "web", Created: timestamppb.New(erased)}},
 	}
 	if got := services.last(t); !proto.Equal(got, want) {

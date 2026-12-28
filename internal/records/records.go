@@ -27,12 +27,15 @@ import (
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/secretname"
 	"github.com/szatmary/homestead/internal/store"
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // Setting names. Read probation-seconds with Probation, which owns its default.
 const (
 	SettingProbationSeconds = "probation-seconds"
 	SettingCurrentDataKey   = "current-data-key"
+	// SettingGitPort is the port of git over SSH: read it with Settings.
+	SettingGitPort = "git-port"
 )
 
 // settings is every cluster setting, by name, with the rule its value must
@@ -43,6 +46,51 @@ var settings = map[string]func(value string) error{
 		return err
 	},
 	SettingCurrentDataKey: CheckDataKeyID,
+	SettingGitPort: func(value string) error {
+		_, err := parsePort(value)
+		return err
+	},
+}
+
+// defaultGitPort is the port of git over SSH when git-port is unset.
+const defaultGitPort = 7422
+
+// CheckPort returns an error unless port is one a node can be set to listen
+// on: 1024 to 65535, as the daemon is not root, and none that Homestead uses
+// for something else.
+func CheckPort(port uint32) error {
+	switch {
+	case port < 1024 || port > 65535:
+		return fmt.Errorf("port %d; want 1024 to 65535", port)
+	case port == transport.DefaultPort || port == transport.ServicesPort || port == transport.RegistryPort:
+		return fmt.Errorf("port %d is one Homestead uses already", port)
+	}
+	return nil
+}
+
+// parsePort parses value, a port setting.
+func parsePort(value string) (uint32, error) {
+	port, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("not a port: %w", err)
+	}
+	return uint32(port), CheckPort(uint32(port))
+}
+
+// Settings returns every setting of the cluster that the API reads, as s
+// holds it, or its default where it is unset.
+func Settings(s *store.Store) (*pb.ClusterSettings, error) {
+	port := uint32(defaultGitPort)
+	value, ok, err := Setting(s, SettingGitPort)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		if port, err = parsePort(value); err != nil {
+			return nil, fmt.Errorf("records: setting %q: %w", SettingGitPort, err)
+		}
+	}
+	return &pb.ClusterSettings{GitPort: &port}, nil
 }
 
 // defaultProbation is the probation period when probation-seconds is unset.
@@ -307,6 +355,7 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 // permanent; a sticky record of any other kind could never be corrected.
 //
 // A live record must follow the rules of its kind:
+//
 //   - node: its value is at most 16 KiB (maxNodeRecordBytes) and decodes,
 //     and its id is the UUID of its key, in canonical form. A record with
 //     removed_at is trimmed, as removal leaves it (spec §5.5): it is
@@ -326,45 +375,59 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     decimal digits, and the time it was written, pending_since, and may
 //     carry the joining node's Podman check, pending_podman; an APPROVED
 //     record carries none of the three.
+//
 //   - setting: its name is one of the cluster's settings, and its value
 //     follows that setting's rule: probation-seconds as Probation reads it,
 //     current-data-key a data key's ID.
+//
 //   - keywrap: its value decodes; its data_key_id is a data key's ID and its
 //     node_id a UUID other than the nil UUID; and it is stored under the
 //     KeyWrapID of the two.
+//
 //   - secret: its value decodes; it is stored under its name, which follows
 //     CheckSecretName; it names a data key's ID; and its system field says
 //     whether its name is under secretname.SystemPrefix. One of the
 //     cluster's own, so named, holds its sealed value, at most
 //     MaxSystemSecretBytes (ErrSecretSize), and no value ID; a container's
 //     holds a value ID (CheckValueID) and no sealed value.
+//
 //   - token: its value is at most 1 KiB (maxTokenRecordBytes) and decodes,
 //     and it is stored under its id; its name follows the rule of node
 //     names; its scope is read, write or shell (ScopeRead, ScopeWrite,
 //     ScopeShell); its sha256 is 32 bytes; and its created time is set, and
 //     valid.
+//
 //   - session: its value is at most 1 KiB (maxSessionRecordBytes) and
 //     decodes; its sha256 is 32 bytes, and it is stored under the lowercase
 //     hex of it (SessionID); and its expires time is set, and valid.
+//
 //   - workload: its value is at most quadlet.MaxFileBytes plus 1 KiB
 //     encoded and decodes; it is stored under its name, which follows
 //     quadlet.CheckWorkloadName; its kind is container; it carries the time
 //     it was created; and its file passes quadlet.Check under that name.
 //     Where the container runs is the file's to say, in its [Homestead]
 //     section: the record holds nothing of it apart from the file.
+//
 //   - assignment: its value is at most 64 KiB (maxAssignmentRecordBytes) and
 //     decodes; it is stored under its name, which follows quadlet.CheckName;
 //     its nodes, its unplaced nodes and its removed nodes are each a UUID,
 //     its nodes none twice; each unplaced node has a reason; and each of
 //     its devices is a share that devices.ShareFromProto takes.
+//
 //   - erase: its value is at most 1 KiB (maxEraseRecordBytes) and decodes;
 //     it is stored under a name that follows quadlet.CheckName.
+//
 //   - device: its value is at most 8 KiB (maxDeviceRecordBytes) and decodes;
 //     it is a share that devices.ShareFromProto takes; and it is stored
 //     under its name.
+//
 //   - share: its value is at most 2 KiB (maxShareRecordBytes) and decodes;
 //     it is stored under a canonical UUID; its name and its folder follow
 //     the rules of shares; and its node is a canonical UUID.
+//
+//   - sshkey: its value is at most 8 KiB (maxSSHKeyRecordBytes) and decodes;
+//     its name is a token's name; its public_key is one public key, with no
+//     comment or options; and it is stored under the hex SHA-256 of the key.
 //
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {
@@ -400,6 +463,8 @@ func Check(r store.Record) error {
 		_, err = CheckedShare(r)
 	case store.KindSynced:
 		_, err = CheckedSynced(r)
+	case store.KindSSHKey:
+		_, err = checkedSSHKey(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}

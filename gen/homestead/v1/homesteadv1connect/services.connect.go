@@ -18,6 +18,8 @@ const (
 	KVServiceName = "homestead.v1.KVService"
 	// LogServiceName is the fully-qualified name of the LogService service.
 	LogServiceName = "homestead.v1.LogService"
+	// RecipeServiceName is the fully-qualified name of the RecipeService service.
+	RecipeServiceName = "homestead.v1.RecipeService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -48,6 +50,8 @@ const (
 	LogServiceListProcedure = "/homestead.v1.LogService/List"
 	// LogServiceDeleteProcedure is the procedure name of the LogService's Delete RPC.
 	LogServiceDeleteProcedure = "/homestead.v1.LogService/Delete"
+	// RecipeServiceGitProcedure is the procedure name of the RecipeService's Git RPC.
+	RecipeServiceGitProcedure = "/homestead.v1.RecipeService/Git"
 )
 
 var (
@@ -560,4 +564,134 @@ func (h logServiceHandler) delete(ctx context.Context, _ connect.Spec, stream co
 		return err
 	}
 	return stream.Send(res)
+}
+
+var (
+	recipeServiceGitSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeBidi,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("Git"),
+			Procedure:  RecipeServiceGitProcedure,
+		}
+	})
+)
+
+// RecipeServiceClient is a client for the homestead.v1.RecipeService service.
+type RecipeServiceClient interface {
+	// Git runs one git-upload-pack or git-receive-pack over a repository. The
+	// first request carries start, and every later one the bytes git's client
+	// sent; the responses carry what git answers, and then, last, done. A
+	// first request without start, a service that is neither, or a name that
+	// isn't an image repository's, is InvalidArgument.
+	Git(context.Context) (RecipeServiceGitClientStream, error)
+}
+
+// NewRecipeServiceClient constructs a client for the homestead.v1.RecipeService service. Multiple
+// service clients may share a single connect.Client.
+func NewRecipeServiceClient(client *connect.Client) RecipeServiceClient {
+	return &recipeServiceClient{client: client}
+}
+
+// RecipeServiceGitClientStream is the client stream for the RecipeService's Git RPC.
+type RecipeServiceGitClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s RecipeServiceGitClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s RecipeServiceGitClientStream) Send(req *v1.RecipeServiceGitRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseSend closes the request side of the stream.
+func (s RecipeServiceGitClientStream) CloseSend() error {
+	return s.stream.CloseSend()
+}
+
+// Receive returns the next response message from the server.
+func (s RecipeServiceGitClientStream) Receive() (*v1.RecipeServiceGitResponse, error) {
+	var res v1.RecipeServiceGitResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s RecipeServiceGitClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// RecipeServiceHandler is an implementation of the homestead.v1.RecipeService service.
+type RecipeServiceHandler interface {
+	// Git runs one git-upload-pack or git-receive-pack over a repository. The
+	// first request carries start, and every later one the bytes git's client
+	// sent; the responses carry what git answers, and then, last, done. A
+	// first request without start, a service that is neither, or a name that
+	// isn't an image repository's, is InvalidArgument.
+	Git(context.Context, RecipeServiceGitServerStream) error
+}
+
+// RegisterRecipeServiceHandler registers svc as the homestead.v1.RecipeService implementation on
+// server.
+func RegisterRecipeServiceHandler(server *connect.Server, svc RecipeServiceHandler) {
+	adapter := recipeServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: recipeServiceGitSpec(), Handler: adapter.git},
+	)
+}
+
+// RecipeServiceGitServerStream is the server stream for the RecipeService's Git RPC.
+type RecipeServiceGitServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s RecipeServiceGitServerStream) Receive() (*v1.RecipeServiceGitRequest, error) {
+	var req v1.RecipeServiceGitRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s RecipeServiceGitServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s RecipeServiceGitServerStream) Send(res *v1.RecipeServiceGitResponse) error {
+	return s.stream.Send(res)
+}
+
+// UnimplementedRecipeServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedRecipeServiceHandler struct{}
+
+func (UnimplementedRecipeServiceHandler) Git(context.Context, RecipeServiceGitServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.Git is not implemented")
+}
+
+type recipeServiceClient struct {
+	client *connect.Client
+}
+
+func (c *recipeServiceClient) Git(ctx context.Context) (RecipeServiceGitClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, recipeServiceGitSpec())
+	if err != nil {
+		return RecipeServiceGitClientStream{}, err
+	}
+	return RecipeServiceGitClientStream{stream: stream}, nil
+}
+
+type recipeServiceHandler struct{ svc RecipeServiceHandler }
+
+func (h recipeServiceHandler) git(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	return h.svc.Git(ctx, RecipeServiceGitServerStream{stream: stream})
 }

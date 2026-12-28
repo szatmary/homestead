@@ -48,8 +48,14 @@ const toolServerName = "tool.homestead.internal"
 // token.
 const ServicesServerName = "services.homestead.internal"
 
-// DefaultPort is the one TCP port a daemon listens on.
-const DefaultPort = 7443
+// DefaultPort is the one TCP port a daemon listens on. ServicesPort and
+// RegistryPort are the ports of a node's loopback address at which the
+// services and the registry's pulls are.
+const (
+	DefaultPort  = 7443
+	ServicesPort = 7444
+	RegistryPort = 7445
+)
 
 // CertSource returns one of this node's current certificates: its ML-DSA node
 // certificate, or its ECDSA web certificate. It is called for every handshake,

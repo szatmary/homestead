@@ -52,6 +52,8 @@ const (
 	PeerServiceKeepLogProcedure = "/homestead.v1.PeerService/KeepLog"
 	// PeerServiceBuildImageProcedure is the procedure name of the PeerService's BuildImage RPC.
 	PeerServiceBuildImageProcedure = "/homestead.v1.PeerService/BuildImage"
+	// PeerServiceGitSSHProcedure is the procedure name of the PeerService's GitSSH RPC.
+	PeerServiceGitSSHProcedure = "/homestead.v1.PeerService/GitSSH"
 	// MirrorServiceApplyProcedure is the procedure name of the MirrorService's Apply RPC.
 	MirrorServiceApplyProcedure = "/homestead.v1.MirrorService/Apply"
 	// MirrorServiceListingProcedure is the procedure name of the MirrorService's Listing RPC.
@@ -156,6 +158,13 @@ var (
 			StreamType: connect.StreamTypeBidi,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("BuildImage"),
 			Procedure:  PeerServiceBuildImageProcedure,
+		}
+	})
+	peerServiceGitSSHSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeBidi,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("GitSSH"),
+			Procedure:  PeerServiceGitSSHProcedure,
 		}
 	})
 )
@@ -284,6 +293,14 @@ type PeerServiceClient interface {
 	// PermissionDenied. A worker, which builds nothing, refuses it with
 	// FailedPrecondition.
 	BuildImage(context.Context) (PeerServiceBuildImageClientStream, error)
+	// GitSSH carries the bytes of an SSH connection to the responder, which
+	// serves git over it from its copy in charge of the recipes: the requests
+	// are what the SSH client sent, and the responses what the responder
+	// answers. The connection ends with either stream. Any member may call:
+	// SSH is between the client and the responder, which checks the client's
+	// key. Unavailable if the responder's copy isn't in charge; there is no
+	// second hop.
+	GitSSH(context.Context) (PeerServiceGitSSHClientStream, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -385,6 +402,42 @@ func (s PeerServiceBuildImageClientStream) Receive() (*v1.ImagesServiceBuildResp
 // Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
 // stream abandoned before io.EOF.
 func (s PeerServiceBuildImageClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// PeerServiceGitSSHClientStream is the client stream for the PeerService's GitSSH RPC.
+type PeerServiceGitSSHClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s PeerServiceGitSSHClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s PeerServiceGitSSHClientStream) Send(req *v1.GitSSHRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseSend closes the request side of the stream.
+func (s PeerServiceGitSSHClientStream) CloseSend() error {
+	return s.stream.CloseSend()
+}
+
+// Receive returns the next response message from the server.
+func (s PeerServiceGitSSHClientStream) Receive() (*v1.GitSSHResponse, error) {
+	var res v1.GitSSHResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PeerServiceGitSSHClientStream) Close() error {
 	return s.stream.Close()
 }
 
@@ -512,6 +565,14 @@ type PeerServiceHandler interface {
 	// PermissionDenied. A worker, which builds nothing, refuses it with
 	// FailedPrecondition.
 	BuildImage(context.Context, PeerServiceBuildImageServerStream) error
+	// GitSSH carries the bytes of an SSH connection to the responder, which
+	// serves git over it from its copy in charge of the recipes: the requests
+	// are what the SSH client sent, and the responses what the responder
+	// answers. The connection ends with either stream. Any member may call:
+	// SSH is between the client and the responder, which checks the client's
+	// key. Unavailable if the responder's copy isn't in charge; there is no
+	// second hop.
+	GitSSH(context.Context, PeerServiceGitSSHServerStream) error
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -532,6 +593,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceLogSpec(), Handler: adapter.log},
 		connect.Method{Spec: peerServiceKeepLogSpec(), Handler: adapter.keepLog},
 		connect.Method{Spec: peerServiceBuildImageSpec(), Handler: adapter.buildImage},
+		connect.Method{Spec: peerServiceGitSSHSpec(), Handler: adapter.gitSSH},
 	)
 }
 
@@ -604,6 +666,30 @@ func (s PeerServiceBuildImageServerStream) Send(res *v1.ImagesServiceBuildRespon
 	return s.stream.Send(res)
 }
 
+// PeerServiceGitSSHServerStream is the server stream for the PeerService's GitSSH RPC.
+type PeerServiceGitSSHServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s PeerServiceGitSSHServerStream) Receive() (*v1.GitSSHRequest, error) {
+	var req v1.GitSSHRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PeerServiceGitSSHServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PeerServiceGitSSHServerStream) Send(res *v1.GitSSHResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedPeerServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedPeerServiceHandler struct{}
 
@@ -657,6 +743,10 @@ func (UnimplementedPeerServiceHandler) KeepLog(context.Context, *v1.KeepLogReque
 
 func (UnimplementedPeerServiceHandler) BuildImage(context.Context, PeerServiceBuildImageServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.BuildImage is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) GitSSH(context.Context, PeerServiceGitSSHServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.GitSSH is not implemented")
 }
 
 type peerServiceClient struct {
@@ -765,6 +855,14 @@ func (c *peerServiceClient) BuildImage(ctx context.Context) (PeerServiceBuildIma
 		return PeerServiceBuildImageClientStream{}, err
 	}
 	return PeerServiceBuildImageClientStream{stream: stream}, nil
+}
+
+func (c *peerServiceClient) GitSSH(ctx context.Context) (PeerServiceGitSSHClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, peerServiceGitSSHSpec())
+	if err != nil {
+		return PeerServiceGitSSHClientStream{}, err
+	}
+	return PeerServiceGitSSHClientStream{stream: stream}, nil
 }
 
 type peerServiceHandler struct{ svc PeerServiceHandler }
@@ -903,6 +1001,10 @@ func (h peerServiceHandler) keepLog(ctx context.Context, _ connect.Spec, stream 
 
 func (h peerServiceHandler) buildImage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	return h.svc.BuildImage(ctx, PeerServiceBuildImageServerStream{stream: stream})
+}
+
+func (h peerServiceHandler) gitSSH(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	return h.svc.GitSSH(ctx, PeerServiceGitSSHServerStream{stream: stream})
 }
 
 var (

@@ -171,6 +171,56 @@ service LogService {
   rpc Delete(LogDeleteRequest) returns (LogDeleteResponse);
 }
 
+// RecipeService is the image recipes, git repositories in the cluster's
+// system Synced folder /repos of the reserved name recipes, which the
+// services in charge of it serve on the same port, behind the same token.
+// The daemon calls the RecipeService of its own services when their copy of
+// the folder is in charge; otherwise the one of the node whose copy is,
+// through that node's daemon, which takes the call from a node that holds
+// the store alone. Services whose copy of the folder isn't in charge answer
+// Unavailable.
+service RecipeService {
+  // Git runs one git-upload-pack or git-receive-pack over a repository. The
+  // first request carries start, and every later one the bytes git's client
+  // sent; the responses carry what git answers, and then, last, done. A
+  // first request without start, a service that is neither, or a name that
+  // isn't an image repository's, is InvalidArgument.
+  rpc Git(stream RecipeServiceGitRequest) returns (stream RecipeServiceGitResponse);
+}
+
+message RecipeServiceGitRequest {
+  oneof message {
+    GitStart start = 1;
+    bytes data = 2;
+  }
+}
+
+// GitStart begins one exchange with a repository.
+message GitStart {
+  string service = 1; // git-upload-pack or git-receive-pack
+  string name = 2; // the recipe's name, an image repository's
+  string git_protocol = 3; // the client's GIT_PROTOCOL; empty for none
+}
+
+message RecipeServiceGitResponse {
+  oneof message {
+    bytes data = 1;
+    GitDone done = 2;
+  }
+}
+
+// GitDone ends an exchange.
+message GitDone {
+  string error = 1; // why it failed; empty if it worked
+  repeated GitPushed pushed = 2; // main and the tags a push moved, though others may have failed
+}
+
+// GitPushed is a ref a push moved.
+message GitPushed {
+  string ref = 1; // refs/heads/main or refs/tags/NAME
+  string commit = 2; // the commit it names, a tag object peeled: hex
+}
+
 message KVPutRequest {
   string id = 1; // the value's ID
   bytes sealed = 2; // the value, sealed

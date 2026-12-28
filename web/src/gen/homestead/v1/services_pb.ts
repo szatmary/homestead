@@ -16,7 +16,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/services.proto.
  */
 export const file_homestead_v1_services: GenFile = /*@__PURE__*/
-  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QilgEKFlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USEQoJaW1hZ2VfdGFnGAEgASgJEjAKCXBvc2l0aW9ucxgCIAMoCzIdLmhvbWVzdGVhZC52MS5IZWFydGJlYXRNaXJyb3ISDwoHdmVyc2lvbhgDIAEoCRIXCgpkYXRhX2J5dGVzGAQgASgESACIAQFCDQoLX2RhdGFfYnl0ZXMiggEKEFNldFN5bmNlZFJlcXVlc3QSEQoJc2VsZl9ub2RlGAEgASgJEi0KB2ZvbGRlcnMYAiADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNTeW5jZWQSLAoGZXJhc2VkGAMgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzRXJhc2VkIlAKDlNlcnZpY2VzRXJhc2VkEhEKCWNvbnRhaW5lchgBIAEoCRIrCgdjcmVhdGVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCITChFTZXRTeW5jZWRSZXNwb25zZSLdAQoOU2VydmljZXNTeW5jZWQSEQoJY29udGFpbmVyGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIc2hhcmVfaWQYAyABKAkSDQoFb3duZXIYBCABKAkSEgoKZ2VuZXJhdGlvbhgFIAEoBBIQCghwcmV2aW91cxgGIAEoCRIVCg1wcmV2aW91c19nb25lGAcgASgIEg4KBmNvcGllcxgIIAMoCRIPCgdjYWxsZXJzGAkgAygJEisKB2NyZWF0ZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIioKDEtWUHV0UmVxdWVzdBIKCgJpZBgBIAEoCRIOCgZzZWFsZWQYAiABKAwiDwoNS1ZQdXRSZXNwb25zZSIaCgxLVkdldFJlcXVlc3QSCgoCaWQYASABKAkiHwoNS1ZHZXRSZXNwb25zZRIOCgZzZWFsZWQYASABKAwiHQoPS1ZEZWxldGVSZXF1ZXN0EgoKAmlkGAEgASgJIhIKEEtWRGVsZXRlUmVzcG9uc2UiDwoNS1ZMaXN0UmVxdWVzdCIdCg5LVkxpc3RSZXNwb25zZRILCgNpZHMYASADKAkifwoQTG9nQXBwZW5kUmVxdWVzdBIlCgVvd25lchgBIAEoCzIWLmhvbWVzdGVhZC52MS5Mb2dPd25lchIPCgdub2RlX2lkGAIgASgJEiQKBWxpbmVzGAMgAygLMhUuaG9tZXN0ZWFkLnYxLkxvZ0xpbmUSDQoFYWdhaW4YBCABKAgiEwoRTG9nQXBwZW5kUmVzcG9uc2UihQEKDkxvZ1JlYWRSZXF1ZXN0EiUKBW93bmVyGAEgASgLMhYuaG9tZXN0ZWFkLnYxLkxvZ093bmVyEioKBmJlZm9yZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoHbm9kZV9pZBgDIAEoCUgAiAEBQgoKCF9ub2RlX2lkIkUKD0xvZ1JlYWRSZXNwb25zZRIkCgVsaW5lcxgBIAMoCzIVLmhvbWVzdGVhZC52MS5Mb2dMaW5lEgwKBG1vcmUYAiABKAgiEAoOTG9nTGlzdFJlcXVlc3QiOQoPTG9nTGlzdFJlc3BvbnNlEiYKBm93bmVycxgBIAMoCzIWLmhvbWVzdGVhZC52MS5Mb2dPd25lciI5ChBMb2dEZWxldGVSZXF1ZXN0EiUKBW93bmVyGAEgASgLMhYuaG9tZXN0ZWFkLnYxLkxvZ093bmVyIhMKEUxvZ0RlbGV0ZVJlc3BvbnNlMrQBCg9TZXJ2aWNlc1NlcnZpY2USUwoGU3RhdHVzEiMuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVxdWVzdBokLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N0YXR1c1Jlc3BvbnNlEkwKCVNldFN5bmNlZBIeLmhvbWVzdGVhZC52MS5TZXRTeW5jZWRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlc3BvbnNlMpcCCglLVlNlcnZpY2USPgoDUHV0EhouaG9tZXN0ZWFkLnYxLktWUHV0UmVxdWVzdBobLmhvbWVzdGVhZC52MS5LVlB1dFJlc3BvbnNlEj4KA0dldBIaLmhvbWVzdGVhZC52MS5LVkdldFJlcXVlc3QaGy5ob21lc3RlYWQudjEuS1ZHZXRSZXNwb25zZRJHCgZEZWxldGUSHS5ob21lc3RlYWQudjEuS1ZEZWxldGVSZXF1ZXN0Gh4uaG9tZXN0ZWFkLnYxLktWRGVsZXRlUmVzcG9uc2USQQoETGlzdBIbLmhvbWVzdGVhZC52MS5LVkxpc3RSZXF1ZXN0GhwuaG9tZXN0ZWFkLnYxLktWTGlzdFJlc3BvbnNlMqwCCgpMb2dTZXJ2aWNlEkkKBkFwcGVuZBIeLmhvbWVzdGVhZC52MS5Mb2dBcHBlbmRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLkxvZ0FwcGVuZFJlc3BvbnNlEkMKBFJlYWQSHC5ob21lc3RlYWQudjEuTG9nUmVhZFJlcXVlc3QaHS5ob21lc3RlYWQudjEuTG9nUmVhZFJlc3BvbnNlEkMKBExpc3QSHC5ob21lc3RlYWQudjEuTG9nTGlzdFJlcXVlc3QaHS5ob21lc3RlYWQudjEuTG9nTGlzdFJlc3BvbnNlEkkKBkRlbGV0ZRIeLmhvbWVzdGVhZC52MS5Mb2dEZWxldGVSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLkxvZ0RlbGV0ZVJlc3BvbnNlQq4BChBjb20uaG9tZXN0ZWFkLnYxQg1TZXJ2aWNlc1Byb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_homestead_v1_peer, file_homestead_v1_records]);
+  fileDesc("Chtob21lc3RlYWQvdjEvc2VydmljZXMucHJvdG8SDGhvbWVzdGVhZC52MSIXChVTZXJ2aWNlc1N0YXR1c1JlcXVlc3QilgEKFlNlcnZpY2VzU3RhdHVzUmVzcG9uc2USEQoJaW1hZ2VfdGFnGAEgASgJEjAKCXBvc2l0aW9ucxgCIAMoCzIdLmhvbWVzdGVhZC52MS5IZWFydGJlYXRNaXJyb3ISDwoHdmVyc2lvbhgDIAEoCRIXCgpkYXRhX2J5dGVzGAQgASgESACIAQFCDQoLX2RhdGFfYnl0ZXMiggEKEFNldFN5bmNlZFJlcXVlc3QSEQoJc2VsZl9ub2RlGAEgASgJEi0KB2ZvbGRlcnMYAiADKAsyHC5ob21lc3RlYWQudjEuU2VydmljZXNTeW5jZWQSLAoGZXJhc2VkGAMgAygLMhwuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzRXJhc2VkIlAKDlNlcnZpY2VzRXJhc2VkEhEKCWNvbnRhaW5lchgBIAEoCRIrCgdjcmVhdGVkGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCITChFTZXRTeW5jZWRSZXNwb25zZSLdAQoOU2VydmljZXNTeW5jZWQSEQoJY29udGFpbmVyGAEgASgJEgwKBHBhdGgYAiABKAkSEAoIc2hhcmVfaWQYAyABKAkSDQoFb3duZXIYBCABKAkSEgoKZ2VuZXJhdGlvbhgFIAEoBBIQCghwcmV2aW91cxgGIAEoCRIVCg1wcmV2aW91c19nb25lGAcgASgIEg4KBmNvcGllcxgIIAMoCRIPCgdjYWxsZXJzGAkgAygJEisKB2NyZWF0ZWQYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIl0KF1JlY2lwZVNlcnZpY2VHaXRSZXF1ZXN0EicKBXN0YXJ0GAEgASgLMhYuaG9tZXN0ZWFkLnYxLkdpdFN0YXJ0SAASDgoEZGF0YRgCIAEoDEgAQgkKB21lc3NhZ2UiPwoIR2l0U3RhcnQSDwoHc2VydmljZRgBIAEoCRIMCgRuYW1lGAIgASgJEhQKDGdpdF9wcm90b2NvbBgDIAEoCSJcChhSZWNpcGVTZXJ2aWNlR2l0UmVzcG9uc2USDgoEZGF0YRgBIAEoDEgAEiUKBGRvbmUYAiABKAsyFS5ob21lc3RlYWQudjEuR2l0RG9uZUgAQgkKB21lc3NhZ2UiQQoHR2l0RG9uZRINCgVlcnJvchgBIAEoCRInCgZwdXNoZWQYAiADKAsyFy5ob21lc3RlYWQudjEuR2l0UHVzaGVkIigKCUdpdFB1c2hlZBILCgNyZWYYASABKAkSDgoGY29tbWl0GAIgASgJIioKDEtWUHV0UmVxdWVzdBIKCgJpZBgBIAEoCRIOCgZzZWFsZWQYAiABKAwiDwoNS1ZQdXRSZXNwb25zZSIaCgxLVkdldFJlcXVlc3QSCgoCaWQYASABKAkiHwoNS1ZHZXRSZXNwb25zZRIOCgZzZWFsZWQYASABKAwiHQoPS1ZEZWxldGVSZXF1ZXN0EgoKAmlkGAEgASgJIhIKEEtWRGVsZXRlUmVzcG9uc2UiDwoNS1ZMaXN0UmVxdWVzdCIdCg5LVkxpc3RSZXNwb25zZRILCgNpZHMYASADKAkifwoQTG9nQXBwZW5kUmVxdWVzdBIlCgVvd25lchgBIAEoCzIWLmhvbWVzdGVhZC52MS5Mb2dPd25lchIPCgdub2RlX2lkGAIgASgJEiQKBWxpbmVzGAMgAygLMhUuaG9tZXN0ZWFkLnYxLkxvZ0xpbmUSDQoFYWdhaW4YBCABKAgiEwoRTG9nQXBwZW5kUmVzcG9uc2UihQEKDkxvZ1JlYWRSZXF1ZXN0EiUKBW93bmVyGAEgASgLMhYuaG9tZXN0ZWFkLnYxLkxvZ093bmVyEioKBmJlZm9yZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoHbm9kZV9pZBgDIAEoCUgAiAEBQgoKCF9ub2RlX2lkIkUKD0xvZ1JlYWRSZXNwb25zZRIkCgVsaW5lcxgBIAMoCzIVLmhvbWVzdGVhZC52MS5Mb2dMaW5lEgwKBG1vcmUYAiABKAgiEAoOTG9nTGlzdFJlcXVlc3QiOQoPTG9nTGlzdFJlc3BvbnNlEiYKBm93bmVycxgBIAMoCzIWLmhvbWVzdGVhZC52MS5Mb2dPd25lciI5ChBMb2dEZWxldGVSZXF1ZXN0EiUKBW93bmVyGAEgASgLMhYuaG9tZXN0ZWFkLnYxLkxvZ093bmVyIhMKEUxvZ0RlbGV0ZVJlc3BvbnNlMrQBCg9TZXJ2aWNlc1NlcnZpY2USUwoGU3RhdHVzEiMuaG9tZXN0ZWFkLnYxLlNlcnZpY2VzU3RhdHVzUmVxdWVzdBokLmhvbWVzdGVhZC52MS5TZXJ2aWNlc1N0YXR1c1Jlc3BvbnNlEkwKCVNldFN5bmNlZBIeLmhvbWVzdGVhZC52MS5TZXRTeW5jZWRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLlNldFN5bmNlZFJlc3BvbnNlMpcCCglLVlNlcnZpY2USPgoDUHV0EhouaG9tZXN0ZWFkLnYxLktWUHV0UmVxdWVzdBobLmhvbWVzdGVhZC52MS5LVlB1dFJlc3BvbnNlEj4KA0dldBIaLmhvbWVzdGVhZC52MS5LVkdldFJlcXVlc3QaGy5ob21lc3RlYWQudjEuS1ZHZXRSZXNwb25zZRJHCgZEZWxldGUSHS5ob21lc3RlYWQudjEuS1ZEZWxldGVSZXF1ZXN0Gh4uaG9tZXN0ZWFkLnYxLktWRGVsZXRlUmVzcG9uc2USQQoETGlzdBIbLmhvbWVzdGVhZC52MS5LVkxpc3RSZXF1ZXN0GhwuaG9tZXN0ZWFkLnYxLktWTGlzdFJlc3BvbnNlMqwCCgpMb2dTZXJ2aWNlEkkKBkFwcGVuZBIeLmhvbWVzdGVhZC52MS5Mb2dBcHBlbmRSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLkxvZ0FwcGVuZFJlc3BvbnNlEkMKBFJlYWQSHC5ob21lc3RlYWQudjEuTG9nUmVhZFJlcXVlc3QaHS5ob21lc3RlYWQudjEuTG9nUmVhZFJlc3BvbnNlEkMKBExpc3QSHC5ob21lc3RlYWQudjEuTG9nTGlzdFJlcXVlc3QaHS5ob21lc3RlYWQudjEuTG9nTGlzdFJlc3BvbnNlEkkKBkRlbGV0ZRIeLmhvbWVzdGVhZC52MS5Mb2dEZWxldGVSZXF1ZXN0Gh8uaG9tZXN0ZWFkLnYxLkxvZ0RlbGV0ZVJlc3BvbnNlMmkKDVJlY2lwZVNlcnZpY2USWAoDR2l0EiUuaG9tZXN0ZWFkLnYxLlJlY2lwZVNlcnZpY2VHaXRSZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLlJlY2lwZVNlcnZpY2VHaXRSZXNwb25zZSgBMAFCrgEKEGNvbS5ob21lc3RlYWQudjFCDVNlcnZpY2VzUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_homestead_v1_peer, file_homestead_v1_records]);
 
 /**
  * @generated from message homestead.v1.ServicesStatusRequest
@@ -246,6 +246,155 @@ export const ServicesSyncedSchema: GenMessage<ServicesSynced> = /*@__PURE__*/
   messageDesc(file_homestead_v1_services, 5);
 
 /**
+ * @generated from message homestead.v1.RecipeServiceGitRequest
+ */
+export type RecipeServiceGitRequest = Message<"homestead.v1.RecipeServiceGitRequest"> & {
+  /**
+   * @generated from oneof homestead.v1.RecipeServiceGitRequest.message
+   */
+  message: {
+    /**
+     * @generated from field: homestead.v1.GitStart start = 1;
+     */
+    value: GitStart;
+    case: "start";
+  } | {
+    /**
+     * @generated from field: bytes data = 2;
+     */
+    value: Uint8Array;
+    case: "data";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message homestead.v1.RecipeServiceGitRequest.
+ * Use `create(RecipeServiceGitRequestSchema)` to create a new message.
+ */
+export const RecipeServiceGitRequestSchema: GenMessage<RecipeServiceGitRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 6);
+
+/**
+ * GitStart begins one exchange with a repository.
+ *
+ * @generated from message homestead.v1.GitStart
+ */
+export type GitStart = Message<"homestead.v1.GitStart"> & {
+  /**
+   * git-upload-pack or git-receive-pack
+   *
+   * @generated from field: string service = 1;
+   */
+  service: string;
+
+  /**
+   * the recipe's name, an image repository's
+   *
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * the client's GIT_PROTOCOL; empty for none
+   *
+   * @generated from field: string git_protocol = 3;
+   */
+  gitProtocol: string;
+};
+
+/**
+ * Describes the message homestead.v1.GitStart.
+ * Use `create(GitStartSchema)` to create a new message.
+ */
+export const GitStartSchema: GenMessage<GitStart> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 7);
+
+/**
+ * @generated from message homestead.v1.RecipeServiceGitResponse
+ */
+export type RecipeServiceGitResponse = Message<"homestead.v1.RecipeServiceGitResponse"> & {
+  /**
+   * @generated from oneof homestead.v1.RecipeServiceGitResponse.message
+   */
+  message: {
+    /**
+     * @generated from field: bytes data = 1;
+     */
+    value: Uint8Array;
+    case: "data";
+  } | {
+    /**
+     * @generated from field: homestead.v1.GitDone done = 2;
+     */
+    value: GitDone;
+    case: "done";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message homestead.v1.RecipeServiceGitResponse.
+ * Use `create(RecipeServiceGitResponseSchema)` to create a new message.
+ */
+export const RecipeServiceGitResponseSchema: GenMessage<RecipeServiceGitResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 8);
+
+/**
+ * GitDone ends an exchange.
+ *
+ * @generated from message homestead.v1.GitDone
+ */
+export type GitDone = Message<"homestead.v1.GitDone"> & {
+  /**
+   * why it failed; empty if it worked
+   *
+   * @generated from field: string error = 1;
+   */
+  error: string;
+
+  /**
+   * main and the tags a push moved, though others may have failed
+   *
+   * @generated from field: repeated homestead.v1.GitPushed pushed = 2;
+   */
+  pushed: GitPushed[];
+};
+
+/**
+ * Describes the message homestead.v1.GitDone.
+ * Use `create(GitDoneSchema)` to create a new message.
+ */
+export const GitDoneSchema: GenMessage<GitDone> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 9);
+
+/**
+ * GitPushed is a ref a push moved.
+ *
+ * @generated from message homestead.v1.GitPushed
+ */
+export type GitPushed = Message<"homestead.v1.GitPushed"> & {
+  /**
+   * refs/heads/main or refs/tags/NAME
+   *
+   * @generated from field: string ref = 1;
+   */
+  ref: string;
+
+  /**
+   * the commit it names, a tag object peeled: hex
+   *
+   * @generated from field: string commit = 2;
+   */
+  commit: string;
+};
+
+/**
+ * Describes the message homestead.v1.GitPushed.
+ * Use `create(GitPushedSchema)` to create a new message.
+ */
+export const GitPushedSchema: GenMessage<GitPushed> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_services, 10);
+
+/**
  * @generated from message homestead.v1.KVPutRequest
  */
 export type KVPutRequest = Message<"homestead.v1.KVPutRequest"> & {
@@ -269,7 +418,7 @@ export type KVPutRequest = Message<"homestead.v1.KVPutRequest"> & {
  * Use `create(KVPutRequestSchema)` to create a new message.
  */
 export const KVPutRequestSchema: GenMessage<KVPutRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 6);
+  messageDesc(file_homestead_v1_services, 11);
 
 /**
  * @generated from message homestead.v1.KVPutResponse
@@ -282,7 +431,7 @@ export type KVPutResponse = Message<"homestead.v1.KVPutResponse"> & {
  * Use `create(KVPutResponseSchema)` to create a new message.
  */
 export const KVPutResponseSchema: GenMessage<KVPutResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 7);
+  messageDesc(file_homestead_v1_services, 12);
 
 /**
  * @generated from message homestead.v1.KVGetRequest
@@ -301,7 +450,7 @@ export type KVGetRequest = Message<"homestead.v1.KVGetRequest"> & {
  * Use `create(KVGetRequestSchema)` to create a new message.
  */
 export const KVGetRequestSchema: GenMessage<KVGetRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 8);
+  messageDesc(file_homestead_v1_services, 13);
 
 /**
  * @generated from message homestead.v1.KVGetResponse
@@ -320,7 +469,7 @@ export type KVGetResponse = Message<"homestead.v1.KVGetResponse"> & {
  * Use `create(KVGetResponseSchema)` to create a new message.
  */
 export const KVGetResponseSchema: GenMessage<KVGetResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 9);
+  messageDesc(file_homestead_v1_services, 14);
 
 /**
  * @generated from message homestead.v1.KVDeleteRequest
@@ -339,7 +488,7 @@ export type KVDeleteRequest = Message<"homestead.v1.KVDeleteRequest"> & {
  * Use `create(KVDeleteRequestSchema)` to create a new message.
  */
 export const KVDeleteRequestSchema: GenMessage<KVDeleteRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 10);
+  messageDesc(file_homestead_v1_services, 15);
 
 /**
  * @generated from message homestead.v1.KVDeleteResponse
@@ -352,7 +501,7 @@ export type KVDeleteResponse = Message<"homestead.v1.KVDeleteResponse"> & {
  * Use `create(KVDeleteResponseSchema)` to create a new message.
  */
 export const KVDeleteResponseSchema: GenMessage<KVDeleteResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 11);
+  messageDesc(file_homestead_v1_services, 16);
 
 /**
  * @generated from message homestead.v1.KVListRequest
@@ -365,7 +514,7 @@ export type KVListRequest = Message<"homestead.v1.KVListRequest"> & {
  * Use `create(KVListRequestSchema)` to create a new message.
  */
 export const KVListRequestSchema: GenMessage<KVListRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 12);
+  messageDesc(file_homestead_v1_services, 17);
 
 /**
  * @generated from message homestead.v1.KVListResponse
@@ -384,7 +533,7 @@ export type KVListResponse = Message<"homestead.v1.KVListResponse"> & {
  * Use `create(KVListResponseSchema)` to create a new message.
  */
 export const KVListResponseSchema: GenMessage<KVListResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 13);
+  messageDesc(file_homestead_v1_services, 18);
 
 /**
  * @generated from message homestead.v1.LogAppendRequest
@@ -425,7 +574,7 @@ export type LogAppendRequest = Message<"homestead.v1.LogAppendRequest"> & {
  * Use `create(LogAppendRequestSchema)` to create a new message.
  */
 export const LogAppendRequestSchema: GenMessage<LogAppendRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 14);
+  messageDesc(file_homestead_v1_services, 19);
 
 /**
  * @generated from message homestead.v1.LogAppendResponse
@@ -438,7 +587,7 @@ export type LogAppendResponse = Message<"homestead.v1.LogAppendResponse"> & {
  * Use `create(LogAppendResponseSchema)` to create a new message.
  */
 export const LogAppendResponseSchema: GenMessage<LogAppendResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 15);
+  messageDesc(file_homestead_v1_services, 20);
 
 /**
  * @generated from message homestead.v1.LogReadRequest
@@ -469,7 +618,7 @@ export type LogReadRequest = Message<"homestead.v1.LogReadRequest"> & {
  * Use `create(LogReadRequestSchema)` to create a new message.
  */
 export const LogReadRequestSchema: GenMessage<LogReadRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 16);
+  messageDesc(file_homestead_v1_services, 21);
 
 /**
  * @generated from message homestead.v1.LogReadResponse
@@ -495,7 +644,7 @@ export type LogReadResponse = Message<"homestead.v1.LogReadResponse"> & {
  * Use `create(LogReadResponseSchema)` to create a new message.
  */
 export const LogReadResponseSchema: GenMessage<LogReadResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 17);
+  messageDesc(file_homestead_v1_services, 22);
 
 /**
  * @generated from message homestead.v1.LogListRequest
@@ -508,7 +657,7 @@ export type LogListRequest = Message<"homestead.v1.LogListRequest"> & {
  * Use `create(LogListRequestSchema)` to create a new message.
  */
 export const LogListRequestSchema: GenMessage<LogListRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 18);
+  messageDesc(file_homestead_v1_services, 23);
 
 /**
  * @generated from message homestead.v1.LogListResponse
@@ -525,7 +674,7 @@ export type LogListResponse = Message<"homestead.v1.LogListResponse"> & {
  * Use `create(LogListResponseSchema)` to create a new message.
  */
 export const LogListResponseSchema: GenMessage<LogListResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 19);
+  messageDesc(file_homestead_v1_services, 24);
 
 /**
  * @generated from message homestead.v1.LogDeleteRequest
@@ -542,7 +691,7 @@ export type LogDeleteRequest = Message<"homestead.v1.LogDeleteRequest"> & {
  * Use `create(LogDeleteRequestSchema)` to create a new message.
  */
 export const LogDeleteRequestSchema: GenMessage<LogDeleteRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 20);
+  messageDesc(file_homestead_v1_services, 25);
 
 /**
  * @generated from message homestead.v1.LogDeleteResponse
@@ -555,7 +704,7 @@ export type LogDeleteResponse = Message<"homestead.v1.LogDeleteResponse"> & {
  * Use `create(LogDeleteResponseSchema)` to create a new message.
  */
 export const LogDeleteResponseSchema: GenMessage<LogDeleteResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_services, 21);
+  messageDesc(file_homestead_v1_services, 26);
 
 /**
  * ServicesService is the services container's API: `homestead services`,
@@ -756,4 +905,34 @@ export const LogService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_homestead_v1_services, 2);
+
+/**
+ * RecipeService is the image recipes, git repositories in the cluster's
+ * system Synced folder /repos of the reserved name recipes, which the
+ * services in charge of it serve on the same port, behind the same token.
+ * The daemon calls the RecipeService of its own services when their copy of
+ * the folder is in charge; otherwise the one of the node whose copy is,
+ * through that node's daemon, which takes the call from a node that holds
+ * the store alone. Services whose copy of the folder isn't in charge answer
+ * Unavailable.
+ *
+ * @generated from service homestead.v1.RecipeService
+ */
+export const RecipeService: GenService<{
+  /**
+   * Git runs one git-upload-pack or git-receive-pack over a repository. The
+   * first request carries start, and every later one the bytes git's client
+   * sent; the responses carry what git answers, and then, last, done. A
+   * first request without start, a service that is neither, or a name that
+   * isn't an image repository's, is InvalidArgument.
+   *
+   * @generated from rpc homestead.v1.RecipeService.Git
+   */
+  git: {
+    methodKind: "bidi_streaming";
+    input: typeof RecipeServiceGitRequestSchema;
+    output: typeof RecipeServiceGitResponseSchema;
+  },
+}> = /*@__PURE__*/
+  serviceDesc(file_homestead_v1_services, 3);
 

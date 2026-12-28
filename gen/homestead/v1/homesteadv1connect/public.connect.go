@@ -18,6 +18,10 @@ const (
 	AuthServiceName = "homestead.v1.AuthService"
 	// TokenServiceName is the fully-qualified name of the TokenService service.
 	TokenServiceName = "homestead.v1.TokenService"
+	// SettingsServiceName is the fully-qualified name of the SettingsService service.
+	SettingsServiceName = "homestead.v1.SettingsService"
+	// SSHKeyServiceName is the fully-qualified name of the SSHKeyService service.
+	SSHKeyServiceName = "homestead.v1.SSHKeyService"
 	// ClusterServiceName is the fully-qualified name of the ClusterService service.
 	ClusterServiceName = "homestead.v1.ClusterService"
 	// NodesServiceName is the fully-qualified name of the NodesService service.
@@ -56,6 +60,16 @@ const (
 	TokenServiceListProcedure = "/homestead.v1.TokenService/List"
 	// TokenServiceRevokeProcedure is the procedure name of the TokenService's Revoke RPC.
 	TokenServiceRevokeProcedure = "/homestead.v1.TokenService/Revoke"
+	// SettingsServiceGetProcedure is the procedure name of the SettingsService's Get RPC.
+	SettingsServiceGetProcedure = "/homestead.v1.SettingsService/Get"
+	// SettingsServiceSetProcedure is the procedure name of the SettingsService's Set RPC.
+	SettingsServiceSetProcedure = "/homestead.v1.SettingsService/Set"
+	// SSHKeyServiceAddProcedure is the procedure name of the SSHKeyService's Add RPC.
+	SSHKeyServiceAddProcedure = "/homestead.v1.SSHKeyService/Add"
+	// SSHKeyServiceListProcedure is the procedure name of the SSHKeyService's List RPC.
+	SSHKeyServiceListProcedure = "/homestead.v1.SSHKeyService/List"
+	// SSHKeyServiceRemoveProcedure is the procedure name of the SSHKeyService's Remove RPC.
+	SSHKeyServiceRemoveProcedure = "/homestead.v1.SSHKeyService/Remove"
 	// ClusterServiceInfoProcedure is the procedure name of the ClusterService's Info RPC.
 	ClusterServiceInfoProcedure = "/homestead.v1.ClusterService/Info"
 	// NodesServiceListProcedure is the procedure name of the NodesService's List RPC.
@@ -555,6 +569,270 @@ func (h tokenServiceHandler) revoke(ctx context.Context, _ connect.Spec, stream 
 		return err
 	}
 	res, err := h.svc.Revoke(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	settingsServiceGetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SettingsService").Methods().ByName("Get"),
+			Procedure:  SettingsServiceGetProcedure,
+		}
+	})
+	settingsServiceSetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SettingsService").Methods().ByName("Set"),
+			Procedure:  SettingsServiceSetProcedure,
+		}
+	})
+)
+
+// SettingsServiceClient is a client for the homestead.v1.SettingsService service.
+type SettingsServiceClient interface {
+	// Get returns every setting, as it applies, its default if it was never
+	// set. Access: read.
+	Get(context.Context, *v1.SettingsServiceGetRequest) (*v1.SettingsServiceGetResponse, error)
+	// Set sets the settings named, and leaves the others; every node applies
+	// them as it takes them in. Access: write. InvalidArgument when none is
+	// named, or a port isn't 1024 to 65535, or is one Homestead uses already.
+	Set(context.Context, *v1.SettingsServiceSetRequest) (*v1.SettingsServiceSetResponse, error)
+}
+
+// NewSettingsServiceClient constructs a client for the homestead.v1.SettingsService service.
+// Multiple service clients may share a single connect.Client.
+func NewSettingsServiceClient(client *connect.Client) SettingsServiceClient {
+	return &settingsServiceClient{client: client}
+}
+
+// SettingsServiceHandler is an implementation of the homestead.v1.SettingsService service.
+type SettingsServiceHandler interface {
+	// Get returns every setting, as it applies, its default if it was never
+	// set. Access: read.
+	Get(context.Context, *v1.SettingsServiceGetRequest) (*v1.SettingsServiceGetResponse, error)
+	// Set sets the settings named, and leaves the others; every node applies
+	// them as it takes them in. Access: write. InvalidArgument when none is
+	// named, or a port isn't 1024 to 65535, or is one Homestead uses already.
+	Set(context.Context, *v1.SettingsServiceSetRequest) (*v1.SettingsServiceSetResponse, error)
+}
+
+// RegisterSettingsServiceHandler registers svc as the homestead.v1.SettingsService implementation
+// on server.
+func RegisterSettingsServiceHandler(server *connect.Server, svc SettingsServiceHandler) {
+	adapter := settingsServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: settingsServiceGetSpec(), Handler: adapter.get},
+		connect.Method{Spec: settingsServiceSetSpec(), Handler: adapter.set},
+	)
+}
+
+// UnimplementedSettingsServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedSettingsServiceHandler struct{}
+
+func (UnimplementedSettingsServiceHandler) Get(context.Context, *v1.SettingsServiceGetRequest) (*v1.SettingsServiceGetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SettingsService.Get is not implemented")
+}
+
+func (UnimplementedSettingsServiceHandler) Set(context.Context, *v1.SettingsServiceSetRequest) (*v1.SettingsServiceSetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SettingsService.Set is not implemented")
+}
+
+type settingsServiceClient struct {
+	client *connect.Client
+}
+
+func (c *settingsServiceClient) Get(ctx context.Context, req *v1.SettingsServiceGetRequest) (*v1.SettingsServiceGetResponse, error) {
+	var res v1.SettingsServiceGetResponse
+	if err := c.client.CallUnary(ctx, settingsServiceGetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *settingsServiceClient) Set(ctx context.Context, req *v1.SettingsServiceSetRequest) (*v1.SettingsServiceSetResponse, error) {
+	var res v1.SettingsServiceSetResponse
+	if err := c.client.CallUnary(ctx, settingsServiceSetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type settingsServiceHandler struct{ svc SettingsServiceHandler }
+
+func (h settingsServiceHandler) get(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SettingsServiceGetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Get(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h settingsServiceHandler) set(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SettingsServiceSetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Set(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	sSHKeyServiceAddSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SSHKeyService").Methods().ByName("Add"),
+			Procedure:  SSHKeyServiceAddProcedure,
+		}
+	})
+	sSHKeyServiceListSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SSHKeyService").Methods().ByName("List"),
+			Procedure:  SSHKeyServiceListProcedure,
+		}
+	})
+	sSHKeyServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SSHKeyService").Methods().ByName("Remove"),
+			Procedure:  SSHKeyServiceRemoveProcedure,
+		}
+	})
+)
+
+// SSHKeyServiceClient is a client for the homestead.v1.SSHKeyService service.
+type SSHKeyServiceClient interface {
+	// Add adds a public key. Access: write. InvalidArgument for a line that
+	// isn't one public key, or a name that isn't 1 to 64 bytes of UTF-8 with
+	// no control characters. AlreadyExists when the key was added already.
+	// FailedPrecondition while the cluster is open, with no admin password
+	// set: set one first.
+	Add(context.Context, *v1.SSHKeyServiceAddRequest) (*v1.SSHKeyServiceAddResponse, error)
+	// List lists every key, oldest first. Access: read.
+	List(context.Context, *v1.SSHKeyServiceListRequest) (*v1.SSHKeyServiceListResponse, error)
+	// Remove deletes a key: a connection that offers it is refused from then
+	// on. Access: write. NotFound when no key has the id.
+	Remove(context.Context, *v1.SSHKeyServiceRemoveRequest) (*v1.SSHKeyServiceRemoveResponse, error)
+}
+
+// NewSSHKeyServiceClient constructs a client for the homestead.v1.SSHKeyService service. Multiple
+// service clients may share a single connect.Client.
+func NewSSHKeyServiceClient(client *connect.Client) SSHKeyServiceClient {
+	return &sSHKeyServiceClient{client: client}
+}
+
+// SSHKeyServiceHandler is an implementation of the homestead.v1.SSHKeyService service.
+type SSHKeyServiceHandler interface {
+	// Add adds a public key. Access: write. InvalidArgument for a line that
+	// isn't one public key, or a name that isn't 1 to 64 bytes of UTF-8 with
+	// no control characters. AlreadyExists when the key was added already.
+	// FailedPrecondition while the cluster is open, with no admin password
+	// set: set one first.
+	Add(context.Context, *v1.SSHKeyServiceAddRequest) (*v1.SSHKeyServiceAddResponse, error)
+	// List lists every key, oldest first. Access: read.
+	List(context.Context, *v1.SSHKeyServiceListRequest) (*v1.SSHKeyServiceListResponse, error)
+	// Remove deletes a key: a connection that offers it is refused from then
+	// on. Access: write. NotFound when no key has the id.
+	Remove(context.Context, *v1.SSHKeyServiceRemoveRequest) (*v1.SSHKeyServiceRemoveResponse, error)
+}
+
+// RegisterSSHKeyServiceHandler registers svc as the homestead.v1.SSHKeyService implementation on
+// server.
+func RegisterSSHKeyServiceHandler(server *connect.Server, svc SSHKeyServiceHandler) {
+	adapter := sSHKeyServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: sSHKeyServiceAddSpec(), Handler: adapter.add},
+		connect.Method{Spec: sSHKeyServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: sSHKeyServiceRemoveSpec(), Handler: adapter.remove},
+	)
+}
+
+// UnimplementedSSHKeyServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedSSHKeyServiceHandler struct{}
+
+func (UnimplementedSSHKeyServiceHandler) Add(context.Context, *v1.SSHKeyServiceAddRequest) (*v1.SSHKeyServiceAddResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SSHKeyService.Add is not implemented")
+}
+
+func (UnimplementedSSHKeyServiceHandler) List(context.Context, *v1.SSHKeyServiceListRequest) (*v1.SSHKeyServiceListResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SSHKeyService.List is not implemented")
+}
+
+func (UnimplementedSSHKeyServiceHandler) Remove(context.Context, *v1.SSHKeyServiceRemoveRequest) (*v1.SSHKeyServiceRemoveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SSHKeyService.Remove is not implemented")
+}
+
+type sSHKeyServiceClient struct {
+	client *connect.Client
+}
+
+func (c *sSHKeyServiceClient) Add(ctx context.Context, req *v1.SSHKeyServiceAddRequest) (*v1.SSHKeyServiceAddResponse, error) {
+	var res v1.SSHKeyServiceAddResponse
+	if err := c.client.CallUnary(ctx, sSHKeyServiceAddSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sSHKeyServiceClient) List(ctx context.Context, req *v1.SSHKeyServiceListRequest) (*v1.SSHKeyServiceListResponse, error) {
+	var res v1.SSHKeyServiceListResponse
+	if err := c.client.CallUnary(ctx, sSHKeyServiceListSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *sSHKeyServiceClient) Remove(ctx context.Context, req *v1.SSHKeyServiceRemoveRequest) (*v1.SSHKeyServiceRemoveResponse, error) {
+	var res v1.SSHKeyServiceRemoveResponse
+	if err := c.client.CallUnary(ctx, sSHKeyServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type sSHKeyServiceHandler struct{ svc SSHKeyServiceHandler }
+
+func (h sSHKeyServiceHandler) add(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SSHKeyServiceAddRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Add(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sSHKeyServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SSHKeyServiceListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.List(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h sSHKeyServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SSHKeyServiceRemoveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Remove(ctx, &req)
 	if err != nil {
 		return err
 	}

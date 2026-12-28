@@ -77,6 +77,8 @@
 //     the loopback port take, and send on to the services in charge of its
 //     folder;
 //   - imagebuilds.go: the image builds, on this node and on others;
+//   - gitssh.go: git over SSH to the image recipes, on a port of its own,
+//     served here or passed to the node whose copy of them is in charge;
 //   - sharefolders.go: the check of the folders of the shares this node
 //     keeps, once a heartbeat, for its heartbeats and the Doctor;
 //   - fixes.go: root's jobs on this node, which the fix helper does;
@@ -378,6 +380,12 @@ type Core struct {
 	// (release, replaceStore).
 	writeMu sync.Mutex
 
+	// gitPort is the port of git over SSH, the cluster's setting, as the
+	// records this node took in last give it: 0 before the first. A change
+	// wakes gitPortDue.
+	gitPort    atomic.Uint32
+	gitPortDue chan struct{}
+
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
 
@@ -567,6 +575,7 @@ func NewCore(cfg Config) (*Core, error) {
 		platformReaderDue: make(chan struct{}, 1),
 		sealDue:           make(chan struct{}, 1),
 		syncedFeedDue:     make(chan struct{}, 1),
+		gitPortDue:        make(chan struct{}, 1),
 		listening:         newEvent(),
 		sampled:           newEvent(),
 		devicesRead:       newEvent(),

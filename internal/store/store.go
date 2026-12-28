@@ -45,9 +45,12 @@ const (
 	// KindSynced is the kind of the owner of a container's Synced folders,
 	// stored under the container's name and written only by the leader.
 	KindSynced Kind = "synced"
+	// KindSSHKey is the kind of a public key that may push and fetch the
+	// image recipes, stored under the hex SHA-256 of the key.
+	KindSSHKey Kind = "sshkey"
 )
 
-var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindErase, KindDevice, KindShare, KindSynced}
+var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindErase, KindDevice, KindShare, KindSynced, KindSSHKey}
 
 // errSuperseded is returned by Put, Delete and WriteBatch when the stored
 // record wins against the new one, because it is sticky or carries a later

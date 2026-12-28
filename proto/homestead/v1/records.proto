@@ -129,9 +129,26 @@ message TokenRecord {
   google.protobuf.Timestamp created = 5;
 }
 
+// SSHKeyRecord is a public key that may push and fetch every recipe over
+// SSH. Its ID is the hex SHA-256 of the key.
+message SSHKeyRecord {
+  string name = 1;
+  string public_key = 2; // an authorized_keys line: its type and its key, with no comment
+  google.protobuf.Timestamp created = 3;
+}
+
 message SessionRecord {
   bytes sha256 = 1;
   google.protobuf.Timestamp expires = 2;
+}
+
+// ClusterSettings is the settings of the cluster that the API reads and
+// sets, and that a worker's member list carries: each is kept in a setting
+// record of its own.
+message ClusterSettings {
+  // The port every node takes git over SSH on, to the image recipes. Set in
+  // every ClusterSettings a node sends; unset in a change that leaves it.
+  optional uint32 git_port = 1;
 }
 
 message SettingRecord {

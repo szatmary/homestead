@@ -11,10 +11,14 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/szatmary/homestead/internal/transport"
 )
 
 // Media types of the manifests a registry may answer with, which are also
@@ -37,7 +41,7 @@ const maxBody = 4 << 20
 // LoopbackAddr is where each node's daemon serves the cluster's registry
 // to that node alone, for pulls: plain HTTP on loopback, which a Podman
 // built with any Go can reach, and which asks for no login.
-const LoopbackAddr = "127.0.0.1:7445"
+var LoopbackAddr = net.JoinHostPort("127.0.0.1", strconv.Itoa(transport.RegistryPort))
 
 // Client reads images from their registries.
 type Client struct {

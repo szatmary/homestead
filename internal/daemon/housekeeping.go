@@ -26,7 +26,9 @@ const housekeepingInterval = 60 * time.Second
 //   - removed-node trim trims each REMOVED record written before removal
 //     trimmed records (Core.trimOldRemoved, spec §5.5);
 //   - stranded shares deletes each share that stays on a node that is gone
-//     (Core.deleteStrandedShares).
+//     (Core.deleteStrandedShares);
+//   - SSH host key makes the cluster's, if there is none
+//     (Core.makeSSHHostKey).
 //
 // It runs every job when this node begins leading and every
 // housekeepingInterval, and wrap housekeeping after every store change to a
@@ -100,6 +102,7 @@ func newHousekeeping(c *Core, h *holding) *housekeeping {
 		c.newHousekeepingJob("session sweep", false, func(context.Context) error { return c.auth.SweepSessions() }),
 		c.newHousekeepingJob("removed-node trim", false, func(context.Context) error { return c.trimOldRemoved(h.store) }),
 		c.newHousekeepingJob("stranded shares", false, func(context.Context) error { return c.deleteStrandedShares(h.store) }),
+		c.newHousekeepingJob("SSH host key", false, func(context.Context) error { return c.makeSSHHostKey(h) }),
 	}}
 }
 

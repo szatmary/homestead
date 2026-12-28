@@ -23,8 +23,9 @@
 //   - remote.go: how the remote commands call the cluster's API, with the
 //     saved token, over a client that trusts only the saved CA, and the
 //     errors that every call of it shares;
-//   - nodes.go, secrets.go, workloads.go, images.go, tokens.go: the remote
-//     commands: nodes and node, secret, workload, image, token;
+//   - nodes.go, secrets.go, workloads.go, images.go, tokens.go, sshkeys.go,
+//     settings.go: the remote commands: nodes and node, secret, workload, image,
+//     token, ssh-key, setting;
 //   - build.go: homestead build, which sends a folder to be built;
 //   - nodelist.go: how nodes shows the cluster's nodes;
 //   - show.go: what status and nodes show alike;
@@ -123,6 +124,15 @@ Remote commands call the cluster's API with the token that login saves.
                                        make an API token, and print it, once
   homestead token list                 list the API tokens
   homestead token revoke ID            delete an API token
+  homestead ssh-key add FILE [--name NAME]
+                                       let the public key in FILE push and fetch the
+                                       image recipes, over SSH on the cluster's git
+                                       port (setting list)
+  homestead ssh-key list               list the SSH public keys
+  homestead ssh-key rm ID              delete an SSH public key
+  homestead setting list               show the cluster's settings
+  homestead setting set --git-port PORT
+                                       the port every node takes git over SSH on
 `
 
 // Env is what Run takes from the process it runs in.
@@ -314,6 +324,11 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"token create":     c.createToken,
 		"token list":       c.listTokens,
 		"token revoke":     c.revokeToken,
+		"setting list":     c.listSettings,
+		"setting set":      c.setSettings,
+		"ssh-key add":      c.addSSHKey,
+		"ssh-key list":     c.listSSHKeys,
+		"ssh-key rm":       c.removeSSHKey,
 	}
 }
 

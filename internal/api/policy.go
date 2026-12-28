@@ -59,7 +59,7 @@ type Policy struct {
 	// decide, so only the leader can serve it: a node that does not lead
 	// forwards it (Forwarder).
 	Mutates bool
-	// MakesToken says the call issues an API token, so it is refused while
+	// MakesToken says the call issues an API token, or adds an SSH key, so it is refused while
 	// the cluster is open, not allowed as every other call is then: setting
 	// the first password revokes no token, so one made while anyone could
 	// make it would outlive the open time (controller's ruling). A session,
@@ -81,6 +81,13 @@ var Policies = map[string]Policy{
 	pbconnect.TokenServiceCreateProcedure: {Access: AccessWrite, Mutates: true, MakesToken: true},
 	pbconnect.TokenServiceListProcedure:   {Access: AccessRead},
 	pbconnect.TokenServiceRevokeProcedure: {Access: AccessWrite, Mutates: true},
+
+	pbconnect.SettingsServiceGetProcedure: {Access: AccessRead},
+	pbconnect.SettingsServiceSetProcedure: {Access: AccessWrite, Mutates: true},
+
+	pbconnect.SSHKeyServiceAddProcedure:    {Access: AccessWrite, Mutates: true, MakesToken: true},
+	pbconnect.SSHKeyServiceListProcedure:   {Access: AccessRead},
+	pbconnect.SSHKeyServiceRemoveProcedure: {Access: AccessWrite, Mutates: true},
 
 	pbconnect.ClusterServiceInfoProcedure: {Access: AccessNone},
 

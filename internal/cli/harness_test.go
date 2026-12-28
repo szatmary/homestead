@@ -97,6 +97,15 @@ func startNode(t *testing.T, hostname string, gpu nodeinfo.GPUSource) *node {
 	return n
 }
 
+// listenTCP listens on addr, except that the cluster's default git port,
+// one for the whole machine, is any free port.
+func listenTCP(addr string) (net.Listener, error) {
+	if host, port, err := net.SplitHostPort(addr); err == nil && port == "7422" {
+		addr = net.JoinHostPort(host, "0")
+	}
+	return net.Listen("tcp", addr)
+}
+
 // nodeConfig is the configuration of a daemon named hostname, on a machine
 // whose GPU is gpu, on a local network where no other node is.
 func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Config {
@@ -111,7 +120,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		Version:      testVersion,
 		Clock:        c,
 		Dialer:       &net.Dialer{},
-		Listen:       func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		Listen:       listenTCP,
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},

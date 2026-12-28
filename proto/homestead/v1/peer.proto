@@ -152,6 +152,15 @@ service PeerService {
   // PermissionDenied. A worker, which builds nothing, refuses it with
   // FailedPrecondition.
   rpc BuildImage(stream ImagesServiceBuildRequest) returns (stream ImagesServiceBuildResponse);
+
+  // GitSSH carries the bytes of an SSH connection to the responder, which
+  // serves git over it from its copy in charge of the recipes: the requests
+  // are what the SSH client sent, and the responses what the responder
+  // answers. The connection ends with either stream. Any member may call:
+  // SSH is between the client and the responder, which checks the client's
+  // key. Unavailable if the responder's copy isn't in charge; there is no
+  // second hop.
+  rpc GitSSH(stream GitSSHRequest) returns (stream GitSSHResponse);
 }
 
 // MirrorService is how the owner of a Synced folder, the node whose copy is
@@ -382,6 +391,7 @@ message MembersResponse {
   reserved 9;
   reserved "secret_values";
   repeated SecretValueID secret_value_ids = 10; // the value ID of each secret the caller's containers name that a record has, ordered by name, each once
+  ClusterSettings settings = 11; // every setting, as it applies
 }
 
 // SecretValueID is the ID of the value a secret's record names, which each
@@ -587,4 +597,12 @@ message GPUUsage {
   // Absent for a GPU with no memory of its own to report: one that shares
   // the machine's memory.
   optional uint64 mem_used = 3;
+}
+
+message GitSSHRequest {
+  bytes data = 1;
+}
+
+message GitSSHResponse {
+  bytes data = 1;
 }

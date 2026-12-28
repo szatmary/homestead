@@ -24,9 +24,9 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// Run runs this member until ctx ends: it serves its one port, and its
+// Run runs this member until ctx ends: it serves its one port, its
 // loopback port, at which its machine pulls the registry's images
-// (registry.go), exchanges heartbeats, samples its usage, renews its
+// (registry.go), and the cluster's git port, git over SSH (gitssh.go), exchanges heartbeats, samples its usage, renews its
 // certificates when they need it (renewCerts), announces itself on the local
 // network, and finds its peers there (findPeers), and runs the Doctor and its
 // containers (runDoctor, runWorkloads), whose logs it sends to be kept if
@@ -165,6 +165,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		}
 		return nil
 	})
+	tasks.start("git over SSH", func() error { return c.serveGit(ctx) })
 	tasks.start("the heartbeat runner", func() error { return c.sendHeartbeats(ctx, runner) })
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })
 	tasks.start("devices", func() error { return c.sampleDevices(ctx) })
@@ -398,6 +399,7 @@ func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.Peer
 	return storePeerService{
 		peerLogs:   peerLogs{c},
 		peerBuilds: peerBuilds{c},
+		peerGit:    peerGit{c},
 		Server:     replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
 		runner:     runner,
 		joins:      c.joins,
@@ -507,10 +509,11 @@ func (r *workRun) stop() {
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
 // Members, SecretValue, Leave, MoveSyncedOff, and IssueSetupCode; Log and
-// KeepLog; and BuildImage.
+// KeepLog; BuildImage; and GitSSH.
 type storePeerService struct {
 	peerLogs
 	peerBuilds
+	peerGit
 	*replication.Server
 	runner *membership.Runner
 	joins  *join.Server

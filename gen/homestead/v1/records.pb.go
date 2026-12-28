@@ -1113,6 +1113,68 @@ func (x *TokenRecord) GetCreated() *timestamppb.Timestamp {
 	return nil
 }
 
+// SSHKeyRecord is a public key that may push and fetch every recipe over
+// SSH. Its ID is the hex SHA-256 of the key.
+type SSHKeyRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	PublicKey     string                 `protobuf:"bytes,2,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"` // an authorized_keys line: its type and its key, with no comment
+	Created       *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created,proto3" json:"created,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SSHKeyRecord) Reset() {
+	*x = SSHKeyRecord{}
+	mi := &file_homestead_v1_records_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SSHKeyRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SSHKeyRecord) ProtoMessage() {}
+
+func (x *SSHKeyRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SSHKeyRecord.ProtoReflect.Descriptor instead.
+func (*SSHKeyRecord) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *SSHKeyRecord) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SSHKeyRecord) GetPublicKey() string {
+	if x != nil {
+		return x.PublicKey
+	}
+	return ""
+}
+
+func (x *SSHKeyRecord) GetCreated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Created
+	}
+	return nil
+}
+
 type SessionRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Sha256        []byte                 `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
@@ -1123,7 +1185,7 @@ type SessionRecord struct {
 
 func (x *SessionRecord) Reset() {
 	*x = SessionRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[7]
+	mi := &file_homestead_v1_records_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1135,7 +1197,7 @@ func (x *SessionRecord) String() string {
 func (*SessionRecord) ProtoMessage() {}
 
 func (x *SessionRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[7]
+	mi := &file_homestead_v1_records_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1148,7 +1210,7 @@ func (x *SessionRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionRecord.ProtoReflect.Descriptor instead.
 func (*SessionRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{7}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *SessionRecord) GetSha256() []byte {
@@ -1165,6 +1227,55 @@ func (x *SessionRecord) GetExpires() *timestamppb.Timestamp {
 	return nil
 }
 
+// ClusterSettings is the settings of the cluster that the API reads and
+// sets, and that a worker's member list carries: each is kept in a setting
+// record of its own.
+type ClusterSettings struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The port every node takes git over SSH on, to the image recipes. Set in
+	// every ClusterSettings a node sends; unset in a change that leaves it.
+	GitPort       *uint32 `protobuf:"varint,1,opt,name=git_port,json=gitPort,proto3,oneof" json:"git_port,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClusterSettings) Reset() {
+	*x = ClusterSettings{}
+	mi := &file_homestead_v1_records_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClusterSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClusterSettings) ProtoMessage() {}
+
+func (x *ClusterSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClusterSettings.ProtoReflect.Descriptor instead.
+func (*ClusterSettings) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ClusterSettings) GetGitPort() uint32 {
+	if x != nil && x.GitPort != nil {
+		return *x.GitPort
+	}
+	return 0
+}
+
 type SettingRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -1175,7 +1286,7 @@ type SettingRecord struct {
 
 func (x *SettingRecord) Reset() {
 	*x = SettingRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[8]
+	mi := &file_homestead_v1_records_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1187,7 +1298,7 @@ func (x *SettingRecord) String() string {
 func (*SettingRecord) ProtoMessage() {}
 
 func (x *SettingRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[8]
+	mi := &file_homestead_v1_records_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1200,7 +1311,7 @@ func (x *SettingRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettingRecord.ProtoReflect.Descriptor instead.
 func (*SettingRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{8}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *SettingRecord) GetName() string {
@@ -1230,7 +1341,7 @@ type Stamp struct {
 
 func (x *Stamp) Reset() {
 	*x = Stamp{}
-	mi := &file_homestead_v1_records_proto_msgTypes[9]
+	mi := &file_homestead_v1_records_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1242,7 +1353,7 @@ func (x *Stamp) String() string {
 func (*Stamp) ProtoMessage() {}
 
 func (x *Stamp) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[9]
+	mi := &file_homestead_v1_records_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1255,7 +1366,7 @@ func (x *Stamp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Stamp.ProtoReflect.Descriptor instead.
 func (*Stamp) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{9}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Stamp) GetWall() int64 {
@@ -1298,7 +1409,7 @@ type WorkloadRecord struct {
 
 func (x *WorkloadRecord) Reset() {
 	*x = WorkloadRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[10]
+	mi := &file_homestead_v1_records_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1310,7 +1421,7 @@ func (x *WorkloadRecord) String() string {
 func (*WorkloadRecord) ProtoMessage() {}
 
 func (x *WorkloadRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[10]
+	mi := &file_homestead_v1_records_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1323,7 +1434,7 @@ func (x *WorkloadRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkloadRecord.ProtoReflect.Descriptor instead.
 func (*WorkloadRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{10}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WorkloadRecord) GetKind() string {
@@ -1396,7 +1507,7 @@ type AssignmentRecord struct {
 
 func (x *AssignmentRecord) Reset() {
 	*x = AssignmentRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[11]
+	mi := &file_homestead_v1_records_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1408,7 +1519,7 @@ func (x *AssignmentRecord) String() string {
 func (*AssignmentRecord) ProtoMessage() {}
 
 func (x *AssignmentRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[11]
+	mi := &file_homestead_v1_records_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1421,7 +1532,7 @@ func (x *AssignmentRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignmentRecord.ProtoReflect.Descriptor instead.
 func (*AssignmentRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{11}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *AssignmentRecord) GetNodes() []string {
@@ -1505,7 +1616,7 @@ type NodeIDs struct {
 
 func (x *NodeIDs) Reset() {
 	*x = NodeIDs{}
-	mi := &file_homestead_v1_records_proto_msgTypes[12]
+	mi := &file_homestead_v1_records_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1517,7 +1628,7 @@ func (x *NodeIDs) String() string {
 func (*NodeIDs) ProtoMessage() {}
 
 func (x *NodeIDs) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[12]
+	mi := &file_homestead_v1_records_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1530,7 +1641,7 @@ func (x *NodeIDs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeIDs.ProtoReflect.Descriptor instead.
 func (*NodeIDs) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{12}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *NodeIDs) GetIds() []string {
@@ -1551,7 +1662,7 @@ type DeviceNode struct {
 
 func (x *DeviceNode) Reset() {
 	*x = DeviceNode{}
-	mi := &file_homestead_v1_records_proto_msgTypes[13]
+	mi := &file_homestead_v1_records_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1563,7 +1674,7 @@ func (x *DeviceNode) String() string {
 func (*DeviceNode) ProtoMessage() {}
 
 func (x *DeviceNode) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[13]
+	mi := &file_homestead_v1_records_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1576,7 +1687,7 @@ func (x *DeviceNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceNode.ProtoReflect.Descriptor instead.
 func (*DeviceNode) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{13}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *DeviceNode) GetPath() string {
@@ -1613,7 +1724,7 @@ type Device struct {
 
 func (x *Device) Reset() {
 	*x = Device{}
-	mi := &file_homestead_v1_records_proto_msgTypes[14]
+	mi := &file_homestead_v1_records_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1625,7 +1736,7 @@ func (x *Device) String() string {
 func (*Device) ProtoMessage() {}
 
 func (x *Device) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[14]
+	mi := &file_homestead_v1_records_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1638,7 +1749,7 @@ func (x *Device) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Device.ProtoReflect.Descriptor instead.
 func (*Device) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{14}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Device) GetKind() DeviceKind {
@@ -1739,7 +1850,7 @@ type DeviceRecord struct {
 
 func (x *DeviceRecord) Reset() {
 	*x = DeviceRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[15]
+	mi := &file_homestead_v1_records_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1751,7 +1862,7 @@ func (x *DeviceRecord) String() string {
 func (*DeviceRecord) ProtoMessage() {}
 
 func (x *DeviceRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[15]
+	mi := &file_homestead_v1_records_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1764,7 +1875,7 @@ func (x *DeviceRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceRecord.ProtoReflect.Descriptor instead.
 func (*DeviceRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{15}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *DeviceRecord) GetName() string {
@@ -1839,7 +1950,7 @@ type EraseRecord struct {
 
 func (x *EraseRecord) Reset() {
 	*x = EraseRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	mi := &file_homestead_v1_records_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1851,7 +1962,7 @@ func (x *EraseRecord) String() string {
 func (*EraseRecord) ProtoMessage() {}
 
 func (x *EraseRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	mi := &file_homestead_v1_records_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1864,7 +1975,7 @@ func (x *EraseRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EraseRecord.ProtoReflect.Descriptor instead.
 func (*EraseRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{16}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *EraseRecord) GetCreated() *timestamppb.Timestamp {
@@ -1889,7 +2000,7 @@ type ShareRecord struct {
 
 func (x *ShareRecord) Reset() {
 	*x = ShareRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[17]
+	mi := &file_homestead_v1_records_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1901,7 +2012,7 @@ func (x *ShareRecord) String() string {
 func (*ShareRecord) ProtoMessage() {}
 
 func (x *ShareRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[17]
+	mi := &file_homestead_v1_records_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1914,7 +2025,7 @@ func (x *ShareRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareRecord.ProtoReflect.Descriptor instead.
 func (*ShareRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{17}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ShareRecord) GetName() string {
@@ -1965,7 +2076,7 @@ type SyncedRecord struct {
 
 func (x *SyncedRecord) Reset() {
 	*x = SyncedRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[18]
+	mi := &file_homestead_v1_records_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1977,7 +2088,7 @@ func (x *SyncedRecord) String() string {
 func (*SyncedRecord) ProtoMessage() {}
 
 func (x *SyncedRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[18]
+	mi := &file_homestead_v1_records_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1990,7 +2101,7 @@ func (x *SyncedRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncedRecord.ProtoReflect.Descriptor instead.
 func (*SyncedRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{18}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SyncedRecord) GetOwner() string {
@@ -2027,7 +2138,7 @@ type Platform struct {
 
 func (x *Platform) Reset() {
 	*x = Platform{}
-	mi := &file_homestead_v1_records_proto_msgTypes[19]
+	mi := &file_homestead_v1_records_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2039,7 +2150,7 @@ func (x *Platform) String() string {
 func (*Platform) ProtoMessage() {}
 
 func (x *Platform) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[19]
+	mi := &file_homestead_v1_records_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2052,7 +2163,7 @@ func (x *Platform) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Platform.ProtoReflect.Descriptor instead.
 func (*Platform) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{19}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *Platform) GetOs() string {
@@ -2088,7 +2199,7 @@ type Unplaced struct {
 
 func (x *Unplaced) Reset() {
 	*x = Unplaced{}
-	mi := &file_homestead_v1_records_proto_msgTypes[20]
+	mi := &file_homestead_v1_records_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2100,7 +2211,7 @@ func (x *Unplaced) String() string {
 func (*Unplaced) ProtoMessage() {}
 
 func (x *Unplaced) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[20]
+	mi := &file_homestead_v1_records_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2113,7 +2224,7 @@ func (x *Unplaced) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Unplaced.ProtoReflect.Descriptor instead.
 func (*Unplaced) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{20}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Unplaced) GetNodeId() string {
@@ -2148,7 +2259,7 @@ type LogLine struct {
 
 func (x *LogLine) Reset() {
 	*x = LogLine{}
-	mi := &file_homestead_v1_records_proto_msgTypes[21]
+	mi := &file_homestead_v1_records_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2160,7 +2271,7 @@ func (x *LogLine) String() string {
 func (*LogLine) ProtoMessage() {}
 
 func (x *LogLine) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[21]
+	mi := &file_homestead_v1_records_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2173,7 +2284,7 @@ func (x *LogLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogLine.ProtoReflect.Descriptor instead.
 func (*LogLine) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{21}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *LogLine) GetSource() LogSource {
@@ -2223,7 +2334,7 @@ type LogOwner struct {
 
 func (x *LogOwner) Reset() {
 	*x = LogOwner{}
-	mi := &file_homestead_v1_records_proto_msgTypes[22]
+	mi := &file_homestead_v1_records_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2235,7 +2346,7 @@ func (x *LogOwner) String() string {
 func (*LogOwner) ProtoMessage() {}
 
 func (x *LogOwner) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[22]
+	mi := &file_homestead_v1_records_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2248,7 +2359,7 @@ func (x *LogOwner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogOwner.ProtoReflect.Descriptor instead.
 func (*LogOwner) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{22}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *LogOwner) GetContainer() string {
@@ -2325,10 +2436,18 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
 	"\x05scope\x18\x03 \x01(\tR\x05scope\x12\x16\n" +
 	"\x06sha256\x18\x04 \x01(\fR\x06sha256\x124\n" +
-	"\acreated\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"]\n" +
+	"\acreated\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"w\n" +
+	"\fSSHKeyRecord\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
+	"\n" +
+	"public_key\x18\x02 \x01(\tR\tpublicKey\x124\n" +
+	"\acreated\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"]\n" +
 	"\rSessionRecord\x12\x16\n" +
 	"\x06sha256\x18\x01 \x01(\fR\x06sha256\x124\n" +
-	"\aexpires\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"9\n" +
+	"\aexpires\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\">\n" +
+	"\x0fClusterSettings\x12\x1e\n" +
+	"\bgit_port\x18\x01 \x01(\rH\x00R\agitPort\x88\x01\x01B\v\n" +
+	"\t_git_port\"9\n" +
 	"\rSettingRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"I\n" +
@@ -2484,7 +2603,7 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 }
 
 var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
@@ -2501,23 +2620,25 @@ var file_homestead_v1_records_proto_goTypes = []any{
 	(*SecretRecord)(nil),          // 12: homestead.v1.SecretRecord
 	(*KeyWrapRecord)(nil),         // 13: homestead.v1.KeyWrapRecord
 	(*TokenRecord)(nil),           // 14: homestead.v1.TokenRecord
-	(*SessionRecord)(nil),         // 15: homestead.v1.SessionRecord
-	(*SettingRecord)(nil),         // 16: homestead.v1.SettingRecord
-	(*Stamp)(nil),                 // 17: homestead.v1.Stamp
-	(*WorkloadRecord)(nil),        // 18: homestead.v1.WorkloadRecord
-	(*AssignmentRecord)(nil),      // 19: homestead.v1.AssignmentRecord
-	(*NodeIDs)(nil),               // 20: homestead.v1.NodeIDs
-	(*DeviceNode)(nil),            // 21: homestead.v1.DeviceNode
-	(*Device)(nil),                // 22: homestead.v1.Device
-	(*DeviceRecord)(nil),          // 23: homestead.v1.DeviceRecord
-	(*EraseRecord)(nil),           // 24: homestead.v1.EraseRecord
-	(*ShareRecord)(nil),           // 25: homestead.v1.ShareRecord
-	(*SyncedRecord)(nil),          // 26: homestead.v1.SyncedRecord
-	(*Platform)(nil),              // 27: homestead.v1.Platform
-	(*Unplaced)(nil),              // 28: homestead.v1.Unplaced
-	(*LogLine)(nil),               // 29: homestead.v1.LogLine
-	(*LogOwner)(nil),              // 30: homestead.v1.LogOwner
-	(*timestamppb.Timestamp)(nil), // 31: google.protobuf.Timestamp
+	(*SSHKeyRecord)(nil),          // 15: homestead.v1.SSHKeyRecord
+	(*SessionRecord)(nil),         // 16: homestead.v1.SessionRecord
+	(*ClusterSettings)(nil),       // 17: homestead.v1.ClusterSettings
+	(*SettingRecord)(nil),         // 18: homestead.v1.SettingRecord
+	(*Stamp)(nil),                 // 19: homestead.v1.Stamp
+	(*WorkloadRecord)(nil),        // 20: homestead.v1.WorkloadRecord
+	(*AssignmentRecord)(nil),      // 21: homestead.v1.AssignmentRecord
+	(*NodeIDs)(nil),               // 22: homestead.v1.NodeIDs
+	(*DeviceNode)(nil),            // 23: homestead.v1.DeviceNode
+	(*Device)(nil),                // 24: homestead.v1.Device
+	(*DeviceRecord)(nil),          // 25: homestead.v1.DeviceRecord
+	(*EraseRecord)(nil),           // 26: homestead.v1.EraseRecord
+	(*ShareRecord)(nil),           // 27: homestead.v1.ShareRecord
+	(*SyncedRecord)(nil),          // 28: homestead.v1.SyncedRecord
+	(*Platform)(nil),              // 29: homestead.v1.Platform
+	(*Unplaced)(nil),              // 30: homestead.v1.Unplaced
+	(*LogLine)(nil),               // 31: homestead.v1.LogLine
+	(*LogOwner)(nil),              // 32: homestead.v1.LogOwner
+	(*timestamppb.Timestamp)(nil), // 33: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
 	8,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
@@ -2525,31 +2646,32 @@ var file_homestead_v1_records_proto_depIdxs = []int32{
 	0,  // 2: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
 	1,  // 3: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
 	9,  // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	31, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	31, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
+	33, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	33, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
 	11, // 7: homestead.v1.NodeRecord.pending_podman:type_name -> homestead.v1.PodmanCheck
-	31, // 8: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	31, // 9: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	31, // 10: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
-	17, // 11: homestead.v1.WorkloadRecord.restarted:type_name -> homestead.v1.Stamp
-	27, // 12: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
-	31, // 13: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
-	31, // 14: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
-	28, // 15: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
-	23, // 16: homestead.v1.AssignmentRecord.devices:type_name -> homestead.v1.DeviceRecord
-	20, // 17: homestead.v1.AssignmentRecord.spares:type_name -> homestead.v1.NodeIDs
-	5,  // 18: homestead.v1.Device.kind:type_name -> homestead.v1.DeviceKind
-	21, // 19: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
-	31, // 20: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
-	6,  // 21: homestead.v1.LogLine.source:type_name -> homestead.v1.LogSource
-	31, // 22: homestead.v1.LogLine.time:type_name -> google.protobuf.Timestamp
-	7,  // 23: homestead.v1.LogLine.mark:type_name -> homestead.v1.LogMark
-	31, // 24: homestead.v1.LogOwner.created:type_name -> google.protobuf.Timestamp
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	33, // 8: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	33, // 9: homestead.v1.SSHKeyRecord.created:type_name -> google.protobuf.Timestamp
+	33, // 10: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	33, // 11: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
+	19, // 12: homestead.v1.WorkloadRecord.restarted:type_name -> homestead.v1.Stamp
+	29, // 13: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
+	33, // 14: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
+	33, // 15: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
+	30, // 16: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
+	25, // 17: homestead.v1.AssignmentRecord.devices:type_name -> homestead.v1.DeviceRecord
+	22, // 18: homestead.v1.AssignmentRecord.spares:type_name -> homestead.v1.NodeIDs
+	5,  // 19: homestead.v1.Device.kind:type_name -> homestead.v1.DeviceKind
+	23, // 20: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
+	33, // 21: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
+	6,  // 22: homestead.v1.LogLine.source:type_name -> homestead.v1.LogSource
+	33, // 23: homestead.v1.LogLine.time:type_name -> google.protobuf.Timestamp
+	7,  // 24: homestead.v1.LogLine.mark:type_name -> homestead.v1.LogMark
+	33, // 25: homestead.v1.LogOwner.created:type_name -> google.protobuf.Timestamp
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }
@@ -2557,13 +2679,14 @@ func file_homestead_v1_records_proto_init() {
 	if File_homestead_v1_records_proto != nil {
 		return
 	}
+	file_homestead_v1_records_proto_msgTypes[9].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   23,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

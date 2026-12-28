@@ -32,6 +32,9 @@ const (
 	SecretWebCAKey      = secretname.SystemPrefix + "web-ca-key"
 	SecretAdminPassword = secretname.SystemPrefix + "admin-password"
 	SecretSetupCode     = secretname.SystemPrefix + "setup-code"
+	// SecretSSHHostKey is the Ed25519 private key that the cluster's SSH
+	// server of the image recipes shows, the same on every node.
+	SecretSSHHostKey = secretname.SystemPrefix + "ssh-host-key"
 )
 
 // DataKey is a 32-byte XChaCha20-Poly1305 key and the identifier records use

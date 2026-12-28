@@ -55,8 +55,8 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 }
 
 // listKinds holds the kinds of record whose change calls for the member list
-// again: a secret's, for the value IDs the list carries.
-var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true, store.KindShare: true, store.KindSynced: true, store.KindSecret: true}
+// again: a secret's, for the value IDs the list carries, and a setting's.
+var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true, store.KindShare: true, store.KindSynced: true, store.KindSecret: true, store.KindSetting: true}
 
 // listChanged waits until stored announces a change to a record of
 // listKinds, and takes every other change announced by then: the next list
@@ -156,6 +156,9 @@ func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	if list.SecretValueIds, err = s.secretValueIDs(caller, workloads, assignments); err != nil {
 		return nil, err
 	}
+	if list.Settings, err = records.Settings(s.d.Store()); err != nil {
+		return nil, storeError(err)
+	}
 	return list, nil
 }
 
@@ -222,6 +225,8 @@ type MemberList struct {
 	// containers name, by name: which Podman secret each container's file
 	// names. The worker asks for a value when it needs one (SecretValue).
 	SecretValueIDs map[string]string
+	// Settings are the cluster's settings, as they apply.
+	Settings *pb.ClusterSettings
 }
 
 // Own returns the node record of node self that l carries, with its stamp;
@@ -345,7 +350,10 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	if err != nil {
 		return MemberList{}, err
 	}
-	return MemberList{Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, Synced: synced, SecretValueIDs: valueIDs}, nil
+	if err := records.CheckPort(msg.GetSettings().GetGitPort()); err != nil {
+		return MemberList{}, fmt.Errorf("join: the member list's git port: %w", err)
+	}
+	return MemberList{Settings: msg.GetSettings(), Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, Synced: synced, SecretValueIDs: valueIDs}, nil
 }
 
 // checkSecretValueIDs returns the value IDs a member list carries, by

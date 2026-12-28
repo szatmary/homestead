@@ -31,6 +31,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/podmancmd"
 	"github.com/szatmary/homestead/internal/services"
+	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -64,7 +66,12 @@ const (
 	stopSeconds = "120"
 	// port is the services' port in the container, which it publishes on
 	// the machine's 127.0.0.1 alone, and portURL the daemon's URL of it.
-	port    = "7444"
+)
+
+// port is the services' port as the unit file writes it, and portURL where
+// the daemon calls it.
+var (
+	port    = strconv.Itoa(transport.ServicesPort)
 	portURL = "https://127.0.0.1:" + port
 )
 

@@ -158,6 +158,10 @@ func (peerService) KeepLog(context.Context, *pb.KeepLogRequest) (*pb.KeepLogResp
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests keep no logs")
 }
 
+func (peerService) GitSSH(context.Context, pbconnect.PeerServiceGitSSHServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "replication tests carry no SSH")
+}
+
 func (peerService) BuildImage(context.Context, pbconnect.PeerServiceBuildImageServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "replication tests build no images")
 }

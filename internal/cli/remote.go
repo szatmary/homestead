@@ -33,6 +33,8 @@ type remoteCluster struct {
 	workloads pbconnect.WorkloadsServiceClient
 	images    pbconnect.ImagesServiceClient
 	tokens    pbconnect.TokenServiceClient
+	sshKeys   pbconnect.SSHKeyServiceClient
+	settings  pbconnect.SettingsServiceClient
 }
 
 // connect returns the cluster of the saved login.
@@ -55,6 +57,8 @@ func (c *invocation) connect() (*remoteCluster, error) {
 		workloads: pbconnect.NewWorkloadsServiceClient(conn),
 		images:    pbconnect.NewImagesServiceClient(conn),
 		tokens:    pbconnect.NewTokenServiceClient(conn),
+		sshKeys:   pbconnect.NewSSHKeyServiceClient(conn),
+		settings:  pbconnect.NewSettingsServiceClient(conn),
 	}, nil
 }
 

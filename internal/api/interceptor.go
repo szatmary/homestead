@@ -52,7 +52,7 @@ func authorize(ctx context.Context, a *auth.Service, procedure string) error {
 	}
 	switch {
 	case !set && policy.MakesToken:
-		return connect.NewError(connect.CodeFailedPrecondition, "api: no token is made while the cluster is open: while no admin password is set, every call is allowed with no credential, so set a password first")
+		return connect.NewError(connect.CodeFailedPrecondition, "api: no token or SSH key is added while the cluster is open: while no admin password is set, every call is allowed with no credential, so set a password first")
 	case !set:
 		return nil
 	}

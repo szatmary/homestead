@@ -12,7 +12,7 @@
 //   - policy.go: what each call needs of its caller, and whether it writes;
 //   - interceptor.go: authenticating callers, and the codes of errors;
 //   - forward.go: forwarding to the leader, and the caller's address;
-//   - setup.go, authsvc.go, tokens.go, cluster.go, nodes.go, secrets.go,
+//   - setup.go, authsvc.go, tokens.go, sshkeys.go, settings.go, cluster.go, nodes.go, secrets.go,
 //     shares.go, images.go, workloads.go: one service each;
 //   - imagebuilds.go: ImagesService.Build, which picks the node that builds;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
@@ -222,6 +222,8 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterSetupServiceHandler(rpc, setupService{auth: cfg.Auth})
 	pbconnect.RegisterAuthServiceHandler(rpc, authService{auth: cfg.Auth})
 	pbconnect.RegisterTokenServiceHandler(rpc, tokenService{node: cfg.Node, auth: cfg.Auth})
+	pbconnect.RegisterSettingsServiceHandler(rpc, settingsService{node: cfg.Node})
+	pbconnect.RegisterSSHKeyServiceHandler(rpc, sshKeyService{node: cfg.Node})
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})

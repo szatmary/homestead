@@ -104,6 +104,21 @@ A call without what it needs is refused:
 | `TokenService/List`    | read   | Lists the tokens, without the tokens themselves.   |
 | `TokenService/Revoke`  | write  | Deletes a token.                                   |
 
+### SSHKeyService: keys for git over SSH
+
+| Method                 | Access | Does                                               |
+| ---------------------- | ------ | -------------------------------------------------- |
+| `SSHKeyService/Add`    | write  | Lets a public key push and fetch the image recipes. Refused while no password is set. |
+| `SSHKeyService/List`   | read   | Lists the keys.                                    |
+| `SSHKeyService/Remove` | write  | Deletes a key.                                     |
+
+### SettingsService: the cluster's settings
+
+| Method                 | Access | Does                                               |
+| ---------------------- | ------ | -------------------------------------------------- |
+| `SettingsService/Get`  | read   | Returns the settings, among them the port of git over SSH. |
+| `SettingsService/Set`  | write  | Changes the settings named.                        |
+
 ### ClusterService: which cluster this is
 
 | Method                 | Access | Does                                                                         |

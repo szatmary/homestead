@@ -414,6 +414,337 @@ func (x *ServicesSynced) GetCreated() *timestamppb.Timestamp {
 	return nil
 }
 
+type RecipeServiceGitRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*RecipeServiceGitRequest_Start
+	//	*RecipeServiceGitRequest_Data
+	Message       isRecipeServiceGitRequest_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecipeServiceGitRequest) Reset() {
+	*x = RecipeServiceGitRequest{}
+	mi := &file_homestead_v1_services_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecipeServiceGitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecipeServiceGitRequest) ProtoMessage() {}
+
+func (x *RecipeServiceGitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecipeServiceGitRequest.ProtoReflect.Descriptor instead.
+func (*RecipeServiceGitRequest) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *RecipeServiceGitRequest) GetMessage() isRecipeServiceGitRequest_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *RecipeServiceGitRequest) GetStart() *GitStart {
+	if x != nil {
+		if x, ok := x.Message.(*RecipeServiceGitRequest_Start); ok {
+			return x.Start
+		}
+	}
+	return nil
+}
+
+func (x *RecipeServiceGitRequest) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Message.(*RecipeServiceGitRequest_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
+type isRecipeServiceGitRequest_Message interface {
+	isRecipeServiceGitRequest_Message()
+}
+
+type RecipeServiceGitRequest_Start struct {
+	Start *GitStart `protobuf:"bytes,1,opt,name=start,proto3,oneof"`
+}
+
+type RecipeServiceGitRequest_Data struct {
+	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
+}
+
+func (*RecipeServiceGitRequest_Start) isRecipeServiceGitRequest_Message() {}
+
+func (*RecipeServiceGitRequest_Data) isRecipeServiceGitRequest_Message() {}
+
+// GitStart begins one exchange with a repository.
+type GitStart struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Service       string                 `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`                            // git-upload-pack or git-receive-pack
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                                  // the recipe's name, an image repository's
+	GitProtocol   string                 `protobuf:"bytes,3,opt,name=git_protocol,json=gitProtocol,proto3" json:"git_protocol,omitempty"` // the client's GIT_PROTOCOL; empty for none
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitStart) Reset() {
+	*x = GitStart{}
+	mi := &file_homestead_v1_services_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitStart) ProtoMessage() {}
+
+func (x *GitStart) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitStart.ProtoReflect.Descriptor instead.
+func (*GitStart) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *GitStart) GetService() string {
+	if x != nil {
+		return x.Service
+	}
+	return ""
+}
+
+func (x *GitStart) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *GitStart) GetGitProtocol() string {
+	if x != nil {
+		return x.GitProtocol
+	}
+	return ""
+}
+
+type RecipeServiceGitResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*RecipeServiceGitResponse_Data
+	//	*RecipeServiceGitResponse_Done
+	Message       isRecipeServiceGitResponse_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RecipeServiceGitResponse) Reset() {
+	*x = RecipeServiceGitResponse{}
+	mi := &file_homestead_v1_services_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RecipeServiceGitResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RecipeServiceGitResponse) ProtoMessage() {}
+
+func (x *RecipeServiceGitResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RecipeServiceGitResponse.ProtoReflect.Descriptor instead.
+func (*RecipeServiceGitResponse) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RecipeServiceGitResponse) GetMessage() isRecipeServiceGitResponse_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *RecipeServiceGitResponse) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Message.(*RecipeServiceGitResponse_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
+func (x *RecipeServiceGitResponse) GetDone() *GitDone {
+	if x != nil {
+		if x, ok := x.Message.(*RecipeServiceGitResponse_Done); ok {
+			return x.Done
+		}
+	}
+	return nil
+}
+
+type isRecipeServiceGitResponse_Message interface {
+	isRecipeServiceGitResponse_Message()
+}
+
+type RecipeServiceGitResponse_Data struct {
+	Data []byte `protobuf:"bytes,1,opt,name=data,proto3,oneof"`
+}
+
+type RecipeServiceGitResponse_Done struct {
+	Done *GitDone `protobuf:"bytes,2,opt,name=done,proto3,oneof"`
+}
+
+func (*RecipeServiceGitResponse_Data) isRecipeServiceGitResponse_Message() {}
+
+func (*RecipeServiceGitResponse_Done) isRecipeServiceGitResponse_Message() {}
+
+// GitDone ends an exchange.
+type GitDone struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Error         string                 `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`   // why it failed; empty if it worked
+	Pushed        []*GitPushed           `protobuf:"bytes,2,rep,name=pushed,proto3" json:"pushed,omitempty"` // main and the tags a push moved, though others may have failed
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitDone) Reset() {
+	*x = GitDone{}
+	mi := &file_homestead_v1_services_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitDone) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitDone) ProtoMessage() {}
+
+func (x *GitDone) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitDone.ProtoReflect.Descriptor instead.
+func (*GitDone) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GitDone) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *GitDone) GetPushed() []*GitPushed {
+	if x != nil {
+		return x.Pushed
+	}
+	return nil
+}
+
+// GitPushed is a ref a push moved.
+type GitPushed struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ref           string                 `protobuf:"bytes,1,opt,name=ref,proto3" json:"ref,omitempty"`       // refs/heads/main or refs/tags/NAME
+	Commit        string                 `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"` // the commit it names, a tag object peeled: hex
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitPushed) Reset() {
+	*x = GitPushed{}
+	mi := &file_homestead_v1_services_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitPushed) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitPushed) ProtoMessage() {}
+
+func (x *GitPushed) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_services_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitPushed.ProtoReflect.Descriptor instead.
+func (*GitPushed) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *GitPushed) GetRef() string {
+	if x != nil {
+		return x.Ref
+	}
+	return ""
+}
+
+func (x *GitPushed) GetCommit() string {
+	if x != nil {
+		return x.Commit
+	}
+	return ""
+}
+
 type KVPutRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`         // the value's ID
@@ -424,7 +755,7 @@ type KVPutRequest struct {
 
 func (x *KVPutRequest) Reset() {
 	*x = KVPutRequest{}
-	mi := &file_homestead_v1_services_proto_msgTypes[6]
+	mi := &file_homestead_v1_services_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -436,7 +767,7 @@ func (x *KVPutRequest) String() string {
 func (*KVPutRequest) ProtoMessage() {}
 
 func (x *KVPutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[6]
+	mi := &file_homestead_v1_services_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -449,7 +780,7 @@ func (x *KVPutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVPutRequest.ProtoReflect.Descriptor instead.
 func (*KVPutRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{6}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *KVPutRequest) GetId() string {
@@ -474,7 +805,7 @@ type KVPutResponse struct {
 
 func (x *KVPutResponse) Reset() {
 	*x = KVPutResponse{}
-	mi := &file_homestead_v1_services_proto_msgTypes[7]
+	mi := &file_homestead_v1_services_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -486,7 +817,7 @@ func (x *KVPutResponse) String() string {
 func (*KVPutResponse) ProtoMessage() {}
 
 func (x *KVPutResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[7]
+	mi := &file_homestead_v1_services_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -499,7 +830,7 @@ func (x *KVPutResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVPutResponse.ProtoReflect.Descriptor instead.
 func (*KVPutResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{7}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{12}
 }
 
 type KVGetRequest struct {
@@ -511,7 +842,7 @@ type KVGetRequest struct {
 
 func (x *KVGetRequest) Reset() {
 	*x = KVGetRequest{}
-	mi := &file_homestead_v1_services_proto_msgTypes[8]
+	mi := &file_homestead_v1_services_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -523,7 +854,7 @@ func (x *KVGetRequest) String() string {
 func (*KVGetRequest) ProtoMessage() {}
 
 func (x *KVGetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[8]
+	mi := &file_homestead_v1_services_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -536,7 +867,7 @@ func (x *KVGetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVGetRequest.ProtoReflect.Descriptor instead.
 func (*KVGetRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{8}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *KVGetRequest) GetId() string {
@@ -555,7 +886,7 @@ type KVGetResponse struct {
 
 func (x *KVGetResponse) Reset() {
 	*x = KVGetResponse{}
-	mi := &file_homestead_v1_services_proto_msgTypes[9]
+	mi := &file_homestead_v1_services_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -567,7 +898,7 @@ func (x *KVGetResponse) String() string {
 func (*KVGetResponse) ProtoMessage() {}
 
 func (x *KVGetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[9]
+	mi := &file_homestead_v1_services_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -580,7 +911,7 @@ func (x *KVGetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVGetResponse.ProtoReflect.Descriptor instead.
 func (*KVGetResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{9}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *KVGetResponse) GetSealed() []byte {
@@ -599,7 +930,7 @@ type KVDeleteRequest struct {
 
 func (x *KVDeleteRequest) Reset() {
 	*x = KVDeleteRequest{}
-	mi := &file_homestead_v1_services_proto_msgTypes[10]
+	mi := &file_homestead_v1_services_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -611,7 +942,7 @@ func (x *KVDeleteRequest) String() string {
 func (*KVDeleteRequest) ProtoMessage() {}
 
 func (x *KVDeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[10]
+	mi := &file_homestead_v1_services_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -624,7 +955,7 @@ func (x *KVDeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVDeleteRequest.ProtoReflect.Descriptor instead.
 func (*KVDeleteRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{10}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *KVDeleteRequest) GetId() string {
@@ -642,7 +973,7 @@ type KVDeleteResponse struct {
 
 func (x *KVDeleteResponse) Reset() {
 	*x = KVDeleteResponse{}
-	mi := &file_homestead_v1_services_proto_msgTypes[11]
+	mi := &file_homestead_v1_services_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -654,7 +985,7 @@ func (x *KVDeleteResponse) String() string {
 func (*KVDeleteResponse) ProtoMessage() {}
 
 func (x *KVDeleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[11]
+	mi := &file_homestead_v1_services_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -667,7 +998,7 @@ func (x *KVDeleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVDeleteResponse.ProtoReflect.Descriptor instead.
 func (*KVDeleteResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{11}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{16}
 }
 
 type KVListRequest struct {
@@ -678,7 +1009,7 @@ type KVListRequest struct {
 
 func (x *KVListRequest) Reset() {
 	*x = KVListRequest{}
-	mi := &file_homestead_v1_services_proto_msgTypes[12]
+	mi := &file_homestead_v1_services_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -690,7 +1021,7 @@ func (x *KVListRequest) String() string {
 func (*KVListRequest) ProtoMessage() {}
 
 func (x *KVListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[12]
+	mi := &file_homestead_v1_services_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -703,7 +1034,7 @@ func (x *KVListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVListRequest.ProtoReflect.Descriptor instead.
 func (*KVListRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{12}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{17}
 }
 
 type KVListResponse struct {
@@ -715,7 +1046,7 @@ type KVListResponse struct {
 
 func (x *KVListResponse) Reset() {
 	*x = KVListResponse{}
-	mi := &file_homestead_v1_services_proto_msgTypes[13]
+	mi := &file_homestead_v1_services_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -727,7 +1058,7 @@ func (x *KVListResponse) String() string {
 func (*KVListResponse) ProtoMessage() {}
 
 func (x *KVListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[13]
+	mi := &file_homestead_v1_services_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -740,7 +1071,7 @@ func (x *KVListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KVListResponse.ProtoReflect.Descriptor instead.
 func (*KVListResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{13}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *KVListResponse) GetIds() []string {
@@ -767,7 +1098,7 @@ type LogAppendRequest struct {
 
 func (x *LogAppendRequest) Reset() {
 	*x = LogAppendRequest{}
-	mi := &file_homestead_v1_services_proto_msgTypes[14]
+	mi := &file_homestead_v1_services_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -779,7 +1110,7 @@ func (x *LogAppendRequest) String() string {
 func (*LogAppendRequest) ProtoMessage() {}
 
 func (x *LogAppendRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[14]
+	mi := &file_homestead_v1_services_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -792,7 +1123,7 @@ func (x *LogAppendRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogAppendRequest.ProtoReflect.Descriptor instead.
 func (*LogAppendRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{14}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *LogAppendRequest) GetOwner() *LogOwner {
@@ -831,7 +1162,7 @@ type LogAppendResponse struct {
 
 func (x *LogAppendResponse) Reset() {
 	*x = LogAppendResponse{}
-	mi := &file_homestead_v1_services_proto_msgTypes[15]
+	mi := &file_homestead_v1_services_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -843,7 +1174,7 @@ func (x *LogAppendResponse) String() string {
 func (*LogAppendResponse) ProtoMessage() {}
 
 func (x *LogAppendResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[15]
+	mi := &file_homestead_v1_services_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +1187,7 @@ func (x *LogAppendResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogAppendResponse.ProtoReflect.Descriptor instead.
 func (*LogAppendResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{15}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{20}
 }
 
 type LogReadRequest struct {
@@ -870,7 +1201,7 @@ type LogReadRequest struct {
 
 func (x *LogReadRequest) Reset() {
 	*x = LogReadRequest{}
-	mi := &file_homestead_v1_services_proto_msgTypes[16]
+	mi := &file_homestead_v1_services_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -882,7 +1213,7 @@ func (x *LogReadRequest) String() string {
 func (*LogReadRequest) ProtoMessage() {}
 
 func (x *LogReadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[16]
+	mi := &file_homestead_v1_services_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -895,7 +1226,7 @@ func (x *LogReadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogReadRequest.ProtoReflect.Descriptor instead.
 func (*LogReadRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{16}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *LogReadRequest) GetOwner() *LogOwner {
@@ -929,7 +1260,7 @@ type LogReadResponse struct {
 
 func (x *LogReadResponse) Reset() {
 	*x = LogReadResponse{}
-	mi := &file_homestead_v1_services_proto_msgTypes[17]
+	mi := &file_homestead_v1_services_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -941,7 +1272,7 @@ func (x *LogReadResponse) String() string {
 func (*LogReadResponse) ProtoMessage() {}
 
 func (x *LogReadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[17]
+	mi := &file_homestead_v1_services_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -954,7 +1285,7 @@ func (x *LogReadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogReadResponse.ProtoReflect.Descriptor instead.
 func (*LogReadResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{17}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *LogReadResponse) GetLines() []*LogLine {
@@ -979,7 +1310,7 @@ type LogListRequest struct {
 
 func (x *LogListRequest) Reset() {
 	*x = LogListRequest{}
-	mi := &file_homestead_v1_services_proto_msgTypes[18]
+	mi := &file_homestead_v1_services_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -991,7 +1322,7 @@ func (x *LogListRequest) String() string {
 func (*LogListRequest) ProtoMessage() {}
 
 func (x *LogListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[18]
+	mi := &file_homestead_v1_services_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1004,7 +1335,7 @@ func (x *LogListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogListRequest.ProtoReflect.Descriptor instead.
 func (*LogListRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{18}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{23}
 }
 
 type LogListResponse struct {
@@ -1016,7 +1347,7 @@ type LogListResponse struct {
 
 func (x *LogListResponse) Reset() {
 	*x = LogListResponse{}
-	mi := &file_homestead_v1_services_proto_msgTypes[19]
+	mi := &file_homestead_v1_services_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1028,7 +1359,7 @@ func (x *LogListResponse) String() string {
 func (*LogListResponse) ProtoMessage() {}
 
 func (x *LogListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[19]
+	mi := &file_homestead_v1_services_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1041,7 +1372,7 @@ func (x *LogListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogListResponse.ProtoReflect.Descriptor instead.
 func (*LogListResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{19}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *LogListResponse) GetOwners() []*LogOwner {
@@ -1060,7 +1391,7 @@ type LogDeleteRequest struct {
 
 func (x *LogDeleteRequest) Reset() {
 	*x = LogDeleteRequest{}
-	mi := &file_homestead_v1_services_proto_msgTypes[20]
+	mi := &file_homestead_v1_services_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1072,7 +1403,7 @@ func (x *LogDeleteRequest) String() string {
 func (*LogDeleteRequest) ProtoMessage() {}
 
 func (x *LogDeleteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[20]
+	mi := &file_homestead_v1_services_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1085,7 +1416,7 @@ func (x *LogDeleteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogDeleteRequest.ProtoReflect.Descriptor instead.
 func (*LogDeleteRequest) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{20}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *LogDeleteRequest) GetOwner() *LogOwner {
@@ -1103,7 +1434,7 @@ type LogDeleteResponse struct {
 
 func (x *LogDeleteResponse) Reset() {
 	*x = LogDeleteResponse{}
-	mi := &file_homestead_v1_services_proto_msgTypes[21]
+	mi := &file_homestead_v1_services_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1115,7 +1446,7 @@ func (x *LogDeleteResponse) String() string {
 func (*LogDeleteResponse) ProtoMessage() {}
 
 func (x *LogDeleteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_services_proto_msgTypes[21]
+	mi := &file_homestead_v1_services_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1128,7 +1459,7 @@ func (x *LogDeleteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogDeleteResponse.ProtoReflect.Descriptor instead.
 func (*LogDeleteResponse) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_services_proto_rawDescGZIP(), []int{21}
+	return file_homestead_v1_services_proto_rawDescGZIP(), []int{26}
 }
 
 var File_homestead_v1_services_proto protoreflect.FileDescriptor
@@ -1165,7 +1496,25 @@ const file_homestead_v1_services_proto_rawDesc = "" +
 	"\x06copies\x18\b \x03(\tR\x06copies\x12\x18\n" +
 	"\acallers\x18\t \x03(\tR\acallers\x124\n" +
 	"\acreated\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"6\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"j\n" +
+	"\x17RecipeServiceGitRequest\x12.\n" +
+	"\x05start\x18\x01 \x01(\v2\x16.homestead.v1.GitStartH\x00R\x05start\x12\x14\n" +
+	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\t\n" +
+	"\amessage\"[\n" +
+	"\bGitStart\x12\x18\n" +
+	"\aservice\x18\x01 \x01(\tR\aservice\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12!\n" +
+	"\fgit_protocol\x18\x03 \x01(\tR\vgitProtocol\"h\n" +
+	"\x18RecipeServiceGitResponse\x12\x14\n" +
+	"\x04data\x18\x01 \x01(\fH\x00R\x04data\x12+\n" +
+	"\x04done\x18\x02 \x01(\v2\x15.homestead.v1.GitDoneH\x00R\x04doneB\t\n" +
+	"\amessage\"P\n" +
+	"\aGitDone\x12\x14\n" +
+	"\x05error\x18\x01 \x01(\tR\x05error\x12/\n" +
+	"\x06pushed\x18\x02 \x03(\v2\x17.homestead.v1.GitPushedR\x06pushed\"5\n" +
+	"\tGitPushed\x12\x10\n" +
+	"\x03ref\x18\x01 \x01(\tR\x03ref\x12\x16\n" +
+	"\x06commit\x18\x02 \x01(\tR\x06commit\"6\n" +
 	"\fKVPutRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06sealed\x18\x02 \x01(\fR\x06sealed\"\x0f\n" +
@@ -1214,7 +1563,9 @@ const file_homestead_v1_services_proto_rawDesc = "" +
 	"\x06Append\x12\x1e.homestead.v1.LogAppendRequest\x1a\x1f.homestead.v1.LogAppendResponse\x12C\n" +
 	"\x04Read\x12\x1c.homestead.v1.LogReadRequest\x1a\x1d.homestead.v1.LogReadResponse\x12C\n" +
 	"\x04List\x12\x1c.homestead.v1.LogListRequest\x1a\x1d.homestead.v1.LogListResponse\x12I\n" +
-	"\x06Delete\x12\x1e.homestead.v1.LogDeleteRequest\x1a\x1f.homestead.v1.LogDeleteResponseB\xae\x01\n" +
+	"\x06Delete\x12\x1e.homestead.v1.LogDeleteRequest\x1a\x1f.homestead.v1.LogDeleteResponse2i\n" +
+	"\rRecipeService\x12X\n" +
+	"\x03Git\x12%.homestead.v1.RecipeServiceGitRequest\x1a&.homestead.v1.RecipeServiceGitResponse(\x010\x01B\xae\x01\n" +
 	"\x10com.homestead.v1B\rServicesProtoP\x01Z:github.com/szatmary/homestead/gen/homestead/v1;homesteadv1\xa2\x02\x03HXX\xaa\x02\fHomestead.V1\xca\x02\fHomestead\\V1\xe2\x02\x18Homestead\\V1\\GPBMetadata\xea\x02\rHomestead::V1b\x06proto3"
 
 var (
@@ -1229,73 +1580,83 @@ func file_homestead_v1_services_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_services_proto_rawDescData
 }
 
-var file_homestead_v1_services_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_homestead_v1_services_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_homestead_v1_services_proto_goTypes = []any{
-	(*ServicesStatusRequest)(nil),  // 0: homestead.v1.ServicesStatusRequest
-	(*ServicesStatusResponse)(nil), // 1: homestead.v1.ServicesStatusResponse
-	(*SetSyncedRequest)(nil),       // 2: homestead.v1.SetSyncedRequest
-	(*ServicesErased)(nil),         // 3: homestead.v1.ServicesErased
-	(*SetSyncedResponse)(nil),      // 4: homestead.v1.SetSyncedResponse
-	(*ServicesSynced)(nil),         // 5: homestead.v1.ServicesSynced
-	(*KVPutRequest)(nil),           // 6: homestead.v1.KVPutRequest
-	(*KVPutResponse)(nil),          // 7: homestead.v1.KVPutResponse
-	(*KVGetRequest)(nil),           // 8: homestead.v1.KVGetRequest
-	(*KVGetResponse)(nil),          // 9: homestead.v1.KVGetResponse
-	(*KVDeleteRequest)(nil),        // 10: homestead.v1.KVDeleteRequest
-	(*KVDeleteResponse)(nil),       // 11: homestead.v1.KVDeleteResponse
-	(*KVListRequest)(nil),          // 12: homestead.v1.KVListRequest
-	(*KVListResponse)(nil),         // 13: homestead.v1.KVListResponse
-	(*LogAppendRequest)(nil),       // 14: homestead.v1.LogAppendRequest
-	(*LogAppendResponse)(nil),      // 15: homestead.v1.LogAppendResponse
-	(*LogReadRequest)(nil),         // 16: homestead.v1.LogReadRequest
-	(*LogReadResponse)(nil),        // 17: homestead.v1.LogReadResponse
-	(*LogListRequest)(nil),         // 18: homestead.v1.LogListRequest
-	(*LogListResponse)(nil),        // 19: homestead.v1.LogListResponse
-	(*LogDeleteRequest)(nil),       // 20: homestead.v1.LogDeleteRequest
-	(*LogDeleteResponse)(nil),      // 21: homestead.v1.LogDeleteResponse
-	(*HeartbeatMirror)(nil),        // 22: homestead.v1.HeartbeatMirror
-	(*timestamppb.Timestamp)(nil),  // 23: google.protobuf.Timestamp
-	(*LogOwner)(nil),               // 24: homestead.v1.LogOwner
-	(*LogLine)(nil),                // 25: homestead.v1.LogLine
+	(*ServicesStatusRequest)(nil),    // 0: homestead.v1.ServicesStatusRequest
+	(*ServicesStatusResponse)(nil),   // 1: homestead.v1.ServicesStatusResponse
+	(*SetSyncedRequest)(nil),         // 2: homestead.v1.SetSyncedRequest
+	(*ServicesErased)(nil),           // 3: homestead.v1.ServicesErased
+	(*SetSyncedResponse)(nil),        // 4: homestead.v1.SetSyncedResponse
+	(*ServicesSynced)(nil),           // 5: homestead.v1.ServicesSynced
+	(*RecipeServiceGitRequest)(nil),  // 6: homestead.v1.RecipeServiceGitRequest
+	(*GitStart)(nil),                 // 7: homestead.v1.GitStart
+	(*RecipeServiceGitResponse)(nil), // 8: homestead.v1.RecipeServiceGitResponse
+	(*GitDone)(nil),                  // 9: homestead.v1.GitDone
+	(*GitPushed)(nil),                // 10: homestead.v1.GitPushed
+	(*KVPutRequest)(nil),             // 11: homestead.v1.KVPutRequest
+	(*KVPutResponse)(nil),            // 12: homestead.v1.KVPutResponse
+	(*KVGetRequest)(nil),             // 13: homestead.v1.KVGetRequest
+	(*KVGetResponse)(nil),            // 14: homestead.v1.KVGetResponse
+	(*KVDeleteRequest)(nil),          // 15: homestead.v1.KVDeleteRequest
+	(*KVDeleteResponse)(nil),         // 16: homestead.v1.KVDeleteResponse
+	(*KVListRequest)(nil),            // 17: homestead.v1.KVListRequest
+	(*KVListResponse)(nil),           // 18: homestead.v1.KVListResponse
+	(*LogAppendRequest)(nil),         // 19: homestead.v1.LogAppendRequest
+	(*LogAppendResponse)(nil),        // 20: homestead.v1.LogAppendResponse
+	(*LogReadRequest)(nil),           // 21: homestead.v1.LogReadRequest
+	(*LogReadResponse)(nil),          // 22: homestead.v1.LogReadResponse
+	(*LogListRequest)(nil),           // 23: homestead.v1.LogListRequest
+	(*LogListResponse)(nil),          // 24: homestead.v1.LogListResponse
+	(*LogDeleteRequest)(nil),         // 25: homestead.v1.LogDeleteRequest
+	(*LogDeleteResponse)(nil),        // 26: homestead.v1.LogDeleteResponse
+	(*HeartbeatMirror)(nil),          // 27: homestead.v1.HeartbeatMirror
+	(*timestamppb.Timestamp)(nil),    // 28: google.protobuf.Timestamp
+	(*LogOwner)(nil),                 // 29: homestead.v1.LogOwner
+	(*LogLine)(nil),                  // 30: homestead.v1.LogLine
 }
 var file_homestead_v1_services_proto_depIdxs = []int32{
-	22, // 0: homestead.v1.ServicesStatusResponse.positions:type_name -> homestead.v1.HeartbeatMirror
+	27, // 0: homestead.v1.ServicesStatusResponse.positions:type_name -> homestead.v1.HeartbeatMirror
 	5,  // 1: homestead.v1.SetSyncedRequest.folders:type_name -> homestead.v1.ServicesSynced
 	3,  // 2: homestead.v1.SetSyncedRequest.erased:type_name -> homestead.v1.ServicesErased
-	23, // 3: homestead.v1.ServicesErased.created:type_name -> google.protobuf.Timestamp
-	23, // 4: homestead.v1.ServicesSynced.created:type_name -> google.protobuf.Timestamp
-	24, // 5: homestead.v1.LogAppendRequest.owner:type_name -> homestead.v1.LogOwner
-	25, // 6: homestead.v1.LogAppendRequest.lines:type_name -> homestead.v1.LogLine
-	24, // 7: homestead.v1.LogReadRequest.owner:type_name -> homestead.v1.LogOwner
-	23, // 8: homestead.v1.LogReadRequest.before:type_name -> google.protobuf.Timestamp
-	25, // 9: homestead.v1.LogReadResponse.lines:type_name -> homestead.v1.LogLine
-	24, // 10: homestead.v1.LogListResponse.owners:type_name -> homestead.v1.LogOwner
-	24, // 11: homestead.v1.LogDeleteRequest.owner:type_name -> homestead.v1.LogOwner
-	0,  // 12: homestead.v1.ServicesService.Status:input_type -> homestead.v1.ServicesStatusRequest
-	2,  // 13: homestead.v1.ServicesService.SetSynced:input_type -> homestead.v1.SetSyncedRequest
-	6,  // 14: homestead.v1.KVService.Put:input_type -> homestead.v1.KVPutRequest
-	8,  // 15: homestead.v1.KVService.Get:input_type -> homestead.v1.KVGetRequest
-	10, // 16: homestead.v1.KVService.Delete:input_type -> homestead.v1.KVDeleteRequest
-	12, // 17: homestead.v1.KVService.List:input_type -> homestead.v1.KVListRequest
-	14, // 18: homestead.v1.LogService.Append:input_type -> homestead.v1.LogAppendRequest
-	16, // 19: homestead.v1.LogService.Read:input_type -> homestead.v1.LogReadRequest
-	18, // 20: homestead.v1.LogService.List:input_type -> homestead.v1.LogListRequest
-	20, // 21: homestead.v1.LogService.Delete:input_type -> homestead.v1.LogDeleteRequest
-	1,  // 22: homestead.v1.ServicesService.Status:output_type -> homestead.v1.ServicesStatusResponse
-	4,  // 23: homestead.v1.ServicesService.SetSynced:output_type -> homestead.v1.SetSyncedResponse
-	7,  // 24: homestead.v1.KVService.Put:output_type -> homestead.v1.KVPutResponse
-	9,  // 25: homestead.v1.KVService.Get:output_type -> homestead.v1.KVGetResponse
-	11, // 26: homestead.v1.KVService.Delete:output_type -> homestead.v1.KVDeleteResponse
-	13, // 27: homestead.v1.KVService.List:output_type -> homestead.v1.KVListResponse
-	15, // 28: homestead.v1.LogService.Append:output_type -> homestead.v1.LogAppendResponse
-	17, // 29: homestead.v1.LogService.Read:output_type -> homestead.v1.LogReadResponse
-	19, // 30: homestead.v1.LogService.List:output_type -> homestead.v1.LogListResponse
-	21, // 31: homestead.v1.LogService.Delete:output_type -> homestead.v1.LogDeleteResponse
-	22, // [22:32] is the sub-list for method output_type
-	12, // [12:22] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	28, // 3: homestead.v1.ServicesErased.created:type_name -> google.protobuf.Timestamp
+	28, // 4: homestead.v1.ServicesSynced.created:type_name -> google.protobuf.Timestamp
+	7,  // 5: homestead.v1.RecipeServiceGitRequest.start:type_name -> homestead.v1.GitStart
+	9,  // 6: homestead.v1.RecipeServiceGitResponse.done:type_name -> homestead.v1.GitDone
+	10, // 7: homestead.v1.GitDone.pushed:type_name -> homestead.v1.GitPushed
+	29, // 8: homestead.v1.LogAppendRequest.owner:type_name -> homestead.v1.LogOwner
+	30, // 9: homestead.v1.LogAppendRequest.lines:type_name -> homestead.v1.LogLine
+	29, // 10: homestead.v1.LogReadRequest.owner:type_name -> homestead.v1.LogOwner
+	28, // 11: homestead.v1.LogReadRequest.before:type_name -> google.protobuf.Timestamp
+	30, // 12: homestead.v1.LogReadResponse.lines:type_name -> homestead.v1.LogLine
+	29, // 13: homestead.v1.LogListResponse.owners:type_name -> homestead.v1.LogOwner
+	29, // 14: homestead.v1.LogDeleteRequest.owner:type_name -> homestead.v1.LogOwner
+	0,  // 15: homestead.v1.ServicesService.Status:input_type -> homestead.v1.ServicesStatusRequest
+	2,  // 16: homestead.v1.ServicesService.SetSynced:input_type -> homestead.v1.SetSyncedRequest
+	11, // 17: homestead.v1.KVService.Put:input_type -> homestead.v1.KVPutRequest
+	13, // 18: homestead.v1.KVService.Get:input_type -> homestead.v1.KVGetRequest
+	15, // 19: homestead.v1.KVService.Delete:input_type -> homestead.v1.KVDeleteRequest
+	17, // 20: homestead.v1.KVService.List:input_type -> homestead.v1.KVListRequest
+	19, // 21: homestead.v1.LogService.Append:input_type -> homestead.v1.LogAppendRequest
+	21, // 22: homestead.v1.LogService.Read:input_type -> homestead.v1.LogReadRequest
+	23, // 23: homestead.v1.LogService.List:input_type -> homestead.v1.LogListRequest
+	25, // 24: homestead.v1.LogService.Delete:input_type -> homestead.v1.LogDeleteRequest
+	6,  // 25: homestead.v1.RecipeService.Git:input_type -> homestead.v1.RecipeServiceGitRequest
+	1,  // 26: homestead.v1.ServicesService.Status:output_type -> homestead.v1.ServicesStatusResponse
+	4,  // 27: homestead.v1.ServicesService.SetSynced:output_type -> homestead.v1.SetSyncedResponse
+	12, // 28: homestead.v1.KVService.Put:output_type -> homestead.v1.KVPutResponse
+	14, // 29: homestead.v1.KVService.Get:output_type -> homestead.v1.KVGetResponse
+	16, // 30: homestead.v1.KVService.Delete:output_type -> homestead.v1.KVDeleteResponse
+	18, // 31: homestead.v1.KVService.List:output_type -> homestead.v1.KVListResponse
+	20, // 32: homestead.v1.LogService.Append:output_type -> homestead.v1.LogAppendResponse
+	22, // 33: homestead.v1.LogService.Read:output_type -> homestead.v1.LogReadResponse
+	24, // 34: homestead.v1.LogService.List:output_type -> homestead.v1.LogListResponse
+	26, // 35: homestead.v1.LogService.Delete:output_type -> homestead.v1.LogDeleteResponse
+	8,  // 36: homestead.v1.RecipeService.Git:output_type -> homestead.v1.RecipeServiceGitResponse
+	26, // [26:37] is the sub-list for method output_type
+	15, // [15:26] is the sub-list for method input_type
+	15, // [15:15] is the sub-list for extension type_name
+	15, // [15:15] is the sub-list for extension extendee
+	0,  // [0:15] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_services_proto_init() }
@@ -1306,16 +1667,24 @@ func file_homestead_v1_services_proto_init() {
 	file_homestead_v1_peer_proto_init()
 	file_homestead_v1_records_proto_init()
 	file_homestead_v1_services_proto_msgTypes[1].OneofWrappers = []any{}
-	file_homestead_v1_services_proto_msgTypes[16].OneofWrappers = []any{}
+	file_homestead_v1_services_proto_msgTypes[6].OneofWrappers = []any{
+		(*RecipeServiceGitRequest_Start)(nil),
+		(*RecipeServiceGitRequest_Data)(nil),
+	}
+	file_homestead_v1_services_proto_msgTypes[8].OneofWrappers = []any{
+		(*RecipeServiceGitResponse_Data)(nil),
+		(*RecipeServiceGitResponse_Done)(nil),
+	}
+	file_homestead_v1_services_proto_msgTypes[21].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_services_proto_rawDesc), len(file_homestead_v1_services_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   27,
 			NumExtensions: 0,
-			NumServices:   3,
+			NumServices:   4,
 		},
 		GoTypes:           file_homestead_v1_services_proto_goTypes,
 		DependencyIndexes: file_homestead_v1_services_proto_depIdxs,
