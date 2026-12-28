@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"connectrpc.com/connect/v2"
+	"github.com/go-git/go-billy/v6"
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -230,16 +231,27 @@ func (s *recipeService) Delete(_ context.Context, req *pb.RecipesServiceDeleteRe
 	}
 	// The records first: a deletion cut short is called again, and the
 	// recipe is there still to delete.
-	err = repositories.Delete(req.GetName(), func() error {
-		for _, file := range []string{"build", "log", sourceFile, "."} {
-			if err := folder.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-		}
-		return nil
-	})
+	err = repositories.Delete(req.GetName(), func() error { return removeRecords(folder) })
 	if err != nil {
 		return nil, recipeError(req.GetName(), err)
 	}
 	return &pb.RecipesServiceDeleteResponse{}, nil
+}
+
+// removeRecords removes a recipe's folder of records, with every file in it:
+// a crash can leave one of another name there (folderFS.Create).
+func removeRecords(folder billy.Filesystem) error {
+	entries, err := folder.ReadDir(".")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := folder.Remove(e.Name()); err != nil {
+			return err
+		}
+	}
+	return folder.Remove(".")
 }

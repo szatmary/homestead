@@ -38,6 +38,10 @@ const (
 	// archived: a tree that names one folder many times over holds far more
 	// files than its repository has objects.
 	maxEntries = 100_000
+	// maxPathBytes is the most bytes of all the paths of such a tree
+	// together, which are held in memory: long names many folders deep make
+	// paths far longer than the objects that name them.
+	maxPathBytes = 8 << 20
 )
 
 // buildable are the platforms a .homestead file may name.
@@ -202,10 +206,10 @@ func (r *Repos) Archive(ctx context.Context, name, commit string, out io.Writer)
 }
 
 // walk calls visit with each entry of tree, each folder before what it
-// holds. A tree of more than maxEntries entries, or with a name that is no
-// one file's, is a ContentError.
+// holds. A tree of more than maxEntries entries or maxPathBytes of paths, or
+// with a name that is no one file's, is a ContentError.
 func walk(st *filesystem.Storage, tree *object.Tree, visit func(entry) error) error {
-	seen := 0
+	seen, pathBytes := 0, 0
 	var within func(tree *object.Tree, prefix string) error
 	within = func(tree *object.Tree, prefix string) error {
 		for _, e := range tree.Entries {
@@ -214,6 +218,9 @@ func walk(st *filesystem.Storage, tree *object.Tree, visit func(entry) error) er
 			}
 			if seen++; seen > maxEntries {
 				return ContentError(fmt.Sprintf("more than %d files", maxEntries))
+			}
+			if pathBytes += len(prefix) + len(e.Name); pathBytes > maxPathBytes {
+				return ContentError(fmt.Sprintf("more than %d MiB of file names", maxPathBytes>>20))
 			}
 			p := prefix + e.Name
 			if err := visit(entry{path: p, mode: e.Mode, hash: e.Hash}); err != nil {

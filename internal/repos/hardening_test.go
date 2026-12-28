@@ -3,6 +3,7 @@ package repos_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
@@ -240,26 +241,7 @@ func TestCloneSendsNoDeltas(t *testing.T) {
 // A tree that names one folder many times over holds more files than can be
 // listed, from few objects.
 func TestRepeatedTreesAreCapped(t *testing.T) {
-	dir := t.TempDir()
-	r := repos.New(osfs.New(dir))
-	if err := r.Create("app"); err != nil {
-		t.Fatal(err)
-	}
-	st := filesystem.NewStorage(osfs.New(filepath.Join(dir, "app")), cache.NewObjectLRUDefault())
-	defer st.Close()
-	store := func(o interface {
-		Encode(plumbing.EncodedObject) error
-	}) plumbing.Hash {
-		encoded := st.NewEncodedObject()
-		if err := o.Encode(encoded); err != nil {
-			t.Fatal(err)
-		}
-		hash, err := st.SetEncodedObject(encoded)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return hash
-	}
+	r, st, store := treeRepo(t)
 	blob := st.NewEncodedObject()
 	blob.SetType(plumbing.BlobObject)
 	file, err := st.SetEncodedObject(blob)
@@ -280,6 +262,67 @@ func TestRepeatedTreesAreCapped(t *testing.T) {
 	tree.Entries = append([]object.TreeEntry{{Name: "Containerfile", Mode: filemode.Regular, Hash: file}}, tree.Entries...)
 	who := object.Signature{Name: "Test", Email: "test@example.com", When: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
 	commit := store(&object.Commit{Author: who, Committer: who, Message: "many\n", TreeHash: store(tree)})
+
+	var content repos.ContentError
+	if _, files, err := r.Files("app", commit.String()); !errors.As(err, &content) {
+		t.Errorf("Files = %d files, %v; want a ContentError", len(files), err)
+	}
+	var archived strings.Builder
+	if err := r.Archive(t.Context(), "app", commit.String(), &archived); !errors.As(err, &content) || archived.Len() != 0 {
+		t.Errorf("Archive wrote %d bytes, %v; want a ContentError and none", archived.Len(), err)
+	}
+}
+
+// encodable is an object as treeRepo's store takes it.
+type encodable interface {
+	Encode(plumbing.EncodedObject) error
+}
+
+// treeRepo returns repositories with an empty one, app, its storage, and what
+// stores an object in it.
+func treeRepo(t *testing.T) (*repos.Repos, *filesystem.Storage, func(encodable) plumbing.Hash) {
+	t.Helper()
+	dir := t.TempDir()
+	r := repos.New(osfs.New(dir))
+	if err := r.Create("app"); err != nil {
+		t.Fatal(err)
+	}
+	st := filesystem.NewStorage(osfs.New(filepath.Join(dir, "app")), cache.NewObjectLRUDefault())
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return r, st, func(o encodable) plumbing.Hash {
+		t.Helper()
+		encoded := st.NewEncodedObject()
+		if err := o.Encode(encoded); err != nil {
+			t.Fatal(err)
+		}
+		hash, err := st.SetEncodedObject(encoded)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+}
+
+// A tree of few files with very long names is refused too.
+func TestLongPathsAreCapped(t *testing.T) {
+	r, st, store := treeRepo(t)
+	blob := st.NewEncodedObject()
+	blob.SetType(plumbing.BlobObject)
+	file, err := st.SetEncodedObject(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := &object.Tree{Entries: []object.TreeEntry{{Name: "Containerfile", Mode: filemode.Regular, Hash: file}}}
+	for i := range 3000 {
+		name := fmt.Sprintf("x%04d%s", i, strings.Repeat("n", 4000))
+		tree.Entries = append(tree.Entries, object.TreeEntry{Name: name, Mode: filemode.Regular, Hash: file})
+	}
+	who := object.Signature{Name: "Test", Email: "test@example.com", When: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
+	commit := store(&object.Commit{Author: who, Committer: who, Message: "long\n", TreeHash: store(tree)})
 
 	var content repos.ContentError
 	if _, files, err := r.Files("app", commit.String()); !errors.As(err, &content) {

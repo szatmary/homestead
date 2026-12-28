@@ -150,11 +150,9 @@ func replaceFile(folder billy.Filesystem, name string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	// A file not closed is never renamed to name.
-	if _, err := file.Write(data); err != nil {
-		return err
-	}
-	return file.Close()
+	// A file whose write failed is removed as it closes (folderFS).
+	_, err = file.Write(data)
+	return errors.Join(err, file.Close())
 }
 
 func readFileOf(folder billy.Filesystem, name string) (data []byte, err error) {

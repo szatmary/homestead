@@ -120,14 +120,16 @@ func (r *Repos) create(name string) error {
 	if err := r.exists(name); !errors.Is(err, ErrNoRecipe) {
 		return err
 	}
-	st, err := r.storage(name, nil)
+	st, closes, err := r.checkedStorage(name)
 	if err != nil {
 		return err
 	}
-	if _, err := git.Init(st, git.WithDefaultBranch(plumbing.Main)); err != nil {
-		return errors.Join(fmt.Errorf("repos: make %s: %w", name, err), st.Close())
+	// HEAD, by which it exists, is written as it closes.
+	_, err = git.Init(st, git.WithDefaultBranch(plumbing.Main))
+	if err := errors.Join(err, closes.take(), st.Close()); err != nil {
+		return fmt.Errorf("repos: make %s: %w", name, err)
 	}
-	return st.Close()
+	return nil
 }
 
 func (r *Repos) upload(ctx context.Context, name, gitProtocol string, in io.Reader, out io.Writer) (err error) {

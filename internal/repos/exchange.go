@@ -115,12 +115,19 @@ type writable struct {
 // writableStorage returns the repository name for a push or a fetch, which
 // changes a ref while it holds what hold takes.
 func (r *Repos) writableStorage(name string, hold func() func()) (*writable, error) {
-	closes := &closeErrors{}
-	st, err := r.storage(name, func(f billy.Filesystem) billy.Filesystem { return checkedFS{Filesystem: f, closes: closes} })
+	st, closes, err := r.checkedStorage(name)
 	if err != nil {
 		return nil, err
 	}
 	return &writable{Storage: st, closes: closes, hold: hold}, nil
+}
+
+// checkedStorage returns the storage of the repository name, and the errors
+// of the files it closes, which go-git drops.
+func (r *Repos) checkedStorage(name string) (*filesystem.Storage, *closeErrors, error) {
+	closes := &closeErrors{}
+	st, err := r.storage(name, func(f billy.Filesystem) billy.Filesystem { return checkedFS{Filesystem: f, closes: closes} })
+	return st, closes, err
 }
 
 func (w *writable) change(change func() error) error {

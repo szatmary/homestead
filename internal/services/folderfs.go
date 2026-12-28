@@ -19,7 +19,9 @@ import (
 // read and write to update it in place (no ReadAndWriteCapability), so go-git
 // writes refs without locks. A file written is synced as it closes, which
 // returns once another copy has it too, and one made by Create appears
-// whole as it closes, or not at all.
+// whole as it closes, or not at all: it is written in f's root, so that one
+// a crash leaves is in no folder whose files are read as they are listed, as
+// those of a repository's refs/ are.
 type folderFS struct {
 	files syncedFiles
 	root  string // in the folder; "" for the folder itself
@@ -105,10 +107,10 @@ func (f folderFS) Open(name string) (billy.File, error) {
 	return f.OpenFile(name, os.O_RDONLY, 0)
 }
 
-// Create returns a new file, written under another name and renamed to name
-// as it closes.
+// Create returns a new file, written under another name in f's root and
+// renamed to name as it closes.
 func (f folderFS) Create(name string) (billy.File, error) {
-	temp, err := f.TempFile(path.Dir(name), "tmp_create_")
+	temp, err := f.TempFile(".", "tmp_create_")
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +156,7 @@ type folderFile struct {
 	writes   bool
 	offset   int64  // of the next Read or Write
 	renameTo string // the path it gets as it closes; empty for none
+	failed   error  // of a write: the file isn't whole
 	closed   bool
 }
 
@@ -181,7 +184,9 @@ func (f *folderFile) Read(p []byte) (int, error) {
 }
 
 func (f *folderFile) WriteAt(p []byte, off int64) (int, error) {
-	return (&writeFile{openFile: f.open, offset: off}).Write(p)
+	n, err := (&writeFile{openFile: f.open, offset: off}).Write(p)
+	f.failed = errors.Join(f.failed, err)
+	return n, err
 }
 
 func (f *folderFile) Write(p []byte) (int, error) {
@@ -214,23 +219,34 @@ func (f *folderFile) Seek(offset int64, whence int) (int64, error) {
 func (f *folderFile) Truncate(size int64) error {
 	n := uint64(size)
 	_, err := f.open.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_SETATTR, Setattr: &pb.FileSetattr{Size: &n}})
+	f.failed = errors.Join(f.failed, err)
 	return err
 }
 
-// Close syncs a file written, releases it, and gives one that Create made
-// its name, unless the sync failed.
+// Close syncs a file written and releases it. One that Create made then gets
+// its name, or, if a write, the sync or the renaming failed, is removed.
 func (f *folderFile) Close() error {
 	if f.closed {
 		return &fs.PathError{Op: "close", Path: f.name, Err: fs.ErrClosed}
 	}
 	f.closed = true
-	var err error
+	err := f.failed
 	if f.writes {
-		err = (&writeFile{openFile: f.open}).Sync()
+		err = errors.Join(err, (&writeFile{openFile: f.open}).Sync())
 	}
 	err = errors.Join(err, f.open.Close())
-	if err != nil || f.renameTo == "" {
+	if f.renameTo == "" {
 		return err
 	}
-	return f.open.files.Rename(f.path, f.renameTo)
+	if err == nil {
+		err = f.open.files.Rename(f.path, f.renameTo)
+	}
+	if err == nil {
+		return nil
+	}
+	// A renaming whose sync failed leaves no file under the first name.
+	if removed := f.open.files.Remove(f.path); !errors.Is(removed, fs.ErrNotExist) {
+		err = errors.Join(err, removed)
+	}
+	return err
 }
