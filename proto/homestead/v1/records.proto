@@ -94,6 +94,9 @@ message NodeRecord {
   // whose Podman works may be approved leader-eligible. Unset once the node
   // is approved, and for a joining node that sent none.
   PodmanCheck pending_podman = 13;
+  // Whether the node builds images, as the user set it; unset while they
+  // haven't, when it does if it is leader-eligible (records.Builds).
+  optional bool builds = 14;
 }
 
 // PodmanCheck is a joining node's Doctor check of Podman, as it reports it

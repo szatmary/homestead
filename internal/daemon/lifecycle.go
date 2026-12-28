@@ -80,13 +80,15 @@ type MemberChange struct {
 	Name *string
 	// Priority is the member's new priority, a valid one (rank.PriorityValue).
 	Priority *pb.Priority
+	// Builds is whether the member builds images.
+	Builds *bool
 }
 
 // check returns an error saying what is wrong with m, if anything: it changes
 // nothing, or a field it sets breaks its rule.
 func (m MemberChange) check() error {
-	if m.Name == nil && m.Priority == nil {
-		return errors.New("it sets neither a name nor a priority")
+	if m.Name == nil && m.Priority == nil && m.Builds == nil {
+		return errors.New("it sets neither a name, a priority nor builds")
 	}
 	if m.Name != nil {
 		if err := records.CheckName(*m.Name); err != nil {
@@ -139,6 +141,9 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 				}
 			}
 			current.Priority = *change.Priority
+		}
+		if change.Builds != nil {
+			current.Builds = change.Builds
 		}
 		return current, nil
 	}

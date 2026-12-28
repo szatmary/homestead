@@ -570,6 +570,7 @@ func TestNodeRemoveAndSetSayHowTheHandoffWent(t *testing.T) {
 		{args: []string{"node", "remove", id}, stdout: []string{"not yet confirmed", "no need to retry"}},
 		{args: []string{"node", "remove", id}, err: timedOut, exit: 1, stderr: []string{"timed out", "isn't removed", "retry", "the hand-off timed out after 30s"}},
 		{args: []string{"node", "set", id, "--priority", "never"}, confirmed: true, stdout: []string{"Changed node " + id}},
+		{args: []string{"node", "set", id, "--builds", "yes"}, confirmed: true, stdout: []string{"Changed node " + id}},
 		{args: []string{"node", "set", id, "--name", "attic"}, stdout: []string{"not yet confirmed", "no need to retry"}},
 		{args: []string{"node", "set", id, "--priority", "never"}, err: timedOut, exit: 1, stderr: []string{"timed out", "nothing changed", "retry", "the hand-off timed out after 30s"}},
 	} {
@@ -587,6 +588,15 @@ func TestNodeRemoveAndSetSayHowTheHandoffWent(t *testing.T) {
 		wantIn(t, what+"'s error", r.stderr, tc.stderr...)
 		wantNotIn(t, what+"'s error", r.stderr, "--force")
 	}
+}
+
+// node set --builds takes yes or no alone.
+func TestNodeSetBuildsRefusesOtherWords(t *testing.T) {
+	r := userOn(t, t.TempDir()).run("", "node", "set", "4f9d3a8e-7b1c-4f0e-9a2d-6c5b8e1f0a3d", "--builds", "maybe")
+	if r.code != 2 {
+		t.Errorf("--builds maybe = %v, want exit 2", r)
+	}
+	wantIn(t, "its error", r.stderr, "yes or no")
 }
 
 // node remove --force reaches the cluster; and a removal refused as a

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -20,6 +21,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/imagebuild"
 	"github.com/szatmary/homestead/internal/ociregistry"
+	"github.com/szatmary/homestead/internal/recipes"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
 )
@@ -88,6 +90,9 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 			continue // the sweep deleted it, emptied, since the catalog named it
 		}
 		for _, tag := range list.Tags {
+			if strings.HasPrefix(tag, recipes.BuildingPrefix) {
+				continue // a platform of a build under way
+			}
 			m, found, err := s.manifest(ctx, repo, tag)
 			if err != nil {
 				return nil, err

@@ -348,8 +348,8 @@ service NodesService {
   //   no valid session or token came with the call          Unauthenticated
   //   the token's scope does not allow the call             PermissionDenied
   rpc Remove(NodesServiceRemoveRequest) returns (NodesServiceRemoveResponse);
-  // Update changes an APPROVED node's display name, its priority, or both, in
-  // one write. A priority change can change the node's role, and demoting the
+  // Update changes an APPROVED node's display name, its priority, whether it
+  // builds images, or several of these, in one write. A priority change can change the node's role, and demoting the
   // leader hands off first. Access: write.
   //
   //   Outcome                                               Code
@@ -362,7 +362,7 @@ service NodesService {
   //   no APPROVED node has the id                           NotFound
   //   a malformed request: an id that is not a canonical    InvalidArgument
   //     UUID, a malformed name, an UNSPECIFIED priority,
-  //     or neither name nor priority set
+  //     or none of name, priority and builds set
   //   no leader is known                                    Unavailable
   //   no valid session or token came with the call          Unauthenticated
   //   the token's scope does not allow the call             PermissionDenied
@@ -491,6 +491,10 @@ message Node {
   // any node. Empty for a PENDING node, and for one the answering node has
   // not heard from since it started.
   repeated NodeDevice devices = 24;
+
+  // The node builds images: as the user set it (NodesService.Update), and
+  // otherwise if it is leader-eligible. False for a PENDING node.
+  bool builds = 25;
 }
 
 // NodeDevice is one row of a node's devices: a device, with its share if it
@@ -704,6 +708,7 @@ message NodesServiceUpdateRequest {
   string id = 1; // the APPROVED node's UUID, canonical text
   optional string name = 2; // the new display name: 1 to 64 bytes of UTF-8, with no control characters; unset keeps the name
   optional Priority priority = 3; // the new priority, never UNSPECIFIED; unset keeps the priority
+  optional bool builds = 4; // whether the node builds images; unset keeps it
 }
 
 message NodesServiceUpdateResponse {
@@ -864,8 +869,9 @@ message SharesServiceRemoveResponse {}
 // moves, their message saying why: try again.
 service ImagesService {
   // List lists every tag of every repository, sorted by repository, then
-  // tag, with the registry's size in all and the address to push to.
-  // Access: read.
+  // tag, with the registry's size in all and the address to push to. The
+  // tags a recipe's build holds its platforms under as it runs, which start
+  // "_building-", are left out. Access: read.
   rpc List(ImagesServiceListRequest) returns (ImagesServiceListResponse);
   // Remove deletes a tag. The space its image alone used is freed an hour
   // after the last push: the registry deletes what no tag names once
@@ -875,7 +881,7 @@ service ImagesService {
   // when the repository has no such tag.
   rpc Remove(ImagesServiceRemoveRequest) returns (ImagesServiceRemoveResponse);
   // Build builds the folder it is sent, with its Containerfile or
-  // Dockerfile, on a leader-eligible node of the platform's CPU type, and
+  // Dockerfile, on a build machine (Node.builds) of the platform's CPU type, and
   // puts the image in the registry under the tag, in place of any image the
   // tag named. The first request names the image, and each after it holds
   // the next bytes of a tar archive of the folder. The responses hold the
@@ -1447,4 +1453,24 @@ message WorkloadsServiceLogsRequest {
 message WorkloadsServiceLogsResponse {
   repeated LogLine lines = 1; // the next lines and marks, at most 500, each with its node_id
   bool more = 2; // there are, or may be, kept lines from before the call's first; on each message of its first lines
+}
+
+// RecipeBuild is one build of a recipe, an image recipe's git repository.
+message RecipeBuild {
+  // State is how a build stands.
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_RUNNING = 1;
+    STATE_BUILT = 2; // the image is in the registry under tag
+    STATE_FAILED = 3; // no image was made; error says why
+    STATE_INTERRUPTED = 4; // the leader that ran it stopped leading
+  }
+  string commit = 1; // the commit built: hex
+  string ref = 2; // refs/heads/main or refs/tags/NAME, which named it
+  string tag = 3; // the image's tag; empty if the build failed before it had one
+  State state = 4;
+  string error = 5; // why it failed, in one line
+  google.protobuf.Timestamp started = 6;
+  google.protobuf.Timestamp finished = 7; // unset while it runs
+  repeated string platforms = 8; // those it builds: linux/arm64, linux/amd64
 }

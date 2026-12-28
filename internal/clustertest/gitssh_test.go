@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"maps"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -14,6 +16,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/go-git/go-git/v6/plumbing"
+	"github.com/go-git/go-git/v6/plumbing/filemode"
 	"github.com/go-git/go-git/v6/plumbing/format/packfile"
 	"github.com/go-git/go-git/v6/plumbing/format/pktline"
 	"github.com/go-git/go-git/v6/plumbing/object"
@@ -152,6 +155,15 @@ func (c *Cluster) fetch(t *testing.T, n *Node, port, name string) (string, error
 // n, and returns the commit.
 func (c *Cluster) push(t *testing.T, n *Node, name string) string {
 	t.Helper()
+	commit, _ := c.pushFiles(t, n, name, plumbing.ZeroHash, nil)
+	return commit
+}
+
+// pushFiles pushes a commit of the files, by name, to main of the recipe
+// name, which is at old, through n, and returns the commit, and what the
+// pusher was told.
+func (c *Cluster) pushFiles(t *testing.T, n *Node, name string, old plumbing.Hash, files map[string]string) (string, string) {
+	t.Helper()
 	objects := memory.NewStorage()
 	store := func(o interface {
 		Encode(plumbing.EncodedObject) error
@@ -166,7 +178,26 @@ func (c *Cluster) push(t *testing.T, n *Node, name string) string {
 		}
 		return hash
 	}
-	tree := store(&object.Tree{})
+	root := &object.Tree{}
+	sent := []plumbing.Hash{}
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		blob := objects.NewEncodedObject()
+		blob.SetType(plumbing.BlobObject)
+		w, err := blob.Writer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, files[file]); err != nil {
+			t.Fatal(err)
+		}
+		hash, err := objects.SetEncodedObject(blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		root.Entries = append(root.Entries, object.TreeEntry{Name: file, Mode: filemode.Regular, Hash: hash})
+		sent = append(sent, hash)
+	}
+	tree := store(root)
 	who := object.Signature{Name: "Test", Email: "test@example.com", When: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)}
 	commit := store(&object.Commit{Author: who, Committer: who, Message: "one\n", TreeHash: tree})
 
@@ -177,14 +208,14 @@ func (c *Cluster) push(t *testing.T, n *Node, name string) string {
 	if _, err := r.advertised(); err != nil {
 		t.Fatalf("push: %v: %s", err, r.errOut.String())
 	}
-	command := plumbing.ZeroHash.String() + " " + commit.String() + " refs/heads/main\x00report-status\n"
+	command := old.String() + " " + commit.String() + " refs/heads/main\x00report-status\n"
 	if _, err := pktline.Writef(r.in, "%s", command); err != nil {
 		t.Fatal(err)
 	}
 	if err := pktline.WriteFlush(r.in); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := packfile.NewEncoder(r.in, objects, false).Encode([]plumbing.Hash{commit, tree}, 0); err != nil {
+	if _, err := packfile.NewEncoder(r.in, objects, false).Encode(append(sent, commit, tree), 0); err != nil {
 		t.Fatal(err)
 	}
 	_ = r.in.Close()
@@ -195,7 +226,7 @@ func (c *Cluster) push(t *testing.T, n *Node, name string) string {
 	if err := r.done(); err != nil {
 		t.Fatalf("push: %v", err)
 	}
-	return commit.String()
+	return commit.String(), r.errOut.String()
 }
 
 // A push through a worker reaches the copy in charge, and a fetch through

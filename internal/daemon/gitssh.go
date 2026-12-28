@@ -185,8 +185,9 @@ func (c *Core) serveSSH(ctx context.Context, conn net.Conn) error {
 	})
 }
 
-// runGit runs cmd in this node's services, over in and out.
-func (c *Core) runGit(ctx context.Context, cmd gitssh.Command, in io.Reader, out, _ io.Writer) error {
+// runGit runs cmd in this node's services, over in and out, and tells the
+// leader of what a push moved, saying so on errOut.
+func (c *Core) runGit(ctx context.Context, cmd gitssh.Command, in io.Reader, out, errOut io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// The services' client, without a limit on how long a call takes.
@@ -235,6 +236,7 @@ func (c *Core) runGit(ctx context.Context, cmd gitssh.Command, in io.Reader, out
 			return c.gitFailed(cmd, err)
 		}
 		if done := resp.GetDone(); done != nil {
+			c.tellPushed(ctx, cmd.Name, done.GetPushed(), errOut)
 			if done.GetError() != "" {
 				return errors.New(done.GetError())
 			}

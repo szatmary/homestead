@@ -36,7 +36,7 @@ func (s imagesService) Build(ctx context.Context, stream pbconnect.ImagesService
 		if !ok {
 			return "", connect.Errorf(connect.CodeInvalidArgument, "the platform is linux/arm64 or linux/amd64, not %s", req.Platform)
 		}
-		node, err := s.nodeToBuild(arch)
+		node, err := BuildNode(s.node, arch)
 		if err != nil {
 			return "", err
 		}
@@ -44,30 +44,21 @@ func (s imagesService) Build(ctx context.Context, stream pbconnect.ImagesService
 	})
 }
 
-// nodeToBuild returns the node that builds for arch: a connected
-// leader-eligible one of that CPU type, whatever its system, as a Mac builds
-// in its Podman machine; this node, if it is one. It is FailedPrecondition
-// if there is none.
-func (s imagesService) nodeToBuild(arch string) (uuid.UUID, error) {
-	nodes, err := records.Nodes(s.node.Store())
+// BuildNode returns the build machine of the CPU type arch that is this node
+// or connected to it, as node sees them (records.BuildNode). It is
+// FailedPrecondition if there is none.
+func BuildNode(node Node, arch string) (uuid.UUID, error) {
+	nodes, err := records.Nodes(node.Store())
 	if err != nil {
 		return uuid.Nil, err
 	}
-	self := s.node.ID()
-	connected := map[uuid.UUID]bool{self: true}
-	for _, p := range s.node.Table().Connected() {
-		connected[p.From] = true
+	var connected []uuid.UUID
+	for _, p := range node.Table().Connected() {
+		connected = append(connected, p.From)
 	}
-	var node uuid.UUID
-	for _, rec := range nodes {
-		// records.Nodes checked that the id is a UUID in canonical form.
-		id := uuid.MustParse(rec.GetId())
-		if records.IsReplicator(rec) && rec.GetFacts().GetArch() == arch && connected[id] && node != self {
-			node = id
-		}
-	}
-	if node == uuid.Nil {
+	id, ok := records.BuildNode(nodes, arch, node.ID(), connected)
+	if !ok {
 		return uuid.Nil, connect.Errorf(connect.CodeFailedPrecondition, "no %s node can build", arch)
 	}
-	return node, nil
+	return id, nil
 }

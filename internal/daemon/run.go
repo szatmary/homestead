@@ -191,6 +191,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("replication", func() error { return c.replicate(ctx, h) })
 		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
 		tasks.start("the placer", func() error { return c.runPlacer(ctx) })
+		tasks.start("recipe builds", func() error { return c.runRecipeBuilds(ctx) })
 		tasks.start("the secret store's sweep", func() error { return c.newKVSweep(h.store).run(ctx) })
 		tasks.start("the kept logs' sweep", func() error { return c.newLogSweep().run(ctx) })
 		tasks.start("the platform reader", func() error { return c.runPlatformReader(ctx) })
@@ -394,15 +395,16 @@ func (c *Core) heartbeatReady(ctx context.Context) bool {
 // (storePeerService).
 func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.PeerServiceHandler {
 	if h == nil {
-		return workerPeerService{peerLogs: peerLogs{c}, id: c.id.ID, runner: runner, joins: c.joins}
+		return workerPeerService{peerLogs: peerLogs{c}, peerBuilds: peerBuilds{c}, id: c.id.ID, runner: runner, joins: c.joins}
 	}
 	return storePeerService{
-		peerLogs:   peerLogs{c},
-		peerBuilds: peerBuilds{c},
-		peerGit:    peerGit{c},
-		Server:     replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
-		runner:     runner,
-		joins:      c.joins,
+		peerLogs:    peerLogs{c},
+		peerBuilds:  peerBuilds{c},
+		peerGit:     peerGit{c},
+		peerRecipes: peerRecipes{c},
+		Server:      replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
+		runner:      runner,
+		joins:       c.joins,
 	}
 }
 
@@ -509,11 +511,12 @@ func (r *workRun) stop() {
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
 // Members, SecretValue, Leave, MoveSyncedOff, and IssueSetupCode; Log and
-// KeepLog; BuildImage; and GitSSH.
+// KeepLog; BuildImage; GitSSH; and RecipePushed.
 type storePeerService struct {
 	peerLogs
 	peerBuilds
 	peerGit
+	peerRecipes
 	*replication.Server
 	runner *membership.Runner
 	joins  *join.Server

@@ -89,13 +89,14 @@ func (r *Repos) lock(name string) *sync.RWMutex {
 	return l
 }
 
-// dir is the folder of the repository name.
-func dir(name string) string { return strings.ReplaceAll(name, "/", "+") }
+// Dir is the name of the folder of the repository name, which is one path
+// element.
+func Dir(name string) string { return strings.ReplaceAll(name, "/", "+") }
 
 // open returns the storage of the repository name, which the caller closes,
 // or ErrNoRecipe. A repository exists once it has a HEAD.
 func (r *Repos) open(name string) (*filesystem.Storage, error) {
-	if _, err := r.fs.Stat(r.fs.Join(dir(name), "HEAD")); errors.Is(err, fs.ErrNotExist) {
+	if _, err := r.fs.Stat(r.fs.Join(Dir(name), "HEAD")); errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrNoRecipe
 	} else if err != nil {
 		return nil, err
@@ -104,7 +105,7 @@ func (r *Repos) open(name string) (*filesystem.Storage, error) {
 }
 
 func (r *Repos) storage(name string) (*filesystem.Storage, error) {
-	chroot, err := r.fs.Chroot(dir(name))
+	chroot, err := r.fs.Chroot(Dir(name))
 	if err != nil {
 		return nil, err
 	}

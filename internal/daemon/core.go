@@ -386,6 +386,9 @@ type Core struct {
 	gitPort    atomic.Uint32
 	gitPortDue chan struct{}
 
+	// recipeQueue is the builds of recipes that this node runs as it leads.
+	recipeQueue recipeQueue
+
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation
 

@@ -146,11 +146,11 @@ service PeerService {
   // the caller, or its Keep logs is off.
   rpc KeepLog(KeepLogRequest) returns (KeepLogResponse);
 
-  // BuildImage builds an image on the responder, for ImagesService.Build,
-  // whose messages and refusals it has. The platform is the responder's.
-  // Only a caller that holds the store is answered: any other is
-  // PermissionDenied. A worker, which builds nothing, refuses it with
-  // FailedPrecondition.
+  // BuildImage builds an image on the responder, for ImagesService.Build and
+  // recipe builds, whose messages and refusals it has. The platform is the
+  // responder's. Only a caller that holds the store is answered: any other is
+  // PermissionDenied. Any member serves it, a worker too: the leader calls
+  // the nodes that build (NodeRecord.builds).
   rpc BuildImage(stream ImagesServiceBuildRequest) returns (stream ImagesServiceBuildResponse);
 
   // GitSSH carries the bytes of an SSH connection to the responder, which
@@ -161,6 +161,12 @@ service PeerService {
   // key. Unavailable if the responder's copy isn't in charge; there is no
   // second hop.
   rpc GitSSH(stream GitSSHRequest) returns (stream GitSSHResponse);
+
+  // RecipePushed tells the leader that a push to a recipe the responder
+  // serves moved main or a tag, which the leader queues a build of. Only a
+  // caller that holds the store is answered: any other is PermissionDenied.
+  // A node that doesn't lead refuses with FailedPrecondition.
+  rpc RecipePushed(RecipePushedRequest) returns (RecipePushedResponse);
 }
 
 // MirrorService is how the owner of a Synced folder, the node whose copy is
@@ -606,3 +612,11 @@ message GitSSHRequest {
 message GitSSHResponse {
   bytes data = 1;
 }
+
+message RecipePushedRequest {
+  string name = 1; // the recipe's
+  string ref = 2; // refs/heads/main or refs/tags/NAME
+  string commit = 3; // the commit it names, hex
+}
+
+message RecipePushedResponse {}

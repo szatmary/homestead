@@ -213,6 +213,7 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 	}
 	n.Leader = n.GetId() == leader
 	n.Ranked = records.IsReplicator(rec)
+	n.Builds = records.Builds(rec)
 	n.Skewed = sight.skewed[n.GetId()]
 	if n.Ranked {
 		missing, err := s.missesDataKey(id, sight.dataKey)

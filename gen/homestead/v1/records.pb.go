@@ -711,6 +711,9 @@ type NodeRecord struct {
 	// whose Podman works may be approved leader-eligible. Unset once the node
 	// is approved, and for a joining node that sent none.
 	PendingPodman *PodmanCheck `protobuf:"bytes,13,opt,name=pending_podman,json=pendingPodman,proto3" json:"pending_podman,omitempty"`
+	// Whether the node builds images, as the user set it; unset while they
+	// haven't, when it does if it is leader-eligible (records.Builds).
+	Builds        *bool `protobuf:"varint,14,opt,name=builds,proto3,oneof" json:"builds,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -834,6 +837,13 @@ func (x *NodeRecord) GetPendingPodman() *PodmanCheck {
 		return x.PendingPodman
 	}
 	return nil
+}
+
+func (x *NodeRecord) GetBuilds() bool {
+	if x != nil && x.Builds != nil {
+		return *x.Builds
+	}
+	return false
 }
 
 // PodmanCheck is a joining node's Doctor check of Podman, as it reports it
@@ -2399,7 +2409,7 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x05wired\x18\n" +
 	" \x01(\bR\x05wired\x12E\n" +
 	"\x0fdisk_encryption\x18\v \x01(\x0e2\x1c.homestead.v1.DiskEncryptionR\x0ediskEncryption\x124\n" +
-	"\x16disk_encryption_reason\x18\f \x01(\tR\x14diskEncryptionReason\"\xab\x04\n" +
+	"\x16disk_encryption_reason\x18\f \x01(\tR\x14diskEncryptionReason\"\xd3\x04\n" +
 	"\n" +
 	"NodeRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
@@ -2416,7 +2426,9 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\bhostname\x18\v \x01(\tR\bhostname\x129\n" +
 	"\n" +
 	"removed_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tremovedAt\x12@\n" +
-	"\x0epending_podman\x18\r \x01(\v2\x19.homestead.v1.PodmanCheckR\rpendingPodman\"E\n" +
+	"\x0epending_podman\x18\r \x01(\v2\x19.homestead.v1.PodmanCheckR\rpendingPodman\x12\x1b\n" +
+	"\x06builds\x18\x0e \x01(\bH\x00R\x06builds\x88\x01\x01B\t\n" +
+	"\a_builds\"E\n" +
 	"\vPodmanCheck\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05found\x18\x02 \x01(\tR\x05found\x12\x10\n" +
@@ -2679,6 +2691,7 @@ func file_homestead_v1_records_proto_init() {
 	if File_homestead_v1_records_proto != nil {
 		return
 	}
+	file_homestead_v1_records_proto_msgTypes[2].OneofWrappers = []any{}
 	file_homestead_v1_records_proto_msgTypes[9].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

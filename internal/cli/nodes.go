@@ -126,26 +126,35 @@ func (c *invocation) removeNode(args []string) error {
 	return nil
 }
 
-// setNode is `homestead node set ID [--name NAME] [--priority PRIORITY]`: it
-// renames a node, or changes its priority, or both, in one write.
+// setNode is `homestead node set ID [--name NAME] [--priority PRIORITY]
+// [--builds yes|no]`: it renames a node, changes its priority, or whether it
+// builds images, or several of these, in one write.
 func (c *invocation) setNode(args []string) error {
 	var name string
 	var named bool
 	var priority enumFlag[pb.Priority]
+	var builds *bool
 	id, err := c.parse("node set", args, nodeOperand, func(flags *flag.FlagSet) {
 		flags.Func("name", "the node's new display name", func(s string) error {
 			name, named = s, true
 			return nil
 		})
 		flags.Var(&priority, "priority", "the node's new priority: prefer, normal, avoid or never")
+		flags.Func("builds", "whether the node builds images: yes or no", func(s string) error {
+			if s != "yes" && s != "no" {
+				return errors.New("yes or no")
+			}
+			builds = new(s == "yes")
+			return nil
+		})
 	})
 	if err != nil {
 		return err
 	}
-	if !named && !priority.set {
-		return usageError{errors.New("node set needs --name, --priority, or both")}
+	if !named && !priority.set && builds == nil {
+		return usageError{errors.New("node set needs --name, --priority or --builds")}
 	}
-	req := &pb.NodesServiceUpdateRequest{Id: id}
+	req := &pb.NodesServiceUpdateRequest{Id: id, Builds: builds}
 	if named {
 		req.Name = &name
 	}

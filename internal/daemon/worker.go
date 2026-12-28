@@ -256,11 +256,11 @@ func sameMember(a, b nodefiles.Member) bool {
 // IssueSetupCode, as a node that does not lead, naming the leader
 // (join.Server), and KeepLog; and sends the logs of its containers
 // (peerLogs). It holds no store, so it refuses the calls that carry store
-// records, Members and SecretValue, with FailedPrecondition; and
-// BuildImage, as only a node that holds one may put an image in the
-// registry.
+// records, Members and SecretValue, with FailedPrecondition. It builds
+// images (peerBuilds), as a worker may be a build machine.
 type workerPeerService struct {
 	peerLogs
+	peerBuilds
 	id     uuid.UUID
 	runner *membership.Runner
 	joins  *join.Server
@@ -302,8 +302,9 @@ func (w workerPeerService) GitSSH(context.Context, pbconnect.PeerServiceGitSSHSe
 	return connect.NewError(connect.CodeUnavailable, "daemon: this node is a worker, which keeps no recipes")
 }
 
-func (w workerPeerService) BuildImage(context.Context, pbconnect.PeerServiceBuildImageServerStream) error {
-	return w.holdsNoStore("BuildImage")
+// RecipePushed refuses: a worker never leads, and builds nothing on its own.
+func (w workerPeerService) RecipePushed(context.Context, *pb.RecipePushedRequest) (*pb.RecipePushedResponse, error) {
+	return nil, w.holdsNoStore("RecipePushed")
 }
 
 func (w workerPeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {

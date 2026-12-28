@@ -235,6 +235,8 @@ func TestImagesListAndRemove(t *testing.T) {
 	arm64 := reg.put(t, "team/app", "", registry.OCIManifest, imageOf(blob("config arm64", 1_000), blob("app 2.0 arm64", 5_000_000)))
 	two := reg.put(t, "team/app", "2.0", registry.OCIIndex, indexOf(amd64, arm64))
 	tool := reg.put(t, "other/tool", "latest", registry.DockerManifest, imageOf(blob("config tool", 500), blob("tool", 700)))
+	// A platform of a build under way, which List leaves out.
+	reg.put(t, "team/app", "_building-arm64", registry.OCIManifest, imageOf(blob("config amd64", 1_000), base))
 	s := imagesFixture(t, reg.client())
 
 	list := func(what string, want []*pb.Image, total uint64) {

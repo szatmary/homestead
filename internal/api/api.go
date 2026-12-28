@@ -101,11 +101,12 @@ type Node interface {
 	// SelfReport is this node's own report, as its heartbeats carry it: its
 	// Doctor's checks, the state of each of its containers, and its devices.
 	SelfReport() membership.Report
-	// UpdateMember sets the name, the priority, or both, of an APPROVED
+	// UpdateMember sets the name, the priority, whether it builds images,
+	// or several of these, of an APPROVED
 	// member, whichever is not nil, in one write. A change that breaks a
 	// rule is Errors.InvalidChange, and a node that is not an APPROVED
 	// member, Errors.NotApproved.
-	UpdateMember(id uuid.UUID, name *string, priority *pb.Priority) error
+	UpdateMember(id uuid.UUID, name *string, priority *pb.Priority, builds *bool) error
 	// RemoveNode records an APPROVED member as REMOVED. Any other node is
 	// Errors.NotApproved. Unless force is set, the Synced containers a
 	// connected node owns move off it first, or the removal is a

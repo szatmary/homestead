@@ -54,6 +54,8 @@ const (
 	PeerServiceBuildImageProcedure = "/homestead.v1.PeerService/BuildImage"
 	// PeerServiceGitSSHProcedure is the procedure name of the PeerService's GitSSH RPC.
 	PeerServiceGitSSHProcedure = "/homestead.v1.PeerService/GitSSH"
+	// PeerServiceRecipePushedProcedure is the procedure name of the PeerService's RecipePushed RPC.
+	PeerServiceRecipePushedProcedure = "/homestead.v1.PeerService/RecipePushed"
 	// MirrorServiceApplyProcedure is the procedure name of the MirrorService's Apply RPC.
 	MirrorServiceApplyProcedure = "/homestead.v1.MirrorService/Apply"
 	// MirrorServiceListingProcedure is the procedure name of the MirrorService's Listing RPC.
@@ -165,6 +167,13 @@ var (
 			StreamType: connect.StreamTypeBidi,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("GitSSH"),
 			Procedure:  PeerServiceGitSSHProcedure,
+		}
+	})
+	peerServiceRecipePushedSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("RecipePushed"),
+			Procedure:  PeerServiceRecipePushedProcedure,
 		}
 	})
 )
@@ -287,11 +296,11 @@ type PeerServiceClient interface {
 	// PermissionDenied when the leader's records assign no such container to
 	// the caller, or its Keep logs is off.
 	KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error)
-	// BuildImage builds an image on the responder, for ImagesService.Build,
-	// whose messages and refusals it has. The platform is the responder's.
-	// Only a caller that holds the store is answered: any other is
-	// PermissionDenied. A worker, which builds nothing, refuses it with
-	// FailedPrecondition.
+	// BuildImage builds an image on the responder, for ImagesService.Build and
+	// recipe builds, whose messages and refusals it has. The platform is the
+	// responder's. Only a caller that holds the store is answered: any other is
+	// PermissionDenied. Any member serves it, a worker too: the leader calls
+	// the nodes that build (NodeRecord.builds).
 	BuildImage(context.Context) (PeerServiceBuildImageClientStream, error)
 	// GitSSH carries the bytes of an SSH connection to the responder, which
 	// serves git over it from its copy in charge of the recipes: the requests
@@ -301,6 +310,11 @@ type PeerServiceClient interface {
 	// key. Unavailable if the responder's copy isn't in charge; there is no
 	// second hop.
 	GitSSH(context.Context) (PeerServiceGitSSHClientStream, error)
+	// RecipePushed tells the leader that a push to a recipe the responder
+	// serves moved main or a tag, which the leader queues a build of. Only a
+	// caller that holds the store is answered: any other is PermissionDenied.
+	// A node that doesn't lead refuses with FailedPrecondition.
+	RecipePushed(context.Context, *v1.RecipePushedRequest) (*v1.RecipePushedResponse, error)
 }
 
 // NewPeerServiceClient constructs a client for the homestead.v1.PeerService service. Multiple
@@ -559,11 +573,11 @@ type PeerServiceHandler interface {
 	// PermissionDenied when the leader's records assign no such container to
 	// the caller, or its Keep logs is off.
 	KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error)
-	// BuildImage builds an image on the responder, for ImagesService.Build,
-	// whose messages and refusals it has. The platform is the responder's.
-	// Only a caller that holds the store is answered: any other is
-	// PermissionDenied. A worker, which builds nothing, refuses it with
-	// FailedPrecondition.
+	// BuildImage builds an image on the responder, for ImagesService.Build and
+	// recipe builds, whose messages and refusals it has. The platform is the
+	// responder's. Only a caller that holds the store is answered: any other is
+	// PermissionDenied. Any member serves it, a worker too: the leader calls
+	// the nodes that build (NodeRecord.builds).
 	BuildImage(context.Context, PeerServiceBuildImageServerStream) error
 	// GitSSH carries the bytes of an SSH connection to the responder, which
 	// serves git over it from its copy in charge of the recipes: the requests
@@ -573,6 +587,11 @@ type PeerServiceHandler interface {
 	// key. Unavailable if the responder's copy isn't in charge; there is no
 	// second hop.
 	GitSSH(context.Context, PeerServiceGitSSHServerStream) error
+	// RecipePushed tells the leader that a push to a recipe the responder
+	// serves moved main or a tag, which the leader queues a build of. Only a
+	// caller that holds the store is answered: any other is PermissionDenied.
+	// A node that doesn't lead refuses with FailedPrecondition.
+	RecipePushed(context.Context, *v1.RecipePushedRequest) (*v1.RecipePushedResponse, error)
 }
 
 // RegisterPeerServiceHandler registers svc as the homestead.v1.PeerService implementation on
@@ -594,6 +613,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceKeepLogSpec(), Handler: adapter.keepLog},
 		connect.Method{Spec: peerServiceBuildImageSpec(), Handler: adapter.buildImage},
 		connect.Method{Spec: peerServiceGitSSHSpec(), Handler: adapter.gitSSH},
+		connect.Method{Spec: peerServiceRecipePushedSpec(), Handler: adapter.recipePushed},
 	)
 }
 
@@ -749,6 +769,10 @@ func (UnimplementedPeerServiceHandler) GitSSH(context.Context, PeerServiceGitSSH
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.GitSSH is not implemented")
 }
 
+func (UnimplementedPeerServiceHandler) RecipePushed(context.Context, *v1.RecipePushedRequest) (*v1.RecipePushedResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.RecipePushed is not implemented")
+}
+
 type peerServiceClient struct {
 	client *connect.Client
 }
@@ -863,6 +887,14 @@ func (c *peerServiceClient) GitSSH(ctx context.Context) (PeerServiceGitSSHClient
 		return PeerServiceGitSSHClientStream{}, err
 	}
 	return PeerServiceGitSSHClientStream{stream: stream}, nil
+}
+
+func (c *peerServiceClient) RecipePushed(ctx context.Context, req *v1.RecipePushedRequest) (*v1.RecipePushedResponse, error) {
+	var res v1.RecipePushedResponse
+	if err := c.client.CallUnary(ctx, peerServiceRecipePushedSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 type peerServiceHandler struct{ svc PeerServiceHandler }
@@ -1005,6 +1037,18 @@ func (h peerServiceHandler) buildImage(ctx context.Context, _ connect.Spec, stre
 
 func (h peerServiceHandler) gitSSH(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	return h.svc.GitSSH(ctx, PeerServiceGitSSHServerStream{stream: stream})
+}
+
+func (h peerServiceHandler) recipePushed(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipePushedRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RecipePushed(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 var (

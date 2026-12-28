@@ -52,6 +52,14 @@ const (
 	LogServiceDeleteProcedure = "/homestead.v1.LogService/Delete"
 	// RecipeServiceGitProcedure is the procedure name of the RecipeService's Git RPC.
 	RecipeServiceGitProcedure = "/homestead.v1.RecipeService/Git"
+	// RecipeServiceResolveProcedure is the procedure name of the RecipeService's Resolve RPC.
+	RecipeServiceResolveProcedure = "/homestead.v1.RecipeService/Resolve"
+	// RecipeServiceArchiveProcedure is the procedure name of the RecipeService's Archive RPC.
+	RecipeServiceArchiveProcedure = "/homestead.v1.RecipeService/Archive"
+	// RecipeServicePutBuildProcedure is the procedure name of the RecipeService's PutBuild RPC.
+	RecipeServicePutBuildProcedure = "/homestead.v1.RecipeService/PutBuild"
+	// RecipeServiceGetBuildProcedure is the procedure name of the RecipeService's GetBuild RPC.
+	RecipeServiceGetBuildProcedure = "/homestead.v1.RecipeService/GetBuild"
 )
 
 var (
@@ -574,6 +582,34 @@ var (
 			Procedure:  RecipeServiceGitProcedure,
 		}
 	})
+	recipeServiceResolveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("Resolve"),
+			Procedure:  RecipeServiceResolveProcedure,
+		}
+	})
+	recipeServiceArchiveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("Archive"),
+			Procedure:  RecipeServiceArchiveProcedure,
+		}
+	})
+	recipeServicePutBuildSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("PutBuild"),
+			Procedure:  RecipeServicePutBuildProcedure,
+		}
+	})
+	recipeServiceGetBuildSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("GetBuild"),
+			Procedure:  RecipeServiceGetBuildProcedure,
+		}
+	})
 )
 
 // RecipeServiceClient is a client for the homestead.v1.RecipeService service.
@@ -584,6 +620,23 @@ type RecipeServiceClient interface {
 	// first request without start, a service that is neither, or a name that
 	// isn't an image repository's, is InvalidArgument.
 	Git(context.Context) (RecipeServiceGitClientStream, error)
+	// Resolve returns the commit that ref, a full ref name or a commit's hash,
+	// names in a recipe, and the platforms its .homestead file
+	// (Platforms=linux/arm64,linux/amd64) limits its builds to: none if it has
+	// no such file. An unknown recipe or ref is NotFound, and any other line
+	// in that file FailedPrecondition.
+	Resolve(context.Context, *v1.RecipeServiceResolveRequest) (*v1.RecipeServiceResolveResponse, error)
+	// Archive streams the tree of a recipe's commit as a tar archive, modes and
+	// symlinks kept, every entry owned by user 0. A tree with no Containerfile
+	// or Dockerfile at its root, or with a submodule, is FailedPrecondition,
+	// answered before any of the archive; an unknown recipe or commit NotFound.
+	Archive(context.Context, *v1.RecipeServiceArchiveRequest) (RecipeServiceArchiveClientStream, error)
+	// PutBuild keeps a recipe's last build and its log, each replacing the
+	// earlier one.
+	PutBuild(context.Context, *v1.RecipeServicePutBuildRequest) (*v1.RecipeServicePutBuildResponse, error)
+	// GetBuild returns a recipe's last build and its log, as PutBuild kept
+	// them: NotFound for a recipe with none.
+	GetBuild(context.Context, *v1.RecipeServiceGetBuildRequest) (*v1.RecipeServiceGetBuildResponse, error)
 }
 
 // NewRecipeServiceClient constructs a client for the homestead.v1.RecipeService service. Multiple
@@ -628,6 +681,26 @@ func (s RecipeServiceGitClientStream) Close() error {
 	return s.stream.Close()
 }
 
+// RecipeServiceArchiveClientStream is the client stream for the RecipeService's Archive RPC.
+type RecipeServiceArchiveClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s RecipeServiceArchiveClientStream) Receive() (*v1.RecipeServiceArchiveResponse, error) {
+	var res v1.RecipeServiceArchiveResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s RecipeServiceArchiveClientStream) Close() error {
+	return s.stream.Close()
+}
+
 // RecipeServiceHandler is an implementation of the homestead.v1.RecipeService service.
 type RecipeServiceHandler interface {
 	// Git runs one git-upload-pack or git-receive-pack over a repository. The
@@ -636,6 +709,23 @@ type RecipeServiceHandler interface {
 	// first request without start, a service that is neither, or a name that
 	// isn't an image repository's, is InvalidArgument.
 	Git(context.Context, RecipeServiceGitServerStream) error
+	// Resolve returns the commit that ref, a full ref name or a commit's hash,
+	// names in a recipe, and the platforms its .homestead file
+	// (Platforms=linux/arm64,linux/amd64) limits its builds to: none if it has
+	// no such file. An unknown recipe or ref is NotFound, and any other line
+	// in that file FailedPrecondition.
+	Resolve(context.Context, *v1.RecipeServiceResolveRequest) (*v1.RecipeServiceResolveResponse, error)
+	// Archive streams the tree of a recipe's commit as a tar archive, modes and
+	// symlinks kept, every entry owned by user 0. A tree with no Containerfile
+	// or Dockerfile at its root, or with a submodule, is FailedPrecondition,
+	// answered before any of the archive; an unknown recipe or commit NotFound.
+	Archive(context.Context, *v1.RecipeServiceArchiveRequest, RecipeServiceArchiveServerStream) error
+	// PutBuild keeps a recipe's last build and its log, each replacing the
+	// earlier one.
+	PutBuild(context.Context, *v1.RecipeServicePutBuildRequest) (*v1.RecipeServicePutBuildResponse, error)
+	// GetBuild returns a recipe's last build and its log, as PutBuild kept
+	// them: NotFound for a recipe with none.
+	GetBuild(context.Context, *v1.RecipeServiceGetBuildRequest) (*v1.RecipeServiceGetBuildResponse, error)
 }
 
 // RegisterRecipeServiceHandler registers svc as the homestead.v1.RecipeService implementation on
@@ -644,6 +734,10 @@ func RegisterRecipeServiceHandler(server *connect.Server, svc RecipeServiceHandl
 	adapter := recipeServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: recipeServiceGitSpec(), Handler: adapter.git},
+		connect.Method{Spec: recipeServiceResolveSpec(), Handler: adapter.resolve},
+		connect.Method{Spec: recipeServiceArchiveSpec(), Handler: adapter.archive},
+		connect.Method{Spec: recipeServicePutBuildSpec(), Handler: adapter.putBuild},
+		connect.Method{Spec: recipeServiceGetBuildSpec(), Handler: adapter.getBuild},
 	)
 }
 
@@ -671,11 +765,42 @@ func (s RecipeServiceGitServerStream) Send(res *v1.RecipeServiceGitResponse) err
 	return s.stream.Send(res)
 }
 
+// RecipeServiceArchiveServerStream is the server stream for the RecipeService's Archive RPC.
+type RecipeServiceArchiveServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s RecipeServiceArchiveServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s RecipeServiceArchiveServerStream) Send(res *v1.RecipeServiceArchiveResponse) error {
+	return s.stream.Send(res)
+}
+
 // UnimplementedRecipeServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedRecipeServiceHandler struct{}
 
 func (UnimplementedRecipeServiceHandler) Git(context.Context, RecipeServiceGitServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.Git is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) Resolve(context.Context, *v1.RecipeServiceResolveRequest) (*v1.RecipeServiceResolveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.Resolve is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) Archive(context.Context, *v1.RecipeServiceArchiveRequest, RecipeServiceArchiveServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.Archive is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) PutBuild(context.Context, *v1.RecipeServicePutBuildRequest) (*v1.RecipeServicePutBuildResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.PutBuild is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) GetBuild(context.Context, *v1.RecipeServiceGetBuildRequest) (*v1.RecipeServiceGetBuildResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.GetBuild is not implemented")
 }
 
 type recipeServiceClient struct {
@@ -690,8 +815,84 @@ func (c *recipeServiceClient) Git(ctx context.Context) (RecipeServiceGitClientSt
 	return RecipeServiceGitClientStream{stream: stream}, nil
 }
 
+func (c *recipeServiceClient) Resolve(ctx context.Context, req *v1.RecipeServiceResolveRequest) (*v1.RecipeServiceResolveResponse, error) {
+	var res v1.RecipeServiceResolveResponse
+	if err := c.client.CallUnary(ctx, recipeServiceResolveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) Archive(ctx context.Context, req *v1.RecipeServiceArchiveRequest) (RecipeServiceArchiveClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, recipeServiceArchiveSpec(), req)
+	if err != nil {
+		return RecipeServiceArchiveClientStream{}, err
+	}
+	return RecipeServiceArchiveClientStream{stream: stream}, nil
+}
+
+func (c *recipeServiceClient) PutBuild(ctx context.Context, req *v1.RecipeServicePutBuildRequest) (*v1.RecipeServicePutBuildResponse, error) {
+	var res v1.RecipeServicePutBuildResponse
+	if err := c.client.CallUnary(ctx, recipeServicePutBuildSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) GetBuild(ctx context.Context, req *v1.RecipeServiceGetBuildRequest) (*v1.RecipeServiceGetBuildResponse, error) {
+	var res v1.RecipeServiceGetBuildResponse
+	if err := c.client.CallUnary(ctx, recipeServiceGetBuildSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
 type recipeServiceHandler struct{ svc RecipeServiceHandler }
 
 func (h recipeServiceHandler) git(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	return h.svc.Git(ctx, RecipeServiceGitServerStream{stream: stream})
+}
+
+func (h recipeServiceHandler) resolve(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipeServiceResolveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Resolve(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) archive(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipeServiceArchiveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Archive(ctx, &req, RecipeServiceArchiveServerStream{stream: stream})
+}
+
+func (h recipeServiceHandler) putBuild(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipeServicePutBuildRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PutBuild(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) getBuild(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipeServiceGetBuildRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetBuild(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

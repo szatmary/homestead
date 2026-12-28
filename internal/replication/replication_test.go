@@ -162,6 +162,10 @@ func (peerService) GitSSH(context.Context, pbconnect.PeerServiceGitSSHServerStre
 	return connect.NewError(connect.CodeUnimplemented, "replication tests carry no SSH")
 }
 
+func (peerService) RecipePushed(context.Context, *pb.RecipePushedRequest) (*pb.RecipePushedResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests build no recipes")
+}
+
 func (peerService) BuildImage(context.Context, pbconnect.PeerServiceBuildImageServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "replication tests build no images")
 }

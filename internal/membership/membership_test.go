@@ -276,6 +276,10 @@ func (clientFunc) GitSSH(context.Context) (pbconnect.PeerServiceGitSSHClientStre
 	panic("membership test: a Runner sends only heartbeats, but it called GitSSH")
 }
 
+func (clientFunc) RecipePushed(context.Context, *pb.RecipePushedRequest) (*pb.RecipePushedResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called RecipePushed")
+}
+
 func (clientFunc) BuildImage(context.Context) (pbconnect.PeerServiceBuildImageClientStream, error) {
 	panic("membership test: a Runner sends only heartbeats, but it called BuildImage")
 }

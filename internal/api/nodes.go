@@ -114,7 +114,7 @@ func (s nodesService) Update(_ context.Context, req *pb.NodesServiceUpdateReques
 	if err != nil {
 		return nil, err
 	}
-	confirmed, err := s.handedOff(s.node.UpdateMember(id, req.Name, req.Priority))
+	confirmed, err := s.handedOff(s.node.UpdateMember(id, req.Name, req.Priority, req.Builds))
 	if err != nil {
 		return nil, err
 	}

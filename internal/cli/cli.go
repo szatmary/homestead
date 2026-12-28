@@ -99,8 +99,9 @@ Remote commands call the cluster's API with the token that login saves.
   homestead node remove ID [--force]   take a node out of the cluster for good, once
                                        its Synced containers move off it; --force
                                        doesn't wait for them
-  homestead node set ID [--name NAME] [--priority PRIORITY]
-                                       rename a node, or change its priority
+  homestead node set ID [--name NAME] [--priority PRIORITY] [--builds yes|no]
+                                       rename a node, change its priority, or set whether
+                                       it builds images
   homestead secret set NAME            store the value read from standard input
   homestead secret list                list the secrets' names
   homestead secret rm NAME             delete a secret
@@ -114,7 +115,7 @@ Remote commands call the cluster's API with the token that login saves.
   homestead workload restart NAME      restart each copy of a container
   homestead build FOLDER -t REPOSITORY:TAG [--platform linux/arm64|linux/amd64]
                                        build the folder's Containerfile, or Dockerfile,
-                                       on a leader-eligible node, by default of the
+                                       on a build machine, by default of the
                                        leader's CPU type, into the cluster's registry
   homestead image list                 list the images in the cluster's registry, with
                                        their sizes

@@ -132,8 +132,8 @@ func (c *Core) enterRegistry(origin string) http.Handler {
 //   - a public one, its login checked here, by its caller's address
 //     (admitted);
 //   - a loopback one, if it is a pull (pullsAlone);
-//   - a node's own, if the calling node holds the store, and otherwise
-//     403 DENIED.
+//   - a node's own, if the calling node holds the store, or builds images,
+//     which puts them here, and otherwise 403 DENIED.
 //
 // A node's daemon makes neither refusal's call: each is logged at Warn,
 // naming the node. One that names no origin, or a public one with no
@@ -157,9 +157,14 @@ func (c *Core) intoRegistry() http.Handler {
 				return
 			}
 		case origin == originDaemon:
-			if !c.view.ranked(node) {
-				c.cfg.Log.Warn("daemon: a node's own call of the registry was refused: it holds no store", "node", c.nodeLabel(node), "method", r.Method)
-				ociregistry.WriteError(w, http.StatusForbidden, ociregistry.CodeDenied, "refused: the calling node holds no store")
+			builds, err := c.buildsImages(node)
+			if err != nil {
+				c.registryFailed(w, err)
+				return
+			}
+			if !c.view.ranked(node) && !builds {
+				c.cfg.Log.Warn("daemon: a node's own call of the registry was refused: it holds no store, and builds no images", "node", c.nodeLabel(node), "method", r.Method)
+				ociregistry.WriteError(w, http.StatusForbidden, ociregistry.CodeDenied, "refused: the calling node holds no store, and builds no images")
 				return
 			}
 		default:
@@ -188,6 +193,20 @@ func (c *Core) noRegistry() http.Handler {
 		stale.Failed(c.nodeLabel(node), "daemon: a node sends the registry's calls to this worker, which runs no services", errors.New("its records name this node's copy in charge"))
 		ociregistry.WriteError(w, http.StatusServiceUnavailable, ociregistry.CodeUnavailable, "this node is a worker, which runs no services")
 	})
+}
+
+// buildsImages reports whether node id is a build machine (records.Builds),
+// as this node's store, which it must hold, has it.
+func (c *Core) buildsImages(id uuid.UUID) (bool, error) {
+	h, err := c.heldOrNone()
+	if err != nil {
+		return false, err
+	}
+	rec, ok, err := records.Node(h.store, id)
+	if err != nil || !ok {
+		return false, err
+	}
+	return records.Builds(rec), nil
 }
 
 // callingNode returns the node that made r, a node's call of the
@@ -329,7 +348,7 @@ func (c *Core) registryFailed(w http.ResponseWriter, err error) {
 // a call's URL names, its path and query go where routeToCopyInCharge says
 // of the registry's folder. A call that can't go there is an error; one
 // that goes to another node is refused there unless this node holds the
-// store.
+// store or builds images.
 func (c *Core) registryClient() *http.Client {
 	return &http.Client{Transport: registryTransport{c: c}}
 }

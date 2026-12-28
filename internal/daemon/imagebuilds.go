@@ -54,8 +54,7 @@ func (c *Core) buildImageHere(ctx context.Context, req imagebuild.Request, src i
 	return "", connect.NewError(connect.CodeAborted, why).WithCause(err)
 }
 
-// peerBuilds is PeerService's BuildImage, as a node that holds the store
-// serves it.
+// peerBuilds is PeerService's BuildImage, as every member serves it.
 type peerBuilds struct{ core *Core }
 
 // BuildImage builds an image here for a node that holds the store. It must

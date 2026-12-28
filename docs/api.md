@@ -136,7 +136,7 @@ A call without what it needs is refused:
 | `NodesService/Approve`        | write  | Admits a node that asked to join.                                   |
 | `NodesService/Reject`         | write  | Refuses a node that asked to join, for good.                        |
 | `NodesService/Remove`         | write  | Takes a node out of the cluster, for good.                          |
-| `NodesService/Update`         | write  | Renames a node, changes its priority, or both.                      |
+| `NodesService/Update`         | write  | Renames a node, changes its priority or whether it builds images.   |
 | `NodesService/ShareDevice`    | write  | Shares a device on a node with containers, under a name.            |
 | `NodesService/UnshareDevice`  | write  | Ends a device's share.                                              |
 

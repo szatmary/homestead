@@ -62,8 +62,8 @@ type apiNode struct {
 // would change it, ends the run first.
 func (n apiNode) HoldsStore() bool { return n.holds }
 
-func (n apiNode) UpdateMember(id uuid.UUID, name *string, priority *pb.Priority) error {
-	return n.Core.UpdateMember(id, MemberChange{Name: name, Priority: priority})
+func (n apiNode) UpdateMember(id uuid.UUID, name *string, priority *pb.Priority, builds *bool) error {
+	return n.Core.UpdateMember(id, MemberChange{Name: name, Priority: priority, Builds: builds})
 }
 
 func (n apiNode) StoreSecretValue(ctx context.Context, name string, value []byte) (store.Record, error) {

@@ -1052,8 +1052,8 @@ type NodesServiceClient interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Remove(context.Context, *v1.NodesServiceRemoveRequest) (*v1.NodesServiceRemoveResponse, error)
-	// Update changes an APPROVED node's display name, its priority, or both, in
-	// one write. A priority change can change the node's role, and demoting the
+	// Update changes an APPROVED node's display name, its priority, whether it
+	// builds images, or several of these, in one write. A priority change can change the node's role, and demoting the
 	// leader hands off first. Access: write.
 	//
 	//   Outcome                                               Code
@@ -1066,7 +1066,7 @@ type NodesServiceClient interface {
 	//   no APPROVED node has the id                           NotFound
 	//   a malformed request: an id that is not a canonical    InvalidArgument
 	//     UUID, a malformed name, an UNSPECIFIED priority,
-	//     or neither name nor priority set
+	//     or none of name, priority and builds set
 	//   no leader is known                                    Unavailable
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
@@ -1202,8 +1202,8 @@ type NodesServiceHandler interface {
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
 	Remove(context.Context, *v1.NodesServiceRemoveRequest) (*v1.NodesServiceRemoveResponse, error)
-	// Update changes an APPROVED node's display name, its priority, or both, in
-	// one write. A priority change can change the node's role, and demoting the
+	// Update changes an APPROVED node's display name, its priority, whether it
+	// builds images, or several of these, in one write. A priority change can change the node's role, and demoting the
 	// leader hands off first. Access: write.
 	//
 	//   Outcome                                               Code
@@ -1216,7 +1216,7 @@ type NodesServiceHandler interface {
 	//   no APPROVED node has the id                           NotFound
 	//   a malformed request: an id that is not a canonical    InvalidArgument
 	//     UUID, a malformed name, an UNSPECIFIED priority,
-	//     or neither name nor priority set
+	//     or none of name, priority and builds set
 	//   no leader is known                                    Unavailable
 	//   no valid session or token came with the call          Unauthenticated
 	//   the token's scope does not allow the call             PermissionDenied
@@ -1909,8 +1909,9 @@ var (
 // ImagesServiceClient is a client for the homestead.v1.ImagesService service.
 type ImagesServiceClient interface {
 	// List lists every tag of every repository, sorted by repository, then
-	// tag, with the registry's size in all and the address to push to.
-	// Access: read.
+	// tag, with the registry's size in all and the address to push to. The
+	// tags a recipe's build holds its platforms under as it runs, which start
+	// "_building-", are left out. Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
 	// Remove deletes a tag. The space its image alone used is freed an hour
 	// after the last push: the registry deletes what no tag names once
@@ -1920,7 +1921,7 @@ type ImagesServiceClient interface {
 	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
 	// Build builds the folder it is sent, with its Containerfile or
-	// Dockerfile, on a leader-eligible node of the platform's CPU type, and
+	// Dockerfile, on a build machine (Node.builds) of the platform's CPU type, and
 	// puts the image in the registry under the tag, in place of any image the
 	// tag named. The first request names the image, and each after it holds
 	// the next bytes of a tar archive of the folder. The responses hold the
@@ -1984,8 +1985,9 @@ func (s ImagesServiceBuildClientStream) Close() error {
 // ImagesServiceHandler is an implementation of the homestead.v1.ImagesService service.
 type ImagesServiceHandler interface {
 	// List lists every tag of every repository, sorted by repository, then
-	// tag, with the registry's size in all and the address to push to.
-	// Access: read.
+	// tag, with the registry's size in all and the address to push to. The
+	// tags a recipe's build holds its platforms under as it runs, which start
+	// "_building-", are left out. Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
 	// Remove deletes a tag. The space its image alone used is freed an hour
 	// after the last push: the registry deletes what no tag names once
@@ -1995,7 +1997,7 @@ type ImagesServiceHandler interface {
 	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
 	// Build builds the folder it is sent, with its Containerfile or
-	// Dockerfile, on a leader-eligible node of the platform's CPU type, and
+	// Dockerfile, on a build machine (Node.builds) of the platform's CPU type, and
 	// puts the image in the registry under the tag, in place of any image the
 	// tag named. The first request names the image, and each after it holds
 	// the next bytes of a tar archive of the folder. The responses hold the

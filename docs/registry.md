@@ -21,8 +21,11 @@ fails says why, and puts nothing in the registry.
   sent, but for sockets; a `.containerignore` or `.dockerignore` keeps files
   out of the image.
 - `--platform linux/arm64` or `linux/amd64` picks the CPU type. Without it,
-  the image is for the leader's. The build runs on a store node of that CPU
-  type, a Mac too: with none connected, it is refused.
+  the image is for the leader's. The build runs on a build machine of that
+  CPU type, a Mac too: with none connected, it is refused.
+- The build machines are the leader-eligible nodes, unless you say
+  otherwise: `homestead node set ID --builds yes` or `no` makes any node,
+  a worker too, a build machine or not.
 - A node runs one build at a time, and another waits. Stopping the command
   stops the build.
 - Buildah builds it, in a container of its own, deleted after, with none of

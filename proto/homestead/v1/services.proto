@@ -4,6 +4,7 @@ package homestead.v1;
 
 import "google/protobuf/timestamp.proto";
 import "homestead/v1/peer.proto";
+import "homestead/v1/public.proto";
 import "homestead/v1/records.proto";
 
 // ServicesService is the services container's API: `homestead services`,
@@ -186,6 +187,60 @@ service RecipeService {
   // first request without start, a service that is neither, or a name that
   // isn't an image repository's, is InvalidArgument.
   rpc Git(stream RecipeServiceGitRequest) returns (stream RecipeServiceGitResponse);
+
+  // Resolve returns the commit that ref, a full ref name or a commit's hash,
+  // names in a recipe, and the platforms its .homestead file
+  // (Platforms=linux/arm64,linux/amd64) limits its builds to: none if it has
+  // no such file. An unknown recipe or ref is NotFound, and any other line
+  // in that file FailedPrecondition.
+  rpc Resolve(RecipeServiceResolveRequest) returns (RecipeServiceResolveResponse);
+  // Archive streams the tree of a recipe's commit as a tar archive, modes and
+  // symlinks kept, every entry owned by user 0. A tree with no Containerfile
+  // or Dockerfile at its root, or with a submodule, is FailedPrecondition,
+  // answered before any of the archive; an unknown recipe or commit NotFound.
+  rpc Archive(RecipeServiceArchiveRequest) returns (stream RecipeServiceArchiveResponse);
+  // PutBuild keeps a recipe's last build and its log, each replacing the
+  // earlier one.
+  rpc PutBuild(RecipeServicePutBuildRequest) returns (RecipeServicePutBuildResponse);
+  // GetBuild returns a recipe's last build and its log, as PutBuild kept
+  // them: NotFound for a recipe with none.
+  rpc GetBuild(RecipeServiceGetBuildRequest) returns (RecipeServiceGetBuildResponse);
+}
+
+message RecipeServiceResolveRequest {
+  string name = 1; // the recipe's
+  string ref = 2;
+}
+
+message RecipeServiceResolveResponse {
+  string commit = 1; // hex
+  repeated string platforms = 2;
+}
+
+message RecipeServiceArchiveRequest {
+  string name = 1; // the recipe's
+  string commit = 2; // hex
+}
+
+message RecipeServiceArchiveResponse {
+  bytes data = 1; // the next bytes of the archive
+}
+
+message RecipeServicePutBuildRequest {
+  string name = 1; // the recipe's
+  RecipeBuild build = 2;
+  bytes log = 3; // the build's output, its end if it is long
+}
+
+message RecipeServicePutBuildResponse {}
+
+message RecipeServiceGetBuildRequest {
+  string name = 1; // the recipe's
+}
+
+message RecipeServiceGetBuildResponse {
+  RecipeBuild build = 1;
+  bytes log = 2;
 }
 
 message RecipeServiceGitRequest {
