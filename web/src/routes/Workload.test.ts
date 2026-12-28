@@ -42,7 +42,7 @@ const IMAGE = "docker.io/traefik/whoami:v1.10";
 // feed, for later views.
 function renderPage(
   view: WorkloadsView | undefined,
-  hash = "#/workloads/whoami",
+  hash = "#/containers/whoami",
   workloads: FixtureOverrides["workloads"] = {},
 ): Feed<WorkloadsServiceWatchResponse> {
   location.hash = hash;
@@ -122,7 +122,7 @@ describe("Workload", () => {
     renderPage(viewOf(container("whoami", IMAGE, [RUNNING])));
     await screen.findByRole("table");
     expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
-    location.hash = "#/workloads/whoami/edit";
+    location.hash = "#/containers/whoami/edit";
     expect(await screen.findByRole("heading", { level: 1, name: "No such page" })).toBeTruthy();
   });
 
@@ -159,7 +159,7 @@ describe("Workload", () => {
           { nodeId: "id-studio", nodeName: "studio-b2", reason: "doesn't have the device gpu" },
         ],
       });
-      renderPage(viewOf(w), "#/workloads/mediaserver");
+      renderPage(viewOf(w), "#/containers/mediaserver");
       await screen.findByRole("table");
       expect(screen.getByText(/^running /).textContent).toBe(
         "running 0 of 1 copy · needs Linux (frame); no gpu (hub1, hub2, studio-b2)",
@@ -195,7 +195,7 @@ describe("Workload", () => {
         { nodeId: "id-hub1", nodeName: "hub1", reason: "doesn't have the device gpu" },
       ],
     });
-    renderPage(viewOf(w), "#/workloads/mediaserver");
+    renderPage(viewOf(w), "#/containers/mediaserver");
     await screen.findByRole("table");
     expect(screen.getByText(/^running /).textContent).toBe("running 0 of 1 copy");
   });
@@ -291,14 +291,14 @@ describe("Workload", () => {
     }
 
     it("lists each node's copy under each folder, in a few words", async () => {
-      renderPage(viewOf(db({ "/config": [IN_SYNC, BEHIND], "/data": [IN_SYNC, CATCHING_UP] })), "#/workloads/db");
+      renderPage(viewOf(db({ "/config": [IN_SYNC, BEHIND], "/data": [IN_SYNC, CATCHING_UP] })), "#/containers/db");
       await screen.findByRole("table");
       expect(copies("/config")).toEqual(["hub1 in sync", "hub2 behind"]);
       expect(copies("/data")).toEqual(["hub1 in sync", "hub2 catching up"]);
     });
 
     it("says the copy in charge is not synced while the other copy's node is down", async () => {
-      renderPage(viewOf(db({ "/config": [NOT_SYNCED, DOWN] })), "#/workloads/db");
+      renderPage(viewOf(db({ "/config": [NOT_SYNCED, DOWN] })), "#/containers/db");
       await screen.findByRole("table");
       expect(copies("/config")).toEqual(["hub1 not synced", "hub2 down"]);
     });
@@ -356,7 +356,7 @@ describe("Workload", () => {
     const view = viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes: [REMOVED_ID] }));
     const nodes = new Feed<NodesServiceWatchResponse>();
     const watched = vi.fn((_req: unknown, ctx: { signal: AbortSignal }) => viewThenHold(view, ctx.signal));
-    location.hash = "#/workloads/whoami";
+    location.hash = "#/containers/whoami";
     const transport = fixtureTransport(undefined, {
       nodes: { watch: (_req, ctx) => nodes.serve(ctx.signal) },
       workloads: { watch: watched },
@@ -391,7 +391,7 @@ describe("Workload", () => {
     it("saves from the Form tab, and the page stays, holding the version saved", async () => {
       const file = "[Container]\nImage=traefik/whoami:v2\n";
       const update = vi.fn((req: WorkloadsServiceUpdateRequest) => ({ version: req.version === "v1" ? "v2" : "v3" }));
-      renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/workloads/whoami", {
+      renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/containers/whoami", {
         fileFromFields: (_req: WorkloadsServiceFileFromFieldsRequest) => ({ file }),
         update,
       });
@@ -402,7 +402,7 @@ describe("Workload", () => {
       expect(update.mock.calls[0]?.[0]).toMatchObject({ name: "whoami", version: "v1" });
       expect(update.mock.calls[0]?.[0].source?.source).toEqual({ case: "file", value: file });
       await vi.waitFor(() => expect(saveButton().disabled).toBe(false));
-      expect(location.hash).toBe("#/workloads/whoami");
+      expect(location.hash).toBe("#/containers/whoami");
       expect(screen.getByRole("heading", { level: 1, name: "whoami" })).toBeTruthy();
       expect(imageBox().value).toBe("traefik/whoami:v2");
       await fireEvent.click(saveButton());
@@ -412,7 +412,7 @@ describe("Workload", () => {
 
     it("takes a newer stored version as the view brings it, while the user has changed nothing", async () => {
       const update = vi.fn((_req: WorkloadsServiceUpdateRequest) => ({ version: "v3" }));
-      const feed = renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/workloads/whoami", { update });
+      const feed = renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/containers/whoami", { update });
       await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
       feed.push(watchMessage(viewOf(container("whoami", "traefik/whoami:v9", [RUNNING], { version: "v2" }))));
       await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami:v9"));
@@ -424,7 +424,7 @@ describe("Workload", () => {
 
     it("keeps what it saved while the view still shows the version before", async () => {
       const file = "[Container]\nImage=traefik/whoami:v2\n";
-      const feed = renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/workloads/whoami", {
+      const feed = renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/containers/whoami", {
         fileFromFields: () => ({ file }),
         update: () => ({ version: "v2" }),
       });
@@ -442,7 +442,7 @@ describe("Workload", () => {
         if (req.version === "v1") throw new ConnectError("this container changed since you opened it", Code.Aborted);
         return { version: "v3" };
       });
-      const feed = renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/workloads/whoami", {
+      const feed = renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/containers/whoami", {
         fileFromFields: () => ({ file: "[Container]\nImage=traefik/whoami:v2\n" }),
         update,
       });
@@ -477,7 +477,7 @@ describe("Workload", () => {
         value: "[Container]\nImage=traefik/whoami:v9\n",
       });
       await settled();
-      expect(location.hash).toBe("#/workloads/whoami");
+      expect(location.hash).toBe("#/containers/whoami");
     });
   });
 
@@ -493,7 +493,7 @@ describe("Workload", () => {
         calls.push(`${action} ${req.name}`);
         return {};
       };
-      const feed = renderPage(web(false, RUNNING), "#/workloads/web", {
+      const feed = renderPage(web(false, RUNNING), "#/containers/web", {
         stop: answer("stop"),
         start: answer("start"),
         restart: answer("restart"),
@@ -513,7 +513,7 @@ describe("Workload", () => {
     });
 
     it("shows why the call was refused", async () => {
-      renderPage(web(false, RUNNING), "#/workloads/web", {
+      renderPage(web(false, RUNNING), "#/containers/web", {
         restart: () => {
           throw new ConnectError("web is stopped", Code.FailedPrecondition);
         },
@@ -536,7 +536,7 @@ describe("Workload", () => {
 
     it("offers Move to another node, which asks first, then calls Move for the node", async () => {
       const move = vi.fn((_req: WorkloadsServiceMoveRequest) => ({}));
-      renderPage(viewOf(waiting()), "#/workloads/db", { move });
+      renderPage(viewOf(waiting()), "#/containers/db", { move });
       await screen.findByRole("table");
       expect(within(rowOf("node-1")).queryByRole("button")).toBeNull();
       expect(within(rowOf("node-2")).getByText("waiting for node-2")).toBeTruthy();
@@ -554,7 +554,7 @@ describe("Workload", () => {
 
     it("shows why Move was refused in the dialog, and stays", async () => {
       const why = "no other node can take db's copy from node-2: node-3: port 5432/tcp is used here by pg";
-      renderPage(viewOf(waiting()), "#/workloads/db", {
+      renderPage(viewOf(waiting()), "#/containers/db", {
         move: () => {
           throw new ConnectError(why, Code.FailedPrecondition);
         },
@@ -571,7 +571,7 @@ describe("Workload", () => {
         fields: copiesOf(IMAGE, 2, Failover.MOVE),
         nodes: [onNode(1, RUNNING), onNode(2, OFFLINE)],
       });
-      renderPage(viewOf(w), "#/workloads/web");
+      renderPage(viewOf(w), "#/containers/web");
       await screen.findByRole("table");
       expect(within(rowOf("node-2")).queryByRole("button")).toBeNull();
     });
@@ -612,15 +612,14 @@ describe("Workload", () => {
     expect([restarts("node-1"), restarts("node-2"), restarts("node-3")]).toEqual(["0", "", ""]);
   });
 
-  it("links each published port of a running node by its hostname", async () => {
-    const w = container("whoami", "traefik/whoami", [RUNNING, STOPPED], { openPorts: [8080, 9090] });
+  it("links each copy's web pages, as the server gives them", async () => {
+    const w = container("whoami", "traefik/whoami", [], {
+      nodes: [onNode(1, RUNNING, { links: [{ url: "https://node-1.local:8443/admin", label: ":8443/admin" }] }), onNode(2, STOPPED)],
+    });
     renderPage(viewOf(w));
     await screen.findByRole("table");
-    const links = within(rowOf("node-1")).getAllByRole("link") as HTMLAnchorElement[];
-    expect(links.map((a) => a.getAttribute("href"))).toEqual([
-      "http://node-1.local:8080/",
-      "http://node-1.local:9090/",
-    ]);
+    const link = within(rowOf("node-1")).getByRole("link", { name: ":8443/admin" });
+    expect(link.getAttribute("href")).toBe("https://node-1.local:8443/admin");
     expect(within(rowOf("node-2")).queryAllByRole("link")).toHaveLength(0);
   });
 
@@ -693,7 +692,7 @@ describe("Workload", () => {
 
   it("confirms a removal, naming the container and its nodes, then calls Remove and goes to the list", async () => {
     const remove = vi.fn((_req: { name: string }) => ({}));
-    renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING, RUNNING, FAILED, BLOCKED])), "#/workloads/whoami", {
+    renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING, RUNNING, FAILED, BLOCKED])), "#/containers/whoami", {
       remove,
     });
     await screen.findByRole("table");
@@ -705,17 +704,17 @@ describe("Workload", () => {
     await fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
     expect(remove.mock.calls[0]?.[0]).toMatchObject({ name: "whoami" });
-    await vi.waitFor(() => expect(location.hash).toBe("#/workloads"));
+    await vi.waitFor(() => expect(location.hash).toBe("#/containers"));
   });
 
   it("goes to the list after a removal without asking about unsaved changes", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    renderPage(viewOf(container("whoami", IMAGE, [RUNNING])), "#/workloads/whoami", { remove: () => ({}) });
+    renderPage(viewOf(container("whoami", IMAGE, [RUNNING])), "#/containers/whoami", { remove: () => ({}) });
     await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
     await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
     await fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
     await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Workloads" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Containers" })).toBeTruthy();
     expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
   });
@@ -730,7 +729,7 @@ describe("Workload", () => {
   });
 
   it("shows a failed Remove's error in the dialog and stays", async () => {
-    renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/workloads/whoami", {
+    renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/containers/whoami", {
       remove: () => {
         throw new ConnectError("no such thing", Code.NotFound);
       },
@@ -740,16 +739,16 @@ describe("Workload", () => {
     const dialog = await screen.findByRole("dialog");
     await fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     expect((await within(dialog).findByRole("alert")).textContent).toMatch(/no such thing/);
-    expect(location.hash).toBe("#/workloads/whoami");
+    expect(location.hash).toBe("#/containers/whoami");
   });
 
   it("says there is no such container once the view has arrived", async () => {
-    renderPage(viewOf(container("hello", "busybox", [RUNNING])), "#/workloads/ghost");
+    renderPage(viewOf(container("hello", "busybox", [RUNNING])), "#/containers/ghost");
     expect(await screen.findByText("No container called ghost")).toBeTruthy();
   });
 
   it("shows loading before the view arrives", async () => {
-    renderPage(undefined, "#/workloads/ghost");
+    renderPage(undefined, "#/containers/ghost");
     expect(await screen.findByText("Loading…")).toBeTruthy();
     expect(screen.queryByText(/No container called/)).toBeNull();
   });

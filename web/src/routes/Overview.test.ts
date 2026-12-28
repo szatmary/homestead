@@ -154,9 +154,9 @@ describe("Overview", () => {
     });
     render(App, { props: { clients: createClients(transport) } });
     const line = await screen.findByRole("link", { name: "adsb failed on node-1" });
-    expect(line.getAttribute("href")).toBe("#/workloads/adsb");
+    expect(line.getAttribute("href")).toBe("#/containers/adsb");
     const figure = within(screen.getByRole("region", { name: "Cluster" })).getByRole("link", { name: /^Containers/ });
-    expect(figure.getAttribute("href")).toBe("#/workloads");
+    expect(figure.getAttribute("href")).toBe("#/containers");
     expect(figure.textContent?.replace(/\s+/g, " ").trim()).toBe("Containers 2 1 needs attention");
   });
 

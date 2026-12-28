@@ -585,6 +585,14 @@ message HeartbeatWorkload {
   google.protobuf.Timestamp running_since = 4; // by the sender's clock; unset unless running
   uint32 restarts = 5;
   google.protobuf.Timestamp next_start = 6; // by the sender's clock; unset unless failed
+  repeated HeartbeatWeb web = 7; // the web pages that answer now; none unless running
+}
+
+// HeartbeatWeb is a web page a container serves on its node.
+message HeartbeatWeb {
+  uint32 port = 1; // the port on the node, 1 to 65535
+  bool https = 2; // it answers HTTPS, else HTTP
+  string path = 3; // starts "/"
 }
 
 message PeerAddr {

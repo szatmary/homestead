@@ -88,7 +88,7 @@
       </a>
     </li>
     <li>
-      <a class="panel" href="#/workloads">
+      <a class="panel" href="#/containers">
         <span class="label">Containers</span>
         {#if view === undefined}
           <span class="value">Loading…</span>

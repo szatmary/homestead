@@ -1,11 +1,12 @@
-<!-- The Workloads list (spec §6.8, §5.10): every container by name, with its
-     image, a dot for each node it is assigned, how many of its copies run,
-     and a note when any node failed or cannot run it. A row opens the
-     container's page. -->
+<!-- The Containers list (spec §6.8, §5.10): every container by name, with its
+     image, the nodes its copies are on, each with links to the web pages it
+     serves there, how many copies run, and a note when a node failed or
+     cannot run it, or why no node takes it. A row opens the container's page,
+     but for its other links. -->
 <script lang="ts">
-  import WorkloadDots from "../components/WorkloadDots.svelte";
+  import WorkloadMachines from "../components/WorkloadMachines.svelte";
   import { workloadHref } from "../lib/route";
-  import { runningWords, trouble } from "../lib/workload";
+  import { machines, rowNote, runningWords } from "../lib/workload";
   import type { HeldView } from "../lib/workloads.svelte";
 
   // undefined until the first view arrives.
@@ -13,8 +14,8 @@
 </script>
 
 <div class="head">
-  <h1>Workloads</h1>
-  <a class="button primary" href="#/workloads/new">New container</a>
+  <h1>Containers</h1>
+  <a class="button primary" href="#/containers/new">New container</a>
 </div>
 
 {#if view === undefined}
@@ -24,18 +25,16 @@
 {:else}
   <ul>
     {#each view.workloads as w (w.name)}
-      {@const note = trouble(w)}
-      <li>
-        <a class="row" href={workloadHref(w.name)}>
-          <span class="name">
-            <bdi>{w.name}</bdi>
-            {#if w.fields.group}<span class="group"><bdi>{w.fields.group}</bdi></span>{/if}
-          </span>
-          <span class="image"><bdi>{w.fields.image}</bdi></span>
-          <WorkloadDots nodes={w.nodes} />
-          <span class="count">{runningWords(w)}</span>
-          {#if note}<span class="note">{note}</span>{/if}
-        </a>
+      {@const note = rowNote(w)}
+      <li class="row">
+        <span class="name">
+          <a href={workloadHref(w.name)}><bdi>{w.name}</bdi></a>
+          {#if w.fields.group}<span class="group"><bdi>{w.fields.group}</bdi></span>{/if}
+        </span>
+        <span class="image"><bdi>{w.fields.image}</bdi></span>
+        <WorkloadMachines nodes={machines(w)} />
+        <span class="count">{runningWords(w)}</span>
+        {#if note}<span class="note">{note}</span>{/if}
       </li>
     {/each}
   </ul>
@@ -62,15 +61,22 @@
     border-top: 1px solid var(--border);
   }
 
+  /* The name's link covers the row; the others lie above it. */
   .row {
+    position: relative;
     display: grid;
-    grid-template-columns: minmax(6rem, 10rem) minmax(8rem, 1fr) auto 12rem 7rem;
+    grid-template-columns: minmax(5rem, 9rem) minmax(7rem, 1fr) minmax(0, 2fr) 11rem 6rem;
     align-items: center;
     gap: 0.25rem 0.75rem;
     padding: 0.6rem 0.75rem;
-    color: inherit;
-    text-decoration: none;
-    border-radius: var(--radius);
+  }
+
+  .row:first-child {
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+
+  .row:last-child {
+    border-radius: 0 0 var(--radius) var(--radius);
   }
 
   .row:hover {
@@ -80,6 +86,17 @@
   .name {
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+
+  .name a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .name a::after {
+    content: "";
+    position: absolute;
+    inset: 0;
   }
 
   .group {
@@ -106,6 +123,10 @@
   @media (max-width: 700px) {
     .row {
       grid-template-columns: 1fr auto;
+    }
+
+    .row > :global(.machines) {
+      grid-column: 1 / -1;
     }
   }
 </style>

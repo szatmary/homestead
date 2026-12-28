@@ -68,6 +68,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Discoverer:    &discoverytest.LAN{},
 		GPU:           noGPU{},
 		Engine:        workloadtest.New(c),
+		WebProbe:      workloadtest.NoWeb,
 		Registry:      newFakeRegistry(),
 		Podman:        &imagebuildtest.Podman{},
 		StorageClient: storage.NewLocalClient(dir),

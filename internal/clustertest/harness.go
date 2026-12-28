@@ -362,6 +362,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Discoverer:    discoverer{lan: c.lan, node: n},
 		GPU:           n.gpu,
 		Engine:        n.engine,
+		WebProbe:      workloadtest.NoWeb,
 		Registry:      everyImage{},
 		Podman:        n.podman,
 		StorageClient: n.storage.client(),

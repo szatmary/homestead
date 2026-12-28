@@ -131,7 +131,7 @@ describe("WorkloadEditor", () => {
     const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({
       file: "[Container]\nImage=traefik/whoami:v2\n",
     }));
-    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+    renderEditor("#/containers/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
       fileFromFields,
     });
     await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
@@ -146,7 +146,7 @@ describe("WorkloadEditor", () => {
 
   it("typing in File then opening Form calls FieldsFromFile", async () => {
     const fieldsFromFile = vi.fn((_req: WorkloadsServiceFieldsFromFileRequest) => fieldsWith("nginx:1.27"));
-    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile });
+    renderEditor("#/containers/new", viewOf(), { fieldsFromFile });
     await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
     await typeFile("[Container]\nImage=nginx:1.27\n");
     await fireEvent.click(tab("Form"));
@@ -156,7 +156,7 @@ describe("WorkloadEditor", () => {
 
   it("a file with problems: Form says fix the file first; switching back keeps the text", async () => {
     const text = "[Container]\nImage=\n";
-    renderEditor("#/workloads/new", viewOf(), {
+    renderEditor("#/containers/new", viewOf(), {
       fieldsFromFile: () => ({ problems: [{ line: 2, message: "Image= is empty" }, { line: 0, message: "no [Homestead]" }] }),
     });
     await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
@@ -175,7 +175,7 @@ describe("WorkloadEditor", () => {
   it("notes the lines Homestead ignores", async () => {
     const note =
       "After= is ignored: Homestead decides when containers start";
-    renderEditor("#/workloads/new", viewOf(), {
+    renderEditor("#/containers/new", viewOf(), {
       fieldsFromFile: () => ({
         fields: { image: "nginx:1.27", allNodes: true, failover: Failover.MOVE },
         ignored: [{ line: 2, message: note }],
@@ -192,7 +192,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("ties the file's problems to the File box, in a region that announces them", async () => {
-    renderEditor("#/workloads/new", viewOf(), {
+    renderEditor("#/containers/new", viewOf(), {
       fieldsFromFile: () => ({ problems: [{ line: 2, message: "Image= is empty" }] }),
     });
     await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
@@ -205,7 +205,7 @@ describe("WorkloadEditor", () => {
 
   it("an answer to an older conversion never overwrites newer input", async () => {
     const answers: Held<FieldsAnswer>[] = [];
-    renderEditor("#/workloads/new", viewOf(), {
+    renderEditor("#/containers/new", viewOf(), {
       fieldsFromFile: () => {
         const answer = held<FieldsAnswer>();
         answers.push(answer);
@@ -229,7 +229,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("lists the form's problems above it, and Save waits for them to be fixed", async () => {
-    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+    renderEditor("#/containers/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
       fileFromFields: () => ({ problems: [{ line: 0, message: "a container needs an image" }] }),
     });
     await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
@@ -245,7 +245,7 @@ describe("WorkloadEditor", () => {
   it("Save from the form sends nothing when its fields have problems, even once the File tab shows", async () => {
     const answer = held<MessageInitShape<typeof WorkloadsServiceFileFromFieldsResponseSchema>>();
     const update = vi.fn((_req: WorkloadsServiceUpdateRequest) => ({ version: "v2" }));
-    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+    renderEditor("#/containers/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
       fileFromFields: () => answer.promise,
       update,
     });
@@ -257,13 +257,13 @@ describe("WorkloadEditor", () => {
     expect(await screen.findByText("The form has problems, so this file does not have its latest changes.")).toBeTruthy();
     await settled();
     expect(update).not.toHaveBeenCalled();
-    expect(location.hash).toBe("#/workloads/whoami");
+    expect(location.hash).toBe("#/containers/whoami");
     await fireEvent.click(tab("Form"));
     expect(screen.getByText("a container needs an image")).toBeTruthy();
   });
 
   it("stops saying the form has problems once a file has replaced the form", async () => {
-    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
+    renderEditor("#/containers/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])), {
       fileFromFields: () => ({ problems: [{ line: 0, message: "a container needs an image" }] }),
       fieldsFromFile: () => ({ problems: [{ line: 1, message: "not a section" }] }),
     });
@@ -284,7 +284,7 @@ describe("WorkloadEditor", () => {
     const fieldsFromFile = vi.fn((_req: WorkloadsServiceFieldsFromFileRequest) =>
       fieldsWith("docker.io/library/busybox:1.37"),
     );
-    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile });
+    renderEditor("#/containers/new", viewOf(), { fieldsFromFile });
     await fireEvent.click(await screen.findByRole("button", { name: "Hello world" }));
     await vi.waitFor(() => expect(imageBox().value).toBe("docker.io/library/busybox:1.37"));
     expect(fieldsFromFile.mock.calls.map(([req]) => req.file)).toEqual([HELLO_WORLD]);
@@ -294,7 +294,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("Hello world names the container hello, unless the user named it", async () => {
-    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: () => fieldsWith("docker.io/library/busybox:1.37") });
+    renderEditor("#/containers/new", viewOf(), { fieldsFromFile: () => fieldsWith("docker.io/library/busybox:1.37") });
     const name = (await screen.findByLabelText("Name")) as HTMLInputElement;
     await fireEvent.click(screen.getByRole("button", { name: "Hello world" }));
     expect(name.value).toBe("hello");
@@ -304,7 +304,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("Blank starts again from empty fields", async () => {
-    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: () => fieldsWith("docker.io/library/busybox:1.37") });
+    renderEditor("#/containers/new", viewOf(), { fieldsFromFile: () => fieldsWith("docker.io/library/busybox:1.37") });
     await fireEvent.click(await screen.findByRole("button", { name: "Hello world" }));
     await vi.waitFor(() => expect(imageBox().value).toBe("docker.io/library/busybox:1.37"));
     await fireEvent.click(screen.getByRole("button", { name: "Blank" }));
@@ -315,7 +315,7 @@ describe("WorkloadEditor", () => {
 
   it("dropping a .container file loads its text, and on New names the container after it", async () => {
     const fieldsFromFile = vi.fn((_req: WorkloadsServiceFieldsFromFileRequest) => fieldsWith("nginx"));
-    renderEditor("#/workloads/new", viewOf(), { fieldsFromFile });
+    renderEditor("#/containers/new", viewOf(), { fieldsFromFile });
     await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
     const dropped = new File(["[Container]\nImage=nginx\n"], "web.container");
     await fireEvent.drop(fileBox(), { dataTransfer: { files: [dropped] } });
@@ -325,7 +325,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("refuses a dropped file that is not a .container file", async () => {
-    renderEditor("#/workloads/new", viewOf());
+    renderEditor("#/containers/new", viewOf());
     await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
     await fireEvent.drop(fileBox(), { dataTransfer: { files: [new File(["x"], "notes.txt")] } });
     expect((await screen.findByRole("alert")).textContent).toBe("notes.txt is not a .container file.");
@@ -339,7 +339,7 @@ describe("WorkloadEditor", () => {
       feed?.push(watchMessage(viewOf(container("web", "nginx", [RUNNING]))));
       return { version: "v1" };
     });
-    feed = renderEditor("#/workloads/new", viewOf(), { create: createCall });
+    feed = renderEditor("#/containers/new", viewOf(), { create: createCall });
     await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "web" } });
     await fireEvent.click(tab("File"));
     await typeFile(text);
@@ -348,14 +348,14 @@ describe("WorkloadEditor", () => {
     const req = createCall.mock.calls[0]?.[0];
     expect(req?.name).toBe("web");
     expect(req?.source?.source).toEqual({ case: "file", value: text });
-    await vi.waitFor(() => expect(location.hash).toBe("#/workloads/web"));
+    await vi.waitFor(() => expect(location.hash).toBe("#/containers/web"));
     expect(await screen.findByRole("heading", { level: 1, name: "web" })).toBeTruthy();
   });
 
   it("Save from the form stores the file the form made, with every setting only in the file", async () => {
     const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
     const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "the hello world, edited" }));
-    renderEditor("#/workloads/new", viewOf(), {
+    renderEditor("#/containers/new", viewOf(), {
       fieldsFromFile: () => fieldsWith("docker.io/library/busybox:1.37"),
       fileFromFields,
       create: createCall,
@@ -371,7 +371,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("shows a refused Create's message", async () => {
-    renderEditor("#/workloads/new", viewOf(), {
+    renderEditor("#/containers/new", viewOf(), {
       create: () => {
         throw new ConnectError('the name "Web" must be lowercase', Code.InvalidArgument);
       },
@@ -383,11 +383,11 @@ describe("WorkloadEditor", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       'The cluster refused the name or the definition. (the name "Web" must be lowercase)',
     );
-    expect(location.hash).toBe("#/workloads/new");
+    expect(location.hash).toBe("#/containers/new");
   });
 
   it("says a Create the secret store can't take can't save now, not that no leader is known", async () => {
-    renderEditor("#/workloads/new", viewOf(), {
+    renderEditor("#/containers/new", viewOf(), {
       create: () => {
         throw new ConnectError("the secret store can't be reached now", Code.Unavailable);
       },
@@ -397,7 +397,7 @@ describe("WorkloadEditor", () => {
     await typeFile("[Container]\nImage=nginx\n");
     await fireEvent.click(saveButton());
     expect((await screen.findByRole("alert")).textContent).toBe("Can't save now. (the secret store can't be reached now)");
-    expect(location.hash).toBe("#/workloads/new");
+    expect(location.hash).toBe("#/containers/new");
   });
 
   describe("leaving with unsaved changes", () => {
@@ -405,7 +405,7 @@ describe("WorkloadEditor", () => {
 
     // The editor for a new container, with text typed in its File tab.
     async function editedNew(): Promise<void> {
-      renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: () => fieldsWith("nginx") });
+      renderEditor("#/containers/new", viewOf(), { fieldsFromFile: () => fieldsWith("nginx") });
       await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
       await typeFile("[Container]\nImage=nginx\n");
     }
@@ -421,7 +421,7 @@ describe("WorkloadEditor", () => {
       await editedNew();
       await fireEvent.click(screen.getByRole("link", { name: "← All containers" }));
       await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith(question));
-      expect(location.hash).toBe("#/workloads/new");
+      expect(location.hash).toBe("#/containers/new");
       expect(screen.getByRole("heading", { level: 1, name: "New container" })).toBeTruthy();
       expect(fileBox().value).toBe("[Container]\nImage=nginx\n");
       confirm.mockRestore();
@@ -431,31 +431,31 @@ describe("WorkloadEditor", () => {
       const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
       await editedNew();
       await fireEvent.click(screen.getByRole("link", { name: "← All containers" }));
-      expect(await screen.findByRole("heading", { level: 1, name: "Workloads" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { level: 1, name: "Containers" })).toBeTruthy();
       expect(confirm).toHaveBeenCalledWith(question);
-      expect(location.hash).toBe("#/workloads");
+      expect(location.hash).toBe("#/containers");
       confirm.mockRestore();
     });
 
     it("asks nothing when nothing would be lost", async () => {
       const confirm = vi.spyOn(window, "confirm");
-      renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
+      renderEditor("#/containers/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
       await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
       expect(beforeUnloadPrevented()).toBe(false);
       await fireEvent.click(screen.getByRole("link", { name: "← All containers" }));
-      expect(await screen.findByRole("heading", { level: 1, name: "Workloads" })).toBeTruthy();
+      expect(await screen.findByRole("heading", { level: 1, name: "Containers" })).toBeTruthy();
       expect(confirm).not.toHaveBeenCalled();
       confirm.mockRestore();
     });
 
     it("asks first on a container's page too, once its definition is edited", async () => {
       const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-      renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
+      renderEditor("#/containers/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
       await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
       await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
       await fireEvent.click(screen.getByRole("link", { name: "← All containers" }));
       await vi.waitFor(() => expect(confirm).toHaveBeenCalledWith(question));
-      expect(location.hash).toBe("#/workloads/whoami");
+      expect(location.hash).toBe("#/containers/whoami");
       expect(imageBox().value).toBe("traefik/whoami:v2");
       confirm.mockRestore();
     });
@@ -468,7 +468,7 @@ describe("WorkloadEditor", () => {
 
   it("shows a failed conversion's error, and tries again", async () => {
     let failing = true;
-    renderEditor("#/workloads/new", viewOf(), {
+    renderEditor("#/containers/new", viewOf(), {
       fieldsFromFile: () => {
         if (failing) throw new ConnectError("no leader is known", Code.Unavailable);
         return fieldsWith("nginx");
@@ -545,13 +545,13 @@ describe("WorkloadEditor", () => {
     }
 
     it("says how to hide a value", async () => {
-      renderEditor("#/workloads/new", viewOf());
+      renderEditor("#/containers/new", viewOf());
       expect(await screen.findByText("Tick Secret to hide a value.")).toBeTruthy();
     });
 
     it("turns a variable's value into a password field once Secret is ticked; Create stores the value as the secret the file names", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
-      renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall });
+      renderEditor("#/containers/new", viewOf(), { fileFromFields: written, create: createCall });
       await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "mediaserver" } });
       await fireEvent.input(imageBox(), { target: { value: IMAGE } });
       await fireEvent.click(screen.getByRole("button", { name: "Add a variable" }));
@@ -570,7 +570,7 @@ describe("WorkloadEditor", () => {
 
     it("names a new value's secret after the container's name as it is saved", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
-      renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall });
+      renderEditor("#/containers/new", viewOf(), { fileFromFields: written, create: createCall });
       await newSecret("videos", "CLAIM_TOKEN");
       await fireEvent.input(valueBox(1), { target: { value: TYPED } });
       await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "mediaserver" } });
@@ -584,7 +584,7 @@ describe("WorkloadEditor", () => {
 
     it("sends a value typed in no call but Create, through both tabs", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
-      renderEditor("#/workloads/new", viewOf(), {
+      renderEditor("#/containers/new", viewOf(), {
         fileFromFields: written,
         fieldsFromFile: () => ({
           fields: { image: IMAGE, allNodes: true, failover: Failover.MOVE, environment: [{ key: "CLAIM_TOKEN", secret: "mediaserver/CLAIM_TOKEN" }] },
@@ -611,7 +611,7 @@ describe("WorkloadEditor", () => {
 
     it("shows a saved secret as dots over an empty password field; Save keeps its value, and a value typed replaces it", async () => {
       const update = vi.fn((req: WorkloadsServiceUpdateRequest) => ({ version: req.version === "v1" ? "v2" : "v3" }));
-      renderEditor("#/workloads/mediaserver", viewOf(mediaserver()), { fileFromFields: written, update }, {}, {
+      renderEditor("#/containers/mediaserver", viewOf(mediaserver()), { fileFromFields: written, update }, {}, {
         listNames: () => ({ names: ["immich-server/DB_PASSWORD", "mediaserver/CLAIM_TOKEN"] }),
       });
       await vi.waitFor(() => expect(valueBox(1).placeholder).toBe(DOTS));
@@ -638,7 +638,7 @@ describe("WorkloadEditor", () => {
     it("shows a value saved as dots, once the cluster lists its secret", async () => {
       let names: string[] = [];
       const plain = container("mediaserver", IMAGE, [RUNNING]);
-      renderEditor("#/workloads/mediaserver", viewOf(plain), { fileFromFields: written, update: () => ({ version: "v2" }) }, {}, {
+      renderEditor("#/containers/mediaserver", viewOf(plain), { fileFromFields: written, update: () => ({ version: "v2" }) }, {}, {
         listNames: () => ({ names }),
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
@@ -655,7 +655,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("shows dots on a new value whose secret exists already", async () => {
-      renderEditor("#/workloads/new", viewOf(), {}, {}, { listNames: () => ({ names: ["db/POSTGRES_PASSWORD"] }) });
+      renderEditor("#/containers/new", viewOf(), {}, {}, { listNames: () => ({ names: ["db/POSTGRES_PASSWORD"] }) });
       await newSecret("db", "POSTGRES_PASSWORD");
       await vi.waitFor(() => expect(valueBox(1).placeholder).toBe(DOTS));
       expect(picker(1).value).toBe("");
@@ -663,7 +663,7 @@ describe("WorkloadEditor", () => {
 
     it("offers New value, then the cluster's secrets, on a ticked variable; one picked goes in the file, with no value", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
-      renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall }, {}, {
+      renderEditor("#/containers/new", viewOf(), { fileFromFields: written, create: createCall }, {}, {
         listNames: () => ({ names: ["immich-server/DB_PASSWORD", "vpn/wireguard-key"] }),
       });
       await newSecret("immich-ml", "DB_PASSWORD");
@@ -684,7 +684,7 @@ describe("WorkloadEditor", () => {
 
     it("unticked, a saved secret's variable asks for a plain value", async () => {
       const fileFromFields = vi.fn(written);
-      renderEditor("#/workloads/mediaserver", viewOf(mediaserver()), { fileFromFields });
+      renderEditor("#/containers/mediaserver", viewOf(mediaserver()), { fileFromFields });
       await vi.waitFor(() => expect(secretBox(1).checked).toBe(true));
       await fireEvent.click(secretBox(1));
       expect(valueBox(1).type).toBe("text");
@@ -699,7 +699,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("clears a value typed for a secret once Secret is unticked", async () => {
-      renderEditor("#/workloads/new", viewOf());
+      renderEditor("#/containers/new", viewOf());
       await newSecret("mediaserver", "CLAIM_TOKEN");
       await fireEvent.input(valueBox(1), { target: { value: TYPED } });
       await fireEvent.click(secretBox(1));
@@ -708,7 +708,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("shows a pasted file's secret that does not exist ticked, with an empty password field", async () => {
-      renderEditor("#/workloads/new", viewOf(), {
+      renderEditor("#/containers/new", viewOf(), {
         fieldsFromFile: () => ({
           fields: { image: IMAGE, allNodes: true, failover: Failover.MOVE, environment: [{ key: "VPN_KEY", secret: "vpn/wireguard" }] },
         }),
@@ -725,7 +725,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("says why the cluster's secrets could not be listed", async () => {
-      renderEditor("#/workloads/new", viewOf(), {}, {}, {
+      renderEditor("#/containers/new", viewOf(), {}, {}, {
         listNames: () => {
           throw new ConnectError("no leader is known", Code.Unavailable);
         },
@@ -775,7 +775,7 @@ describe("WorkloadEditor", () => {
     }
 
     it("is a section after Environment, with a button to add a file and how to set one", async () => {
-      renderEditor("#/workloads/new", viewOf());
+      renderEditor("#/containers/new", viewOf());
       await screen.findByRole("button", { name: "Add a file" });
       const groups = screen.getAllByRole("group");
       const environment = screen.getByRole("group", { name: "Environment" });
@@ -784,7 +784,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("adds a row with an empty path, Mode 0400 and no file", async () => {
-      renderEditor("#/workloads/new", viewOf());
+      renderEditor("#/containers/new", viewOf());
       await addFile();
       expect(box("File 1 path").value).toBe("");
       expect(box("File 1 mode").value).toBe("0400");
@@ -793,7 +793,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("shows no dots for a new row with no path, though a secret is named like the container", async () => {
-      renderEditor("#/workloads/new", viewOf(), {}, {}, { listNames: () => ({ names: ["app1", "app1/etc/app/key"] }) });
+      renderEditor("#/containers/new", viewOf(), {}, {}, { listNames: () => ({ names: ["app1", "app1/etc/app/key"] }) });
       await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "app1" } });
       await addFile();
       // Dots on the row once it has a path say the names are listed.
@@ -805,7 +805,7 @@ describe("WorkloadEditor", () => {
 
     it("shows a chosen file's name and size, never its contents; Create sends its bytes exactly", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
-      renderEditor("#/workloads/new", viewOf(), { fileFromFields: written, create: createCall });
+      renderEditor("#/containers/new", viewOf(), { fileFromFields: written, create: createCall });
       await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "app1" } });
       await fireEvent.input(imageBox(), { target: { value: "app1" } });
       await addFile();
@@ -827,7 +827,7 @@ describe("WorkloadEditor", () => {
 
     it("says a file over 64 KiB is, and does not keep it", async () => {
       const update = vi.fn((_req: WorkloadsServiceUpdateRequest) => ({ version: "v2" }));
-      renderEditor("#/workloads/app1", viewOf(app1()), { fileFromFields: written, update });
+      renderEditor("#/containers/app1", viewOf(app1()), { fileFromFields: written, update });
       await screen.findByLabelText("File 1 upload");
       await choose(1, new File(["x".repeat(65537)], "big.pem"));
       expect(await within(files()).findByText("over 64 KiB")).toBeTruthy();
@@ -842,7 +842,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("shows a saved row as dots, and Remove takes it out", async () => {
-      renderEditor("#/workloads/app1", viewOf(app1()), {}, {}, { listNames: () => ({ names: [KEY] }) });
+      renderEditor("#/containers/app1", viewOf(app1()), {}, {}, { listNames: () => ({ names: [KEY] }) });
       await vi.waitFor(() => expect(files().textContent).toContain("••••••"));
       expect(box("File 1 path").value).toBe("/etc/app/key");
       expect(box("File 1 mode").value).toBe("0600");
@@ -853,7 +853,7 @@ describe("WorkloadEditor", () => {
 
   it("adds and removes ports and variables", async () => {
     const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
-    renderEditor("#/workloads/new", viewOf(), { fileFromFields });
+    renderEditor("#/containers/new", viewOf(), { fileFromFields });
     await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
     await fireEvent.click(screen.getByRole("button", { name: "Add a port" }));
     await fireEvent.input(screen.getByLabelText("Port 1 on the node"), { target: { value: "8080" } });
@@ -882,7 +882,7 @@ describe("WorkloadEditor", () => {
     // returned mock answers.
     async function editing(fields: WorkloadFields, removedNodes: string[] = []) {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
-      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes })), {
+      renderEditor("#/containers/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields, removedNodes })), {
         fileFromFields,
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
@@ -1036,7 +1036,7 @@ describe("WorkloadEditor", () => {
       async function editingOn(devices: string[], listed: string[] = []) {
         const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
         const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, devices, nodes: listed });
-        renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })), { fileFromFields }, cluster());
+        renderEditor("#/containers/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })), { fileFromFields }, cluster());
         await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
         return fileFromFields;
       }
@@ -1112,7 +1112,7 @@ describe("WorkloadEditor", () => {
     async function editing(image: string, devices: string[], nodes: FixtureOverrides["nodes"] = sharing()) {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
       const fields = create(WorkloadFieldsSchema, { image, copies: 1, failover: Failover.MOVE, devices });
-      renderEditor("#/workloads/whoami", viewOf(container("whoami", image, [RUNNING], { fields })), { fileFromFields }, nodes);
+      renderEditor("#/containers/whoami", viewOf(container("whoami", image, [RUNNING], { fields })), { fileFromFields }, nodes);
       await vi.waitFor(() => expect(imageBox().value).toBe(image));
       return fileFromFields;
     }
@@ -1171,7 +1171,7 @@ describe("WorkloadEditor", () => {
 
     it("lists the server's refusal of devices with more than one copy", async () => {
       renderEditor(
-        "#/workloads/whoami",
+        "#/containers/whoami",
         viewOf(container("whoami", "traefik/whoami", [RUNNING])),
         { fileFromFields: () => ({ problems: [{ line: 0, message: "Device= needs Copies=1" }] }) },
         sharing(),
@@ -1195,13 +1195,13 @@ describe("WorkloadEditor", () => {
     }
 
     it("shows the hint", async () => {
-      renderEditor("#/workloads/new", viewOf());
+      renderEditor("#/containers/new", viewOf());
       expect(await screen.findByText(HINT)).toBeTruthy();
     });
 
     it("adds a folder, which the next file carries", async () => {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
-      renderEditor("#/workloads/new", viewOf(), { fileFromFields });
+      renderEditor("#/containers/new", viewOf(), { fileFromFields });
       await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
       await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
       await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
@@ -1214,7 +1214,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("waits for the view, whose shares a folder may be kept on, before the new container's editor", async () => {
-      const feed = renderEditor("#/workloads/new", undefined);
+      const feed = renderEditor("#/containers/new", undefined);
       expect(await screen.findByText("Loading…")).toBeTruthy();
       expect(screen.queryByLabelText("Image")).toBeNull();
       const view = viewOf();
@@ -1231,7 +1231,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("offers Remote greyed, with a way to add a share, while there is none", async () => {
-      renderEditor("#/workloads/new", viewOf());
+      renderEditor("#/containers/new", viewOf());
       await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       expect([...where.options].map((o) => [o.text, o.disabled])).toEqual([
@@ -1246,7 +1246,7 @@ describe("WorkloadEditor", () => {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
       const view = viewOf();
       view.shares = [MEDIA];
-      renderEditor("#/workloads/new", view, { fileFromFields });
+      renderEditor("#/containers/new", view, { fileFromFields });
       await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
       await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
       expect(screen.queryByRole("link", { name: "Add a share in Storage" })).toBeNull();
@@ -1307,7 +1307,7 @@ describe("WorkloadEditor", () => {
         const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
         const view = viewOf();
         view.shares = [MEDIA, PHOTOS, MUSIC];
-        renderEditor("#/workloads/new", view, { fileFromFields });
+        renderEditor("#/containers/new", view, { fileFromFields });
         await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
         await fireEvent.input(folderBox(1), { target: { value: "/media" } });
@@ -1347,7 +1347,7 @@ describe("WorkloadEditor", () => {
       it("picks the first share when the folder goes Remote, and ticks a read-only one", async () => {
         const view = viewOf();
         view.shares = [PHOTOS, MEDIA];
-        renderEditor("#/workloads/new", view);
+        renderEditor("#/containers/new", view);
         await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
         await fireEvent.change(where(), { target: { value: "remote" } });
         expect((screen.getByLabelText("Folder 1 share") as HTMLSelectElement).value).toBe(PHOTOS_ID);
@@ -1423,7 +1423,7 @@ describe("WorkloadEditor", () => {
         });
         const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies, failover: Failover.MOVE, nodes: listed, ...folders });
         renderEditor(
-          "#/workloads/whoami",
+          "#/containers/whoami",
           viewOf(container("whoami", IMAGE, [RUNNING], { fields })),
           { fileFromFields },
           { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) },
@@ -1503,7 +1503,7 @@ describe("WorkloadEditor", () => {
         failover: Failover.MOVE,
         remote: [{ shareId: MEDIA_ID, path: "/media" }],
       });
-      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
+      renderEditor("#/containers/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       expect(where.selectedOptions[0]?.text).toBe("Remote");
@@ -1514,7 +1514,7 @@ describe("WorkloadEditor", () => {
 
     it("shows an existing container's folders", async () => {
       const fields = create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, local: ["/data"] });
-      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
+      renderEditor("#/containers/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
       expect(folderBox(1).value).toBe("/data");
     });
@@ -1533,7 +1533,7 @@ describe("WorkloadEditor", () => {
           paths: req.image === MEDIASERVER ? ["/cache", "/config"] : ["/config", "/data"],
         }));
         const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
-        renderEditor("#/workloads/new", viewOf(), { imageFolders, fileFromFields });
+        renderEditor("#/containers/new", viewOf(), { imageFolders, fileFromFields });
         await screen.findByLabelText("Image");
         await enter(MEDIASERVER);
         await vi.waitFor(() => expect(folderBox(2).value).toBe("/config"));
@@ -1556,7 +1556,7 @@ describe("WorkloadEditor", () => {
           if (req.image === "mediaserver") throw new ConnectError("image must name its registry host", Code.InvalidArgument);
           throw new ConnectError(`reading the folders of ${req.image}: 404 Not Found`, Code.FailedPrecondition);
         });
-        renderEditor("#/workloads/new", viewOf(), { imageFolders });
+        renderEditor("#/containers/new", viewOf(), { imageFolders });
         await screen.findByLabelText("Image");
         await enter(MEDIASERVER);
         expect(
@@ -1570,7 +1570,7 @@ describe("WorkloadEditor", () => {
 
       it("adds nothing to a stored container", async () => {
         const imageFolders = vi.fn((_req: WorkloadsServiceImageFoldersRequest) => ({ paths: ["/config"] }));
-        renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING])), { imageFolders });
+        renderEditor("#/containers/whoami", viewOf(container("whoami", IMAGE, [RUNNING])), { imageFolders });
         await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
         await enter(MEDIASERVER);
         await settled();
@@ -1580,7 +1580,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("lists the server's refusal of a folder", async () => {
-      renderEditor("#/workloads/whoami", viewOf(container("whoami", IMAGE, [RUNNING])), {
+      renderEditor("#/containers/whoami", viewOf(container("whoami", IMAGE, [RUNNING])), {
         fileFromFields: () => ({ problems: [{ line: 0, message: "Local=data is not an absolute path" }] }),
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
@@ -1608,7 +1608,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("keeps the File tab's text while it shows, listing the lines as its problems", async () => {
-      renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: answer });
+      renderEditor("#/containers/new", viewOf(), { fieldsFromFile: answer });
       await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
       await typeFile(RAW);
       expect(await screen.findByText(`line 3: ${MOVED}`)).toBeTruthy();
@@ -1618,7 +1618,7 @@ describe("WorkloadEditor", () => {
     });
 
     it("opens the form on the file left, listing what was left out, and the File tab shows that file", async () => {
-      renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: answer });
+      renderEditor("#/containers/new", viewOf(), { fieldsFromFile: answer });
       await fireEvent.click(await screen.findByRole("tab", { name: "File" }));
       await typeFile(RAW);
       await fireEvent.click(tab("Form"));
@@ -1635,7 +1635,7 @@ describe("WorkloadEditor", () => {
 
     it("saves the file left from the form", async () => {
       const createCall = vi.fn((_req: WorkloadsServiceCreateRequest) => ({ version: "v1" }));
-      renderEditor("#/workloads/new", viewOf(), { fieldsFromFile: answer, create: createCall });
+      renderEditor("#/containers/new", viewOf(), { fieldsFromFile: answer, create: createCall });
       await fireEvent.input(await screen.findByLabelText("Name"), { target: { value: "mediaserver" } });
       await fireEvent.click(tab("File"));
       await typeFile(RAW);
@@ -1649,7 +1649,7 @@ describe("WorkloadEditor", () => {
 
   it("notes the ignored lines of the container it opens", async () => {
     renderEditor(
-      "#/workloads/whoami",
+      "#/containers/whoami",
       viewOf(
         container("whoami", "traefik/whoami", [RUNNING], {
           ignored: [{ line: 3, message: "[Install] is ignored" }],
@@ -1661,7 +1661,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("lists the settings only in the file, to edit on the File tab", async () => {
-    renderEditor("#/workloads/new", viewOf(), {
+    renderEditor("#/containers/new", viewOf(), {
       fieldsFromFile: () => ({
         ...fieldsWith("busybox"),
         fileOnly: [create(WorkloadSettingSchema, { line: 9, section: "Container", key: "Network", value: "host" })],
@@ -1674,7 +1674,7 @@ describe("WorkloadEditor", () => {
   });
 
   it("does not let a container be renamed, or started again", async () => {
-    renderEditor("#/workloads/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
+    renderEditor("#/containers/whoami", viewOf(container("whoami", "traefik/whoami", [RUNNING])));
     await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
     expect(screen.queryByLabelText("Name")).toBeNull();
     expect(screen.queryByRole("button", { name: "Hello world" })).toBeNull();

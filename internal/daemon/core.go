@@ -168,6 +168,9 @@ type Config struct {
 	// needs to (workloads.go). The daemon passes podman.New's; tests pass
 	// one in memory (workloadtest).
 	Engine workload.Engine
+	// WebProbe tries a port of a running container for a web page
+	// (workload.ProbeHTTP).
+	WebProbe workload.WebProbe
 	// Podman runs this machine's podman, which builds images (imagebuilds.go).
 	// The daemon passes podmancmd.New's; tests pass their own
 	// (imagebuildtest).
@@ -215,6 +218,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"Discoverer", cfg.Discoverer == nil},
 		{"GPU", cfg.GPU == nil},
 		{"Engine", cfg.Engine == nil},
+		{"WebProbe", cfg.WebProbe == nil},
 		{"Podman", cfg.Podman == nil},
 		{"Registry", cfg.Registry == nil},
 		{"StorageClient", cfg.StorageClient == nil},
@@ -454,7 +458,9 @@ type Core struct {
 	// held while it runs, and while every container is removed
 	// (removeWorkloads), so that the removal never runs while a pass could
 	// write a file back.
-	reconciler  *workload.Reconciler
+	reconciler *workload.Reconciler
+	// web finds the web pages of the reconciler's running containers.
+	web         *workload.WebWatcher
 	reconciling sync.Mutex
 	// logsToKeep are the containers of the reconciler's list whose logs are
 	// kept (runLogKeeper).
@@ -582,6 +588,7 @@ func NewCore(cfg Config) (*Core, error) {
 	c.shareFolders = newShareFolders(c)
 	c.secretValues = newSecretValues(c, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, c.secretValues, cfg.Clock, cfg.Log)
+	c.web = workload.NewWebWatcher(c.reconciler, cfg.WebProbe, cfg.Clock)
 	c.imageBuilder = imagebuild.New(cfg.Podman, c.registryClient(), cfg.Log)
 	c.logsToKeep.due = make(chan struct{}, 1)
 	c.doctorDue = make(chan struct{}, 1)

@@ -25,6 +25,7 @@
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import { dateTime, platformText, secondsUntil, syncedStateName, upFor, workloadStateName } from "../lib/format";
   import type { ClusterStore } from "../lib/state.svelte";
+  import WebLinks from "../components/WebLinks.svelte";
   import { ifNodeGoesDown, runningWords, syncedFolders, waitsForItsNode, whyShort } from "../lib/workload";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
@@ -68,7 +69,7 @@
   let removed = $state(false);
 </script>
 
-<p class="back"><a href="#/workloads">← All containers</a></p>
+<p class="back"><a href="#/containers">← All containers</a></p>
 
 {#if view === undefined || workload === undefined}
   <NoContainer loading={view === undefined} {name} />
@@ -126,11 +127,7 @@
           <td>{#if on.state === WorkloadState.RUNNING && on.runningSince}{upFor(on.runningSince, now)}{/if}</td>
           <td>{#if on.state !== WorkloadState.OFFLINE && on.state !== WorkloadState.NO_REPORT}{on.restarts}{/if}</td>
           <td>
-            {#if on.state === WorkloadState.RUNNING}
-              {#each workload.openPorts as port (port)}
-                <a href="http://{on.hostname}.local:{port}/" target="_blank" rel="noopener">:{port}</a>
-              {/each}
-            {/if}
+            <WebLinks links={on.links} />
           </td>
         </tr>
       {/each}
@@ -183,7 +180,7 @@
     onremoved={() => {
       removed = true;
       flushSync();
-      location.hash = "#/workloads";
+      location.hash = "#/containers";
     }}
   />
 {/if}

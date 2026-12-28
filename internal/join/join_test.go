@@ -103,6 +103,7 @@ func newLeaderWith(t *testing.T, log slog.Handler, services *servicestest.Superv
 		Discoverer:    &discoverytest.LAN{},
 		GPU:           noGPU{},
 		Engine:        workloadtest.New(fake),
+		WebProbe:      workloadtest.NoWeb,
 		Registry:      noRegistry{},
 		Podman:        &imagebuildtest.Podman{},
 		StorageClient: storage.NewLocalClient(dir),

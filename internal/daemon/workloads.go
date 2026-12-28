@@ -277,7 +277,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, 
 			for i, use := range w.Secrets {
 				uses[i] = workload.SecretUse{Name: use.Name, Target: use.Target, ValueID: valueIDs[use.Name], File: use.Type == quadlet.SecretMount, Mode: use.Mode}
 			}
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(quadlet.WithoutKeepLogs(file)), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Secrets: uses, Created: w.Created, Stopped: w.Rec.GetStopped(), Restarted: w.Restarted, Group: w.Placement.Group, NetworkOf: w.NetworkOf})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(quadlet.WithoutKeepLogs(file)), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Web: w.Web, Secrets: uses, Created: w.Created, Stopped: w.Rec.GetStopped(), Restarted: w.Restarted, Group: w.Placement.Group, NetworkOf: w.NetworkOf})
 		}
 	}
 	return specs

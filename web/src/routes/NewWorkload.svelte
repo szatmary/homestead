@@ -22,7 +22,7 @@
   } = $props();
 </script>
 
-<p class="back"><a href="#/workloads">← All containers</a></p>
+<p class="back"><a href="#/containers">← All containers</a></p>
 <h1>New container</h1>
 {#if view === undefined}
   <p class="hint">Loading…</p>

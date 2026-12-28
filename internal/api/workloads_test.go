@@ -1050,23 +1050,25 @@ func TestViewNoAssignment(t *testing.T) {
 	}
 }
 
-func TestViewOpenPorts(t *testing.T) {
-	s := newFakeNode(t).service(t)
+// A running copy's pages are links a browser elsewhere opens, at the node's
+// name under .local.
+func TestViewLinks(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
 	create(t, s, "hello", string(examples.Hello()))
-	create(t, s, "whoami", whoami)
-	// Ports the form models: TCP only, sorted, without duplicates. One bound
-	// to an address is a file-only setting, and has no Open link.
-	create(t, s, "ports", "[Homestead]\nCopies=all\n\n[Container]\nImage=r.io/x\nPublishPort=9000:1/udp\nPublishPort=8090:1\nPublishPort=8090:2\nPublishPort=80:3\nPublishPort=127.0.0.1:7000:4\n")
+	n.assign(t, "hello", assigned(n.id))
+	n.setReport(membership.Report{Workloads: []workload.Status{{Name: "hello", State: workload.StateRunning, Web: []workload.WebPage{
+		{Port: 80, Path: "/"},
+		{Port: 8443, HTTPS: true, Path: "/admin"},
+	}}}})
 
-	got := map[string][]uint32{}
-	for _, w := range list(t, s).GetWorkloads() {
-		got[w.GetName()] = w.GetOpenPorts()
+	var got []string
+	for _, l := range list(t, s).GetWorkloads()[0].GetNodes()[0].GetLinks() {
+		got = append(got, l.GetLabel()+" "+l.GetUrl())
 	}
-	want := map[string][]uint32{"hello": {8088}, "whoami": {8089}, "ports": {80, 8090}}
-	for name, ports := range want {
-		if !slices.Equal(got[name], ports) {
-			t.Errorf("the open ports of %s = %v, want %v", name, got[name], ports)
-		}
+	want := []string{":80 http://node.local:80/", ":8443/admin https://node.local:8443/admin"}
+	if !slices.Equal(got, want) {
+		t.Errorf("links = %q, want %q", got, want)
 	}
 }
 

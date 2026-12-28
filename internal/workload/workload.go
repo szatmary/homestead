@@ -74,6 +74,7 @@ type Status struct {
 	RunningSince time.Time // set when running
 	Restarts     int       // how often it stopped or failed and was started again, since the daemon started on the node
 	NextStart    time.Time // set when failed and its unit is to be started again
+	Web          []WebPage // the web pages that answer now; only when running
 }
 
 // Spec is a container the node is to run. Its Quadlet is the stored file
@@ -82,15 +83,16 @@ type Status struct {
 type Spec struct {
 	Name    string
 	Quadlet []byte
-	Ports   []quadlet.HostPort // the host ports its file publishes
-	Devices []devices.Share    // the shares its file names in Device=
-	Local   []string           // the paths in the container of its Local folders, in file order
-	Remote  []quadlet.Remote   // its Remote folders, in file order
-	Synced  []string           // the paths in the container of its Synced folders, in file order
-	Secrets []SecretUse        // the secrets its file names in Secret=, in file order
-	Created time.Time          // when the container was created: its Local folders, and copies of its Synced ones, are this creation's
-	Stopped bool               // it isn't to run, though the node keeps its place, folders and logs
-	Group   string             // its group, whose members share a network; "" for none
+	Ports   []quadlet.HostPort  // the host ports its file publishes
+	Devices []devices.Share     // the shares its file names in Device=
+	Local   []string            // the paths in the container of its Local folders, in file order
+	Remote  []quadlet.Remote    // its Remote folders, in file order
+	Synced  []string            // the paths in the container of its Synced folders, in file order
+	Secrets []SecretUse         // the secrets its file names in Secret=, in file order
+	Web     []quadlet.WebTarget // where to look for its web pages
+	Created time.Time           // when the container was created: its Local folders, and copies of its Synced ones, are this creation's
+	Stopped bool                // it isn't to run, though the node keeps its place, folders and logs
+	Group   string              // its group, whose members share a network; "" for none
 	// NetworkOf is the member of its group whose network it uses, or "" for
 	// none: it runs only while that one does.
 	NetworkOf string

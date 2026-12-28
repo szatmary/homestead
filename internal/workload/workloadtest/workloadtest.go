@@ -17,6 +17,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -962,3 +963,6 @@ func (l *runLog) Replaced() (bool, error) {
 }
 
 func (l *runLog) Close() error { return nil }
+
+// NoWeb is the WebProbe of a node whose containers serve no web pages.
+func NoWeb(context.Context, quadlet.WebTarget, bool) bool { return false }

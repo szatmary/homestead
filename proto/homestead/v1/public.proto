@@ -920,7 +920,9 @@ message ImagesServiceRemoveResponse {}
 // Podman container, stored as a Quadlet file whose [Homestead] section says
 // where it runs: its copies, a number or one on every node that can run it
 // (Copies=); the nodes it may run on, any node if none are listed (Nodes=); and
-// whether a copy whose node goes away waits for it or moves (Failover=). The
+// whether a copy whose node goes away waits for it or moves (Failover=). It
+// may also name where its web pages are (Web=<port>[/path], repeatable):
+// see WorkloadOnNode.links. The
 // leader places each container: it chooses the nodes that run its copies, and
 // stores them in the container's assignment, which each node runs its copies
 // by. Its name is a DNS label: lowercase letters, digits and "-", 1 to 63
@@ -1159,6 +1161,17 @@ message WorkloadOnNode {
   google.protobuf.Timestamp running_since = 6; // by the node's clock; set when RUNNING
   uint32 restarts = 7; // how often the node has started it again, since the node's daemon started
   google.protobuf.Timestamp next_start = 8; // by the node's clock; set when FAILED and the node will start it again
+  // The web pages of this copy that answer now, by port then path; none
+  // unless RUNNING. The node looks about once a minute, and right after a
+  // start, at each TCP port the file publishes, or, where it has Web= lines
+  // in [Homestead], at those alone.
+  repeated WorkloadLink links = 9;
+}
+
+// WorkloadLink is a web page a browser on the local network may open.
+message WorkloadLink {
+  string url = 1; // as "http://hub1.local:8080/"
+  string label = 2; // a few characters, as ":8080" or ":8080/admin"
 }
 
 // Workload is one container, as the answering node sees it.
@@ -1170,11 +1183,8 @@ message Workload {
   string file = 3; // the whole definition, [Homestead] section included
   WorkloadFields fields = 4; // what the file shows as the form's fields
   repeated WorkloadSetting file_only = 5; // the settings of the file that no field shows, in file order
-  // The host ports of the container's TCP ports, sorted and without
-  // duplicates: where a user may open it. A port that the fields cannot
-  // show, as one bound to an address, is a file-only setting, and is not
-  // here.
-  repeated uint32 open_ports = 6;
+  reserved 6;
+  reserved "open_ports";
   // One row for each node the container is assigned to, ordered by node
   // name, then node id, as the nodes of a ClusterSnapshot are. An assigned
   // node that is no longer APPROVED is left out: the leader drops it from the

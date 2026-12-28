@@ -20,9 +20,9 @@ describe("parseRoute", () => {
   });
 
   it("opens the container list, the page for a new one, and a container", () => {
-    expect(parseRoute("#/workloads")).toEqual({ page: "workloads" });
-    expect(parseRoute("#/workloads/new")).toEqual({ page: "workload-new" });
-    expect(parseRoute("#/workloads/hello")).toEqual({ page: "workload", name: "hello" });
+    expect(parseRoute("#/containers")).toEqual({ page: "workloads" });
+    expect(parseRoute("#/containers/new")).toEqual({ page: "workload-new" });
+    expect(parseRoute("#/containers/hello")).toEqual({ page: "workload", name: "hello" });
   });
 
   it("opens a recipe, whose name holds a slash", () => {
@@ -31,8 +31,8 @@ describe("parseRoute", () => {
   });
 
   it("says when no page has the hash", () => {
-    expect(parseRoute("#/workloads/hello/more")).toEqual({ page: "missing", hash: "#/workloads/hello/more" });
-    expect(parseRoute("#/workloads/hello/edit")).toEqual({ page: "missing", hash: "#/workloads/hello/edit" });
+    expect(parseRoute("#/containers/hello/more")).toEqual({ page: "missing", hash: "#/containers/hello/more" });
+    expect(parseRoute("#/containers/hello/edit")).toEqual({ page: "missing", hash: "#/containers/hello/edit" });
     expect(parseRoute(`#/nodes/${ID}/more`)).toEqual({ page: "missing", hash: `#/nodes/${ID}/more` });
   });
 
@@ -41,11 +41,11 @@ describe("parseRoute", () => {
   });
 
   it("says no page has a container hash whose escapes are malformed", () => {
-    expect(parseRoute("#/workloads/%E0%A4%A")).toEqual({ page: "missing", hash: "#/workloads/%E0%A4%A" });
+    expect(parseRoute("#/containers/%E0%A4%A")).toEqual({ page: "missing", hash: "#/containers/%E0%A4%A" });
   });
 
   it("reads back the hash that workloadHref writes", () => {
-    expect(workloadHref("hello")).toBe("#/workloads/hello");
+    expect(workloadHref("hello")).toBe("#/containers/hello");
     expect(parseRoute(workloadHref("a/b c"))).toEqual({ page: "workload", name: "a/b c" });
   });
 

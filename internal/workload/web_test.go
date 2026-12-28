@@ -1,0 +1,131 @@
+package workload
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/quadlet"
+)
+
+func target(t *testing.T, addr net.Addr) quadlet.WebTarget {
+	t.Helper()
+	host, port, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return quadlet.WebTarget{Address: host, Port: uint16(n), Path: "/"}
+}
+
+func TestProbeHTTP(t *testing.T) {
+	ctx := context.Background()
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("the redirect was followed")
+	}))
+	defer elsewhere.Close()
+	redirects := http.RedirectHandler(elsewhere.URL, http.StatusFound)
+	plain, secure := httptest.NewServer(redirects), httptest.NewTLSServer(http.NotFoundHandler())
+	defer plain.Close()
+	defer secure.Close()
+
+	// A server that speaks first, and no HTTP, as SSH does.
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	go func() {
+		for {
+			c, err := other.Accept()
+			if err != nil {
+				return
+			}
+			fmt.Fprint(c, "SSH-2.0-x\r\n")
+			c.Close()
+		}
+	}()
+
+	for name, c := range map[string]struct {
+		addr        net.Addr
+		https, want bool
+	}{
+		"HTTP":             {plain.Listener.Addr(), false, true},
+		"HTTP asked TLS":   {plain.Listener.Addr(), true, false},
+		"HTTPS":            {secure.Listener.Addr(), true, true},
+		"another, as HTTP": {other.Addr(), false, false},
+		"another, as TLS":  {other.Addr(), true, false},
+	} {
+		if got := ProbeHTTP(ctx, target(t, c.addr), c.https); got != c.want {
+			t.Errorf("%s: ProbeHTTP = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestWebWatcher(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	c := clock.NewFake(start)
+	at := func(port uint16) quadlet.WebTarget {
+		return quadlet.WebTarget{Address: "127.0.0.1", Port: port, Path: "/"}
+	}
+	var mu sync.Mutex
+	var tries []string
+	answers := map[string]bool{}
+	probe := func(_ context.Context, t quadlet.WebTarget, https bool) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		try := fmt.Sprintf("%d %v", t.Port, https)
+		tries = append(tries, try)
+		return answers[try]
+	}
+	r := &Reconciler{
+		list:     []Spec{{Name: "app", Web: []quadlet.WebTarget{at(22), at(80)}}},
+		statuses: []Status{{Name: "app", State: StateRunning, RunningSince: start}},
+	}
+	w := NewWebWatcher(r, probe, c)
+	look := func(after time.Duration, want ...string) []WebPage {
+		t.Helper()
+		c.Advance(after)
+		tries = nil
+		w.look(context.Background())
+		if !slices.Equal(tries, want) {
+			t.Errorf("after %v: tried %q, want %q", after, tries, want)
+		}
+		return w.Annotate(r.Statuses())[0].Web
+	}
+
+	// Nothing listens yet: looked again soon after a start.
+	look(0, "22 true", "22 false", "80 true", "80 false")
+	look(5 * time.Second)
+	answers["80 false"] = true
+	want := []WebPage{{Port: 80, Path: "/"}}
+	if got := look(5*time.Second, "22 true", "22 false", "80 true", "80 false"); !slices.Equal(got, want) {
+		t.Errorf("pages = %v, want %v", got, want)
+	}
+	// Later, once a minute, what answered tried first.
+	look(time.Minute, "22 true", "22 false", "80 false")
+	if got := look(30 * time.Second); !slices.Equal(got, want) {
+		t.Errorf("between tries, pages = %v, want %v", got, want)
+	}
+	// A new run's pages aren't the last one's.
+	r.statuses[0].RunningSince = c.Now()
+	if got := w.Annotate(r.Statuses())[0].Web; got != nil {
+		t.Errorf("a new run has pages %v before it was tried", got)
+	}
+	// Nor has one that isn't running.
+	r.statuses[0].State = StateStopped
+	if got := look(time.Minute); got != nil {
+		t.Errorf("a stopped container has pages %v", got)
+	}
+}

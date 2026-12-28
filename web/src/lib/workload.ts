@@ -1,5 +1,5 @@
 // What a container's rows on the nodes and its node list add up to, for the
-// Workloads list, a container's page and its editor (spec §5.10), and which
+// Containers list, a container's page and its editor (spec §5.10), and which
 // nodes can run it.
 
 import type { Node, SyncedCopy, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
@@ -175,6 +175,18 @@ export function listedUnnamed(ids: readonly string[], approved: readonly Pick<No
 // the ID alone.
 export function unnamedNode(id: string, removedNodes: readonly string[]): string {
   return removedNodes.includes(id) ? removedNode(id) : unknownNode(id);
+}
+
+// The nodes a container's row names: those it is assigned, or, for a stopped
+// one, those where a copy still runs.
+export function machines(w: HeldWorkload): WorkloadOnNode[] {
+  return w.stopped ? w.nodes.filter((on) => on.state === WorkloadState.RUNNING) : w.nodes;
+}
+
+// What a container's row notes: the nodes it failed on or cannot run on
+// (trouble), and why no node takes a copy it is short of (whyShort).
+export function rowNote(w: HeldWorkload): string {
+  return [trouble(w), ...whyShort(w).map((why) => why.reason)].filter((part) => part !== "").join(", ");
 }
 
 // The short note after a container's row: how many nodes it failed on and

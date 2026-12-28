@@ -8,6 +8,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"connectrpc.com/connect/v2"
@@ -747,28 +748,14 @@ func workloadOf(w records.Workload) (*pb.Workload, error) {
 		return nil, fmt.Errorf("api: the stored file of container %s, which records.Check passed, cannot be read: %w", w.Name, err)
 	}
 	return &pb.Workload{
-		Name:      w.Name,
-		Version:   w.Version(),
-		File:      string(w.Rec.GetFile()),
-		Fields:    fieldsMessage(f),
-		FileOnly:  settingsOf(settings),
-		OpenPorts: openPortsOf(f.Ports),
-		Ignored:   problemMessages(quadlet.Ignored(w.Rec.GetFile())),
-		Stopped:   w.Rec.GetStopped(),
+		Name:     w.Name,
+		Version:  w.Version(),
+		File:     string(w.Rec.GetFile()),
+		Fields:   fieldsMessage(f),
+		FileOnly: settingsOf(settings),
+		Ignored:  problemMessages(quadlet.Ignored(w.Rec.GetFile())),
+		Stopped:  w.Rec.GetStopped(),
 	}, nil
-}
-
-// openPortsOf returns the host ports of the TCP ports in ports, sorted and
-// without duplicates.
-func openPortsOf(ports []quadlet.Port) []uint32 {
-	var open []uint32
-	for _, p := range ports {
-		if p.Protocol == "tcp" {
-			open = append(open, uint32(p.Host))
-		}
-	}
-	slices.Sort(open)
-	return slices.Compact(open)
 }
 
 // nodeReports is what the nodes say of their containers at one moment.
@@ -801,6 +788,7 @@ func (r nodeReports) onNode(rec *pb.NodeRecord, name string) (*pb.WorkloadOnNode
 		return nil, fmt.Errorf("api: container %s on node %s: %w", name, rec.GetName(), err)
 	}
 	out.Detail = st.Detail
+	out.Links = linksOf(rec.GetHostname(), st.Web)
 	out.Restarts = uint32(st.Restarts)
 	if !st.RunningSince.IsZero() {
 		out.RunningSince = timestamppb.New(st.RunningSince)
@@ -809,6 +797,24 @@ func (r nodeReports) onNode(rec *pb.NodeRecord, name string) (*pb.WorkloadOnNode
 		out.NextStart = timestamppb.New(st.NextStart)
 	}
 	return out, nil
+}
+
+// linksOf returns the links to pages, which the node named hostname serves.
+func linksOf(hostname string, pages []workload.WebPage) []*pb.WorkloadLink {
+	var links []*pb.WorkloadLink
+	for _, p := range pages {
+		scheme := "http"
+		if p.HTTPS {
+			scheme = "https"
+		}
+		port := strconv.Itoa(int(p.Port))
+		link := &pb.WorkloadLink{Url: scheme + "://" + localAddress(hostname, port) + p.Path, Label: ":" + port}
+		if p.Path != "/" {
+			link.Label += p.Path
+		}
+		links = append(links, link)
+	}
+	return links
 }
 
 // fileOf returns the file that source defines: the file as it was given, or

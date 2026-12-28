@@ -36,7 +36,7 @@ func doctored() Report {
 		{Name: "Share folders", Found: "Homestead can't write /srv/media", Fix: "sudo homestead fix", Contained: true},
 	}
 	r.Workloads = []workload.Status{
-		{Name: "web", State: workload.StateRunning, RunningSince: start.Add(-time.Hour), Restarts: 2},
+		{Name: "web", State: workload.StateRunning, RunningSince: start.Add(-time.Hour), Restarts: 2, Web: []workload.WebPage{{Port: 8443, HTTPS: true, Path: "/admin"}}},
 		{Name: "db", State: workload.StateStarting, Detail: "pulling the image"},
 		{Name: "cron", State: workload.StateStopped},
 		{Name: "api", State: workload.StateFailed, Detail: "exit-code", NextStart: start.Add(time.Minute), Restarts: 7},

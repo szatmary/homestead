@@ -129,9 +129,12 @@ func readModel(file []byte) (*model, error) {
 		}
 		switch {
 		case l.section == homesteadSection:
-			// Its keys are modelled; checkFile refuses any other.
+			// Its keys are modelled, but Web=, which only the file shows;
+			// checkFile refuses any other.
 			m.homestead.last = i
 			switch l.key {
+			case webKey:
+				setting()
 			case "Copies":
 				m.homestead.copies = i
 			case "Failover":

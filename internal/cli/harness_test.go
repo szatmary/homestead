@@ -126,6 +126,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		Discoverer:    &discoverytest.LAN{},
 		GPU:           gpu,
 		Engine:        workloadtest.New(c),
+		WebProbe:      workloadtest.NoWeb,
 		Registry:      noRegistry{},
 		Podman:        &imagebuildtest.Podman{},
 		StorageClient: storage.NewLocalClient(dir),

@@ -41,6 +41,7 @@ import (
 	"github.com/szatmary/homestead/internal/servicesctl"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
+	"github.com/szatmary/homestead/internal/workload"
 	"github.com/szatmary/homestead/internal/workload/podman"
 )
 
@@ -185,6 +186,7 @@ func runDaemon(args []string) (err error) {
 		Discoverer:    lan,
 		GPU:           nodeinfo.DetectGPU(),
 		Engine:        engine,
+		WebProbe:      workload.ProbeHTTP,
 		Podman:        runner,
 		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
 		StorageClient: storage.NewLocalClient(dataDir),

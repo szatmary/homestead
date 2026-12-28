@@ -1,10 +1,11 @@
 // The preview page: the real App, served by the fixtures instead of a
 // daemon. `npm run preview:fixtures` serves it at /preview.html.
 //   /preview.html                the Frame, logged in (then #/nodes,
-//                                #/nodes/<id>, #/workloads/db, #/settings),
-//                                with one container, db, whose folders
+//                                #/nodes/<id>, #/containers/db, #/settings),
+//                                with three containers: db, whose folders
 //                                are Synced, whose password is a secret,
-//                                and whose logs are kept
+//                                and whose logs are kept; web, on two
+//                                nodes with web pages; and one no node takes
 //   /preview.html?screen=open    the Frame of a cluster with no password
 //   /preview.html?screen=setup   the setup form
 //   /preview.html?screen=login   the login form
@@ -66,6 +67,22 @@ const db = container("db", "docker.io/library/postgres:17", [], {
   ],
 });
 
+// web runs on two nodes, each serving pages.
+const links = (host: string) => [
+  { url: `http://${host}.local:8080/`, label: ":8080" },
+  { url: `https://${host}.local:8443/admin`, label: ":8443/admin" },
+];
+const web = container("web", "docker.io/library/nginx:1.29", [], {
+  nodes: [
+    onNode(1, WorkloadState.RUNNING, { nodeId: LEADER_ID, nodeName: "nuc-office", links: links("nuc-office") }),
+    onNode(2, WorkloadState.RUNNING, { nodeId: WORKER_ID, nodeName: "pi-attic", links: links("pi-attic") }),
+  ],
+});
+const nowhere = container("encoder", "registry.example/encoder:2", [], {
+  fields: create(WorkloadFieldsSchema, { image: "registry.example/encoder:2", copies: 1, failover: Failover.MOVE }),
+  unplaced: [{ nodeId: LEADER_ID, nodeName: "nuc-office", reason: "no linux/riscv64 build" }],
+});
+
 // db's logs: a line a second since KEPT_LINES seconds before the page was
 // opened, each call giving 500, and one that follows no new ones.
 const KEPT_LINES = 6000;
@@ -84,6 +101,6 @@ async function* logs(req: WorkloadsServiceLogsRequest, ctx: { signal: AbortSigna
 }
 
 const transport = fixtureTransport(start(new URLSearchParams(location.search).get("screen")), {
-  workloads: { watch: (_req, ctx) => viewThenHold(viewOf(db), ctx.signal), logs },
+  workloads: { watch: (_req, ctx) => viewThenHold(viewOf(db, nowhere, web), ctx.signal), logs },
 });
 mount(App, { target, props: { clients: createClients(transport) } });

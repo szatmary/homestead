@@ -113,7 +113,7 @@ describe("attention", () => {
       container("adsb", "adsb", [WorkloadState.FAILED, WorkloadState.RUNNING, WorkloadState.FAILED]),
     );
     expect(attention([], [adsb])).toEqual([
-      { key: "container adsb", kind: "container", name: "adsb", says: "failed on node-1 and node-3", href: "#/workloads/adsb" },
+      { key: "container adsb", kind: "container", name: "adsb", says: "failed on node-1 and node-3", href: "#/containers/adsb" },
     ]);
   });
 

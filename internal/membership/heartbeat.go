@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -297,7 +298,12 @@ func encodeWorkload(w workload.Status) (*pb.HeartbeatWorkload, error) {
 	if int64(w.Restarts) > math.MaxUint32 {
 		return nil, fmt.Errorf("restarts %d does not fit the wire", w.Restarts)
 	}
+	var web []*pb.HeartbeatWeb
+	for _, p := range w.Web {
+		web = append(web, &pb.HeartbeatWeb{Port: uint32(p.Port), Https: p.HTTPS, Path: p.Path})
+	}
 	return &pb.HeartbeatWorkload{
+		Web:          web,
 		Name:         w.Name,
 		State:        state,
 		Detail:       w.Detail,
@@ -523,6 +529,12 @@ func decodeWorkload(m *pb.HeartbeatWorkload, field string) (ws workload.Status, 
 	}
 	if ws.NextStart, err = decodeOptionalTime(m.GetNextStart()); err != nil {
 		return workload.Status{}, false, fieldError(field+".next_start", err)
+	}
+	for i, p := range m.GetWeb() {
+		if p.GetPort() == 0 || p.GetPort() > math.MaxUint16 || !strings.HasPrefix(p.GetPath(), "/") {
+			return workload.Status{}, false, fieldError(fmt.Sprintf("%s.web[%d]", field, i), errors.New("not a port and a path"))
+		}
+		ws.Web = append(ws.Web, workload.WebPage{Port: uint16(p.GetPort()), HTTPS: p.GetHttps(), Path: p.GetPath()})
 	}
 	return ws, true, nil
 }

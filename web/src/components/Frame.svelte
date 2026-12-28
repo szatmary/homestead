@@ -70,7 +70,7 @@
   });
 
   const route = $derived(parseRoute(hash));
-  // The Workloads area: the list, a container's page, and the new
+  // The Containers area: the list, a container's page, and the new
   // container's.
   const inWorkloads = $derived(
     route.page === "workloads" || route.page === "workload" || route.page === "workload-new",
@@ -107,7 +107,7 @@
   <nav class="side" aria-label="Areas">
     <a href="#/" aria-current={route.page === "overview" ? "page" : undefined}>Overview</a>
     <a href="#/nodes" aria-current={route.page === "nodes" || route.page === "node" ? "page" : undefined}>Nodes</a>
-    <a href="#/workloads" aria-current={inWorkloads ? "page" : undefined}>Workloads</a>
+    <a href="#/containers" aria-current={inWorkloads ? "page" : undefined}>Containers</a>
     <a href="#/images" aria-current={route.page === "images" || route.page === "recipe" ? "page" : undefined}>Images</a>
     <a href="#/storage" aria-current={route.page === "storage" ? "page" : undefined}>Storage</a>
     <a href="#/doctor" aria-current={route.page === "doctor" ? "page" : undefined}>Doctor</a>

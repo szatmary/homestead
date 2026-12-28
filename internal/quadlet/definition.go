@@ -152,12 +152,14 @@ func CheckWorkloadName(name string) error {
 type Definition struct {
 	Image     string // Image=, fully qualified (registry.CheckReference)
 	Placement Placement
-	Ports     []HostPort  // the host ports it takes, in file order, without duplicates
-	Local     []string    // the paths of its Local folders, in file order
-	Remote    []Remote    // its Remote folders, in file order
-	Synced    []string    // the paths of its Synced folders, in file order
-	Devices   []string    // the shares it names in Device=, in file order
-	Secrets   []SecretUse // the secrets it names in Secret=, as variables and as files, in file order
+	Ports     []HostPort // the host ports it takes, in file order, without duplicates
+	Local     []string   // the paths of its Local folders, in file order
+	Remote    []Remote   // its Remote folders, in file order
+	Synced    []string   // the paths of its Synced folders, in file order
+	Devices   []string   // the shares it names in Device=, in file order
+	// Web is where its node looks for web pages (webTargets).
+	Web     []WebTarget
+	Secrets []SecretUse // the secrets it names in Secret=, as variables and as files, in file order
 	// NetworkOf is the container whose network it uses, as its
 	// Network=<name>.container says, or "" for none.
 	NetworkOf string
@@ -204,6 +206,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 	var publishLine int              // the line of the first PublishPort=, or 0
 	var secretFiles []mount          // where the type=mount Secret= lines put files, in line order
 	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
+	var web publishedWeb             // the TCP ports of them, by where the node dials each
 	for i, l := range lines {
 		if l.kind == kindAssignment && l.section == containerSection {
 			if m, ok := mountOf(l); ok {
@@ -234,11 +237,14 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 			if publishLine == 0 {
 				publishLine = l.number
 			}
-			taken, err := readPublishPort(l.value)
+			ip, taken, err := readPublishPort(l.value)
 			if err != nil {
 				problems = append(problems, Problem{l.number, "PublishPort=: " + err.Error()})
 			}
 			for _, hp := range taken {
+				if hp.Proto == protocolTCP {
+					web.publish(hp.Port, ip)
+				}
 				if !published[hp] {
 					published[hp] = true
 					ports = append(ports, hp)
@@ -299,7 +305,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 		sortProblems(problems)
 		return lines, Definition{}, nil, problems
 	}
-	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Synced: p.syncedPaths(), Devices: p.devices, Secrets: secrets, NetworkOf: networkOf}, env, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Synced: p.syncedPaths(), Devices: p.devices, Web: p.webTargets(web, networkOf), Secrets: secrets, NetworkOf: networkOf}, env, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.
@@ -312,6 +318,7 @@ type placementReader struct {
 	devices   []string     // the Device= values, in order
 	folders   []folderLine // the Local=, Remote= and Synced= lines, in order
 	synced    int          // the line of the first Synced=, or 0
+	web       []webLine    // the Web= lines, in order
 }
 
 // read applies one assignment of the [Homestead] section; bad is true, and
@@ -390,10 +397,12 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 		return p.readRemote(l)
 	case "Synced":
 		return p.readSynced(l)
+	case webKey:
+		return p.readWeb(l)
 	case "Placement":
 		return fail("Placement= is gone: use Copies= with a number of copies, or all")
 	default:
-		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, KeepLogs=, Group=, Device=, Local=, Remote= and Synced=", l.key)
+		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, KeepLogs=, Group=, Device=, Local=, Remote=, Synced= and Web=", l.key)
 	}
 	return Problem{}, false
 }
@@ -454,6 +463,9 @@ func (p *placementReader) network(lines []line, publish int, own []line) (of str
 	}
 	for _, l := range own {
 		add(l.number, "%s= goes on %s, whose network this is", l.key, of)
+	}
+	for _, w := range p.web {
+		add(w.line, "Web= goes on %s, whose network this is", of)
 	}
 	return of, problems
 }

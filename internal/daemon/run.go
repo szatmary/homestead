@@ -172,6 +172,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks.start("root's jobs", func() error { return c.runFixes(ctx) })
 	tasks.start("the storage-client's shares", func() error { return c.folders.watchShares(ctx) })
 	tasks.start("workloads", func() error { return c.runWorkloads(ctx) })
+	tasks.start("web pages", func() error { return c.web.Run(ctx) })
 	tasks.start("the log keeper", func() error { return c.runLogKeeper(ctx) })
 	tasks.start("leaving", func() error {
 		select {
@@ -611,7 +612,7 @@ func (c *Core) selfStatus() membership.Status {
 		s.Checks = append(s.Checks, check)
 	}
 	s.Checks = c.fixes.annotate(s.Checks)
-	s.Workloads = c.reconciler.Statuses()
+	s.Workloads = c.web.Annotate(c.reconciler.Statuses())
 	s.Version = c.cfg.Version
 	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)
 	s.Devices = c.latestDevices()
