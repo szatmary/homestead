@@ -62,7 +62,7 @@ func (s imagesService) ListOld(ctx context.Context, _ *pb.ImagesServiceListOldRe
 	resp := &pb.ImagesServiceListOldResponse{}
 	tagsCtx, cancel := context.WithTimeout(ctx, oldImagesLimit)
 	defer cancel()
-	images, _, err := s.tags(tagsCtx, users)
+	images, _, err := s.tags(tagsCtx)
 	wg.Wait()
 	switch {
 	case connect.CodeOf(err) == connect.CodeUnavailable:
@@ -129,11 +129,7 @@ func (s imagesService) RemoveOldTags(ctx context.Context, req *pb.ImagesServiceR
 	if len(req.GetTags()) == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "no tag is named")
 	}
-	users, err := s.imageUsers()
-	if err != nil {
-		return nil, err
-	}
-	images, _, err := s.tags(ctx, users)
+	images, _, err := s.tags(ctx)
 	if err != nil {
 		return nil, err
 	}

@@ -71,11 +71,7 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 	if err != nil {
 		return nil, err
 	}
-	users, err := s.imageUsers()
-	if err != nil {
-		return nil, err
-	}
-	images, total, err := s.tags(ctx, users)
+	images, total, err := s.tags(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -89,8 +85,8 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 }
 
 // tags reads every tag from the registry, as ImagesServiceListResponse gives
-// them, and the size of what they name in all. users is imageUsers'.
-func (s imagesService) tags(ctx context.Context, users map[string][]string) (images []*pb.Image, total uint64, err error) {
+// them, and the size of what they name in all.
+func (s imagesService) tags(ctx context.Context) (images []*pb.Image, total uint64, err error) {
 	var catalog struct {
 		Repositories []string `json:"repositories"`
 	}
@@ -101,7 +97,8 @@ func (s imagesService) tags(ctx context.Context, users map[string][]string) (ima
 	if !found {
 		return nil, 0, errors.New("api: the registry has no catalog")
 	}
-	blobs := map[string]uint64{} // the size of each blob a tag names, by digest
+	blobs := map[string]uint64{}     // the size of each blob a tag names, by digest
+	refs := map[*pb.Image][]string{} // the references that name each image
 	for _, repo := range catalog.Repositories {
 		var list struct {
 			Tags []string `json:"tags"`
@@ -130,17 +127,30 @@ func (s imagesService) tags(ctx context.Context, users map[string][]string) (ima
 			}
 			image := &pb.Image{Repository: repo, Tag: tag, Digest: m.digest, SizeBytes: size, PushedAt: timestamppb.New(m.pushed)}
 			name := registry.ClusterHost + "/" + repo
-			image.UsedBy = slices.Concat(users[name+":"+tag], users[name+"@"+m.digest])
+			refs[image] = []string{name + ":" + tag, name + "@" + m.digest}
 			// The registry keeps an index's images only while a tag names it.
 			for _, d := range m.Manifests {
-				image.UsedBy = append(image.UsedBy, users[name+"@"+d.Digest]...)
+				refs[image] = append(refs[image], name+"@"+d.Digest)
 			}
-			slices.Sort(image.UsedBy)
 			images = append(images, image)
 		}
 	}
 	for _, size := range blobs {
 		total += size
+	}
+	// Read last, as reading the registry takes a while: RemoveOldTags must
+	// not miss a container saved meanwhile.
+	users, err := s.imageUsers()
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, image := range images {
+		for _, ref := range refs[image] {
+			image.UsedBy = append(image.UsedBy, users[ref]...)
+		}
+		slices.Sort(image.UsedBy)
+		// An index may name an image twice.
+		image.UsedBy = slices.Compact(image.UsedBy)
 	}
 	slices.SortFunc(images, func(a, b *pb.Image) int {
 		return cmp.Or(cmp.Compare(a.GetRepository(), b.GetRepository()),

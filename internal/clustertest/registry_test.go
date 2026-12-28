@@ -518,6 +518,12 @@ func TestTheAPIListsAndRemovesTheRegistrysImages(t *testing.T) {
 			if err != nil {
 				t.Fatalf("List %s: %v", what, err)
 			}
+			for _, i := range resp.GetImages() {
+				if i.GetPushedAt() == nil {
+					t.Errorf("List %s doesn't say when %s was pushed", what, i.GetTag())
+				}
+				i.PushedAt = nil // the file system's clock, not the test's
+			}
 			if !slices.EqualFunc(resp.GetImages(), want, func(a, b *pb.Image) bool { return proto.Equal(a, b) }) {
 				t.Errorf("List %s lists %v, want %v", what, resp.GetImages(), want)
 			}
@@ -529,7 +535,7 @@ func TestTheAPIListsAndRemovesTheRegistrysImages(t *testing.T) {
 			}
 		}
 		twoImage := &pb.Image{Repository: "team/app", Tag: "2.0", Digest: two.digest, SizeBytes: size(one, amd64)}
-		listed("of two tags", []*pb.Image{{Repository: "team/app", Tag: "1.0", Digest: one.manifest.digest, SizeBytes: size(one)}, twoImage}, size(one, amd64))
+		listed("of two tags", []*pb.Image{twoImage, {Repository: "team/app", Tag: "1.0", Digest: one.manifest.digest, SizeBytes: size(one)}}, size(one, amd64))
 
 		if _, err := public.images.Remove(t.Context(), &pb.ImagesServiceRemoveRequest{Repository: "team/app", Tag: "1.0"}); err != nil {
 			t.Fatalf("Remove = %v", err)

@@ -142,7 +142,7 @@ func TestListOldWithoutTheRegistry(t *testing.T) {
 func TestRemoveOldTags(t *testing.T) {
 	reg := newRegistryFake()
 	platform := reg.put(t, "team/app", "", registry.OCIManifest, imageOf(blob("config arm64", 10)))
-	reg.put(t, "team/app", "1.0", registry.OCIIndex, indexOf(platform))
+	reg.put(t, "team/app", "1.0", registry.OCIIndex, indexOf(platform, platform))
 	for i, tag := range []string{"2.0", "3.0", "4.0"} {
 		reg.put(t, "team/app", tag, registry.OCIManifest, imageOf(blob("config "+tag, 10)))
 		reg.pushed["team/app:"+tag] = start.Add(time.Duration(i+1) * time.Hour)
@@ -162,6 +162,13 @@ func TestRemoveOldTags(t *testing.T) {
 		if got := slices.Sorted(maps.Keys(reg.tags["team/app"])); !slices.Equal(got, want) {
 			t.Errorf("the tags left = %q, want %q", got, want)
 		}
+	}
+	images, _, err := s.tags(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := images[len(images)-1].GetUsedBy(); !slices.Equal(got, []string{"app1"}) {
+		t.Errorf("1.0 is used by %q, want app1 once", got)
 	}
 	remove(connect.CodeInvalidArgument)
 	remove(connect.CodeFailedPrecondition, "team/app:2.0", "team/app:1.0")

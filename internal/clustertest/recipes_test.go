@@ -89,6 +89,8 @@ func TestPushBuildsImage(t *testing.T) {
 		for _, i := range list.GetImages() {
 			tags = append(tags, i.GetTag())
 		}
+		// Both may be pushed in one second, so in either order.
+		slices.Sort(tags)
 		if want := []string{commit[:7], next[:7]}; !slices.Equal(tags, slices.Sorted(slices.Values(want))) {
 			t.Errorf("the images are %v, want %v", tags, want)
 		}
