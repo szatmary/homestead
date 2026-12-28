@@ -586,3 +586,27 @@ func TestCheckSecretFilePaths(t *testing.T) {
 		}
 	}
 }
+
+// WithImage changes the value of Image= in [Container] where it stands, and
+// no other byte.
+func TestWithImageKeepsTheRestOfTheFile(t *testing.T) {
+	const image = "registry.homestead.internal/team/app:2"
+	for name, c := range map[string]struct{ file, want string }{
+		"plain": {
+			"[Container]\nImage=registry.homestead.internal/team/app:1\nExec=a\n",
+			"[Container]\nImage=" + image + "\nExec=a\n",
+		},
+		"spacing, CRLF, a BOM, comments, no last line ending": {
+			"\ufeff[Unit]\r\nDescription=team/app:1\r\n[Container]\r\n# Image=team/app:1\r\n  Image =  team/app:1  \r\n[Service]\r\nRestart=always",
+			"\ufeff[Unit]\r\nDescription=team/app:1\r\n[Container]\r\n# Image=team/app:1\r\n  Image =  " + image + "  \r\n[Service]\r\nRestart=always",
+		},
+		"value on a continued line": {
+			"[Container]\nImage=\\\n team/app:1\n",
+			"[Container]\nImage=\\\n " + image + "\n",
+		},
+	} {
+		if got := string(WithImage([]byte(c.file), image)); got != c.want {
+			t.Errorf("%s: WithImage = %q, want %q", name, got, c.want)
+		}
+	}
+}

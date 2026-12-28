@@ -42,11 +42,12 @@ function renderImages(images: FixtureOverrides["images"]) {
 }
 
 // The text of each row of the table: the image, and its size.
+// (textContent keeps the template's own spaces around a name.)
 function rows(): string[][] {
   return screen
     .getAllByRole("row")
     .slice(1)
-    .map((r) => [...r.querySelectorAll("td")].slice(0, 2).map((c) => c.textContent ?? ""));
+    .map((r) => [...r.querySelectorAll("td")].slice(0, 2).map((c) => c.textContent?.trim() ?? ""));
 }
 
 afterEach(() => {
@@ -115,7 +116,7 @@ describe("Images", () => {
         throw new ConnectError("it answered 503 Service Unavailable", Code.Unavailable);
       },
     });
-    expect(await screen.findByText("Can't reach the registry now. (it answered 503 Service Unavailable)")).toBeTruthy();
+    expect(await screen.findByText("Can't reach the images now. (it answered 503 Service Unavailable)")).toBeTruthy();
   });
 
   it("removes a tag once the dialog is confirmed, and lists the images again", async () => {
@@ -135,5 +136,24 @@ describe("Images", () => {
     await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(remove.mock.calls[0]?.[0]).toMatchObject({ repository: "team/app", tag: "1.0" });
     await vi.waitFor(() => expect(rows()).toEqual([["team/app:2.0", "9.5M"]]));
+  });
+
+  it("links an image with a recipe", async () => {
+    renderImages({ list: () => create(ImagesServiceListResponseSchema, { ...LISTED, recipes: ["team/app"] }) });
+    const links = await screen.findAllByRole("link", { name: "team/app" });
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["#/images/team%2Fapp", "#/images/team%2Fapp"]);
+    expect(rows()).toEqual([
+      ["team/app:1.0", "8M"],
+      ["team/app:2.0", "9.5M"],
+    ]);
+  });
+
+  it("lists a recipe with no image", async () => {
+    renderImages({ list: () => create(ImagesServiceListResponseSchema, { recipes: ["team/new"] }) });
+    const link = await screen.findByRole("link", { name: "team/new" });
+    expect(link.getAttribute("href")).toBe("#/images/team%2Fnew");
+    expect(rows()).toEqual([["team/new", ""]]);
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
+    expect(screen.queryByText(/in all$/)).toBeNull();
   });
 });

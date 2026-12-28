@@ -14,8 +14,10 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/ociregistry"
+	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/recipes"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/repos"
 )
 
@@ -40,6 +42,10 @@ type recipesService struct {
 	// port is this node's port: the hostname it is under is the one a clone
 	// URL names.
 	port string
+	// images and workloads are the services Deploy reads the registry, and
+	// saves containers, with.
+	images    imagesService
+	workloads workloadsService
 }
 
 // recipesCall calls the services in charge of the recipes about the recipe
@@ -176,6 +182,46 @@ func (s recipesService) SetSource(ctx context.Context, req *pb.RecipesServiceSet
 	return recipesCall(s, req.GetName(), func(c pbconnect.RecipeServiceClient) (*pb.RecipesServiceSetSourceResponse, error) {
 		return c.SetSource(ctx, req)
 	})
+}
+
+// Deploy saves, as Update does, each container of an image of the recipe
+// name's repository with tag in place of its own.
+func (s recipesService) Deploy(ctx context.Context, req *pb.RecipesServiceDeployRequest) (*pb.RecipesServiceDeployResponse, error) {
+	name, tag := req.GetName(), req.GetTag()
+	if err := checkImage(name, tag); err != nil {
+		return nil, err
+	}
+	_, found, err := s.images.manifest(ctx, name, tag)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, connect.Errorf(connect.CodeNotFound, "no image %s:%s", name, tag)
+	}
+	containers, err := records.Workloads(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
+	image := registry.ClusterHost + "/" + name + ":" + tag
+	resp := &pb.RecipesServiceDeployResponse{}
+	for _, w := range containers {
+		if repo, ok := registry.ClusterRepository(w.Image); !ok || repo != name || w.Image == image {
+			continue
+		}
+		file := string(quadlet.WithImage(w.Rec.GetFile(), image))
+		_, err := s.workloads.Update(ctx, &pb.WorkloadsServiceUpdateRequest{
+			Name: w.Name, Version: w.Version(),
+			Source: &pb.WorkloadSource{Source: &pb.WorkloadSource_File{File: file}},
+		})
+		if e, ok := errors.AsType[*connect.Error](err); ok {
+			return nil, connect.NewError(e.Code(), w.Name+": "+e.Message()).WithCause(err)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", w.Name, err)
+		}
+		resp.Containers = append(resp.Containers, w.Name)
+	}
+	return resp, nil
 }
 
 // checkSource returns an error unless a recipe can be fetched from url with

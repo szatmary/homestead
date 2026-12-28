@@ -21,7 +21,9 @@ bug bounty.
 reach port 7443 on any of your machines can manage the cluster. Today that
 also means running containers on every machine in it, pushing images to
 the cluster's registry, and opening any folder outside the system's own
-to Homestead (see "What Homestead does not protect against yet").
+to Homestead (see "What Homestead does not protect against yet"). Anyone
+who can reach port 7422 can push to and fetch every image recipe, with any
+SSH key or none.
 
 Set the password as soon as your first machine is up. The page shows a red
 banner until you do.
@@ -37,6 +39,11 @@ banner until you do.
   post-quantum key exchange (X25519MLKEM768 and its relatives). A
   connection that doesn't offer one is refused. That is why older browsers
   can't open the page.
+- **Git uses a second port, 7422, over SSH** (the default; a cluster
+  setting). It takes the post-quantum key exchange `mlkem768x25519-sha256`
+  alone, and serves git's push and fetch and nothing else: no shell, no
+  forwarding, no other command. The cluster has one SSH host key, sealed in
+  its store, and your client trusts it on the first connection.
 - **Being on the network proves nothing.** Homestead finds machines on your
   network, but only trusts one that has a certificate from the cluster's CA
   and is on the cluster's member list.
@@ -67,6 +74,14 @@ banner until you do.
   token, and so does each of the services' calls to the daemon. The token
   and the certificate's key are in the data directory, which only the
   `homestead` account can read, and in the container's environment.
+- **SSH keys you add** (`homestead ssh-key add`), which may push to and
+  fetch every image recipe, once the password is set. A key can't call the
+  API, so it can't deploy; but a push builds the image, which runs the
+  recipe's commands on a build machine, in a builder container with none of
+  the cluster's secrets or folders, and with the network.
+- **A recipe's git server** that you name gets the secret you name for it:
+  an HTTPS token is sent to it, an SSH private key signs in to it. Its SSH
+  host key is trusted at the first fetch.
 - **Registry clients**, with the admin password, in a Basic login under
   any user name: pushes and pulls of the cluster's images at `/v2/` on
   port 7443 need it, once it is set.
@@ -374,7 +389,8 @@ environment variable or as a read-only file.
 ## Running Homestead more safely today
 
 - Set the admin password as soon as the first machine is up.
-- Keep port 7443 on a network you trust. Don't expose it to the internet.
+- Keep ports 7443 and 7422 on a network you trust. Don't expose them to
+  the internet.
 - Turn Store CA off for machines that could be stolen, or that you trust
   less.
 - Encrypt the disks of the machines with Store CA on, where you can.

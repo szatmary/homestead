@@ -18,6 +18,12 @@ git push homestead main
 
 - Any node's name works. 7422 is the default port:
   `homestead setting set --git-port PORT` changes it.
+- The key exchange is post-quantum, `mlkem768x25519-sha256`, so the SSH
+  client must be OpenSSH 9.9 or newer: macOS 27 (tried), or Debian 13 (not
+  tried). Older ones, as on Debian 12, Raspberry Pi OS based on it and
+  Ubuntu 24.04, say "no matching key exchange method".
+- The cluster has one SSH host key, the same on every node, which your
+  client accepts on the first connection.
 - While the cluster has no admin password, anyone can push and fetch.
 - A push that moves `main` or a tag builds it, and says where to watch.
   Other branches build nothing.
@@ -49,6 +55,7 @@ homestead recipe build team/app
 | `homestead recipe list`                 | Lists the recipes and their last builds.         |
 | `homestead recipe build NAME [--tag T]` | Builds `main`, or a git tag, and prints it.      |
 | `homestead recipe log NAME`             | Follows the build that runs, or shows the last.  |
+| `homestead recipe deploy NAME TAG`      | Has each container of the image run `TAG`.       |
 | `homestead recipe rm NAME`              | Deletes the recipe and its history, not images.  |
 
 - The image is tagged with the git tag's name, or the start of the commit's
@@ -67,6 +74,22 @@ homestead recipe build team/app
   the cluster's secrets or folders. The build can reach the internet, and
   what else the node's network lets a container reach.
 - `FROM` can't name an image in the cluster's own registry.
+
+## Deploying
+
+Nothing is deployed until you ask. A deploy writes
+`registry.homestead.internal/NAME:TAG` into the `Image=` line of every
+container that runs `NAME`, at any tag or digest, and changes nothing else in
+its definition; the container restarts, and a stopped one stays stopped.
+Deploy an older tag to roll back.
+
+## The Images tab
+
+An image with a recipe, or a recipe with no image yet, links to the recipe's
+page: its address, the files and commits of `main`, and the last build with
+its log. **Build and deploy** builds `main` and, if that works, deploys the
+tag built. The page makes both calls: close it during a build, and the build
+goes on but nothing is deployed. Nothing else there changes anything.
 
 ## Costs
 

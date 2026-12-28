@@ -17,6 +17,7 @@
   import NewWorkload from "../routes/NewWorkload.svelte";
   import Nodes from "../routes/Nodes.svelte";
   import Overview from "../routes/Overview.svelte";
+  import Recipe from "../routes/Recipe.svelte";
   import Settings from "../routes/Settings.svelte";
   import Storage from "../routes/Storage.svelte";
   import Workload from "../routes/Workload.svelte";
@@ -107,7 +108,7 @@
     <a href="#/" aria-current={route.page === "overview" ? "page" : undefined}>Overview</a>
     <a href="#/nodes" aria-current={route.page === "nodes" || route.page === "node" ? "page" : undefined}>Nodes</a>
     <a href="#/workloads" aria-current={inWorkloads ? "page" : undefined}>Workloads</a>
-    <a href="#/images" aria-current={route.page === "images" ? "page" : undefined}>Images</a>
+    <a href="#/images" aria-current={route.page === "images" || route.page === "recipe" ? "page" : undefined}>Images</a>
     <a href="#/storage" aria-current={route.page === "storage" ? "page" : undefined}>Storage</a>
     <a href="#/doctor" aria-current={route.page === "doctor" ? "page" : undefined}>Doctor</a>
     <a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>Settings</a>
@@ -141,6 +142,10 @@
       <NewWorkload view={workloads.view} workloads={clients.workloads} secrets={clients.secrets} {store} />
     {:else if route.page === "images"}
       <Images images={clients.images} />
+    {:else if route.page === "recipe"}
+      {#key route.name}
+        <Recipe recipes={clients.recipes} name={route.name} />
+      {/key}
     {:else if route.page === "storage"}
       <Storage view={workloads.view} {store} shares={clients.shares} />
     {:else if route.page === "doctor"}

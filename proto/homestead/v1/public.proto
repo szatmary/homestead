@@ -871,7 +871,8 @@ service ImagesService {
   // List lists every tag of every repository, sorted by repository, then
   // tag, with the registry's size in all and the address to push to. The
   // tags a recipe's build holds its platforms under as it runs, which start
-  // "_building-", are left out. Access: read.
+  // "_building-", are left out. It names the recipes too, and is Unavailable
+  // while they can't be reached. Access: read.
   rpc List(ImagesServiceListRequest) returns (ImagesServiceListResponse);
   // Remove deletes a tag. The space its image alone used is freed an hour
   // after the last push: the registry deletes what no tag names once
@@ -903,6 +904,9 @@ message ImagesServiceListResponse {
   // gives a container's: the leader-eligible nodes, whose services keep
   // the copies, ordered as nodes is.
   repeated SyncedCopy synced = 4;
+  // The repositories that have a recipe (RecipesService), sorted: one may
+  // have no image yet.
+  repeated string recipes = 5;
 }
 
 message ImagesServiceRemoveRequest {
@@ -1475,6 +1479,25 @@ service RecipesService {
   // Delete deletes a recipe's repository and its build record. Its images
   // stay. FailedPrecondition while it is being built. Access: write.
   rpc Delete(RecipesServiceDeleteRequest) returns (RecipesServiceDeleteResponse);
+  // Deploy has every container that runs an image of the recipe's repository,
+  // at any tag or digest, run its tag: it writes
+  // registry.homestead.internal/<name>:<tag> in place of the value of the
+  // file's Image= line, every other byte kept, and saves the file as
+  // WorkloadsService.Update does, with its checks. A stopped container stays
+  // stopped; one that names the tag already is left as it is. NotFound if the
+  // registry has no name:tag. A container that can't be saved ends the call
+  // with its error, which names it; those saved before it stay saved.
+  // Access: write.
+  rpc Deploy(RecipesServiceDeployRequest) returns (RecipesServiceDeployResponse);
+}
+
+message RecipesServiceDeployRequest {
+  string name = 1;
+  string tag = 2; // as RecipeBuild.tag
+}
+
+message RecipesServiceDeployResponse {
+  repeated string containers = 1; // those whose definition changed, by name
 }
 
 // Recipe is an image recipe's git repository.

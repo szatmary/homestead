@@ -126,6 +126,7 @@ var Policies = map[string]Policy{
 	pbconnect.RecipesServiceBuildProcedure:     {Access: AccessWrite, Mutates: true},
 	pbconnect.RecipesServiceSetSourceProcedure: {Access: AccessWrite, Mutates: true},
 	pbconnect.RecipesServiceDeleteProcedure:    {Access: AccessWrite, Mutates: true},
+	pbconnect.RecipesServiceDeployProcedure:    {Access: AccessWrite, Mutates: true},
 
 	pbconnect.WorkloadsServiceCreateProcedure:         {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceUpdateProcedure:         {Access: AccessWrite, Mutates: true},

@@ -176,7 +176,7 @@ its copy in charge moves; their message says why.
 
 | Method                   | Access | Does                                                                             |
 | ------------------------ | ------ | -------------------------------------------------------------------------------- |
-| `ImagesService/List`     | read   | Lists each tag and its size, the registry's size and copies, and where to push.  |
+| `ImagesService/List`     | read   | Lists each tag and its size, the registry's size and copies, and the recipes.    |
 | `ImagesService/Remove`   | write  | Deletes a tag; what its image alone used is freed an hour after the last push.   |
 
 ### RecipesService: image recipes
@@ -195,6 +195,7 @@ can't be reached; their message says why.
 | `RecipesService/Build`     | write  | Builds `main` or a git tag, fetching a recipe from elsewhere first.           |
 | `RecipesService/SetSource` | write  | Has a recipe fetched from a git server, or hosted by the cluster.             |
 | `RecipesService/Delete`    | write  | Deletes a recipe and its history. Its images stay.                            |
+| `RecipesService/Deploy`    | write  | Has every container of the recipe's image run the tag given.                  |
 
 ### WorkloadsService: containers
 

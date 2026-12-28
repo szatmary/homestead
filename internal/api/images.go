@@ -35,6 +35,8 @@ type imagesService struct {
 	registry *http.Client
 	// port is this node's port, which push_address names.
 	port string
+	// recipes reaches the services in charge of the recipes, which List names.
+	recipes Recipes
 }
 
 // maxRegistryAnswer is the most bytes read of one answer of the registry:
@@ -47,6 +49,10 @@ const maxRegistryAnswer = 4 << 20
 // it reads is left out.
 func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest) (*pb.ImagesServiceListResponse, error) {
 	push, err := s.pushAddress()
+	if err != nil {
+		return nil, err
+	}
+	recipeNames, err := s.recipeNames(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -70,6 +76,7 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 	}
 	resp := &pb.ImagesServiceListResponse{
 		PushAddress: push,
+		Recipes:     recipeNames,
 		Synced:      copies.copiesOf(records.RegistryName, []string{records.RegistryFolder}, nodes),
 	}
 	blobs := map[string]uint64{} // the size of each blob a tag names, by digest
@@ -109,6 +116,24 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 		return cmp.Or(cmp.Compare(a.GetRepository(), b.GetRepository()), cmp.Compare(a.GetTag(), b.GetTag()))
 	})
 	return resp, nil
+}
+
+// recipeNames returns the names of the recipes, sorted.
+func (s imagesService) recipeNames(ctx context.Context) ([]string, error) {
+	client, err := s.recipes.Services()
+	if err != nil {
+		return nil, unreachable(err)
+	}
+	got, err := client.List(ctx, &pb.RecipeServiceListRequest{})
+	if err != nil {
+		return nil, recipesFailed(err)
+	}
+	var names []string
+	for _, r := range got.GetRecipes() {
+		names = append(names, r.GetName())
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 // Remove deletes the tag a request names, as public.proto states. It checks

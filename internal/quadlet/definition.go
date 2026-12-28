@@ -506,6 +506,31 @@ func Quadlet(file []byte) []byte {
 	return out.Bytes()
 }
 
+// WithImage returns file with image in place of the value of its Image= line
+// in [Container], where the line stands: every other byte is unchanged. file
+// must parse as a unit file, as one that passes Check does: one that does not
+// is a bug, and WithImage panics.
+func WithImage(file []byte, image string) []byte {
+	lines, problems := parse(file)
+	if len(problems) > 0 {
+		panic(errors.New("quadlet.WithImage: file is not a unit file: " + problems.Error()))
+	}
+	out := make([]byte, 0, len(file)+len(image))
+	for _, l := range lines {
+		raw := l.raw
+		if l.kind == kindAssignment && l.section == containerSection && l.key == "Image" {
+			if at := bytes.Index(raw, []byte(l.value)); at >= 0 {
+				raw = slices.Concat(raw[:at], []byte(image), raw[at+len(l.value):])
+			} else {
+				// A value continued over lines is in none of them whole.
+				raw = append([]byte("Image="+image), l.eol...)
+			}
+		}
+		out = append(out, raw...)
+	}
+	return out
+}
+
 // WithDefault returns file with the line key=value in section, unless file
 // sets key in section already, as it may: then it returns file as it is.
 // The line goes right after the section's first header, or, if file has no

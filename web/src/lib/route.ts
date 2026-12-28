@@ -9,6 +9,7 @@ type Route =
   | { page: "workload"; name: string }
   | { page: "workload-new" }
   | { page: "images" }
+  | { page: "recipe"; name: string }
   | { page: "storage" }
   | { page: "doctor" }
   | { page: "settings" }
@@ -36,6 +37,11 @@ export function parseRoute(hash: string): Route {
     const name = decodedOrNull(workload[1]);
     if (name !== null) return { page: "workload", name };
   }
+  const recipe = /^\/images\/([^/]+)$/.exec(path);
+  if (recipe?.[1] !== undefined) {
+    const name = decodedOrNull(recipe[1]);
+    if (name !== null) return { page: "recipe", name };
+  }
   return { page: "missing", hash };
 }
 
@@ -56,4 +62,9 @@ export function nodeHref(id: string): string {
 
 export function workloadHref(name: string): string {
   return `#/workloads/${encodeURIComponent(name)}`;
+}
+
+// The page of the recipe of the image repository name.
+export function recipeHref(name: string): string {
+  return `#/images/${encodeURIComponent(name)}`;
 }

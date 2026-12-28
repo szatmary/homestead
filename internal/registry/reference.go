@@ -27,6 +27,16 @@ type reference struct {
 	tagOrDigest string
 }
 
+// ClusterRepository returns the repository of the cluster's own registry that
+// image names, at a tag or a digest; ok is false for an image of any other.
+func ClusterRepository(image string) (repository string, ok bool) {
+	ref, err := parseReference(image)
+	if err != nil || ref.apiHost != ClusterHost {
+		return "", false
+	}
+	return ref.repository, true
+}
+
 // Host returns the registry host of image as written, for error messages.
 func Host(image string) string {
 	host, _, _ := strings.Cut(image, "/")

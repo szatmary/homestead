@@ -6,13 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
 // The recipe commands, which call RecipesService: recipe list, recipe
-// build, recipe log, recipe source and recipe rm.
+// build, recipe log, recipe deploy, recipe source and recipe rm.
 
 // listRecipes is `homestead recipe list`: a row for each recipe, with where
 // its repository is and how its last build stands.
@@ -142,6 +143,34 @@ func buildFailed(build *pb.RecipeBuild) error {
 		return errors.New(build.GetError())
 	}
 	return fmt.Errorf("the build is %s", word(build.GetState()))
+}
+
+// deployRecipe is `homestead recipe deploy NAME TAG`: it has the containers
+// that run the recipe's image run its tag.
+func (c *invocation) deployRecipe(args []string) error {
+	operands, err := parseArgs(c.out, "recipe deploy", args, noFlags)
+	if err != nil {
+		return err
+	}
+	if len(operands) != 2 {
+		return usageError{errors.New("recipe deploy needs its NAME and TAG")}
+	}
+	name, tag := operands[0], operands[1]
+	r, err := c.connect()
+	if err != nil {
+		return err
+	}
+	defer r.close()
+	resp, err := r.recipes.Deploy(context.Background(), &pb.RecipesServiceDeployRequest{Name: name, Tag: tag})
+	if err != nil {
+		return r.fail(err)
+	}
+	if len(resp.GetContainers()) == 0 {
+		fmt.Fprintln(c.out, "No container to change.")
+		return nil
+	}
+	fmt.Fprintf(c.out, "Deployed %s:%s to %s.\n", name, tag, strings.Join(resp.GetContainers(), ", "))
+	return nil
 }
 
 // sourceRecipe is `homestead recipe source NAME URL [--secret NAME]`: it

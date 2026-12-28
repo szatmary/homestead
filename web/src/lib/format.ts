@@ -14,6 +14,7 @@ import {
   type NodeFacts,
   type WorkloadPlatform,
   type WorkloadProblem,
+  RecipeBuild_State,
 } from "../gen/homestead/v1/public_pb";
 import { DeviceKind, DiskEncryption, LogMark, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
 
@@ -205,6 +206,22 @@ export function syncedStateName(state: SyncedState): string {
       return "not synced";
     case SyncedState.UNSPECIFIED:
       throw new Error("syncedStateName: UNSPECIFIED; the API always sets a state");
+  }
+}
+
+// How a recipe's build stands, in a word.
+export function buildStateName(state: RecipeBuild_State): string {
+  switch (state) {
+    case RecipeBuild_State.RUNNING:
+      return "building";
+    case RecipeBuild_State.BUILT:
+      return "built";
+    case RecipeBuild_State.FAILED:
+      return "failed";
+    case RecipeBuild_State.INTERRUPTED:
+      return "interrupted";
+    case RecipeBuild_State.UNSPECIFIED:
+      throw new Error("buildStateName: UNSPECIFIED is not a state a build can be in");
   }
 }
 

@@ -155,6 +155,8 @@ const (
 	RecipesServiceSetSourceProcedure = "/homestead.v1.RecipesService/SetSource"
 	// RecipesServiceDeleteProcedure is the procedure name of the RecipesService's Delete RPC.
 	RecipesServiceDeleteProcedure = "/homestead.v1.RecipesService/Delete"
+	// RecipesServiceDeployProcedure is the procedure name of the RecipesService's Deploy RPC.
+	RecipesServiceDeployProcedure = "/homestead.v1.RecipesService/Deploy"
 )
 
 var (
@@ -1920,7 +1922,8 @@ type ImagesServiceClient interface {
 	// List lists every tag of every repository, sorted by repository, then
 	// tag, with the registry's size in all and the address to push to. The
 	// tags a recipe's build holds its platforms under as it runs, which start
-	// "_building-", are left out. Access: read.
+	// "_building-", are left out. It names the recipes too, and is Unavailable
+	// while they can't be reached. Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
 	// Remove deletes a tag. The space its image alone used is freed an hour
 	// after the last push: the registry deletes what no tag names once
@@ -1942,7 +1945,8 @@ type ImagesServiceHandler interface {
 	// List lists every tag of every repository, sorted by repository, then
 	// tag, with the registry's size in all and the address to push to. The
 	// tags a recipe's build holds its platforms under as it runs, which start
-	// "_building-", are left out. Access: read.
+	// "_building-", are left out. It names the recipes too, and is Unavailable
+	// while they can't be reached. Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
 	// Remove deletes a tag. The space its image alone used is freed an hour
 	// after the last push: the registry deletes what no tag names once
@@ -2811,6 +2815,13 @@ var (
 			Procedure:  RecipesServiceDeleteProcedure,
 		}
 	})
+	recipesServiceDeploySpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("Deploy"),
+			Procedure:  RecipesServiceDeployProcedure,
+		}
+	})
 )
 
 // RecipesServiceClient is a client for the homestead.v1.RecipesService service.
@@ -2847,6 +2858,16 @@ type RecipesServiceClient interface {
 	// Delete deletes a recipe's repository and its build record. Its images
 	// stay. FailedPrecondition while it is being built. Access: write.
 	Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error)
+	// Deploy has every container that runs an image of the recipe's repository,
+	// at any tag or digest, run its tag: it writes
+	// registry.homestead.internal/<name>:<tag> in place of the value of the
+	// file's Image= line, every other byte kept, and saves the file as
+	// WorkloadsService.Update does, with its checks. A stopped container stays
+	// stopped; one that names the tag already is left as it is. NotFound if the
+	// registry has no name:tag. A container that can't be saved ends the call
+	// with its error, which names it; those saved before it stay saved.
+	// Access: write.
+	Deploy(context.Context, *v1.RecipesServiceDeployRequest) (*v1.RecipesServiceDeployResponse, error)
 }
 
 // NewRecipesServiceClient constructs a client for the homestead.v1.RecipesService service. Multiple
@@ -2929,6 +2950,16 @@ type RecipesServiceHandler interface {
 	// Delete deletes a recipe's repository and its build record. Its images
 	// stay. FailedPrecondition while it is being built. Access: write.
 	Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error)
+	// Deploy has every container that runs an image of the recipe's repository,
+	// at any tag or digest, run its tag: it writes
+	// registry.homestead.internal/<name>:<tag> in place of the value of the
+	// file's Image= line, every other byte kept, and saves the file as
+	// WorkloadsService.Update does, with its checks. A stopped container stays
+	// stopped; one that names the tag already is left as it is. NotFound if the
+	// registry has no name:tag. A container that can't be saved ends the call
+	// with its error, which names it; those saved before it stay saved.
+	// Access: write.
+	Deploy(context.Context, *v1.RecipesServiceDeployRequest) (*v1.RecipesServiceDeployResponse, error)
 }
 
 // RegisterRecipesServiceHandler registers svc as the homestead.v1.RecipesService implementation on
@@ -2944,6 +2975,7 @@ func RegisterRecipesServiceHandler(server *connect.Server, svc RecipesServiceHan
 		connect.Method{Spec: recipesServiceBuildSpec(), Handler: adapter.build},
 		connect.Method{Spec: recipesServiceSetSourceSpec(), Handler: adapter.setSource},
 		connect.Method{Spec: recipesServiceDeleteSpec(), Handler: adapter.delete},
+		connect.Method{Spec: recipesServiceDeploySpec(), Handler: adapter.deploy},
 	)
 }
 
@@ -3012,6 +3044,10 @@ func (UnimplementedRecipesServiceHandler) Delete(context.Context, *v1.RecipesSer
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.Delete is not implemented")
 }
 
+func (UnimplementedRecipesServiceHandler) Deploy(context.Context, *v1.RecipesServiceDeployRequest) (*v1.RecipesServiceDeployResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.Deploy is not implemented")
+}
+
 type recipesServiceClient struct {
 	client *connect.Client
 }
@@ -3075,6 +3111,14 @@ func (c *recipesServiceClient) SetSource(ctx context.Context, req *v1.RecipesSer
 func (c *recipesServiceClient) Delete(ctx context.Context, req *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error) {
 	var res v1.RecipesServiceDeleteResponse
 	if err := c.client.CallUnary(ctx, recipesServiceDeleteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipesServiceClient) Deploy(ctx context.Context, req *v1.RecipesServiceDeployRequest) (*v1.RecipesServiceDeployResponse, error) {
+	var res v1.RecipesServiceDeployResponse
+	if err := c.client.CallUnary(ctx, recipesServiceDeploySpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -3164,6 +3208,18 @@ func (h recipesServiceHandler) delete(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	res, err := h.svc.Delete(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipesServiceHandler) deploy(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceDeployRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Deploy(ctx, &req)
 	if err != nil {
 		return err
 	}

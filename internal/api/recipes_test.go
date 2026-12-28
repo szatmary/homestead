@@ -19,6 +19,7 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/recipes"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/registry"
 )
 
 // recipeServicesStub is a RecipeService that keeps states, and records the
@@ -95,14 +96,101 @@ func recipesFixture(t *testing.T, stub *recipeServicesStub) recipesService {
 	if err := n.Write(rec.Key, rec.Value); err != nil {
 		t.Fatal(err)
 	}
+	return recipesService{node: n, recipes: recipesOver(t, stub), port: "7443"}
+}
+
+// recipesOver is Recipes over stub, served.
+func recipesOver(t *testing.T, stub *recipeServicesStub) stubRecipes {
+	t.Helper()
 	rpc := connect.NewServer()
 	pbconnect.RegisterRecipeServiceHandler(rpc, stub)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	client := pbconnect.NewRecipeServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL)))
-	return recipesService{node: n, recipes: stubRecipes{client}, port: "7443"}
+	return stubRecipes{pbconnect.NewRecipeServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL)))}
+}
+
+// Deploy moves every container of the repository, at another tag or a digest,
+// stopped ones too, to the tag, changing no other byte and no other
+// container; a second Deploy changes nothing.
+func TestDeployUpdatesEveryUser(t *testing.T) {
+	reg := newRegistryFake()
+	reg.put(t, "team/app", "new", registry.OCIManifest, imageOf(blob("config", 1)))
+	n := newFakeNode(t)
+	images := imagesService{node: n, registry: reg.client()}
+	workloads := n.service(t)
+	s := recipesService{node: n, images: images, workloads: workloads}
+
+	file := func(image string) string {
+		return "# kept\n[Container]\n  Image = " + image + "\nEnvironment=A=1\n"
+	}
+	old := registry.ClusterHost + "/team/app"
+	for name, image := range map[string]string{
+		"tagged":  old + ":1.0",
+		"digest":  old + "@sha256:" + strings.Repeat("a", 64),
+		"stopped": old + ":2.0",
+		"current": old + ":new",
+		"other":   registry.ClusterHost + "/team/other:1.0",
+		"remote":  "docker.io/team/app:1.0",
+	} {
+		if _, err := workloads.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: fileSource(file(image))}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := workloads.Stop(t.Context(), &pb.WorkloadsServiceStopRequest{Name: "stopped"}); err != nil {
+		t.Fatal(err)
+	}
+	deploy := func() []string {
+		t.Helper()
+		got, err := s.Deploy(t.Context(), &pb.RecipesServiceDeployRequest{Name: "team/app", Tag: "new"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.GetContainers()
+	}
+	if got, want := deploy(), []string{"digest", "stopped", "tagged"}; !slices.Equal(got, want) {
+		t.Errorf("Deploy = %v, want %v", got, want)
+	}
+	for name, image := range map[string]string{
+		"tagged": old + ":new", "digest": old + ":new", "stopped": old + ":new",
+		"other": registry.ClusterHost + "/team/other:1.0", "remote": "docker.io/team/app:1.0",
+	} {
+		w, ok, err := records.WorkloadNamed(n.st, name)
+		if err != nil || !ok {
+			t.Fatalf("container %s = %v, %v", name, ok, err)
+		}
+		if got := string(w.Rec.GetFile()); got != file(image) {
+			t.Errorf("%s = %q, want %q", name, got, file(image))
+		}
+		if w.Rec.GetStopped() != (name == "stopped") {
+			t.Errorf("%s stopped = %v", name, w.Rec.GetStopped())
+		}
+	}
+	if got := deploy(); len(got) != 0 {
+		t.Errorf("a second Deploy = %v, want none", got)
+	}
+}
+
+func TestDeployUnknownTag(t *testing.T) {
+	n := newFakeNode(t)
+	s := recipesService{node: n, images: imagesService{node: n, registry: newRegistryFake().client()}}
+	_, err := s.Deploy(t.Context(), &pb.RecipesServiceDeployRequest{Name: "team/app", Tag: "gone"})
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("Deploy of no image = %v, want NotFound", err)
+	}
+}
+
+func TestImagesListNamesRecipes(t *testing.T) {
+	s := imagesFixture(t, newRegistryFake().client())
+	s.recipes = recipesOver(t, &recipeServicesStub{states: []*pb.RecipeState{{Name: "team/app"}, {Name: "app"}}})
+	got, err := s.List(t.Context(), &pb.ImagesServiceListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"app", "team/app"}; !slices.Equal(got.GetRecipes(), want) {
+		t.Errorf("List names the recipes %v, want %v", got.GetRecipes(), want)
+	}
 }
 
 func running() *pb.RecipeBuild {

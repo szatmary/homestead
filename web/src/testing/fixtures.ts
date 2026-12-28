@@ -28,6 +28,9 @@ import {
   NodesService,
   NodesServiceWatchResponseSchema,
   NodeUsageSchema,
+  RecipeBuild_State,
+  RecipeSchema,
+  RecipesService,
   SecretsService,
   SetupService,
   SharesService,
@@ -47,6 +50,7 @@ import {
   type NodeDevice,
   type NodesServiceWatchResponse,
   type NodeUsage,
+  type Recipe,
   type Token,
   type WorkloadsView,
   type WorkloadsServiceWatchResponse,
@@ -428,6 +432,7 @@ export interface FixtureOverrides {
   shares?: Partial<ServiceImpl<typeof SharesService>>;
   secrets?: Partial<ServiceImpl<typeof SecretsService>>;
   images?: Partial<ServiceImpl<typeof ImagesService>>;
+  recipes?: Partial<ServiceImpl<typeof RecipesService>>;
 }
 
 function untilAborted(signal: AbortSignal): Promise<void> {
@@ -472,10 +477,22 @@ export function fixtureImages(): ImagesServiceListResponse {
     ],
     totalBytes: 71_600_000n,
     pushAddress: "nuc-office.local:7443",
+    recipes: ["home/dashboard"],
     synced: [
       { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/images", state: SyncedState.IN_SYNC },
       { nodeId: ELIGIBLE_ID, nodeName: "pi-garage", folder: "/images", state: SyncedState.IN_SYNC },
     ],
+  });
+}
+
+const FIXTURE_COMMIT = "3f9c2a1b7d0e4c8a9b1f2e3d4c5b6a7980716253";
+
+// The recipe of the fixture's home/dashboard image, hosted by the cluster.
+export function fixtureRecipe(): Recipe {
+  return create(RecipeSchema, {
+    name: "home/dashboard",
+    url: "ssh://git@nuc-office.local:7422/home/dashboard",
+    lastBuild: { commit: FIXTURE_COMMIT, ref: "refs/heads/main", tag: "1.5", state: RecipeBuild_State.BUILT },
   });
 }
 
@@ -650,6 +667,55 @@ export function fixtureTransport(
         return {};
       },
       ...overrides.images,
+    });
+    service(RecipesService, {
+      list: () => {
+        session();
+        return { recipes: [fixtureRecipe()] };
+      },
+      commits: () => {
+        session();
+        return {
+          commits: [
+            {
+              hash: FIXTURE_COMMIT,
+              subject: "Add the chart page",
+              author: "Sam",
+              time: timestampFromDate(new Date(2026, 11, 3, 18, 5)),
+            },
+          ],
+        };
+      },
+      files: () => {
+        session();
+        return {
+          commit: FIXTURE_COMMIT,
+          files: [
+            { path: "Containerfile", size: 54n },
+            { path: "logo.png", size: 4200n },
+          ],
+        };
+      },
+      file: (req) => {
+        session();
+        return req.path === "logo.png"
+          ? { content: { case: "notShown" as const, value: true } }
+          : { content: { case: "text" as const, value: "FROM docker.io/library/nginx:1.29\nCOPY . /srv\n" } };
+      },
+      async *log() {
+        session();
+        yield { event: { case: "output" as const, value: new TextEncoder().encode("STEP 1/2: FROM nginx\n") } };
+        yield { event: { case: "build" as const, value: fixtureRecipe().lastBuild! } };
+      },
+      async *build() {
+        session();
+        yield { event: { case: "build" as const, value: fixtureRecipe().lastBuild! } };
+      },
+      deploy: () => {
+        session();
+        return { containers: [] };
+      },
+      ...overrides.recipes,
     });
   });
 }

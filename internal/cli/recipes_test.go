@@ -46,6 +46,11 @@ func (s stubRecipes) Delete(_ context.Context, req *pb.RecipesServiceDeleteReque
 	return &pb.RecipesServiceDeleteResponse{}, nil
 }
 
+func (s stubRecipes) Deploy(_ context.Context, req *pb.RecipesServiceDeployRequest) (*pb.RecipesServiceDeployResponse, error) {
+	s.calls.add("Deploy " + req.GetName() + " " + req.GetTag())
+	return &pb.RecipesServiceDeployResponse{Containers: []string{"web", "worker"}}, nil
+}
+
 func (s stubRecipes) List(context.Context, *pb.RecipesServiceListRequest) (*pb.RecipesServiceListResponse, error) {
 	s.calls.add("List")
 	return &pb.RecipesServiceListResponse{Recipes: []*pb.Recipe{
@@ -99,5 +104,18 @@ func TestRecipeCommands(t *testing.T) {
 	}
 	if want := "List, SetSource team/app git@git.example:app deploy-key, SetSource team/app  , Delete team/app"; calls.String() != want {
 		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+func TestRecipeDeploy(t *testing.T) {
+	u, calls := recipesUser(t, stubRecipes{})
+	if r := u.succeeds(t, "", "recipe", "deploy", "team/app", "abc1234"); r.stdout != "Deployed team/app:abc1234 to web, worker.\n" {
+		t.Errorf("recipe deploy = %v", r)
+	}
+	if want := "Deploy team/app abc1234"; calls.String() != want {
+		t.Errorf("calls = %q, want %q", calls, want)
+	}
+	if r := u.run("", "recipe", "deploy", "team/app"); r.code != 2 {
+		t.Errorf("recipe deploy with no tag = %v, want exit 2", r)
 	}
 }

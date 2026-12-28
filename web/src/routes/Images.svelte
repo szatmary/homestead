@@ -1,5 +1,6 @@
 <!-- The Images tab: the images in the cluster's registry (public.proto,
-     ImagesService), each tag with its image's size, and the registry's size
+     ImagesService), each tag with its image's size, a name that has a recipe
+     linking to it, one with no image yet included; the registry's size
      in all, which counts a layer two images share once, marked "not synced"
      while a copy of the registry's folder isn't in sync, as a push the copy
      in charge alone holds; Remove deletes a tag, after asking. Then the
@@ -17,6 +18,7 @@
   } from "../gen/homestead/v1/public_pb";
   import { bytes } from "../lib/format";
   import { errorText, IMAGES_LIST } from "../lib/outcomes";
+  import { recipeHref } from "../lib/route";
 
   let { images }: { images: Client<typeof ImagesService> } = $props();
 
@@ -25,6 +27,17 @@
   let listError = $state<string | null>(null);
   let removing = $state.raw<Image | null>(null);
   const notSynced = $derived(listed !== null && listed.synced.some((c) => c.state !== SyncedState.IN_SYNC));
+
+  // A row for each tag, and one for each recipe with no image yet, by name.
+  const rows = $derived.by((): { repository: string; image?: Image }[] => {
+    if (listed === null) return [];
+    const images = listed.images.map((image) => ({ repository: image.repository, image }));
+    const built = new Set(images.map((r) => r.repository));
+    const unbuilt = listed.recipes.filter((name) => !built.has(name)).map((repository) => ({ repository }));
+    // As the API sorts: by code unit, and the sort keeps a name's tags in order.
+    return [...images, ...unbuilt].sort((a, b) => (a.repository < b.repository ? -1 : a.repository > b.repository ? 1 : 0));
+  });
+  const recipes = $derived(new Set(listed?.recipes));
 
   async function load(): Promise<void> {
     listError = null;
@@ -46,7 +59,7 @@
 {#if listed === null}
   {#if !listError}<p class="hint">Loading…</p>{/if}
 {:else}
-  {#if listed.images.length === 0}
+  {#if rows.length === 0}
     <p class="hint">No images yet.</p>
   {:else}
     <table>
@@ -58,24 +71,32 @@
         </tr>
       </thead>
       <tbody>
-        {#each listed.images as image (`${image.repository}:${image.tag}`)}
+        {#each rows as { repository, image } (`${repository}:${image?.tag ?? ""}`)}
           <tr>
-            <td><bdi>{image.repository}:{image.tag}</bdi></td>
-            <td>{bytes(image.sizeBytes)}</td>
+            <td>
+              <bdi>
+                {#if recipes.has(repository)}<a href={recipeHref(repository)}>{repository}</a>{:else}{repository}{/if}{#if image}:{image.tag}{/if}
+              </bdi>
+            </td>
+            <td>{#if image}{bytes(image.sizeBytes)}{/if}</td>
             <td class="actions">
-              <button
-                type="button"
-                class="danger"
-                aria-label="Remove {image.repository}:{image.tag}"
-                onclick={() => (removing = image)}
-              >
-                Remove
-              </button>
+              {#if image}
+                <button
+                  type="button"
+                  class="danger"
+                  aria-label="Remove {image.repository}:{image.tag}"
+                  onclick={() => (removing = image)}
+                >
+                  Remove
+                </button>
+              {/if}
             </td>
           </tr>
         {/each}
       </tbody>
     </table>
+  {/if}
+  {#if listed.images.length > 0}
     <p class="hint">
       {bytes(listed.totalBytes)} in all{#if notSynced}, <span class="warn">not synced</span>{/if}
     </p>
