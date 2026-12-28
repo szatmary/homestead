@@ -295,7 +295,7 @@ func TestWriteFile(t *testing.T) {
 // so is written once, and left alone while it holds that.
 func TestTheAccountsPodmanMapsTheClusterName(t *testing.T) {
 	home := t.TempDir()
-	changed, err := mapClusterRegistry(home)
+	changed, err := mapClusterRegistry(home, "127.0.0.1:7445")
 	if err != nil || !changed {
 		t.Fatalf("mapClusterRegistry = %v, %v; want the file written", changed, err)
 	}
@@ -312,12 +312,19 @@ func TestTheAccountsPodmanMapsTheClusterName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err = mapClusterRegistry(home)
+	changed, err = mapClusterRegistry(home, "127.0.0.1:7445")
 	if err != nil || changed {
 		t.Fatalf("mapClusterRegistry again = %v, %v; want the file left alone", changed, err)
 	}
 	if again, err := os.Stat(path); err != nil || !os.SameFile(written, again) || !again.ModTime().Equal(written.ModTime()) {
 		t.Errorf("the file was written again: %v, %v", again, err)
+	}
+	// Another port is written over it.
+	if changed, err = mapClusterRegistry(home, "127.0.0.1:9445"); err != nil || !changed {
+		t.Fatalf("mapClusterRegistry of another port = %v, %v; want the file written", changed, err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != strings.Replace(want, ":7445", ":9445", 1) {
+		t.Errorf("the file holds %q, %v; want the other port", got, err)
 	}
 }
 

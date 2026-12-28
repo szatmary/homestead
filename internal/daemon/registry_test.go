@@ -22,32 +22,6 @@ import (
 	"github.com/szatmary/homestead/internal/services"
 )
 
-// The loopback port takes pulls with no login, from its machine alone: an
-// address off loopback, or one with no port, is refused at start, naming
-// it.
-func TestNewCoreRefusesARegistryAddrOffLoopback(t *testing.T) {
-	for _, addr := range []string{"192.0.2.1:7445", ":7445", "0.0.0.0:7445", "node.test:7445", "127.0.0.1", "127.0.0.1:"} {
-		t.Run(addr, func(t *testing.T) {
-			cfg := testConfig(t.TempDir(), clock.NewFake(start))
-			cfg.RegistryAddr = addr
-			if _, err := NewCore(cfg); err == nil || !strings.Contains(err.Error(), "RegistryAddr") || !strings.Contains(err.Error(), addr) {
-				t.Fatalf("NewCore = %v, want an error naming Config.RegistryAddr and %q", err, addr)
-			}
-		})
-	}
-	for _, addr := range []string{"127.0.0.1:7445", "[::1]:7445", "127.0.0.1:0"} {
-		cfg := testConfig(t.TempDir(), clock.NewFake(start))
-		cfg.RegistryAddr = addr
-		core, err := NewCore(cfg)
-		if err != nil {
-			t.Fatalf("NewCore with the loopback port at %s = %v", addr, err)
-		}
-		if err := core.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 // registryServices is a node's services as a test serves them: they answer
 // the feed of the Synced folders (syncedServices), and their registry
 // answers every call status, 202 at first, naming their node, and keeps

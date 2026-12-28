@@ -16,6 +16,7 @@ import (
 	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/recipes"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/services"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -25,8 +26,8 @@ import (
 //   - its port takes pushes and pulls at /v2/, from anyone, which need the
 //     admin password once one is set, in a Basic login under any user
 //     name (originPublic);
-//   - its loopback port (Config.RegistryAddr) takes pulls alone, from its
-//     machine, which need no login: the account's Podman pulls the
+//   - its loopback port (the registry-port setting) takes pulls alone, from
+//     its machine, which need no login: the account's Podman pulls the
 //     cluster's images there (originLoopback);
 //   - the daemon makes calls of its own, of any method, with no login
 //     either (registryClient), which the node in charge takes from a node
@@ -374,6 +375,15 @@ func challenge(w http.ResponseWriter, message string) {
 func (c *Core) registryFailed(w http.ResponseWriter, err error) {
 	c.cfg.Log.Error("a call of the registry failed", "err", err)
 	ociregistry.WriteError(w, http.StatusInternalServerError, ociregistry.CodeUnknown, "internal error")
+}
+
+// imagesOf returns what reads image: the cluster's own registry, through
+// registryClient, for an image of it, and Config.Registry for any other.
+func (c *Core) imagesOf(image string) imageReader {
+	if _, ok := registry.ClusterRepository(image); ok {
+		return &registry.Client{HTTP: c.registryClient(), Scheme: "https"}
+	}
+	return c.cfg.Registry
 }
 
 // registryClient returns a client of the registry for this daemon's own

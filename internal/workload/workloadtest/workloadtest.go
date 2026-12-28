@@ -62,6 +62,7 @@ type Engine struct {
 	secrets         map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
 	secretSyncs     []map[string]string // since the last TakeSecretSyncs: what each SyncSecrets was given
 	secretsErr      error               // what SyncSecrets returns, making nothing
+	pullsFrom       string              // what PullClusterImagesFrom was last given
 }
 
 // failedRun is what a container's logs hold of its last failed run: its
@@ -93,6 +94,22 @@ func New(c clock.Clock) *Engine {
 		logRecords:  map[string]workload.LogRecord{},
 		during:      map[string]func(context.Context) error{},
 	}
+}
+
+// PullClusterImagesFrom keeps addr, and records no call.
+func (e *Engine) PullClusterImagesFrom(addr string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.pullsFrom = addr
+	return nil
+}
+
+// PullsFrom returns what PullClusterImagesFrom was last given, "" before it
+// was.
+func (e *Engine) PullsFrom() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.pullsFrom
 }
 
 // call records call, then runs what During set for it, if anything, whose

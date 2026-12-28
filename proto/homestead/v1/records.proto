@@ -152,6 +152,13 @@ message ClusterSettings {
   // The port every node takes git over SSH on, to the image recipes. Set in
   // every ClusterSettings a node sends; unset in a change that leaves it.
   optional uint32 git_port = 1;
+  // The port of a node's loopback address at which its daemon calls its
+  // services container, which publishes it there. Set and unset as git_port
+  // is.
+  optional uint32 services_port = 2;
+  // The port of a node's loopback address at which its machine pulls the
+  // cluster's images. Set and unset as git_port is.
+  optional uint32 registry_port = 3;
 }
 
 message SettingRecord {

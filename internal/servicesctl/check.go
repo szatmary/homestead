@@ -53,7 +53,7 @@ func (s *Supervisor) Check(ctx context.Context) doctor.Check {
 	if err != nil {
 		found := "not answering"
 		if errors.Is(err, transport.ErrNotTheServices) {
-			found = "port " + port + " taken"
+			found = "port " + s.publishedPort() + " taken"
 		}
 		s.noteSilent(ctx, found, err)
 		return failed(found, seeTheLog)

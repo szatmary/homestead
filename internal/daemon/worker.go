@@ -215,8 +215,8 @@ func (c *Core) takeMembers(list join.MemberList) error {
 	}
 	c.announceViewChange()
 	c.cached.take(list.Members)
+	c.setPorts(list.Settings)
 	c.setWorkloads(l)
-	c.setGitPort(list.Settings.GetGitPort())
 	priority, ranked := c.view.own()
 	if !ranked {
 		return nil

@@ -107,7 +107,8 @@ makes Podman's Linux VM, which takes 2 GB of memory while it runs.
   image recipes: add your key with `homestead ssh-key add`, which needs
   OpenSSH 9.9 or newer to use ([Recipes](docs/recipes.md)). The machine
   itself also pulls the registry's images from 127.0.0.1:7445, which nothing
-  off the machine reaches.
+  off the machine reaches. `homestead setting set` changes that port, git's,
+  and the services' (7444).
 - **A leader without voting.** Each node ranks itself by a priority you set,
   how capable the machine is, and its ID. The best-ranked live node that is
   allowed to lead becomes leader. No majority is needed, so a two-machine

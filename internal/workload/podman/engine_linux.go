@@ -102,10 +102,7 @@ type engine struct {
 // needs it. It is an error if XDG_RUNTIME_DIR is not set, if it or dataDir
 // is not an absolute, clean path of letters, digits, "/", ".", "_" and "-",
 // or if this program can't be found, or its path is not such a path
-// (unitProgram): units and the lookup of secrets run it. Once
-// all of that is found, it has the account's Podman pull the cluster's own
-// images from this node's loopback port (mapClusterRegistry), and fails if
-// it can't.
+// (unitProgram): units and the lookup of secrets run it.
 func New(dataDir string) (workload.Engine, error) {
 	if err := validateDataDir(dataDir); err != nil {
 		return nil, err
@@ -128,9 +125,6 @@ func New(dataDir string) (workload.Engine, error) {
 	binary, err := unitProgram(executable)
 	if err != nil {
 		return nil, err
-	}
-	if _, err := mapClusterRegistry(dataDir); err != nil {
-		return nil, fmt.Errorf("have the account's Podman pull the cluster's images from this node: %w", err)
 	}
 	e := newEngine(dataDir, nodefiles.RunDir(runtime))
 	e.account, e.accountUID, e.binary = u.Username, u.Uid, binary
@@ -173,6 +167,15 @@ func (e *engine) withSystemd(ctx context.Context, fn func(systemd) error) error 
 	}
 	defer c.Close()
 	return fn(c)
+}
+
+// PullClusterImagesFrom writes the account's registry file for addr
+// (mapClusterRegistry).
+func (e *engine) PullClusterImagesFrom(addr string) error {
+	if _, err := mapClusterRegistry(e.dataDir, addr); err != nil {
+		return fmt.Errorf("have the account's Podman pull the cluster's images from this node: %w", err)
+	}
+	return nil
 }
 
 func (e *engine) Checks(ctx context.Context) []doctor.Check {

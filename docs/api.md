@@ -116,8 +116,24 @@ A call without what it needs is refused:
 
 | Method                 | Access | Does                                               |
 | ---------------------- | ------ | -------------------------------------------------- |
-| `SettingsService/Get`  | read   | Returns the settings, among them the port of git over SSH. |
+| `SettingsService/Get`  | read   | Returns the settings: the ports of git over SSH, of the services and of image pulls. |
 | `SettingsService/Set`  | write  | Changes the settings named.                        |
+
+The ports are `git_port` (7422), `services_port` (7444) and `registry_port`
+(7445), each 1024 to 65535, none 7443, and no two alike. From the command
+line: `homestead setting list` and `homestead setting set --git-port PORT
+--services-port PORT --registry-port PORT`. Every node moves to a new port
+with no reinstall:
+
+- git over SSH and image pulls listen on the new port before they close the
+  old one, so a port another program holds leaves the old one serving, and
+  is tried again. Connections open stay; containers keep running. A pull
+  under way as its port moves may fail, and is tried again.
+- A change of `services_port` replaces the services container of every node
+  that holds the store. Synced folders, the cluster's registry, secrets,
+  recipes and kept logs can't be reached until it runs again. If another
+  program holds the new port, they stay down on that node until it is freed
+  or the port is changed.
 
 ### ClusterService: which cluster this is
 

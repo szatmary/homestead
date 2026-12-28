@@ -187,7 +187,7 @@ func (f *fixture) run(ref string) *pb.RecipeBuild {
 
 func (f *fixture) platformsOf(tag string) []string {
 	f.t.Helper()
-	platforms, err := (&registry.Client{HTTP: http.DefaultClient, Cluster: f.url}).Platforms(f.t.Context(), registry.ClusterHost+"/team/app:"+tag)
+	platforms, err := (&registry.Client{HTTP: http.DefaultClient, Scheme: "http"}).Platforms(f.t.Context(), strings.TrimPrefix(f.url, "http://")+"/team/app:"+tag)
 	if err != nil {
 		f.t.Fatal(err)
 	}

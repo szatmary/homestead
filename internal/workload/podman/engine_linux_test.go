@@ -891,8 +891,8 @@ func TestWriteResolvesBindSources(t *testing.T) {
 
 // The engine's quadlet directory, its generator and its
 // log directory, which Write creates 0700; and the account's file that has
-// its Podman pull the cluster's images from the loopback port, which New
-// writes.
+// its Podman pull the cluster's images from the loopback port, which
+// PullClusterImagesFrom writes, and New leaves as it is.
 func TestEngineDirectories(t *testing.T) {
 	home := t.TempDir()
 	e, ok := mustNew(t, home).(*engine)
@@ -905,8 +905,15 @@ func TestEngineDirectories(t *testing.T) {
 	if e.generatorPath != "/usr/lib/systemd/user-generators/podman-user-generator" || !slices.Equal(e.generatorArgs, []string{"--user", "--dryrun"}) {
 		t.Errorf("generator = %q %q", e.generatorPath, e.generatorArgs)
 	}
-	if got, err := os.ReadFile(filepath.Join(home, ".config/containers/registries.conf.d/homestead-registry.conf")); err != nil || !bytes.Equal(got, clusterRegistryFile) {
-		t.Errorf("the account's registry file holds %q, %v; want %q", got, err, clusterRegistryFile)
+	registries := filepath.Join(home, ".config/containers/registries.conf.d/homestead-registry.conf")
+	if _, err := os.Stat(registries); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("New wrote the account's registry file, or it can't be read: %v", err)
+	}
+	if err := e.PullClusterImagesFrom("127.0.0.1:9445"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(registries); err != nil || !bytes.Equal(got, clusterRegistryFile("127.0.0.1:9445")) {
+		t.Errorf("the account's registry file holds %q, %v", got, err)
 	}
 
 	data := t.TempDir()

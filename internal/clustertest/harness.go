@@ -104,13 +104,12 @@ type Node struct {
 	// (InitOnLoopback).
 	listenHost string
 	// pullsAddr is the address of the node's loopback port, at which its
-	// machine pulls the cluster's images (daemon.Config.RegistryAddr): a
+	// machine pulls the cluster's images (the registry-port setting): a
 	// loopback address of its own, as the in-memory network has one
 	// loopback for every machine.
 	pullsAddr string
 	// pulls is the HTTP transport of the machine's own calls to its
-	// loopback port, as its registry client (machineRegistry) and the
-	// tests (pullsAt) make them.
+	// loopback port, as the tests (pullsAt) make them.
 	pulls *http.Transport
 }
 
@@ -308,7 +307,7 @@ func (c *Cluster) newNode(tier int) *Node {
 	n.engine = workloadtest.New(n.clock)
 	n.podman = &imagebuildtest.Podman{Out: imagebuildtest.Layout}
 	n.services = newServicesContainer(c.net, n)
-	n.pullsAddr = net.JoinHostPort(fmt.Sprintf("127.0.0.%d", len(c.nodes)+1), loopbackPort)
+	n.pullsAddr = net.JoinHostPort(fmt.Sprintf("127.0.0.%d", len(c.nodes)+1), fmt.Sprint(transport.DefaultRegistryPort))
 	n.pulls = &http.Transport{DialContext: c.net.dialer(n.pullsAddr).DialContext}
 	n.storage = &storageClient{clock: n.clock}
 	c.lan.assign(n)
@@ -353,7 +352,6 @@ func (c *Cluster) config(n *Node) daemon.Config {
 	return daemon.Config{
 		DataDir:       n.dir,
 		ListenAddr:    net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
-		RegistryAddr:  n.pullsAddr,
 		Hostname:      n.hostname,
 		Facts:         n.facts,
 		Version:       testVersion,
@@ -364,7 +362,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Discoverer:    discoverer{lan: c.lan, node: n},
 		GPU:           n.gpu,
 		Engine:        n.engine,
-		Registry:      machineRegistry{cluster: &registry.Client{HTTP: &http.Client{Transport: n.pulls}, Cluster: "http://" + n.pullsAddr}},
+		Registry:      everyImage{},
 		Podman:        n.podman,
 		StorageClient: n.storage.client(),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // a test node has no root's jobs
@@ -381,6 +379,15 @@ func (c *Cluster) listener(n *Node) func(addr string) (net.Listener, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("clustertest: %s listens on %q: %w", n.Name, addr, err)
+		}
+		// Each machine has a loopback address of its own, at which its pulls
+		// are. The node's own port stays where its ListenAddr says.
+		if host == "127.0.0.1" && port != fmt.Sprint(transport.DefaultPort) {
+			loopback, _, err := net.SplitHostPort(n.pullsAddr)
+			if err != nil {
+				return nil, err
+			}
+			addr = net.JoinHostPort(loopback, port)
 		}
 		if host == "" {
 			ip, _, err := net.SplitHostPort(n.addr)
@@ -695,33 +702,8 @@ type noGPU struct{}
 
 func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
 
-// loopbackPort is the port of each node's loopback port, as
-// registry.LoopbackAddr's.
-const loopbackPort = "7445"
-
-// machineRegistry is the image registries a machine reads images from: the
-// cluster's own (registry.ClusterHost), at its node's loopback port,
-// through cluster; and every other, everyImage.
-type machineRegistry struct {
-	cluster *registry.Client
-}
-
-func (m machineRegistry) Platforms(ctx context.Context, image string) ([]registry.Platform, error) {
-	if registry.Host(image) == registry.ClusterHost {
-		return m.cluster.Platforms(ctx, image)
-	}
-	return everyImage{}.Platforms(ctx, image)
-}
-
-func (m machineRegistry) Folders(ctx context.Context, image string) ([]string, error) {
-	if registry.Host(image) == registry.ClusterHost {
-		return m.cluster.Folders(ctx, image)
-	}
-	return everyImage{}.Folders(ctx, image)
-}
-
 // everyImage is the image registry the machines reach, but the cluster's
-// own: it publishes every image for Linux on both CPU types the machines
+// own, which each daemon reads itself: it publishes every image for Linux on both CPU types the machines
 // have (tierFacts), and each image names imageFolders.
 type everyImage struct{}
 

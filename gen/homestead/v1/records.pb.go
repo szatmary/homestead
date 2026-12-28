@@ -1244,7 +1244,14 @@ type ClusterSettings struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The port every node takes git over SSH on, to the image recipes. Set in
 	// every ClusterSettings a node sends; unset in a change that leaves it.
-	GitPort       *uint32 `protobuf:"varint,1,opt,name=git_port,json=gitPort,proto3,oneof" json:"git_port,omitempty"`
+	GitPort *uint32 `protobuf:"varint,1,opt,name=git_port,json=gitPort,proto3,oneof" json:"git_port,omitempty"`
+	// The port of a node's loopback address at which its daemon calls its
+	// services container, which publishes it there. Set and unset as git_port
+	// is.
+	ServicesPort *uint32 `protobuf:"varint,2,opt,name=services_port,json=servicesPort,proto3,oneof" json:"services_port,omitempty"`
+	// The port of a node's loopback address at which its machine pulls the
+	// cluster's images. Set and unset as git_port is.
+	RegistryPort  *uint32 `protobuf:"varint,3,opt,name=registry_port,json=registryPort,proto3,oneof" json:"registry_port,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1282,6 +1289,20 @@ func (*ClusterSettings) Descriptor() ([]byte, []int) {
 func (x *ClusterSettings) GetGitPort() uint32 {
 	if x != nil && x.GitPort != nil {
 		return *x.GitPort
+	}
+	return 0
+}
+
+func (x *ClusterSettings) GetServicesPort() uint32 {
+	if x != nil && x.ServicesPort != nil {
+		return *x.ServicesPort
+	}
+	return 0
+}
+
+func (x *ClusterSettings) GetRegistryPort() uint32 {
+	if x != nil && x.RegistryPort != nil {
+		return *x.RegistryPort
 	}
 	return 0
 }
@@ -2456,10 +2477,14 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\acreated\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"]\n" +
 	"\rSessionRecord\x12\x16\n" +
 	"\x06sha256\x18\x01 \x01(\fR\x06sha256\x124\n" +
-	"\aexpires\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\">\n" +
+	"\aexpires\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"\xb6\x01\n" +
 	"\x0fClusterSettings\x12\x1e\n" +
-	"\bgit_port\x18\x01 \x01(\rH\x00R\agitPort\x88\x01\x01B\v\n" +
-	"\t_git_port\"9\n" +
+	"\bgit_port\x18\x01 \x01(\rH\x00R\agitPort\x88\x01\x01\x12(\n" +
+	"\rservices_port\x18\x02 \x01(\rH\x01R\fservicesPort\x88\x01\x01\x12(\n" +
+	"\rregistry_port\x18\x03 \x01(\rH\x02R\fregistryPort\x88\x01\x01B\v\n" +
+	"\t_git_portB\x10\n" +
+	"\x0e_services_portB\x10\n" +
+	"\x0e_registry_port\"9\n" +
 	"\rSettingRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"I\n" +

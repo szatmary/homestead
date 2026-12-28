@@ -89,22 +89,23 @@ func storageUnit(binary, dataDir, runDir string) []byte {
 
 // clusterRegistryFile is the account's file that sends its Podman's pulls
 // of the cluster's own images, by the name containers give them
-// (registry.ClusterHost), to this node's loopback port
-// (registry.LoopbackAddr): plain HTTP, which Podman is told to take, on
-// loopback alone. A file in the account's own registries.conf.d adds this
-// one registry to the rest of Podman's configuration, and changes nothing
-// else.
-var clusterRegistryFile = []byte(Header + "\n" +
-	"[[registry]]\n" +
-	"prefix = \"" + registry.ClusterHost + "\"\n" +
-	"location = \"" + registry.LoopbackAddr + "\"\n" +
-	"insecure = true\n")
+// (registry.ClusterHost), to addr, this node's loopback port: plain HTTP,
+// which Podman is told to take, on loopback alone. A file in the account's
+// own registries.conf.d adds this one registry to the rest of Podman's
+// configuration, and changes nothing else.
+func clusterRegistryFile(addr string) []byte {
+	return []byte(Header + "\n" +
+		"[[registry]]\n" +
+		"prefix = \"" + registry.ClusterHost + "\"\n" +
+		"location = \"" + addr + "\"\n" +
+		"insecure = true\n")
+}
 
-// mapClusterRegistry writes clusterRegistryFile in the registries.conf.d
-// of the account whose home is home, unless it holds that already: changed
-// says whether it did (writeFileAt).
-func mapClusterRegistry(home string) (changed bool, err error) {
-	return writeFileAt(filepath.Join(home, ".config", "containers", "registries.conf.d", "homestead-registry.conf"), clusterRegistryFile)
+// mapClusterRegistry writes clusterRegistryFile of addr in the
+// registries.conf.d of the account whose home is home, unless it holds that
+// already: changed says whether it did (writeFileAt).
+func mapClusterRegistry(home, addr string) (changed bool, err error) {
+	return writeFileAt(filepath.Join(home, ".config", "containers", "registries.conf.d", "homestead-registry.conf"), clusterRegistryFile(addr))
 }
 
 // foreignFileError is a file that Homestead did not write, in the way of the

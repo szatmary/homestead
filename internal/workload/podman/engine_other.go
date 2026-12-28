@@ -43,6 +43,9 @@ func runMacPodmanCheck(ctx context.Context) doctor.Check {
 	return macPodmanCheck(string(out), endOf(ctx, err))
 }
 
+// PullClusterImagesFrom returns nil: no container runs, so none pulls.
+func (engine) PullClusterImagesFrom(string) error { return nil }
+
 // Installed returns no names and no error: a node that is not Linux writes no
 // files, so it has none of Homestead's to list, and leaving has nothing to remove.
 func (engine) Installed(context.Context) ([]string, error) { return nil, nil }

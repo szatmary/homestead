@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
-	"strconv"
 	"sync"
 	"time"
 
@@ -21,7 +19,6 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
-	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/gitssh"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/secrets"
@@ -55,90 +52,29 @@ const (
 // answer.
 var errRecipesAway = errors.New("the recipes can't be reached now")
 
-// gitRetry is the pause before a git port that didn't open is tried again.
-const gitRetry = 10 * time.Second
-
-// setGitPort keeps port as the cluster's git port, and has serveGit move to
-// it if it changed.
-func (c *Core) setGitPort(port uint32) {
-	if c.gitPort.Swap(port) != port {
-		wake(c.gitPortDue)
-	}
-}
-
-// serveGit serves git over SSH on the cluster's git port, moving to another
-// as the setting changes, until ctx ends, and returns once each connection
-// has ended. Connections open outlast a move. A port that doesn't open, as
-// one another program holds, is logged, once until its error changes, and
-// tried again every gitRetry: the node runs on.
+// serveGit serves git over SSH on port, the node's (gitListener), until ctx
+// ends, and returns once each connection has ended. A port that doesn't open
+// is tried again: the node runs on.
 func (c *Core) serveGit(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var connections sync.WaitGroup
 	defer connections.Wait()
 	defer cancel()
-	failures := failurelog.New[struct{}](c.cfg.Log, slog.LevelError, "")
-	var open net.Listener
-	var at uint32 // the port open takes connections on
-	broken := make(chan net.Listener)
-	closeOpen := func() {
-		if open != nil {
-			_ = open.Close()
-			open = nil
-		}
-	}
-	defer closeOpen()
-	for {
-		var retry <-chan time.Time
-		// 0 is a port not known yet: a worker has it from its first member
-		// list.
-		if want := c.gitPort.Load(); want != 0 && (open == nil || at != want) {
-			closeOpen()
-			host := ""
-			if c.listenIP != nil {
-				host = c.listenIP.String()
-			}
-			ln, err := c.cfg.Listen(net.JoinHostPort(host, strconv.FormatUint(uint64(want), 10)))
-			if err != nil {
-				failures.Failed(struct{}{}, "daemon: git over SSH can't listen on its port: it is tried again", err)
-				retry = c.cfg.Clock.After(gitRetry)
-			} else {
-				failures.Recovered(struct{}{}, "daemon: git over SSH listens")
-				open, at = ln, want
-				connections.Go(func() { c.acceptGit(ctx, ln, &connections, broken) })
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-c.gitPortDue:
-		case <-retry:
-		case ln := <-broken:
-			if ln == open {
-				closeOpen()
-			}
-		}
-	}
+	port := c.gitListener(&connections)
+	port.start(ctx)
+	return port.run(ctx)
 }
 
 // acceptGit serves each connection ln accepts, each counted in connections,
-// until ln is closed. One that fails without having been closed is sent to
-// broken.
-func (c *Core) acceptGit(ctx context.Context, ln net.Listener, connections *sync.WaitGroup, broken chan<- net.Listener) {
+// until ln fails or is closed, and returns why.
+func (c *Core) acceptGit(ctx context.Context, ln net.Listener, connections *sync.WaitGroup) error {
 	for {
 		conn, err := ln.Accept()
-		if errors.Is(err, net.ErrClosed) || ctx.Err() != nil {
-			if err == nil {
-				_ = conn.Close()
-			}
-			return
-		}
 		if err != nil {
-			c.cfg.Log.Error("daemon: git over SSH can't take connections: its port is opened again", "err", err)
-			select {
-			case broken <- ln:
-			case <-ctx.Done():
-			}
-			return
+			return err
+		}
+		if ctx.Err() != nil {
+			return conn.Close()
 		}
 		connections.Go(func() {
 			if err := c.gitConnection(ctx, conn); err != nil && ctx.Err() == nil {

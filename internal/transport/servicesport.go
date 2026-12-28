@@ -7,7 +7,7 @@ import (
 	"net/http"
 )
 
-// The services' port, 127.0.0.1:7444, is where a node's daemon calls its own
+// The services' port, on 127.0.0.1 (7444 unless the cluster sets another), is where a node's daemon calls its own
 // services container (package services). Every account on the machine can
 // reach that port, and another account's process may hold it while the
 // container doesn't run, so the daemon makes the certificate the services

@@ -137,13 +137,6 @@ type Config struct {
 	// every address of the machine (listenAddrOf); it decides where the node
 	// is reached on the local network (lanAddress).
 	ListenAddr string
-	// RegistryAddr is the address of the node's loopback port, host:port,
-	// at which its machine pulls the cluster's images with no login
-	// (registry.go): registry.LoopbackAddr, which the account's Podman is
-	// told of (podman), as homestead daemon gives it; tests give each node
-	// its own. Its host is a loopback IP address: nothing off the machine
-	// may pull without the admin password.
-	RegistryAddr string
 	// Hostname is the machine's hostname, one DNS label (ca.CheckLabel),
 	// which certificates name.
 	Hostname string
@@ -181,8 +174,9 @@ type Config struct {
 	Podman podmancmd.Runner
 	// Registry reads the platforms of each container's image, which the
 	// leader's placer places it by (platforms.go), and the folders an image
-	// names, which the form offers a new container. The daemon passes a
-	// *registry.Client over HTTPS; tests pass their own.
+	// names, which the form offers a new container: of every registry but
+	// the cluster's own, which the daemon reads itself (imagesOf). The daemon
+	// passes a *registry.Client over HTTPS; tests pass their own.
 	Registry imageReader
 	// StorageClient is the node's storage-client, which mounts its
 	// containers' folders (folders.go). The daemon passes
@@ -202,8 +196,7 @@ type Config struct {
 
 // check returns the IP and the port that ListenAddr names (listenAddrOf);
 // or an error naming the first required field that is unset, ListenAddr if
-// it names no port, or a host at which the node could not be announced,
-// RegistryAddr if it names no port, or a host that isn't loopback, or
+// it names no port, or a host at which the node could not be announced, or
 // Hostname if it is not one DNS label.
 func (cfg Config) check() (ip net.IP, port string, err error) {
 	for _, f := range []struct {
@@ -212,7 +205,6 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 	}{
 		{"DataDir", cfg.DataDir == ""},
 		{"ListenAddr", cfg.ListenAddr == ""},
-		{"RegistryAddr", cfg.RegistryAddr == ""},
 		{"Hostname", cfg.Hostname == ""},
 		{"Facts", cfg.Facts == nil},
 		{"Version", cfg.Version == ""},
@@ -238,29 +230,10 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("daemon: Config.ListenAddr: %w", err)
 	}
-	if err := checkLoopbackAddr(cfg.RegistryAddr); err != nil {
-		return nil, "", fmt.Errorf("daemon: Config.RegistryAddr: %w", err)
-	}
 	if err := ca.CheckLabel(cfg.Hostname); err != nil {
 		return nil, "", fmt.Errorf("daemon: Config.Hostname: %w", err)
 	}
 	return ip, port, nil
-}
-
-// checkLoopbackAddr returns an error unless addr, host:port, names a
-// loopback IP address, and a port, which may be 0, for the system to pick.
-func checkLoopbackAddr(addr string) error {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return err
-	}
-	if port == "" {
-		return fmt.Errorf("%q names no port", addr)
-	}
-	if ip, err := netip.ParseAddr(host); err != nil || !ip.Unmap().IsLoopback() {
-		return fmt.Errorf("%q names the host %q, which is not a loopback IP address", addr, host)
-	}
-	return nil
 }
 
 // listenAddrOf returns the IP and the port of addr, a ListenAddr: ip is nil
@@ -380,11 +353,13 @@ type Core struct {
 	// (release, replaceStore).
 	writeMu sync.Mutex
 
-	// gitPort is the port of git over SSH, the cluster's setting, as the
-	// records this node took in last give it: 0 before the first. A change
-	// wakes gitPortDue.
-	gitPort    atomic.Uint32
-	gitPortDue chan struct{}
+	// gitPort and pullsPort are the ports this node listens on as the
+	// settings name them (ports.go); servicesPort is the services', which
+	// cfg.Services is told, and servicesDue wakes runServices as it changes.
+	gitPort      portSetting
+	pullsPort    portSetting
+	servicesPort atomic.Uint32
+	servicesDue  chan struct{}
 	// gitSlots holds a value for each git connection open (gitssh.go).
 	gitSlots chan struct{}
 
@@ -580,7 +555,9 @@ func NewCore(cfg Config) (*Core, error) {
 		platformReaderDue: make(chan struct{}, 1),
 		sealDue:           make(chan struct{}, 1),
 		syncedFeedDue:     make(chan struct{}, 1),
-		gitPortDue:        make(chan struct{}, 1),
+		gitPort:           newPortSetting(),
+		pullsPort:         newPortSetting(),
+		servicesDue:       make(chan struct{}, 1),
 		gitSlots:          make(chan struct{}, maxGitConnections),
 		listening:         newEvent(),
 		sampled:           newEvent(),

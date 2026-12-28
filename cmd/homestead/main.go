@@ -22,6 +22,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -170,15 +171,14 @@ func runDaemon(args []string) (err error) {
 		return fmt.Errorf("set up the services container: %w", err)
 	}
 	d, err := daemon.New(daemon.Config{
-		DataDir:      dataDir,
-		ListenAddr:   listen,
-		RegistryAddr: registry.LoopbackAddr,
-		Hostname:     hostname,
-		Facts:        facts,
-		Version:      version,
-		Clock:        clock.Real(),
-		Dialer:       discovery.NewDialer(),
-		Listen:       func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		DataDir:    dataDir,
+		ListenAddr: listen,
+		Hostname:   hostname,
+		Facts:      facts,
+		Version:    version,
+		Clock:      clock.Real(),
+		Dialer:     discovery.NewDialer(),
+		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},
@@ -186,7 +186,7 @@ func runDaemon(args []string) (err error) {
 		GPU:           nodeinfo.DetectGPU(),
 		Engine:        engine,
 		Podman:        runner,
-		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https", Cluster: "http://" + registry.LoopbackAddr},
+		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
 		StorageClient: storage.NewLocalClient(dataDir),
 		FixHelper:     daemon.RunFixHelper,
 		Services:      supervisor,
@@ -237,7 +237,7 @@ func runServices(args []string) error {
 	var dataDir, listen string
 	if err := parse("services", args, func(flags *flag.FlagSet) {
 		flags.StringVar(&dataDir, "data-dir", "/data", "the folder the services keep their data in: the container's volume")
-		flags.StringVar(&listen, "listen", ":7444", "the address the services listen on: IP:PORT, or :PORT for every address")
+		flags.StringVar(&listen, "listen", ":"+strconv.Itoa(transport.DefaultServicesPort), "the address the services listen on: IP:PORT, or :PORT for every address")
 	}); err != nil {
 		return err
 	}

@@ -36,13 +36,13 @@ func TestSSHKeyAndSettingCommands(t *testing.T) {
 		t.Errorf("ssh-key list = %v after rm", listed)
 	}
 
-	if got := c.admin.succeeds(t, "", "setting", "list"); !strings.Contains(got.stdout, "git-port  7422") {
+	if got := c.admin.succeeds(t, "", "setting", "list"); !strings.Contains(got.stdout, "git-port       7422") {
 		t.Errorf("setting list = %v, want the default git port", got)
 	}
 	port := freeAddr(t)
 	port = port[strings.LastIndex(port, ":")+1:]
 	c.admin.succeeds(t, "", "setting", "set", "--git-port", port)
-	if got := c.admin.succeeds(t, "", "setting", "list"); !strings.Contains(got.stdout, "git-port  "+port) {
+	if got := c.admin.succeeds(t, "", "setting", "list"); !strings.Contains(got.stdout, "git-port       "+port) {
 		t.Errorf("setting list = %v, want the port set, %s", got, port)
 	}
 }

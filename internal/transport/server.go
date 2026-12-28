@@ -48,13 +48,15 @@ const toolServerName = "tool.homestead.internal"
 // token.
 const ServicesServerName = "services.homestead.internal"
 
-// DefaultPort is the one TCP port a daemon listens on. ServicesPort and
-// RegistryPort are the ports of a node's loopback address at which the
-// services and the registry's pulls are.
+// DefaultPort is the one TCP port a daemon listens on. DefaultServicesPort
+// and DefaultRegistryPort are the ports of a node's loopback address at which
+// the services and the registry's pulls are, unless the cluster sets others
+// (records.PortSettings). The services listen on DefaultServicesPort inside
+// their container, whichever port it is published on.
 const (
-	DefaultPort  = 7443
-	ServicesPort = 7444
-	RegistryPort = 7445
+	DefaultPort         = 7443
+	DefaultServicesPort = 7444
+	DefaultRegistryPort = 7445
 )
 
 // CertSource returns one of this node's current certificates: its ML-DSA node

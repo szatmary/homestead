@@ -41,7 +41,7 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 		ImageFolders: func(ctx context.Context, image string) ([]string, error) {
 			ctx, cancel := context.WithTimeout(ctx, registryTimeout)
 			defer cancel()
-			return c.cfg.Registry.Folders(ctx, image)
+			return c.imagesOf(image).Folders(ctx, image)
 		},
 		Logs:     c.logs,
 		KeptLogs: c.readKeptLogs,

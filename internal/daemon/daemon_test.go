@@ -102,10 +102,10 @@ func freeAddr(t *testing.T) string {
 	return ""
 }
 
-// listenTCP listens on addr, except that the cluster's default git port,
-// one for the whole machine, is any free port.
+// listenTCP listens on addr, except that the cluster's default git and
+// registry ports, one each for the whole machine, are any free port.
 func listenTCP(addr string) (net.Listener, error) {
-	if host, port, err := net.SplitHostPort(addr); err == nil && port == "7422" {
+	if host, port, err := net.SplitHostPort(addr); err == nil && (port == "7422" || port == "7445") {
 		addr = net.JoinHostPort(host, "0")
 	}
 	return net.Listen("tcp", addr)
@@ -115,15 +115,14 @@ func listenTCP(addr string) (net.Listener, error) {
 // with the real network and clock c.
 func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 	return Config{
-		DataDir:      dir,
-		ListenAddr:   freeAddr(t),
-		RegistryAddr: "127.0.0.1:0",
-		Hostname:     hostname,
-		Facts:        tier2,
-		Version:      testVersion,
-		Clock:        c,
-		Dialer:       &net.Dialer{},
-		Listen:       listenTCP,
+		DataDir:    dir,
+		ListenAddr: freeAddr(t),
+		Hostname:   hostname,
+		Facts:      tier2,
+		Version:    testVersion,
+		Clock:      c,
+		Dialer:     &net.Dialer{},
+		Listen:     listenTCP,
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},

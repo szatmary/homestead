@@ -350,10 +350,20 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	if err != nil {
 		return MemberList{}, err
 	}
-	if err := records.CheckPort(msg.GetSettings().GetGitPort()); err != nil {
-		return MemberList{}, fmt.Errorf("join: the member list's git port: %w", err)
+	settings := msg.GetSettings()
+	if settings == nil {
+		return MemberList{}, errors.New("join: the member list carries no settings")
 	}
-	return MemberList{Settings: msg.GetSettings(), Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, Synced: synced, SecretValueIDs: valueIDs}, nil
+	for _, p := range records.PortSettings {
+		var port uint32
+		if set := *p.Field(settings); set != nil {
+			port = *set
+		}
+		if err := records.CheckPort(port); err != nil {
+			return MemberList{}, fmt.Errorf("join: the member list's %s: %w", p.Name, err)
+		}
+	}
+	return MemberList{Settings: settings, Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, Synced: synced, SecretValueIDs: valueIDs}, nil
 }
 
 // checkSecretValueIDs returns the value IDs a member list carries, by

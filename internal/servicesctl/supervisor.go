@@ -1,8 +1,8 @@
 // Package servicesctl is the daemon's side of the services container (spec
 // §5.1, §5.2): on a leader-eligible node, the daemon runs one container,
 // homestead-services, made from its own binary, running `homestead
-// services` (package services), and calls it on 127.0.0.1:7444, over TLS
-// with the certificate it made for it, and with a token. It drives the
+// services` (package services), and calls it on a port of 127.0.0.1
+// (7444 unless the cluster sets another), over TLS with the certificate it made for it, and with a token. It drives the
 // container with the podman command, on Linux and on a Mac alike, where
 // Podman runs it in a Linux VM of the account's own.
 //
@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -64,16 +65,27 @@ const (
 	// bound covers the shutdown steps, not a file call stuck in the file
 	// system.
 	stopSeconds = "120"
-	// port is the services' port in the container, which it publishes on
-	// the machine's 127.0.0.1 alone, and portURL the daemon's URL of it.
+	// portLabel is the container's label that holds the port of the
+	// machine's 127.0.0.1 that it publishes the services on.
+	portLabel = "homestead.port"
+	// servicesURL is the daemon's URL of the services, which names no port:
+	// its client dials the one they are published on (portDialer).
+	servicesURL = "https://homestead-services"
 )
 
-// port is the services' port as the unit file writes it, and portURL where
-// the daemon calls it.
-var (
-	port    = strconv.Itoa(transport.ServicesPort)
-	portURL = "https://127.0.0.1:" + port
-)
+// containerPort is the port the services listen on in their container.
+var containerPort = strconv.Itoa(transport.DefaultServicesPort)
+
+// portDialer dials, for whatever address, the port of 127.0.0.1 that port
+// holds.
+type portDialer struct {
+	port *atomic.Uint32
+	next transport.Dialer
+}
+
+func (d portDialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
+	return d.next.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", strconv.FormatUint(uint64(d.port.Load()), 10)))
+}
 
 // Supervisor makes the services' container on this node, keeps it running
 // with the image of the binary it imports, and removes it.
@@ -86,6 +98,9 @@ type Supervisor struct {
 	http    *http.Client // calls the services' port with the token (services.PortClient)
 	client  pbconnect.ServicesServiceClient
 	now     func() time.Time
+	// port is the port of 127.0.0.1 the services are published on
+	// (SetPort).
+	port *atomic.Uint32
 
 	mu        sync.Mutex
 	tag       string    // the binary's image tag, once read
@@ -110,22 +125,33 @@ func New(dataDir, binary string, run podmancmd.Runner, log *slog.Logger) (*Super
 	if err != nil {
 		return nil, err
 	}
-	portClient := services.PortClient(creds.token, creds.certDER, &net.Dialer{})
+	port := &atomic.Uint32{}
+	port.Store(transport.DefaultServicesPort)
+	portClient := services.PortClient(creds.token, creds.certDER, portDialer{port: port, next: &net.Dialer{}})
 	return &Supervisor{
+		port:    port,
 		dataDir: dataDir,
 		binary:  binary,
 		run:     run,
 		log:     log,
 		creds:   creds,
 		http:    portClient,
-		client:  pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(portClient, portURL))),
+		client:  pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(portClient, servicesURL))),
 		now:     time.Now,
 	}, nil
 }
 
-// URL returns the services' port, as the daemon calls it:
-// https://127.0.0.1:7444.
-func (s *Supervisor) URL() string { return portURL }
+// URL returns the services' URL, the same whatever their port: the client
+// HTTP returns dials it.
+func (s *Supervisor) URL() string { return servicesURL }
+
+// SetPort says which port of 127.0.0.1 the container publishes the services
+// on: the client dials it from then on, and the next Ensure replaces a
+// container that publishes another.
+func (s *Supervisor) SetPort(port uint32) { s.port.Store(port) }
+
+// publishedPort is the port SetPort keeps, in words.
+func (s *Supervisor) publishedPort() string { return strconv.FormatUint(uint64(s.port.Load()), 10) }
 
 // HTTP returns the client of the services' port, which sends the token
 // with every call, over HTTP/2 and TLS, to the server that shows the
@@ -139,12 +165,13 @@ func (s *Supervisor) Token() string { return s.creds.token }
 // Ensure has the services run. It reads the binary's tag first; on a Mac,
 // it then makes Podman's machine if there is none, and starts it if it is
 // stopped. A container that runs this tag's image, handed the token and
-// the certificate the daemon holds (credentialsLabel), is left running: it
+// the certificate the daemon holds (credentialsLabel), and published on the
+// port SetPort names (portLabel), is left running: it
 // never stops the container, and that costs one podman call, past a Mac's
 // look at its machine. One of this image and these credentials that
 // stopped is started again, at most once a workload.StartLimit. Otherwise
 // it imports the image if podman has not got it, replaces a container of
-// another image, or handed other credentials, or runs one where there is
+// another image, handed other credentials, or published on another port, or runs one where there is
 // none, and removes the images of the services' older builds. Each run,
 // replacement, start and removal is logged at Info. Why it failed is the
 // Doctor's row until an Ensure works (Check).
@@ -164,9 +191,9 @@ func (s *Supervisor) ensure(ctx context.Context) error {
 	if err := s.ensureMachine(ctx); err != nil {
 		return err
 	}
-	image, digest := imageOf(tag), s.creds.digest()
+	image, digest, port := imageOf(tag), s.creds.digest(), s.publishedPort()
 	c, exists, err := s.container(ctx)
-	current := exists && c.image == image && c.credentials == digest
+	current := exists && c.image == image && c.credentials == digest && c.port == port
 	switch {
 	case err != nil:
 		return err
@@ -195,13 +222,13 @@ func (s *Supervisor) ensure(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := s.runContainer(ctx, image); err != nil {
+	if err := s.runContainer(ctx, image, port); err != nil {
 		return err
 	}
 	s.noteRunning()
 	switch {
 	case exists && c.image == image:
-		s.log.Info("replaced the services container: it had another token or certificate", "image", image)
+		s.log.Info("replaced the services container: it had another token, certificate or port", "image", image, "port", port)
 	case exists:
 		s.log.Info("replaced the services container", "image", image, "was", c.image)
 	default:
@@ -267,17 +294,19 @@ type inspected struct {
 	status      string // as podman says it: "running", "exited", or another
 	image       string
 	credentials string // its credentialsLabel: "" for none
+	port        string // its portLabel: "" for none
 }
 
 // inspectFormat is the format of podman's inspect of the services'
-// container: its status, its image, and its credentialsLabel, after
-// "credentials=", which an empty label leaves alone.
-const inspectFormat = `{{.State.Status}} {{.ImageName}} credentials={{index .Config.Labels "` + credentialsLabel + `"}}`
+// container: its status, its image, its credentialsLabel, after
+// "credentials=", and its portLabel, after "port=", which an empty label
+// leaves alone.
+const inspectFormat = `{{.State.Status}} {{.ImageName}} credentials={{index .Config.Labels "` + credentialsLabel + `"}} port={{index .Config.Labels "` + portLabel + `"}}`
 
 // container returns the services' container, as podman inspects it, if it
 // exists: if it does not, podman says there is no such container. Any
 // other failure of the inspect is an error, as is an answer that is not
-// the status, the image and the label.
+// the status, the image and the labels.
 func (s *Supervisor) container(ctx context.Context) (c inspected, exists bool, err error) {
 	out, err := s.podman(ctx, "inspect the container", nil, nil, "container", "inspect", "--format", inspectFormat, containerName)
 	switch {
@@ -287,10 +316,10 @@ func (s *Supervisor) container(ctx context.Context) (c inspected, exists bool, e
 		return inspected{}, false, err
 	}
 	f := strings.Fields(podmancmd.FinalLine(out))
-	if len(f) != 3 || !strings.HasPrefix(f[2], "credentials=") {
-		return inspected{}, false, fail(unexpectedOutput, fmt.Errorf("servicesctl: podman container inspect said %q, not the container's status, image and credentials label", podmancmd.FinalLine(out)))
+	if len(f) != 4 || !strings.HasPrefix(f[2], "credentials=") || !strings.HasPrefix(f[3], "port=") {
+		return inspected{}, false, fail(unexpectedOutput, fmt.Errorf("servicesctl: podman container inspect said %q, not the container's status, image and labels", podmancmd.FinalLine(out)))
 	}
-	return inspected{status: f[0], image: f[1], credentials: strings.TrimPrefix(f[2], "credentials=")}, true, nil
+	return inspected{status: f[0], image: f[1], credentials: strings.TrimPrefix(f[2], "credentials="), port: strings.TrimPrefix(f[3], "port=")}, true, nil
 }
 
 // start starts the services' container, of image, which stopped: at most
@@ -343,13 +372,14 @@ func (s *Supervisor) removeOldImages(ctx context.Context, image string) error {
 
 // runContainer runs the services' container of image: as its own user
 // namespace, with its volume, its log kept as a workload's, its port on
-// 127.0.0.1 alone, and the token,
+// 127.0.0.1 alone, at port, and the token,
 // the port's certificate and key, and the cluster CA certificate in the
 // environment, which podman hands it: never in an argument, which every
 // account on the machine may read. Its label holds the digest of the token
-// and the certificate (credentialsLabel). The image is never pulled: it is
+// and the certificate (credentialsLabel), and another the port
+// (portLabel). The image is never pulled: it is
 // the node's own.
-func (s *Supervisor) runContainer(ctx context.Context, image string) error {
+func (s *Supervisor) runContainer(ctx context.Context, image, port string) error {
 	ca, err := os.ReadFile(nodefiles.CACertPath(s.dataDir))
 	if err != nil {
 		return fail("cluster CA unreadable", fmt.Errorf("servicesctl: read the cluster CA certificate for the services: %w", err))
@@ -363,12 +393,13 @@ func (s *Supervisor) runContainer(ctx context.Context, image string) error {
 	_, err = s.podman(ctx, "run the container", env, nil, "run", "-d", "--name", containerName,
 		"--userns=auto", "--pull=never",
 		"--label", credentialsLabel+"="+s.creds.digest(),
+		"--label", portLabel+"="+port,
 		"--log-driver=k8s-file", "--log-opt=max-size="+logMaxSize,
 		"--stop-timeout="+stopSeconds,
-		"-p", "127.0.0.1:"+port+":"+port,
+		"-p", "127.0.0.1:"+port+":"+containerPort,
 		"-v", volumeName+":/data:U",
 		"--env", "HOMESTEAD_SERVICES_TOKEN", "--env", "HOMESTEAD_SERVICES_TLS", "--env", "HOMESTEAD_CLUSTER_CA",
-		image, "services", "--data-dir", "/data", "--listen", ":"+port)
+		image, "services", "--data-dir", "/data", "--listen", ":"+containerPort)
 	return err
 }
 

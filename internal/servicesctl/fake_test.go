@@ -67,6 +67,7 @@ type fakeContainer struct {
 	status      string // as `podman container inspect` gives .State.Status
 	image       string // as it gives .ImageName
 	credentials string // its label homestead.credentials
+	port        string // its label homestead.port
 }
 
 func newFakePodman() *fakePodman {
@@ -152,11 +153,11 @@ func (f *fakePodman) answer(ctx context.Context, env []string, stdin io.Reader, 
 	case args[0] == "import":
 		f.images[args[len(args)-1]] = true
 		return []byte("sha256:0123\n"), nil
-	case line == "container inspect --format {{.State.Status}} {{.ImageName}} credentials={{index .Config.Labels \"homestead.credentials\"}} homestead-services":
+	case line == "container inspect --format {{.State.Status}} {{.ImageName}} credentials={{index .Config.Labels \"homestead.credentials\"}} port={{index .Config.Labels \"homestead.port\"}} homestead-services":
 		if f.container == nil {
 			return []byte("Error: no such container homestead-services\n"), errExit
 		}
-		return []byte(f.container.status + " " + f.container.image + " credentials=" + f.container.credentials + "\n"), nil
+		return []byte(f.container.status + " " + f.container.image + " credentials=" + f.container.credentials + " port=" + f.container.port + "\n"), nil
 	case line == "stop --time=120 homestead-services":
 		f.container.status = "exited"
 		return nil, nil
@@ -169,11 +170,14 @@ func (f *fakePodman) answer(ctx context.Context, env []string, stdin io.Reader, 
 		if f.container != nil {
 			return []byte("Error: the container name \"homestead-services\" is already in use\n"), errExit
 		}
-		var credentials string
-		if i := slices.Index(args, "--label"); i >= 0 {
-			credentials = strings.TrimPrefix(args[i+1], "homestead.credentials=")
+		labels := map[string]string{}
+		for i, arg := range args {
+			if arg == "--label" {
+				name, value, _ := strings.Cut(args[i+1], "=")
+				labels[name] = value
+			}
 		}
-		f.container = &fakeContainer{status: "running", image: args[slices.Index(args, "services")-1], credentials: credentials}
+		f.container = &fakeContainer{status: "running", image: args[slices.Index(args, "services")-1], credentials: labels["homestead.credentials"], port: labels["homestead.port"]}
 		f.volume = true
 		return []byte("0123abcd\n"), nil
 	case line == "start homestead-services":

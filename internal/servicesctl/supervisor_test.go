@@ -13,11 +13,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -82,7 +82,7 @@ func newSupervised(t *testing.T) *supervised {
 // current returns a container of the services in status, of testImage,
 // handed the credentials s holds: the one s runs.
 func (s *supervised) current(status string) *fakeContainer {
-	return &fakeContainer{status: status, image: testImage, credentials: s.creds.digest()}
+	return &fakeContainer{status: status, image: testImage, credentials: s.creds.digest(), port: "7444"}
 }
 
 func TestImageTagIsTheBinarysHashPrefix(t *testing.T) {
@@ -216,6 +216,40 @@ func TestEnsureKeepsTheImageOfThisTag(t *testing.T) {
 	}
 	if imports := named(s.podman.take(), "import"); len(imports) != 0 {
 		t.Errorf("Ensure imported %q, though the image exists", lines(imports))
+	}
+}
+
+// A change of the port replaces the container, which publishes the new one
+// of the machine's, and listens in the container where it did.
+func TestEnsureReplacesTheContainerOfAnotherPort(t *testing.T) {
+	s := newSupervised(t)
+	if err := s.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.podman.take()
+	s.SetPort(9444)
+	if err := s.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := s.podman.take()
+	if n := len(named(calls, "rm")); n != 1 {
+		t.Errorf("Ensure removed %d containers, want 1", n)
+	}
+	runs := named(calls, "run")
+	if len(runs) != 1 {
+		t.Fatalf("Ensure made %d runs, want 1", len(runs))
+	}
+	args := strings.Join(runs[0].args, " ")
+	for _, want := range []string{"-p 127.0.0.1:9444:7444", "--label homestead.port=9444", "--listen :7444"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("the run's args %q hold no %q", args, want)
+		}
+	}
+	if err := s.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(named(s.podman.take(), "run")); n != 0 {
+		t.Errorf("Ensure again made %d runs, want none", n)
 	}
 }
 
@@ -754,7 +788,8 @@ func TestTheServicesAnswerTheirDaemon(t *testing.T) {
 			t.Errorf("services.Run = %v, want nil once its context ended", err)
 		}
 	})
-	client := pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), at(t, s, addr))))
+	onPortOf(t, s, addr)
+	client := pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), s.URL())))
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		resp, err := client.Status(t.Context(), &pb.ServicesStatusRequest{})
@@ -827,15 +862,19 @@ func (o *otherServer) calls() []http.Header {
 	return slices.Clone(o.heard)
 }
 
-// at returns the supervisor's URL of the services' port, at addr.
-func at(t *testing.T, s *supervised, addr string) string {
+// onPortOf has s's services be published on the port of addr, a server's on
+// 127.0.0.1, so that its client reaches that server.
+func onPortOf(t *testing.T, s *supervised, addr string) {
 	t.Helper()
-	u, err := url.Parse(s.URL())
+	_, text, err := net.SplitHostPort(addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.Host = addr
-	return u.String()
+	port, err := strconv.ParseUint(text, 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetPort(uint32(port))
 }
 
 // Another server that holds the services' port, as another account's may
@@ -852,7 +891,8 @@ func TestNoOtherServerOnThePortHearsTheToken(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			s := newSupervised(t)
 			other := newOtherServer(t, c.withTLS)
-			client := pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), at(t, s, other.addr))))
+			onPortOf(t, s, other.addr)
+			client := pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), s.URL())))
 			if _, err := client.Status(t.Context(), &pb.ServicesStatusRequest{}); err == nil {
 				t.Error("Status of another server on the port = nil, want an error")
 			}
@@ -868,9 +908,9 @@ func TestNoOtherServerOnThePortHearsTheToken(t *testing.T) {
 func TestCheckSaysAnotherServerHoldsThePort(t *testing.T) {
 	s := newSupervised(t)
 	other := newOtherServer(t, true)
-	s.client = pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(s.HTTP(), at(t, s, other.addr))))
-	if got := s.Check(t.Context()); got.OK || got.Found != "port 7444 taken" || got.Fix != "see the daemon's log" {
-		t.Errorf("Check() with another server on the port = %+v, want found \"port 7444 taken\", and the daemon's log", got)
+	onPortOf(t, s, other.addr)
+	if got := s.Check(t.Context()); got.OK || got.Found != "port "+s.publishedPort()+" taken" || got.Fix != "see the daemon's log" {
+		t.Errorf("Check() with another server on the port = %+v, want found the port taken, and the daemon's log", got)
 	}
 }
 

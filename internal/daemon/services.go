@@ -46,8 +46,13 @@ type ServicesSupervisor interface {
 	// Token is what every call to the services carries, and every call of
 	// theirs to the daemon (fromServices).
 	Token() string
-	// URL is the services' port, and HTTP the client of it, which sends the
-	// token with every call, over HTTP/2 and TLS, to the services alone: a
+	// SetPort says which port of the machine's loopback address the
+	// container publishes the services on (the services-port setting): the
+	// client HTTP returns dials it from then on, and the next Ensure
+	// replaces a container that publishes another.
+	SetPort(port uint32)
+	// URL is the services' URL, the same whatever their port, and HTTP the
+	// client of it, which sends the token with every call, over HTTP/2 and TLS, to the services alone: a
 	// server whose certificate isn't theirs is sent nothing. The daemon
 	// forwards other nodes' calls to the services through it (intoServices,
 	// shareRouter), and makes its own (routeToCopyInCharge).
@@ -77,6 +82,7 @@ func (c *Core) runServices(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C():
+		case <-c.servicesDue:
 		}
 	}
 }

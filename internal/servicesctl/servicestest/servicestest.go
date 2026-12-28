@@ -42,6 +42,7 @@ type Supervisor struct {
 	ensured int
 	removed []bool // each removal's keepVolume, oldest first
 	served  string // the host:port of the handler Serve runs; "" before
+	port    uint32 // the last SetPort named; 0 before
 }
 
 // New returns a Supervisor asked nothing yet, with a token and a port
@@ -157,6 +158,20 @@ func (p servedPort) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.URL.Host, req.Host = addr, ""
 	return p.next.RoundTrip(req)
+}
+
+// SetPort records the port: the handler Serve runs answers all the same.
+func (s *Supervisor) SetPort(port uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.port = port
+}
+
+// Port returns the port the last SetPort named, 0 before any.
+func (s *Supervisor) Port() uint32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.port
 }
 
 // Ensure counts the call, and returns nil.

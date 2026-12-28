@@ -192,7 +192,7 @@ func (c *Core) readPlatforms(ctx context.Context, image string) platformsRead {
 	tried := c.cfg.Clock.Now()
 	read, cancel := context.WithTimeout(ctx, registryTimeout)
 	defer cancel()
-	platforms, err := c.cfg.Registry.Platforms(read, image)
+	platforms, err := c.imagesOf(image).Platforms(read, image)
 	return platformsRead{platforms: platforms, err: err, tried: tried}
 }
 

@@ -129,12 +129,7 @@ func (c *Core) runRole(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(fmt.Errorf("daemon: run: listen for QUIC on %s: %w", ln.Addr(), err), ln.Close())
 	}
-	pulls, err := c.cfg.Listen(c.cfg.RegistryAddr)
-	if err != nil {
-		return errors.Join(fmt.Errorf("daemon: run: listen for the registry's pulls on %s: %w", c.cfg.RegistryAddr, err), ln.Close(), pc.Close())
-	}
 	c.setPortAddr(boundPort)
-	c.listening.happened()
 
 	// The port serves from as soon as it listens, and waits for nothing
 	// else. The heartbeats, which carry this node's usage and devices
@@ -146,6 +141,11 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks, ctx := newTaskGroup(ctx)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.heartbeatClient, c.heartbeatStatus, c.cfg.Log)
 	port := c.newPortServer(ctx, c.handler(runner, h), c.enterRegistry(originLoopback))
+	// A store holder knows the loopback port's number already, and serves it
+	// before the node says it listens.
+	pulls := c.pullsListener(port.pulls)
+	pulls.start(ctx)
+	c.listening.happened()
 
 	tasks.start("the server", func() error {
 		if err := port.srv.ServeTLS(ln, "", ""); !errors.Is(err, http.ErrServerClosed) {
@@ -159,12 +159,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		}
 		return nil
 	})
-	tasks.start("the loopback server", func() error {
-		if err := port.pulls.Serve(pulls); !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("daemon: serve the registry's pulls on %s: %w", c.cfg.RegistryAddr, err)
-		}
-		return nil
-	})
+	tasks.start("the loopback server", func() error { return pulls.run(ctx) })
 	tasks.start("git over SSH", func() error { return c.serveGit(ctx) })
 	tasks.start("the heartbeat runner", func() error { return c.sendHeartbeats(ctx, runner) })
 	tasks.start("usage sampling", func() error { return c.sampleUsage(ctx) })

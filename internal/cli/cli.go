@@ -143,7 +143,7 @@ Remote commands call the cluster's API with the token that login saves.
   homestead ssh-key list               list the SSH public keys
   homestead ssh-key rm ID              delete an SSH public key
   homestead setting list               show the cluster's settings
-  homestead setting set --git-port PORT
+  homestead setting set [--git-port PORT] [--services-port PORT] [--registry-port PORT]
                                        the port every node takes git over SSH on
 `
 

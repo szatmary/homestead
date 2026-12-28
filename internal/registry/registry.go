@@ -17,8 +17,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/szatmary/homestead/internal/transport"
 )
 
 // Media types of the manifests a registry may answer with, which are also
@@ -38,10 +36,12 @@ var AcceptManifests = strings.Join([]string{OCIIndex, DockerManifestList, OCIMan
 // indexes, configuration blobs and token responses are all far smaller.
 const maxBody = 4 << 20
 
-// LoopbackAddr is where each node's daemon serves the cluster's registry
-// to that node alone, for pulls: plain HTTP on loopback, which a Podman
-// built with any Go can reach, and which asks for no login.
-var LoopbackAddr = net.JoinHostPort("127.0.0.1", strconv.Itoa(transport.RegistryPort))
+// LoopbackAddr returns where each node's daemon serves the cluster's
+// registry to that node alone, for pulls, at port: plain HTTP on loopback,
+// which a Podman built with any Go can reach, and which asks for no login.
+func LoopbackAddr(port uint32) string {
+	return net.JoinHostPort("127.0.0.1", strconv.FormatUint(uint64(port), 10))
+}
 
 // Client reads images from their registries.
 type Client struct {
@@ -49,9 +49,6 @@ type Client struct {
 	HTTP *http.Client
 	// Scheme is "https"; tests serve a registry over "http".
 	Scheme string
-	// Cluster is the base URL that the images of the cluster's own registry
-	// (ClusterHost) are read from: "http://" and this node's LoopbackAddr.
-	Cluster string
 }
 
 // repository is where one image's manifests and blobs are in its registry,
@@ -82,15 +79,10 @@ func readImage[T any](ctx context.Context, c *Client, image, what string, read f
 	return v, nil
 }
 
-// baseOf returns the URL of the registry that ref names: Cluster for the
-// cluster's own (ClusterHost), and its host, by Scheme, for any other.
+// baseOf returns the URL of the registry that ref names: its host, by
+// Scheme.
 func (c *Client) baseOf(ref reference) (string, error) {
-	switch {
-	case ref.apiHost == ClusterHost && c.Cluster == "":
-		return "", fmt.Errorf("the client has no Cluster to read %s's images from", ClusterHost)
-	case ref.apiHost == ClusterHost:
-		return c.Cluster, nil
-	case c.Scheme == "":
+	if c.Scheme == "" {
 		return "", errors.New("the client has no Scheme")
 	}
 	return c.Scheme + "://" + ref.apiHost, nil

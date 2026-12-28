@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -346,6 +347,80 @@ func TestGitPortMoves(t *testing.T) {
 				_, _, left := c.sshAt(t, n, gitPort, nil)
 				return moved == nil && left != nil
 			}, n.Name+" didn't move to the new git port")
+		}
+	})
+}
+
+// portRetry is how long a node waits before it tries a port again.
+const portRetry = 10 * time.Second
+
+// The registry's and the services' ports are settings too: every node
+// serves pulls on the new one and has its Podman pull from it, with nothing
+// restarted, and the nodes that hold the store publish their services on
+// theirs. A port another program holds leaves the earlier one serving.
+func TestLoopbackPortsMove(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := recipesCluster(t)
+		api := c.publicAPI(t, browserAddr, w)
+		set := func(settings *pb.ClusterSettings) error {
+			_, err := api.settings.Set(t.Context(), &pb.SettingsServiceSetRequest{Settings: settings})
+			return err
+		}
+		port := func(p uint32) *uint32 { return &p }
+		for _, clash := range []*pb.ClusterSettings{
+			{RegistryPort: port(7444)},
+			{ServicesPort: port(7422)},
+			{RegistryPort: port(9000), ServicesPort: port(9000)},
+			{ServicesPort: port(7443)},
+			{},
+		} {
+			wantCode(t, "SettingsService.Set of ports that can't be", set(clash), connect.CodeInvalidArgument)
+		}
+		pulls := func(n *Node, p string) error {
+			host, _, err := net.SplitHostPort(n.pullsAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			transport := &http.Transport{DialContext: c.net.dialer(net.JoinHostPort(host, p)).DialContext, DisableKeepAlives: true}
+			resp, err := (&http.Client{Transport: transport}).Get("http://" + net.JoinHostPort(host, p) + "/v2/")
+			if err != nil {
+				return err
+			}
+			return resp.Body.Close()
+		}
+		loopback, _, err := net.SplitHostPort(w.pullsAddr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held, err := c.net.listen(net.JoinHostPort(loopback, "9445"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := set(&pb.ClusterSettings{RegistryPort: port(9445), ServicesPort: port(9444)}); err != nil {
+			t.Fatal(err)
+		}
+		c.Advance(oneRound)
+		c.Eventually(func() bool { return pulls(a, "9445") == nil && pulls(b, "9445") == nil }, "the pulls didn't move")
+		if err := pulls(w, "7445"); err != nil {
+			t.Errorf("the pulls left their port while the new one is held: %v", err)
+		}
+		if got := w.engine.PullsFrom(); got != net.JoinHostPort("127.0.0.1", "7445") {
+			t.Errorf("Podman pulls from %q while the new port is held", got)
+		}
+		if err := held.Close(); err != nil {
+			t.Fatal(err)
+		}
+		c.Advance(portRetry)
+		c.Eventually(func() bool { return pulls(w, "9445") == nil && pulls(w, "7445") != nil }, "the held port wasn't tried again")
+		for _, n := range []*Node{a, b, w} {
+			if got := n.engine.PullsFrom(); got != net.JoinHostPort("127.0.0.1", "9445") {
+				t.Errorf("%s's Podman pulls from %q", n.Name, got)
+			}
+		}
+		for _, n := range []*Node{a, b} {
+			if got := n.services.Port(); got != 9444 {
+				t.Errorf("%s's services are published on %d", n.Name, got)
+			}
 		}
 	})
 }

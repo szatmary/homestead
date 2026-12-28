@@ -34,8 +34,12 @@ import (
 const (
 	SettingProbationSeconds = "probation-seconds"
 	SettingCurrentDataKey   = "current-data-key"
-	// SettingGitPort is the port of git over SSH: read it with Settings.
-	SettingGitPort = "git-port"
+	// SettingGitPort is the port of git over SSH, SettingServicesPort that
+	// of the services on a node's loopback address, and SettingRegistryPort
+	// that of its pulls of the cluster's images: read them with Settings.
+	SettingGitPort      = "git-port"
+	SettingServicesPort = "services-port"
+	SettingRegistryPort = "registry-port"
 )
 
 // settings is every cluster setting, by name, with the rule its value must
@@ -46,26 +50,58 @@ var settings = map[string]func(value string) error{
 		return err
 	},
 	SettingCurrentDataKey: CheckDataKeyID,
-	SettingGitPort: func(value string) error {
-		_, err := parsePort(value)
-		return err
-	},
+	SettingGitPort:        checkPortValue,
+	SettingServicesPort:   checkPortValue,
+	SettingRegistryPort:   checkPortValue,
 }
 
-// defaultGitPort is the port of git over SSH when git-port is unset.
-const defaultGitPort = 7422
+// PortSetting is a cluster setting that names a port.
+type PortSetting struct {
+	Name    string // the setting's
+	Default uint32 // the port while it is unset
+	// Field is the setting's field of s.
+	Field func(s *pb.ClusterSettings) **uint32
+}
+
+// PortSettings is every port setting.
+var PortSettings = []PortSetting{
+	{SettingGitPort, 7422, func(s *pb.ClusterSettings) **uint32 { return &s.GitPort }},
+	{SettingServicesPort, transport.DefaultServicesPort, func(s *pb.ClusterSettings) **uint32 { return &s.ServicesPort }},
+	{SettingRegistryPort, transport.DefaultRegistryPort, func(s *pb.ClusterSettings) **uint32 { return &s.RegistryPort }},
+}
 
 // CheckPort returns an error unless port is one a node can be set to listen
-// on: 1024 to 65535, as the daemon is not root, and none that Homestead uses
-// for something else.
+// on: 1024 to 65535, as the daemon is not root, and not the daemon's own.
 func CheckPort(port uint32) error {
 	switch {
 	case port < 1024 || port > 65535:
 		return fmt.Errorf("port %d; want 1024 to 65535", port)
-	case port == transport.DefaultPort || port == transport.ServicesPort || port == transport.RegistryPort:
-		return fmt.Errorf("port %d is one Homestead uses already", port)
+	case port == transport.DefaultPort:
+		return fmt.Errorf("port %d is the daemon's own", port)
 	}
 	return nil
+}
+
+// CheckPortsDiffer returns an error if two port settings of s, which has
+// every one, name one port. A change is checked with it: concurrent changes
+// on the two sides of a split may still merge into two that do, and then one
+// of the two doesn't listen until a change sets them apart.
+func CheckPortsDiffer(s *pb.ClusterSettings) error {
+	named := map[uint32]string{}
+	for _, p := range PortSettings {
+		port := **p.Field(s)
+		if other, taken := named[port]; taken {
+			return fmt.Errorf("%s and %s would both be port %d", other, p.Name, port)
+		}
+		named[port] = p.Name
+	}
+	return nil
+}
+
+// checkPortValue is the rule of a port setting's value.
+func checkPortValue(value string) error {
+	_, err := parsePort(value)
+	return err
 }
 
 // parsePort parses value, a port setting.
@@ -80,17 +116,21 @@ func parsePort(value string) (uint32, error) {
 // Settings returns every setting of the cluster that the API reads, as s
 // holds it, or its default where it is unset.
 func Settings(s *store.Store) (*pb.ClusterSettings, error) {
-	port := uint32(defaultGitPort)
-	value, ok, err := Setting(s, SettingGitPort)
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		if port, err = parsePort(value); err != nil {
-			return nil, fmt.Errorf("records: setting %q: %w", SettingGitPort, err)
+	settings := &pb.ClusterSettings{}
+	for _, p := range PortSettings {
+		port := p.Default
+		value, ok, err := Setting(s, p.Name)
+		if err != nil {
+			return nil, err
 		}
+		if ok {
+			if port, err = parsePort(value); err != nil {
+				return nil, fmt.Errorf("records: setting %q: %w", p.Name, err)
+			}
+		}
+		*p.Field(settings) = &port
 	}
-	return &pb.ClusterSettings{GitPort: &port}, nil
+	return settings, nil
 }
 
 // defaultProbation is the probation period when probation-seconds is unset.

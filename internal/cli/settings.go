@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/records"
 )
 
 // The setting commands, which call SettingsService: setting list and setting
@@ -33,22 +34,35 @@ func (c *invocation) listSettings(args []string) error {
 // setSettings is `homestead setting set`: it sets the settings its flags
 // name.
 func (c *invocation) setSettings(args []string) error {
-	var port uint
+	ports := make([]uint, len(records.PortSettings))
 	if _, err := c.parse("setting set", args, NoOperand, func(flags *flag.FlagSet) {
-		flags.UintVar(&port, "git-port", 0, "the port of git over SSH")
+		for i, p := range records.PortSettings {
+			flags.UintVar(&ports[i], p.Name, 0, portHelp[p.Name])
+		}
 	}); err != nil {
 		return err
 	}
-	if port == 0 || port > 65535 {
-		return usageError{errors.New("setting set needs --git-port, 1024 to 65535")}
+	change := &pb.ClusterSettings{}
+	named := false
+	for i, p := range records.PortSettings {
+		if ports[i] == 0 {
+			continue
+		}
+		if ports[i] > 65535 {
+			return usageError{fmt.Errorf("--%s takes a port, 1024 to 65535", p.Name)}
+		}
+		port := uint32(ports[i])
+		*p.Field(change), named = &port, true
+	}
+	if !named {
+		return usageError{errors.New("setting set needs --git-port, --services-port or --registry-port, 1024 to 65535")}
 	}
 	r, err := c.connect()
 	if err != nil {
 		return err
 	}
 	defer r.close()
-	p := uint32(port)
-	resp, err := r.settings.Set(context.Background(), &pb.SettingsServiceSetRequest{Settings: &pb.ClusterSettings{GitPort: &p}})
+	resp, err := r.settings.Set(context.Background(), &pb.SettingsServiceSetRequest{Settings: change})
 	if err != nil {
 		return r.fail(err)
 	}
@@ -56,6 +70,15 @@ func (c *invocation) setSettings(args []string) error {
 	return nil
 }
 
+// portHelp is what each port setting's flag says.
+var portHelp = map[string]string{
+	records.SettingGitPort:      "the port of git over SSH",
+	records.SettingServicesPort: "the port of the services, on each node's loopback address",
+	records.SettingRegistryPort: "the port of image pulls, on each node's loopback address",
+}
+
 func (c *invocation) printSettings(s *pb.ClusterSettings) {
-	fmt.Fprintf(c.out, "git-port  %d\n", s.GetGitPort())
+	for _, p := range records.PortSettings {
+		fmt.Fprintf(c.out, "%-13s  %d\n", p.Name, **p.Field(s))
+	}
 }

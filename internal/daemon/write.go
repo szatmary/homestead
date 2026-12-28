@@ -338,7 +338,7 @@ func (c *Core) applied(r store.Record) error {
 			return c.reloadProbation()
 		case records.SettingCurrentDataKey:
 			return c.refreshKeyring()
-		case records.SettingGitPort:
+		case records.SettingGitPort, records.SettingServicesPort, records.SettingRegistryPort:
 			return c.reloadSettings()
 		}
 	}
@@ -459,7 +459,7 @@ func (c *Core) reloadSettings() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the settings: %w", err)
 	}
-	c.setGitPort(settings.GetGitPort())
+	c.setPorts(settings)
 	return nil
 }
 

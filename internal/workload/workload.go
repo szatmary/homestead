@@ -312,6 +312,10 @@ var ErrForeignFile = errors.New("workload: a file Homestead did not write has th
 // as a unit the engine makes of it. Each method that takes a container's
 // name finds its file and its unit by it.
 type Engine interface {
+	// PullClusterImagesFrom has the node's containers pull the images of the
+	// cluster's own registry from addr, a loopback host:port, from their next
+	// pull on: nothing that runs is changed.
+	PullClusterImagesFrom(addr string) error
 	// Checks runs the Doctor's checks of what the engine needs on this node.
 	Checks(ctx context.Context) []doctor.Check
 	// Installed returns the names of the containers whose files Homestead

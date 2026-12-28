@@ -67,8 +67,8 @@ banner until you do.
   `sudo homestead ...`.
 - **Other accounts on the machine can't use the services' port.** A
   machine with Store CA on runs the cluster's services in a Podman
-  container, which the daemon calls on 127.0.0.1:7444, a port every account
-  on the machine can reach. The calls go over TLS, and the daemon sends
+  container, which the daemon calls on 127.0.0.1:7444 (by default), a port
+  every account on the machine can reach. The calls go over TLS, and the daemon sends
   one only to the certificate it made for the services, so a program that
   took the port first gets no call and no token. Each call carries the
   token, and so does each of the services' calls to the daemon. The token
@@ -86,7 +86,7 @@ banner until you do.
   any user name: pushes and pulls of the cluster's images at `/v2/` on
   port 7443 need it, once it is set.
 - **Every account on a machine can pull the cluster's images**, with no
-  password, from 127.0.0.1:7445, where the `homestead` account's Podman
+  password, from 127.0.0.1:7445 (by default), where the `homestead` account's Podman
   pulls them. Nothing off the machine reaches that port, and it takes
   pulls alone.
 - **A machine is not the admin.** A machine's certificate can't be used to
