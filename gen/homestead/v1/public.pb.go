@@ -4607,8 +4607,11 @@ type WorkloadFields struct {
 	Synced   []string        `protobuf:"bytes,15,rep,name=synced,proto3" json:"synced,omitempty"`   // the paths in the container of its Synced folders: each kept the same on every leader-eligible node
 	// The secrets it gets as read-only files, in the order of their lines
 	// Secret=<secret>,type=mount,target=<path>,mode=<mode>.
-	SecretFiles   []*WorkloadSecretFile `protobuf:"bytes,16,rep,name=secret_files,json=secretFiles,proto3" json:"secret_files,omitempty"`
-	KeepLogs      bool                  `protobuf:"varint,17,opt,name=keep_logs,json=keepLogs,proto3" json:"keep_logs,omitempty"` // its logs are kept on the leader-eligible nodes, 100 MiB of them: KeepLogs=yes
+	SecretFiles []*WorkloadSecretFile `protobuf:"bytes,16,rep,name=secret_files,json=secretFiles,proto3" json:"secret_files,omitempty"`
+	KeepLogs    bool                  `protobuf:"varint,17,opt,name=keep_logs,json=keepLogs,proto3" json:"keep_logs,omitempty"` // its logs are kept on the leader-eligible nodes, 100 MiB of them: KeepLogs=yes
+	// Its group, Group=: empty for none. The containers of a group run on one
+	// node, one copy of each, and share a private network.
+	Group         string `protobuf:"bytes,18,opt,name=group,proto3" json:"group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4739,6 +4742,13 @@ func (x *WorkloadFields) GetKeepLogs() bool {
 		return x.KeepLogs
 	}
 	return false
+}
+
+func (x *WorkloadFields) GetGroup() string {
+	if x != nil {
+		return x.Group
+	}
+	return ""
 }
 
 // WorkloadSecretFile is a secret the container gets as a read-only file,
@@ -7451,7 +7461,7 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\vWorkloadEnv\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
-	"\x06secret\x18\x03 \x01(\tR\x06secret\"\xc4\x04\n" +
+	"\x06secret\x18\x03 \x01(\tR\x06secret\"\xda\x04\n" +
 	"\x0eWorkloadFields\x12\x14\n" +
 	"\x05image\x18\x01 \x01(\tR\x05image\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x120\n" +
@@ -7466,7 +7476,8 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x06remote\x18\x0e \x03(\v2\x1a.homestead.v1.RemoteFolderR\x06remote\x12\x16\n" +
 	"\x06synced\x18\x0f \x03(\tR\x06synced\x12C\n" +
 	"\fsecret_files\x18\x10 \x03(\v2 .homestead.v1.WorkloadSecretFileR\vsecretFiles\x12\x1b\n" +
-	"\tkeep_logs\x18\x11 \x01(\bR\bkeepLogsJ\x04\b\x05\x10\x06J\x04\b\n" +
+	"\tkeep_logs\x18\x11 \x01(\bR\bkeepLogs\x12\x14\n" +
+	"\x05group\x18\x12 \x01(\tR\x05groupJ\x04\b\x05\x10\x06J\x04\b\n" +
 	"\x10\vJ\x04\b\v\x10\fR\tplacementR\fpaired_pathsR\vpaired_node\"T\n" +
 	"\x12WorkloadSecretFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +

@@ -660,6 +660,7 @@ describe("the form's fields", () => {
       folders: [],
       devices: [],
       keepLogs: false,
+      group: "",
       secretFiles: [],
     });
   });

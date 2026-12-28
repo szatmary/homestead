@@ -936,6 +936,15 @@ describe("WorkloadEditor", () => {
       expect(await sent(again)).toMatchObject({ keepLogs: false });
     });
 
+    it("Group is a field, and a container in one can't go on every node", async () => {
+      const box = () => screen.getByRole("textbox", { name: "Group" }) as HTMLInputElement;
+      const fileFromFields = await editing(create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: Failover.MOVE, group: "apps" }));
+      expect(box().value).toBe("apps");
+      expect(radio("Every node").disabled).toBe(true);
+      await fireEvent.input(box(), { target: { value: "other" } });
+      expect(await sent(fileFromFields)).toMatchObject({ group: "other" });
+    });
+
     it("Copies may be every node instead, which has no number and no If its node goes away", async () => {
       const fileFromFields = await editing(copiesOf(IMAGE, 2, Failover.STAY));
       await fireEvent.click(radio("Every node"));

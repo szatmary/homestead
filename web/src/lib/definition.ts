@@ -13,6 +13,7 @@ export const FIELD = {
   devices: "Devices",
   runsOn: "Runs on",
   copies: "Copies",
+  group: "Group",
   nodes: "Only on these nodes",
   failover: "If its node goes away",
   folders: "Folders",

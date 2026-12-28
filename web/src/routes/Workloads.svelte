@@ -27,7 +27,10 @@
       {@const note = trouble(w)}
       <li>
         <a class="row" href={workloadHref(w.name)}>
-          <span class="name"><bdi>{w.name}</bdi></span>
+          <span class="name">
+            <bdi>{w.name}</bdi>
+            {#if w.fields.group}<span class="group"><bdi>{w.fields.group}</bdi></span>{/if}
+          </span>
           <span class="image"><bdi>{w.fields.image}</bdi></span>
           <WorkloadDots nodes={w.nodes} />
           <span class="count">{runningWords(w)}</span>
@@ -77,6 +80,13 @@
   .name {
     font-weight: 600;
     overflow-wrap: anywhere;
+  }
+
+  .group {
+    display: block;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-weight: normal;
   }
 
   .image {

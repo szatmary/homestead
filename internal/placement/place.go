@@ -79,6 +79,53 @@ type Decision struct {
 	Spares []uuid.UUID
 }
 
+// unit is what is placed as one: a container on its own, or the containers
+// of a group, earliest first.
+type unit []Container
+
+// units returns order, the containers as they are taken, as units: a group's
+// stands where its first member does. A member whose image's platforms have
+// never been read is a unit of its own, placed nowhere, so that it doesn't
+// stop the rest of its group.
+func units(order []Container) []unit {
+	var out []unit
+	groups := map[string]int{} // the index in out of each group's unit
+	for _, c := range order {
+		group := c.Placement.Group
+		if group == "" || !c.PlatformsKnown {
+			out = append(out, unit{c})
+			continue
+		}
+		if i, ok := groups[group]; ok {
+			out[i] = append(out[i], c)
+			continue
+		}
+		groups[group] = len(out)
+		out = append(out, unit{c})
+	}
+	return out
+}
+
+// whole returns u as the one container its nodes are chosen for: it has
+// every member's ports and assigned nodes, stays if any member does, leaves
+// out the node any member leaves out, and is stopped only if all are.
+func (u unit) whole() Container {
+	w := u[0]
+	w.Ports, w.Assigned = slices.Clone(w.Ports), slices.Clone(w.Assigned)
+	for _, c := range u[1:] {
+		w.Ports = append(w.Ports, c.Ports...)
+		w.Assigned = append(w.Assigned, c.Assigned...)
+		if c.Placement.Failover == quadlet.FailoverStay {
+			w.Placement.Failover = quadlet.FailoverStay
+		}
+		if c.Exclude != uuid.Nil {
+			w.Exclude = c.Exclude
+		}
+		w.Stopped = w.Stopped && c.Stopped
+	}
+	return w
+}
+
 // Place decides every container's nodes. nodes are the approved nodes only,
 // each ID once. Containers are taken in Created order, then by name, so an
 // earlier one keeps its nodes and a later one yields a port it wants. The
@@ -88,6 +135,10 @@ type Decision struct {
 // starts from every container's current assignment, so a node that a later
 // container already runs on counts as loaded. Each container's own copies
 // are replaced by its decision as it is made.
+//
+// The containers of a group (Placement.Group) are placed as one, when the
+// first of them is taken, on a node that each could run on. A reason that is
+// another member's starts with its name.
 //
 // An added copy never takes a node where a later container's current
 // assignment holds a host port it wants: that would displace a running copy.
@@ -125,51 +176,63 @@ func Place(nodes []Node, containers []Container) map[string]Decision {
 	claims := portClaims{}      // host ports held by the containers placed so far
 	used := map[string]string{} // each device of one use that a container placed so far holds, by share: the container
 	out := make(map[string]Decision, len(order))
-	for i, c := range order {
-		for _, id := range distinct(c.Assigned) {
-			copies[id]--
+	all := units(order)
+	for i, u := range all {
+		for _, c := range u {
+			for _, id := range distinct(c.Assigned) {
+				copies[id]--
+			}
 		}
 		later := portClaims{} // host ports held by the containers not yet placed, by their current assignments
-		for _, l := range order[i+1:] {
-			if !l.PlatformsKnown {
+		for _, l := range all[i+1:] {
+			if !l[0].PlatformsKnown {
 				continue
 			}
-			for _, id := range distinct(l.Assigned) {
-				if n, ok := byID[id]; ok && whyCannotRun(n, l) == "" {
-					later.add(id, l)
+			for _, c := range l {
+				for _, id := range distinct(c.Assigned) {
+					if n, ok := byID[id]; ok && l.canRunOn(n) {
+						later.add(id, c)
+					}
 				}
 			}
 		}
-		d := placeOne(nodes, c, copies, claims, later, used)
-		for _, id := range d.Nodes {
-			copies[id]++
-			claims.add(id, c)
-		}
-		if d.Nodes != nil {
-			for _, dev := range c.Devices {
-				if _, taken := used[dev.Share]; !taken && !dev.Many {
-					used[dev.Share] = c.Name
+		for k, d := range placeUnit(nodes, u, copies, claims, later, used) {
+			c := u[k]
+			for _, id := range d.Nodes {
+				copies[id]++
+				claims.add(id, c)
+			}
+			if d.Nodes != nil {
+				for _, dev := range c.Devices {
+					if _, taken := used[dev.Share]; !taken && !dev.Many {
+						used[dev.Share] = c.Name
+					}
 				}
 			}
+			out[c.Name] = d
 		}
-		out[c.Name] = d
 	}
 
 	// A later container's decision is made after an earlier one's spares: a
 	// node it is placed on, with a port the earlier one wants, is not spare.
 	later := portClaims{}
-	for _, c := range slices.Backward(order) {
-		d := out[c.Name]
-		d.Spares = slices.DeleteFunc(d.Spares, func(id uuid.UUID) bool {
-			_, _, held := later.clash(id, c.Ports)
-			return held
-		})
-		if len(d.Spares) == 0 {
-			d.Spares = nil
+	for _, u := range slices.Backward(all) {
+		ports := u.whole().Ports
+		for _, c := range u {
+			d := out[c.Name]
+			d.Spares = slices.DeleteFunc(d.Spares, func(id uuid.UUID) bool {
+				_, _, held := later.clash(id, ports)
+				return held
+			})
+			if len(d.Spares) == 0 {
+				d.Spares = nil
+			}
+			out[c.Name] = d
 		}
-		out[c.Name] = d
-		for _, id := range d.Nodes {
-			later.add(id, c)
+		for _, c := range u {
+			for _, id := range out[c.Name].Nodes {
+				later.add(id, c)
+			}
 		}
 	}
 	return out
@@ -186,72 +249,94 @@ func distinct(ids []uuid.UUID) []uuid.UUID {
 	return out
 }
 
-// placeOne places a single container. nodes are sorted by ID.
-func placeOne(nodes []Node, c Container, copies map[uuid.UUID]int, claims, later portClaims, used map[string]string) Decision {
-	if !c.PlatformsKnown {
-		return Decision{}
+// placeUnit places one unit, and returns its members' decisions, in their
+// order. nodes are sorted by ID.
+func placeUnit(nodes []Node, u unit, copies map[uuid.UUID]int, claims, later portClaims, used map[string]string) []Decision {
+	out := make([]Decision, len(u))
+	if !u[0].PlatformsKnown {
+		return out
 	}
-	var d Decision
+	c := u.whole()
+	reasons := make([]map[uuid.UUID]string, len(u))
+	for k := range reasons {
+		reasons[k] = map[uuid.UUID]string{}
+	}
 	eligible := map[uuid.UUID]Node{}
-	reasons := map[uuid.UUID]string{}
+	conflict := u.conflict()
+	whys := make([]string, len(u))
 	for _, n := range nodes {
-		if why := whyNotEligible(n, c, claims, used); why != "" {
-			reasons[n.ID] = why
-		} else {
+		for k, m := range u {
+			whys[k] = whyNotEligible(n, m, claims, used)
+		}
+		fits := true
+		for k := range u {
+			if why := cmp.Or(blame(u, whys, k), conflict); why != "" {
+				reasons[k][n.ID], fits = why, false
+			}
+		}
+		if fits {
 			eligible[n.ID] = n
 		}
 	}
 
-	// A node where a later container's running copy holds a port this
-	// container wants stays eligible, so a copy already there stays, but
-	// is passed over for an added copy.
-	held := map[uuid.UUID]string{}
+	// A node where a later container's running copy holds a port that a
+	// member wants stays eligible, so a copy already there stays, but is
+	// passed over for an added copy.
+	held := map[uuid.UUID][]string{} // each member's reason, on the nodes that have one
 	for id := range eligible {
-		if slices.Contains(c.Assigned, id) {
-			continue
-		}
-		if port, owner, ok := later.clash(id, c.Ports); ok {
-			held[id] = portReason(port, owner)
+		whys := make([]string, len(u))
+		for k, m := range u {
+			if slices.Contains(m.Assigned, id) {
+				continue
+			}
+			if port, owner, ok := later.clash(id, m.Ports); ok {
+				whys[k] = portReason(port, owner)
+				held[id] = whys
+			}
 		}
 	}
 
 	// An eligible node that is not used gets a reason only while copies are
 	// missing, or while a copy that is to move stays on its node, as no other
 	// node could take it: that copy counts as missing.
+	var chosen, spares []uuid.UUID
 	needsReason := true
 	if c.Placement.All {
 		for _, n := range nodes {
-			if _, ok := eligible[n.ID]; ok && held[n.ID] == "" {
-				d.Nodes = append(d.Nodes, n.ID)
+			if _, ok := eligible[n.ID]; ok && held[n.ID] == nil {
+				chosen = append(chosen, n.ID)
 			}
 		}
 	} else {
-		d.Nodes = place(nodes, c, eligible, held, copies)
-		needsReason = len(d.Nodes) < int(c.Placement.Copies) ||
-			slices.ContainsFunc(d.Nodes, func(id uuid.UUID) bool { return toMove(c, eligible[id]) })
+		chosen = place(nodes, c, eligible, held, copies)
+		needsReason = len(chosen) < int(c.Placement.Copies) ||
+			slices.ContainsFunc(chosen, func(id uuid.UUID) bool { return toMove(c, eligible[id]) })
 		for _, n := range nodes {
-			if _, ok := eligible[n.ID]; ok && canTake(c, n, held) && !slices.Contains(d.Nodes, n.ID) {
-				d.Spares = append(d.Spares, n.ID)
+			if _, ok := eligible[n.ID]; ok && canTake(c, n, held) && !slices.Contains(chosen, n.ID) {
+				spares = append(spares, n.ID)
 			}
 		}
 	}
 
-	if needsReason {
-		for _, n := range nodes {
-			if _, ok := eligible[n.ID]; !ok || slices.Contains(d.Nodes, n.ID) {
-				continue
-			}
-			if why := held[n.ID]; why != "" {
-				reasons[n.ID] = why
-			} else if why := whyNotChosen(n); why != "" {
-				reasons[n.ID] = why
+	for k := range u {
+		if needsReason {
+			for _, n := range nodes {
+				if _, ok := eligible[n.ID]; !ok || slices.Contains(chosen, n.ID) {
+					continue
+				}
+				if whys := held[n.ID]; whys != nil {
+					reasons[k][n.ID] = blame(u, whys, k)
+				} else if why := whyNotChosen(n); why != "" {
+					reasons[k][n.ID] = why
+				}
 			}
 		}
+		out[k] = Decision{Nodes: slices.Clone(chosen), Spares: slices.Clone(spares)}
+		if len(reasons[k]) > 0 {
+			out[k].Unplaced = reasons[k]
+		}
 	}
-	if len(reasons) > 0 {
-		d.Unplaced = reasons
-	}
-	return d
+	return out
 }
 
 // slot is one assigned node and whether the copy is to move: failover wants
@@ -267,7 +352,7 @@ type slot struct {
 // past the first N, eligible, connected, not blocked and not itself moving), then the next
 // candidate; with neither, it stays, so nothing is removed to be created
 // again. Missing copies are then added from the candidates.
-func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid.UUID]string, copies map[uuid.UUID]int) []uuid.UUID {
+func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid.UUID][]string, copies map[uuid.UUID]int) []uuid.UUID {
 	var assigned []slot
 	for _, id := range distinct(c.Assigned) {
 		if n, ok := eligible[id]; ok {
@@ -327,8 +412,8 @@ func place(nodes []Node, c Container, eligible map[uuid.UUID]Node, held map[uuid
 // canTake reports whether the eligible node n could take a copy of c: it is
 // connected, not blocked, not left out by Exclude, and no later container's
 // copy holds a port there that c wants (held).
-func canTake(c Container, n Node, held map[uuid.UUID]string) bool {
-	return n.Connected && n.Blocked == "" && n.ID != c.Exclude && held[n.ID] == ""
+func canTake(c Container, n Node, held map[uuid.UUID][]string) bool {
+	return n.Connected && n.Blocked == "" && n.ID != c.Exclude && held[n.ID] == nil
 }
 
 // toMove reports whether c's copy on node n is to move: failover wants it

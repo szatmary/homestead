@@ -848,6 +848,38 @@ func TestMoveCopy(t *testing.T) {
 	}
 }
 
+// A group that one member's Failover=stay holds moves as one: Move of any
+// member, one with Failover=move too, takes them all.
+func TestMoveCopyOfAGroup(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	x, y := addWorker(t, core, "x"), addWorker(t, core, "y")
+	hear(core, fake, x)
+	hear(core, fake, y)
+	writeWorkload(t, core, "app1", containerFile(busybox, "Copies=1", "Group=apps", nodesLine(x, y)))
+	writeWorkload(t, core, "vpn1", containerFile(busybox, "Copies=1", "Group=apps", "Failover=stay", nodesLine(x, y)))
+	placeNow(t, core)
+	from := assignmentOf(t, core, "app1").Nodes[0]
+	to := x
+	if from == x {
+		to = y
+	}
+	fake.Advance(placement.MoveAfter + time.Second)
+	hear(core, fake, to)
+	placeNow(t, core)
+	if got := assignmentOf(t, core, "app1").Nodes; !slices.Equal(got, []uuid.UUID{from}) {
+		t.Fatalf("a held group's member is assigned to %v, want %v", got, from)
+	}
+	if err := core.MoveCopy(t.Context(), "app1", from); err != nil {
+		t.Fatalf("Move of a member of a held group = %v", err)
+	}
+	for _, name := range []string{"app1", "vpn1"} {
+		if got := assignmentOf(t, core, name).Nodes; !slices.Equal(got, []uuid.UUID{to}) {
+			t.Errorf("after Move, %s is assigned to %v, want %v", name, got, to)
+		}
+	}
+}
+
 // Move's refusal gives the other nodes' reasons in the order of the Nodes
 // list, by node name, as the container's page does; not in node-ID order.
 func TestMoveRefusalOrdersNodesByName(t *testing.T) {

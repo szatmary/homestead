@@ -2,12 +2,13 @@ import { create } from "@bufbuild/protobuf";
 import { render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import App from "../App.svelte";
-import { WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { Feed } from "../testing/feed";
 import { fixtureTransport, viewThenHold } from "../testing/fixtures";
 import { container, copiesOf, viewOf } from "../testing/workloads";
 import {
+  WorkloadFieldsSchema,
   WorkloadsServiceWatchResponseSchema,
   type WorkloadsServiceWatchResponse,
   type WorkloadsView,
@@ -46,6 +47,12 @@ describe("Workloads", () => {
     expect(within(whoami).getByText("running 2 of 2 copies")).toBeTruthy();
     const web = screen.getByRole("link", { name: /web/ });
     expect(within(web).getByText("running 1 of 3 copies")).toBeTruthy();
+  });
+
+  it("names a container's group on its row", async () => {
+    const fields = create(WorkloadFieldsSchema, { image: "nginx", copies: 1, failover: Failover.MOVE, group: "apps" });
+    renderList(viewOf(container("web", "nginx", [RUNNING], { fields })));
+    expect(within(await screen.findByRole("link", { name: /web/ })).getByText("apps")).toBeTruthy();
   });
 
   it("titles each dot with its node and state", async () => {

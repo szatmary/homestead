@@ -218,6 +218,8 @@ export interface FormFields {
   devices: string[];
   // Whether its logs are kept.
   keepLogs: boolean;
+  // Its group; empty for none.
+  group: string;
 }
 
 // The number of copies the form offers first: a new container's, and one
@@ -239,6 +241,7 @@ export function blankForm(): FormFields {
     folders: [],
     devices: [],
     keepLogs: false,
+    group: "",
   };
 }
 
@@ -271,6 +274,7 @@ export function formOf(fields: WorkloadFields): FormFields {
     ],
     devices: [...fields.devices],
     keepLogs: fields.keepLogs,
+    group: fields.group,
   };
 }
 
@@ -344,6 +348,7 @@ export function fieldsOf(form: FormFields, container: string): WorkloadFields | 
     synced: form.folders.filter((f) => f.keptOn === SYNCED).map((f) => f.path),
     devices: [...form.devices],
     keepLogs: form.keepLogs,
+    group: form.group,
   });
 }
 

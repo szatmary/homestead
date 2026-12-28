@@ -1363,6 +1363,7 @@ func TestFieldsRoundTrip(t *testing.T) {
 		"pinned":              {Image: "r.io/x", Copies: 1, Nodes: []string{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, Failover: pb.Failover_FAILOVER_MOVE},
 		"synced":              {Image: "r.io/x", Copies: 1, Nodes: []string{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, Failover: pb.Failover_FAILOVER_MOVE, Local: []string{"/cache"}, Synced: []string{"/config"}},
 		"logs kept":           {Image: "r.io/x", AllNodes: true, Failover: pb.Failover_FAILOVER_MOVE, KeepLogs: true},
+		"grouped":             {Image: "r.io/x", Copies: 1, Failover: pb.Failover_FAILOVER_MOVE, Group: "apps"},
 	} {
 		made, err := s.FileFromFields(t.Context(), &pb.WorkloadsServiceFileFromFieldsRequest{Fields: f})
 		if err != nil || len(made.GetProblems()) != 0 {
@@ -1536,9 +1537,9 @@ func TestMoveAsksTheNode(t *testing.T) {
 
 func TestCreateRefusesADisallowedKey(t *testing.T) {
 	s := newFakeNode(t).service(t)
-	file := "[Container]\nImage=r.io/x\nAddCapability=NET_ADMIN\n"
+	file := "[Container]\nImage=r.io/x\nAddCapability=SYS_ADMIN\n"
 	_, err := s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource(file)})
-	wantCode(t, "Create of a file with AddCapability=", err, connect.CodeInvalidArgument, "line 3: AddCapability= is not allowed")
+	wantCode(t, "Create of a file with AddCapability=", err, connect.CodeInvalidArgument, "line 3: AddCapability=SYS_ADMIN is not allowed")
 	_, err = s.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "hello", Source: fileSource("[Container]\nImage=r.io/x\nVolume=/var/lib/homestead:/x\n")})
 	wantCode(t, "Create of a file that mounts the data directory", err, connect.CodeInvalidArgument, "is not allowed")
 	if got := list(t, s).GetWorkloads(); len(got) != 0 {

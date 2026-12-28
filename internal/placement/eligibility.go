@@ -55,6 +55,49 @@ func whyCannotRun(n Node, c Container) string {
 	return ""
 }
 
+// blame returns the reason for member k of u, of whys, one for each member:
+// its own, or else the first other member's, after that member's name. It is
+// "" when no member has one.
+func blame(u unit, whys []string, k int) string {
+	if whys[k] != "" {
+		return whys[k]
+	}
+	for i, why := range whys {
+		if why != "" {
+			return u[i].Name + ": " + why
+		}
+	}
+	return ""
+}
+
+// conflict says why the members of u can run together on no node: two want
+// one host port, or one device that one container uses at a time. It is ""
+// when they can.
+func (u unit) conflict() string {
+	ports := map[quadlet.HostPort]string{}
+	devices := map[string]string{}
+	for _, c := range u {
+		for _, p := range c.Ports {
+			if owner, ok := ports[p]; ok && owner != c.Name {
+				return fmt.Sprintf("%s and %s both want port %s", owner, c.Name, portName(p))
+			}
+			ports[p] = c.Name
+		}
+		for _, d := range c.Devices {
+			if owner, ok := devices[d.Share]; ok && !d.Many {
+				return fmt.Sprintf("%s and %s both use %s", owner, c.Name, d.Share)
+			}
+			devices[d.Share] = c.Name
+		}
+	}
+	return ""
+}
+
+// canRunOn reports whether every member of u could run on n (whyCannotRun).
+func (u unit) canRunOn(n Node) bool {
+	return !slices.ContainsFunc(u, func(c Container) bool { return whyCannotRun(n, c) != "" })
+}
+
 // portReason is the sentence for a node where another container holds a
 // host port this one wants.
 func portReason(port, owner string) string {

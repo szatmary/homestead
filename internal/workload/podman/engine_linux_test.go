@@ -829,7 +829,7 @@ func TestWriteRefusesADisallowedDefinition(t *testing.T) {
 	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-web.service": loadedUnit("active", "success")}}
 	e := testEngine(t, dir, sd)
 	logs := writeLogs(t, e, "web")
-	_, err := e.Write(context.Background(), workload.Spec{Name: "web", Quadlet: []byte("[Container]\nImage=docker.io/library/nginx\nAddCapability=NET_ADMIN\n")})
+	_, err := e.Write(context.Background(), workload.Spec{Name: "web", Quadlet: []byte("[Container]\nImage=docker.io/library/nginx\nAddCapability=SYS_ADMIN\n")})
 	for _, p := range logs {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("a log after the refused Write: %v, want it gone", err)

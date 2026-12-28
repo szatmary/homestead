@@ -898,6 +898,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		Local:    f.GetLocal(),
 		Synced:   f.GetSynced(),
 		KeepLogs: f.GetKeepLogs(),
+		Group:    f.GetGroup(),
 	}
 	for _, r := range f.GetRemote() {
 		fields.Remote = append(fields.Remote, quadlet.Remote{Share: r.GetShareId(), Path: r.GetPath(), ReadOnly: r.GetReadOnly()})
@@ -942,7 +943,7 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
 func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, Local: f.Local, Synced: f.Synced, KeepLogs: f.KeepLogs}
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, Local: f.Local, Synced: f.Synced, KeepLogs: f.KeepLogs, Group: f.Group}
 	if f.Failover == quadlet.FailoverStay {
 		out.Failover = pb.Failover_FAILOVER_STAY
 	}

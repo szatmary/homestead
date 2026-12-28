@@ -114,13 +114,13 @@ func TestLeaveOutKeepsASyncedPath(t *testing.T) {
 // Allow refuses goes with its reason, as a source under /dev does, to be
 // chosen under Devices.
 func TestLeaveOutRefusedSectionsAndKeys(t *testing.T) {
-	file := "[Container]\nImage=r.io/x\nAddCapability=NET_ADMIN\nMount=type=bind,source=/dev/ttyUSB0,destination=/dev/ttyUSB0\n\n[X-Other]\nA=1\n\n[Service]\nRestart=always\nExecStartPre=/bin/true\n"
+	file := "[Container]\nImage=r.io/x\nAddCapability=SYS_ADMIN\nMount=type=bind,source=/dev/ttyUSB0,destination=/dev/ttyUSB0\n\n[X-Other]\nA=1\n\n[Service]\nRestart=always\nExecStartPre=/bin/true\n"
 	out, leftOut := leftFile(t, file)
 	if want := "[Container]\nImage=r.io/x\n\n[Service]\nRestart=always\n"; out != want {
 		t.Errorf("LeaveOut = %q, want %q", out, want)
 	}
 	want := Problems{
-		{3, "AddCapability=NET_ADMIN: Homestead does not let a container use it without root"},
+		{3, "AddCapability=SYS_ADMIN: only NET_ADMIN may be added"},
 		{4, "Mount=type=bind,source=/dev/ttyUSB0,destination=/dev/ttyUSB0: pick it under Devices"},
 		{6, "[X-Other]: a container definition may only have [Unit], [Service], [Container] and [Homestead]"},
 		{11, "ExecStartPre=/bin/true: only Restart, RestartSec, TimeoutStartSec may be set in [Service]"},

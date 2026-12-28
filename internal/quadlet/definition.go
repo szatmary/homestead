@@ -33,14 +33,17 @@ const (
 )
 
 // Placement says where a container runs: how many copies, on which nodes,
-// and what a copy does when its node is gone (spec §5.1); and whether its
-// logs are kept.
+// and what a copy does when its node is gone (spec §5.1); whether its logs
+// are kept; and its group.
 type Placement struct {
 	Copies   uint32      // how many copies run, from 1; 0 when All
 	All      bool        // one copy on every node that can run it
 	Nodes    []uuid.UUID // the nodes that may run it, in file order, without duplicates; none for any node
 	Failover Failover    // not used when All, where nothing moves: FailoverMove then, as the file has no Failover=
 	KeepLogs bool        // its logs are kept on the leader-eligible nodes
+	// Group is the group it is in, "" for none. The containers of a group
+	// run on one node, one copy of each, and share a private network.
+	Group string
 }
 
 // Copies are a uint32, as the API's copies are, so that no conversion
@@ -153,6 +156,9 @@ type Definition struct {
 	Synced    []string    // the paths of its Synced folders, in file order
 	Devices   []string    // the shares it names in Device=, in file order
 	Secrets   []SecretUse // the secrets it names in Secret=, as variables and as files, in file order
+	// NetworkOf is the container whose network it uses, as its
+	// Network=<name>.container says, or "" for none.
+	NetworkOf string
 }
 
 // Check checks file as the definition of the container name (spec §6.1)
@@ -164,6 +170,9 @@ func Check(name string, file []byte) (Definition, error) {
 	_, def, _, problems := checkFile(file)
 	if len(problems) > 0 {
 		return Definition{}, problems
+	}
+	if def.NetworkOf == name {
+		return Definition{}, Problems{{0, fmt.Sprintf("Network=%s%s names this container itself", name, fileSuffix)}}
 	}
 	return def, nil
 }
@@ -188,6 +197,8 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 	var mounts []mount
 	var env []modelVar
 	var secrets []SecretUse
+	var networks []line              // the Network= lines
+	var publishLine int              // the line of the first PublishPort=, or 0
 	var secretFiles []mount          // where the type=mount Secret= lines put files, in line order
 	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
 	for i, l := range lines {
@@ -212,7 +223,12 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 				problems = append(problems, Problem{l.number, "Image= is set twice"})
 			}
 			image, sawImage = l.value, true
+		case l.section == containerSection && l.key == "Network":
+			networks = append(networks, l)
 		case l.section == containerSection && l.key == "PublishPort":
+			if publishLine == 0 {
+				publishLine = l.number
+			}
 			taken, err := readPublishPort(l.value)
 			if err != nil {
 				problems = append(problems, Problem{l.number, "PublishPort=: " + err.Error()})
@@ -263,6 +279,11 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 	if len(p.devices) > 0 && p.manyCopies() {
 		problems = append(problems, Problem{p.copies, "Device= needs Copies=1"})
 	}
+	networkOf, networkProblems := p.network(networks, publishLine)
+	problems = append(problems, networkProblems...)
+	if p.placement.Group != "" && p.manyCopies() {
+		problems = append(problems, Problem{p.copies, "Group= needs Copies=1"})
+	}
 	problems = append(problems, p.folderProblems(mounts)...)
 	problems = append(problems, secretFileProblems(secretFiles, p.folders, mounts)...)
 	problems = append(problems, p.syncedProblems()...)
@@ -273,7 +294,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 		sortProblems(problems)
 		return lines, Definition{}, nil, problems
 	}
-	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Synced: p.syncedPaths(), Devices: p.devices, Secrets: secrets}, env, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Synced: p.syncedPaths(), Devices: p.devices, Secrets: secrets, NetworkOf: networkOf}, env, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.
@@ -282,6 +303,7 @@ type placementReader struct {
 	copies    int          // the line of Copies=, or 0
 	failover  int          // the line of Failover=, or 0
 	keepLogs  int          // the line of KeepLogs=, or 0
+	group     int          // the line of Group=, or 0
 	devices   []string     // the Device= values, in order
 	folders   []folderLine // the Local=, Remote= and Synced= lines, in order
 	synced    int          // the line of the first Synced=, or 0
@@ -343,6 +365,15 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 			return fail("KeepLogs=%s is not yes: leave the line out to keep no logs", l.value)
 		}
 		p.placement.KeepLogs = true
+	case groupKey:
+		if p.group != 0 {
+			return fail("Group= is set twice")
+		}
+		p.group = l.number
+		if err := CheckName(l.value); err != nil {
+			return fail("Group=%s: %v", l.value, err)
+		}
+		p.placement.Group = l.value
 	case "Device":
 		if problem := deviceProblem(l.value, p.devices); problem != "" {
 			return fail("%s", problem)
@@ -357,7 +388,7 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 	case "Placement":
 		return fail("Placement= is gone: use Copies= with a number of copies, or all")
 	default:
-		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, KeepLogs=, Device=, Local=, Remote= and Synced=", l.key)
+		return fail("[Homestead] has no key %s; its keys are Copies=, Nodes=, Failover=, KeepLogs=, Group=, Device=, Local=, Remote= and Synced=", l.key)
 	}
 	return Problem{}, false
 }
@@ -366,6 +397,37 @@ func (p *placementReader) read(l line) (problem Problem, bad bool) {
 // or a copy on every node.
 func (p *placementReader) manyCopies() bool {
 	return p.copies != 0 && (p.placement.All || p.placement.Copies != 1)
+}
+
+// network applies the rules of a group to the Network= lines, and returns
+// the container that Network=<name>.container names, or "". publish is the
+// line of the first PublishPort=, or 0.
+func (p *placementReader) network(lines []line, publish int) (of string, problems Problems) {
+	add := func(at int, format string, args ...any) {
+		problems = append(problems, Problem{at, fmt.Sprintf(format, args...)})
+	}
+	grouped := p.group != 0
+	for _, l := range lines {
+		name, isContainer := strings.CutSuffix(l.value, fileSuffix)
+		switch {
+		case !isContainer:
+			if grouped {
+				add(l.number, "Network=%s: in a group, Network= may only be <name>%s", l.value, fileSuffix)
+			}
+		case !grouped:
+			add(l.number, "Network=%s needs Group=", l.value)
+		case CheckName(name) != nil:
+			add(l.number, "Network=%s: %v", l.value, CheckName(name))
+		case of != "":
+			add(l.number, "Network= is set twice")
+		default:
+			of = name
+		}
+	}
+	if of != "" && publish != 0 {
+		add(publish, "PublishPort= goes on %s, whose network this is", of)
+	}
+	return of, problems
 }
 
 // deviceProblem returns why name, a Device= value after the values earlier,

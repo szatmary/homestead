@@ -418,6 +418,10 @@
   <fieldset class="runs-on">
     <legend>{FIELD.runsOn}</legend>
 
+    <label for="{uid}-group">{FIELD.group}</label>
+    <input id="{uid}-group" bind:value={fields.group} autocomplete="off" spellcheck="false" />
+    <p class="hint">Same node, private network</p>
+
     <fieldset>
       <legend>{FIELD.copies}</legend>
       <div class="cards">
@@ -449,6 +453,7 @@
             name="{uid}-copies"
             value={true}
             aria-labelledby="{uid}-copies-every"
+            disabled={fields.group !== "" && !fields.allNodes}
             bind:group={fields.allNodes}
           />
           <span id="{uid}-copies-every" class="title">Every node</span>

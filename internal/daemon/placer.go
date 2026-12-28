@@ -110,8 +110,8 @@ func (c *Core) place() error {
 // MoveCopy takes the copy of the container name off node from, and places it
 // on another node by the rule of spec §5.2, from left out; from removes its
 // copy when it is back (spec §5.4). It is for a copy that waits for its node:
-// the container has Failover=stay, from runs a copy of it, and from is
-// disconnected. Anything else is FailedPrecondition, saying why, and so is a
+// the container, or one of its group, has Failover=stay, from runs a copy of
+// it, and from is disconnected. Anything else is FailedPrecondition, saying why, and so is a
 // copy that no other node can take, with each node's reason; a container
 // that does not exist is NotFound. A node that does not lead is ErrNotLeader
 // or ErrNoLeader, and moves nothing.
@@ -153,7 +153,10 @@ func (c *Core) checkMove(in placementInput, name string, from uuid.UUID) error {
 	switch {
 	case p.All:
 		return connect.Errorf(connect.CodeFailedPrecondition, "%s runs on every node that can run it (Copies=all): it has no copy to move", name)
-	case p.Failover == quadlet.FailoverMove:
+	case !slices.ContainsFunc(in.workloads, func(w records.Workload) bool {
+		same := w.Name == name || p.Group != "" && w.Placement.Group == p.Group
+		return same && w.Placement.Failover == quadlet.FailoverStay
+	}):
 		return connect.Errorf(connect.CodeFailedPrecondition, "%s has Failover=move: its copy moves on its own once its node has been disconnected for %v", name, placement.MoveAfter)
 	case !slices.Contains(in.assignments[name].Nodes, from):
 		return connect.Errorf(connect.CodeFailedPrecondition, "%s runs no copy of %s", c.nodeLabel(from), name)

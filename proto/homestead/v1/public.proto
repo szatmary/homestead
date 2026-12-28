@@ -1055,6 +1055,9 @@ message WorkloadFields {
   // Secret=<secret>,type=mount,target=<path>,mode=<mode>.
   repeated WorkloadSecretFile secret_files = 16;
   bool keep_logs = 17; // its logs are kept on the leader-eligible nodes, 100 MiB of them: KeepLogs=yes
+  // Its group, Group=: empty for none. The containers of a group run on one
+  // node, one copy of each, and share a private network.
+  string group = 18;
 }
 
 // WorkloadSecretFile is a secret the container gets as a read-only file,

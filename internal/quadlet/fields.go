@@ -37,6 +37,7 @@ type Fields struct {
 	// writes no Failover=.
 	Failover Failover
 	KeepLogs bool     // its logs are kept: the file's KeepLogs=yes
+	Group    string   // the file's Group=; "" for none
 	Devices  []string // the shares it names in Device=, in order
 	Local    []string // the paths of its Local folders, in order
 	Remote   []Remote // its Remote folders, in order
@@ -78,6 +79,7 @@ type homesteadLines struct {
 	copies   int   // index of the Copies= line; -1 if none
 	failover int   // index of the Failover= line; -1 if none
 	keepLogs int   // index of the KeepLogs= line; -1 if none
+	group    int   // index of the Group= line; -1 if none
 	nodes    []int // every Nodes= line
 	devices  []int // every Device= line
 	local    []int // every Local= line
@@ -104,9 +106,9 @@ func readModel(file []byte) (*model, error) {
 		return nil, problems
 	}
 	placement := def.Placement
-	m := &model{lines: lines, image: -1, exec: -1, env: env, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1, keepLogs: -1}}
+	m := &model{lines: lines, image: -1, exec: -1, env: env, homestead: homesteadLines{header: -1, last: -1, copies: -1, failover: -1, keepLogs: -1, group: -1}}
 	m.fields.Copies, m.fields.AllNodes, m.fields.Failover = placement.Copies, placement.All, placement.Failover
-	m.fields.KeepLogs = placement.KeepLogs
+	m.fields.KeepLogs, m.fields.Group = placement.KeepLogs, placement.Group
 	m.fields.Devices = def.Devices
 	for _, id := range placement.Nodes {
 		m.fields.Nodes = append(m.fields.Nodes, id.String())
@@ -136,6 +138,8 @@ func readModel(file []byte) (*model, error) {
 				m.homestead.failover = i
 			case keepLogsKey:
 				m.homestead.keepLogs = i
+			case groupKey:
+				m.homestead.group = i
 			case "Nodes":
 				m.homestead.nodes = append(m.homestead.nodes, i)
 			case "Device":
@@ -285,6 +289,14 @@ func checkFields(f Fields) error {
 			add("%s has white space at its start or end", what)
 		case endsInContinuation(s):
 			add("%s ends in a \\, which would join the next line to it; write \\\\ for a backslash", what)
+		}
+	}
+	if f.Group != "" {
+		if err := CheckName(f.Group); err != nil {
+			add("Group=%q: %v", f.Group, err)
+		}
+		if f.AllNodes || f.Copies != 1 {
+			add("Group= needs Copies=1")
 		}
 	}
 	oneLine("the image", f.Image)
@@ -467,6 +479,9 @@ func newFile(f Fields) []byte {
 	if f.KeepLogs {
 		b.WriteString(keepLogsLine + "\n")
 	}
+	if f.Group != "" {
+		b.WriteString(groupLine(f) + "\n")
+	}
 	for _, name := range f.Devices {
 		b.WriteString(deviceLine(name) + "\n")
 	}
@@ -499,6 +514,7 @@ const (
 	failoverStayLine = "Failover=stay"
 	keepLogsKey      = "KeepLogs"
 	keepLogsLine     = keepLogsKey + "=yes"
+	groupKey         = "Group"
 )
 
 func copiesLine(f Fields) string {
@@ -507,6 +523,8 @@ func copiesLine(f Fields) string {
 	}
 	return "Copies=" + strconv.FormatUint(uint64(f.Copies), 10)
 }
+
+func groupLine(f Fields) string { return groupKey + "=" + f.Group }
 
 func deviceLine(name string) string { return "Device=" + name }
 
@@ -549,7 +567,10 @@ func (m *model) edit(f Fields) []byte {
 	e := newEditor(m.lines)
 	m.editHomestead(e, f)
 	if m.fields.KeepLogs && !f.KeepLogs {
-		e.removeKeepLogs(m.homestead.keepLogs)
+		e.removeFromHomestead(m.homestead.keepLogs)
+	}
+	if m.fields.Group != "" && f.Group == "" {
+		e.removeFromHomestead(m.homestead.group)
 	}
 
 	// checkFile guarantees the file has its Image= line.
@@ -661,6 +682,13 @@ func (m *model) editHomestead(e *editor, f Fields) {
 	if f.KeepLogs && !m.fields.KeepLogs {
 		added = append(added, keepLogsLine)
 	}
+	switch {
+	case m.fields.Group == f.Group || f.Group == "": // edit removes the line
+	case h.group >= 0:
+		e.replace[h.group] = groupLine(f)
+	default:
+		added = append(added, groupLine(f))
+	}
 	added = append(added, m.editLines(e, h.devices, f.Devices, deviceLine)...)
 	added = append(added, m.editLines(e, h.local, f.Local, localLine)...)
 	remotes := make([]string, len(f.Remote))
@@ -673,14 +701,14 @@ func (m *model) editHomestead(e *editor, f Fields) {
 }
 
 // WithoutKeepLogs returns file without its KeepLogs= line, as Keep logs
-// unticked leaves it (removeKeepLogs): a file without one is returned as it
+// unticked leaves it (removeFromHomestead): a file without one is returned as it
 // is. file must pass Check.
 func WithoutKeepLogs(file []byte) []byte {
 	lines, _ := parse(file)
 	e := newEditor(lines)
 	for i, l := range lines {
 		if l.kind == kindAssignment && l.section == homesteadSection && l.key == keepLogsKey {
-			e.removeKeepLogs(i)
+			e.removeFromHomestead(i)
 		}
 	}
 	if len(e.remove) == 0 {
@@ -693,11 +721,11 @@ func WithoutKeepLogs(file []byte) []byte {
 	return out
 }
 
-// removeKeepLogs removes the KeepLogs= line at. A [Homestead] section at
+// removeFromHomestead removes the [Homestead] line at. A [Homestead] section at
 // the file's end that then holds nothing goes too, with the blank line
 // before it: it is the one addToHomestead makes. It is called once every
-// other change to the section is in e.
-func (e *editor) removeKeepLogs(at int) {
+// other change to the section is in e, but for other calls of its own.
+func (e *editor) removeFromHomestead(at int) {
 	e.remove[at] = true
 	header := at
 	for e.lines[header].kind != kindHeader {

@@ -63,6 +63,9 @@ function lacking(shares: readonly string[]): string {
 // the leader's are long; any other as the leader gives it. The texts matched
 // here are pinned by TestWhyCannotRunReasonsThePageShortens there.
 export function shortReason(reason: string): string {
+  // Another container of its group is the reason: "<name>: <reason>".
+  const [, member, theirs] = /^([a-z0-9-]+): (.+)$/.exec(reason) ?? [];
+  if (member !== undefined && theirs !== undefined) return `${member}: ${shortReason(theirs)}`;
   if (reason === "can't run here: containers run on Linux nodes only, for now") return NEEDS_LINUX;
   const device = /^doesn't have the device (.+)$/.exec(reason)?.[1];
   if (device !== undefined) return lacking([device]);

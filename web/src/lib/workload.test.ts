@@ -92,6 +92,7 @@ describe("shortReason", () => {
 
   it("gives any other reason as the leader does", () => {
     expect(shortReason("offline")).toBe("offline");
+    expect(shortReason("app1: doesn't have the device gpu")).toBe("app1: no gpu");
     expect(shortReason("port 8080/tcp is used here by web")).toBe("port 8080/tcp is used here by web");
   });
 });

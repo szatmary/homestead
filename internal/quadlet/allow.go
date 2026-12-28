@@ -14,8 +14,9 @@ import (
 
 // containerKeys are the keys of [Container] that a definition may use: the
 // ones that cannot reach beyond what an unprivileged account may do (spec
-// §7.1). AddCapability is not one: with CAP_SYS_ADMIN, a container could
-// remount a read-only Remote folder writable. Secret= is, as Check reads it
+// §7.1). AddCapability and AddDevice are not: each allows one value only
+// (vpnValues), as with CAP_SYS_ADMIN a container could remount a read-only
+// Remote folder writable. Secret= is, as Check reads it
 // (parseSecret): a secret of the cluster's as a variable or a read-only
 // file, and nothing else.
 var containerKeys = setOf(
@@ -56,8 +57,14 @@ var imageTransports = setOf("dir", "oci", "oci-archive", "docker-archive", "dock
 // idMapKeys are the keys that conflict with the UserNS=auto Homestead sets.
 var idMapKeys = setOf("UIDMap", "GIDMap", "SubUIDMap", "SubGIDMap")
 
-// networkModes are the only values of Network=.
+// networkModes are the values of Network=, besides <name>.container.
 var networkModes = setOf("host", "none", "private", "pasta", "slirp4netns")
+
+// vpnValues are the one value each of AddCapability= and AddDevice= may
+// have: what a VPN client needs to make its tunnel. Both act inside the
+// container's own user and network namespaces, so neither is allowed with
+// Network=host.
+var vpnValues = map[string]string{"AddCapability": "NET_ADMIN", "AddDevice": "/dev/net/tun"}
 
 func setOf(keys ...string) map[string]bool {
 	m := make(map[string]bool, len(keys))
@@ -104,6 +111,9 @@ func notAllowed(what, reason string) string { return what + " is not allowed: " 
 func refusals(lines []line, dataDirs []string) []refusal {
 	var refused []refusal
 	refusedSection := map[string]bool{}
+	hostNetwork := slices.ContainsFunc(lines, func(l line) bool {
+		return l.kind == kindAssignment && l.section == containerSection && l.key == "Network" && l.value == "host"
+	})
 	for i, l := range lines {
 		switch l.kind {
 		case kindHeader:
@@ -113,7 +123,7 @@ func refusals(lines []line, dataDirs []string) []refusal {
 			refusedSection[l.section] = true
 			refused = append(refused, refusal{i, "[" + l.section + "]", "a container definition may only have [Unit], [Service], [Container] and [Homestead]"})
 		case kindAssignment:
-			if what, reason := refuseKey(l, dataDirs); reason != "" {
+			if what, reason := refuseKey(l, hostNetwork, dataDirs); reason != "" {
 				refused = append(refused, refusal{i, what, reason})
 			}
 		}
@@ -162,15 +172,25 @@ const useDevice = "use Device="
 
 // refuseKey returns why Allow refuses the assignment l, and what it refuses:
 // the key, as K=, or the key with its value, as K=V, when the value is
-// refused. reason is "" if l is allowed.
-func refuseKey(l line, dataDirs []string) (what, reason string) {
+// refused. reason is "" if l is allowed. hostNetwork says that the file sets
+// Network=host.
+func refuseKey(l line, hostNetwork bool, dataDirs []string) (what, reason string) {
 	key := l.key + "="
 	switch l.section {
 	case homesteadSection:
 	case containerSection:
 		switch {
-		case l.key == "AddDevice":
-			return key, useDevice
+		case vpnValues[l.key] != "":
+			switch {
+			case l.value == vpnValues[l.key]:
+				if hostNetwork {
+					return key + l.value, "not with Network=host"
+				}
+				return "", ""
+			case l.key == "AddDevice":
+				return key, useDevice
+			}
+			return key + l.value, "only NET_ADMIN may be added"
 		case idMapKeys[l.key]:
 			return key, "it conflicts with UserNS=auto, which Homestead sets"
 		case !containerKeys[l.key]:
@@ -220,8 +240,9 @@ func refuseValue(key, value string, dataDirs []string) string {
 			return "Homestead and podman use this label themselves"
 		}
 	case "Network":
-		if !networkModes[value] {
-			return "Network= may be host, none, private, pasta or slirp4netns"
+		name, isContainer := strings.CutSuffix(value, fileSuffix)
+		if !networkModes[value] && (!isContainer || CheckName(name) != nil) {
+			return "Network= may be host, none, private, pasta, slirp4netns or <name>.container"
 		}
 	case "HealthLogDestination":
 		if value != "local" {
