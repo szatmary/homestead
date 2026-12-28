@@ -175,8 +175,6 @@ func (e *engine) withSystemd(ctx context.Context, fn func(systemd) error) error 
 	return fn(c)
 }
 
-func unitName(name string) string { return filePrefix + name + ".service" }
-
 func (e *engine) Checks(ctx context.Context) []doctor.Check {
 	return []doctor.Check{
 		e.accountCheck(),

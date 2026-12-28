@@ -67,6 +67,10 @@ const noSecretValue = "waiting for a secret"
 // defaultPortStart is the lowest unprivileged port when the node cannot say.
 const defaultPortStart = 1024
 
+// waitingFor is the detail of a container that uses the network of name,
+// while that one does not run.
+func waitingFor(name string) string { return "waiting for " + name }
+
 // Reconciler runs this node's containers through its Engine, and reports
 // the state of each (spec §6.4). Its inputs are the containers the node is
 // to run (SetList), the Doctor's checks (SetChecks), and the containers
@@ -528,7 +532,9 @@ func (r *Reconciler) blocked(ctx context.Context, list []Spec, check doctor.Chec
 // for a problem elsewhere (reloadForElsewhere). A container whose file needs
 // what only the list gives is never started (waitForList): folders, since
 // only the list says what to mount, and secrets, whose values Podman's lookup
-// gets from the daemon only once it has the list.
+// gets from the daemon only once it has the list. One whose file has it use
+// another's network is not started unless that one runs, since systemd would
+// start that one with it.
 func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 	o := newOutcome()
 	names, err := r.engine.Installed(ctx)
@@ -546,8 +552,18 @@ func (r *Reconciler) runInstalled(ctx context.Context) *outcome {
 			o.add(r.waitForList(ctx, name, c, noListYet))
 		case needs.Secrets:
 			o.add(r.waitForList(ctx, name, c, noSecretValue))
+		case needs.NetworkOf != "":
+			u, err := r.engine.State(ctx, needs.NetworkOf)
+			switch {
+			case err != nil:
+				o.add(c.failed(name, err.Error(), time.Time{}), fmt.Errorf("read the unit of %s: %w", needs.NetworkOf, err))
+			case !isRunning(u.Active):
+				o.add(r.waitForList(ctx, name, c, waitingFor(needs.NetworkOf)))
+			default:
+				o.add(r.runUnit(ctx, name, c, time.Time{}, u.ActiveSince))
+			}
 		default:
-			o.add(r.runUnit(ctx, name, c, time.Time{}))
+			o.add(r.runUnit(ctx, name, c, time.Time{}, time.Time{}))
 		}
 	}
 	return o
@@ -582,7 +598,9 @@ func (r *Reconciler) waitForList(ctx context.Context, name string, c *container,
 // is given the list's secrets before any file is written (syncSecrets). A
 // container that names a secret the list names no value ID of, or whose
 // folders aren't ready, is stopped, and its file left as it is, until the
-// list names one, or they are (hold).
+// list names one, or they are (hold). So is one that uses another's network,
+// which it may not, or which does not run: those whose networks others use
+// are started first.
 func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	o := newOutcome()
 	listed := make(map[string]bool, len(list))
@@ -622,9 +640,9 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	o.called(callStorage, mountErr)
 
 	start := r.portStart(ctx)
-	written := make([]string, 0, len(list)) // the containers whose files are the list's
-	mountedSince := map[string]time.Time{}  // of each one with folders
-	recordErrs := map[string]error{}        // of each one whose readLogRecord failed
+	written := make([]Spec, 0, len(list))  // the containers whose files are the list's
+	mountedSince := map[string]time.Time{} // of each one with folders
+	recordErrs := map[string]error{}       // of each one whose readLogRecord failed
 	for _, s := range toRun(list) {
 		c := r.container(s.Name)
 		c.record = new(s.logRecord())
@@ -635,6 +653,10 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		}
 		if !s.hasValueIDs() {
 			o.add(r.hold(ctx, s.Name, c, noSecretValue))
+			continue
+		}
+		if why := networkProblem(s, list); why != "" {
+			o.add(r.hold(ctx, s.Name, c, why))
 			continue
 		}
 		if len(s.Folders()) > 0 {
@@ -672,7 +694,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		r.updateLogRun(s.Name, func(l *logRun) {
 			l.written, l.uses = true, s.Secrets
 		})
-		written = append(written, s.Name)
+		written = append(written, s)
 	}
 
 	var reloadErr error
@@ -680,15 +702,30 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		reloadErr = r.reload(ctx, o)
 	}
 
-	for _, name := range written {
-		c := r.container(name)
+	// Those that use another's network last.
+	slices.SortStableFunc(written, func(a, b Spec) int { return strings.Compare(a.NetworkOf, b.NetworkOf) })
+	for _, s := range written {
+		name, c := s.Name, r.container(s.Name)
 		if reloadErr != nil && c.restartDue {
 			// Its unit would restart from its old file: it waits for the
 			// reload, whose failure is logged as the node's.
 			o.add(c.failed(name, reloadErr.Error(), time.Time{}), nil)
 			continue
 		}
-		st, err := r.runUnit(ctx, name, c, mountedSince[name])
+		var networkSince time.Time
+		if s.NetworkOf != "" {
+			u, err := r.engine.State(ctx, s.NetworkOf)
+			if err != nil {
+				o.add(c.failed(name, err.Error(), time.Time{}), fmt.Errorf("read the unit of %s: %w", s.NetworkOf, err))
+				continue
+			}
+			if !isRunning(u.Active) {
+				o.add(r.hold(ctx, name, c, waitingFor(s.NetworkOf)))
+				continue
+			}
+			networkSince = u.ActiveSince
+		}
+		st, err := r.runUnit(ctx, name, c, mountedSince[name], networkSince)
 		o.add(st, cmp.Or(err, recordErrs[name]))
 	}
 	return o
@@ -708,6 +745,25 @@ func (r *Reconciler) uninstall(ctx context.Context, s Spec, installed bool) (Sta
 	_, err := r.readLogRecord(s.Name, new(s.logRecord()))
 	r.updateLogRun(s.Name, func(l *logRun) { l.written, l.uses = true, s.Secrets })
 	return Status{Name: s.Name, State: StateStopped, Restarts: c.restarts}, err
+}
+
+// networkProblem returns why s may not use the network it names, by what
+// list says of that container, or "": it must be listed, to run, in s's
+// group, and with a network of its own.
+func networkProblem(s Spec, list []Spec) string {
+	if s.NetworkOf == "" {
+		return ""
+	}
+	i := slices.IndexFunc(list, func(o Spec) bool { return o.Name == s.NetworkOf })
+	switch {
+	case i < 0 || list[i].Stopped:
+		return waitingFor(s.NetworkOf)
+	case list[i].Group != s.Group:
+		return s.NetworkOf + " is not in its group"
+	case list[i].NetworkOf != "":
+		return s.NetworkOf + " uses another's network"
+	}
+	return ""
 }
 
 // storageState returns the state of the folders of the container name, from
@@ -814,13 +870,17 @@ func (r *Reconciler) reloadForElsewhere() bool {
 // returns the container's status (step 5), with the error of its call that
 // failed, if one did. A unit that runs since before mountedSince, when its
 // folders were last mounted, is restarted at once: the files it had open are
-// gone. mountedSince is zero for a container with no folders.
-func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mountedSince time.Time) (Status, error) {
+// gone. mountedSince is zero for a container with no folders. So is one that
+// runs, or was last started, since before networkSince, when the container
+// whose network it uses last became active: that network is a new one.
+// networkSince is zero for a container with a network of its own.
+func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mountedSince, networkSince time.Time) (Status, error) {
 	u, err := r.read(ctx, name, c)
 	if err != nil || !u.Found {
 		return r.unitStatus(ctx, name, c, u, err)
 	}
-	if isRunning(u.Active) && u.ActiveSince.Before(mountedSince) {
+	stale := isRunning(u.Active) && (u.ActiveSince.Before(mountedSince) || u.ActiveSince.Before(networkSince))
+	if stale || !c.lastStart.IsZero() && c.lastStart.Before(networkSince) {
 		c.restartNow()
 	}
 	if !c.needsStart(u) {

@@ -31,11 +31,32 @@ func TestCheckGroup(t *testing.T) {
 		{group + "[Container]\nImage=r.io/x\nNetwork=vpn1.container\nNetwork=vpn1.container\n", 6, "set twice"},
 		{group + "[Container]\nImage=r.io/x\nNetwork=vpn1.container\nPublishPort=80:80\n", 6, "PublishPort= goes on vpn1"},
 		{group + "[Container]\nImage=r.io/x\nNetwork=host\n", 5, "in a group"},
+		{group + "[Container]\nImage=r.io/x\nNetwork=vpn1.container\nAddHost=a:192.0.2.1\n", 6, "AddHost= goes on vpn1"},
+		{group + "[Container]\nImage=r.io/x\nNetwork=vpn1.container\nDNS=192.0.2.1\n", 6, "DNS= goes on vpn1"},
+		{group + "[Container]\nImage=r.io/x\nNetwork=vpn1.container\nDNSOption=ndots:1\n", 6, "DNSOption= goes on vpn1"},
+		{group + "[Container]\nImage=r.io/x\nDNSSearch=example.test\nNetwork=vpn1.container\n", 5, "DNSSearch= goes on vpn1"},
+		{group + "[Container]\nImage=r.io/x\nNetwork=vpn1.container\nIP=192.0.2.2\n", 6, "IP= goes on vpn1"},
+		{group + "[Container]\nImage=r.io/x\nNetwork=vpn1.container\nIP6=2001:db8::2\n", 6, "IP6= goes on vpn1"},
+		{group + "[Container]\nImage=r.io/x\nNetwork=vpn1.container\nNetworkAlias=other\n", 6, "NetworkAlias= goes on vpn1"},
+		{group + "[Container]\nImage=r.io/x\nNetwork=vpn1.container\nSysctl=kernel.shmmax=1 net.core.somaxconn=1\n", 6, "Sysctl= goes on vpn1"},
 	} {
 		_, err := Check("app1", []byte(c.file))
 		problems, ok := err.(Problems)
 		if !ok || len(problems) != 1 || problems[0].Line != c.line || !strings.Contains(problems[0].Message, c.want) {
 			t.Errorf("Check(%q) = %v; want one problem at line %d holding %q", c.file, err, c.line, c.want)
+		}
+	}
+}
+
+// Podman takes these beside another container's network, and all of them
+// in a group on its own network.
+func TestCheckGroupNetworkKeys(t *testing.T) {
+	for _, file := range []string{
+		"Network=vpn1.container\nHostName=h\nExposeHostPort=80\nSysctl=kernel.shmmax=1\n",
+		"DNS=192.0.2.1\nSysctl=net.core.somaxconn=1\n",
+	} {
+		if _, err := Check("app1", []byte("[Homestead]\nGroup=apps\n[Container]\nImage=r.io/x\n"+file)); err != nil {
+			t.Errorf("Check(%q) = %v; want it accepted", file, err)
 		}
 	}
 }

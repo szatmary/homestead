@@ -42,6 +42,7 @@ type Engine struct {
 	files           map[string][]byte             // by container
 	folders         map[string][]string           // the folders each container's file binds
 	namesSecret     map[string]bool               // whether each container's file names a secret: its spec has some
+	networks        map[string]network            // each container's group, and whose network it uses
 	units           map[string]workload.UnitState // by container
 	foreign         map[string]bool               // the containers whose files Homestead did not write
 	noUnit          map[string]workload.Refusal   // the containers whose files Podman's generator makes no unit of, and why, as Refusals gives it
@@ -82,6 +83,7 @@ func New(c clock.Clock) *Engine {
 		files:       map[string][]byte{},
 		folders:     map[string][]string{},
 		namesSecret: map[string]bool{},
+		networks:    map[string]network{},
 		units:       map[string]workload.UnitState{},
 		foreign:     map[string]bool{},
 		noUnit:      map[string]workload.Refusal{},
@@ -124,6 +126,11 @@ func (e *Engine) Installed(ctx context.Context) ([]string, error) {
 	return slices.Sorted(maps.Keys(e.files)), nil
 }
 
+// network is what a container's file says of its network.
+type network struct{ group, of string }
+
+func networkOf(s workload.Spec) network { return network{s.Group, s.NetworkOf} }
+
 // Needs says what the file of the container name needs: folders and
 // secrets, if the spec it was written or installed from has some.
 func (e *Engine) Needs(ctx context.Context, name string) (workload.Needs, error) {
@@ -132,7 +139,7 @@ func (e *Engine) Needs(ctx context.Context, name string) (workload.Needs, error)
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return workload.Needs{Folders: len(e.folders[name]) > 0, Secrets: e.namesSecret[name]}, nil
+	return workload.Needs{Folders: len(e.folders[name]) > 0, Secrets: e.namesSecret[name], NetworkOf: e.networks[name].of}, nil
 }
 
 // Write writes s's file, unless a file Homestead did not write has its name
@@ -146,7 +153,7 @@ func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 	if e.foreign[s.Name] {
 		return false, workload.ErrForeignFile
 	}
-	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) && slices.Equal(e.folders[s.Name], s.Folders()) {
+	if file, ok := e.files[s.Name]; ok && string(file) == string(s.Quadlet) && slices.Equal(e.folders[s.Name], s.Folders()) && e.networks[s.Name] == networkOf(s) {
 		return false, nil
 	}
 	if record, ok := e.logRecords[s.Name]; ok && record.MayMix(s) {
@@ -156,6 +163,7 @@ func (e *Engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 		e.logRecords[s.Name] = workload.LogRecord{Mixed: true}
 	}
 	e.files[s.Name], e.folders[s.Name], e.namesSecret[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders()), len(s.Secrets) > 0
+	e.networks[s.Name] = networkOf(s)
 	return true, nil
 }
 
@@ -186,6 +194,7 @@ func (e *Engine) uninstall(name string) {
 	delete(e.files, name)
 	delete(e.folders, name)
 	delete(e.namesSecret, name)
+	delete(e.networks, name)
 	delete(e.units, name)
 }
 
@@ -477,6 +486,7 @@ func (e *Engine) Install(s workload.Spec, u workload.UnitState) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.files[s.Name], e.folders[s.Name], e.namesSecret[s.Name] = slices.Clone(s.Quadlet), slices.Clone(s.Folders()), len(s.Secrets) > 0
+	e.networks[s.Name] = networkOf(s)
 	if u != (workload.UnitState{}) {
 		e.units[s.Name] = u
 		e.logRecords[s.Name] = workload.LogRecord{Created: s.Created, Secrets: s.Secrets}

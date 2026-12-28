@@ -919,3 +919,13 @@ func TestAssignedToKeepLogsLeavesTheQuadlet(t *testing.T) {
 		})
 	}
 }
+
+// assignedTo gives each container its group, and whose network it uses.
+func TestAssignedToGroup(t *testing.T) {
+	me := uuid.New()
+	ws := []records.Workload{{Name: "app1", Rec: &pb.WorkloadRecord{File: []byte("[Homestead]\nGroup=apps\n[Container]\nImage=r.io/x\nNetwork=vpn1.container\n")}, Placement: quadlet.Placement{Group: "apps"}, NetworkOf: "vpn1"}}
+	got := assignedTo(me, ws, []records.Assignment{{Name: "app1", Nodes: []uuid.UUID{me}}}, nil)
+	if len(got) != 1 || got[0].Group != "apps" || got[0].NetworkOf != "vpn1" {
+		t.Errorf("assignedTo = %+v, want the group apps and the network of vpn1", got)
+	}
+}

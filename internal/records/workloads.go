@@ -41,6 +41,7 @@ type Workload struct {
 	Secrets   []quadlet.SecretUse // the secrets its file names in Secret=, in file order
 	Created   time.Time
 	Restarted hlc.Stamp // when Restart was last called; zero if it never was
+	NetworkOf string    // the container whose network its file has it use, or ""
 }
 
 // Workloads returns every live workload record, sorted by name (the store
@@ -79,7 +80,7 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 			return Workload{}, fmt.Errorf("records: workload record %q: its last restart: %w", r.Key.ID, err)
 		}
 	}
-	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Remote: def.Remote, Synced: def.Synced, Devices: def.Devices, Secrets: def.Secrets, Created: w.GetCreated().AsTime(), Restarted: restarted}, nil
+	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Remote: def.Remote, Synced: def.Synced, Devices: def.Devices, Secrets: def.Secrets, Created: w.GetCreated().AsTime(), Restarted: restarted, NetworkOf: def.NetworkOf}, nil
 }
 
 // Version is the version of w's definition, as the API gives it: Stop, Start

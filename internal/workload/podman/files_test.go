@@ -641,3 +641,49 @@ func TestRenderEndsTheLastLine(t *testing.T) {
 		t.Errorf("rendered %q with the ending, %q without", got, want)
 	}
 }
+
+// A member of a group is on the group's network, by its own name, which the
+// unit makes first.
+func TestRenderGroup(t *testing.T) {
+	got := render(workload.Spec{Name: "app1", Group: "apps", Quadlet: []byte("[Container]\nImage=x\n")}, testBinary, testDataDir, testRunDir, nil, 0)
+	for _, line := range []string{
+		"Network=homestead-group-apps",
+		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/app1.log --log-opt=max-size=1mb --network-alias=app1 --sysctl=net.ipv4.ip_unprivileged_port_start=0",
+		"ExecStartPre=/usr/bin/podman network create --ignore homestead-group-apps",
+	} {
+		if n := count(got, line); n != 1 {
+			t.Errorf("render has %d lines %q, want 1:\n%s", n, line, got)
+		}
+	}
+	if strings.Contains(string(got), "BindsTo=") {
+		t.Errorf("render binds it to a unit:\n%s", got)
+	}
+}
+
+// One that uses another's network joins that container's, in place of its
+// Network= line, and is bound to its unit.
+func TestRenderNetworkOf(t *testing.T) {
+	s := workload.Spec{Name: "app1", Group: "apps", NetworkOf: "vpn1", Quadlet: []byte("[Container]\nImage=x\nNetwork=vpn1.container\n")}
+	got := render(s, testBinary, testDataDir, testRunDir, nil, 0)
+	for _, line := range []string{
+		"Network=container:systemd-homestead-vpn1",
+		"BindsTo=homestead-vpn1.service",
+		"After=homestead-vpn1.service",
+	} {
+		if n := count(got, line); n != 1 {
+			t.Errorf("render has %d lines %q, want 1:\n%s", n, line, got)
+		}
+	}
+	for _, gone := range []string{"Network=vpn1.container", "--network-alias", "--sysctl", "network create", "homestead-group-"} {
+		if strings.Contains(string(got), gone) {
+			t.Errorf("render holds %s:\n%s", gone, got)
+		}
+	}
+	dir := t.TempDir()
+	if _, err := writeFile(dir, "app1", got); err != nil {
+		t.Fatal(err)
+	}
+	if needs, err := fileNeeds(dir, "app1"); err != nil || needs != (workload.Needs{NetworkOf: "vpn1"}) {
+		t.Errorf("fileNeeds = %+v, %v; want the network of vpn1", needs, err)
+	}
+}

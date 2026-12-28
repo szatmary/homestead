@@ -49,6 +49,17 @@ const (
 
 func fileName(name string) string { return filePrefix + name + fileSuffix }
 
+// unitName is the unit Quadlet makes of the file of the container name.
+func unitName(name string) string { return filePrefix + name + ".service" }
+
+const (
+	// groupNetworkPrefix begins the name of each group's network.
+	groupNetworkPrefix = "homestead-group-"
+	// networkOfPrefix is Network= of a container that uses another's, up to
+	// that one's name: Quadlet names a container "systemd-" and its unit.
+	networkOfPrefix = "container:systemd-" + filePrefix
+)
+
 // storageUnitName is the storage-client's unit in the account's manager: its
 // "_" keeps it apart from every container's, homestead-<name>.service.
 const storageUnitName = "homestead_storage.service"
@@ -162,6 +173,13 @@ func logRecordPath(logDir, name string) string { return filepath.Join(logDir, na
 // Its secret files are written by binary, the homestead program
 // (withSecretFiles).
 //
+// A container in a group is on the group's network, reached there by its
+// own name; the unit makes the network first, if it isn't there. Its
+// network has no lowest unprivileged port. One that
+// uses another's network (NetworkOf) joins that container's instead, and is
+// bound to its unit: it stops when that one does, and starts after it. The
+// container's own Network= line is replaced.
+//
 // Each of devs, the AddDevice= values that give the container its devices,
 // is a line of its own. A container with any has the device group, whose ID
 // in the account's namespace is h, mapped in at devices.G (deviceUserNS),
@@ -176,6 +194,11 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 	userNS, podmanArgs := userNSAuto, "--log-opt=path="+containerLogPath(dir, name)+" --log-opt=max-size=1mb"
 	if len(devs) > 0 {
 		userNS, podmanArgs = deviceUserNS(h), podmanArgs+fmt.Sprintf(" --group-add=%d", devices.G)
+	}
+	if s.Group != "" && s.NetworkOf == "" {
+		// Those that use this network are in other user namespaces, where
+		// their root may not listen below the usual limit.
+		podmanArgs += " --network-alias=" + name + " --sysctl=net.ipv4.ip_unprivileged_port_start=0"
 	}
 	file := quadlet.WithoutSecretFiles(quadlet.WithoutIgnored(q))
 	file = quadlet.WithKey(file, "Container", "UserNS", userNS)
@@ -199,6 +222,16 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 	if len(s.Folders()) > 0 {
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
 		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)
+	}
+	switch {
+	case s.NetworkOf != "":
+		file = quadlet.WithKey(file, "Container", "Network", networkOfPrefix+s.NetworkOf)
+		file = quadlet.WithLine(file, "Unit", "BindsTo", unitName(s.NetworkOf))
+		file = quadlet.WithLine(file, "Unit", "After", unitName(s.NetworkOf))
+	case s.Group != "":
+		network := groupNetworkPrefix + s.Group
+		file = quadlet.WithKey(file, "Container", "Network", network)
+		file = quadlet.WithLine(file, "Service", "ExecStartPre", "/usr/bin/podman network create --ignore "+network)
 	}
 	file = withSecretFiles(file, s, binary, dataDir, runDir)
 	for _, d := range devs {
@@ -261,7 +294,7 @@ func deviceUserNS(h uint32) string {
 }
 
 // fileNeeds says what the file of the container name in dir needs that
-// only the node's list gives: folders, if it binds the container to the
+// only the node's list gives, and whose network it uses: folders, if it binds the container to the
 // storage-client's unit, as render does for one with folders, and secrets,
 // if it names any, or has secret files, whose folder render has systemd
 // make: secret-file asks the daemon, which answers only once it has the
@@ -284,7 +317,17 @@ func fileNeeds(dir, name string) (workload.Needs, error) {
 	if err != nil {
 		return workload.Needs{}, err
 	}
-	return workload.Needs{Folders: folders, Secrets: secrets || secretFiles}, nil
+	networks, err := quadlet.Values(file, "Container", "Network")
+	if err != nil {
+		return workload.Needs{}, fmt.Errorf("read %s: %w", fileName(name), err)
+	}
+	needs := workload.Needs{Folders: folders, Secrets: secrets || secretFiles}
+	for _, network := range networks {
+		if of, ok := strings.CutPrefix(network, networkOfPrefix); ok {
+			needs.NetworkOf = of
+		}
+	}
+	return needs, nil
 }
 
 // readOwnFile returns the content of the container name's file in dir, none

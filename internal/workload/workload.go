@@ -90,6 +90,10 @@ type Spec struct {
 	Secrets []SecretUse        // the secrets its file names in Secret=, in file order
 	Created time.Time          // when the container was created: its Local folders, and copies of its Synced ones, are this creation's
 	Stopped bool               // it isn't to run, though the node keeps its place, folders and logs
+	Group   string             // its group, whose members share a network; "" for none
+	// NetworkOf is the member of its group whose network it uses, or "" for
+	// none: it runs only while that one does.
+	NetworkOf string
 	// Restarted is when the user last called for a restart; zero if never.
 	// The node restarts it if that is later than its last start's (LogRecord).
 	Restarted hlc.Stamp
@@ -283,6 +287,9 @@ type Needs struct {
 	// Podman's lookup, or homestead secret-file, gets a value from the
 	// daemon only once the node has its list.
 	Secrets bool
+	// NetworkOf is the container whose network the file has it use, or "":
+	// it is not started unless that one runs.
+	NetworkOf string
 }
 
 // Refusal is why the engine made no unit of a container's file.

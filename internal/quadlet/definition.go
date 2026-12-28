@@ -198,6 +198,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 	var env []modelVar
 	var secrets []SecretUse
 	var networks []line              // the Network= lines
+	var ownNetwork []line            // the lines Podman refuses beside another's network
 	var publishLine int              // the line of the first PublishPort=, or 0
 	var secretFiles []mount          // where the type=mount Secret= lines put files, in line order
 	published := map[HostPort]bool{} // the ports in ports: a range may publish every port, so a list would be searched 65,535 times
@@ -225,6 +226,8 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 			image, sawImage = l.value, true
 		case l.section == containerSection && l.key == "Network":
 			networks = append(networks, l)
+		case l.section == containerSection && setsOwnNetwork(l):
+			ownNetwork = append(ownNetwork, l)
 		case l.section == containerSection && l.key == "PublishPort":
 			if publishLine == 0 {
 				publishLine = l.number
@@ -279,7 +282,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 	if len(p.devices) > 0 && p.manyCopies() {
 		problems = append(problems, Problem{p.copies, "Device= needs Copies=1"})
 	}
-	networkOf, networkProblems := p.network(networks, publishLine)
+	networkOf, networkProblems := p.network(networks, publishLine, ownNetwork)
 	problems = append(problems, networkProblems...)
 	if p.placement.Group != "" && p.manyCopies() {
 		problems = append(problems, Problem{p.copies, "Group= needs Copies=1"})
@@ -399,10 +402,27 @@ func (p *placementReader) manyCopies() bool {
 	return p.copies != 0 && (p.placement.All || p.placement.Copies != 1)
 }
 
+// networkKeys are the keys of [Container] that set up a container's own
+// network, so that Podman starts no container that sets one beside another
+// container's network. PublishPort= and a net. Sysctl= do too.
+var networkKeys = setOf("AddHost", "DNS", "DNSOption", "DNSSearch", "IP", "IP6", "NetworkAlias")
+
+// setsOwnNetwork says whether l, a line of [Container], is one Podman
+// refuses beside another container's network, other than PublishPort=.
+func setsOwnNetwork(l line) bool {
+	if l.key != "Sysctl" {
+		return networkKeys[l.key]
+	}
+	// Words that do not split are Quadlet's to refuse.
+	words, err := splitWords(l.value)
+	return err == nil && slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, "net.") })
+}
+
 // network applies the rules of a group to the Network= lines, and returns
 // the container that Network=<name>.container names, or "". publish is the
-// line of the first PublishPort=, or 0.
-func (p *placementReader) network(lines []line, publish int) (of string, problems Problems) {
+// line of the first PublishPort=, or 0, and own the lines setsOwnNetwork
+// says: both belong to the container whose network it is.
+func (p *placementReader) network(lines []line, publish int, own []line) (of string, problems Problems) {
 	add := func(at int, format string, args ...any) {
 		problems = append(problems, Problem{at, fmt.Sprintf(format, args...)})
 	}
@@ -424,8 +444,14 @@ func (p *placementReader) network(lines []line, publish int) (of string, problem
 			of = name
 		}
 	}
-	if of != "" && publish != 0 {
+	if of == "" {
+		return of, problems
+	}
+	if publish != 0 {
 		add(publish, "PublishPort= goes on %s, whose network this is", of)
+	}
+	for _, l := range own {
+		add(l.number, "%s= goes on %s, whose network this is", l.key, of)
 	}
 	return of, problems
 }
@@ -562,6 +588,18 @@ func withLine(caller string, file []byte, section, key, value string, replace bo
 // the Problems, if file is not a unit file.
 func HasLine(file []byte, section, key, value string) (bool, error) {
 	return hasAssignment(file, section, key, func(v string) bool { return v == value })
+}
+
+// Values returns the values that file sets key to in section, in line order:
+// a value continued onto more lines is one, joined. It is an error, the
+// Problems, if file is not a unit file.
+func Values(file []byte, section, key string) ([]string, error) {
+	var values []string
+	_, err := hasAssignment(file, section, key, func(v string) bool {
+		values = append(values, v)
+		return false
+	})
+	return values, err
 }
 
 // hasAssignment says whether file sets key in section to a value that
