@@ -1970,12 +1970,12 @@ type WorkloadsServiceClient interface {
 	// in the same write; Aborted if one is made as it is removed. Without,
 	// they stay, and a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
-	// Stop stops every copy of a container, until Start: no node runs one,
-	// whatever restarts, leads or changes the definition meanwhile, and a node
-	// that is away stops its copy when it is back. The container keeps its
-	// nodes, ports and devices, its folders, and its logs. On a stopped
-	// container it changes nothing. Access: write. NotFound when no container
-	// has the name.
+	// Stop stops every copy of a container, until Start, whatever restarts,
+	// leads or changes the definition meanwhile. A node that missed the call,
+	// being away, may go on running its copy, or start it, until it hears of
+	// the Stop, and stops it then. The container keeps its nodes, ports and
+	// devices, its folders, and its logs. On a stopped container it changes
+	// nothing. Access: write. NotFound when no container has the name.
 	Stop(context.Context, *v1.WorkloadsServiceStopRequest) (*v1.WorkloadsServiceStopResponse, error)
 	// Start undoes Stop. On a container that isn't stopped it changes nothing.
 	// Access: write. NotFound when no container has the name.
@@ -2131,12 +2131,12 @@ type WorkloadsServiceHandler interface {
 	// in the same write; Aborted if one is made as it is removed. Without,
 	// they stay, and a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
-	// Stop stops every copy of a container, until Start: no node runs one,
-	// whatever restarts, leads or changes the definition meanwhile, and a node
-	// that is away stops its copy when it is back. The container keeps its
-	// nodes, ports and devices, its folders, and its logs. On a stopped
-	// container it changes nothing. Access: write. NotFound when no container
-	// has the name.
+	// Stop stops every copy of a container, until Start, whatever restarts,
+	// leads or changes the definition meanwhile. A node that missed the call,
+	// being away, may go on running its copy, or start it, until it hears of
+	// the Stop, and stops it then. The container keeps its nodes, ports and
+	// devices, its folders, and its logs. On a stopped container it changes
+	// nothing. Access: write. NotFound when no container has the name.
 	Stop(context.Context, *v1.WorkloadsServiceStopRequest) (*v1.WorkloadsServiceStopResponse, error)
 	// Start undoes Stop. On a container that isn't stopped it changes nothing.
 	// Access: write. NotFound when no container has the name.

@@ -870,6 +870,11 @@ func (c *Core) ID() uuid.UUID { return c.requireMember("ID").id.ID }
 // WithStore does.
 func (c *Core) Store() *store.Store { return c.requireStore("Store").store }
 
+// Stamp returns a new stamp of this node's writes to its store, later than
+// that of every record in it. It panics on a worker, and is safe to call when
+// Store is.
+func (c *Core) Stamp() hlc.Stamp { return c.requireStore("Stamp").hlc.Now() }
+
 // Table is what this node knows of its peers.
 func (c *Core) Table() *membership.Table { return c.requireMember("Table").table }
 

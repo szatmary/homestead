@@ -88,6 +88,9 @@ type Node interface {
 	// the store, as WriteIf's cond does; its error is returned as it is, and
 	// nothing is written. It returns the stamp of each record, in order.
 	WriteRecords(next func(*store.Store) ([]store.Record, error)) ([]hlc.Stamp, error)
+	// Stamp returns a new stamp, later than that of every record in the
+	// store. WriteRecords' next may call it.
+	Stamp() hlc.Stamp
 	// StoreSecretValue seals value as the new value of the container's
 	// secret name, puts it in the KV under a new value ID, and returns the
 	// secret record that names it, for the caller to write once it

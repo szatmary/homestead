@@ -40,6 +40,7 @@ type Workload struct {
 	Devices   []string            // the shares its file names in Device=
 	Secrets   []quadlet.SecretUse // the secrets its file names in Secret=, in file order
 	Created   time.Time
+	Restarted hlc.Stamp // when Restart was last called; zero if it never was
 }
 
 // Workloads returns every live workload record, sorted by name (the store
@@ -72,7 +73,13 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 	if err != nil {
 		return Workload{}, fmt.Errorf("records: workload record %q: %w", r.Key.ID, err)
 	}
-	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Remote: def.Remote, Synced: def.Synced, Devices: def.Devices, Secrets: def.Secrets, Created: w.GetCreated().AsTime()}, nil
+	var restarted hlc.Stamp
+	if w.GetRestarted() != nil {
+		if restarted, err = DecodeStamp(w.GetRestarted()); err != nil {
+			return Workload{}, fmt.Errorf("records: workload record %q: its last restart: %w", r.Key.ID, err)
+		}
+	}
+	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Remote: def.Remote, Synced: def.Synced, Devices: def.Devices, Secrets: def.Secrets, Created: w.GetCreated().AsTime(), Restarted: restarted}, nil
 }
 
 // Version is the version of w's definition, as the API gives it: Stop, Start

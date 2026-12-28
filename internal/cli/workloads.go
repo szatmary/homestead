@@ -13,8 +13,8 @@ import (
 )
 
 // The workload commands, which call WorkloadsService: workload add, list,
-// remove, stop, start and restart. A workload is a container, which the cluster runs
-// as a number of copies, or on every node that can run it.
+// remove, stop, start and restart. A workload is a container, which the
+// cluster runs as a number of copies, or on every node that can run it.
 
 // addWorkload is `homestead workload add FILE`: it runs the container that
 // the quadlet file FILE defines, whose name is the file's, in place of a
@@ -102,12 +102,12 @@ func (c *invocation) listWorkloads(args []string) error {
 	return tw.Flush()
 }
 
-// runningSummary says how many copies of a container run: against the
-// number it wants, or, for one on every node, against the nodes it is
-// assigned; then, for each node whose copy does not run, its state and why. A
-// stopped container is "stopped", or "stopping" while a copy still runs, and
-// a copy that stopped is no news.
-// It counts as the web page does (web/src/lib/workload.ts, runningWords).
+// runningSummary says how many copies of a container run: against the number
+// it wants, or, for one on every node, against the nodes it is assigned;
+// then, for each node whose copy does not run, its state and why. A stopped
+// container is "stopped", or "stopping" while a copy still runs, and a copy
+// that stopped is no news. It counts as the web page does
+// (web/src/lib/workload.ts, runningWords).
 func runningSummary(w *pb.Workload) string {
 	running := 0
 	var s strings.Builder

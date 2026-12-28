@@ -629,8 +629,9 @@ func NewStorage() *Storage {
 }
 
 // Mount returns the state Set set for each container in list with folders that
-// isn't stopped, once what During set has run; or SetErr's error. A container with folders
-// that Set did not set panics: the test met folders it did not expect.
+// isn't stopped, once what During set has run; or SetErr's error. A container
+// with folders that Set did not set panics: the test met folders it did not
+// expect.
 func (s *Storage) Mount(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
 	var names []string
 	for _, spec := range list {

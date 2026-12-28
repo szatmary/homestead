@@ -95,6 +95,7 @@ func (n *fakeNode) ID() uuid.UUID            { return n.id }
 func (n *fakeNode) Store() *store.Store      { return n.st }
 func (n *fakeNode) Table() *membership.Table { return n.table }
 func (n *fakeNode) Clock() clock.Clock       { return n.clk }
+func (n *fakeNode) Stamp() hlc.Stamp         { return n.stamp.Now() }
 func (n *fakeNode) SelfReport() membership.Report {
 	n.reportMu.Lock()
 	defer n.reportMu.Unlock()
@@ -1442,8 +1443,10 @@ func TestStopStartRestart(t *testing.T) {
 		_, err := s.Restart(t.Context(), &pb.WorkloadsServiceRestartRequest{Name: "hello"})
 		return err
 	}
-	// want checks the container after call, which writes the store or not.
-	want := func(what string, call func() error, writes, stopped bool, restarts uint64) {
+	// want checks the container after call, which writes the store or not,
+	// and is a Restart or not.
+	var restarted hlc.Stamp
+	want := func(what string, call func() error, writes, stopped, restarts bool) {
 		t.Helper()
 		before := versionAt(t, n, records.WorkloadKey("hello"))
 		if err := call(); err != nil {
@@ -1456,18 +1459,22 @@ func TestStopStartRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if w.Rec.GetStopped() != stopped || w.Rec.GetRestartCalls() != restarts {
-			t.Errorf("after %s, the record is stopped %v, with %d restarts; want %v, %d", what, w.Rec.GetStopped(), w.Rec.GetRestartCalls(), stopped, restarts)
+		if w.Rec.GetStopped() != stopped {
+			t.Errorf("after %s, the record is stopped %v, want %v", what, !stopped, stopped)
 		}
+		if later := w.Restarted.Compare(restarted); later < 0 || later > 0 != restarts {
+			t.Errorf("after %s, the last restart is of %v, and was of %v; want a later one: %v", what, w.Restarted, restarted, restarts)
+		}
+		restarted = w.Restarted
 		if got := list(t, s).GetWorkloads()[0]; got.GetStopped() != stopped || got.GetVersion() != version {
 			t.Errorf("after %s, List has stopped %v at version %q, want %v at %q", what, got.GetStopped(), got.GetVersion(), stopped, version)
 		}
 	}
-	want("Start of a running container", startIt, false, false, 0)
-	want("Restart", restart, true, false, 1)
-	want("another Restart", restart, true, false, 2)
-	want("Stop", stop, true, true, 2)
-	want("another Stop", stop, false, true, 2)
+	want("Start of a running container", startIt, false, false, false)
+	want("Restart", restart, true, false, true)
+	want("another Restart", restart, true, false, true)
+	want("Stop", stop, true, true, false)
+	want("another Stop", stop, false, true, false)
 	wantCode(t, "Restart of a stopped container", restart(), connect.CodeFailedPrecondition, "hello is stopped")
 	want("an Update", func() error {
 		resp, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: version, Source: fileSource(whoami)})
@@ -1476,8 +1483,8 @@ func TestStopStartRestart(t *testing.T) {
 		}
 		version = resp.GetVersion()
 		return err
-	}, true, true, 2)
-	want("Start", startIt, true, false, 2)
+	}, true, true, false)
+	want("Start", startIt, true, false, false)
 
 	if _, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "hello"}); err != nil {
 		t.Fatal(err)

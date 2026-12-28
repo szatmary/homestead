@@ -23,6 +23,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/quadlet"
@@ -530,14 +531,15 @@ func TestAssignedToCarriesPorts(t *testing.T) {
 	}
 }
 
-// A container's spec says whether it is stopped, and how often it was
-// restarted.
+// A container's spec says whether it is stopped, and when Restart was last
+// called.
 func TestAssignedToCarriesStopAndRestart(t *testing.T) {
 	me := uuid.New()
-	ws := []records.Workload{{Name: "web", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n"), Stopped: true, RestartCalls: 3}}}
+	restarted := hlc.Stamp{Wall: 3, Node: me}
+	ws := []records.Workload{{Name: "web", Rec: &pb.WorkloadRecord{File: []byte("[Container]\nImage=x\n"), Stopped: true}, Restarted: restarted}}
 	got := assignedTo(me, ws, []records.Assignment{{Name: "web", Nodes: []uuid.UUID{me}}}, nil)
-	if len(got) != 1 || !got[0].Stopped || got[0].RestartCalls != 3 {
-		t.Errorf("assignedTo = %+v, want one spec, stopped, with 3 restarts", got)
+	if len(got) != 1 || !got[0].Stopped || got[0].Restarted != restarted {
+		t.Errorf("assignedTo = %+v, want one spec, stopped, restarted at %v", got, restarted)
 	}
 }
 

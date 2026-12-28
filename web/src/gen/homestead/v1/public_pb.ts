@@ -4387,12 +4387,12 @@ export const WorkloadsService: GenService<{
     output: typeof WorkloadsServiceRemoveResponseSchema;
   },
   /**
-   * Stop stops every copy of a container, until Start: no node runs one,
-   * whatever restarts, leads or changes the definition meanwhile, and a node
-   * that is away stops its copy when it is back. The container keeps its
-   * nodes, ports and devices, its folders, and its logs. On a stopped
-   * container it changes nothing. Access: write. NotFound when no container
-   * has the name.
+   * Stop stops every copy of a container, until Start, whatever restarts,
+   * leads or changes the definition meanwhile. A node that missed the call,
+   * being away, may go on running its copy, or start it, until it hears of
+   * the Stop, and stops it then. The container keeps its nodes, ports and
+   * devices, its folders, and its logs. On a stopped container it changes
+   * nothing. Access: write. NotFound when no container has the name.
    *
    * @generated from rpc homestead.v1.WorkloadsService.Stop
    */

@@ -101,7 +101,8 @@ func nameFree(st *store.Store, name string) error {
 // read: the check and the write are one step under the node's write lock
 // (save). A definition given as fields edits the stored file, which the
 // version names, so that what the fields do not name stays. A stopped
-// container stays stopped. An Update without a version is refused: it names no read to check.
+// container stays stopped. An Update without a version is refused: it names no
+// read to check.
 func (s workloadsService) Update(ctx context.Context, req *pb.WorkloadsServiceUpdateRequest) (*pb.WorkloadsServiceUpdateResponse, error) {
 	if req.GetVersion() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "version is required")
@@ -245,10 +246,10 @@ func namesSecret(uses []quadlet.SecretUse, name string) bool {
 // the write: it writes only if next, which checks the record at the
 // container's key, returns no error, and def names no share and no secret
 // that is missing (sharesExist, secretsExist). next returns the record's new
-// value, and the secrets that the definition def replaces names, none for a new container: each that def
-// does not name, and no other container names, is deleted in the same write
-// (unusedSecrets). It returns the stamp of the container's record: its
-// version.
+// value, and the secrets that the definition def replaces names, none for a
+// new container: each that def does not name, and no other container names, is
+// deleted in the same write (unusedSecrets). It returns the stamp of the
+// container's record: its version.
 func (s workloadsService) save(name string, def quadlet.Definition, values []store.Record, next func(st *store.Store) (value []byte, was []quadlet.SecretUse, err error)) (hlc.Stamp, error) {
 	stamps, err := s.node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
 		value, was, err := next(st)
@@ -458,7 +459,7 @@ func (s workloadsService) Restart(_ context.Context, req *pb.WorkloadsServiceRes
 		if w.GetStopped() {
 			return connect.Errorf(connect.CodeFailedPrecondition, "%s is stopped", req.GetName())
 		}
-		w.RestartCalls++
+		w.Restarted = records.EncodeStamp(s.node.Stamp())
 		return nil
 	})
 }
@@ -836,10 +837,11 @@ func currentOf(file string) []byte {
 	return []byte(file)
 }
 
-// badDefinition returns err, an error of quadlet for a definition, as InvalidArgument if it is the user's: Problems, which
-// it lists, or a name quadlet.CheckWorkloadName refuses (the caller checks
-// names first, and passes that error here). Any other error is a bug, and
-// is returned as it is: Internal.
+// badDefinition returns err, an error of quadlet for a definition, as
+// InvalidArgument if it is the user's: Problems, which it lists, or a name
+// quadlet.CheckWorkloadName refuses (the caller checks names first, and passes
+// that error here). Any other error is a bug, and is returned as it is:
+// Internal.
 func badDefinition(err error) error {
 	if _, ok := errors.AsType[quadlet.Problems](err); ok {
 		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)

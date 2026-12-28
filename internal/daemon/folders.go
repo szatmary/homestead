@@ -200,12 +200,12 @@ func (f *folderStorage) askShares(ctx context.Context) {
 }
 
 // Mount has the storage-client mount the folders of each container in list
-// that has some and isn't stopped, and let go of every other mount, and returns the state of
-// each such container. A container whose Local folders aren't ready to
-// mount (claimLocal), or with a Remote folder whose share can't be found,
-// or Synced folders with no copy in charge it can reach (mountOf), isn't
-// mounted: it waits. It then deletes the folders marked
-// for deletion that the client doesn't mount (erase). A node with no folders and
+// that has some and isn't stopped, and let go of every other mount, and
+// returns the state of each such container. A container whose Local folders
+// aren't ready to mount (claimLocal), or with a Remote folder whose share
+// can't be found, or Synced folders with no copy in charge it can reach
+// (mountOf), isn't mounted: it waits. It then deletes the folders marked for
+// deletion that the client doesn't mount (erase). A node with no folders and
 // no storage-client runs no client. Otherwise the client is started, unless
 // it runs, and asked how it stands: one of another storage revision is
 // restarted before it is told anything, which returns once the client that

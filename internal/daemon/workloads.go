@@ -260,9 +260,8 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 // its assignment holds; its Local, Remote and Synced folders; the secrets it
 // names, each with its value ID in valueIDs, if any, and whether it is a
 // file, with the file's mode; when it was created; and whether it is stopped,
-// and how often it was restarted. A container with no
-// assignment runs nowhere, and an assignment for a container that has no
-// workload is ignored.
+// and when Restart was last called. A container with no assignment runs
+// nowhere, and an assignment for a container that has no workload is ignored.
 func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, valueIDs map[string]string) []workload.Spec {
 	mine := make(map[string]records.Assignment, len(as))
 	for _, a := range as {
@@ -278,7 +277,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, 
 			for i, use := range w.Secrets {
 				uses[i] = workload.SecretUse{Name: use.Name, Target: use.Target, ValueID: valueIDs[use.Name], File: use.Type == quadlet.SecretMount, Mode: use.Mode}
 			}
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(quadlet.WithoutKeepLogs(file)), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Secrets: uses, Created: w.Created, Stopped: w.Rec.GetStopped(), RestartCalls: w.Rec.GetRestartCalls()})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(quadlet.WithoutKeepLogs(file)), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Secrets: uses, Created: w.Created, Stopped: w.Rec.GetStopped(), Restarted: w.Restarted})
 		}
 	}
 	return specs

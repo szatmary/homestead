@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/workload"
 )
@@ -307,7 +308,8 @@ func TestUninstallKeepsTheLogs(t *testing.T) {
 	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit("active", "success")}}
 	e := testEngine(t, dir, sd)
 	logs := writeLogs(t, e, "a")
-	if err := writeLogRecord(e.logDir, "a", workload.LogRecord{RestartCalls: 2}); err != nil {
+	restarted := hlc.Stamp{Wall: 2, Node: uuid.New()}
+	if err := writeLogRecord(e.logDir, "a", workload.LogRecord{Restarted: restarted}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Uninstall(t.Context(), "a"); err != nil {
@@ -324,7 +326,7 @@ func TestUninstallKeepsTheLogs(t *testing.T) {
 			t.Errorf("a log after Uninstall: %v, want it kept", err)
 		}
 	}
-	if r, err := e.LogRecord("a"); err != nil || r == nil || r.RestartCalls != 2 {
+	if r, err := e.LogRecord("a"); err != nil || r == nil || r.Restarted != restarted {
 		t.Errorf("the record after Uninstall = %+v, %v; want it kept", r, err)
 	}
 }

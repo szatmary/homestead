@@ -426,19 +426,25 @@ func (r *Reconciler) logSecrets(name string) logSecrets {
 // readLogRecord takes in what is kept beside the log files of the container
 // name, and returns whether a start is owed: they may hold another
 // container's lines, or other values, than want says, or are of a run begun
-// before the last restart the user called for. Files with no record were
-// made before records were kept, or there are none: the start that gives them
-// one is owed only for a restart.
-func (r *Reconciler) readLogRecord(name string, want LogRecord) (owed bool, err error) {
+// before the last restart the user called for. If they are of a later one, a
+// leader that missed it gave want, and want takes it in, so that the next
+// start's record keeps it. Files with no record were made before records were
+// kept, or there are none: the start that gives them one is owed only for a
+// restart.
+func (r *Reconciler) readLogRecord(name string, want *LogRecord) (owed bool, err error) {
 	files, err := r.engine.LogRecord(name)
 	r.updateLogRun(name, func(l *logRun) { l.files, l.unread = files, err != nil })
 	if err != nil {
 		return false, fmt.Errorf("read what its logs are of: %w", err)
 	}
 	if files == nil {
-		return want.RestartCalls > 0, nil
+		return !want.Restarted.IsZero(), nil
 	}
-	return !files.equal(want) || files.RestartCalls != want.RestartCalls, nil
+	later := want.Restarted.Compare(files.Restarted)
+	if later < 0 {
+		want.Restarted = files.Restarted
+	}
+	return !files.equal(*want) || later > 0, nil
 }
 
 // updateLogRun changes what LogSecrets says of the container name.
@@ -573,9 +579,10 @@ func (r *Reconciler) waitForList(ctx context.Context, name string, c *container,
 // container in list. The containers that left the list are removed, and the
 // stopped ones uninstalled (uninstall), before the folders are mounted, so
 // that their units stop while their folders are still there, and the engine
-// is given the list's secrets before any file is written (syncSecrets). A container that names a secret the list names no
-// value ID of, or whose folders aren't ready, is stopped, and its file left
-// as it is, until the list names one, or they are (hold).
+// is given the list's secrets before any file is written (syncSecrets). A
+// container that names a secret the list names no value ID of, or whose
+// folders aren't ready, is stopped, and its file left as it is, until the
+// list names one, or they are (hold).
 func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	o := newOutcome()
 	listed := make(map[string]bool, len(list))
@@ -655,7 +662,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		// The last daemon may have written the file, or another and then this
 		// one again, and stopped before the restart; or the container was made
 		// again, with the same file; or the user restarted it.
-		owed, err := r.readLogRecord(s.Name, *c.record)
+		owed, err := r.readLogRecord(s.Name, c.record)
 		if err != nil {
 			recordErrs[s.Name] = err
 		}
@@ -698,7 +705,7 @@ func (r *Reconciler) uninstall(ctx context.Context, s Spec, installed bool) (Sta
 		}
 		r.reloadDue = true
 	}
-	_, err := r.readLogRecord(s.Name, s.logRecord())
+	_, err := r.readLogRecord(s.Name, new(s.logRecord()))
 	r.updateLogRun(s.Name, func(l *logRun) { l.written, l.uses = true, s.Secrets })
 	return Status{Name: s.Name, State: StateStopped, Restarts: c.restarts}, err
 }
@@ -841,7 +848,7 @@ func (r *Reconciler) runUnit(ctx context.Context, name string, c *container, mou
 	}
 	var recordErr error
 	if c.record != nil {
-		_, recordErr = r.readLogRecord(name, *c.record)
+		_, recordErr = r.readLogRecord(name, c.record)
 	}
 	if c.startErr != nil {
 		return r.status(ctx, name, c, u, nil)

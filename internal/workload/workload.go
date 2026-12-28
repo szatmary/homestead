@@ -20,6 +20,7 @@ import (
 
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/quadlet"
 )
 
@@ -89,9 +90,9 @@ type Spec struct {
 	Secrets []SecretUse        // the secrets its file names in Secret=, in file order
 	Created time.Time          // when the container was created: its Local folders, and copies of its Synced ones, are this creation's
 	Stopped bool               // it isn't to run, though the node keeps its place, folders and logs
-	// RestartCalls is how often the user has restarted it: the node restarts
-	// it once for a count its last start wasn't made at (LogRecord).
-	RestartCalls uint64
+	// Restarted is when the user last called for a restart; zero if never.
+	// The node restarts it if that is later than its last start's (LogRecord).
+	Restarted hlc.Stamp
 }
 
 // LogRecord says whose lines a container's log files hold: those of the
@@ -104,8 +105,10 @@ type LogRecord struct {
 	// since that start (Engine.Write): systemd's own restart may have given
 	// the container their values, and the log files hold them.
 	Mixed bool
-	// RestartCalls is the Spec's at that start. It says nothing of the lines.
-	RestartCalls uint64
+	// Restarted is the latest one that the node had taken in by that start,
+	// though the Spec's was an earlier one: a leader that missed the last
+	// Restart gives that. It says nothing of the lines.
+	Restarted hlc.Stamp
 }
 
 // MayMix says whether a file of s, in place of the one there, puts the log
@@ -120,7 +123,7 @@ func (l LogRecord) equal(o LogRecord) bool {
 
 // logRecord is the LogRecord of a start of s.
 func (s Spec) logRecord() LogRecord {
-	return LogRecord{Created: s.Created, Secrets: s.Secrets, RestartCalls: s.RestartCalls}
+	return LogRecord{Created: s.Created, Secrets: s.Secrets, Restarted: s.Restarted}
 }
 
 // toRun returns the containers of list that aren't stopped.

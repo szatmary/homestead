@@ -457,14 +457,6 @@ message Record {
   bool sticky = 6; // set on a REMOVED node record, and on no other record
 }
 
-// Stamp is a record's version, a hybrid logical clock value: wall, then
-// counter, then node, compared in that order.
-message Stamp {
-  int64 wall = 1; // Unix milliseconds
-  uint32 counter = 2;
-  bytes node = 3; // the stamping node's UUID, 16 bytes; never the nil UUID
-}
-
 // DigestEntry names a record and its version, without its value.
 message DigestEntry {
   string kind = 1;

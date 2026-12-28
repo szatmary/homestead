@@ -1,13 +1,9 @@
 package replication
 
 import (
-	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
-
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 )
@@ -18,7 +14,7 @@ func ToProto(r store.Record) *pb.Record {
 		Kind:    string(r.Key.Kind),
 		Id:      r.Key.ID,
 		Value:   r.Value,
-		Stamp:   encodeStamp(r.Stamp),
+		Stamp:   records.EncodeStamp(r.Stamp),
 		Deleted: r.Deleted,
 		Sticky:  r.Sticky,
 	}
@@ -41,7 +37,7 @@ func fromProto(m *pb.Record) (store.Record, error) {
 	if err != nil {
 		return store.Record{}, err
 	}
-	stamp, err := decodeStamp(m.GetStamp())
+	stamp, err := records.DecodeStamp(m.GetStamp())
 	if err != nil {
 		return store.Record{}, fmt.Errorf("%s: %w", describe(key), err)
 	}
@@ -85,7 +81,7 @@ func decodeRecords(ms []*pb.Record) ([]store.Record, error) {
 func encodeDigest(d []store.DigestEntry) []*pb.DigestEntry {
 	out := make([]*pb.DigestEntry, len(d))
 	for i, e := range d {
-		out[i] = &pb.DigestEntry{Kind: string(e.Key.Kind), Id: e.Key.ID, Stamp: encodeStamp(e.Stamp), Sticky: e.Sticky}
+		out[i] = &pb.DigestEntry{Kind: string(e.Key.Kind), Id: e.Key.ID, Stamp: records.EncodeStamp(e.Stamp), Sticky: e.Sticky}
 	}
 	return out
 }
@@ -99,7 +95,7 @@ func decodeDigest(ms []*pb.DigestEntry) ([]store.DigestEntry, error) {
 		if err != nil {
 			return nil, fmt.Errorf("digest entry: %w", err)
 		}
-		stamp, err := decodeStamp(m.GetStamp())
+		stamp, err := records.DecodeStamp(m.GetStamp())
 		if err != nil {
 			return nil, fmt.Errorf("digest entry for %s: %w", describe(key), err)
 		}
@@ -123,28 +119,4 @@ func decodeKey(kind, id string) (store.Key, error) {
 // describe names the record at k in an error.
 func describe(k store.Key) string {
 	return fmt.Sprintf("%s record %q", k.Kind, k.ID)
-}
-
-func encodeStamp(s hlc.Stamp) *pb.Stamp {
-	return &pb.Stamp{Wall: s.Wall, Counter: s.Counter, Node: s.Node[:]}
-}
-
-// decodeStamp returns the stamp that m carries, which must be one a write
-// carries: neither the zero stamp nor one whose node is the nil UUID.
-func decodeStamp(m *pb.Stamp) (hlc.Stamp, error) {
-	if m == nil {
-		return hlc.Stamp{}, errors.New("no stamp")
-	}
-	node, err := uuid.FromBytes(m.GetNode())
-	if err != nil {
-		return hlc.Stamp{}, fmt.Errorf("stamp node: %w", err)
-	}
-	s := hlc.Stamp{Wall: m.GetWall(), Counter: m.GetCounter(), Node: node}
-	switch {
-	case s.IsZero():
-		return hlc.Stamp{}, errors.New("the zero stamp, which no write carries")
-	case node == uuid.Nil:
-		return hlc.Stamp{}, errors.New("stamp node is the nil UUID, which names no node")
-	}
-	return s, nil
 }
