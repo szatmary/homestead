@@ -158,10 +158,10 @@ func logRecordPath(logDir, name string) string { return filepath.Join(logDir, na
 // The Header ends with q's own line ending, as the lines added do: CRLF if
 // q's first line ends so.
 //
-// Before it starts, the unit removes the container an unclean stop left, and
-// with it those that use its network: Podman's --replace removes none that
-// others depend on. Every unit does: a container that left its group, or
-// another of its name, may still have such a one.
+// Before it starts, the unit of a grouped container removes the container an
+// unclean stop left, and with it those that use its network: Podman's
+// --replace removes none that others depend on. A unit outside a group has no
+// such line, so that it doesn't change, and restart, for nothing.
 //
 // The storage-client mounts the container's folders, in runDir: each Local
 // folder is bound from its own mount point (nodefiles.MountPoint), and each
@@ -228,7 +228,9 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
 		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)
 	}
-	file = quadlet.WithLine(file, "Service", "ExecStartPre", "/usr/bin/podman rm --force --depend --ignore systemd-"+filePrefix+name)
+	if s.Group != "" {
+		file = quadlet.WithLine(file, "Service", "ExecStartPre", "/usr/bin/podman rm --force --depend --ignore systemd-"+filePrefix+name)
+	}
 	switch {
 	case s.NetworkOf != "":
 		file = quadlet.WithKey(file, "Container", "Network", networkOfPrefix+s.NetworkOf)

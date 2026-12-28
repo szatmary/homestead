@@ -688,12 +688,19 @@ func TestRenderNetworkOf(t *testing.T) {
 	}
 }
 
-// Every unit first removes what an unclean stop left of its container, and
-// of those that use its network.
+// A unit outside a group has no such line.
+func TestRenderUngroupedRemovesNothing(t *testing.T) {
+	s := workload.Spec{Name: "app1", Quadlet: []byte("[Container]\nImage=x\n")}
+	if pre := linesStarting(render(s, testBinary, testDataDir, testRunDir, nil, 0), "ExecStartPre="); len(pre) != 0 {
+		t.Errorf("render has %q, want none", pre)
+	}
+}
+
+// A grouped container's unit first removes what an unclean stop left of its
+// container, and of those that use its network.
 func TestRenderRemovesLeftovers(t *testing.T) {
 	const rm = "ExecStartPre=/usr/bin/podman rm --force --depend --ignore systemd-homestead-app1"
 	for _, s := range []workload.Spec{
-		{Name: "app1"},
 		{Name: "app1", Group: "apps"},
 		{Name: "app1", Group: "apps", NetworkOf: "vpn1"},
 	} {
