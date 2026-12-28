@@ -385,6 +385,8 @@ type Core struct {
 	// wakes gitPortDue.
 	gitPort    atomic.Uint32
 	gitPortDue chan struct{}
+	// gitSlots holds a value for each git connection open (gitssh.go).
+	gitSlots chan struct{}
 
 	// recipeQueue is the builds of recipes that this node runs as it leads.
 	recipeQueue recipeQueue
@@ -579,6 +581,7 @@ func NewCore(cfg Config) (*Core, error) {
 		sealDue:           make(chan struct{}, 1),
 		syncedFeedDue:     make(chan struct{}, 1),
 		gitPortDue:        make(chan struct{}, 1),
+		gitSlots:          make(chan struct{}, maxGitConnections),
 		listening:         newEvent(),
 		sampled:           newEvent(),
 		devicesRead:       newEvent(),

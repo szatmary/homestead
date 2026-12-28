@@ -153,6 +153,8 @@ const (
 	RecipesServiceBuildProcedure = "/homestead.v1.RecipesService/Build"
 	// RecipesServiceSetSourceProcedure is the procedure name of the RecipesService's SetSource RPC.
 	RecipesServiceSetSourceProcedure = "/homestead.v1.RecipesService/SetSource"
+	// RecipesServiceCancelProcedure is the procedure name of the RecipesService's Cancel RPC.
+	RecipesServiceCancelProcedure = "/homestead.v1.RecipesService/Cancel"
 	// RecipesServiceDeleteProcedure is the procedure name of the RecipesService's Delete RPC.
 	RecipesServiceDeleteProcedure = "/homestead.v1.RecipesService/Delete"
 	// RecipesServiceDeployProcedure is the procedure name of the RecipesService's Deploy RPC.
@@ -2808,6 +2810,13 @@ var (
 			Procedure:  RecipesServiceSetSourceProcedure,
 		}
 	})
+	recipesServiceCancelSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("Cancel"),
+			Procedure:  RecipesServiceCancelProcedure,
+		}
+	})
 	recipesServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -2855,8 +2864,14 @@ type RecipesServiceClient interface {
 	// no user in it, or an SSH one with no secret, is InvalidArgument; a
 	// secret that doesn't exist is NotFound. Access: write.
 	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
+	// Cancel ends the recipe's build that runs, and those queued after it, and
+	// returns once they have ended: each FAILED, its error "cancelled". The
+	// build's container is removed from the node that built. FailedPrecondition
+	// if nothing of the recipe builds. Access: write.
+	Cancel(context.Context, *v1.RecipesServiceCancelRequest) (*v1.RecipesServiceCancelResponse, error)
 	// Delete deletes a recipe's repository and its build record. Its images
-	// stay. FailedPrecondition while it is being built. Access: write.
+	// stay. FailedPrecondition while it is being built (Cancel), pushed to or
+	// fetched. Access: write.
 	Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error)
 	// Deploy has every container that runs an image of the recipe's repository,
 	// at any tag or digest, run its tag: it writes
@@ -2865,7 +2880,8 @@ type RecipesServiceClient interface {
 	// WorkloadsService.Update does, with its checks. A stopped container stays
 	// stopped; one that names the tag already is left as it is. NotFound if the
 	// registry has no name:tag. A container that can't be saved ends the call
-	// with its error, which names it; those saved before it stay saved.
+	// with its error, which names it and those saved before it, which stay
+	// saved.
 	// Access: write.
 	Deploy(context.Context, *v1.RecipesServiceDeployRequest) (*v1.RecipesServiceDeployResponse, error)
 }
@@ -2947,8 +2963,14 @@ type RecipesServiceHandler interface {
 	// no user in it, or an SSH one with no secret, is InvalidArgument; a
 	// secret that doesn't exist is NotFound. Access: write.
 	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
+	// Cancel ends the recipe's build that runs, and those queued after it, and
+	// returns once they have ended: each FAILED, its error "cancelled". The
+	// build's container is removed from the node that built. FailedPrecondition
+	// if nothing of the recipe builds. Access: write.
+	Cancel(context.Context, *v1.RecipesServiceCancelRequest) (*v1.RecipesServiceCancelResponse, error)
 	// Delete deletes a recipe's repository and its build record. Its images
-	// stay. FailedPrecondition while it is being built. Access: write.
+	// stay. FailedPrecondition while it is being built (Cancel), pushed to or
+	// fetched. Access: write.
 	Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error)
 	// Deploy has every container that runs an image of the recipe's repository,
 	// at any tag or digest, run its tag: it writes
@@ -2957,7 +2979,8 @@ type RecipesServiceHandler interface {
 	// WorkloadsService.Update does, with its checks. A stopped container stays
 	// stopped; one that names the tag already is left as it is. NotFound if the
 	// registry has no name:tag. A container that can't be saved ends the call
-	// with its error, which names it; those saved before it stay saved.
+	// with its error, which names it and those saved before it, which stay
+	// saved.
 	// Access: write.
 	Deploy(context.Context, *v1.RecipesServiceDeployRequest) (*v1.RecipesServiceDeployResponse, error)
 }
@@ -2974,6 +2997,7 @@ func RegisterRecipesServiceHandler(server *connect.Server, svc RecipesServiceHan
 		connect.Method{Spec: recipesServiceLogSpec(), Handler: adapter.log},
 		connect.Method{Spec: recipesServiceBuildSpec(), Handler: adapter.build},
 		connect.Method{Spec: recipesServiceSetSourceSpec(), Handler: adapter.setSource},
+		connect.Method{Spec: recipesServiceCancelSpec(), Handler: adapter.cancel},
 		connect.Method{Spec: recipesServiceDeleteSpec(), Handler: adapter.delete},
 		connect.Method{Spec: recipesServiceDeploySpec(), Handler: adapter.deploy},
 	)
@@ -3040,6 +3064,10 @@ func (UnimplementedRecipesServiceHandler) SetSource(context.Context, *v1.Recipes
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.SetSource is not implemented")
 }
 
+func (UnimplementedRecipesServiceHandler) Cancel(context.Context, *v1.RecipesServiceCancelRequest) (*v1.RecipesServiceCancelResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.Cancel is not implemented")
+}
+
 func (UnimplementedRecipesServiceHandler) Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.Delete is not implemented")
 }
@@ -3103,6 +3131,14 @@ func (c *recipesServiceClient) Build(ctx context.Context, req *v1.RecipesService
 func (c *recipesServiceClient) SetSource(ctx context.Context, req *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error) {
 	var res v1.RecipesServiceSetSourceResponse
 	if err := c.client.CallUnary(ctx, recipesServiceSetSourceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipesServiceClient) Cancel(ctx context.Context, req *v1.RecipesServiceCancelRequest) (*v1.RecipesServiceCancelResponse, error) {
+	var res v1.RecipesServiceCancelResponse
+	if err := c.client.CallUnary(ctx, recipesServiceCancelSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -3196,6 +3232,18 @@ func (h recipesServiceHandler) setSource(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.SetSource(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipesServiceHandler) cancel(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceCancelRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Cancel(ctx, &req)
 	if err != nil {
 		return err
 	}

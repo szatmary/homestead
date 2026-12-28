@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-git/go-billy/v6"
 	"github.com/go-git/go-billy/v6/osfs"
 
 	"github.com/szatmary/homestead/internal/gittest"
@@ -23,6 +24,7 @@ import (
 const (
 	reposDir   = "REPOS_TEST_DIR"    // where the repositories are
 	pushedFile = "REPOS_TEST_PUSHED" // where the server records what was pushed
+	failRefs   = "REPOS_TEST_FAIL"   // if set, no ref file closes
 )
 
 func TestMain(m *testing.M) {
@@ -37,7 +39,11 @@ func TestMain(m *testing.M) {
 }
 
 func serveOne(dir, service, name string) error {
-	pushed, err := repos.New(osfs.New(dir)).Serve(context.Background(), service, name, "", os.Stdin, os.Stdout)
+	var files billy.Filesystem = osfs.New(dir)
+	if os.Getenv(failRefs) != "" {
+		files = unwritableRefs{files}
+	}
+	pushed, err := repos.New(files).Serve(context.Background(), service, name, "", os.Stdin, os.Stdout)
 	if service == repos.ReceivePack {
 		b, jsonErr := json.Marshal(pushed)
 		err = errors.Join(err, jsonErr, os.WriteFile(os.Getenv(pushedFile), b, 0o600))

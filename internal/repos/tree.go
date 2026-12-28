@@ -34,6 +34,10 @@ const (
 	platformsKey  = "Platforms="
 	// maxPlatformsFile is the most bytes read of it.
 	maxPlatformsFile = 1 << 10
+	// maxEntries is the most files and folders of a tree that is listed or
+	// archived: a tree that names one folder many times over holds far more
+	// files than its repository has objects.
+	maxEntries = 100_000
 )
 
 // buildable are the platforms a .homestead file may name.
@@ -79,7 +83,7 @@ func (r *Repos) read(name string, f func(*filesystem.Storage) error) (err error)
 	if err := ociregistry.CheckName(name); err != nil {
 		return err
 	}
-	l := r.lock(name)
+	l := r.repository(name)
 	l.RLock()
 	defer l.RUnlock()
 	st, err := r.open(name)
@@ -169,8 +173,13 @@ func (r *Repos) Archive(ctx context.Context, name, commit string, out io.Writer)
 		}) {
 			return ContentError("no Containerfile or Dockerfile")
 		}
-		entries, err = list(st, tree, "")
-		return err
+		return walk(st, tree, func(e entry) error {
+			if e.mode == filemode.Submodule {
+				return ContentError("submodules can't be built: " + e.path)
+			}
+			entries = append(entries, e)
+			return nil
+		})
 	})
 	if err != nil {
 		return err
@@ -192,33 +201,38 @@ func (r *Repos) Archive(ctx context.Context, name, commit string, out io.Writer)
 	return archive.Close()
 }
 
-// list returns the entries of tree, whose path is prefix, each folder before
-// what it holds.
-func list(st *filesystem.Storage, tree *object.Tree, prefix string) ([]entry, error) {
-	var out []entry
-	for _, e := range tree.Entries {
-		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.Contains(e.Name, "/") {
-			return nil, ContentError(fmt.Sprintf("a file is named %q", e.Name))
+// walk calls visit with each entry of tree, each folder before what it
+// holds. A tree of more than maxEntries entries, or with a name that is no
+// one file's, is a ContentError.
+func walk(st *filesystem.Storage, tree *object.Tree, visit func(entry) error) error {
+	seen := 0
+	var within func(tree *object.Tree, prefix string) error
+	within = func(tree *object.Tree, prefix string) error {
+		for _, e := range tree.Entries {
+			if e.Name == "" || e.Name == "." || e.Name == ".." || strings.Contains(e.Name, "/") {
+				return ContentError(fmt.Sprintf("a file is named %q", e.Name))
+			}
+			if seen++; seen > maxEntries {
+				return ContentError(fmt.Sprintf("more than %d files", maxEntries))
+			}
+			p := prefix + e.Name
+			if err := visit(entry{path: p, mode: e.Mode, hash: e.Hash}); err != nil {
+				return err
+			}
+			if e.Mode != filemode.Dir {
+				continue
+			}
+			sub, err := object.GetTree(st, e.Hash)
+			if err != nil {
+				return err
+			}
+			if err := within(sub, p+"/"); err != nil {
+				return err
+			}
 		}
-		p := prefix + e.Name
-		if e.Mode == filemode.Submodule {
-			return nil, ContentError("submodules can't be built: " + p)
-		}
-		out = append(out, entry{path: p, mode: e.Mode, hash: e.Hash})
-		if e.Mode != filemode.Dir {
-			continue
-		}
-		sub, err := object.GetTree(st, e.Hash)
-		if err != nil {
-			return nil, err
-		}
-		within, err := list(st, sub, p+"/")
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, within...)
+		return nil
 	}
-	return out, nil
+	return within(tree, "")
 }
 
 func writeEntry(archive *tar.Writer, st *filesystem.Storage, e entry, commit *object.Commit) (err error) {

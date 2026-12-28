@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-billy/v6/osfs"
 	"golang.org/x/crypto/ssh"
@@ -102,12 +103,15 @@ var postQuantum = ssh.Config{KeyExchanges: []string{ssh.KeyExchangeMLKEM768X2551
 
 func TestOnlyGitCommands(t *testing.T) {
 	addr := serve(t, anyone)
-	client, err := dial(t, addr, postQuantum)
-	if err != nil {
-		t.Fatal(err)
+	connection := func() *ssh.Client {
+		client, err := dial(t, addr, postQuantum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
 	}
 	session := func() *ssh.Session {
-		s, err := client.NewSession()
+		s, err := connection().NewSession()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,6 +140,7 @@ func TestOnlyGitCommands(t *testing.T) {
 			t.Errorf("%q was run", command)
 		}
 	}
+	client := connection()
 	if _, err := client.Dial("tcp", "127.0.0.1:22"); err == nil {
 		t.Error("a port was forwarded")
 	}
@@ -164,5 +169,68 @@ func TestClassicalKeyExchangeRefused(t *testing.T) {
 	var negotiation *ssh.AlgorithmNegotiationError
 	if !errors.As(err, &negotiation) {
 		t.Errorf("a classical key exchange = %v, want no algorithm in common", err)
+	}
+}
+
+// One connection runs one command.
+func TestOneSessionAConnection(t *testing.T) {
+	client, err := dial(t, serve(t, anyone), postQuantum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.NewSession(); err == nil {
+		t.Error("a second session was given")
+	}
+	_ = first.Close()
+	if _, err := client.NewSession(); err == nil {
+		t.Error("a session was given after the first")
+	}
+}
+
+// A client that says nothing more is let go.
+func TestAnIdleConnectionIsClosed(t *testing.T) {
+	host, _ := signer(t)
+	ran := make(chan error, 1)
+	addr := gittest.ServeSSH(t, gitssh.Config{
+		HostKey:    host,
+		Authorized: anyone,
+		Git: func(_ context.Context, _ gitssh.Command, in io.Reader, out, _ io.Writer) error {
+			_, err := io.Copy(out, in)
+			ran <- err
+			return err
+		},
+		Idle: 200 * time.Millisecond,
+	})
+	client, err := dial(t, addr, postQuantum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Start("git-receive-pack 'app'"); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = client.Wait()
+		close(ended)
+	}()
+	for what, done := range map[string]func(){"the connection": func() { <-ended }, "its command": func() { <-ran }} {
+		waited := make(chan struct{})
+		go func() { done(); close(waited) }()
+		select {
+		case <-waited:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s goes on", what)
+		}
 	}
 }

@@ -67,6 +67,9 @@ func recipeError(name string, err error) error {
 	if nameErr := ociregistry.CheckName(name); nameErr != nil {
 		return connect.NewError(connect.CodeInvalidArgument, "services: "+nameErr.Error()).WithCause(nameErr)
 	}
+	if errors.Is(err, repos.ErrBusy) {
+		return connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+	}
 	if errors.Is(err, repos.ErrNoRecipe) || errors.Is(err, repos.ErrNoCommit) || errors.Is(err, repos.ErrNoFile) {
 		return connect.NewError(connect.CodeNotFound, err.Error()).WithCause(err)
 	}
@@ -113,21 +116,32 @@ func (s *recipeService) GetBuild(_ context.Context, req *pb.RecipeServiceGetBuil
 	if err != nil {
 		return nil, err
 	}
-	record, err := readFileOf(folder, "build")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, connect.Errorf(connect.CodeNotFound, "services: %s was never built", req.GetName())
-	}
+	build, err := buildRecord(folder)
 	if err != nil {
 		return nil, err
 	}
-	resp := &pb.RecipeServiceGetBuildResponse{Build: &pb.RecipeBuild{}}
-	if err := proto.Unmarshal(record, resp.Build); err != nil {
-		return nil, err
+	if build == nil {
+		return nil, connect.Errorf(connect.CodeNotFound, "services: %s was never built", req.GetName())
 	}
+	resp := &pb.RecipeServiceGetBuildResponse{Build: build}
 	if resp.Log, err = readFileOf(folder, "log"); err != nil {
 		return nil, err
 	}
 	return resp, nil
+}
+
+// buildRecord is the record of the last build in folder, without its log;
+// nil if there is none.
+func buildRecord(folder billy.Filesystem) (*pb.RecipeBuild, error) {
+	data, err := readFileOf(folder, "build")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	build := &pb.RecipeBuild{}
+	return build, proto.Unmarshal(data, build)
 }
 
 // replaceFile makes the file name of folder hold data, whole or not at all.

@@ -274,13 +274,13 @@ func TestDelete(t *testing.T) {
 	if names, err := into.Names(); err != nil || !slices.Equal(names, []string{"team/app"}) {
 		t.Fatalf("Names = %v, %v", names, err)
 	}
-	if err := into.Delete("team/app"); err != nil {
+	if err := into.Delete("team/app", func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if names, err := into.Names(); err != nil || len(names) != 0 {
 		t.Errorf("Names = %v, %v after Delete", names, err)
 	}
-	for what, err := range map[string]error{"Delete": into.Delete("team/app"), "Exists": into.Exists("team/app")} {
+	for what, err := range map[string]error{"Delete": into.Delete("team/app", func() error { return nil }), "Exists": into.Exists("team/app")} {
 		if !errors.Is(err, repos.ErrNoRecipe) {
 			t.Errorf("%s after Delete = %v, want ErrNoRecipe", what, err)
 		}

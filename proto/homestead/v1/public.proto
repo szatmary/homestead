@@ -1476,8 +1476,14 @@ service RecipesService {
   // no user in it, or an SSH one with no secret, is InvalidArgument; a
   // secret that doesn't exist is NotFound. Access: write.
   rpc SetSource(RecipesServiceSetSourceRequest) returns (RecipesServiceSetSourceResponse);
+  // Cancel ends the recipe's build that runs, and those queued after it, and
+  // returns once they have ended: each FAILED, its error "cancelled". The
+  // build's container is removed from the node that built. FailedPrecondition
+  // if nothing of the recipe builds. Access: write.
+  rpc Cancel(RecipesServiceCancelRequest) returns (RecipesServiceCancelResponse);
   // Delete deletes a recipe's repository and its build record. Its images
-  // stay. FailedPrecondition while it is being built. Access: write.
+  // stay. FailedPrecondition while it is being built (Cancel), pushed to or
+  // fetched. Access: write.
   rpc Delete(RecipesServiceDeleteRequest) returns (RecipesServiceDeleteResponse);
   // Deploy has every container that runs an image of the recipe's repository,
   // at any tag or digest, run its tag: it writes
@@ -1486,7 +1492,8 @@ service RecipesService {
   // WorkloadsService.Update does, with its checks. A stopped container stays
   // stopped; one that names the tag already is left as it is. NotFound if the
   // registry has no name:tag. A container that can't be saved ends the call
-  // with its error, which names it; those saved before it stay saved.
+  // with its error, which names it and those saved before it, which stay
+  // saved.
   // Access: write.
   rpc Deploy(RecipesServiceDeployRequest) returns (RecipesServiceDeployResponse);
 }
@@ -1589,6 +1596,12 @@ message RecipesServiceSetSourceRequest {
 }
 
 message RecipesServiceSetSourceResponse {}
+
+message RecipesServiceCancelRequest {
+  string name = 1;
+}
+
+message RecipesServiceCancelResponse {}
 
 message RecipesServiceDeleteRequest {
   string name = 1;

@@ -24,6 +24,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing/transport"
 	"github.com/go-git/go-git/v6/storage"
 	"github.com/go-git/go-git/v6/storage/filesystem"
+	"github.com/go-git/go-git/v6/storage/memory"
 	"github.com/go-git/go-git/v6/utils/ioutil"
 
 	"github.com/szatmary/homestead/internal/ociregistry"
@@ -45,18 +46,17 @@ const objectCacheSize = 8 * cache.MiByte
 // tag object peeled.
 type Pushed struct{ Ref, Commit string }
 
-// Repos is the repositories in a file system. A push holds its repository
-// against every other exchange with it; fetches share it.
+// Repos is the repositories in a file system.
 type Repos struct {
 	fs billy.Filesystem
 
-	mu    sync.Mutex
-	locks map[string]*sync.RWMutex // by name
+	mu           sync.Mutex
+	repositories map[string]*repository // by name
 }
 
 // New returns the repositories in fs.
 func New(fs billy.Filesystem) *Repos {
-	return &Repos{fs: fs, locks: map[string]*sync.RWMutex{}}
+	return &Repos{fs: fs, repositories: map[string]*repository{}}
 }
 
 // Serve runs one git-upload-pack or git-receive-pack (service) of the
@@ -78,50 +78,50 @@ func (r *Repos) Serve(ctx context.Context, service, name, gitProtocol string, in
 	return nil, fmt.Errorf("repos: %q is not a git service", service)
 }
 
-func (r *Repos) lock(name string) *sync.RWMutex {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	l, ok := r.locks[name]
-	if !ok {
-		l = &sync.RWMutex{}
-		r.locks[name] = l
-	}
-	return l
-}
-
 // Dir is the name of the folder of the repository name, which is one path
 // element.
 func Dir(name string) string { return strings.ReplaceAll(name, "/", "+") }
 
-// open returns the storage of the repository name, which the caller closes,
-// or ErrNoRecipe. A repository exists once it has a HEAD.
-func (r *Repos) open(name string) (*filesystem.Storage, error) {
+// exists returns nil if the repository name has a HEAD, by which it exists,
+// and ErrNoRecipe if not.
+func (r *Repos) exists(name string) error {
 	if _, err := r.fs.Stat(r.fs.Join(Dir(name), "HEAD")); errors.Is(err, fs.ErrNotExist) {
-		return nil, ErrNoRecipe
+		return ErrNoRecipe
 	} else if err != nil {
-		return nil, err
+		return err
 	}
-	return r.storage(name)
+	return nil
 }
 
-func (r *Repos) storage(name string) (*filesystem.Storage, error) {
+// open returns the storage of the repository name, which the caller closes,
+// or ErrNoRecipe.
+func (r *Repos) open(name string) (*filesystem.Storage, error) {
+	if err := r.exists(name); err != nil {
+		return nil, err
+	}
+	return r.storage(name, nil)
+}
+
+// storage returns the storage of the repository name, over its folder, as
+// wrap has it, if wrap is set.
+func (r *Repos) storage(name string, wrap func(billy.Filesystem) billy.Filesystem) (*filesystem.Storage, error) {
 	chroot, err := r.fs.Chroot(Dir(name))
 	if err != nil {
 		return nil, err
+	}
+	if wrap != nil {
+		chroot = wrap(chroot)
 	}
 	return filesystem.NewStorage(chroot, cache.NewObjectLRU(objectCacheSize)), nil
 }
 
 // create makes the repository name, unless it exists.
 func (r *Repos) create(name string) error {
-	st, err := r.open(name)
-	if err == nil {
-		return st.Close()
-	}
-	if !errors.Is(err, ErrNoRecipe) {
+	if err := r.exists(name); !errors.Is(err, ErrNoRecipe) {
 		return err
 	}
-	if st, err = r.storage(name); err != nil {
+	st, err := r.storage(name, nil)
+	if err != nil {
 		return err
 	}
 	if _, err := git.Init(st, git.WithDefaultBranch(plumbing.Main)); err != nil {
@@ -131,59 +131,92 @@ func (r *Repos) create(name string) error {
 }
 
 func (r *Repos) upload(ctx context.Context, name, gitProtocol string, in io.Reader, out io.Writer) (err error) {
-	l := r.lock(name)
-	l.RLock()
-	defer l.RUnlock()
-	st, err := r.open(name)
+	st, err := r.snapshot(name)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
-	return transport.UploadPack(ctx, st, io.NopCloser(in), ioutil.WriteNopCloser(out), &transport.UploadPackRequest{GitProtocol: gitProtocol})
+	// No delta is looked for as the pack is made: that takes several times
+	// the size of the files in memory.
+	return transport.UploadPack(ctx, st, io.NopCloser(in), ioutil.WriteNopCloser(out), &transport.UploadPackRequest{
+		GitProtocol: gitProtocol, SkipDeltaCompression: true,
+	})
+}
+
+// advertise writes to out the refs of the repository name as a push sees
+// them: those of an empty one if there is none.
+func (r *Repos) advertise(ctx context.Context, name, gitProtocol string, out io.Writer) (err error) {
+	var st storage.Storer
+	held, err := r.snapshot(name)
+	switch {
+	case errors.Is(err, ErrNoRecipe):
+		empty := memory.NewStorage()
+		if _, err := git.Init(empty, git.WithDefaultBranch(plumbing.Main)); err != nil {
+			return err
+		}
+		st = empty
+	case err != nil:
+		return err
+	default:
+		defer func() { err = errors.Join(err, held.Close()) }()
+		st = held
+	}
+	return transport.ReceivePack(ctx, st, nil, ioutil.WriteNopCloser(out), &transport.ReceivePackRequest{GitProtocol: gitProtocol, AdvertiseRefs: true})
 }
 
 // receive advertises the refs, and, once the client sends its commands, runs
-// them with the repository held. The commands carry the refs' old values, so
-// one that moved meanwhile is refused.
+// them: the repository is made then, if there is none, so that a client that
+// pushes nothing makes none. The objects are taken as they come; the lock is
+// held only while the refs change. The commands carry the refs' old values,
+// so one that moved meanwhile is refused.
 func (r *Repos) receive(ctx context.Context, name, gitProtocol string, in io.Reader, out io.Writer) (pushed []Pushed, err error) {
-	l := r.lock(name)
-	advertise := func() (err error) {
-		l.Lock()
-		defer l.Unlock()
-		if err := r.create(name); err != nil {
-			return err
-		}
-		st, err := r.open(name)
-		if err != nil {
-			return err
-		}
-		defer func() { err = errors.Join(err, st.Close()) }()
-		return transport.ReceivePack(ctx, st, nil, ioutil.WriteNopCloser(out), &transport.ReceivePackRequest{GitProtocol: gitProtocol, AdvertiseRefs: true})
-	}
-	if err := advertise(); err != nil {
+	if err := r.advertise(ctx, name, gitProtocol, out); err != nil {
 		return nil, err
 	}
-	// A client with nothing to push leaves without a word.
+	// A client with nothing to push leaves without a word, or with a flush.
 	commands := bufio.NewReader(in)
-	if _, err := commands.Peek(1); errors.Is(err, io.EOF) {
+	first, err := commands.Peek(4)
+	if len(first) == 0 && errors.Is(err, io.EOF) || string(first) == "0000" {
 		return nil, nil
-	} else if err != nil {
+	}
+	if err != nil {
 		return nil, err
 	}
-	l.Lock()
-	defer l.Unlock()
-	st, err := r.open(name)
+	done, err := r.write(name, true)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	// The lock is taken for all the refs of the push, between the hooks.
+	st, err := r.writableStorage(name, func() func() { return func() {} })
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
+	l := r.repository(name)
+	locked := false
+	unlock := func() {
+		if locked {
+			locked = false
+			l.Unlock()
+		}
+	}
+	defer unlock()
 	var peelErr error
 	err = transport.ReceivePack(ctx, st, io.NopCloser(commands), ioutil.WriteNopCloser(out), &transport.ReceivePackRequest{
 		GitProtocol: gitProtocol, StatelessRPC: true,
-		Hooks: transport.ReceivePackHooks{PostReceive: func(_ context.Context, info *transport.PostReceiveInfo) error {
-			pushed, peelErr = moved(info.Storer, info.Commands)
-			return nil
-		}},
+		Hooks: transport.ReceivePackHooks{
+			PreReceive: func(context.Context, *transport.PreReceiveInfo) error {
+				l.Lock()
+				locked = true
+				return nil
+			},
+			PostReceive: func(_ context.Context, info *transport.PostReceiveInfo) error {
+				pushed, peelErr = moved(info.Storer, info.Commands)
+				unlock() // the client is answered next
+				return nil
+			},
+		},
 	})
 	return pushed, errors.Join(err, peelErr)
 }

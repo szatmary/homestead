@@ -13,7 +13,8 @@ import (
 )
 
 // The recipe commands, which call RecipesService: recipe list, recipe
-// build, recipe log, recipe deploy, recipe source and recipe rm.
+// build, recipe log, recipe cancel, recipe deploy, recipe source and recipe
+// rm.
 
 // listRecipes is `homestead recipe list`: a row for each recipe, with where
 // its repository is and how its last build stands.
@@ -143,6 +144,25 @@ func buildFailed(build *pb.RecipeBuild) error {
 		return errors.New(build.GetError())
 	}
 	return fmt.Errorf("the build is %s", word(build.GetState()))
+}
+
+// cancelRecipe is `homestead recipe cancel NAME`: it ends the recipe's build
+// that runs, and those queued.
+func (c *invocation) cancelRecipe(args []string) error {
+	name, err := c.parse("recipe cancel", args, Operand{Name: "NAME"}, noFlags)
+	if err != nil {
+		return err
+	}
+	r, err := c.connect()
+	if err != nil {
+		return err
+	}
+	defer r.close()
+	if _, err := r.recipes.Cancel(context.Background(), &pb.RecipesServiceCancelRequest{Name: name}); err != nil {
+		return r.fail(err)
+	}
+	fmt.Fprintf(c.out, "Cancelled the build of %s.\n", name)
+	return nil
 }
 
 // deployRecipe is `homestead recipe deploy NAME TAG`: it has the containers

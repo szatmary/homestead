@@ -82,6 +82,7 @@ func (b *Builds) Queue(name, ref, commit string) *Build {
 		record:  &pb.RecipeBuild{Commit: commit, Ref: ref, State: pb.RecipeBuild_STATE_RUNNING},
 		changed: make(chan struct{}),
 	}
+	build.ctx, build.cancel = context.WithCancel(b.ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.queues[name] = append(b.queues[name], build)
@@ -101,14 +102,39 @@ func (b *Builds) Current(name string) (*Build, bool) {
 	return b.queues[name][0], true
 }
 
+// cancelled is why a build that Cancel ended failed.
+const cancelled = "cancelled"
+
+// Cancel ends the recipe's build that runs, and those queued after it, and
+// returns once each has ended, or ctx has. ok is false if there were none.
+func (b *Builds) Cancel(ctx context.Context, name string) (ok bool, err error) {
+	b.mu.Lock()
+	queue := slices.Clone(b.queues[name])
+	// The last first, so that none starts as the one before it ends.
+	for _, build := range slices.Backward(queue) {
+		build.cancel()
+	}
+	b.mu.Unlock()
+	for _, build := range queue {
+		if _, err := build.Follow(ctx, io.Discard); err != nil {
+			return true, err
+		}
+	}
+	return len(queue) > 0, nil
+}
+
 // drain runs the builds of the recipe name until none waits. There is one
 // drain of a recipe while it has a queue (Queue).
 func (b *Builds) drain(name string) {
 	for build, ok := b.Current(name); ok; {
-		if b.ctx.Err() == nil {
-			b.run(name, build)
-		} else {
+		switch {
+		case b.ctx.Err() != nil:
 			build.finish(pb.RecipeBuild_STATE_INTERRUPTED, "", nil)
+		case build.ctx.Err() != nil:
+			// Cancelled as it waited: the record kept is the one before.
+			build.finish(pb.RecipeBuild_STATE_FAILED, cancelled, timestamppb.New(b.c.Clock.Now()))
+		default:
+			b.run(name, build)
 		}
 		ended := build
 		build, ok = b.next(name)
@@ -146,7 +172,7 @@ func (b *Builds) run(name string, build *Build) {
 	var tag string
 	var platforms []string
 	if err == nil {
-		tag, platforms, err = b.plan(name, build.Record())
+		tag, platforms, err = b.plan(build.ctx, name, build.Record())
 	}
 	build.update(func(r *pb.RecipeBuild) { r.Tag, r.Platforms = tag, platforms })
 	b.save(name, build)
@@ -158,6 +184,8 @@ func (b *Builds) run(name string, build *Build) {
 	case b.ctx.Err() != nil:
 		build.finish(pb.RecipeBuild_STATE_INTERRUPTED, "", now)
 		return
+	case err != nil && build.ctx.Err() != nil:
+		build.finish(pb.RecipeBuild_STATE_FAILED, cancelled, now)
 	case err != nil:
 		build.finish(pb.RecipeBuild_STATE_FAILED, reason(err), now)
 	default:
@@ -168,10 +196,10 @@ func (b *Builds) run(name string, build *Build) {
 
 // fetch fetches the recipe, and gives build the commit its ref names.
 func (b *Builds) fetch(name string, build *Build) error {
-	if err := b.c.Repos.Fetch(b.ctx, name); err != nil {
+	if err := b.c.Repos.Fetch(build.ctx, name); err != nil {
 		return err
 	}
-	commit, _, err := b.c.Repos.Resolve(b.ctx, name, build.Record().GetRef())
+	commit, _, err := b.c.Repos.Resolve(build.ctx, name, build.Record().GetRef())
 	if err != nil {
 		return err
 	}
@@ -188,6 +216,9 @@ func (b *Builds) save(name string, build *Build) {
 
 // Build is one build, queued, running or ended.
 type Build struct {
+	ctx    context.Context // of its work: cancel ends it
+	cancel context.CancelFunc
+
 	mu      sync.Mutex
 	record  *pb.RecipeBuild
 	log     []byte // the end of the output
@@ -233,6 +264,7 @@ func (b *Build) end() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.done = true
+	b.cancel()
 	b.announce()
 }
 

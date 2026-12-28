@@ -1,7 +1,7 @@
 // Package gitssh is an SSH server of git alone: it runs git-upload-pack and
-// git-receive-pack for a client with an authorized key, and nothing else, no
-// shell, terminal, forwarding or other command. Its key exchange is
-// post-quantum.
+// git-receive-pack for a client with an authorized key, one a connection, and
+// nothing else, no shell, terminal, forwarding or other command. Its key
+// exchange is post-quantum.
 package gitssh
 
 import (
@@ -31,6 +31,9 @@ type Config struct {
 	// Git runs c over in and out, telling the client of errOut; an error it
 	// returns ends the command with status 1.
 	Git func(ctx context.Context, c Command, in io.Reader, out, errOut io.Writer) error
+	// Idle is how long a connection may pass no byte either way before it
+	// is closed; 0 for no limit.
+	Idle time.Duration
 }
 
 // handshakeLimit is how long a client has to log in.
@@ -69,6 +72,9 @@ func Serve(ctx context.Context, conn net.Conn, c Config) error {
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { _ = conn.Close() })()
 	defer conn.Close()
+	if c.Idle > 0 {
+		conn = IdleConn(conn, c.Idle)
+	}
 
 	late := time.AfterFunc(handshakeLimit, func() { _ = conn.Close() })
 	ssc, channels, requests, err := ssh.NewServerConn(conn, c.server())
@@ -81,11 +87,18 @@ func Serve(ctx context.Context, conn net.Conn, c Config) error {
 
 	var sessions sync.WaitGroup
 	defer sessions.Wait()
+	served := false
 	for opened := range channels {
 		if opened.ChannelType() != "session" {
 			_ = opened.Reject(ssh.UnknownChannelType, "git only")
 			continue
 		}
+		if served {
+			// ssh, sharing a connection, then makes another.
+			_ = opened.Reject(ssh.ResourceShortage, "one session a connection")
+			continue
+		}
+		served = true
 		channel, requests, err := opened.Accept()
 		if err != nil {
 			return fmt.Errorf("gitssh: %w", err)
@@ -168,4 +181,38 @@ func parseCommand(line string) (Command, bool) {
 		return Command{}, false
 	}
 	return Command{Service: service, Name: name}, true
+}
+
+// IdleConn returns conn, which fails its reads and writes once no byte has
+// passed either way for idle.
+func IdleConn(conn net.Conn, idle time.Duration) net.Conn {
+	c := idleConn{Conn: conn, idle: idle}
+	c.passed()
+	return c
+}
+
+type idleConn struct {
+	net.Conn
+	idle time.Duration
+}
+
+// passed starts the wait again. A connection closed has no deadline to set,
+// and says so at its next read.
+func (c idleConn) passed() { _ = c.SetDeadline(time.Now().Add(c.idle)) }
+
+func (c idleConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.passed()
+	}
+	return n, err
+}
+
+func (c idleConn) Write(p []byte) (int, error) {
+	c.passed() // a write that stalls gets the whole wait
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.passed()
+	}
+	return n, err
 }

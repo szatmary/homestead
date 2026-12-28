@@ -83,6 +83,7 @@ func (c *Cluster) sshAt(t *testing.T, n *Node, port string, signer ssh.Signer) (
 
 // gitRun is one git command under way over SSH.
 type gitRun struct {
+	client  *ssh.Client
 	session *ssh.Session
 	in      io.WriteCloser
 	out     io.Reader
@@ -95,7 +96,7 @@ func (c *Cluster) git(t *testing.T, n *Node, port, command string) (*gitRun, err
 	if err != nil {
 		return nil, err
 	}
-	r := &gitRun{}
+	r := &gitRun{client: client}
 	if r.session, err = client.NewSession(); err != nil {
 		return nil, err
 	}
@@ -128,6 +129,7 @@ func (r *gitRun) advertised() (string, error) {
 func (r *gitRun) done() error {
 	_ = r.in.Close()
 	_, _ = io.Copy(io.Discard, r.out)
+	defer r.client.Close()
 	if err := r.session.Wait(); err != nil {
 		return errors.New(err.Error() + ": " + r.errOut.String())
 	}
@@ -344,6 +346,38 @@ func TestGitPortMoves(t *testing.T) {
 				_, _, left := c.sshAt(t, n, gitPort, nil)
 				return moved == nil && left != nil
 			}, n.Name+" didn't move to the new git port")
+		}
+	})
+}
+
+// A node has so many git connections, and no more, until one ends.
+func TestGitConnectionsAreCapped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, _, w := recipesCluster(t)
+		for _, n := range []*Node{a, w} {
+			var open []*ssh.Client
+			c.Eventually(func() bool {
+				client, _, err := c.sshAt(t, n, gitPort, nil)
+				if err == nil {
+					open = append(open, client)
+				}
+				return err != nil || len(open) > 16
+			}, n.Name+" takes connections without end")
+			if len(open) != 16 {
+				t.Errorf("%s took %d connections, want 16", n.Name, len(open))
+			}
+			_ = open[0].Close()
+			c.Eventually(func() bool {
+				client, _, err := c.sshAt(t, n, gitPort, nil)
+				if err == nil {
+					open[0] = client
+				}
+				return err == nil
+			}, n.Name+" takes no connection once one ended")
+			for _, client := range open {
+				_ = client.Close()
+			}
+			synctest.Wait()
 		}
 	})
 }

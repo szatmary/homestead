@@ -253,6 +253,9 @@ func runServices(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := services.LoadFallbackRoots(); err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return services.Run(ctx, listen, services.Config{

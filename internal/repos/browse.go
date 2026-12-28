@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-git/go-git/v6/plumbing"
+	"github.com/go-git/go-git/v6/plumbing/filemode"
 	"github.com/go-git/go-git/v6/plumbing/object"
 	"github.com/go-git/go-git/v6/plumbing/storer"
 	"github.com/go-git/go-git/v6/storage/filesystem"
@@ -71,8 +72,12 @@ func (r *Repos) Names() ([]string, error) {
 }
 
 // Exists returns nil if the repository name exists, and ErrNoRecipe if not.
+// It waits for no lock, as the list of repositories must not.
 func (r *Repos) Exists(name string) error {
-	return r.read(name, func(*filesystem.Storage) error { return nil })
+	if err := ociregistry.CheckName(name); err != nil {
+		return err
+	}
+	return r.exists(name)
 }
 
 // Create makes the repository name, unless it exists.
@@ -80,28 +85,34 @@ func (r *Repos) Create(name string) error {
 	if err := ociregistry.CheckName(name); err != nil {
 		return err
 	}
-	l := r.lock(name)
+	l := r.repository(name)
 	l.Lock()
 	defer l.Unlock()
 	return r.create(name)
 }
 
-// Delete removes the repository name. HEAD, by which it exists, goes last,
-// so that a removal cut short is finished by the next.
-func (r *Repos) Delete(name string) error {
+// Delete removes the repository name, after before, which removes what else
+// is kept of it, unless a push or a fetch is writing it: ErrBusy. HEAD, by
+// which it exists, goes last, so that a removal cut short is finished by the
+// next.
+func (r *Repos) Delete(name string, before func() error) error {
 	if err := ociregistry.CheckName(name); err != nil {
 		return err
 	}
-	l := r.lock(name)
+	l := r.repository(name)
 	l.Lock()
 	defer l.Unlock()
-	dir := Dir(name)
-	head := r.fs.Join(dir, "HEAD")
-	if _, err := r.fs.Stat(head); errors.Is(err, fs.ErrNotExist) {
-		return ErrNoRecipe
-	} else if err != nil {
+	if l.writers > 0 {
+		return ErrBusy
+	}
+	if err := r.exists(name); err != nil {
 		return err
 	}
+	if err := before(); err != nil {
+		return err
+	}
+	dir := Dir(name)
+	head := r.fs.Join(dir, "HEAD")
 	var remove func(path string) error
 	remove = func(path string) error {
 		entries, err := r.fs.ReadDir(path)
@@ -152,7 +163,8 @@ func commitOf(st *filesystem.Storage, hash string) (*object.Commit, *object.Tree
 }
 
 // Files returns the files of commit, or of main for "", sorted by path, and
-// the commit listed.
+// the commit listed. A tree of more than maxEntries entries is a
+// ContentError.
 func (r *Repos) Files(name, commit string) (listed string, files []File, err error) {
 	err = r.read(name, func(st *filesystem.Storage) error {
 		found, tree, err := commitOf(st, commit)
@@ -160,8 +172,15 @@ func (r *Repos) Files(name, commit string) (listed string, files []File, err err
 			return err
 		}
 		listed = found.Hash.String()
-		return tree.Files().ForEach(func(f *object.File) error {
-			files = append(files, File{Path: f.Name, Size: uint64(f.Size)})
+		return walk(st, tree, func(e entry) error {
+			if e.mode == filemode.Dir || e.mode == filemode.Submodule {
+				return nil
+			}
+			size, err := st.EncodedObjectSize(e.hash)
+			if err != nil {
+				return err
+			}
+			files = append(files, File{Path: e.path, Size: uint64(size)})
 			return nil
 		})
 	})

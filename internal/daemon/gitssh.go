@@ -41,6 +41,16 @@ import (
 // sends, in one message.
 const gitChunk = 32 << 10
 
+const (
+	// maxGitConnections is the most connections of git over SSH a node has
+	// at a time: its own clients', and those others pass to it.
+	maxGitConnections = 16
+	// gitIdle is how long a connection may pass no byte either way. A git
+	// client says nothing while it packs what it pushes, and the server
+	// nothing while it lists what a clone gets.
+	gitIdle = 10 * time.Minute
+)
+
 // errRecipesAway is what a git client is told when the services don't
 // answer.
 var errRecipesAway = errors.New("the recipes can't be reached now")
@@ -138,10 +148,26 @@ func (c *Core) acceptGit(ctx context.Context, ln net.Listener, connections *sync
 	}
 }
 
+// gitSlot takes one of the node's maxGitConnections, which release gives
+// back.
+func (c *Core) gitSlot() (release func(), ok bool) {
+	select {
+	case c.gitSlots <- struct{}{}:
+		return func() { <-c.gitSlots }, true
+	default:
+		return nil, false
+	}
+}
+
 // gitConnection serves conn here, or passes it to the node whose copy of the
 // recipes is in charge, and closes it.
 func (c *Core) gitConnection(ctx context.Context, conn net.Conn) error {
 	defer conn.Close()
+	release, ok := c.gitSlot()
+	if !ok {
+		return fmt.Errorf("daemon: %d git connections are open already", maxGitConnections)
+	}
+	defer release()
 	route, err := c.routeToCopyInCharge(records.RecipesName)
 	switch {
 	case err != nil:
@@ -149,7 +175,7 @@ func (c *Core) gitConnection(ctx context.Context, conn net.Conn) error {
 	case route.here:
 		return c.serveSSH(ctx, conn)
 	}
-	return c.passSSH(ctx, route.owner, conn)
+	return c.passSSH(ctx, route.owner, gitssh.IdleConn(conn, gitIdle))
 }
 
 // serveSSH serves the SSH connection conn from this node's copy of the
@@ -181,7 +207,8 @@ func (c *Core) serveSSH(ctx context.Context, conn net.Conn) error {
 			}
 			return records.HasSSHKey(h.store, key)
 		},
-		Git: c.runGit,
+		Git:  c.runGit,
+		Idle: gitIdle,
 	})
 }
 
@@ -333,6 +360,11 @@ func (p peerGit) GitSSH(ctx context.Context, stream pbconnect.PeerServiceGitSSHS
 	if err != nil || !route.here {
 		return connect.NewError(connect.CodeUnavailable, "daemon: this node's copy of the recipes isn't in charge")
 	}
+	release, ok := p.core.gitSlot()
+	if !ok {
+		return connect.Errorf(connect.CodeResourceExhausted, "daemon: %d git connections are open already", maxGitConnections)
+	}
+	defer release()
 	// SSH takes a net.Conn: a pipe, one end fed from the stream.
 	near, far := net.Pipe()
 	// A Receive under way heeds no context: the stream's end, as this

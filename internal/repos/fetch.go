@@ -68,8 +68,8 @@ type Remote struct {
 	HTTP *http.Client
 }
 
-// Fetch fetches main and the tags of from into the repository name, which
-// pushes and fetches wait for, and returns the host key an SSH source
+// Fetch fetches main and the tags of from into the repository name, which it
+// holds only as each ref changes, and returns the host key an SSH source
 // showed: nil for HTTPS.
 func (r *Repos) Fetch(ctx context.Context, name string, from Remote) (hostKey ssh.PublicKey, err error) {
 	if err := ociregistry.CheckName(name); err != nil {
@@ -108,10 +108,16 @@ func (r *Repos) Fetch(ctx context.Context, name string, from Remote) (hostKey ss
 		}
 	}
 
-	l := r.lock(name)
-	l.Lock()
-	defer l.Unlock()
-	st, err := r.open(name)
+	done, err := r.write(name, false)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	l := r.repository(name)
+	st, err := r.writableStorage(name, func() func() {
+		l.Lock()
+		return l.Unlock
+	})
 	if err != nil {
 		return nil, err
 	}

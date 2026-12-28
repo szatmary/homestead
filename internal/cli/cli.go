@@ -119,6 +119,7 @@ Remote commands call the cluster's API with the token that login saves.
                                        build a recipe's main, or a git tag, into the
                                        cluster's registry, and print the build
   homestead recipe log NAME            follow a recipe's build, or print its last
+  homestead recipe cancel NAME         end a recipe's build, and those queued
   homestead recipe deploy NAME TAG     have each container of the recipe's image
                                        run TAG
   homestead recipe source NAME URL [--secret SECRET]
@@ -332,6 +333,7 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"recipe list":      c.listRecipes,
 		"recipe build":     c.buildRecipe,
 		"recipe log":       c.recipeLog,
+		"recipe cancel":    c.cancelRecipe,
 		"recipe deploy":    c.deployRecipe,
 		"recipe source":    c.sourceRecipe,
 		"recipe rm":        c.removeRecipe,

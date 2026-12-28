@@ -32,6 +32,9 @@ type Recipes interface {
 	// Queue queues a build, as recipes.Builds.Queue does, if this node
 	// leads.
 	Queue(name, ref, commit string) (*recipes.Build, error)
+	// Cancel ends the recipe's builds that this node, the leader, has, as
+	// recipes.Builds.Cancel does.
+	Cancel(ctx context.Context, name string) (ok bool, err error)
 }
 
 // recipesService is RecipesService: the image recipes, which the services in
@@ -166,6 +169,17 @@ func (s recipesService) Commits(ctx context.Context, req *pb.RecipesServiceCommi
 	})
 }
 
+func (s recipesService) Cancel(ctx context.Context, req *pb.RecipesServiceCancelRequest) (*pb.RecipesServiceCancelResponse, error) {
+	ok, err := s.recipes.Cancel(ctx, req.GetName())
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "not building")
+	}
+	return &pb.RecipesServiceCancelResponse{}, nil
+}
+
 func (s recipesService) Delete(ctx context.Context, req *pb.RecipesServiceDeleteRequest) (*pb.RecipesServiceDeleteResponse, error) {
 	if _, ok := s.recipes.Current(req.GetName()); ok {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, "building")
@@ -213,15 +227,25 @@ func (s recipesService) Deploy(ctx context.Context, req *pb.RecipesServiceDeploy
 			Name: w.Name, Version: w.Version(),
 			Source: &pb.WorkloadSource{Source: &pb.WorkloadSource_File{File: file}},
 		})
-		if e, ok := errors.AsType[*connect.Error](err); ok {
-			return nil, connect.NewError(e.Code(), w.Name+": "+e.Message()).WithCause(err)
-		}
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", w.Name, err)
+			return nil, deployFailed(w.Name, resp.Containers, err)
 		}
 		resp.Containers = append(resp.Containers, w.Name)
 	}
 	return resp, nil
+}
+
+// deployFailed is err, of the save of the container name by a Deploy that
+// had saved those of changed, which stay saved: it names them all.
+func deployFailed(name string, changed []string, err error) error {
+	after := ""
+	if len(changed) > 0 {
+		after = " (already changed: " + strings.Join(changed, ", ") + ")"
+	}
+	if e, ok := errors.AsType[*connect.Error](err); ok {
+		return connect.NewError(e.Code(), name+": "+e.Message()+after).WithCause(err)
+	}
+	return fmt.Errorf("%s: %w%s", name, err, after)
 }
 
 // checkSource returns an error unless a recipe can be fetched from url with

@@ -74,6 +74,7 @@ type stubRecipes struct{ client pbconnect.RecipeServiceClient }
 
 func (s stubRecipes) Services() (pbconnect.RecipeServiceClient, error) { return s.client, nil }
 func (stubRecipes) Current(string) (*recipes.Build, bool)              { return nil, false }
+func (stubRecipes) Cancel(context.Context, string) (bool, error)       { return false, nil }
 func (stubRecipes) Queue(string, string, string) (*recipes.Build, error) {
 	panic("no build is queued here")
 }
@@ -169,6 +170,35 @@ func TestDeployUpdatesEveryUser(t *testing.T) {
 	}
 	if got := deploy(); len(got) != 0 {
 		t.Errorf("a second Deploy = %v, want none", got)
+	}
+}
+
+// A Deploy that fails partway names the containers it had changed already.
+func TestDeployFailingPartwayNamesTheChanged(t *testing.T) {
+	reg := newRegistryFake()
+	reg.put(t, "team/app", "new", registry.OCIManifest, imageOf(blob("config", 1)))
+	n := newFakeNode(t)
+	workloads := n.service(t)
+	s := recipesService{node: n, images: imagesService{node: n, registry: reg.client()}, workloads: workloads}
+	secret, err := n.StoreSecretValue(t.Context(), "doomed", []byte("value"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Write(secret.Key, secret.Value); err != nil {
+		t.Fatal(err)
+	}
+	image := "Image=" + registry.ClusterHost + "/team/app:1.0\n"
+	for name, more := range map[string]string{"one": "", "three": "Secret=doomed,type=env,target=KEY\n", "two": ""} {
+		if _, err := workloads.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: fileSource("[Container]\n" + image + more)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := n.DeleteIf(secret.Key, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Deploy(t.Context(), &pb.RecipesServiceDeployRequest{Name: "team/app", Tag: "new"})
+	if err == nil || !strings.Contains(err.Error(), "three: ") || !strings.Contains(err.Error(), "already changed: one") {
+		t.Errorf("Deploy = %v, want it to name the container that failed and those changed", err)
 	}
 }
 

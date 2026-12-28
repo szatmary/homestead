@@ -14,10 +14,6 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/repos"
-
-	// The services' image holds the binary alone: these are the public CA
-	// certificates that an HTTPS source's is checked against.
-	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 // The recipes as a whole: their list, where each is fetched from, their
@@ -64,15 +60,12 @@ func (s *recipeService) state(name string) (*pb.RecipeState, error) {
 		return nil, err
 	}
 	state := &pb.RecipeState{Name: name, Source: source}
-	build, err := s.GetBuild(context.Background(), &pb.RecipeServiceGetBuildRequest{Name: name})
-	if connect.CodeOf(err) == connect.CodeNotFound {
-		return state, nil
-	}
+	folder, err := s.records(name)
 	if err != nil {
 		return nil, err
 	}
-	state.LastBuild = build.GetBuild()
-	return state, nil
+	state.LastBuild, err = buildRecord(folder)
+	return state, err
 }
 
 func (s *recipeService) List(context.Context, *pb.RecipeServiceListRequest) (*pb.RecipeServiceListResponse, error) {
@@ -235,17 +228,17 @@ func (s *recipeService) Delete(_ context.Context, req *pb.RecipesServiceDeleteRe
 	if err != nil {
 		return nil, err
 	}
-	if err := repositories.Exists(req.GetName()); err != nil {
-		return nil, recipeError(req.GetName(), err)
-	}
 	// The records first: a deletion cut short is called again, and the
 	// recipe is there still to delete.
-	for _, file := range []string{"build", "log", sourceFile, "."} {
-		if err := folder.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
+	err = repositories.Delete(req.GetName(), func() error {
+		for _, file := range []string{"build", "log", sourceFile, "."} {
+			if err := folder.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
 		}
-	}
-	if err := repositories.Delete(req.GetName()); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, recipeError(req.GetName(), err)
 	}
 	return &pb.RecipesServiceDeleteResponse{}, nil

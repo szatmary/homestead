@@ -35,8 +35,8 @@ const (
 )
 
 // plan returns the tag and the platforms of build.
-func (b *Builds) plan(name string, build *pb.RecipeBuild) (tag string, platforms []string, err error) {
-	if _, platforms, err = b.c.Repos.Resolve(b.ctx, name, build.GetCommit()); err != nil {
+func (b *Builds) plan(ctx context.Context, name string, build *pb.RecipeBuild) (tag string, platforms []string, err error) {
+	if _, platforms, err = b.c.Repos.Resolve(ctx, name, build.GetCommit()); err != nil {
 		return "", nil, err
 	}
 	if len(platforms) == 0 {
@@ -51,7 +51,7 @@ func (b *Builds) plan(name string, build *pb.RecipeBuild) (tag string, platforms
 			platforms = append(platforms, "linux/"+arch)
 		}
 	}
-	tag, err = b.newTag(name, BaseTag(build.GetRef(), build.GetCommit()))
+	tag, err = b.newTag(ctx, name, BaseTag(build.GetRef(), build.GetCommit()))
 	return tag, platforms, err
 }
 
@@ -67,11 +67,11 @@ func BaseTag(ref, commit string) string {
 
 // newTag returns the first of base, base-2, base-3, ... that no image of
 // name has, so that there is always a new image to deploy.
-func (b *Builds) newTag(name, base string) (string, error) {
+func (b *Builds) newTag(ctx context.Context, name, base string) (string, error) {
 	if ociregistry.CheckTag(base) != nil || strings.HasPrefix(base, BuildingPrefix) {
 		return "", fmt.Errorf("the git tag %q can't name an image", base)
 	}
-	a, err := b.call(b.ctx, http.MethodGet, name, "tags/list", "", nil)
+	a, err := b.call(ctx, http.MethodGet, name, "tags/list", "", nil)
 	if err != nil {
 		return "", err
 	}
@@ -127,20 +127,20 @@ func (b *Builds) build(name, tag string, platforms []string, build *Build) (err 
 	for _, platform := range platforms {
 		arch := strings.TrimPrefix(platform, "linux/")
 		commit := build.Record().GetCommit()
-		src, err := b.c.Repos.Archive(b.ctx, name, commit)
+		src, err := b.c.Repos.Archive(build.ctx, name, commit)
 		if err != nil {
 			return err
 		}
 		building := BuildingPrefix + arch
 		held = append(held, building)
-		digest, err := b.c.Build(b.ctx, name, building, platform, src, build)
+		digest, err := b.c.Build(build.ctx, name, building, platform, src, build)
 		if closeErr := src.Close(); err == nil {
 			err = closeErr
 		}
 		if err != nil {
 			return err
 		}
-		image, err := b.describe(name, digest)
+		image, err := b.describe(build.ctx, name, digest)
 		if err != nil {
 			return err
 		}
@@ -155,7 +155,7 @@ func (b *Builds) build(name, tag string, platforms []string, build *Build) (err 
 	if err != nil {
 		return err
 	}
-	a, err := b.call(b.ctx, http.MethodPut, name, "manifests/"+tag, registry.OCIIndex, index)
+	a, err := b.call(build.ctx, http.MethodPut, name, "manifests/"+tag, registry.OCIIndex, index)
 	if err != nil {
 		return err
 	}
@@ -166,11 +166,11 @@ func (b *Builds) build(name, tag string, platforms []string, build *Build) (err 
 }
 
 // describe reads the manifest of name's image digest, as an index names it.
-func (b *Builds) describe(name, digest string) (descriptor, error) {
+func (b *Builds) describe(ctx context.Context, name, digest string) (descriptor, error) {
 	if err := ociregistry.CheckDigest(digest); err != nil {
 		return descriptor{}, err
 	}
-	a, err := b.call(b.ctx, http.MethodGet, name, "manifests/"+digest, "", nil)
+	a, err := b.call(ctx, http.MethodGet, name, "manifests/"+digest, "", nil)
 	if err != nil {
 		return descriptor{}, err
 	}

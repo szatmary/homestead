@@ -145,6 +145,22 @@ func (c *Core) recipeConfig() recipes.Config {
 	}
 }
 
+// cancelBuilds ends the builds of the recipe name that this node, the leader,
+// runs and has queued (recipes.Builds.Cancel).
+func (c *Core) cancelBuilds(ctx context.Context, name string) (bool, error) {
+	if !c.IsLeader() {
+		return false, ErrNotLeader
+	}
+	q := &c.recipeQueue
+	q.mu.Lock()
+	builds := q.builds
+	q.mu.Unlock()
+	if builds == nil {
+		return false, nil
+	}
+	return builds.Cancel(ctx, name)
+}
+
 // buildNode returns the build machine of the CPU type arch that is this
 // node or connected to it (records.BuildNode).
 func (c *Core) buildNode(arch string) (uuid.UUID, error) {
@@ -172,6 +188,10 @@ type apiRecipes struct{ core *Core }
 
 func (a apiRecipes) Services() (pbconnect.RecipeServiceClient, error) {
 	return recipeRepository{a.core}.client()
+}
+
+func (a apiRecipes) Cancel(ctx context.Context, name string) (bool, error) {
+	return a.core.cancelBuilds(ctx, name)
 }
 
 func (a apiRecipes) Current(name string) (*recipes.Build, bool) { return a.core.currentBuild(name) }

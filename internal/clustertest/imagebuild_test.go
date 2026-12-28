@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 
@@ -304,6 +305,70 @@ func TestBuildOnANodeThatStops(t *testing.T) {
 		}
 		if got.build.GetState() != pb.RecipeBuild_STATE_FAILED || got.build.GetError() != "no "+runtime.GOARCH+" node can build" {
 			t.Errorf("a build with no node for it = %v, want it to say so", got.build)
+		}
+	})
+}
+
+// Cancel ends the build that runs and the one queued, removes the builder's
+// container on the node that built, and leaves the recipe free to be built or
+// deleted.
+func TestCancelABuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := builderCluster(t)
+		c.servesRecipes(t, w)
+		started := make(chan struct{})
+		var once sync.Once
+		b.podman.Start = func(ctx context.Context, _ podmancmd.Command) error {
+			once.Do(func() { close(started) })
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		commit, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		<-started
+		api := c.recipesAt(t, w)
+		// A queued build sends nothing until it starts or ends, so the call
+		// that asks for one doesn't return before then.
+		var queued followed
+		asked := make(chan error, 1)
+		go func() {
+			stream, err := api.Build(t.Context(), &pb.RecipesServiceBuildRequest{Name: "team/app"})
+			if err == nil {
+				defer stream.Close()
+				err = queued.receive(t, stream, "")
+			}
+			asked <- err
+		}()
+		synctest.Wait()
+		removals := func() (n int) {
+			for _, call := range b.podman.Calls() {
+				if strings.HasPrefix(call, "rm ") {
+					n++
+				}
+			}
+			return n
+		}
+		before := removals()
+		if _, err := api.Cancel(t.Context(), &pb.RecipesServiceCancelRequest{Name: "team/app"}); err != nil {
+			t.Fatalf("Cancel = %v", err)
+		}
+		synctest.Wait()
+		if removals() <= before {
+			t.Errorf("the builder's container wasn't removed: %q", b.podman.Calls())
+		}
+		if err := <-asked; err != nil {
+			t.Fatal(err)
+		}
+		if queued.build.GetState() != pb.RecipeBuild_STATE_FAILED || queued.build.GetError() != "cancelled" {
+			t.Errorf("the queued build = %v, want it cancelled", queued.build)
+		}
+		if ran := c.built(t, a, "team/app", commit); ran.GetState() != pb.RecipeBuild_STATE_FAILED || ran.GetError() != "cancelled" {
+			t.Errorf("the build that ran = %v, want it cancelled", ran)
+		}
+		wantNoImages(t, a)
+		_, err := api.Cancel(t.Context(), &pb.RecipesServiceCancelRequest{Name: "team/app"})
+		wantCode(t, "Cancel of no build", err, connect.CodeFailedPrecondition)
+		if _, err := api.Delete(t.Context(), &pb.RecipesServiceDeleteRequest{Name: "team/app"}); err != nil {
+			t.Errorf("Delete after Cancel = %v", err)
 		}
 	})
 }

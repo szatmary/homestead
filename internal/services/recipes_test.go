@@ -269,3 +269,26 @@ func TestFetchErrorHasNoSecret(t *testing.T) {
 		t.Errorf("without = %q, want %q", got, want)
 	}
 }
+
+// The list of recipes reads no build's log.
+func TestRecipesListReadsNoLog(t *testing.T) {
+	a := newTestNodes().start(t, uuid.New(), t.TempDir())
+	a.setSynced(t, recipesFolder(a.id, 1))
+	client := pbconnect.NewRecipeServiceClient(connect.NewClient(connecthttp.NewTransport(testPortClient(), a.addr)))
+	eventually(t, "the recipes are served", func() bool {
+		_, err := client.SetSource(t.Context(), &pb.RecipesServiceSetSourceRequest{Name: "app"})
+		return err == nil
+	})
+	build := &pb.RecipeBuild{Commit: "0123456789012345678901234567890123456789", State: pb.RecipeBuild_STATE_BUILT}
+	if _, err := client.PutBuild(t.Context(), &pb.RecipeServicePutBuildRequest{Name: "app", Build: build, Log: []byte("STEP 1/1\n")}); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(nodefiles.SyncedDir(a.dir, records.RecipesName), records.RecipesFolder, metaDir, "app", "log")
+	if err := os.Remove(log); err != nil {
+		t.Fatal(err)
+	}
+	list, err := client.List(t.Context(), &pb.RecipeServiceListRequest{})
+	if err != nil || len(list.GetRecipes()) != 1 || list.GetRecipes()[0].GetLastBuild().GetState() != pb.RecipeBuild_STATE_BUILT {
+		t.Errorf("List = %v, %v; want the recipe and its build", list, err)
+	}
+}

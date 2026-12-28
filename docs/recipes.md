@@ -25,6 +25,8 @@ git push homestead main
 - The cluster has one SSH host key, the same on every node, which your
   client accepts on the first connection.
 - While the cluster has no admin password, anyone can push and fetch.
+- A node takes 16 git connections at once, one git command each, and closes
+  one that is idle for 10 minutes.
 - A push that moves `main` or a tag builds it, and says where to watch.
   Other branches build nothing.
 
@@ -55,6 +57,7 @@ homestead recipe build team/app
 | `homestead recipe list`                 | Lists the recipes and their last builds.         |
 | `homestead recipe build NAME [--tag T]` | Builds `main`, or a git tag, and prints it.      |
 | `homestead recipe log NAME`             | Follows the build that runs, or shows the last.  |
+| `homestead recipe cancel NAME`          | Ends the build that runs, and those queued.      |
 | `homestead recipe deploy NAME TAG`      | Has each container of the image run `TAG`.       |
 | `homestead recipe rm NAME`              | Deletes the recipe and its history, not images.  |
 
@@ -98,4 +101,8 @@ goes on but nothing is deployed. Nothing else there changes anything.
   each step, and has no limit of CPU, memory or disk: a node whose disk
   fills also stops taking pushes. The first build on a node downloads the
   builder, 671 MB, which stays there.
+- **Git can take much memory on a leader.** A large file is held in memory
+  several times over when git sends or stores it as a change to another
+  version (measured: two versions of a 200 MB file pushed together, 418 MB
+  to take the push and 930 MB to clone). There is no limit on a push.
 - **Every store node holds every repository, with its history.**

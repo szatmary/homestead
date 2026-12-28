@@ -193,6 +193,7 @@ can't be reached; their message says why.
 | `RecipesService/Commits`   | read   | Lists the newest 100 commits of `main`.                                       |
 | `RecipesService/Log`       | read   | Follows the build that runs, or gives the last one's output and how it ended. |
 | `RecipesService/Build`     | write  | Builds `main` or a git tag, fetching a recipe from elsewhere first.           |
+| `RecipesService/Cancel`    | write  | Ends the recipe's build that runs, and those queued.                          |
 | `RecipesService/SetSource` | write  | Has a recipe fetched from a git server, or hosted by the cluster.             |
 | `RecipesService/Delete`    | write  | Deletes a recipe and its history. Its images stay.                            |
 | `RecipesService/Deploy`    | write  | Has every container of the recipe's image run the tag given.                  |
