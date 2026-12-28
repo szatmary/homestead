@@ -702,7 +702,8 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		reloadErr = r.reload(ctx, o)
 	}
 
-	// Those that use another's network last.
+	// Those that use another's network last: whose network they use has
+	// then been started, if this pass could.
 	slices.SortStableFunc(written, func(a, b Spec) int { return strings.Compare(a.NetworkOf, b.NetworkOf) })
 	for _, s := range written {
 		name, c := s.Name, r.container(s.Name)
@@ -714,12 +715,15 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		}
 		var networkSince time.Time
 		if s.NetworkOf != "" {
+			// One whose file isn't the list's, or that hasn't been restarted
+			// since it changed, may run with another network than the list's.
+			current := slices.ContainsFunc(written, func(o Spec) bool { return o.Name == s.NetworkOf }) && !r.container(s.NetworkOf).restartDue
 			u, err := r.engine.State(ctx, s.NetworkOf)
 			if err != nil {
 				o.add(c.failed(name, err.Error(), time.Time{}), fmt.Errorf("read the unit of %s: %w", s.NetworkOf, err))
 				continue
 			}
-			if !isRunning(u.Active) {
+			if !current || !isRunning(u.Active) {
 				o.add(r.hold(ctx, name, c, waitingFor(s.NetworkOf)))
 				continue
 			}

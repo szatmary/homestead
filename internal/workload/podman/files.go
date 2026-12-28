@@ -158,6 +158,11 @@ func logRecordPath(logDir, name string) string { return filepath.Join(logDir, na
 // The Header ends with q's own line ending, as the lines added do: CRLF if
 // q's first line ends so.
 //
+// Before it starts, the unit removes the container an unclean stop left, and
+// with it those that use its network: Podman's --replace removes none that
+// others depend on. Every unit does: a container that left its group, or
+// another of its name, may still have such a one.
+//
 // The storage-client mounts the container's folders, in runDir: each Local
 // folder is bound from its own mount point (nodefiles.MountPoint), and each
 // Remote folder from its share's mount point (nodefiles.ShareMountPoint),
@@ -174,8 +179,8 @@ func logRecordPath(logDir, name string) string { return filepath.Join(logDir, na
 // (withSecretFiles).
 //
 // A container in a group is on the group's network, reached there by its
-// own name; the unit makes the network first, if it isn't there. Its
-// network has no lowest unprivileged port. One that
+// own name; the unit makes the network first, if it isn't there, one that
+// reaches no other group's. Its network has no lowest unprivileged port. One that
 // uses another's network (NetworkOf) joins that container's instead, and is
 // bound to its unit: it stops when that one does, and starts after it. The
 // container's own Network= line is replaced.
@@ -223,6 +228,7 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
 		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)
 	}
+	file = quadlet.WithLine(file, "Service", "ExecStartPre", "/usr/bin/podman rm --force --depend --ignore systemd-"+filePrefix+name)
 	switch {
 	case s.NetworkOf != "":
 		file = quadlet.WithKey(file, "Container", "Network", networkOfPrefix+s.NetworkOf)
@@ -231,7 +237,7 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 	case s.Group != "":
 		network := groupNetworkPrefix + s.Group
 		file = quadlet.WithKey(file, "Container", "Network", network)
-		file = quadlet.WithLine(file, "Service", "ExecStartPre", "/usr/bin/podman network create --ignore "+network)
+		file = quadlet.WithLine(file, "Service", "ExecStartPre", "/usr/bin/podman network create --ignore --opt isolate=true "+network)
 	}
 	file = withSecretFiles(file, s, binary, dataDir, runDir)
 	for _, d := range devs {

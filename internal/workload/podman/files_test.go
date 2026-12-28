@@ -571,7 +571,7 @@ func TestRenderOneSecretAtTwoPaths(t *testing.T) {
 	got := renderSecrets(s)
 	dir := secretRun + "/secrets/app1/"
 	pre := "ExecStartPre=/usr/bin/homestead secret-file --data-dir /var/lib/homestead team/key " + dir
-	if want := []string{pre + "0-" + name + " 0400", pre + "1-" + name + " 0644"}; !slices.Equal(linesStarting(got, "ExecStartPre="), want) {
+	if want := []string{pre + "0-" + name + " 0400", pre + "1-" + name + " 0644"}; !slices.Equal(linesStarting(got, "ExecStartPre=/usr/bin/homestead "), want) {
 		t.Errorf("render's ExecStartPre= lines are %q, want %q", linesStarting(got, "ExecStartPre="), want)
 	}
 	if want := []string{"Volume=" + dir + "0-" + name + ":/etc/app/key:ro,U", "Volume=" + dir + "1-" + name + ":/etc/app/copy:ro,U"}; !slices.Equal(linesStarting(got, "Volume="), want) {
@@ -596,7 +596,7 @@ func TestRenderNoSecretFiles(t *testing.T) {
 	s.Quadlet = []byte("[Container]\nImage=x\nSecret=" + workload.PodmanSecretName("team/token", "v2") + ",type=env,target=TOKEN\n")
 	s.Secrets = s.Secrets[1:]
 	got := string(renderSecrets(s))
-	for _, gone := range []string{"RuntimeDirectory", "ExecStartPre", ":ro,U"} {
+	for _, gone := range []string{"RuntimeDirectory", "secret-file", ":ro,U"} {
 		if strings.Contains(got, gone) {
 			t.Errorf("render holds %s:\n%s", gone, got)
 		}
@@ -649,7 +649,7 @@ func TestRenderGroup(t *testing.T) {
 	for _, line := range []string{
 		"Network=homestead-group-apps",
 		"PodmanArgs=--log-opt=path=/var/lib/homestead/logs/app1.log --log-opt=max-size=1mb --network-alias=app1 --sysctl=net.ipv4.ip_unprivileged_port_start=0",
-		"ExecStartPre=/usr/bin/podman network create --ignore homestead-group-apps",
+		"ExecStartPre=/usr/bin/podman network create --ignore --opt isolate=true homestead-group-apps",
 	} {
 		if n := count(got, line); n != 1 {
 			t.Errorf("render has %d lines %q, want 1:\n%s", n, line, got)
@@ -685,5 +685,22 @@ func TestRenderNetworkOf(t *testing.T) {
 	}
 	if needs, err := fileNeeds(dir, "app1"); err != nil || needs != (workload.Needs{NetworkOf: "vpn1"}) {
 		t.Errorf("fileNeeds = %+v, %v; want the network of vpn1", needs, err)
+	}
+}
+
+// Every unit first removes what an unclean stop left of its container, and
+// of those that use its network.
+func TestRenderRemovesLeftovers(t *testing.T) {
+	const rm = "ExecStartPre=/usr/bin/podman rm --force --depend --ignore systemd-homestead-app1"
+	for _, s := range []workload.Spec{
+		{Name: "app1"},
+		{Name: "app1", Group: "apps"},
+		{Name: "app1", Group: "apps", NetworkOf: "vpn1"},
+	} {
+		s.Quadlet = []byte("[Container]\nImage=x\n")
+		pre := linesStarting(render(s, testBinary, testDataDir, testRunDir, nil, 0), "ExecStartPre=")
+		if len(pre) == 0 || pre[0] != rm {
+			t.Errorf("render of %+v has %q, want %q first", s, pre, rm)
+		}
 	}
 }

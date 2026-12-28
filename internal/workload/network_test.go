@@ -1,6 +1,7 @@
 package workload_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -117,4 +118,42 @@ func TestNoListYetWaitsForTheNetwork(t *testing.T) {
 		x.wantActions("Start app1")
 		x.wantStatuses(running("app1", t0.Add(workload.PassInterval), 0), running("vpn1", t0, 0))
 	})
+}
+
+// A user of a network is held while its owner's unit isn't of the list's
+// file, though it runs: the owner is blocked on its ports, its file can't be
+// written, or it is not yet restarted with it.
+func TestNetworkOwnerNotCurrent(t *testing.T) {
+	low := member("vpn1", "")
+	low.Ports = portSpec("vpn1", 80).Ports
+	for name, tc := range map[string]struct {
+		owner workload.Spec
+		call  string // the call that fails
+	}{
+		"blocked on a low port": {owner: low},
+		"not written":           {member("vpn1", ""), "Write vpn1"},
+		"not reloaded":          {member("vpn1", ""), "Reload"},
+		"not restarted":         {member("vpn1", ""), "Restart vpn1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reconcile(t, func(x *harness) {
+				old := spec("vpn1", 0)
+				x.engine.Install(old, workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+				x.engine.Install(member("app1", "vpn1"), workload.UnitState{Found: true, Active: "active", ActiveSince: before})
+				x.engine.SetPortStart(1024)
+				if tc.call != "" {
+					x.engine.During(tc.call, failWith(errors.New("no")))
+				}
+				x.r.SetChecks(workloadtest.CanRun)
+				x.r.SetList([]workload.Spec{member("app1", "vpn1"), tc.owner})
+				x.start()
+				if u := x.engine.Unit("app1"); u.Active != "inactive" {
+					t.Errorf("app1's unit is %s, want inactive", u.Active)
+				}
+				if got := x.r.Statuses()[0]; got.State != workload.StateBlocked || got.Detail != "waiting for vpn1" {
+					t.Errorf("app1 is %v %q, want blocked, waiting for vpn1", got.State, got.Detail)
+				}
+			})
+		})
+	}
 }
