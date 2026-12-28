@@ -19,6 +19,7 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/imagebuild/imagebuildtest"
 	"github.com/szatmary/homestead/internal/ociregistry"
+	"github.com/szatmary/homestead/internal/ociregistry/ociregistrytest"
 	"github.com/szatmary/homestead/internal/podmancmd"
 	"github.com/szatmary/homestead/internal/registry"
 )
@@ -54,7 +55,7 @@ func serve(t *testing.T, h http.Handler) *http.Client {
 }
 
 func newRegistry(t *testing.T) *http.Client {
-	return serve(t, ociregistry.New(folder(t.TempDir()), clock.Real(), slog.New(slog.DiscardHandler)))
+	return serve(t, ociregistry.New(ociregistrytest.Folder(t.TempDir()), clock.Real(), slog.New(slog.DiscardHandler)))
 }
 
 // get returns what the registry answers GET path with.
@@ -208,7 +209,7 @@ func TestFailedCopyOutNamesNoImage(t *testing.T) {
 // whose mux redirects a path with ".." to where it leads.
 func TestIndexCantSteerTheDaemonsCalls(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.Handle("/v2/", ociregistry.New(folder(t.TempDir()), clock.Real(), slog.New(slog.DiscardHandler)))
+	mux.Handle("/v2/", ociregistry.New(ociregistrytest.Folder(t.TempDir()), clock.Real(), slog.New(slog.DiscardHandler)))
 	mux.HandleFunc("/elsewhere", func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("the build's index led the daemon to /elsewhere")
 		io.WriteString(w, imagebuildtest.Manifest)
