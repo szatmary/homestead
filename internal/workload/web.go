@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,7 +56,9 @@ func ProbeHTTP(ctx context.Context, t quadlet.WebTarget, name string, https bool
 		scheme = "https://"
 	}
 	// The URL gives the TLS ServerName and the Host; the dial goes to the
-	// target's address, whatever the name resolves to.
+	// target's address, whatever the name resolves to. A browser sends a host
+	// name in lower case, and a server may refuse any other.
+	name = strings.ToLower(name)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scheme+net.JoinHostPort(name, port)+t.Path, nil)
 	if err != nil {
 		return false

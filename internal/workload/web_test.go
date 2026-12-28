@@ -65,7 +65,7 @@ func TestProbeHTTP(t *testing.T) {
 	defer named.Close()
 	at := target(t, named.Listener.Addr())
 	want := fmt.Sprintf("hub1.local:%d", at.Port)
-	if !ProbeHTTP(ctx, at, "hub1.local", true) || sni != "hub1.local" || host != want {
+	if !ProbeHTTP(ctx, at, "Hub1.local", true) || sni != "hub1.local" || host != want {
 		t.Errorf("asked with ServerName %q and Host %q, want %q and %q", sni, host, "hub1.local", want)
 	}
 
