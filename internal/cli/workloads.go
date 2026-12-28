@@ -12,8 +12,8 @@ import (
 	"github.com/szatmary/homestead/internal/quadlet"
 )
 
-// The workload commands, which call WorkloadsService: workload add, workload
-// list and workload remove. A workload is a container, which the cluster runs
+// The workload commands, which call WorkloadsService: workload add, list,
+// remove, stop, start and restart. A workload is a container, which the cluster runs
 // as a number of copies, or on every node that can run it.
 
 // addWorkload is `homestead workload add FILE`: it runs the container that
@@ -104,7 +104,9 @@ func (c *invocation) listWorkloads(args []string) error {
 
 // runningSummary says how many copies of a container run: against the
 // number it wants, or, for one on every node, against the nodes it is
-// assigned; then, for each node whose copy does not run, its state and why.
+// assigned; then, for each node whose copy does not run, its state and why. A
+// stopped container is "stopped", or "stopping" while a copy still runs, and
+// a copy that stopped is no news.
 // It counts as the web page does (web/src/lib/workload.ts, runningWords).
 func runningSummary(w *pb.Workload) string {
 	running := 0
@@ -114,12 +116,20 @@ func runningSummary(w *pb.Workload) string {
 			running++
 			continue
 		}
+		if w.GetStopped() && n.GetState() == pb.WorkloadState_WORKLOAD_STATE_STOPPED {
+			continue
+		}
 		fmt.Fprintf(&s, "; %s: %s", n.GetNodeName(), plain(n.GetState()))
 		if n.GetDetail() != "" {
 			fmt.Fprintf(&s, " (%s)", n.GetDetail())
 		}
 	}
-	if w.GetFields().GetAllNodes() {
+	switch {
+	case w.GetStopped() && running > 0:
+		return "stopping" + s.String()
+	case w.GetStopped():
+		return "stopped" + s.String()
+	case w.GetFields().GetAllNodes():
 		return fmt.Sprintf("running on %d of %s%s", running, counted(len(w.GetNodes()), "node", "nodes"), s.String())
 	}
 	return fmt.Sprintf("running %d of %s%s", running, counted(int(w.GetFields().GetCopies()), "copy", "copies"), s.String())
@@ -136,7 +146,42 @@ func counted(n int, one, many string) string {
 // removeWorkload is `homestead workload remove NAME`: each node that runs a
 // copy of the container stops and removes it.
 func (c *invocation) removeWorkload(args []string) error {
-	name, err := c.parse("workload remove", args, Operand{Name: "NAME"}, noFlags)
+	return c.onWorkload("workload remove", args, "Removed", func(r *remoteCluster, name string) error {
+		_, err := r.workloads.Remove(context.Background(), &pb.WorkloadsServiceRemoveRequest{Name: name})
+		return err
+	})
+}
+
+// stopWorkload is `homestead workload stop NAME`: no node runs the container
+// until startWorkload.
+func (c *invocation) stopWorkload(args []string) error {
+	return c.onWorkload("workload stop", args, "Stopped", func(r *remoteCluster, name string) error {
+		_, err := r.workloads.Stop(context.Background(), &pb.WorkloadsServiceStopRequest{Name: name})
+		return err
+	})
+}
+
+// startWorkload is `homestead workload start NAME`, which undoes stopWorkload.
+func (c *invocation) startWorkload(args []string) error {
+	return c.onWorkload("workload start", args, "Started", func(r *remoteCluster, name string) error {
+		_, err := r.workloads.Start(context.Background(), &pb.WorkloadsServiceStartRequest{Name: name})
+		return err
+	})
+}
+
+// restartWorkload is `homestead workload restart NAME`: each node that runs a
+// copy of the container restarts it.
+func (c *invocation) restartWorkload(args []string) error {
+	return c.onWorkload("workload restart", args, "Restarted", func(r *remoteCluster, name string) error {
+		_, err := r.workloads.Restart(context.Background(), &pb.WorkloadsServiceRestartRequest{Name: name})
+		return err
+	})
+}
+
+// onWorkload runs command, whose operand is a container's name, by call, and
+// then says what it did to the container: done, as "Removed".
+func (c *invocation) onWorkload(command string, args []string, done string, call func(r *remoteCluster, name string) error) error {
+	name, err := c.parse(command, args, Operand{Name: "NAME"}, noFlags)
 	if err != nil {
 		return err
 	}
@@ -145,9 +190,9 @@ func (c *invocation) removeWorkload(args []string) error {
 		return err
 	}
 	defer r.close()
-	if _, err := r.workloads.Remove(context.Background(), &pb.WorkloadsServiceRemoveRequest{Name: name}); err != nil {
+	if err := call(r, name); err != nil {
 		return r.fail(err)
 	}
-	fmt.Fprintf(c.out, "Removed container %s.\n", name)
+	fmt.Fprintf(c.out, "%s container %s.\n", done, name)
 	return nil
 }

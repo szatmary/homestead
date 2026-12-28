@@ -102,6 +102,12 @@ const (
 	WorkloadsServiceUpdateProcedure = "/homestead.v1.WorkloadsService/Update"
 	// WorkloadsServiceRemoveProcedure is the procedure name of the WorkloadsService's Remove RPC.
 	WorkloadsServiceRemoveProcedure = "/homestead.v1.WorkloadsService/Remove"
+	// WorkloadsServiceStopProcedure is the procedure name of the WorkloadsService's Stop RPC.
+	WorkloadsServiceStopProcedure = "/homestead.v1.WorkloadsService/Stop"
+	// WorkloadsServiceStartProcedure is the procedure name of the WorkloadsService's Start RPC.
+	WorkloadsServiceStartProcedure = "/homestead.v1.WorkloadsService/Start"
+	// WorkloadsServiceRestartProcedure is the procedure name of the WorkloadsService's Restart RPC.
+	WorkloadsServiceRestartProcedure = "/homestead.v1.WorkloadsService/Restart"
 	// WorkloadsServiceMoveProcedure is the procedure name of the WorkloadsService's Move RPC.
 	WorkloadsServiceMoveProcedure = "/homestead.v1.WorkloadsService/Move"
 	// WorkloadsServiceFieldsFromFileProcedure is the procedure name of the WorkloadsService's
@@ -1860,6 +1866,27 @@ var (
 			Procedure:  WorkloadsServiceRemoveProcedure,
 		}
 	})
+	workloadsServiceStopSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Stop"),
+			Procedure:  WorkloadsServiceStopProcedure,
+		}
+	})
+	workloadsServiceStartSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Start"),
+			Procedure:  WorkloadsServiceStartProcedure,
+		}
+	})
+	workloadsServiceRestartSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Restart"),
+			Procedure:  WorkloadsServiceRestartProcedure,
+		}
+	})
 	workloadsServiceMoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -1943,6 +1970,20 @@ type WorkloadsServiceClient interface {
 	// in the same write; Aborted if one is made as it is removed. Without,
 	// they stay, and a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
+	// Stop stops every copy of a container, until Start: no node runs one,
+	// whatever restarts, leads or changes the definition meanwhile, and a node
+	// that is away stops its copy when it is back. The container keeps its
+	// nodes, ports and devices, its folders, and its logs. On a stopped
+	// container it changes nothing. Access: write. NotFound when no container
+	// has the name.
+	Stop(context.Context, *v1.WorkloadsServiceStopRequest) (*v1.WorkloadsServiceStopResponse, error)
+	// Start undoes Stop. On a container that isn't stopped it changes nothing.
+	// Access: write. NotFound when no container has the name.
+	Start(context.Context, *v1.WorkloadsServiceStartRequest) (*v1.WorkloadsServiceStartResponse, error)
+	// Restart restarts each copy of a container once, one on a node that is
+	// away when that is back. Access: write. NotFound when no container has the
+	// name; FailedPrecondition, "X is stopped", when it is.
+	Restart(context.Context, *v1.WorkloadsServiceRestartRequest) (*v1.WorkloadsServiceRestartResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
 	// picks it; the old node removes its copy when it is back. Access: write.
@@ -2090,6 +2131,20 @@ type WorkloadsServiceHandler interface {
 	// in the same write; Aborted if one is made as it is removed. Without,
 	// they stay, and a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
+	// Stop stops every copy of a container, until Start: no node runs one,
+	// whatever restarts, leads or changes the definition meanwhile, and a node
+	// that is away stops its copy when it is back. The container keeps its
+	// nodes, ports and devices, its folders, and its logs. On a stopped
+	// container it changes nothing. Access: write. NotFound when no container
+	// has the name.
+	Stop(context.Context, *v1.WorkloadsServiceStopRequest) (*v1.WorkloadsServiceStopResponse, error)
+	// Start undoes Stop. On a container that isn't stopped it changes nothing.
+	// Access: write. NotFound when no container has the name.
+	Start(context.Context, *v1.WorkloadsServiceStartRequest) (*v1.WorkloadsServiceStartResponse, error)
+	// Restart restarts each copy of a container once, one on a node that is
+	// away when that is back. Access: write. NotFound when no container has the
+	// name; FailedPrecondition, "X is stopped", when it is.
+	Restart(context.Context, *v1.WorkloadsServiceRestartRequest) (*v1.WorkloadsServiceRestartResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
 	// picks it; the old node removes its copy when it is back. Access: write.
@@ -2167,6 +2222,9 @@ func RegisterWorkloadsServiceHandler(server *connect.Server, svc WorkloadsServic
 		connect.Method{Spec: workloadsServiceCreateSpec(), Handler: adapter.create},
 		connect.Method{Spec: workloadsServiceUpdateSpec(), Handler: adapter.update},
 		connect.Method{Spec: workloadsServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: workloadsServiceStopSpec(), Handler: adapter.stop},
+		connect.Method{Spec: workloadsServiceStartSpec(), Handler: adapter.start},
+		connect.Method{Spec: workloadsServiceRestartSpec(), Handler: adapter.restart},
 		connect.Method{Spec: workloadsServiceMoveSpec(), Handler: adapter.move},
 		connect.Method{Spec: workloadsServiceFieldsFromFileSpec(), Handler: adapter.fieldsFromFile},
 		connect.Method{Spec: workloadsServiceFileFromFieldsSpec(), Handler: adapter.fileFromFields},
@@ -2222,6 +2280,18 @@ func (UnimplementedWorkloadsServiceHandler) Remove(context.Context, *v1.Workload
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Remove is not implemented")
 }
 
+func (UnimplementedWorkloadsServiceHandler) Stop(context.Context, *v1.WorkloadsServiceStopRequest) (*v1.WorkloadsServiceStopResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Stop is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) Start(context.Context, *v1.WorkloadsServiceStartRequest) (*v1.WorkloadsServiceStartResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Start is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) Restart(context.Context, *v1.WorkloadsServiceRestartRequest) (*v1.WorkloadsServiceRestartResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Restart is not implemented")
+}
+
 func (UnimplementedWorkloadsServiceHandler) Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Move is not implemented")
 }
@@ -2273,6 +2343,30 @@ func (c *workloadsServiceClient) Update(ctx context.Context, req *v1.WorkloadsSe
 func (c *workloadsServiceClient) Remove(ctx context.Context, req *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error) {
 	var res v1.WorkloadsServiceRemoveResponse
 	if err := c.client.CallUnary(ctx, workloadsServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) Stop(ctx context.Context, req *v1.WorkloadsServiceStopRequest) (*v1.WorkloadsServiceStopResponse, error) {
+	var res v1.WorkloadsServiceStopResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceStopSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) Start(ctx context.Context, req *v1.WorkloadsServiceStartRequest) (*v1.WorkloadsServiceStartResponse, error) {
+	var res v1.WorkloadsServiceStartResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceStartSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) Restart(ctx context.Context, req *v1.WorkloadsServiceRestartRequest) (*v1.WorkloadsServiceRestartResponse, error) {
+	var res v1.WorkloadsServiceRestartResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceRestartSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -2366,6 +2460,42 @@ func (h workloadsServiceHandler) remove(ctx context.Context, _ connect.Spec, str
 		return err
 	}
 	res, err := h.svc.Remove(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) stop(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceStopRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Stop(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) start(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceStartRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Start(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) restart(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceRestartRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Restart(ctx, &req)
 	if err != nil {
 		return err
 	}

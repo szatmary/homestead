@@ -299,6 +299,36 @@ func TestRemoveStopsResetsThenDeletes(t *testing.T) {
 	}
 }
 
+// Uninstall stops the unit and deletes the file, and leaves the logs, with
+// their record.
+func TestUninstallKeepsTheLogs(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "homestead-a.container", Header+"\n")
+	sd := &fakeSystemd{props: map[string]map[string]any{"homestead-a.service": loadedUnit("active", "success")}}
+	e := testEngine(t, dir, sd)
+	logs := writeLogs(t, e, "a")
+	if err := writeLogRecord(e.logDir, "a", workload.LogRecord{RestartCalls: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Uninstall(t.Context(), "a"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(sd.calls, "stop homestead-a.service replace") {
+		t.Errorf("calls = %v, want a stop", sd.calls)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "homestead-a.container")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the file after Uninstall: %v, want it gone", err)
+	}
+	for _, p := range logs {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("a log after Uninstall: %v, want it kept", err)
+		}
+	}
+	if r, err := e.LogRecord("a"); err != nil || r == nil || r.RestartCalls != 2 {
+		t.Errorf("the record after Uninstall = %+v, %v; want it kept", r, err)
+	}
+}
+
 // Remove stops a unit that runs from a file since refused, which systemd
 // lists as not found, so that nothing runs on unmanaged.
 func TestRemoveStopsARunningUnitWithNoFile(t *testing.T) {

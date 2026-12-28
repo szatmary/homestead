@@ -1,7 +1,7 @@
 <!-- One container's page (spec §6.8, §5.10): its image, the image's
      platforms, and how many of its copies run, with why no more are placed
-     while fewer are than it wants, and where a copy goes if its node goes down; a
-     row for each node it is assigned, with its state, how long it has been
+     while fewer are than it wants, and where a copy goes if its node goes down;
+     Stop, Start and Restart; a row for each node it is assigned, with its state, how long it has been
      up, its restarts, links to open it, and Move for a copy that waits for
      its node; below the rows, that the image's platforms are being read, or
      why they could not be, if so; each Synced folder, with how each store
@@ -13,6 +13,7 @@
   import LogView from "../components/LogView.svelte";
   import MoveCopyDialog from "../components/MoveCopyDialog.svelte";
   import NoContainer from "../components/NoContainer.svelte";
+  import RunButtons from "../components/RunButtons.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
   import WorkloadEditor from "../components/WorkloadEditor.svelte";
   import {
@@ -94,6 +95,7 @@
       {#if goesDown !== ""}<p class="hint">{goesDown}</p>{/if}
     </div>
     <div class="buttons">
+      <RunButtons {name} stopped={workload.stopped} {workloads} />
       <button type="button" aria-expanded={showLogs} onclick={() => (showLogs = !showLogs)}>Logs</button>
       <button type="button" class="danger" onclick={() => (removing = workload)}>Remove…</button>
     </div>
@@ -211,7 +213,9 @@
 
   .buttons {
     display: flex;
-    align-items: flex-start;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    justify-content: flex-end;
     gap: 0.5rem;
   }
 

@@ -1,6 +1,7 @@
 package records
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"time"
@@ -72,6 +73,33 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 		return Workload{}, fmt.Errorf("records: workload record %q: %w", r.Key.ID, err)
 	}
 	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Remote: def.Remote, Synced: def.Synced, Devices: def.Devices, Secrets: def.Secrets, Created: w.GetCreated().AsTime()}, nil
+}
+
+// Version is the version of w's definition, as the API gives it: Stop, Start
+// and Restart write the record, and leave it as it was.
+func (w Workload) Version() string { return cmp.Or(w.Rec.GetVersion(), Version(w.Stamp)) }
+
+// WithFile returns the value of w's record with file as its definition, once
+// file passes quadlet.Check, as WorkloadValue does for a new container.
+func (w Workload) WithFile(file []byte) ([]byte, error) {
+	if _, err := quadlet.Check(w.Name, file); err != nil {
+		return nil, err
+	}
+	rec := proto.CloneOf(w.Rec)
+	rec.File, rec.Version = file, ""
+	return proto.Marshal(rec)
+}
+
+// WithRun returns the value of w's record with change made to it, which
+// leaves the definition as it is, and so its version; nil if change changes
+// nothing. Its error is change's.
+func (w Workload) WithRun(change func(*pb.WorkloadRecord) error) ([]byte, error) {
+	rec := proto.CloneOf(w.Rec)
+	if err := change(rec); err != nil || proto.Equal(rec, w.Rec) {
+		return nil, err
+	}
+	rec.Version = w.Version()
+	return proto.Marshal(rec)
 }
 
 // checkWorkload applies Check's rules of workload records to w, stored under

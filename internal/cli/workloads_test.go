@@ -20,7 +20,7 @@ type stubWorkloads struct {
 	pbconnect.UnimplementedWorkloadsServiceHandler
 	calls  *calls
 	listed []*pb.Workload
-	err    error // what Update answers, when not nil
+	err    error // what Update and Restart answer, when not nil
 	// ignored are the lines Create and Update report as ignored.
 	ignored []*pb.WorkloadProblem
 }
@@ -46,6 +46,24 @@ func (s stubWorkloads) Update(_ context.Context, req *pb.WorkloadsServiceUpdateR
 func (s stubWorkloads) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
 	s.calls.add("Remove " + req.GetName())
 	return &pb.WorkloadsServiceRemoveResponse{}, nil
+}
+
+func (s stubWorkloads) Stop(_ context.Context, req *pb.WorkloadsServiceStopRequest) (*pb.WorkloadsServiceStopResponse, error) {
+	s.calls.add("Stop " + req.GetName())
+	return &pb.WorkloadsServiceStopResponse{}, nil
+}
+
+func (s stubWorkloads) Start(_ context.Context, req *pb.WorkloadsServiceStartRequest) (*pb.WorkloadsServiceStartResponse, error) {
+	s.calls.add("Start " + req.GetName())
+	return &pb.WorkloadsServiceStartResponse{}, nil
+}
+
+func (s stubWorkloads) Restart(_ context.Context, req *pb.WorkloadsServiceRestartRequest) (*pb.WorkloadsServiceRestartResponse, error) {
+	s.calls.add("Restart " + req.GetName())
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &pb.WorkloadsServiceRestartResponse{}, nil
 }
 
 // workloadUser is a user logged in to a stub node that serves w, and the
@@ -175,13 +193,19 @@ func TestWorkloadList(t *testing.T) {
 			{NodeName: "node-2", State: pb.WorkloadState_WORKLOAD_STATE_OFFLINE},
 		}},
 		{Name: "cache", Fields: &pb.WorkloadFields{Image: "redis:7", Copies: 1}, Nodes: running},
+		{Name: "off", Stopped: true, Fields: &pb.WorkloadFields{Image: "app", Copies: 1}, Nodes: []*pb.WorkloadOnNode{
+			{NodeName: "node-1", State: pb.WorkloadState_WORKLOAD_STATE_STOPPED},
+		}},
+		{Name: "ending", Stopped: true, Fields: &pb.WorkloadFields{Image: "app", Copies: 1}, Nodes: running},
 	}})
 	r := u.succeeds(t, "", "workload", "list")
 	want := "NAME    IMAGE                 NODES\n" +
 		"whoami  traefik/whoami:v1.10  running on 6 of 7 nodes; node-4: blocked (port 80 is in use)\n" +
 		"agent   busybox               running on 1 of 1 node\n" +
 		"db      postgres:17           running 0 of 3 copies; node-1: no report; node-2: offline\n" +
-		"cache   redis:7               running 1 of 1 copy\n"
+		"cache   redis:7               running 1 of 1 copy\n" +
+		"off     app                   stopped\n" +
+		"ending  app                   stopping\n"
 	if r.stdout != want {
 		t.Errorf("workload list = %q, want %q", r.stdout, want)
 	}
@@ -192,6 +216,26 @@ func TestWorkloadListWithNone(t *testing.T) {
 	r := u.succeeds(t, "", "workload", "list")
 	if want := "No containers.\n"; r.stdout != want {
 		t.Errorf("workload list = %v, want stdout %q", r, want)
+	}
+}
+
+func TestWorkloadStopStartRestart(t *testing.T) {
+	for _, tc := range []struct{ command, done, call string }{
+		{"stop", "Stopped container hello.\n", "Stop hello"},
+		{"start", "Started container hello.\n", "Start hello"},
+		{"restart", "Restarted container hello.\n", "Restart hello"},
+	} {
+		u, calls := workloadUser(t, stubWorkloads{})
+		if r := u.succeeds(t, "", "workload", tc.command, "hello"); r.stdout != tc.done {
+			t.Errorf("workload %s = %v, want stdout %q", tc.command, r, tc.done)
+		}
+		if calls.String() != tc.call {
+			t.Errorf("workload %s made the calls %q, want %q", tc.command, calls, tc.call)
+		}
+	}
+	u, _ := workloadUser(t, stubWorkloads{err: connect.NewError(connect.CodeFailedPrecondition, "hello is stopped")})
+	if r := u.run("", "workload", "restart", "hello"); r.code != 1 || !strings.Contains(r.stderr, "hello is stopped") {
+		t.Errorf("workload restart of a stopped container = %v, want exit 1 with the cluster's message", r)
 	}
 }
 

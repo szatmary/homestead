@@ -45,6 +45,7 @@ type Container struct {
 	Assigned       []uuid.UUID         // the current assignment, in order
 	Exclude        uuid.UUID           // a node that Move leaves out; uuid.Nil for none
 	Devices        []Device            // the shares its file names in Device=, in order
+	Stopped        bool                // it isn't to run: its copies stay on nodes that go away, until it is started
 }
 
 // Device is a share a container names, as the leader finds its device: on
@@ -331,10 +332,10 @@ func canTake(c Container, n Node, held map[uuid.UUID]string) bool {
 }
 
 // toMove reports whether c's copy on node n is to move: failover wants it
-// moved, as n has been disconnected for MoveAfter and c has Failover=move, or
-// Move leaves n out.
+// moved, as n has been disconnected for MoveAfter and c has Failover=move and
+// isn't stopped, or Move leaves n out.
 func toMove(c Container, n Node) bool {
-	away := c.Placement.Failover == quadlet.FailoverMove && !n.Connected && n.DisconnectedFor >= MoveAfter
+	away := !c.Stopped && c.Placement.Failover == quadlet.FailoverMove && !n.Connected && n.DisconnectedFor >= MoveAfter
 	return away || n.ID == c.Exclude
 }
 

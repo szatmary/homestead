@@ -55,6 +55,7 @@ func (engine) Needs(context.Context, string) (workload.Needs, error) {
 }
 func (engine) Write(context.Context, workload.Spec) (bool, error) { return false, errNotLinux }
 func (engine) Remove(context.Context, string) error               { return errNotLinux }
+func (engine) Uninstall(context.Context, string) error            { return errNotLinux }
 func (engine) Stop(context.Context, string) error                 { return errNotLinux }
 func (engine) FailedRun(context.Context, string, workload.UnitState) ([]string, error) {
 	return nil, errNotLinux

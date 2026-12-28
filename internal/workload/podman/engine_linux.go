@@ -260,7 +260,7 @@ func (e *engine) Write(ctx context.Context, s workload.Spec) (bool, error) {
 			return false, err
 		}
 		if refusal != nil {
-			return false, refuse(refusal, e.remove(ctx, s.Name))
+			return false, refuse(refusal, e.Uninstall(ctx, s.Name))
 		}
 	}
 	if err := os.MkdirAll(e.logDir, 0o700); err != nil {
@@ -403,7 +403,7 @@ func shareNames(shares []devices.Share) []string {
 // Remove stops the container's unit, deletes its file and its two log files,
 // and then their record.
 func (e *engine) Remove(ctx context.Context, name string) error {
-	if err := e.remove(ctx, name); err != nil {
+	if err := e.Uninstall(ctx, name); err != nil {
 		return err
 	}
 	for _, path := range []string{runLogPath(e.logDir, name), containerLogPath(e.logDir, name), logRecordPath(e.logDir, name)} {
@@ -414,9 +414,9 @@ func (e *engine) Remove(ctx context.Context, name string) error {
 	return nil
 }
 
-// remove stops the container's unit and deletes its file, if Homestead wrote
-// it.
-func (e *engine) remove(ctx context.Context, name string) error {
+// Uninstall stops the container's unit and deletes its file, if Homestead
+// wrote it.
+func (e *engine) Uninstall(ctx context.Context, name string) error {
 	if _, err := ownFile(filepath.Join(e.dir, fileName(name))); err != nil {
 		return err // not Homestead's: its unit is not either
 	}

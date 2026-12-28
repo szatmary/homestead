@@ -988,6 +988,14 @@ func TestViewWaitingForNode(t *testing.T) {
 		}
 	}
 
+	// Stopped, it waits for nothing.
+	if _, err := s.Stop(t.Context(), &pb.WorkloadsServiceStopRequest{Name: "stays"}); err != nil {
+		t.Fatal(err)
+	}
+	if row := list(t, s).GetWorkloads()[1].GetNodes()[0]; row.GetDetail() != "" {
+		t.Errorf("a stopped container's row says %q, want nothing", row.GetDetail())
+	}
+
 	// Connected, the node's own report stands.
 	n.hear(away, membership.Report{Workloads: []workload.Status{{Name: "stays", State: workload.StateRunning}}})
 	if row := list(t, s).GetWorkloads()[1].GetNodes()[0]; row.GetDetail() != "" || row.GetState() != pb.WorkloadState_WORKLOAD_STATE_RUNNING {
@@ -1412,6 +1420,70 @@ func TestUpdateKeepsCreated(t *testing.T) {
 	second, _, err := records.WorkloadNamed(n.st, "hello")
 	if err != nil || !second.Created.Equal(start) {
 		t.Errorf("created after Update = %v, %v; want the first, %v", second.Created, err, start)
+	}
+}
+
+// Stop holds through an edit, until Start; it and Restart leave the
+// container's version, so that an editor open meanwhile still saves. A call
+// that changes nothing writes nothing.
+func TestStopStartRestart(t *testing.T) {
+	n := newFakeNode(t)
+	s := n.service(t)
+	version := create(t, s, "hello", string(examples.Hello()))
+	stop := func() error {
+		_, err := s.Stop(t.Context(), &pb.WorkloadsServiceStopRequest{Name: "hello"})
+		return err
+	}
+	startIt := func() error {
+		_, err := s.Start(t.Context(), &pb.WorkloadsServiceStartRequest{Name: "hello"})
+		return err
+	}
+	restart := func() error {
+		_, err := s.Restart(t.Context(), &pb.WorkloadsServiceRestartRequest{Name: "hello"})
+		return err
+	}
+	// want checks the container after call, which writes the store or not.
+	want := func(what string, call func() error, writes, stopped bool, restarts uint64) {
+		t.Helper()
+		before := versionAt(t, n, records.WorkloadKey("hello"))
+		if err := call(); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if wrote := versionAt(t, n, records.WorkloadKey("hello")) != before; wrote != writes {
+			t.Errorf("%s wrote the record: %v, want %v", what, wrote, writes)
+		}
+		w, _, err := records.WorkloadNamed(n.st, "hello")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w.Rec.GetStopped() != stopped || w.Rec.GetRestartCalls() != restarts {
+			t.Errorf("after %s, the record is stopped %v, with %d restarts; want %v, %d", what, w.Rec.GetStopped(), w.Rec.GetRestartCalls(), stopped, restarts)
+		}
+		if got := list(t, s).GetWorkloads()[0]; got.GetStopped() != stopped || got.GetVersion() != version {
+			t.Errorf("after %s, List has stopped %v at version %q, want %v at %q", what, got.GetStopped(), got.GetVersion(), stopped, version)
+		}
+	}
+	want("Start of a running container", startIt, false, false, 0)
+	want("Restart", restart, true, false, 1)
+	want("another Restart", restart, true, false, 2)
+	want("Stop", stop, true, true, 2)
+	want("another Stop", stop, false, true, 2)
+	wantCode(t, "Restart of a stopped container", restart(), connect.CodeFailedPrecondition, "hello is stopped")
+	want("an Update", func() error {
+		resp, err := s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "hello", Version: version, Source: fileSource(whoami)})
+		if resp.GetVersion() == version {
+			t.Error("the Update kept the version")
+		}
+		version = resp.GetVersion()
+		return err
+	}, true, true, 2)
+	want("Start", startIt, true, false, 2)
+
+	if _, err := s.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	for what, call := range map[string]func() error{"Stop": stop, "Start": startIt, "Restart": restart} {
+		wantCode(t, what+" of no container", call(), connect.CodeNotFound, "no container is called hello")
 	}
 }
 

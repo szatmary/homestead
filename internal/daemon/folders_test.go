@@ -599,6 +599,23 @@ func TestMountErasesMarkedFolders(t *testing.T) {
 	wantFolders(t, true, kept)
 }
 
+// A stopped container's folders aren't mounted, and aren't deleted, though a
+// removal has marked them: the container is still there.
+func TestMountKeepsAStoppedContainersFolders(t *testing.T) {
+	core, dir := folderCore(t, clock.NewFake(start))
+	f := &fakeStorageClient{} // fails the Sync of any mount
+	serveStorageClient(t, dir, f)
+	data := localData(t, dir, "db", start)
+	writeErase(t, core, "db", start)
+	stopped := folderSpec("db")
+	stopped.Stopped = true
+	got, err := core.folders.Mount(t.Context(), []workload.Spec{stopped})
+	if err != nil || len(got) != 0 {
+		t.Errorf("Mount = %+v, %v; want no state", got, err)
+	}
+	wantFolders(t, true, data)
+}
+
 // The erase records of a worker's member list are the folders it deletes.
 func TestWorkerErasesTheFoldersItsListMarks(t *testing.T) {
 	fake := clock.NewFake(start)

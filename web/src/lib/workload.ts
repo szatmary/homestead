@@ -22,9 +22,11 @@ function wanted(w: HeldWorkload): number {
 }
 
 // How many copies run, of those the container wants: "running 2 of 3
-// copies", or, for one on every node, "running on 5 of 6 nodes".
+// copies", or, for one on every node, "running on 5 of 6 nodes"; or that the
+// container is stopped, or stopping while a copy still runs.
 export function runningWords(w: HeldWorkload): string {
   const running = runningOn(w);
+  if (w.stopped) return running > 0 ? "stopping" : "stopped";
   const of = wanted(w);
   if (w.fields.allNodes) return `running on ${running} of ${of} ${of === 1 ? "node" : "nodes"}`;
   return `running ${running} of ${of} ${of === 1 ? "copy" : "copies"}`;
@@ -35,10 +37,10 @@ export function runningWords(w: HeldWorkload): string {
 // node of a single copy, or "if a node goes down: …" for several. A copy that
 // moves goes to one of the spares the leader recorded, or "nowhere to go"
 // without one; a copy that waits "waits for it". Empty for a container on
-// every node, which no copy leaves, while no copy runs, and for a copy that
-// moves while the leader has recorded no spares.
+// every node, which no copy leaves, for a stopped one, while no copy runs, and
+// for a copy that moves while the leader has recorded no spares.
 export function ifNodeGoesDown(w: HeldWorkload): string {
-  if (w.fields.allNodes) return "";
+  if (w.fields.allNodes || w.stopped) return "";
   const [first] = w.nodes.filter((on) => on.state === WorkloadState.RUNNING);
   if (first === undefined) return "";
   const which = w.fields.copies === 1 ? first.nodeName : "a node";
@@ -133,10 +135,10 @@ interface ShortReason {
 // A node left out of the container's node list is no reason: the user chose
 // that. None while every copy is placed, running or not, as the leader then
 // gives reasons only for nodes that can't run it, and a placed copy that does
-// not run has a row that says why; and none for a container on every node,
-// whose missing copies are on its rows too.
+// not run has a row that says why; none for a container on every node, whose
+// missing copies are on its rows too; and none for a stopped one.
 export function whyShort(w: HeldWorkload): ShortReason[] {
-  if (w.fields.allNodes || w.nodes.length >= w.fields.copies) return [];
+  if (w.stopped || w.fields.allNodes || w.nodes.length >= w.fields.copies) return [];
   const listed = w.fields.nodes;
   const groups = new Map<string, string[]>();
   for (const u of w.unplaced) {

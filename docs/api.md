@@ -175,6 +175,9 @@ its copy in charge moves; their message says why.
 | `WorkloadsService/Create`         | write  | Stores a new container and its secrets, for the leader to place. At most 1 MiB in all.    |
 | `WorkloadsService/Update`         | write  | Replaces a container's definition, and the values of its secrets. At most 1 MiB in all.   |
 | `WorkloadsService/Remove`         | write  | Removes a container, and its folders and secrets if asked.                                |
+| `WorkloadsService/Stop`           | write  | Stops every copy of a container until Start, through reboots and edits.                   |
+| `WorkloadsService/Start`          | write  | Starts a stopped container again.                                                         |
+| `WorkloadsService/Restart`        | write  | Restarts each copy of a container once. Refused while it is stopped.                      |
 | `WorkloadsService/Move`           | write  | Moves a container's copy off a disconnected node.                                         |
 | `WorkloadsService/FieldsFromFile` | read   | Reads the editor's fields out of a container file.                                        |
 | `WorkloadsService/FileFromFields` | read   | Writes the container file for the editor's fields.                                        |

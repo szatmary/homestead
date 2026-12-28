@@ -157,6 +157,12 @@ describe("attention", () => {
     ]);
   });
 
+  it("leaves out a stopped container, but for a copy that can't be stopped", () => {
+    const stopped = (state: WorkloadState) => held(container("w", "w", [state], { stopped: true }));
+    expect(attention([], [stopped(WorkloadState.STOPPED), stopped(WorkloadState.RUNNING)])).toEqual([]);
+    expect(attention([], [stopped(WorkloadState.FAILED)]).map((l) => l.says)).toEqual(["failed on node-1"]);
+  });
+
   it("leaves out an every-node container's copy on an offline node, which the node's line covers", () => {
     const w = held(container("w", "w", [WorkloadState.RUNNING, WorkloadState.OFFLINE]));
     expect(attention([], [w])).toEqual([]);

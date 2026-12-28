@@ -394,6 +394,7 @@ func (c *Core) placeAll(in placementInput, move, charge moveOff) (map[string]pla
 			Platforms:      platformsFrom(rec.GetPlatforms()),
 			PlatformsKnown: rec.GetPlatformsRead() != nil,
 			Assigned:       current.Nodes,
+			Stopped:        w.Rec.GetStopped(),
 			Devices:        placementDevices(w.Devices, in.shares, in.listings, c.nodeLabel),
 		}
 		if slices.Contains(move.names, w.Name) {

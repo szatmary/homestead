@@ -25,7 +25,8 @@ interface Attention {
 // connected: an offline node's results are stale, and its line says it is
 // offline. A container gets one line, the most serious: failed, then can't
 // run, then copies not running. A starting copy counts as running, so that
-// a start does not flash a line. A container on every node wants a copy on
+// a start does not flash a line. A stopped container wants no copy. A
+// container on every node wants a copy on
 // each connected node it is assigned: an offline node's own line covers its
 // copy.
 //
@@ -57,6 +58,7 @@ function containerTrouble(w: HeldWorkload): string | null {
   if (failed.length > 0) return `failed on ${joined(failed)}`;
   const blocked = on(WorkloadState.BLOCKED);
   if (blocked.length > 0) return `can't run on ${joined(blocked)}`;
+  if (w.stopped) return null;
   const wanted = w.fields.allNodes ? w.nodes.length - on(WorkloadState.OFFLINE).length : w.fields.copies;
   if (runningOn(w) + on(WorkloadState.STARTING).length < wanted) return runningWords(w);
   return null;

@@ -277,8 +277,13 @@ func (r *Reconciler) Ports() ([]uint16, bool) {
 func (r *Reconciler) Shares() ([]devices.Share, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return sharesOf(r.list), r.listed
+}
+
+// sharesOf returns the shares that list names, as Shares does.
+func sharesOf(list []Spec) []devices.Share {
 	var shares []devices.Share
-	for _, s := range r.list {
+	for _, s := range list {
 		for _, d := range s.Devices {
 			if !slices.ContainsFunc(shares, func(o devices.Share) bool { return o.Name == d.Name }) {
 				shares = append(shares, d)
@@ -286,31 +291,31 @@ func (r *Reconciler) Shares() ([]devices.Share, bool) {
 		}
 	}
 	slices.SortFunc(shares, func(a, b devices.Share) int { return strings.Compare(a.Name, b.Name) })
-	return shares, r.listed
+	return shares
 }
 
 // LowPortsCheck is the Doctor's check of the current list's ports against
-// this node's limit (LowPorts).
+// this node's limit (LowPorts), but for the stopped containers'.
 func (r *Reconciler) LowPortsCheck(ctx context.Context) doctor.Check {
 	r.mu.Lock()
 	list := r.list
 	r.mu.Unlock()
-	return LowPorts(list, r.portStart(ctx))
+	return LowPorts(toRun(list), r.portStart(ctx))
 }
 
 // DevicesCheck is the Doctor's check of the devices the current list's
-// containers use (Engine.DevicesCheck); shown is false if they use none. A
-// failure names the containers that use a share that fails, sorted: those
-// alone are held back.
+// containers use (Engine.DevicesCheck), but for the stopped ones; shown is
+// false if they use none. A failure names the containers that use a share
+// that fails, sorted: those alone are held back.
 func (r *Reconciler) DevicesCheck(ctx context.Context) (check doctor.Check, shown bool) {
-	shares, _ := r.Shares()
-	check, failing, shown := r.engine.DevicesCheck(ctx, shares)
+	r.mu.Lock()
+	list := toRun(r.list)
+	r.mu.Unlock()
+	check, failing, shown := r.engine.DevicesCheck(ctx, sharesOf(list))
 	if check.OK || len(failing) == 0 {
 		return check, shown
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, s := range r.list {
+	for _, s := range list {
 		if slices.ContainsFunc(s.Devices, func(d devices.Share) bool { return slices.Contains(failing, d.Name) }) {
 			check.Containers = append(check.Containers, s.Name)
 		}
@@ -419,15 +424,21 @@ func (r *Reconciler) logSecrets(name string) logSecrets {
 }
 
 // readLogRecord takes in what is kept beside the log files of the container
-// name, and returns whether they may hold another container's lines, or
-// other values, than want says: a start is owed then.
+// name, and returns whether a start is owed: they may hold another
+// container's lines, or other values, than want says, or are of a run begun
+// before the last restart the user called for. Files with no record were
+// made before records were kept, or there are none: the start that gives them
+// one is owed only for a restart.
 func (r *Reconciler) readLogRecord(name string, want LogRecord) (owed bool, err error) {
 	files, err := r.engine.LogRecord(name)
 	r.updateLogRun(name, func(l *logRun) { l.files, l.unread = files, err != nil })
 	if err != nil {
 		return false, fmt.Errorf("read what its logs are of: %w", err)
 	}
-	return files != nil && !files.equal(want), nil
+	if files == nil {
+		return want.RestartCalls > 0, nil
+	}
+	return !files.equal(want) || files.RestartCalls != want.RestartCalls, nil
 }
 
 // updateLogRun changes what LogSecrets says of the container name.
@@ -463,7 +474,7 @@ func (r *Reconciler) pass(ctx context.Context) {
 		return
 	}
 	if check, blocked := doctor.Blocking(checks); blocked {
-		r.report(r.blocked(list, check))
+		r.report(r.blocked(ctx, list, check))
 		return
 	}
 	r.refusals = sync.OnceValues(func() (Refusals, error) { return r.engine.Refusals(ctx) })
@@ -483,15 +494,24 @@ func (r *Reconciler) pass(ctx context.Context) {
 
 // blocked returns the status of each container in list on a node whose
 // failed check is check (step 2): blocked, naming the reason. With no list
-// yet, the node starts nothing, so it reports nothing.
-func (r *Reconciler) blocked(list []Spec, check doctor.Check) []Status {
+// yet, the node starts nothing, so it reports nothing. A stopped container is
+// stopped, unless its file is still there: the node can't stop it now.
+func (r *Reconciler) blocked(ctx context.Context, list []Spec, check doctor.Check) []Status {
 	detail := check.Name + ": " + check.Found
 	if check.Note {
 		detail = check.Fix
 	}
+	var installed []string
+	var err error
+	if len(toRun(list)) < len(list) {
+		installed, err = r.engine.Installed(ctx)
+	}
 	statuses := make([]Status, len(list))
 	for i, s := range list {
 		statuses[i] = Status{Name: s.Name, State: StateBlocked, Detail: detail, Restarts: r.container(s.Name).restarts}
+		if s.Stopped && err == nil && !slices.Contains(installed, s.Name) {
+			statuses[i].State, statuses[i].Detail = StateStopped, ""
+		}
 	}
 	return statuses
 }
@@ -550,10 +570,10 @@ func (r *Reconciler) waitForList(ctx context.Context, name string, c *container,
 // runList is a pass with a list (steps 3 to 5): it makes the files match
 // list, reloads the engine if any changed, or for a problem elsewhere
 // (reloadForElsewhere), then starts what should run, and reports each
-// container in list. The containers that left the list are removed before
-// the folders are mounted, so that their units stop while their folders are
-// still there, and the engine is given the list's secrets before any file is
-// written (syncSecrets). A container that names a secret the list names no
+// container in list. The containers that left the list are removed, and the
+// stopped ones uninstalled (uninstall), before the folders are mounted, so
+// that their units stop while their folders are still there, and the engine
+// is given the list's secrets before any file is written (syncSecrets). A container that names a secret the list names no
 // value ID of, or whose folders aren't ready, is stopped, and its file left
 // as it is, until the list names one, or they are (hold).
 func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
@@ -583,6 +603,12 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		}
 		r.reloadDue = true
 	}
+	for _, s := range list {
+		if s.Stopped {
+			// Files that can't be listed may be there.
+			o.add(r.uninstall(ctx, s, err != nil || slices.Contains(installed, s.Name)))
+		}
+	}
 	r.syncSecrets(ctx, list, o)
 
 	mounted, mountErr := r.storage.Mount(ctx, list)
@@ -592,7 +618,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 	written := make([]string, 0, len(list)) // the containers whose files are the list's
 	mountedSince := map[string]time.Time{}  // of each one with folders
 	recordErrs := map[string]error{}        // of each one whose readLogRecord failed
-	for _, s := range list {
+	for _, s := range toRun(list) {
 		c := r.container(s.Name)
 		c.record = new(s.logRecord())
 		if low := s.lowPorts(start); len(low) > 0 {
@@ -628,7 +654,7 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		}
 		// The last daemon may have written the file, or another and then this
 		// one again, and stopped before the restart; or the container was made
-		// again, with the same file.
+		// again, with the same file; or the user restarted it.
 		owed, err := r.readLogRecord(s.Name, *c.record)
 		if err != nil {
 			recordErrs[s.Name] = err
@@ -659,6 +685,22 @@ func (r *Reconciler) runList(ctx context.Context, list []Spec) *outcome {
 		o.add(st, cmp.Or(err, recordErrs[name]))
 	}
 	return o
+}
+
+// uninstall takes the unit of s, a stopped container, off the node, if its
+// file is installed, and returns its status. With no unit, nothing starts it,
+// on this daemon or the next, and its logs stay as their record says.
+func (r *Reconciler) uninstall(ctx context.Context, s Spec, installed bool) (Status, error) {
+	c := r.container(s.Name)
+	if installed {
+		if err := r.engine.Uninstall(ctx, s.Name); err != nil {
+			return c.failed(s.Name, err.Error(), time.Time{}), fmt.Errorf("stop it: %w", err)
+		}
+		r.reloadDue = true
+	}
+	_, err := r.readLogRecord(s.Name, s.logRecord())
+	r.updateLogRun(s.Name, func(l *logRun) { l.written, l.uses = true, s.Secrets })
+	return Status{Name: s.Name, State: StateStopped, Restarts: c.restarts}, err
 }
 
 // storageState returns the state of the folders of the container name, from

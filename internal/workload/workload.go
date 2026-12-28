@@ -37,7 +37,8 @@ const (
 	// StateStarting: its unit is activating, which includes pulling its
 	// image.
 	StateStarting
-	// StateStopped: its unit is inactive; a pass starts it.
+	// StateStopped: its unit is inactive, and a pass starts it; or the
+	// container is stopped (Spec.Stopped), and none does.
 	StateStopped
 	// StateFailed: its unit failed, or the node could not run it; the
 	// Detail says why.
@@ -87,6 +88,10 @@ type Spec struct {
 	Synced  []string           // the paths in the container of its Synced folders, in file order
 	Secrets []SecretUse        // the secrets its file names in Secret=, in file order
 	Created time.Time          // when the container was created: its Local folders, and copies of its Synced ones, are this creation's
+	Stopped bool               // it isn't to run, though the node keeps its place, folders and logs
+	// RestartCalls is how often the user has restarted it: the node restarts
+	// it once for a count its last start wasn't made at (LogRecord).
+	RestartCalls uint64
 }
 
 // LogRecord says whose lines a container's log files hold: those of the
@@ -99,6 +104,8 @@ type LogRecord struct {
 	// since that start (Engine.Write): systemd's own restart may have given
 	// the container their values, and the log files hold them.
 	Mixed bool
+	// RestartCalls is the Spec's at that start. It says nothing of the lines.
+	RestartCalls uint64
 }
 
 // MayMix says whether a file of s, in place of the one there, puts the log
@@ -106,12 +113,20 @@ type LogRecord struct {
 // one of other secrets.
 func (l *LogRecord) MayMix(s Spec) bool { return l == nil || !slices.Equal(l.Secrets, s.Secrets) }
 
+// equal says whether l and o are of the same lines.
 func (l LogRecord) equal(o LogRecord) bool {
 	return l.Created.Equal(o.Created) && slices.Equal(l.Secrets, o.Secrets) && l.Mixed == o.Mixed
 }
 
 // logRecord is the LogRecord of a start of s.
-func (s Spec) logRecord() LogRecord { return LogRecord{Created: s.Created, Secrets: s.Secrets} }
+func (s Spec) logRecord() LogRecord {
+	return LogRecord{Created: s.Created, Secrets: s.Secrets, RestartCalls: s.RestartCalls}
+}
+
+// toRun returns the containers of list that aren't stopped.
+func toRun(list []Spec) []Spec {
+	return slices.DeleteFunc(slices.Clone(list), func(s Spec) bool { return s.Stopped })
+}
 
 // SecretUse is a secret a container names: the container gets its value in
 // the environment variable Target, or, if File, in a read-only file at the
@@ -187,9 +202,10 @@ type StorageState struct {
 // Storage mounts the folders of this node's containers.
 type Storage interface {
 	// Mount has this node mount the folders of each container in list that
-	// keeps some, and unmount any other, and returns the state of each such
-	// container, by name, and of no other. Its error is the node's: none of
-	// the containers' states is known.
+	// keeps some and isn't stopped, and unmount any other, and returns the
+	// state of each such container, by name, and of no other. A stopped
+	// container's folders are kept. Its error is the node's: none of the
+	// containers' states is known.
 	Mount(ctx context.Context, list []Spec) (map[string]StorageState, error)
 }
 
@@ -305,6 +321,10 @@ type Engine interface {
 	// Remove stops the container's unit if it is not inactive, then deletes
 	// its file. It may run for several containers at once (RemoveAll).
 	Remove(ctx context.Context, name string) error
+	// Uninstall is Remove, but it keeps the container's logs and their
+	// record: once the engine reloads, nothing starts the container, not a
+	// reboot either, until its file is written again.
+	Uninstall(ctx context.Context, name string) error
 	// Stop stops the container's unit if it is not inactive, and waits for
 	// the stop to end, as Remove does before it deletes the file.
 	Stop(ctx context.Context, name string) error

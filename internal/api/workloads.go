@@ -9,7 +9,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -64,7 +63,11 @@ func (s workloadsService) Create(ctx context.Context, req *pb.WorkloadsServiceCr
 	if err != nil {
 		return nil, err
 	}
-	value, def, err := s.valueOf(name, file, s.node.Clock().Now())
+	def, err := s.definitionOf(name, file)
+	if err != nil {
+		return nil, err
+	}
+	value, err := records.WorkloadValue(name, file, s.node.Clock().Now())
 	if err != nil {
 		return nil, err
 	}
@@ -72,8 +75,8 @@ func (s workloadsService) Create(ctx context.Context, req *pb.WorkloadsServiceCr
 	if err != nil {
 		return nil, err
 	}
-	stamp, err := s.save(name, value, def, values, func(st *store.Store) ([]quadlet.SecretUse, error) {
-		return nil, nameFree(st, name)
+	stamp, err := s.save(name, def, values, func(st *store.Store) ([]byte, []quadlet.SecretUse, error) {
+		return value, nil, nameFree(st, name)
 	})
 	if err != nil {
 		return nil, err
@@ -97,8 +100,8 @@ func nameFree(st *store.Store, name string) error {
 // its secrets, only if the container is still at the version the caller
 // read: the check and the write are one step under the node's write lock
 // (save). A definition given as fields edits the stored file, which the
-// version names, so that what the fields do not name stays. An Update
-// without a version is refused: it names no read to check.
+// version names, so that what the fields do not name stays. A stopped
+// container stays stopped. An Update without a version is refused: it names no read to check.
 func (s workloadsService) Update(ctx context.Context, req *pb.WorkloadsServiceUpdateRequest) (*pb.WorkloadsServiceUpdateResponse, error) {
 	if req.GetVersion() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "version is required")
@@ -111,14 +114,14 @@ func (s workloadsService) Update(ctx context.Context, req *pb.WorkloadsServiceUp
 	if !ok {
 		return nil, noContainer(name)
 	}
-	if records.Version(w.Stamp) != req.GetVersion() {
+	if w.Version() != req.GetVersion() {
 		return nil, errChanged
 	}
 	file, err := fileOf(req.GetSource(), w.Rec.GetFile())
 	if err != nil {
 		return nil, err
 	}
-	value, def, err := s.valueOf(name, file, w.Created)
+	def, err := s.definitionOf(name, file)
 	if err != nil {
 		return nil, err
 	}
@@ -126,17 +129,18 @@ func (s workloadsService) Update(ctx context.Context, req *pb.WorkloadsServiceUp
 	if err != nil {
 		return nil, err
 	}
-	stamp, err := s.save(name, value, def, values, func(st *store.Store) ([]quadlet.SecretUse, error) {
+	stamp, err := s.save(name, def, values, func(st *store.Store) ([]byte, []quadlet.SecretUse, error) {
 		current, ok, err := records.WorkloadNamed(st, name)
 		switch {
 		case err != nil:
-			return nil, err
+			return nil, nil, err
 		case !ok:
-			return nil, noContainer(name)
-		case records.Version(current.Stamp) != req.GetVersion():
-			return nil, errChanged
+			return nil, nil, noContainer(name)
+		case current.Version() != req.GetVersion():
+			return nil, nil, errChanged
 		}
-		return current.Secrets, nil
+		value, err := current.WithFile(file)
+		return value, current.Secrets, err
 	})
 	if err != nil {
 		return nil, err
@@ -144,51 +148,46 @@ func (s workloadsService) Update(ctx context.Context, req *pb.WorkloadsServiceUp
 	return &pb.WorkloadsServiceUpdateResponse{Version: records.Version(stamp), Ignored: problemMessages(quadlet.Ignored(file))}, nil
 }
 
-// valueOf returns the value of the record of the container name, created at
-// created, whose definition is file, and what the definition says, whose
-// shares and secrets the write checks (save). A definition that breaks a
+// definitionOf returns what file, the definition of the container name, says,
+// whose shares and secrets the write checks (save). A definition that breaks a
 // rule, or whose Nodes= names a node that is no APPROVED member, or whose
-// Device= names no share, or that uses a key or value
-// quadlet.Allow refuses, is InvalidArgument. The node and device checks are
-// made here, as the container is saved, and not by records.Check: a node a
-// container names may be removed later, and a device unshared, and the
-// record must still be accepted from the other nodes then.
-func (s workloadsService) valueOf(name string, file []byte, created time.Time) ([]byte, quadlet.Definition, error) {
+// Device= names no share, or that uses a key or value quadlet.Allow refuses,
+// is InvalidArgument. The node and device checks are made here, as the
+// container is saved, and not by records.Check: a node a container names may
+// be removed later, and a device unshared, and the record must still be
+// accepted from the other nodes then.
+func (s workloadsService) definitionOf(name string, file []byte) (quadlet.Definition, error) {
 	def, err := quadlet.Check(name, file)
 	if err != nil {
-		return nil, quadlet.Definition{}, badDefinition(err)
+		return quadlet.Definition{}, badDefinition(err)
 	}
 	if err := quadlet.Allow(file, s.dataDirs...); err != nil {
-		return nil, quadlet.Definition{}, badDefinition(err)
+		return quadlet.Definition{}, badDefinition(err)
 	}
 	// The node list is read before the write, so a node removed in that
 	// window passes; that is fine, as a later removal never makes a stored
 	// record invalid.
 	nodes, err := records.Nodes(s.node.Store())
 	if err != nil {
-		return nil, quadlet.Definition{}, err
+		return quadlet.Definition{}, err
 	}
 	for _, id := range def.Placement.Nodes {
 		if !slices.ContainsFunc(nodes, func(n *pb.NodeRecord) bool {
 			return n.GetState() == pb.NodeState_NODE_STATE_APPROVED && n.GetId() == id.String()
 		}) {
-			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
+			return quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no approved node has the ID %s", id)
 		}
 	}
 	for _, share := range def.Devices {
 		_, ok, err := s.node.Store().Get(store.Key{Kind: store.KindDevice, ID: share})
 		if err != nil {
-			return nil, quadlet.Definition{}, err
+			return quadlet.Definition{}, err
 		}
 		if !ok {
-			return nil, quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no device named %s", share)
+			return quadlet.Definition{}, connect.Errorf(connect.CodeInvalidArgument, "no device named %s", share)
 		}
 	}
-	value, err := records.WorkloadValue(name, file, created)
-	if err != nil {
-		return nil, quadlet.Definition{}, badDefinition(err)
-	}
-	return value, def, nil
+	return def, nil
 }
 
 // storeValuesFor checks values, the new values of secrets that a request gives
@@ -240,19 +239,19 @@ func namesSecret(uses []quadlet.SecretUse, name string) bool {
 	return slices.ContainsFunc(uses, func(u quadlet.SecretUse) bool { return u.Name == name })
 }
 
-// save writes the record of the container name, value, whose definition is
-// def, with values, the records of the new values of its secrets, in one
-// write under the node's write lock, so that no other write comes between
-// its checks and the write: it writes only if cond, which checks the record
-// at the container's key, returns nil, and def names no share and no secret
-// that is missing (sharesExist, secretsExist). cond returns the secrets that
-// the definition def replaces names, none for a new container: each that def
+// save writes the record of the container name, whose definition is def, with
+// values, the records of the new values of its secrets, in one write under
+// the node's write lock, so that no other write comes between its checks and
+// the write: it writes only if next, which checks the record at the
+// container's key, returns no error, and def names no share and no secret
+// that is missing (sharesExist, secretsExist). next returns the record's new
+// value, and the secrets that the definition def replaces names, none for a new container: each that def
 // does not name, and no other container names, is deleted in the same write
 // (unusedSecrets). It returns the stamp of the container's record: its
 // version.
-func (s workloadsService) save(name string, value []byte, def quadlet.Definition, values []store.Record, cond func(st *store.Store) (was []quadlet.SecretUse, err error)) (hlc.Stamp, error) {
+func (s workloadsService) save(name string, def quadlet.Definition, values []store.Record, next func(st *store.Store) (value []byte, was []quadlet.SecretUse, err error)) (hlc.Stamp, error) {
 	stamps, err := s.node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
-		was, err := cond(st)
+		value, was, err := next(st)
 		if err != nil {
 			return nil, err
 		}
@@ -432,6 +431,57 @@ func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemo
 		return nil, err
 	}
 	return &pb.WorkloadsServiceRemoveResponse{}, nil
+}
+
+// Stop has no node run the container, until Start.
+func (s workloadsService) Stop(_ context.Context, req *pb.WorkloadsServiceStopRequest) (*pb.WorkloadsServiceStopResponse, error) {
+	return &pb.WorkloadsServiceStopResponse{}, s.setStopped(req.GetName(), true)
+}
+
+// Start undoes Stop.
+func (s workloadsService) Start(_ context.Context, req *pb.WorkloadsServiceStartRequest) (*pb.WorkloadsServiceStartResponse, error) {
+	return &pb.WorkloadsServiceStartResponse{}, s.setStopped(req.GetName(), false)
+}
+
+// setStopped writes whether the container name is stopped, unless its record
+// says so already.
+func (s workloadsService) setStopped(name string, stopped bool) error {
+	return s.changeRun(name, func(w *pb.WorkloadRecord) error {
+		w.Stopped = stopped
+		return nil
+	})
+}
+
+// Restart has each node of the container restart its copy, once.
+func (s workloadsService) Restart(_ context.Context, req *pb.WorkloadsServiceRestartRequest) (*pb.WorkloadsServiceRestartResponse, error) {
+	return &pb.WorkloadsServiceRestartResponse{}, s.changeRun(req.GetName(), func(w *pb.WorkloadRecord) error {
+		if w.GetStopped() {
+			return connect.Errorf(connect.CodeFailedPrecondition, "%s is stopped", req.GetName())
+		}
+		w.RestartCalls++
+		return nil
+	})
+}
+
+// changeRun makes change to the record of the container name, whose
+// definition it leaves, in one step under the node's write lock. One that
+// changes nothing writes nothing.
+func (s workloadsService) changeRun(name string, change func(*pb.WorkloadRecord) error) error {
+	_, err := s.node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
+		w, ok, err := records.WorkloadNamed(st, name)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, noContainer(name)
+		}
+		value, err := w.WithRun(change)
+		if err != nil || value == nil {
+			return nil, err
+		}
+		return []store.Record{{Key: records.WorkloadKey(name), Value: value}}, nil
+	})
+	return err
 }
 
 // Move takes the copy of a container with Failover=stay off its node, which
@@ -643,7 +693,7 @@ func showAssignment(out *pb.Workload, a records.Assignment, nodes map[string]*pb
 		if err != nil {
 			return err
 		}
-		if stay && on.State == pb.WorkloadState_WORKLOAD_STATE_OFFLINE {
+		if stay && !out.GetStopped() && on.State == pb.WorkloadState_WORKLOAD_STATE_OFFLINE {
 			on.Detail = "waiting for " + rec.GetName()
 		}
 		out.Nodes = append(out.Nodes, on)
@@ -697,12 +747,13 @@ func workloadOf(w records.Workload) (*pb.Workload, error) {
 	}
 	return &pb.Workload{
 		Name:      w.Name,
-		Version:   records.Version(w.Stamp),
+		Version:   w.Version(),
 		File:      string(w.Rec.GetFile()),
 		Fields:    fieldsMessage(f),
 		FileOnly:  settingsOf(settings),
 		OpenPorts: openPortsOf(f.Ports),
 		Ignored:   problemMessages(quadlet.Ignored(w.Rec.GetFile())),
+		Stopped:   w.Rec.GetStopped(),
 	}, nil
 }
 
@@ -785,8 +836,7 @@ func currentOf(file string) []byte {
 	return []byte(file)
 }
 
-// badDefinition returns err, an error of quadlet or records.WorkloadValue
-// for a definition, as InvalidArgument if it is the user's: Problems, which
+// badDefinition returns err, an error of quadlet for a definition, as InvalidArgument if it is the user's: Problems, which
 // it lists, or a name quadlet.CheckWorkloadName refuses (the caller checks
 // names first, and passes that error here). Any other error is a bug, and
 // is returned as it is: Internal.

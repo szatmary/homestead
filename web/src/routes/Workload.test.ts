@@ -481,6 +481,49 @@ describe("Workload", () => {
     });
   });
 
+  describe("Stop, Start and Restart", () => {
+    const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    const disabled = () => ["Stop", "Start", "Restart"].filter((name) => button(name).disabled);
+    const web = (stopped: boolean, state: WorkloadState) =>
+      viewOf(container("web", IMAGE, [state], { fields: copiesOf(IMAGE, 1), stopped }));
+
+    it("stops, restarts and starts the container, greying out what can't work", async () => {
+      const calls: string[] = [];
+      const answer = (action: string) => (req: { name: string }) => {
+        calls.push(`${action} ${req.name}`);
+        return {};
+      };
+      const feed = renderPage(web(false, RUNNING), "#/workloads/web", {
+        stop: answer("stop"),
+        start: answer("start"),
+        restart: answer("restart"),
+      });
+      await screen.findByRole("table");
+      expect(disabled()).toEqual(["Start"]);
+      await fireEvent.click(button("Restart"));
+      await vi.waitFor(() => expect(disabled()).toEqual(["Start"]));
+      await fireEvent.click(button("Stop"));
+      await vi.waitFor(() => expect(calls).toEqual(["restart web", "stop web"]));
+
+      feed.push(watchMessage(web(true, STOPPED)));
+      expect(await screen.findByText("stopped", { selector: "p" })).toBeTruthy();
+      expect(disabled()).toEqual(["Stop", "Restart"]);
+      await fireEvent.click(button("Start"));
+      await vi.waitFor(() => expect(calls).toEqual(["restart web", "stop web", "start web"]));
+    });
+
+    it("shows why the call was refused", async () => {
+      renderPage(web(false, RUNNING), "#/workloads/web", {
+        restart: () => {
+          throw new ConnectError("web is stopped", Code.FailedPrecondition);
+        },
+      });
+      await screen.findByRole("table");
+      await fireEvent.click(button("Restart"));
+      expect((await screen.findByRole("alert")).textContent).toBe("web is stopped");
+    });
+  });
+
   describe("a copy that waits for its node", () => {
     // db: two copies that wait for their node, one of them on node-2, which
     // is offline.

@@ -200,7 +200,7 @@ func (f *folderStorage) askShares(ctx context.Context) {
 }
 
 // Mount has the storage-client mount the folders of each container in list
-// that has some, and let go of every other mount, and returns the state of
+// that has some and isn't stopped, and let go of every other mount, and returns the state of
 // each such container. A container whose Local folders aren't ready to
 // mount (claimLocal), or with a Remote folder whose share can't be found,
 // or Synced folders with no copy in charge it can reach (mountOf), isn't
@@ -223,7 +223,7 @@ func (f *folderStorage) Mount(ctx context.Context, list []workload.Spec) (map[st
 	states := map[string]workload.StorageState{}
 	failing := map[string]error{}
 	for _, s := range list {
-		if len(s.Folders()) == 0 {
+		if len(s.Folders()) == 0 || s.Stopped {
 			continue
 		}
 		wait, err := f.claimLocal(s)

@@ -1219,10 +1219,15 @@ func (x *SettingRecord) GetValue() string {
 
 // WorkloadRecord is a workload's definition, stored under its name.
 type WorkloadRecord struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`       // "container"
-	File          []byte                 `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`       // the whole definition, [Homestead] included
-	Created       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"` // when the container was created; kept on update; orders placement
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Kind         string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`                                      // "container"
+	File         []byte                 `protobuf:"bytes,2,opt,name=file,proto3" json:"file,omitempty"`                                      // the whole definition, [Homestead] included
+	Created      *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created,proto3" json:"created,omitempty"`                                // when the container was created; kept on update; orders placement
+	Stopped      bool                   `protobuf:"varint,5,opt,name=stopped,proto3" json:"stopped,omitempty"`                               // no copy runs, until Start; kept on update
+	RestartCalls uint64                 `protobuf:"varint,6,opt,name=restart_calls,json=restartCalls,proto3" json:"restart_calls,omitempty"` // how often Restart was called; kept on update: each copy restarts once for a new count
+	// The definition's version, once Stop, Start or Restart has written the
+	// record since; empty when the record's own version is the definition's.
+	Version       string `protobuf:"bytes,7,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1276,6 +1281,27 @@ func (x *WorkloadRecord) GetCreated() *timestamppb.Timestamp {
 		return x.Created
 	}
 	return nil
+}
+
+func (x *WorkloadRecord) GetStopped() bool {
+	if x != nil {
+		return x.Stopped
+	}
+	return false
+}
+
+func (x *WorkloadRecord) GetRestartCalls() uint64 {
+	if x != nil {
+		return x.RestartCalls
+	}
+	return 0
+}
+
+func (x *WorkloadRecord) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
 }
 
 // AssignmentRecord is where one container runs, stored under the container's
@@ -2241,11 +2267,14 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\aexpires\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aexpires\"9\n" +
 	"\rSettingRecord\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"\x7f\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"\xd8\x01\n" +
 	"\x0eWorkloadRecord\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04file\x18\x02 \x01(\fR\x04file\x124\n" +
-	"\acreated\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\acreatedJ\x04\b\x03\x10\x04R\tplacement\"\xf6\x03\n" +
+	"\acreated\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12\x18\n" +
+	"\astopped\x18\x05 \x01(\bR\astopped\x12#\n" +
+	"\rrestart_calls\x18\x06 \x01(\x04R\frestartCalls\x12\x18\n" +
+	"\aversion\x18\a \x01(\tR\aversionJ\x04\b\x03\x10\x04R\tplacement\"\xf6\x03\n" +
 	"\x10AssignmentRecord\x12\x14\n" +
 	"\x05nodes\x18\x01 \x03(\tR\x05nodes\x124\n" +
 	"\tplatforms\x18\x02 \x03(\v2\x16.homestead.v1.PlatformR\tplatforms\x12'\n" +

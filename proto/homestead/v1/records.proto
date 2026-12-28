@@ -154,6 +154,11 @@ message WorkloadRecord {
   string kind = 1; // "container"
   bytes file = 2; // the whole definition, [Homestead] included
   google.protobuf.Timestamp created = 4; // when the container was created; kept on update; orders placement
+  bool stopped = 5; // no copy runs, until Start; kept on update
+  uint64 restart_calls = 6; // how often Restart was called; kept on update: each copy restarts once for a new count
+  // The definition's version, once Stop, Start or Restart has written the
+  // record since; empty when the record's own version is the definition's.
+  string version = 7;
 }
 
 // AssignmentRecord is where one container runs, stored under the container's

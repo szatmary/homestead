@@ -48,6 +48,19 @@ describe("runningOn", () => {
   });
 });
 
+describe("a stopped container", () => {
+  const stopped = (...states: WorkloadState[]): HeldWorkload => ({ ...held(copiesOf(IMAGE, 1), ...states), stopped: true });
+
+  it("is stopping while a copy runs, then stopped, and nothing more is said of it", () => {
+    expect(runningWords(stopped(RUNNING))).toBe("stopping");
+    expect(runningWords(stopped(STOPPED))).toBe("stopped");
+    expect(runningWords(stopped(OFFLINE))).toBe("stopped");
+    expect(ifNodeGoesDown({ ...stopped(RUNNING), fields: copiesOf(IMAGE, 1, Failover.STAY) })).toBe("");
+    const unplaced = [create(WorkloadUnplacedSchema, { nodeId: "id-1", nodeName: "node-1", reason: "offline" })];
+    expect(whyShort({ ...stopped(), unplaced })).toEqual([]);
+  });
+});
+
 describe("runningWords", () => {
   it("counts the running copies of the copies wanted", () => {
     expect(runningWords(held(copiesOf(IMAGE, 3), RUNNING, FAILED))).toBe("running 1 of 3 copies");

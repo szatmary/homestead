@@ -240,6 +240,22 @@ func TestFailoverMove(t *testing.T) {
 	wantReason(t, d, 1, "") // the container is full, so the node it left gets no row
 }
 
+// A stopped container keeps its node, however long that is away, and gives no
+// reason; started, it moves.
+func TestStoppedDoesNotMove(t *testing.T) {
+	away := node(1)
+	away.Connected, away.DisconnectedFor = false, 30*24*time.Hour
+	c := ctr("a", 0, 1)
+	c.Assigned, c.Stopped = ids(1), true
+	d := Place([]Node{away, node(2)}, []Container{c})["a"]
+	wantNodes(t, d, 1)
+	if d.Unplaced != nil {
+		t.Errorf("Unplaced = %v, want none", d.Unplaced)
+	}
+	c.Stopped = false
+	wantNodes(t, Place([]Node{away, node(2)}, []Container{c})["a"], 2)
+}
+
 func TestFailoverStay(t *testing.T) {
 	away := node(1)
 	away.Connected, away.DisconnectedFor = false, 30*24*time.Hour

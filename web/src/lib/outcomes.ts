@@ -156,6 +156,12 @@ export const UPDATE_WORKLOAD: Meanings = {
   [Code.Unavailable]: CANT_SAVE_NOW,
 };
 
+// WorkloadsService.Stop, Start and Restart. Restart's FailedPrecondition
+// message says that the container is stopped.
+export const RUN_WORKLOAD: Meanings = {
+  [Code.NotFound]: CONTAINER_GONE,
+};
+
 // WorkloadsService.Move. Its FailedPrecondition message says why: the
 // container's copies no longer wait for their node, or the node runs no copy
 // of it now or is connected again, or no other node can take the copy, with

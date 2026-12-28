@@ -55,7 +55,7 @@ type Engine struct {
 	failingShares   []string // the shares DevicesCheck fails
 	portErr         error    // what PortStart returns besides
 	logRecordErr    error    // what LogRecord returns, and nothing else
-	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "ResumeLog a", "Replaced a", "StartStorageClient", "RestartStorageClient", "Refusals"
+	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Uninstall a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "ResumeLog a", "Replaced a", "StartStorageClient", "RestartStorageClient", "Refusals"
 	during          map[string]func(ctx context.Context) error
 	devices         []devices.Device    // what Devices returns
 	secrets         map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
@@ -165,13 +165,28 @@ func (e *Engine) Remove(ctx context.Context, name string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.uninstall(name)
+	delete(e.logs, name)
+	delete(e.logRecords, name)
+	return nil
+}
+
+func (e *Engine) Uninstall(ctx context.Context, name string) error {
+	if err := e.call(ctx, "Uninstall "+name); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.uninstall(name)
+	return nil
+}
+
+// uninstall takes away the container's file and unit. e.mu is held.
+func (e *Engine) uninstall(name string) {
 	delete(e.files, name)
 	delete(e.folders, name)
 	delete(e.namesSecret, name)
 	delete(e.units, name)
-	delete(e.logs, name)
-	delete(e.logRecords, name)
-	return nil
 }
 
 // Stop leaves the unit inactive, if it is not, and the unit it was found
@@ -613,13 +628,13 @@ func NewStorage() *Storage {
 	return &Storage{states: map[string]workload.StorageState{}}
 }
 
-// Mount returns the state Set set for each container in list with folders,
-// once what During set has run; or SetErr's error. A container with folders
+// Mount returns the state Set set for each container in list with folders that
+// isn't stopped, once what During set has run; or SetErr's error. A container with folders
 // that Set did not set panics: the test met folders it did not expect.
 func (s *Storage) Mount(ctx context.Context, list []workload.Spec) (map[string]workload.StorageState, error) {
 	var names []string
 	for _, spec := range list {
-		if len(spec.Folders()) > 0 {
+		if len(spec.Folders()) > 0 && !spec.Stopped {
 			names = append(names, spec.Name)
 		}
 	}

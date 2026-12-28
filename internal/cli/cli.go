@@ -108,6 +108,9 @@ Remote commands call the cluster's API with the token that login saves.
                                        allows; replaces one of the same name
   homestead workload list              list the containers, with their state on each node
   homestead workload remove NAME       stop and remove a container on the nodes that run it
+  homestead workload stop NAME         stop a container on every node, until workload start
+  homestead workload start NAME        start a stopped container again
+  homestead workload restart NAME      restart each copy of a container
   homestead build FOLDER -t REPOSITORY:TAG [--platform linux/arm64|linux/amd64]
                                        build the folder's Containerfile, or Dockerfile,
                                        on a leader-eligible node, by default of the
@@ -290,24 +293,27 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"secret-value":   c.secretValue,
 		"secret-file":    c.secretFile,
 
-		"login":           c.login,
-		"nodes":           c.nodes,
-		"node approve":    c.approveNode,
-		"node reject":     c.rejectNode,
-		"node remove":     c.removeNode,
-		"node set":        c.setNode,
-		"secret set":      c.setSecret,
-		"secret list":     c.listSecrets,
-		"secret rm":       c.removeSecret,
-		"workload add":    c.addWorkload,
-		"workload list":   c.listWorkloads,
-		"workload remove": c.removeWorkload,
-		"build":           c.build,
-		"image list":      c.listImages,
-		"image rm":        c.removeImage,
-		"token create":    c.createToken,
-		"token list":      c.listTokens,
-		"token revoke":    c.revokeToken,
+		"login":            c.login,
+		"nodes":            c.nodes,
+		"node approve":     c.approveNode,
+		"node reject":      c.rejectNode,
+		"node remove":      c.removeNode,
+		"node set":         c.setNode,
+		"secret set":       c.setSecret,
+		"secret list":      c.listSecrets,
+		"secret rm":        c.removeSecret,
+		"workload add":     c.addWorkload,
+		"workload list":    c.listWorkloads,
+		"workload remove":  c.removeWorkload,
+		"workload stop":    c.stopWorkload,
+		"workload start":   c.startWorkload,
+		"workload restart": c.restartWorkload,
+		"build":            c.build,
+		"image list":       c.listImages,
+		"image rm":         c.removeImage,
+		"token create":     c.createToken,
+		"token list":       c.listTokens,
+		"token revoke":     c.revokeToken,
 	}
 }
 
