@@ -6,27 +6,25 @@ import (
 	"io"
 	"net/http"
 	"runtime"
-	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
 	"connectrpc.com/connect/v2"
+	"github.com/go-git/go-git/v6/plumbing"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
-	"github.com/szatmary/homestead/internal/imagebuild"
 	"github.com/szatmary/homestead/internal/imagebuild/imagebuildtest"
 	"github.com/szatmary/homestead/internal/podmancmd"
 )
 
-// Image builds (ImagesService.Build), from any node's port to the node that
-// builds, and into the cluster's registry.
+// A recipe's build, from any node's port to the node that builds, and into
+// the cluster's registry (RecipesService).
 
-// builderCluster is a cluster whose leader can't build for this machine's
-// CPU type, the one a Builder builds for, but whose other leader-eligible
-// node, b, can; and a worker, w. Its registry answers.
+// builderCluster is a cluster whose leader, of another CPU type than this
+// machine's, the one a Builder builds for, doesn't build; whose other
+// leader-eligible node, b, does; and a worker, w. Its registry answers.
 func builderCluster(t *testing.T) (c *Cluster, a, b, w *Node) {
 	t.Helper()
 	other := "amd64"
@@ -48,73 +46,56 @@ func builderCluster(t *testing.T) (c *Cluster, a, b, w *Node) {
 	c.Eventually(func() bool {
 		return pullsAt(t, a).try(http.MethodGet, "/v2/", nil, nil).status == http.StatusOK
 	}, "the registry does not answer")
+	no := false
+	if _, err := c.publicAPI(t, browserAddr, a).nodes.Update(t.Context(), &pb.NodesServiceUpdateRequest{Id: a.Core.ID().String(), Builds: &no}); err != nil {
+		t.Fatal(err)
+	}
+	c.Advance(oneRound)
 	return c, a, b, w
 }
 
-// build is a call of Build under way.
-type build struct {
-	t      *testing.T
-	stream pbconnect.ImagesServiceBuildClientStream
+// event is a build followed, to its end.
+type followed struct {
 	output string
+	build  *pb.RecipeBuild
 }
 
-// startBuild calls Build at n for team/app:1.0, on this machine's CPU type.
-func (c *Cluster) startBuild(ctx context.Context, t *testing.T, n *Node) *build {
+type events interface {
+	Receive() (*pb.BuildEvent, error)
+}
+
+// receive reads stream until the output ends with want, or, with no want,
+// to its end.
+func (f *followed) receive(t *testing.T, stream events, want string) error {
 	t.Helper()
-	stream, err := c.publicAPI(t, browserAddr, n).images.Build(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := stream.Send(&pb.ImagesServiceBuildRequest{Part: &pb.ImagesServiceBuildRequest_Image{
-		Image: &pb.ImageBuild{Repository: "team/app", Tag: "1.0", Platform: "linux/" + runtime.GOARCH},
-	}}); err != nil {
-		t.Fatal(err)
-	}
-	return &build{t: t, stream: stream}
-}
-
-func (b *build) send(tar string) {
-	b.t.Helper()
-	if err := b.stream.Send(&pb.ImagesServiceBuildRequest{Part: &pb.ImagesServiceBuildRequest_Tar{Tar: []byte(tar)}}); err != nil {
-		b.t.Fatal(err)
-	}
-}
-
-// awaitOutput receives until the output ends with want.
-func (b *build) awaitOutput(want string) {
-	b.t.Helper()
-	for !strings.HasSuffix(b.output, want) {
-		msg, err := b.stream.Receive()
-		if err != nil {
-			b.t.Fatalf("the build ended with %v after the output %q, want %q first", err, b.output, want)
-		}
-		b.output += string(msg.GetOutput())
-	}
-}
-
-// result receives until the call ends.
-func (b *build) result() (digest string, err error) {
-	for {
-		msg, err := b.stream.Receive()
-		if errors.Is(err, io.EOF) {
-			return digest, nil
+	for want == "" || !strings.HasSuffix(f.output, want) {
+		event, err := stream.Receive()
+		if errors.Is(err, io.EOF) && want == "" {
+			return nil
 		}
 		if err != nil {
-			return digest, err
+			return err
 		}
-		b.output += string(msg.GetOutput())
-		digest += msg.GetDigest()
+		f.output += string(event.GetOutput())
+		if event.GetBuild() != nil {
+			f.build = event.GetBuild()
+		}
 	}
+	return nil
 }
 
-// whole sends all of a folder, and returns the call's result.
-func (b *build) whole() (digest string, err error) {
-	b.t.Helper()
-	b.send("the folder")
-	if err := b.stream.CloseSend(); err != nil {
-		b.t.Fatal(err)
-	}
-	return b.result()
+func (c *Cluster) recipesAt(t *testing.T, n *Node) pbconnect.RecipesServiceClient {
+	t.Helper()
+	return c.publicAPI(t, browserAddr, n).recipes
+}
+
+// servesRecipes waits until n takes a fetch.
+func (c *Cluster) servesRecipes(t *testing.T, n *Node) {
+	t.Helper()
+	c.Eventually(func() bool {
+		_, err := c.fetch(t, n, gitPort, "none")
+		return err != nil && strings.Contains(err.Error(), "no such recipe")
+	}, "the recipes aren't served")
 }
 
 func wantNoImages(t *testing.T, n *Node) {
@@ -124,58 +105,131 @@ func wantNoImages(t *testing.T, n *Node) {
 	}
 }
 
-// A worker takes the call, the leader picks the node of the CPU type asked
-// for, and that node builds. The folder and the output pass all three both
-// ways at once: the output comes while the folder is still sent.
-func TestBuildThroughAWorkerRunsOnTheNodeOfItsCPUType(t *testing.T) {
+var recipeFiles = map[string]string{"Containerfile": "FROM scratch\n"}
+
+// A worker takes the calls, and the leader builds on the node of the CPU
+// type there is one of: the output comes as the build runs, and the build
+// runs on when its caller goes away. The recipe is listed with how it
+// stands, can't be deleted while it builds, and keeps its image once it is.
+func TestRecipeThroughAWorker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := builderCluster(t)
-		b.podman.Start = func(_ context.Context, c podmancmd.Command) error {
-			_, err := io.WriteString(c.Stdout, "STEP 1/1\n")
-			return err
+		c.servesRecipes(t, w)
+		release := make(chan struct{})
+		b.podman.Start = func(ctx context.Context, cmd podmancmd.Command) error {
+			if _, err := io.WriteString(cmd.Stdout, "STEP 1/1\n"); err != nil {
+				return err
+			}
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
-		call := c.startBuild(t.Context(), t, w)
-		call.send("the ")
-		call.awaitOutput("pulling the builder\n")
-		digest, err := call.whole()
+		commit, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		api := c.recipesAt(t, w)
+
+		ctx, leave := context.WithCancel(t.Context())
+		log, err := api.Log(ctx, &pb.RecipesServiceLogRequest{Name: "team/app"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := imagebuildtest.Digest(imagebuildtest.Manifest); digest != want {
-			t.Errorf("Build's digest = %q, want %q", digest, want)
+		var got followed
+		if err := got.receive(t, log, "STEP 1/1\n"); err != nil {
+			t.Fatal(err)
 		}
-		if want := "pulling the builder\nSTEP 1/1\n"; call.output != want {
-			t.Errorf("Build's output = %q, want %q", call.output, want)
+		leave()
+		_ = log.Close()
+
+		list, err := api.List(t.Context(), &pb.RecipesServiceListRequest{})
+		if err != nil {
+			t.Fatal(err)
 		}
-		if got := b.podman.Src(); got != "the the folder" {
-			t.Errorf("%s built %q, want what was sent", b.Name, got)
+		if r := list.GetRecipes(); len(r) != 1 || r[0].GetName() != "team/app" || r[0].GetExternal() ||
+			!strings.HasSuffix(r[0].GetUrl(), ".local:"+gitPort+"/team/app") || r[0].GetLastBuild().GetState() != pb.RecipeBuild_STATE_RUNNING {
+			t.Errorf("List = %v, want team/app hosted and building", list)
 		}
-		for _, n := range []*Node{a, w} {
-			if calls := n.podman.Calls(); len(calls) > 0 {
-				t.Errorf("%s ran podman %q, want nothing", n.Name, calls)
+		_, err = api.Delete(t.Context(), &pb.RecipesServiceDeleteRequest{Name: "team/app"})
+		wantCode(t, "Delete while building", err, connect.CodeFailedPrecondition)
+
+		close(release)
+		if built := c.built(t, a, "team/app", commit); built.GetState() != pb.RecipeBuild_STATE_BUILT {
+			t.Fatalf("the build whose caller left = %v, want it built", built)
+		}
+
+		// The last build's log, and a Build of the same commit again.
+		for _, call := range []string{"Log", "Build"} {
+			var stream interface {
+				events
+				Close() error
 			}
+			if call == "Log" {
+				stream, err = api.Log(t.Context(), &pb.RecipesServiceLogRequest{Name: "team/app"})
+			} else {
+				stream, err = api.Build(t.Context(), &pb.RecipesServiceBuildRequest{Name: "team/app"})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got followed
+			if err := got.receive(t, stream, ""); err != nil {
+				t.Fatalf("%s: %v", call, err)
+			}
+			tag := commit[:7]
+			if call == "Build" {
+				tag += "-2"
+			}
+			if got.build.GetState() != pb.RecipeBuild_STATE_BUILT || got.build.GetTag() != tag || !strings.Contains(got.output, "STEP 1/1") {
+				t.Errorf("%s = %v after %q, want %s built", call, got.build, got.output, tag)
+			}
+			_ = stream.Close()
 		}
-		if got := pullsAt(t, a).call(http.StatusOK, http.MethodGet, "/v2/team/app/manifests/1.0", nil, nil); string(got.body) != imagebuildtest.Manifest {
-			t.Errorf("team/app:1.0 is %s, want %s", got.body, imagebuildtest.Manifest)
+
+		files, err := api.Files(t.Context(), &pb.RecipesServiceFilesRequest{Name: "team/app"})
+		if err != nil || files.GetCommit() != commit || len(files.GetFiles()) != 1 {
+			t.Errorf("Files = %v, %v", files, err)
 		}
+		file, err := api.File(t.Context(), &pb.RecipesServiceFileRequest{Name: "team/app", Path: "Containerfile"})
+		if err != nil || file.GetText() != "FROM scratch\n" {
+			t.Errorf("File = %v, %v", file, err)
+		}
+		history, err := api.Commits(t.Context(), &pb.RecipesServiceCommitsRequest{Name: "team/app"})
+		if err != nil || len(history.GetCommits()) != 1 || history.GetCommits()[0].GetHash() != commit {
+			t.Errorf("Commits = %v, %v", history, err)
+		}
+		for what, req := range map[string]*pb.RecipesServiceBuildRequest{"an unknown recipe": {Name: "none"}, "an unknown git tag": {Name: "team/app", GitTag: "v9"}} {
+			stream, err := api.Build(t.Context(), req)
+			if err == nil {
+				_, err = stream.Receive()
+				_ = stream.Close()
+			}
+			wantCode(t, "Build of "+what, err, connect.CodeNotFound)
+		}
+
+		if _, err := api.Delete(t.Context(), &pb.RecipesServiceDeleteRequest{Name: "team/app"}); err != nil {
+			t.Fatal(err)
+		}
+		if list, err := api.List(t.Context(), &pb.RecipesServiceListRequest{}); err != nil || len(list.GetRecipes()) != 0 {
+			t.Errorf("List = %v, %v after Delete", list, err)
+		}
+		pullsAt(t, a).call(http.StatusOK, http.MethodGet, "/v2/team/app/manifests/"+commit[:7], http.Header{"Accept": {"application/vnd.oci.image.index.v1+json"}}, nil)
 	})
 }
 
-// A build that fails ends the call with its last line, though the folder
-// isn't all sent, and puts nothing in the registry.
+// A build that fails keeps its last line, and puts nothing in the registry.
 func TestFailedBuildSaysItsLastLine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := builderCluster(t)
+		c.servesRecipes(t, w)
 		b.podman.Start = func(_ context.Context, c podmancmd.Command) error {
 			_, _ = io.WriteString(c.Stderr, "STEP 2/2: RUN false\nError: while running runtime: exit status 1\n")
 			return imagebuildtest.ExitStatus(125)
 		}
-		for _, n := range []*Node{a, w} {
-			_, err := c.startBuild(t.Context(), t, n).whole()
-			wantCode(t, "a build that fails", err, connect.CodeAborted)
-			if e, ok := errors.AsType[*connect.Error](err); !ok || e.Message() != "Error: while running runtime: exit status 1" {
-				t.Errorf("a build that fails = %v, want its last line alone", err)
-			}
+		commit, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		got := c.built(t, a, "team/app", commit)
+		if got.GetState() != pb.RecipeBuild_STATE_FAILED || got.GetError() != "Error: while running runtime: exit status 1" {
+			t.Errorf("a build that fails = %v, want its last line alone", got)
 		}
 		wantNoImages(t, a)
 	})
@@ -183,11 +237,11 @@ func TestFailedBuildSaysItsLastLine(t *testing.T) {
 
 // A folder that nothing reads, as its build waits for the node's builder,
 // holds up no other call between the nodes: heartbeats go through, and one
-// node leads. The folder enters through the node that builds, and so passes
-// between the two both ways.
+// node leads.
 func TestFolderThatWaitsHoldsUpNoHeartbeat(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := builderCluster(t)
+		c.servesRecipes(t, w)
 		release := make(chan struct{})
 		b.podman.Start = func(ctx context.Context, _ podmancmd.Command) error {
 			select {
@@ -197,20 +251,8 @@ func TestFolderThatWaitsHoldsUpNoHeartbeat(t *testing.T) {
 				return ctx.Err()
 			}
 		}
-		first := c.startBuild(t.Context(), t, a)
-		if err := first.stream.CloseSend(); err != nil {
-			t.Fatal(err)
-		}
-		first.awaitOutput("pulling the builder\n")
-
-		folder := strings.Repeat("x", 8<<20)
-		build := c.publicAPI(t, browserAddr, b).images.Build
-		waiting := make(chan error, 1)
-		go func() {
-			_, err := imagebuild.Call(t.Context(), build, imagebuild.Request{Repository: "team/large", Tag: "1.0", Platform: "linux/" + runtime.GOARCH},
-				io.NopCloser(strings.NewReader(folder)), io.Discard)
-			waiting <- err
-		}()
+		first, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		large, _ := c.pushFiles(t, w, "team/large", plumbing.ZeroHash, map[string]string{"Containerfile": "FROM scratch\n", "big": strings.Repeat("x", 8<<20)})
 		for range 10 {
 			c.Advance(oneRound)
 			if !leads(a, a, b, w)() || b.Core.IsLeader() {
@@ -221,107 +263,47 @@ func TestFolderThatWaitsHoldsUpNoHeartbeat(t *testing.T) {
 			}
 		}
 		close(release)
-		if _, err := first.result(); err != nil {
-			t.Errorf("the first build = %v, want it built", err)
-		}
-		if err := <-waiting; err != nil {
-			t.Errorf("the build that waited = %v, want it built", err)
-		}
-		if got := b.podman.Src(); got != folder {
-			t.Errorf("%s built a folder of %d bytes, want the %d sent", b.Name, len(got), len(folder))
-		}
-	})
-}
-
-// endless is a folder that never ends.
-type endless struct{ closed atomic.Bool }
-
-func (e *endless) Read(p []byte) (int, error) {
-	if e.closed.Load() {
-		return 0, io.ErrClosedPipe
-	}
-	return len(p), nil
-}
-
-func (e *endless) Close() error {
-	e.closed.Store(true)
-	return nil
-}
-
-// A call refused as its folder still comes, however large, is answered why,
-// through the worker that forwards it too.
-func TestRefusedBuildIsAnsweredAsItsFolderComes(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, a, _, w := builderCluster(t)
-		for _, n := range []*Node{a, w} {
-			for range 10 {
-				_, err := imagebuild.Call(t.Context(), c.publicAPI(t, browserAddr, n).images.Build,
-					imagebuild.Request{Repository: "team/app", Tag: "1.0", Platform: "linux/riscv64"}, &endless{}, io.Discard)
-				wantCode(t, "a build for another platform through "+n.Name, err, connect.CodeInvalidArgument)
+		for name, commit := range map[string]string{"team/app": first, "team/large": large} {
+			if got := c.built(t, a, name, commit); got.GetState() != pb.RecipeBuild_STATE_BUILT {
+				t.Errorf("the build of %s = %v, want it built", name, got)
 			}
 		}
 	})
 }
 
-// A caller that goes away, as it sends its folder or as the build runs, ends
-// the build: its container is removed, and the next build runs.
-func TestCallerThatGoesAwayEndsItsBuild(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, _, b, w := builderCluster(t)
-		b.podman.Start = func(ctx context.Context, c podmancmd.Command) error {
-			_, _ = io.WriteString(c.Stdout, "STEP 1/1\n")
-			<-ctx.Done()
-			return ctx.Err()
-		}
-		for _, sendsAll := range []bool{false, true} {
-			ctx, leave := context.WithCancel(t.Context())
-			call := c.startBuild(ctx, t, w)
-			call.send("half")
-			if sendsAll {
-				if err := call.stream.CloseSend(); err != nil {
-					t.Fatal(err)
-				}
-				call.awaitOutput("STEP 1/1\n")
-			} else {
-				call.awaitOutput("pulling the builder\n")
-			}
-			before := len(b.podman.Calls())
-			leave()
-			_ = call.stream.CloseSend() // as a process that exits does
-			c.Eventually(func() bool {
-				calls := b.podman.Calls()
-				return len(calls) > before && strings.HasPrefix(calls[len(calls)-1], "rm ")
-			}, "the container of a caller that went away stays")
-		}
-		if built := slices.ContainsFunc(b.podman.Calls(), func(call string) bool { return strings.HasSuffix(call, "/out -") }); built {
-			t.Error("a build whose caller went away was copied out")
-		}
-		b.podman.Start = nil
-		if _, err := c.startBuild(t.Context(), t, w).whole(); err != nil {
-			t.Errorf("the next build = %v, want it built", err)
-		}
-	})
-}
-
-// A node that stops ends its build at once, though the caller sends nothing
-// more; and with it away, no node of its CPU type can build.
+// A node that stops ends its build; and with it away, no node of its CPU type
+// can build.
 func TestBuildOnANodeThatStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := builderCluster(t)
-		call := c.startBuild(t.Context(), t, a)
-		call.awaitOutput("pulling the builder\n")
+		c.servesRecipes(t, w)
+		started := make(chan struct{})
+		b.podman.Start = func(ctx context.Context, _ podmancmd.Command) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		commit, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		<-started
 		c.Stop(b)
-		_, err := call.result()
-		wantCode(t, "a build on a node that stops", err, connect.CodeUnavailable)
-
+		if got := c.built(t, a, "team/app", commit); got.GetState() != pb.RecipeBuild_STATE_FAILED || !strings.Contains(got.GetError(), "which builds the image") && !strings.Contains(got.GetError(), "stopped the build") {
+			t.Errorf("a build on a node that stops = %v, want it failed, saying so", got)
+		}
 		c.Eventually(func() bool {
 			c.Advance(oneRound)
 			return !holdsConnected(a, b)
 		}, "the stopped node stays connected")
-		_, err = c.startBuild(t.Context(), t, w).whole()
-		wantCode(t, "a build with no node for it", err, connect.CodeFailedPrecondition)
-		if e, ok := errors.AsType[*connect.Error](err); !ok || e.Message() != "no "+runtime.GOARCH+" node can build" {
-			t.Errorf("a build with no node for it = %v, want it to say so", err)
+		stream, err := c.recipesAt(t, w).Build(t.Context(), &pb.RecipesServiceBuildRequest{Name: "team/app"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		var got followed
+		if err := got.receive(t, stream, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got.build.GetState() != pb.RecipeBuild_STATE_FAILED || got.build.GetError() != "no "+runtime.GOARCH+" node can build" {
+			t.Errorf("a build with no node for it = %v, want it to say so", got.build)
 		}
 	})
 }

@@ -80,6 +80,16 @@ func (s *recipeService) Git(ctx context.Context, stream pbconnect.RecipeServiceG
 	if err != nil {
 		return err
 	}
+	if start.GetService() == repos.ReceivePack {
+		source, err := s.source(start.GetName())
+		if err != nil {
+			return err
+		}
+		if source != nil {
+			done := &pb.GitDone{Error: start.GetName() + " is fetched from " + source.GetUrl() + ": push there"}
+			return stream.Send(&pb.RecipeServiceGitResponse{Message: &pb.RecipeServiceGitResponse_Done{Done: done}})
+		}
+	}
 	out := &gitOutput{stream: stream}
 	pushed, err := repositories.Serve(ctx, start.GetService(), start.GetName(), start.GetGitProtocol(), &gitInput{stream: stream}, out)
 	done := &pb.GitDone{}

@@ -35,7 +35,7 @@ func printNodes(w io.Writer, snapshot *pb.ClusterSnapshot) error {
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tID\tSTATE\tROLE\tPRIORITY\tCPU\tMEMORY\tGPU\tNOTES")
+	fmt.Fprintln(tw, "NAME\tID\tSTATE\tROLE\tPRIORITY\tBUILDS\tCPU\tMEMORY\tGPU\tNOTES")
 	for _, n := range snapshot.GetNodes() {
 		role, err := roleOf(n)
 		if err != nil {
@@ -45,11 +45,14 @@ func printNodes(w io.Writer, snapshot *pb.ClusterSnapshot) error {
 		if err != nil {
 			return err
 		}
-		priority := "-"
+		priority, builds := "-", "-"
 		if n.GetState() == pb.NodeState_NODE_STATE_APPROVED {
-			priority = word(n.GetPriority())
+			priority, builds = word(n.GetPriority()), "no"
+			if n.GetBuilds() {
+				builds = "yes"
+			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", n.GetName(), n.GetId(), word(n.GetState()), role, priority, cpu, mem, gpu, notesOf(n))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", n.GetName(), n.GetId(), word(n.GetState()), role, priority, builds, cpu, mem, gpu, notesOf(n))
 	}
 	if err := tw.Flush(); err != nil {
 		return err

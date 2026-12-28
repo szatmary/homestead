@@ -14,6 +14,7 @@ import (
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/ociregistry"
+	"github.com/szatmary/homestead/internal/recipes"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/services"
 	"github.com/szatmary/homestead/internal/transport"
@@ -132,8 +133,9 @@ func (c *Core) enterRegistry(origin string) http.Handler {
 //   - a public one, its login checked here, by its caller's address
 //     (admitted);
 //   - a loopback one, if it is a pull (pullsAlone);
-//   - a node's own, if the calling node holds the store, or builds images,
-//     which puts them here, and otherwise 403 DENIED.
+//   - a node's own, if the calling node holds the store; or builds images,
+//     if it is a call a build's push makes (buildPushes); and otherwise 403
+//     DENIED.
 //
 // A node's daemon makes neither refusal's call: each is logged at Warn,
 // naming the node. One that names no origin, or a public one with no
@@ -162,9 +164,9 @@ func (c *Core) intoRegistry() http.Handler {
 				c.registryFailed(w, err)
 				return
 			}
-			if !c.view.ranked(node) && !builds {
-				c.cfg.Log.Warn("daemon: a node's own call of the registry was refused: it holds no store, and builds no images", "node", c.nodeLabel(node), "method", r.Method)
-				ociregistry.WriteError(w, http.StatusForbidden, ociregistry.CodeDenied, "refused: the calling node holds no store, and builds no images")
+			if !c.view.ranked(node) && !(builds && buildPushes(r.Method, strings.TrimPrefix(r.URL.Path, servicesPrefix))) {
+				c.cfg.Log.Warn("daemon: a node's own call of the registry was refused: it holds no store, and this is no call of a build's push", "node", c.nodeLabel(node), "method", r.Method, "path", r.URL.Path)
+				ociregistry.WriteError(w, http.StatusForbidden, ociregistry.CodeDenied, "refused: the calling node holds no store, and this is no call of a build's push")
 				return
 			}
 		default:
@@ -193,6 +195,37 @@ func (c *Core) noRegistry() http.Handler {
 		stale.Failed(c.nodeLabel(node), "daemon: a node sends the registry's calls to this worker, which runs no services", errors.New("its records name this node's copy in charge"))
 		ociregistry.WriteError(w, http.StatusServiceUnavailable, ociregistry.CodeUnavailable, "this node is a worker, which runs no services")
 	})
+}
+
+// buildPushes reports whether method at path is a call that a build's push
+// makes (imagebuild's, under a recipe build's tag): a blob's upload in one
+// call, the read of a blob, and the manifest of one platform, put under a
+// tag that only holds it while the build runs. A build machine that holds
+// no store may do no more: it can't move a tag that a container names.
+func buildPushes(method, path string) bool {
+	rest, ok := strings.CutPrefix(path, "/v2/")
+	if !ok {
+		return false
+	}
+	at := func(part string) (string, bool) {
+		i := strings.LastIndex(rest, part)
+		if i < 0 || ociregistry.CheckName(rest[:i]) != nil {
+			return "", false
+		}
+		return rest[i+len(part):], true
+	}
+	switch method {
+	case http.MethodPost:
+		last, ok := at("/blobs/uploads/")
+		return ok && last == ""
+	case http.MethodGet:
+		digest, ok := at("/blobs/")
+		return ok && ociregistry.CheckDigest(digest) == nil
+	case http.MethodPut:
+		tag, ok := at("/manifests/")
+		return ok && strings.HasPrefix(tag, recipes.BuildingPrefix) && ociregistry.CheckTag(tag) == nil
+	}
+	return false
 }
 
 // buildsImages reports whether node id is a build machine (records.Builds),

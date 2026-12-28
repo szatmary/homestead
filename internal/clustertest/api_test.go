@@ -58,6 +58,7 @@ type publicAPI struct {
 	secrets   pbconnect.SecretsServiceClient
 	workloads pbconnect.WorkloadsServiceClient
 	images    pbconnect.ImagesServiceClient
+	recipes   pbconnect.RecipesServiceClient
 	sshKeys   pbconnect.SSHKeyServiceClient
 	settings  pbconnect.SettingsServiceClient
 }
@@ -87,6 +88,7 @@ func apiAt(client *http.Client, baseURL string) publicAPI {
 		secrets:   pbconnect.NewSecretsServiceClient(conn),
 		workloads: pbconnect.NewWorkloadsServiceClient(conn),
 		images:    pbconnect.NewImagesServiceClient(conn),
+		recipes:   pbconnect.NewRecipesServiceClient(conn),
 		sshKeys:   pbconnect.NewSSHKeyServiceClient(conn),
 		settings:  pbconnect.NewSettingsServiceClient(conn),
 	}

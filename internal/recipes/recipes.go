@@ -29,6 +29,9 @@ type Repository interface {
 	// hash, names, and the platforms the commit limits its build to; none
 	// for every CPU type that builds.
 	Resolve(ctx context.Context, name, ref string) (commit string, platforms []string, err error)
+	// Fetch brings a recipe from elsewhere up to date; it does nothing to a
+	// hosted one.
+	Fetch(ctx context.Context, name string) error
 	// Archive returns the commit's tree as a tar archive.
 	Archive(ctx context.Context, name, commit string) (io.ReadCloser, error)
 	// Save keeps build as the recipe's last, with its log.
@@ -72,7 +75,8 @@ func New(ctx context.Context, c Config) *Builds {
 func (b *Builds) Wait() { b.wg.Wait() }
 
 // Queue queues a build of commit of the recipe name, which ref,
-// refs/heads/main or a tag, named.
+// refs/heads/main or a tag, named. With no commit the recipe is fetched as
+// the build starts, and the commit ref names then is built.
 func (b *Builds) Queue(name, ref, commit string) *Build {
 	build := &Build{
 		record:  &pb.RecipeBuild{Commit: commit, Ref: ref, State: pb.RecipeBuild_STATE_RUNNING},
@@ -100,12 +104,16 @@ func (b *Builds) Current(name string) (*Build, bool) {
 // drain runs the builds of the recipe name until none waits. There is one
 // drain of a recipe while it has a queue (Queue).
 func (b *Builds) drain(name string) {
-	for build, ok := b.Current(name); ok; build, ok = b.next(name) {
+	for build, ok := b.Current(name); ok; {
 		if b.ctx.Err() == nil {
 			b.run(name, build)
 		} else {
 			build.finish(pb.RecipeBuild_STATE_INTERRUPTED, "", nil)
 		}
+		ended := build
+		build, ok = b.next(name)
+		// Its followers hear of its end once it is the current one no more.
+		ended.end()
 	}
 }
 
@@ -129,7 +137,17 @@ func (b *Builds) next(name string) (*Build, bool) {
 // left running, is no other's to overwrite.
 func (b *Builds) run(name string, build *Build) {
 	build.update(func(r *pb.RecipeBuild) { r.Started = timestamppb.New(b.c.Clock.Now()) })
-	tag, platforms, err := b.plan(name, build.Record())
+	var err error
+	if build.Record().GetCommit() == "" {
+		// The fetch may take long: the record says it runs meanwhile.
+		b.save(name, build)
+		err = b.fetch(name, build)
+	}
+	var tag string
+	var platforms []string
+	if err == nil {
+		tag, platforms, err = b.plan(name, build.Record())
+	}
 	build.update(func(r *pb.RecipeBuild) { r.Tag, r.Platforms = tag, platforms })
 	b.save(name, build)
 	if err == nil {
@@ -146,6 +164,19 @@ func (b *Builds) run(name string, build *Build) {
 		build.finish(pb.RecipeBuild_STATE_BUILT, "", now)
 	}
 	b.save(name, build)
+}
+
+// fetch fetches the recipe, and gives build the commit its ref names.
+func (b *Builds) fetch(name string, build *Build) error {
+	if err := b.c.Repos.Fetch(b.ctx, name); err != nil {
+		return err
+	}
+	commit, _, err := b.c.Repos.Resolve(b.ctx, name, build.Record().GetRef())
+	if err != nil {
+		return err
+	}
+	build.update(func(r *pb.RecipeBuild) { r.Commit = commit })
+	return nil
 }
 
 func (b *Builds) save(name string, build *Build) {
@@ -194,6 +225,13 @@ func (b *Build) finish(state pb.RecipeBuild_State, why string, at *timestamppb.T
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.record.State, b.record.Error, b.record.Finished = state, why, at
+	b.announce()
+}
+
+// end says that nothing more comes of the build.
+func (b *Build) end() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.done = true
 	b.announce()
 }

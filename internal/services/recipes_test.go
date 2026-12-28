@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"io"
 	"os"
@@ -198,5 +199,73 @@ func TestAPushAsTheCopyMoves(t *testing.T) {
 	g.Must(clone, "fsck", "--full")
 	if got := g.Must(clone, "rev-parse", "HEAD"); got != head {
 		t.Errorf("the clone is at %s, want %s", got, head)
+	}
+}
+
+// The recipes' list, source, files and history, and their deletion, over the
+// Synced folder: a recipe from elsewhere is fetched into it, takes no push,
+// and a fetch that fails says nothing of its secret.
+func TestRecipesCatalog(t *testing.T) {
+	g := gittest.New(t)
+	g.UseSSH("")
+	a := newTestNodes().start(t, uuid.New(), t.TempDir())
+	a.setSynced(t, recipesFolder(a.id, 1))
+	url := "ssh://git@" + serveRecipes(t, a) + "/team/app"
+	eventually(t, "the recipes are served", func() bool {
+		out, err := g.Run(t.TempDir(), "ls-remote", url)
+		return err != nil && strings.Contains(out, "no such recipe")
+	})
+	client := pbconnect.NewRecipeServiceClient(connect.NewClient(connecthttp.NewTransport(testPortClient(), a.addr)))
+	work := g.WorkTree(url)
+	g.Must(work, "push", "-q", "origin", "main")
+	list, err := client.List(t.Context(), &pb.RecipeServiceListRequest{})
+	if err != nil || len(list.GetRecipes()) != 1 || list.GetRecipes()[0].GetName() != "team/app" || list.GetRecipes()[0].GetSource() != nil {
+		t.Fatalf("List = %v, %v", list, err)
+	}
+	commits, err := client.Commits(t.Context(), &pb.RecipesServiceCommitsRequest{Name: "team/app"})
+	if err != nil || len(commits.GetCommits()) != 1 || commits.GetCommits()[0].GetSubject() != "one" {
+		t.Errorf("Commits = %v, %v", commits, err)
+	}
+
+	// Nothing answers there.
+	const token, source = "token-of-team-app", "https://127.0.0.1:1/app.git"
+	if _, err := client.SetSource(t.Context(), &pb.RecipesServiceSetSourceRequest{Name: "team/app", Url: source, Secret: "git-token"}); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := g.Run(work, "push", "origin", "main:other"); err == nil || !strings.Contains(out, "push there") {
+		t.Errorf("a push to a recipe from elsewhere = %v, %s", err, out)
+	}
+	_, err = client.Fetch(t.Context(), &pb.RecipeServiceFetchRequest{Name: "team/app", SecretValue: []byte(token + "\n")})
+	if connect.CodeOf(err) != connect.CodeFailedPrecondition || strings.Contains(err.Error(), token) {
+		t.Errorf("Fetch = %v, want it failed, without the token", err)
+	}
+	got, err := client.Get(t.Context(), &pb.RecipeServiceGetRequest{Name: "team/app"})
+	if err != nil || got.GetRecipe().GetSource().GetSecret() != "git-token" {
+		t.Errorf("Get = %v, %v", got, err)
+	}
+
+	if _, err := client.Delete(t.Context(), &pb.RecipesServiceDeleteRequest{Name: "team/app"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Get(t.Context(), &pb.RecipeServiceGetRequest{Name: "team/app"})
+	if connect.CodeOf(err) != connect.CodeNotFound {
+		t.Errorf("Get after Delete = %v, want NotFound", err)
+	}
+	// Made again, it is hosted, with no source left behind.
+	g.Must(work, "push", "-q", "origin", "main")
+	got, err = client.Get(t.Context(), &pb.RecipeServiceGetRequest{Name: "team/app"})
+	if err != nil || got.GetRecipe().GetSource() != nil {
+		t.Errorf("Get of the recipe made again = %v, %v", got, err)
+	}
+}
+
+// A server's words are told without the secret it was sent, as it is or as
+// an HTTPS login carries it.
+func TestFetchErrorHasNoSecret(t *testing.T) {
+	const token = "token-of-team-app"
+	basic := base64.StdEncoding.EncodeToString([]byte("git:" + token))
+	got := without("refused: "+token+"\nAuthorization: Basic "+basic, []byte(token+"\n"))
+	if want := "refused: *** Authorization: Basic ***"; got != want {
+		t.Errorf("without = %q, want %q", got, want)
 	}
 }

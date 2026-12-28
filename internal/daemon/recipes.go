@@ -17,7 +17,6 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
-	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/imagebuild"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/ociregistry"
@@ -35,6 +34,8 @@ import (
 const (
 	// recipeCallTimeout bounds one call about a recipe, but the archive's.
 	recipeCallTimeout = time.Minute
+	// fetchTimeout bounds the fetch of a recipe from elsewhere.
+	fetchTimeout = 10 * time.Minute
 	// pushTellTimeout bounds how long a push waits to tell the leader of it.
 	pushTellTimeout = 10 * time.Second
 )
@@ -87,24 +88,34 @@ func (c *Core) runRecipeBuilds(ctx context.Context) error {
 	}
 }
 
-// queueBuild queues a build of commit of the recipe name, which ref named,
-// if this node leads: ErrNotLeader if it doesn't.
-func (c *Core) queueBuild(name, ref, commit string) error {
+// currentBuild returns the build of the recipe name that this node runs.
+func (c *Core) currentBuild(name string) (*recipes.Build, bool) {
+	q := &c.recipeQueue
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.builds == nil {
+		return nil, false
+	}
+	return q.builds.Current(name)
+}
+
+// queueBuild queues a build of commit of the recipe name, which ref named
+// (recipes.Builds.Queue), if this node leads: ErrNotLeader if it doesn't.
+func (c *Core) queueBuild(name, ref, commit string) (*recipes.Build, error) {
 	if !c.IsLeader() {
-		return ErrNotLeader
+		return nil, ErrNotLeader
 	}
 	q := &c.recipeQueue
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.run == nil || q.run.Err() != nil {
-		return errors.New("daemon: this node queues no builds now")
+		return nil, errors.New("daemon: this node queues no builds now")
 	}
 	if q.builds == nil {
 		ctx, cancel := context.WithCancel(q.run)
 		q.builds, q.cancel = recipes.New(ctx, c.recipeConfig()), cancel
 	}
-	q.builds.Queue(name, ref, commit)
-	return nil
+	return q.builds.Queue(name, ref, commit), nil
 }
 
 func (c *Core) recipeConfig() recipes.Config {
@@ -122,7 +133,7 @@ func (c *Core) recipeConfig() recipes.Config {
 			return records.BuildArches(nodes), nil
 		},
 		Build: func(ctx context.Context, repo, tag, platform string, src io.ReadCloser, log io.Writer) (string, error) {
-			node, err := api.BuildNode(apiNode{Core: c, holds: true}, strings.TrimPrefix(platform, "linux/"))
+			node, err := c.buildNode(strings.TrimPrefix(platform, "linux/"))
 			if err != nil {
 				return "", err
 			}
@@ -132,6 +143,41 @@ func (c *Core) recipeConfig() recipes.Config {
 		Clock:    c.cfg.Clock,
 		Log:      c.cfg.Log,
 	}
+}
+
+// buildNode returns the build machine of the CPU type arch that is this
+// node or connected to it (records.BuildNode).
+func (c *Core) buildNode(arch string) (uuid.UUID, error) {
+	h, err := c.heldOrNone()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	nodes, err := records.Nodes(h.store)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	var connected []uuid.UUID
+	for _, p := range c.Table().Connected() {
+		connected = append(connected, p.From)
+	}
+	id, ok := records.BuildNode(nodes, arch, c.id.ID, connected)
+	if !ok {
+		return uuid.Nil, connect.Errorf(connect.CodeFailedPrecondition, "no %s node can build", arch)
+	}
+	return id, nil
+}
+
+// apiRecipes is api.Recipes, as this node serves it.
+type apiRecipes struct{ core *Core }
+
+func (a apiRecipes) Services() (pbconnect.RecipeServiceClient, error) {
+	return recipeRepository{a.core}.client()
+}
+
+func (a apiRecipes) Current(name string) (*recipes.Build, bool) { return a.core.currentBuild(name) }
+
+func (a apiRecipes) Queue(name, ref, commit string) (*recipes.Build, error) {
+	return a.core.queueBuild(name, ref, commit)
 }
 
 // recipeRepository is recipes.Repository, over the services in charge of the
@@ -171,6 +217,33 @@ func (r recipeRepository) Save(ctx context.Context, name string, build *pb.Recip
 	ctx, cancel := context.WithTimeout(ctx, recipeCallTimeout)
 	defer cancel()
 	_, err = client.PutBuild(ctx, &pb.RecipeServicePutBuildRequest{Name: name, Build: build, Log: log})
+	return err
+}
+
+// Fetch has the services fetch a recipe from elsewhere, with the value of
+// its source's secret, which this node, the leader, reads.
+func (r recipeRepository) Fetch(ctx context.Context, name string) error {
+	client, err := r.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	got, err := client.Get(ctx, &pb.RecipeServiceGetRequest{Name: name})
+	if err != nil {
+		return err
+	}
+	source := got.GetRecipe().GetSource()
+	if source == nil {
+		return nil
+	}
+	req := &pb.RecipeServiceFetchRequest{Name: name}
+	if secret := source.GetSecret(); secret != "" {
+		if req.SecretValue, _, err = r.core.SecretValue(ctx, secret); err != nil {
+			return fmt.Errorf("the secret %s can't be read: %w", secret, err)
+		}
+	}
+	_, err = client.Fetch(ctx, req)
 	return err
 }
 
@@ -259,7 +332,8 @@ func (c *Core) tellPushed(ctx context.Context, name string, pushed []*pb.GitPush
 
 func (c *Core) tellLeader(ctx context.Context, req *pb.RecipePushedRequest) error {
 	if c.IsLeader() {
-		return c.queueBuild(req.GetName(), req.GetRef(), req.GetCommit())
+		_, err := c.queueBuild(req.GetName(), req.GetRef(), req.GetCommit())
+		return err
 	}
 	leader, addr, ok := c.LeaderAddr()
 	if !ok || addr == "" {
@@ -294,7 +368,7 @@ func (c *Core) pushedFrom(caller uuid.UUID, req *pb.RecipePushedRequest) error {
 	if err := ociregistry.CheckName(req.GetName()); err != nil || ref != plumbing.Main && !ref.IsTag() || !plumbing.IsHash(req.GetCommit()) {
 		return connect.NewError(connect.CodeInvalidArgument, "daemon: RecipePushed names no recipe's main or tag, and its commit")
 	}
-	if err := c.queueBuild(req.GetName(), req.GetRef(), req.GetCommit()); err != nil {
+	if _, err := c.queueBuild(req.GetName(), req.GetRef(), req.GetCommit()); err != nil {
 		return connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
 	}
 	return nil

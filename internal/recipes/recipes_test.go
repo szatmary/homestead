@@ -32,6 +32,8 @@ const commit = "abc1234abc1234abc1234abc1234abc1234abc12"
 // repository is a recipe's repository, in memory.
 type repository struct {
 	platforms []string
+	// fetch, if set, is what Fetch does.
+	fetch func() error
 
 	mu    sync.Mutex
 	saved []*pb.RecipeBuild
@@ -39,7 +41,17 @@ type repository struct {
 }
 
 func (r *repository) Resolve(_ context.Context, _, ref string) (string, []string, error) {
+	if strings.HasPrefix(ref, "refs/") {
+		return commit, r.platforms, nil
+	}
 	return ref, r.platforms, nil
+}
+
+func (r *repository) Fetch(context.Context, string) error {
+	if r.fetch == nil {
+		return nil
+	}
+	return r.fetch()
 }
 
 func (r *repository) Archive(context.Context, string, string) (io.ReadCloser, error) {
@@ -370,5 +382,26 @@ func TestStoppingInterruptsBuilds(t *testing.T) {
 	}
 	if saved := repo.records(); len(saved) != 1 || saved[0].GetState() != pb.RecipeBuild_STATE_RUNNING {
 		t.Errorf("saved %v, want the first as it started alone", saved)
+	}
+}
+
+// A build queued with no commit fetches the recipe first, and builds what
+// its ref names then; a fetch that fails fails the build, saying why.
+func TestQueueWithNoCommitFetches(t *testing.T) {
+	f := newFixture(t, "amd64")
+	fetched := 0
+	f.repo.fetch = func() error { fetched++; return nil }
+	got, err := f.builds.Queue("team/app", "refs/heads/main", "").Follow(t.Context(), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBuilt(t, got, "abc1234")
+	if fetched != 1 || got.GetCommit() != commit {
+		t.Errorf("fetched %d times, and built %q; want once, and %s", fetched, got.GetCommit(), commit)
+	}
+	f.repo.fetch = func() error { return connect.NewError(connect.CodeFailedPrecondition, "access denied") }
+	got, err = f.builds.Queue("team/app", "refs/heads/main", "").Follow(t.Context(), io.Discard)
+	if err != nil || got.GetState() != pb.RecipeBuild_STATE_FAILED || got.GetError() != "access denied" {
+		t.Errorf("the build = %v, %v; want it failed, with the fetch's words", got, err)
 	}
 }

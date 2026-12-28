@@ -296,11 +296,23 @@ type PeerServiceClient interface {
 	// PermissionDenied when the leader's records assign no such container to
 	// the caller, or its Keep logs is off.
 	KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error)
-	// BuildImage builds an image on the responder, for ImagesService.Build and
-	// recipe builds, whose messages and refusals it has. The platform is the
-	// responder's. Only a caller that holds the store is answered: any other is
+	// BuildImage builds an image on the responder, of the folder it is sent,
+	// with its Containerfile or Dockerfile, and puts it in the registry under
+	// the tag. The first request names the image, and each after it holds the
+	// next bytes of a tar archive of the folder. The responses hold the build's
+	// output as it comes, and then the last, the image's digest. A node runs
+	// one build at a time: another waits. A caller that goes away ends its
+	// build. Only a caller that holds the store is answered: any other is
 	// PermissionDenied. Any member serves it, a worker too: the leader calls
 	// the nodes that build (NodeRecord.builds).
+	//
+	//   Refusal                                                Code
+	//   a repository, tag or platform that is none, or         InvalidArgument
+	//     requests in any other order
+	//   the build failed, as it does without a Containerfile:  Aborted
+	//     the last line of its output, or why it didn't run;
+	//     the registry then holds nothing of it
+	//   the node stops the build                               Unavailable
 	BuildImage(context.Context) (PeerServiceBuildImageClientStream, error)
 	// GitSSH carries the bytes of an SSH connection to the responder, which
 	// serves git over it from its copy in charge of the recipes: the requests
@@ -395,7 +407,7 @@ func (s PeerServiceBuildImageClientStream) SendHeaders() error {
 }
 
 // Send sends a request message to the server.
-func (s PeerServiceBuildImageClientStream) Send(req *v1.ImagesServiceBuildRequest) error {
+func (s PeerServiceBuildImageClientStream) Send(req *v1.BuildImageRequest) error {
 	return s.stream.Send(req)
 }
 
@@ -405,8 +417,8 @@ func (s PeerServiceBuildImageClientStream) CloseSend() error {
 }
 
 // Receive returns the next response message from the server.
-func (s PeerServiceBuildImageClientStream) Receive() (*v1.ImagesServiceBuildResponse, error) {
-	var res v1.ImagesServiceBuildResponse
+func (s PeerServiceBuildImageClientStream) Receive() (*v1.BuildImageResponse, error) {
+	var res v1.BuildImageResponse
 	if err := s.stream.Receive(&res); err != nil {
 		return nil, err
 	}
@@ -573,11 +585,23 @@ type PeerServiceHandler interface {
 	// PermissionDenied when the leader's records assign no such container to
 	// the caller, or its Keep logs is off.
 	KeepLog(context.Context, *v1.KeepLogRequest) (*v1.KeepLogResponse, error)
-	// BuildImage builds an image on the responder, for ImagesService.Build and
-	// recipe builds, whose messages and refusals it has. The platform is the
-	// responder's. Only a caller that holds the store is answered: any other is
+	// BuildImage builds an image on the responder, of the folder it is sent,
+	// with its Containerfile or Dockerfile, and puts it in the registry under
+	// the tag. The first request names the image, and each after it holds the
+	// next bytes of a tar archive of the folder. The responses hold the build's
+	// output as it comes, and then the last, the image's digest. A node runs
+	// one build at a time: another waits. A caller that goes away ends its
+	// build. Only a caller that holds the store is answered: any other is
 	// PermissionDenied. Any member serves it, a worker too: the leader calls
 	// the nodes that build (NodeRecord.builds).
+	//
+	//   Refusal                                                Code
+	//   a repository, tag or platform that is none, or         InvalidArgument
+	//     requests in any other order
+	//   the build failed, as it does without a Containerfile:  Aborted
+	//     the last line of its output, or why it didn't run;
+	//     the registry then holds nothing of it
+	//   the node stops the build                               Unavailable
 	BuildImage(context.Context, PeerServiceBuildImageServerStream) error
 	// GitSSH carries the bytes of an SSH connection to the responder, which
 	// serves git over it from its copy in charge of the recipes: the requests
@@ -668,8 +692,8 @@ type PeerServiceBuildImageServerStream struct {
 }
 
 // Receive returns the next request message from the client.
-func (s PeerServiceBuildImageServerStream) Receive() (*v1.ImagesServiceBuildRequest, error) {
-	var req v1.ImagesServiceBuildRequest
+func (s PeerServiceBuildImageServerStream) Receive() (*v1.BuildImageRequest, error) {
+	var req v1.BuildImageRequest
 	if err := s.stream.Receive(&req); err != nil {
 		return nil, err
 	}
@@ -682,7 +706,7 @@ func (s PeerServiceBuildImageServerStream) SendHeaders() error {
 }
 
 // Send sends a response message to the client.
-func (s PeerServiceBuildImageServerStream) Send(res *v1.ImagesServiceBuildResponse) error {
+func (s PeerServiceBuildImageServerStream) Send(res *v1.BuildImageResponse) error {
 	return s.stream.Send(res)
 }
 

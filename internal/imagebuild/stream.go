@@ -11,18 +11,17 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
-// A build passes between machines as ImagesService.Build and
-// PeerService.BuildImage carry it, in the same messages: from the command
-// line to any node, on to the leader, and on to the node that builds.
-// Serve and Call are the two ends of such a call.
+// A build passes from the leader to the node that builds as
+// PeerService.BuildImage carries it. Serve and Call are the two ends of the
+// call.
 
 // chunk is the most bytes of the folder in one message.
 const chunk = 64 << 10
 
 // serverStream is the serving end of a call.
 type serverStream interface {
-	Receive() (*pb.ImagesServiceBuildRequest, error)
-	Send(*pb.ImagesServiceBuildResponse) error
+	Receive() (*pb.BuildImageRequest, error)
+	Send(*pb.BuildImageResponse) error
 }
 
 // Serve serves the call of stream, whose context is ctx, with build: req is
@@ -54,7 +53,7 @@ func Serve(ctx context.Context, stream serverStream, build func(ctx context.Cont
 		}
 		return err
 	}
-	return stream.Send(&pb.ImagesServiceBuildResponse{Part: &pb.ImagesServiceBuildResponse_Digest{Digest: digest}})
+	return stream.Send(&pb.BuildImageResponse{Part: &pb.BuildImageResponse_Digest{Digest: digest}})
 }
 
 // receiveFolder writes the folder that stream's requests hold to w, and
@@ -91,7 +90,7 @@ func (o *outputStream) Write(p []byte) (int, error) {
 	if err := o.ctx.Err(); err != nil {
 		return 0, err
 	}
-	if err := o.stream.Send(&pb.ImagesServiceBuildResponse{Part: &pb.ImagesServiceBuildResponse_Output{Output: p}}); err != nil {
+	if err := o.stream.Send(&pb.BuildImageResponse{Part: &pb.BuildImageResponse_Output{Output: p}}); err != nil {
 		return 0, err
 	}
 	return len(p), nil
@@ -99,9 +98,9 @@ func (o *outputStream) Write(p []byte) (int, error) {
 
 // clientStream is the calling end of a call.
 type clientStream interface {
-	Send(*pb.ImagesServiceBuildRequest) error
+	Send(*pb.BuildImageRequest) error
 	CloseSend() error
-	Receive() (*pb.ImagesServiceBuildResponse, error)
+	Receive() (*pb.BuildImageResponse, error)
 	Close() error
 }
 
@@ -154,13 +153,13 @@ func Call[S clientStream](ctx context.Context, open func(context.Context) (S, er
 // Send fails only as the call has ended, and Receive says why.
 func sendFolder(stream clientStream, req Request, src io.Reader) error {
 	image := &pb.ImageBuild{Repository: req.Repository, Tag: req.Tag, Platform: req.Platform}
-	if stream.Send(&pb.ImagesServiceBuildRequest{Part: &pb.ImagesServiceBuildRequest_Image{Image: image}}) != nil {
+	if stream.Send(&pb.BuildImageRequest{Part: &pb.BuildImageRequest_Image{Image: image}}) != nil {
 		return nil
 	}
 	buf := make([]byte, chunk)
 	for {
 		n, err := src.Read(buf)
-		if n > 0 && stream.Send(&pb.ImagesServiceBuildRequest{Part: &pb.ImagesServiceBuildRequest_Tar{Tar: buf[:n]}}) != nil {
+		if n > 0 && stream.Send(&pb.BuildImageRequest{Part: &pb.BuildImageRequest_Tar{Tar: buf[:n]}}) != nil {
 			return nil
 		}
 		if err == io.EOF {

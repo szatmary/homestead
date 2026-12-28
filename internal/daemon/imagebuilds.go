@@ -13,8 +13,8 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// buildImage is api.Config.BuildImage: it builds here if node is this node,
-// and otherwise has node build (PeerService.BuildImage).
+// buildImage builds an image for a recipe's build: here if node is this
+// node, and otherwise it has node build (PeerService.BuildImage).
 func (c *Core) buildImage(ctx context.Context, node uuid.UUID, req imagebuild.Request, src io.ReadCloser, log io.Writer) (digest string, err error) {
 	if node == c.id.ID {
 		return c.buildImageHere(ctx, req, src, log)
@@ -37,7 +37,7 @@ func (c *Core) buildImage(ctx context.Context, node uuid.UUID, req imagebuild.Re
 }
 
 // buildImageHere builds an image on this node (imagebuild.Builder.Build).
-// Its error is the caller's answer, as ImagesService.Build states it.
+// Its error is the caller's answer, as PeerService.BuildImage states it.
 func (c *Core) buildImageHere(ctx context.Context, req imagebuild.Request, src io.ReadCloser, log io.Writer) (digest string, err error) {
 	digest, err = c.imageBuilder.Build(ctx, req, src, log)
 	if err == nil {

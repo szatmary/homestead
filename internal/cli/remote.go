@@ -32,6 +32,7 @@ type remoteCluster struct {
 	secrets   pbconnect.SecretsServiceClient
 	workloads pbconnect.WorkloadsServiceClient
 	images    pbconnect.ImagesServiceClient
+	recipes   pbconnect.RecipesServiceClient
 	tokens    pbconnect.TokenServiceClient
 	sshKeys   pbconnect.SSHKeyServiceClient
 	settings  pbconnect.SettingsServiceClient
@@ -56,6 +57,7 @@ func (c *invocation) connect() (*remoteCluster, error) {
 		secrets:   pbconnect.NewSecretsServiceClient(conn),
 		workloads: pbconnect.NewWorkloadsServiceClient(conn),
 		images:    pbconnect.NewImagesServiceClient(conn),
+		recipes:   pbconnect.NewRecipesServiceClient(conn),
 		tokens:    pbconnect.NewTokenServiceClient(conn),
 		sshKeys:   pbconnect.NewSSHKeyServiceClient(conn),
 		settings:  pbconnect.NewSettingsServiceClient(conn),

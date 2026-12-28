@@ -26,7 +26,7 @@
 //   - nodes.go, secrets.go, workloads.go, images.go, tokens.go, sshkeys.go,
 //     settings.go: the remote commands: nodes and node, secret, workload, image,
 //     token, ssh-key, setting;
-//   - build.go: homestead build, which sends a folder to be built;
+//   - recipes.go: the image recipes;
 //   - nodelist.go: how nodes shows the cluster's nodes;
 //   - show.go: what status and nodes show alike;
 //   - enum.go: how the tool names the values of the protos' enums.
@@ -113,10 +113,18 @@ Remote commands call the cluster's API with the token that login saves.
   homestead workload stop NAME         stop a container on every node, until workload start
   homestead workload start NAME        start a stopped container again
   homestead workload restart NAME      restart each copy of a container
-  homestead build FOLDER -t REPOSITORY:TAG [--platform linux/arm64|linux/amd64]
-                                       build the folder's Containerfile, or Dockerfile,
-                                       on a build machine, by default of the
-                                       leader's CPU type, into the cluster's registry
+  homestead recipe list                list the image recipes, git repositories, with
+                                       their last builds
+  homestead recipe build NAME [--tag GITTAG]
+                                       build a recipe's main, or a git tag, into the
+                                       cluster's registry, and print the build
+  homestead recipe log NAME            follow a recipe's build, or print its last
+  homestead recipe source NAME URL [--secret SECRET]
+                                       fetch a recipe from a git server: ssh:// or
+                                       user@host:path, with a private key in SECRET,
+                                       or https://, with a token if it is private;
+                                       URL "" has the cluster host it
+  homestead recipe rm NAME             delete a recipe; its images stay
   homestead image list                 list the images in the cluster's registry, with
                                        their sizes
   homestead image rm REPOSITORY:TAG    delete an image's tag; the space its image alone
@@ -319,7 +327,11 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"workload stop":    c.stopWorkload,
 		"workload start":   c.startWorkload,
 		"workload restart": c.restartWorkload,
-		"build":            c.build,
+		"recipe list":      c.listRecipes,
+		"recipe build":     c.buildRecipe,
+		"recipe log":       c.recipeLog,
+		"recipe source":    c.sourceRecipe,
+		"recipe rm":        c.removeRecipe,
 		"image list":       c.listImages,
 		"image rm":         c.removeImage,
 		"token create":     c.createToken,

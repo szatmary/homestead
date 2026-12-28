@@ -13,8 +13,7 @@ import (
 	"github.com/szatmary/homestead/internal/registry"
 )
 
-// The image commands, which call ImagesService: image list and image rm;
-// and build, in build.go.
+// The image commands, which call ImagesService: image list and image rm.
 
 // listImages is `homestead image list`: a row for each tag of the cluster's
 // registry, with the size of its image, then the registry's size in all,

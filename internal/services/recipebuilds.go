@@ -20,7 +20,8 @@ import (
 
 // What a build of a recipe reads of its repository, and the record of its
 // last build, which is in the folder meta of the recipes' Synced folder,
-// beside the repositories: meta/<name, "+" for each "/">/build and log.
+// beside the repositories: meta/<name, "+" for each "/">/build and log,
+// and the source of one from elsewhere (recipecatalog.go).
 
 // metaDir is where the build records are in the recipes' folder.
 const metaDir = "meta"
@@ -66,7 +67,7 @@ func recipeError(name string, err error) error {
 	if nameErr := ociregistry.CheckName(name); nameErr != nil {
 		return connect.NewError(connect.CodeInvalidArgument, "services: "+nameErr.Error()).WithCause(nameErr)
 	}
-	if errors.Is(err, repos.ErrNoRecipe) || errors.Is(err, repos.ErrNoCommit) {
+	if errors.Is(err, repos.ErrNoRecipe) || errors.Is(err, repos.ErrNoCommit) || errors.Is(err, repos.ErrNoFile) {
 		return connect.NewError(connect.CodeNotFound, err.Error()).WithCause(err)
 	}
 	if content, ok := errors.AsType[repos.ContentError](err); ok {

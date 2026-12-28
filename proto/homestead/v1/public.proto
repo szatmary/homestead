@@ -861,9 +861,9 @@ message SharesServiceRemoveRequest {
 
 message SharesServiceRemoveResponse {}
 
-// ImagesService lists, deletes and builds the images in the cluster's own
-// registry: those pushed to any node's port at /v2/, or built by Build, which
-// a container file names as registry.homestead.internal/<repository>:<tag>.
+// ImagesService lists and deletes the images in the cluster's own
+// registry: those pushed to any node's port at /v2/, or built from a recipe
+// (RecipesService), which a container file names as registry.homestead.internal/<repository>:<tag>.
 // The answering node reads them from the registry's copy in charge. List and
 // Remove are Unavailable while that copy doesn't answer, as while its charge
 // moves, their message saying why: try again.
@@ -880,24 +880,6 @@ service ImagesService {
   // for a repository or tag that breaks the registry's grammar; NotFound
   // when the repository has no such tag.
   rpc Remove(ImagesServiceRemoveRequest) returns (ImagesServiceRemoveResponse);
-  // Build builds the folder it is sent, with its Containerfile or
-  // Dockerfile, on a build machine (Node.builds) of the platform's CPU type, and
-  // puts the image in the registry under the tag, in place of any image the
-  // tag named. The first request names the image, and each after it holds
-  // the next bytes of a tar archive of the folder. The responses hold the
-  // build's output as it comes, and then the last, the image's digest. A
-  // node runs one build at a time: another waits. A caller that goes away
-  // ends its build. Access: write.
-  //
-  //   Refusal                                                Code
-  //   a repository, tag or platform that is none, or         InvalidArgument
-  //     requests in any other order
-  //   no such node is connected                              FailedPrecondition
-  //   the build failed, as it does without a Containerfile:  Aborted
-  //     the last line of its output, or why it didn't run;
-  //     the registry then holds nothing of it
-  //   the node that builds stops, or doesn't answer          Unavailable
-  rpc Build(stream ImagesServiceBuildRequest) returns (stream ImagesServiceBuildResponse);
 }
 
 // Image is a tag of a repository in the cluster's registry, and the image it
@@ -929,27 +911,6 @@ message ImagesServiceRemoveRequest {
 }
 
 message ImagesServiceRemoveResponse {}
-
-// ImageBuild is the image that ImagesService.Build builds.
-message ImageBuild {
-  string repository = 1; // as Image.repository
-  string tag = 2;
-  string platform = 3; // "linux/arm64" or "linux/amd64"; empty: the leader's CPU type
-}
-
-message ImagesServiceBuildRequest {
-  oneof part {
-    ImageBuild image = 1; // the first request's
-    bytes tar = 2; // every later request's: at most 1 MiB with its framing
-  }
-}
-
-message ImagesServiceBuildResponse {
-  oneof part {
-    bytes output = 1; // what the build wrote next: a part of a line, or many
-    string digest = 2; // the last response's: of the image's manifest, as Image.digest
-  }
-}
 
 // WorkloadsService runs containers on the cluster's nodes. A container is a
 // Podman container, stored as a Quadlet file whose [Homestead] section says
@@ -1474,3 +1435,140 @@ message RecipeBuild {
   google.protobuf.Timestamp finished = 7; // unset while it runs
   repeated string platforms = 8; // those it builds: linux/arm64, linux/amd64
 }
+
+// RecipesService is the cluster's image recipes: git repositories, hosted by
+// the cluster (git over SSH, SSHKeyService) or fetched from elsewhere, each
+// built into the image of its name. A recipe's name is its image
+// repository's: any other is InvalidArgument, and one there is no recipe of,
+// NotFound. Calls are Unavailable while the recipes can't be reached, their
+// message saying why: try again.
+service RecipesService {
+  // List lists the recipes, sorted by name, each with its last build. Only
+  // the leader, which runs the builds, can say how that stands. Access: read.
+  rpc List(RecipesServiceListRequest) returns (RecipesServiceListResponse);
+  // Files lists the files of a commit of a recipe, or of main. An unknown
+  // commit is NotFound. Access: read.
+  rpc Files(RecipesServiceFilesRequest) returns (RecipesServiceFilesResponse);
+  // File returns one file of a commit of a recipe, or of main, if it is
+  // text. An unknown commit or path is NotFound. Access: read.
+  rpc File(RecipesServiceFileRequest) returns (RecipesServiceFileResponse);
+  // Commits lists the newest 100 commits of a recipe's main, the newest
+  // first: none if it has no main. Access: read.
+  rpc Commits(RecipesServiceCommitsRequest) returns (RecipesServiceCommitsResponse);
+  // Log follows the recipe's build that runs, from the start of its output,
+  // or else gives the last build's output and how it ended; either way the
+  // last message is the build. A recipe never built is NotFound. A caller
+  // that goes away doesn't stop the build. Access: read.
+  rpc Log(RecipesServiceLogRequest) returns (stream BuildEvent);
+  // Build builds main, or a git tag, of a recipe, fetching it first if it is
+  // from elsewhere, and follows the build as Log does. It waits for the
+  // recipe's builds already queued. A caller that goes away doesn't stop
+  // the build. An unknown git tag of a hosted recipe is NotFound; one of a
+  // recipe from elsewhere fails the build. Access: write.
+  rpc Build(RecipesServiceBuildRequest) returns (stream BuildEvent);
+  // SetSource has a recipe fetched from the git server at url, or, with no
+  // url, hosted by the cluster, keeping its history; it makes the recipe if
+  // there is none. A url that isn't ssh://, user@host:path or https:// with
+  // no user in it, or an SSH one with no secret, is InvalidArgument; a
+  // secret that doesn't exist is NotFound. Access: write.
+  rpc SetSource(RecipesServiceSetSourceRequest) returns (RecipesServiceSetSourceResponse);
+  // Delete deletes a recipe's repository and its build record. Its images
+  // stay. FailedPrecondition while it is being built. Access: write.
+  rpc Delete(RecipesServiceDeleteRequest) returns (RecipesServiceDeleteResponse);
+}
+
+// Recipe is an image recipe's git repository.
+message Recipe {
+  string name = 1; // the image repository's, as "team/app"
+  // Where its git repository is: a recipe from elsewhere, that address; a
+  // hosted one, the URL to clone it from the node that answers.
+  string url = 2;
+  bool external = 3; // fetched from url, and not pushed to
+  string secret = 4; // the secret that url is reached with; empty for none
+  // The SHA-256 fingerprint of the host key of an SSH source, as the first
+  // fetch found it; empty before one, and for any other.
+  string host_key_fingerprint = 5;
+  RecipeBuild last_build = 6; // unset if it was never built
+}
+
+message RecipesServiceListRequest {}
+
+message RecipesServiceListResponse {
+  repeated Recipe recipes = 1; // sorted by name
+}
+
+// RecipeFile is a file of a commit.
+message RecipeFile {
+  string path = 1; // from the repository's root
+  uint64 size = 2; // in bytes
+}
+
+message RecipesServiceFilesRequest {
+  string name = 1;
+  string commit = 2; // hex; empty: main
+}
+
+message RecipesServiceFilesResponse {
+  string commit = 1; // the commit listed: hex
+  repeated RecipeFile files = 2; // sorted by path
+}
+
+message RecipesServiceFileRequest {
+  string name = 1;
+  string commit = 2; // hex; empty: main
+  string path = 3; // as RecipeFile.path
+}
+
+message RecipesServiceFileResponse {
+  oneof content {
+    string text = 1;
+    bool not_shown = 2; // not UTF-8, holds NUL, or over 256 KiB
+  }
+}
+
+// RecipeCommit is a commit of a recipe.
+message RecipeCommit {
+  string hash = 1; // hex
+  string subject = 2; // the message's first line
+  string author = 3; // the author's name
+  google.protobuf.Timestamp time = 4; // when it was committed
+}
+
+message RecipesServiceCommitsRequest {
+  string name = 1;
+}
+
+message RecipesServiceCommitsResponse {
+  repeated RecipeCommit commits = 1; // the newest first
+}
+
+message RecipesServiceLogRequest {
+  string name = 1;
+}
+
+message RecipesServiceBuildRequest {
+  string name = 1;
+  string git_tag = 2; // empty: main
+}
+
+// BuildEvent is what a build followed sends.
+message BuildEvent {
+  oneof event {
+    bytes output = 1; // what the build wrote next
+    RecipeBuild build = 2; // the last message: the build as it ended
+  }
+}
+
+message RecipesServiceSetSourceRequest {
+  string name = 1;
+  string url = 2; // empty: the cluster hosts the recipe
+  string secret = 3; // the name of a cluster secret: an SSH private key, or an HTTPS token
+}
+
+message RecipesServiceSetSourceResponse {}
+
+message RecipesServiceDeleteRequest {
+  string name = 1;
+}
+
+message RecipesServiceDeleteResponse {}

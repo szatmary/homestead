@@ -60,6 +60,22 @@ const (
 	RecipeServicePutBuildProcedure = "/homestead.v1.RecipeService/PutBuild"
 	// RecipeServiceGetBuildProcedure is the procedure name of the RecipeService's GetBuild RPC.
 	RecipeServiceGetBuildProcedure = "/homestead.v1.RecipeService/GetBuild"
+	// RecipeServiceListProcedure is the procedure name of the RecipeService's List RPC.
+	RecipeServiceListProcedure = "/homestead.v1.RecipeService/List"
+	// RecipeServiceGetProcedure is the procedure name of the RecipeService's Get RPC.
+	RecipeServiceGetProcedure = "/homestead.v1.RecipeService/Get"
+	// RecipeServiceSetSourceProcedure is the procedure name of the RecipeService's SetSource RPC.
+	RecipeServiceSetSourceProcedure = "/homestead.v1.RecipeService/SetSource"
+	// RecipeServiceFetchProcedure is the procedure name of the RecipeService's Fetch RPC.
+	RecipeServiceFetchProcedure = "/homestead.v1.RecipeService/Fetch"
+	// RecipeServiceFilesProcedure is the procedure name of the RecipeService's Files RPC.
+	RecipeServiceFilesProcedure = "/homestead.v1.RecipeService/Files"
+	// RecipeServiceFileProcedure is the procedure name of the RecipeService's File RPC.
+	RecipeServiceFileProcedure = "/homestead.v1.RecipeService/File"
+	// RecipeServiceCommitsProcedure is the procedure name of the RecipeService's Commits RPC.
+	RecipeServiceCommitsProcedure = "/homestead.v1.RecipeService/Commits"
+	// RecipeServiceDeleteProcedure is the procedure name of the RecipeService's Delete RPC.
+	RecipeServiceDeleteProcedure = "/homestead.v1.RecipeService/Delete"
 )
 
 var (
@@ -610,6 +626,62 @@ var (
 			Procedure:  RecipeServiceGetBuildProcedure,
 		}
 	})
+	recipeServiceListSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("List"),
+			Procedure:  RecipeServiceListProcedure,
+		}
+	})
+	recipeServiceGetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("Get"),
+			Procedure:  RecipeServiceGetProcedure,
+		}
+	})
+	recipeServiceSetSourceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("SetSource"),
+			Procedure:  RecipeServiceSetSourceProcedure,
+		}
+	})
+	recipeServiceFetchSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("Fetch"),
+			Procedure:  RecipeServiceFetchProcedure,
+		}
+	})
+	recipeServiceFilesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("Files"),
+			Procedure:  RecipeServiceFilesProcedure,
+		}
+	})
+	recipeServiceFileSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("File"),
+			Procedure:  RecipeServiceFileProcedure,
+		}
+	})
+	recipeServiceCommitsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("Commits"),
+			Procedure:  RecipeServiceCommitsProcedure,
+		}
+	})
+	recipeServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("RecipeService").Methods().ByName("Delete"),
+			Procedure:  RecipeServiceDeleteProcedure,
+		}
+	})
 )
 
 // RecipeServiceClient is a client for the homestead.v1.RecipeService service.
@@ -637,6 +709,25 @@ type RecipeServiceClient interface {
 	// GetBuild returns a recipe's last build and its log, as PutBuild kept
 	// them: NotFound for a recipe with none.
 	GetBuild(context.Context, *v1.RecipeServiceGetBuildRequest) (*v1.RecipeServiceGetBuildResponse, error)
+	// List returns every recipe, sorted by name.
+	List(context.Context, *v1.RecipeServiceListRequest) (*v1.RecipeServiceListResponse, error)
+	// Get returns one recipe; an unknown one is NotFound.
+	Get(context.Context, *v1.RecipeServiceGetRequest) (*v1.RecipeServiceGetResponse, error)
+	// SetSource keeps where a recipe is fetched from, and forgets the host key
+	// kept with it, making the recipe if there is none; with no url the recipe
+	// is hosted, and pushed to.
+	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
+	// Fetch fetches main and the tags of a recipe from its source, with the
+	// source's secret's value, which is kept nowhere. The host key of an SSH
+	// source is kept at its first fetch, and another is refused after. A fetch
+	// that fails, and one of a recipe with no source, is FailedPrecondition,
+	// saying why.
+	Fetch(context.Context, *v1.RecipeServiceFetchRequest) (*v1.RecipeServiceFetchResponse, error)
+	// Files, File, Commits and Delete are those of RecipesService.
+	Files(context.Context, *v1.RecipesServiceFilesRequest) (*v1.RecipesServiceFilesResponse, error)
+	File(context.Context, *v1.RecipesServiceFileRequest) (*v1.RecipesServiceFileResponse, error)
+	Commits(context.Context, *v1.RecipesServiceCommitsRequest) (*v1.RecipesServiceCommitsResponse, error)
+	Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error)
 }
 
 // NewRecipeServiceClient constructs a client for the homestead.v1.RecipeService service. Multiple
@@ -726,6 +817,25 @@ type RecipeServiceHandler interface {
 	// GetBuild returns a recipe's last build and its log, as PutBuild kept
 	// them: NotFound for a recipe with none.
 	GetBuild(context.Context, *v1.RecipeServiceGetBuildRequest) (*v1.RecipeServiceGetBuildResponse, error)
+	// List returns every recipe, sorted by name.
+	List(context.Context, *v1.RecipeServiceListRequest) (*v1.RecipeServiceListResponse, error)
+	// Get returns one recipe; an unknown one is NotFound.
+	Get(context.Context, *v1.RecipeServiceGetRequest) (*v1.RecipeServiceGetResponse, error)
+	// SetSource keeps where a recipe is fetched from, and forgets the host key
+	// kept with it, making the recipe if there is none; with no url the recipe
+	// is hosted, and pushed to.
+	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
+	// Fetch fetches main and the tags of a recipe from its source, with the
+	// source's secret's value, which is kept nowhere. The host key of an SSH
+	// source is kept at its first fetch, and another is refused after. A fetch
+	// that fails, and one of a recipe with no source, is FailedPrecondition,
+	// saying why.
+	Fetch(context.Context, *v1.RecipeServiceFetchRequest) (*v1.RecipeServiceFetchResponse, error)
+	// Files, File, Commits and Delete are those of RecipesService.
+	Files(context.Context, *v1.RecipesServiceFilesRequest) (*v1.RecipesServiceFilesResponse, error)
+	File(context.Context, *v1.RecipesServiceFileRequest) (*v1.RecipesServiceFileResponse, error)
+	Commits(context.Context, *v1.RecipesServiceCommitsRequest) (*v1.RecipesServiceCommitsResponse, error)
+	Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error)
 }
 
 // RegisterRecipeServiceHandler registers svc as the homestead.v1.RecipeService implementation on
@@ -738,6 +848,14 @@ func RegisterRecipeServiceHandler(server *connect.Server, svc RecipeServiceHandl
 		connect.Method{Spec: recipeServiceArchiveSpec(), Handler: adapter.archive},
 		connect.Method{Spec: recipeServicePutBuildSpec(), Handler: adapter.putBuild},
 		connect.Method{Spec: recipeServiceGetBuildSpec(), Handler: adapter.getBuild},
+		connect.Method{Spec: recipeServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: recipeServiceGetSpec(), Handler: adapter.get},
+		connect.Method{Spec: recipeServiceSetSourceSpec(), Handler: adapter.setSource},
+		connect.Method{Spec: recipeServiceFetchSpec(), Handler: adapter.fetch},
+		connect.Method{Spec: recipeServiceFilesSpec(), Handler: adapter.files},
+		connect.Method{Spec: recipeServiceFileSpec(), Handler: adapter.file},
+		connect.Method{Spec: recipeServiceCommitsSpec(), Handler: adapter.commits},
+		connect.Method{Spec: recipeServiceDeleteSpec(), Handler: adapter.delete},
 	)
 }
 
@@ -803,6 +921,38 @@ func (UnimplementedRecipeServiceHandler) GetBuild(context.Context, *v1.RecipeSer
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.GetBuild is not implemented")
 }
 
+func (UnimplementedRecipeServiceHandler) List(context.Context, *v1.RecipeServiceListRequest) (*v1.RecipeServiceListResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.List is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) Get(context.Context, *v1.RecipeServiceGetRequest) (*v1.RecipeServiceGetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.Get is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.SetSource is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) Fetch(context.Context, *v1.RecipeServiceFetchRequest) (*v1.RecipeServiceFetchResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.Fetch is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) Files(context.Context, *v1.RecipesServiceFilesRequest) (*v1.RecipesServiceFilesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.Files is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) File(context.Context, *v1.RecipesServiceFileRequest) (*v1.RecipesServiceFileResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.File is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) Commits(context.Context, *v1.RecipesServiceCommitsRequest) (*v1.RecipesServiceCommitsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.Commits is not implemented")
+}
+
+func (UnimplementedRecipeServiceHandler) Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipeService.Delete is not implemented")
+}
+
 type recipeServiceClient struct {
 	client *connect.Client
 }
@@ -842,6 +992,70 @@ func (c *recipeServiceClient) PutBuild(ctx context.Context, req *v1.RecipeServic
 func (c *recipeServiceClient) GetBuild(ctx context.Context, req *v1.RecipeServiceGetBuildRequest) (*v1.RecipeServiceGetBuildResponse, error) {
 	var res v1.RecipeServiceGetBuildResponse
 	if err := c.client.CallUnary(ctx, recipeServiceGetBuildSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) List(ctx context.Context, req *v1.RecipeServiceListRequest) (*v1.RecipeServiceListResponse, error) {
+	var res v1.RecipeServiceListResponse
+	if err := c.client.CallUnary(ctx, recipeServiceListSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) Get(ctx context.Context, req *v1.RecipeServiceGetRequest) (*v1.RecipeServiceGetResponse, error) {
+	var res v1.RecipeServiceGetResponse
+	if err := c.client.CallUnary(ctx, recipeServiceGetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) SetSource(ctx context.Context, req *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error) {
+	var res v1.RecipesServiceSetSourceResponse
+	if err := c.client.CallUnary(ctx, recipeServiceSetSourceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) Fetch(ctx context.Context, req *v1.RecipeServiceFetchRequest) (*v1.RecipeServiceFetchResponse, error) {
+	var res v1.RecipeServiceFetchResponse
+	if err := c.client.CallUnary(ctx, recipeServiceFetchSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) Files(ctx context.Context, req *v1.RecipesServiceFilesRequest) (*v1.RecipesServiceFilesResponse, error) {
+	var res v1.RecipesServiceFilesResponse
+	if err := c.client.CallUnary(ctx, recipeServiceFilesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) File(ctx context.Context, req *v1.RecipesServiceFileRequest) (*v1.RecipesServiceFileResponse, error) {
+	var res v1.RecipesServiceFileResponse
+	if err := c.client.CallUnary(ctx, recipeServiceFileSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) Commits(ctx context.Context, req *v1.RecipesServiceCommitsRequest) (*v1.RecipesServiceCommitsResponse, error) {
+	var res v1.RecipesServiceCommitsResponse
+	if err := c.client.CallUnary(ctx, recipeServiceCommitsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipeServiceClient) Delete(ctx context.Context, req *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error) {
+	var res v1.RecipesServiceDeleteResponse
+	if err := c.client.CallUnary(ctx, recipeServiceDeleteSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -891,6 +1105,102 @@ func (h recipeServiceHandler) getBuild(ctx context.Context, _ connect.Spec, stre
 		return err
 	}
 	res, err := h.svc.GetBuild(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipeServiceListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.List(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) get(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipeServiceGetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Get(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) setSource(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceSetSourceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetSource(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) fetch(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipeServiceFetchRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Fetch(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) files(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceFilesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Files(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) file(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceFileRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.File(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) commits(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceCommitsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Commits(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipeServiceHandler) delete(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceDeleteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Delete(ctx, &req)
 	if err != nil {
 		return err
 	}

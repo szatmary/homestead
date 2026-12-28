@@ -205,7 +205,62 @@ service RecipeService {
   // GetBuild returns a recipe's last build and its log, as PutBuild kept
   // them: NotFound for a recipe with none.
   rpc GetBuild(RecipeServiceGetBuildRequest) returns (RecipeServiceGetBuildResponse);
+
+  // List returns every recipe, sorted by name.
+  rpc List(RecipeServiceListRequest) returns (RecipeServiceListResponse);
+  // Get returns one recipe; an unknown one is NotFound.
+  rpc Get(RecipeServiceGetRequest) returns (RecipeServiceGetResponse);
+  // SetSource keeps where a recipe is fetched from, and forgets the host key
+  // kept with it, making the recipe if there is none; with no url the recipe
+  // is hosted, and pushed to.
+  rpc SetSource(RecipesServiceSetSourceRequest) returns (RecipesServiceSetSourceResponse);
+  // Fetch fetches main and the tags of a recipe from its source, with the
+  // source's secret's value, which is kept nowhere. The host key of an SSH
+  // source is kept at its first fetch, and another is refused after. A fetch
+  // that fails, and one of a recipe with no source, is FailedPrecondition,
+  // saying why.
+  rpc Fetch(RecipeServiceFetchRequest) returns (RecipeServiceFetchResponse);
+  // Files, File, Commits and Delete are those of RecipesService.
+  rpc Files(RecipesServiceFilesRequest) returns (RecipesServiceFilesResponse);
+  rpc File(RecipesServiceFileRequest) returns (RecipesServiceFileResponse);
+  rpc Commits(RecipesServiceCommitsRequest) returns (RecipesServiceCommitsResponse);
+  rpc Delete(RecipesServiceDeleteRequest) returns (RecipesServiceDeleteResponse);
 }
+
+// RecipeSource is where a recipe is fetched from, as its services keep it.
+message RecipeSource {
+  string url = 1; // as RecipesServiceSetSourceRequest.url
+  string secret = 2;
+  string host_key = 3; // an SSH source's, as an authorized_keys line; empty before a fetch
+}
+
+// RecipeState is a recipe as the services keep it.
+message RecipeState {
+  string name = 1;
+  RecipeSource source = 2; // unset for a hosted recipe
+  RecipeBuild last_build = 3; // as PutBuild kept it; unset if never built
+}
+
+message RecipeServiceListRequest {}
+
+message RecipeServiceListResponse {
+  repeated RecipeState recipes = 1;
+}
+
+message RecipeServiceGetRequest {
+  string name = 1;
+}
+
+message RecipeServiceGetResponse {
+  RecipeState recipe = 1;
+}
+
+message RecipeServiceFetchRequest {
+  string name = 1;
+  bytes secret_value = 2; // of the source's secret; empty for none
+}
+
+message RecipeServiceFetchResponse {}
 
 message RecipeServiceResolveRequest {
   string name = 1; // the recipe's

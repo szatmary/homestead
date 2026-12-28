@@ -56,7 +56,7 @@ type Policy struct {
 	// Access is what the call needs of its caller.
 	Access Access
 	// Mutates says the call writes to the store, or is the leader's to
-	// decide, so only the leader can serve it: a node that does not lead
+	// decide or to know, so only the leader can serve it: a node that does not lead
 	// forwards it (Forwarder).
 	Mutates bool
 	// MakesToken says the call issues an API token, or adds an SSH key, so it is refused while
@@ -114,8 +114,18 @@ var Policies = map[string]Policy{
 	// that holds the store: it changes the registry's folder, not the store.
 	pbconnect.ImagesServiceListProcedure:   {Access: AccessRead},
 	pbconnect.ImagesServiceRemoveProcedure: {Access: AccessWrite},
-	// A build writes nothing to the store, but the leader picks its node.
-	pbconnect.ImagesServiceBuildProcedure: {Access: AccessWrite, Mutates: true},
+
+	// The leader runs the builds, and knows how each stands; the calls that
+	// change a recipe are its too, as it must not be building it. A
+	// recipe's files are read from any node that holds the store.
+	pbconnect.RecipesServiceListProcedure:      {Access: AccessRead, Mutates: true},
+	pbconnect.RecipesServiceFilesProcedure:     {Access: AccessRead},
+	pbconnect.RecipesServiceFileProcedure:      {Access: AccessRead},
+	pbconnect.RecipesServiceCommitsProcedure:   {Access: AccessRead},
+	pbconnect.RecipesServiceLogProcedure:       {Access: AccessRead, Mutates: true},
+	pbconnect.RecipesServiceBuildProcedure:     {Access: AccessWrite, Mutates: true},
+	pbconnect.RecipesServiceSetSourceProcedure: {Access: AccessWrite, Mutates: true},
+	pbconnect.RecipesServiceDeleteProcedure:    {Access: AccessWrite, Mutates: true},
 
 	pbconnect.WorkloadsServiceCreateProcedure:         {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceUpdateProcedure:         {Access: AccessWrite, Mutates: true},

@@ -16,10 +16,8 @@ import (
 	"strings"
 
 	"connectrpc.com/connect/v2"
-	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/imagebuild"
 	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/recipes"
 	"github.com/szatmary/homestead/internal/records"
@@ -28,7 +26,7 @@ import (
 
 // imagesService is ImagesService: the images in the cluster's own registry,
 // which it reads and deletes over the registry's own protocol, as a client
-// of the registry would, and has the nodes build.
+// of the registry would.
 type imagesService struct {
 	node Node
 	// registry makes this node's own calls of the cluster's registry, which
@@ -37,9 +35,6 @@ type imagesService struct {
 	registry *http.Client
 	// port is this node's port, which push_address names.
 	port string
-	// build has a node build an image (Config.BuildImage): Build, in
-	// imagebuilds.go.
-	build func(ctx context.Context, node uuid.UUID, req imagebuild.Request, src io.ReadCloser, log io.Writer) (digest string, err error)
 }
 
 // maxRegistryAnswer is the most bytes read of one answer of the registry:

@@ -1,0 +1,78 @@
+# Recipes
+
+A recipe is a git repository that the cluster builds an image from. Its name
+is the image's repository name, as `team/app`, and the repository holds a
+`Containerfile` or a `Dockerfile` at its root. The cluster hosts it, or
+fetches it from a git server of yours.
+
+## Hosting one
+
+Add your SSH public key, then push to the name you want; the push makes the
+recipe.
+
+```sh
+homestead ssh-key add ~/.ssh/id_ed25519.pub
+git remote add homestead ssh://git@node-a.local:7422/team/app
+git push homestead main
+```
+
+- Any node's name works. 7422 is the default port:
+  `homestead setting set --git-port PORT` changes it.
+- While the cluster has no admin password, anyone can push and fetch.
+- A push that moves `main` or a tag builds it, and says where to watch.
+  Other branches build nothing.
+
+## Using your own git server
+
+```sh
+homestead secret set git-key < deploy_key
+homestead recipe source team/app git@git.example:team/app --secret git-key
+homestead recipe build team/app
+```
+
+- The address is `ssh://…` or `user@host:path`, with an unencrypted private
+  key in the secret, or `https://…`, with a token in the secret if the
+  repository is private. An HTTPS server's certificate must be publicly
+  trusted. A name that only your network's mDNS knows, under `.local`, may
+  not be found.
+- Nothing polls the server: the cluster fetches `main` and the tags when you
+  build.
+- An SSH server's host key is trusted at the first fetch, and one that
+  changes fails the build. Setting the source again forgets it.
+- Pushes to such a recipe are refused. `homestead recipe source team/app ""`
+  has the cluster host it again, with its history.
+
+## Building
+
+| Command                                 | Does                                             |
+| --------------------------------------- | ------------------------------------------------ |
+| `homestead recipe list`                 | Lists the recipes and their last builds.         |
+| `homestead recipe build NAME [--tag T]` | Builds `main`, or a git tag, and prints it.      |
+| `homestead recipe log NAME`             | Follows the build that runs, or shows the last.  |
+| `homestead recipe rm NAME`              | Deletes the recipe and its history, not images.  |
+
+- The image is tagged with the git tag's name, or the start of the commit's
+  hash; a commit built again gets `-2`, `-3`, so there is always a new tag.
+- Stopping the command doesn't stop the build. A build cut short by a change
+  of leader reads as interrupted: build it again.
+- A build that fails says why, and puts nothing in the registry.
+- The image is built for each CPU type among the build machines. A file
+  `.homestead` with the line `Platforms=linux/arm64` (or `linux/amd64`, or
+  both, with a comma) limits it.
+- The build machines are the leader-eligible nodes, unless you say
+  otherwise: `homestead node set ID --builds yes` or `no` makes any Linux
+  node or Mac a build machine or not. `homestead nodes` shows which are.
+- A node runs one build at a time, and another waits.
+- Buildah builds it, in a container of its own, deleted after, with none of
+  the cluster's secrets or folders. The build can reach the internet, and
+  what else the node's network lets a container reach.
+- `FROM` can't name an image in the cluster's own registry.
+
+## Costs
+
+- **A build is slow and can be large.** Each starts from nothing, and
+  downloads all it needs again. It copies the image's whole file system for
+  each step, and has no limit of CPU, memory or disk: a node whose disk
+  fills also stops taking pushes. The first build on a node downloads the
+  builder, 671 MB, which stays there.
+- **Every store node holds every repository, with its history.**

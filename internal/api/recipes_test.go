@@ -1,0 +1,226 @@
+package api
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"golang.org/x/crypto/ssh"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/recipes"
+	"github.com/szatmary/homestead/internal/records"
+)
+
+// recipeServicesStub is a RecipeService that keeps states, and records the
+// calls that change it.
+type recipeServicesStub struct {
+	pbconnect.UnimplementedRecipeServiceHandler
+	mu     sync.Mutex
+	states []*pb.RecipeState
+	calls  []string
+}
+
+func (s *recipeServicesStub) add(call string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, call)
+}
+
+func (s *recipeServicesStub) List(context.Context, *pb.RecipeServiceListRequest) (*pb.RecipeServiceListResponse, error) {
+	return &pb.RecipeServiceListResponse{Recipes: s.states}, nil
+}
+
+func (s *recipeServicesStub) Get(_ context.Context, req *pb.RecipeServiceGetRequest) (*pb.RecipeServiceGetResponse, error) {
+	for _, state := range s.states {
+		if state.GetName() == req.GetName() {
+			return &pb.RecipeServiceGetResponse{Recipe: state}, nil
+		}
+	}
+	return nil, connect.NewError(connect.CodeNotFound, "no such recipe")
+}
+
+func (s *recipeServicesStub) GetBuild(_ context.Context, req *pb.RecipeServiceGetBuildRequest) (*pb.RecipeServiceGetBuildResponse, error) {
+	for _, state := range s.states {
+		if state.GetName() == req.GetName() && state.GetLastBuild() != nil {
+			return &pb.RecipeServiceGetBuildResponse{Build: state.GetLastBuild(), Log: []byte("STEP 1/1\n")}, nil
+		}
+	}
+	return nil, connect.NewError(connect.CodeNotFound, "never built")
+}
+
+func (s *recipeServicesStub) SetSource(_ context.Context, req *pb.RecipesServiceSetSourceRequest) (*pb.RecipesServiceSetSourceResponse, error) {
+	s.add("SetSource " + req.GetName() + " " + req.GetUrl() + " " + req.GetSecret())
+	return &pb.RecipesServiceSetSourceResponse{}, nil
+}
+
+func (s *recipeServicesStub) Delete(_ context.Context, req *pb.RecipesServiceDeleteRequest) (*pb.RecipesServiceDeleteResponse, error) {
+	s.add("Delete " + req.GetName())
+	return &pb.RecipesServiceDeleteResponse{}, nil
+}
+
+// stubRecipes is Recipes over a stub, running no build.
+type stubRecipes struct{ client pbconnect.RecipeServiceClient }
+
+func (s stubRecipes) Services() (pbconnect.RecipeServiceClient, error) { return s.client, nil }
+func (stubRecipes) Current(string) (*recipes.Build, bool)              { return nil, false }
+func (stubRecipes) Queue(string, string, string) (*recipes.Build, error) {
+	panic("no build is queued here")
+}
+
+// recipesFixture is a RecipesService on a node whose hostname is node-a,
+// with the secret deploy-key, over stub.
+func recipesFixture(t *testing.T, stub *recipeServicesStub) recipesService {
+	t.Helper()
+	n := newFakeNode(t)
+	self, ok, err := records.Node(n.st, n.id)
+	if err != nil || !ok {
+		t.Fatalf("the node's own record = %v, %v", ok, err)
+	}
+	self.Hostname = "node-a"
+	n.putNode(t, self)
+	rec, err := n.StoreSecretValue(t.Context(), "deploy-key", []byte("value"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Write(rec.Key, rec.Value); err != nil {
+		t.Fatal(err)
+	}
+	rpc := connect.NewServer()
+	pbconnect.RegisterRecipeServiceHandler(rpc, stub)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	client := pbconnect.NewRecipeServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL)))
+	return recipesService{node: n, recipes: stubRecipes{client}, port: "7443"}
+}
+
+func running() *pb.RecipeBuild {
+	return &pb.RecipeBuild{Commit: "abc1234", State: pb.RecipeBuild_STATE_RUNNING}
+}
+
+// List gives a hosted recipe its clone URL at the answering node, and one
+// from elsewhere its address and host key; a build saved running that no
+// leader runs reads interrupted.
+func TestRecipesList(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
+	s := recipesFixture(t, &recipeServicesStub{states: []*pb.RecipeState{
+		{Name: "app", LastBuild: running()},
+		{Name: "team/app", Source: &pb.RecipeSource{Url: "git@git.example:team/app", Secret: "deploy-key", HostKey: line}},
+	}})
+	got, err := s.List(t.Context(), &pb.RecipesServiceListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, team := got.GetRecipes()[0], got.GetRecipes()[1]
+	if app.GetUrl() != "ssh://git@node-a.local:7422/app" || app.GetExternal() || app.GetLastBuild().GetState() != pb.RecipeBuild_STATE_INTERRUPTED {
+		t.Errorf("the hosted recipe = %v", app)
+	}
+	if team.GetUrl() != "git@git.example:team/app" || !team.GetExternal() || team.GetSecret() != "deploy-key" ||
+		team.GetHostKeyFingerprint() != ssh.FingerprintSHA256(signer.PublicKey()) || team.GetLastBuild() != nil {
+		t.Errorf("the recipe from elsewhere = %v", team)
+	}
+}
+
+// logStream records what Log sends.
+type logStream struct{ events []*pb.BuildEvent }
+
+func (l *logStream) Send(e *pb.BuildEvent) error {
+	l.events = append(l.events, e)
+	return nil
+}
+
+func TestLogReadsInterrupted(t *testing.T) {
+	s := recipesFixture(t, &recipeServicesStub{states: []*pb.RecipeState{{Name: "app", LastBuild: running()}}})
+	rpc := connect.NewServer()
+	pbconnect.RegisterRecipesServiceHandler(rpc, s)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	stream, err := pbconnect.NewRecipesServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL))).
+		Log(t.Context(), &pb.RecipesServiceLogRequest{Name: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var got logStream
+	for range 2 {
+		e, err := stream.Receive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = got.Send(e)
+	}
+	if string(got.events[0].GetOutput()) != "STEP 1/1\n" || got.events[1].GetBuild().GetState() != pb.RecipeBuild_STATE_INTERRUPTED {
+		t.Errorf("Log = %v, want the log, and the build interrupted", got.events)
+	}
+}
+
+func TestSetSourceRefusesBadURLs(t *testing.T) {
+	stub := &recipeServicesStub{}
+	s := recipesFixture(t, stub)
+	set := func(name, url, secret string) error {
+		_, err := s.SetSource(t.Context(), &pb.RecipesServiceSetSourceRequest{Name: name, Url: url, Secret: secret})
+		return err
+	}
+	for _, bad := range []struct {
+		name, url, secret string
+		code              connect.Code
+	}{
+		{"app", "http://git.example/app", "", connect.CodeInvalidArgument},
+		{"app", "file:///srv/app", "", connect.CodeInvalidArgument},
+		{"app", "/srv/app", "", connect.CodeInvalidArgument},
+		{"app", "https://user:hunter2@git.example/app", "", connect.CodeInvalidArgument},
+		{"app", "ssh://git@git.example/app", "", connect.CodeInvalidArgument},
+		{"app", "git@git.example:app", "", connect.CodeInvalidArgument},
+		{"app", "", "deploy-key", connect.CodeInvalidArgument},
+		{"App", "https://git.example/app", "", connect.CodeInvalidArgument},
+		{"../app", "https://git.example/app", "", connect.CodeInvalidArgument},
+		{"app", "https://git.example/app", "gone", connect.CodeNotFound},
+		{"app", "https://git.example/app", "system/ca-key", connect.CodePermissionDenied},
+	} {
+		err := set(bad.name, bad.url, bad.secret)
+		if connect.CodeOf(err) != bad.code || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("SetSource(%q, %q, %q) = %v, want %v", bad.name, bad.url, bad.secret, err, bad.code)
+		}
+	}
+	for _, good := range [][2]string{{"", ""}, {"https://git.example/app", ""}, {"https://git.example/app", "deploy-key"}, {"git@git.example:app", "deploy-key"}} {
+		if err := set("app", good[0], good[1]); err != nil {
+			t.Errorf("SetSource(%q, %q): %v", good[0], good[1], err)
+		}
+	}
+	if len(stub.calls) != 4 {
+		t.Errorf("the services were called %q, want the four good ones", stub.calls)
+	}
+}
+
+// Delete asks the services alone: the registry keeps the images.
+func TestDeleteKeepsImages(t *testing.T) {
+	stub := &recipeServicesStub{}
+	s := recipesFixture(t, stub)
+	if _, err := s.Delete(t.Context(), &pb.RecipesServiceDeleteRequest{Name: "team/app"}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(stub.calls, []string{"Delete team/app"}) {
+		t.Errorf("calls = %q", stub.calls)
+	}
+}

@@ -146,12 +146,24 @@ service PeerService {
   // the caller, or its Keep logs is off.
   rpc KeepLog(KeepLogRequest) returns (KeepLogResponse);
 
-  // BuildImage builds an image on the responder, for ImagesService.Build and
-  // recipe builds, whose messages and refusals it has. The platform is the
-  // responder's. Only a caller that holds the store is answered: any other is
+  // BuildImage builds an image on the responder, of the folder it is sent,
+  // with its Containerfile or Dockerfile, and puts it in the registry under
+  // the tag. The first request names the image, and each after it holds the
+  // next bytes of a tar archive of the folder. The responses hold the build's
+  // output as it comes, and then the last, the image's digest. A node runs
+  // one build at a time: another waits. A caller that goes away ends its
+  // build. Only a caller that holds the store is answered: any other is
   // PermissionDenied. Any member serves it, a worker too: the leader calls
   // the nodes that build (NodeRecord.builds).
-  rpc BuildImage(stream ImagesServiceBuildRequest) returns (stream ImagesServiceBuildResponse);
+  //
+  //   Refusal                                                Code
+  //   a repository, tag or platform that is none, or         InvalidArgument
+  //     requests in any other order
+  //   the build failed, as it does without a Containerfile:  Aborted
+  //     the last line of its output, or why it didn't run;
+  //     the registry then holds nothing of it
+  //   the node stops the build                               Unavailable
+  rpc BuildImage(stream BuildImageRequest) returns (stream BuildImageResponse);
 
   // GitSSH carries the bytes of an SSH connection to the responder, which
   // serves git over it from its copy in charge of the recipes: the requests
@@ -620,3 +632,24 @@ message RecipePushedRequest {
 }
 
 message RecipePushedResponse {}
+
+// ImageBuild is the image that BuildImage builds.
+message ImageBuild {
+  string repository = 1; // as Image.repository
+  string tag = 2;
+  string platform = 3; // "linux/arm64" or "linux/amd64": the responder's
+}
+
+message BuildImageRequest {
+  oneof part {
+    ImageBuild image = 1; // the first request's
+    bytes tar = 2; // every later request's: at most 1 MiB with its framing
+  }
+}
+
+message BuildImageResponse {
+  oneof part {
+    bytes output = 1; // what the build wrote next: a part of a line, or many
+    string digest = 2; // the last response's: of the image's manifest, as Image.digest
+  }
+}

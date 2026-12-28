@@ -27,8 +27,8 @@ curl --cacert web-ca.crt \
 - An error has an HTTP error status, and a body with Connect's code and a
   message:
   `{"code":"invalid_argument","message":"api: the node's id: \"nope\" is not a UUID: invalid UUID length: 4"}`.
-- `NodesService/Watch`, `WorkloadsService/Watch` and `WorkloadsService/Logs`
-  stream their answers, and `ImagesService/Build` its requests too, which curl
+- `NodesService/Watch`, `WorkloadsService/Watch`, `WorkloadsService/Logs`,
+  `RecipesService/Log` and `RecipesService/Build` stream their answers, which curl
   can't do. Use a Connect client made from
   the proto files, such as `connectrpc.com/connect` for Go or
   `@connectrpc/connect` for TypeScript.
@@ -178,7 +178,23 @@ its copy in charge moves; their message says why.
 | ------------------------ | ------ | -------------------------------------------------------------------------------- |
 | `ImagesService/List`     | read   | Lists each tag and its size, the registry's size and copies, and where to push.  |
 | `ImagesService/Remove`   | write  | Deletes a tag; what its image alone used is freed an hour after the last push.   |
-| `ImagesService/Build`    | write  | Builds the folder it is sent, and puts the image in the registry.                |
+
+### RecipesService: image recipes
+
+The image recipes, git repositories the images are built from
+([Recipes](recipes.md)). The calls are `unavailable` while the recipes
+can't be reached; their message says why.
+
+| Method                     | Access | Does                                                                          |
+| -------------------------- | ------ | ----------------------------------------------------------------------------- |
+| `RecipesService/List`      | read   | Lists each recipe: where its repository is, and how its last build stands.    |
+| `RecipesService/Files`     | read   | Lists the files of a commit, or of `main`.                                    |
+| `RecipesService/File`      | read   | Returns one file's text; not one that isn't UTF-8 text of 256 KiB or less.    |
+| `RecipesService/Commits`   | read   | Lists the newest 100 commits of `main`.                                       |
+| `RecipesService/Log`       | read   | Follows the build that runs, or gives the last one's output and how it ended. |
+| `RecipesService/Build`     | write  | Builds `main` or a git tag, fetching a recipe from elsewhere first.           |
+| `RecipesService/SetSource` | write  | Has a recipe fetched from a git server, or hosted by the cluster.             |
+| `RecipesService/Delete`    | write  | Deletes a recipe and its history. Its images stay.                            |
 
 ### WorkloadsService: containers
 

@@ -34,6 +34,8 @@ const (
 	ImagesServiceName = "homestead.v1.ImagesService"
 	// WorkloadsServiceName is the fully-qualified name of the WorkloadsService service.
 	WorkloadsServiceName = "homestead.v1.WorkloadsService"
+	// RecipesServiceName is the fully-qualified name of the RecipesService service.
+	RecipesServiceName = "homestead.v1.RecipesService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -108,8 +110,6 @@ const (
 	ImagesServiceListProcedure = "/homestead.v1.ImagesService/List"
 	// ImagesServiceRemoveProcedure is the procedure name of the ImagesService's Remove RPC.
 	ImagesServiceRemoveProcedure = "/homestead.v1.ImagesService/Remove"
-	// ImagesServiceBuildProcedure is the procedure name of the ImagesService's Build RPC.
-	ImagesServiceBuildProcedure = "/homestead.v1.ImagesService/Build"
 	// WorkloadsServiceCreateProcedure is the procedure name of the WorkloadsService's Create RPC.
 	WorkloadsServiceCreateProcedure = "/homestead.v1.WorkloadsService/Create"
 	// WorkloadsServiceUpdateProcedure is the procedure name of the WorkloadsService's Update RPC.
@@ -139,6 +139,22 @@ const (
 	WorkloadsServiceWatchProcedure = "/homestead.v1.WorkloadsService/Watch"
 	// WorkloadsServiceLogsProcedure is the procedure name of the WorkloadsService's Logs RPC.
 	WorkloadsServiceLogsProcedure = "/homestead.v1.WorkloadsService/Logs"
+	// RecipesServiceListProcedure is the procedure name of the RecipesService's List RPC.
+	RecipesServiceListProcedure = "/homestead.v1.RecipesService/List"
+	// RecipesServiceFilesProcedure is the procedure name of the RecipesService's Files RPC.
+	RecipesServiceFilesProcedure = "/homestead.v1.RecipesService/Files"
+	// RecipesServiceFileProcedure is the procedure name of the RecipesService's File RPC.
+	RecipesServiceFileProcedure = "/homestead.v1.RecipesService/File"
+	// RecipesServiceCommitsProcedure is the procedure name of the RecipesService's Commits RPC.
+	RecipesServiceCommitsProcedure = "/homestead.v1.RecipesService/Commits"
+	// RecipesServiceLogProcedure is the procedure name of the RecipesService's Log RPC.
+	RecipesServiceLogProcedure = "/homestead.v1.RecipesService/Log"
+	// RecipesServiceBuildProcedure is the procedure name of the RecipesService's Build RPC.
+	RecipesServiceBuildProcedure = "/homestead.v1.RecipesService/Build"
+	// RecipesServiceSetSourceProcedure is the procedure name of the RecipesService's SetSource RPC.
+	RecipesServiceSetSourceProcedure = "/homestead.v1.RecipesService/SetSource"
+	// RecipesServiceDeleteProcedure is the procedure name of the RecipesService's Delete RPC.
+	RecipesServiceDeleteProcedure = "/homestead.v1.RecipesService/Delete"
 )
 
 var (
@@ -1897,13 +1913,6 @@ var (
 			Procedure:  ImagesServiceRemoveProcedure,
 		}
 	})
-	imagesServiceBuildSpec = sync.OnceValue(func() connect.Spec {
-		return connect.Spec{
-			StreamType: connect.StreamTypeBidi,
-			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("ImagesService").Methods().ByName("Build"),
-			Procedure:  ImagesServiceBuildProcedure,
-		}
-	})
 )
 
 // ImagesServiceClient is a client for the homestead.v1.ImagesService service.
@@ -1920,66 +1929,12 @@ type ImagesServiceClient interface {
 	// for a repository or tag that breaks the registry's grammar; NotFound
 	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
-	// Build builds the folder it is sent, with its Containerfile or
-	// Dockerfile, on a build machine (Node.builds) of the platform's CPU type, and
-	// puts the image in the registry under the tag, in place of any image the
-	// tag named. The first request names the image, and each after it holds
-	// the next bytes of a tar archive of the folder. The responses hold the
-	// build's output as it comes, and then the last, the image's digest. A
-	// node runs one build at a time: another waits. A caller that goes away
-	// ends its build. Access: write.
-	//
-	//   Refusal                                                Code
-	//   a repository, tag or platform that is none, or         InvalidArgument
-	//     requests in any other order
-	//   no such node is connected                              FailedPrecondition
-	//   the build failed, as it does without a Containerfile:  Aborted
-	//     the last line of its output, or why it didn't run;
-	//     the registry then holds nothing of it
-	//   the node that builds stops, or doesn't answer          Unavailable
-	Build(context.Context) (ImagesServiceBuildClientStream, error)
 }
 
 // NewImagesServiceClient constructs a client for the homestead.v1.ImagesService service. Multiple
 // service clients may share a single connect.Client.
 func NewImagesServiceClient(client *connect.Client) ImagesServiceClient {
 	return &imagesServiceClient{client: client}
-}
-
-// ImagesServiceBuildClientStream is the client stream for the ImagesService's Build RPC.
-type ImagesServiceBuildClientStream struct {
-	stream connect.ClientStream
-}
-
-// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
-// Receive does this implicitly.
-func (s ImagesServiceBuildClientStream) SendHeaders() error {
-	return s.stream.SendHeaders()
-}
-
-// Send sends a request message to the server.
-func (s ImagesServiceBuildClientStream) Send(req *v1.ImagesServiceBuildRequest) error {
-	return s.stream.Send(req)
-}
-
-// CloseSend closes the request side of the stream.
-func (s ImagesServiceBuildClientStream) CloseSend() error {
-	return s.stream.CloseSend()
-}
-
-// Receive returns the next response message from the server.
-func (s ImagesServiceBuildClientStream) Receive() (*v1.ImagesServiceBuildResponse, error) {
-	var res v1.ImagesServiceBuildResponse
-	if err := s.stream.Receive(&res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
-// stream abandoned before io.EOF.
-func (s ImagesServiceBuildClientStream) Close() error {
-	return s.stream.Close()
 }
 
 // ImagesServiceHandler is an implementation of the homestead.v1.ImagesService service.
@@ -1996,24 +1951,6 @@ type ImagesServiceHandler interface {
 	// for a repository or tag that breaks the registry's grammar; NotFound
 	// when the repository has no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
-	// Build builds the folder it is sent, with its Containerfile or
-	// Dockerfile, on a build machine (Node.builds) of the platform's CPU type, and
-	// puts the image in the registry under the tag, in place of any image the
-	// tag named. The first request names the image, and each after it holds
-	// the next bytes of a tar archive of the folder. The responses hold the
-	// build's output as it comes, and then the last, the image's digest. A
-	// node runs one build at a time: another waits. A caller that goes away
-	// ends its build. Access: write.
-	//
-	//   Refusal                                                Code
-	//   a repository, tag or platform that is none, or         InvalidArgument
-	//     requests in any other order
-	//   no such node is connected                              FailedPrecondition
-	//   the build failed, as it does without a Containerfile:  Aborted
-	//     the last line of its output, or why it didn't run;
-	//     the registry then holds nothing of it
-	//   the node that builds stops, or doesn't answer          Unavailable
-	Build(context.Context, ImagesServiceBuildServerStream) error
 }
 
 // RegisterImagesServiceHandler registers svc as the homestead.v1.ImagesService implementation on
@@ -2023,32 +1960,7 @@ func RegisterImagesServiceHandler(server *connect.Server, svc ImagesServiceHandl
 	server.Register(
 		connect.Method{Spec: imagesServiceListSpec(), Handler: adapter.list},
 		connect.Method{Spec: imagesServiceRemoveSpec(), Handler: adapter.remove},
-		connect.Method{Spec: imagesServiceBuildSpec(), Handler: adapter.build},
 	)
-}
-
-// ImagesServiceBuildServerStream is the server stream for the ImagesService's Build RPC.
-type ImagesServiceBuildServerStream struct {
-	stream connect.ServerStream
-}
-
-// Receive returns the next request message from the client.
-func (s ImagesServiceBuildServerStream) Receive() (*v1.ImagesServiceBuildRequest, error) {
-	var req v1.ImagesServiceBuildRequest
-	if err := s.stream.Receive(&req); err != nil {
-		return nil, err
-	}
-	return &req, nil
-}
-
-// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
-func (s ImagesServiceBuildServerStream) SendHeaders() error {
-	return s.stream.SendHeaders()
-}
-
-// Send sends a response message to the client.
-func (s ImagesServiceBuildServerStream) Send(res *v1.ImagesServiceBuildResponse) error {
-	return s.stream.Send(res)
 }
 
 // UnimplementedImagesServiceHandler returns CodeUnimplemented from all methods.
@@ -2060,10 +1972,6 @@ func (UnimplementedImagesServiceHandler) List(context.Context, *v1.ImagesService
 
 func (UnimplementedImagesServiceHandler) Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.Remove is not implemented")
-}
-
-func (UnimplementedImagesServiceHandler) Build(context.Context, ImagesServiceBuildServerStream) error {
-	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.Build is not implemented")
 }
 
 type imagesServiceClient struct {
@@ -2084,14 +1992,6 @@ func (c *imagesServiceClient) Remove(ctx context.Context, req *v1.ImagesServiceR
 		return nil, err
 	}
 	return &res, nil
-}
-
-func (c *imagesServiceClient) Build(ctx context.Context) (ImagesServiceBuildClientStream, error) {
-	stream, err := c.client.CallClientStream(ctx, imagesServiceBuildSpec())
-	if err != nil {
-		return ImagesServiceBuildClientStream{}, err
-	}
-	return ImagesServiceBuildClientStream{stream: stream}, nil
 }
 
 type imagesServiceHandler struct{ svc ImagesServiceHandler }
@@ -2118,10 +2018,6 @@ func (h imagesServiceHandler) remove(ctx context.Context, _ connect.Spec, stream
 		return err
 	}
 	return stream.Send(res)
-}
-
-func (h imagesServiceHandler) build(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	return h.svc.Build(ctx, ImagesServiceBuildServerStream{stream: stream})
 }
 
 var (
@@ -2856,4 +2752,420 @@ func (h workloadsServiceHandler) logs(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	return h.svc.Logs(ctx, &req, WorkloadsServiceLogsServerStream{stream: stream})
+}
+
+var (
+	recipesServiceListSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("List"),
+			Procedure:  RecipesServiceListProcedure,
+		}
+	})
+	recipesServiceFilesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("Files"),
+			Procedure:  RecipesServiceFilesProcedure,
+		}
+	})
+	recipesServiceFileSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("File"),
+			Procedure:  RecipesServiceFileProcedure,
+		}
+	})
+	recipesServiceCommitsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("Commits"),
+			Procedure:  RecipesServiceCommitsProcedure,
+		}
+	})
+	recipesServiceLogSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("Log"),
+			Procedure:  RecipesServiceLogProcedure,
+		}
+	})
+	recipesServiceBuildSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("Build"),
+			Procedure:  RecipesServiceBuildProcedure,
+		}
+	})
+	recipesServiceSetSourceSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("SetSource"),
+			Procedure:  RecipesServiceSetSourceProcedure,
+		}
+	})
+	recipesServiceDeleteSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("RecipesService").Methods().ByName("Delete"),
+			Procedure:  RecipesServiceDeleteProcedure,
+		}
+	})
+)
+
+// RecipesServiceClient is a client for the homestead.v1.RecipesService service.
+type RecipesServiceClient interface {
+	// List lists the recipes, sorted by name, each with its last build. Only
+	// the leader, which runs the builds, can say how that stands. Access: read.
+	List(context.Context, *v1.RecipesServiceListRequest) (*v1.RecipesServiceListResponse, error)
+	// Files lists the files of a commit of a recipe, or of main. An unknown
+	// commit is NotFound. Access: read.
+	Files(context.Context, *v1.RecipesServiceFilesRequest) (*v1.RecipesServiceFilesResponse, error)
+	// File returns one file of a commit of a recipe, or of main, if it is
+	// text. An unknown commit or path is NotFound. Access: read.
+	File(context.Context, *v1.RecipesServiceFileRequest) (*v1.RecipesServiceFileResponse, error)
+	// Commits lists the newest 100 commits of a recipe's main, the newest
+	// first: none if it has no main. Access: read.
+	Commits(context.Context, *v1.RecipesServiceCommitsRequest) (*v1.RecipesServiceCommitsResponse, error)
+	// Log follows the recipe's build that runs, from the start of its output,
+	// or else gives the last build's output and how it ended; either way the
+	// last message is the build. A recipe never built is NotFound. A caller
+	// that goes away doesn't stop the build. Access: read.
+	Log(context.Context, *v1.RecipesServiceLogRequest) (RecipesServiceLogClientStream, error)
+	// Build builds main, or a git tag, of a recipe, fetching it first if it is
+	// from elsewhere, and follows the build as Log does. It waits for the
+	// recipe's builds already queued. A caller that goes away doesn't stop
+	// the build. An unknown git tag of a hosted recipe is NotFound; one of a
+	// recipe from elsewhere fails the build. Access: write.
+	Build(context.Context, *v1.RecipesServiceBuildRequest) (RecipesServiceBuildClientStream, error)
+	// SetSource has a recipe fetched from the git server at url, or, with no
+	// url, hosted by the cluster, keeping its history; it makes the recipe if
+	// there is none. A url that isn't ssh://, user@host:path or https:// with
+	// no user in it, or an SSH one with no secret, is InvalidArgument; a
+	// secret that doesn't exist is NotFound. Access: write.
+	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
+	// Delete deletes a recipe's repository and its build record. Its images
+	// stay. FailedPrecondition while it is being built. Access: write.
+	Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error)
+}
+
+// NewRecipesServiceClient constructs a client for the homestead.v1.RecipesService service. Multiple
+// service clients may share a single connect.Client.
+func NewRecipesServiceClient(client *connect.Client) RecipesServiceClient {
+	return &recipesServiceClient{client: client}
+}
+
+// RecipesServiceLogClientStream is the client stream for the RecipesService's Log RPC.
+type RecipesServiceLogClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s RecipesServiceLogClientStream) Receive() (*v1.BuildEvent, error) {
+	var res v1.BuildEvent
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s RecipesServiceLogClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// RecipesServiceBuildClientStream is the client stream for the RecipesService's Build RPC.
+type RecipesServiceBuildClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s RecipesServiceBuildClientStream) Receive() (*v1.BuildEvent, error) {
+	var res v1.BuildEvent
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s RecipesServiceBuildClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// RecipesServiceHandler is an implementation of the homestead.v1.RecipesService service.
+type RecipesServiceHandler interface {
+	// List lists the recipes, sorted by name, each with its last build. Only
+	// the leader, which runs the builds, can say how that stands. Access: read.
+	List(context.Context, *v1.RecipesServiceListRequest) (*v1.RecipesServiceListResponse, error)
+	// Files lists the files of a commit of a recipe, or of main. An unknown
+	// commit is NotFound. Access: read.
+	Files(context.Context, *v1.RecipesServiceFilesRequest) (*v1.RecipesServiceFilesResponse, error)
+	// File returns one file of a commit of a recipe, or of main, if it is
+	// text. An unknown commit or path is NotFound. Access: read.
+	File(context.Context, *v1.RecipesServiceFileRequest) (*v1.RecipesServiceFileResponse, error)
+	// Commits lists the newest 100 commits of a recipe's main, the newest
+	// first: none if it has no main. Access: read.
+	Commits(context.Context, *v1.RecipesServiceCommitsRequest) (*v1.RecipesServiceCommitsResponse, error)
+	// Log follows the recipe's build that runs, from the start of its output,
+	// or else gives the last build's output and how it ended; either way the
+	// last message is the build. A recipe never built is NotFound. A caller
+	// that goes away doesn't stop the build. Access: read.
+	Log(context.Context, *v1.RecipesServiceLogRequest, RecipesServiceLogServerStream) error
+	// Build builds main, or a git tag, of a recipe, fetching it first if it is
+	// from elsewhere, and follows the build as Log does. It waits for the
+	// recipe's builds already queued. A caller that goes away doesn't stop
+	// the build. An unknown git tag of a hosted recipe is NotFound; one of a
+	// recipe from elsewhere fails the build. Access: write.
+	Build(context.Context, *v1.RecipesServiceBuildRequest, RecipesServiceBuildServerStream) error
+	// SetSource has a recipe fetched from the git server at url, or, with no
+	// url, hosted by the cluster, keeping its history; it makes the recipe if
+	// there is none. A url that isn't ssh://, user@host:path or https:// with
+	// no user in it, or an SSH one with no secret, is InvalidArgument; a
+	// secret that doesn't exist is NotFound. Access: write.
+	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
+	// Delete deletes a recipe's repository and its build record. Its images
+	// stay. FailedPrecondition while it is being built. Access: write.
+	Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error)
+}
+
+// RegisterRecipesServiceHandler registers svc as the homestead.v1.RecipesService implementation on
+// server.
+func RegisterRecipesServiceHandler(server *connect.Server, svc RecipesServiceHandler) {
+	adapter := recipesServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: recipesServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: recipesServiceFilesSpec(), Handler: adapter.files},
+		connect.Method{Spec: recipesServiceFileSpec(), Handler: adapter.file},
+		connect.Method{Spec: recipesServiceCommitsSpec(), Handler: adapter.commits},
+		connect.Method{Spec: recipesServiceLogSpec(), Handler: adapter.log},
+		connect.Method{Spec: recipesServiceBuildSpec(), Handler: adapter.build},
+		connect.Method{Spec: recipesServiceSetSourceSpec(), Handler: adapter.setSource},
+		connect.Method{Spec: recipesServiceDeleteSpec(), Handler: adapter.delete},
+	)
+}
+
+// RecipesServiceLogServerStream is the server stream for the RecipesService's Log RPC.
+type RecipesServiceLogServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s RecipesServiceLogServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s RecipesServiceLogServerStream) Send(res *v1.BuildEvent) error {
+	return s.stream.Send(res)
+}
+
+// RecipesServiceBuildServerStream is the server stream for the RecipesService's Build RPC.
+type RecipesServiceBuildServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s RecipesServiceBuildServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s RecipesServiceBuildServerStream) Send(res *v1.BuildEvent) error {
+	return s.stream.Send(res)
+}
+
+// UnimplementedRecipesServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedRecipesServiceHandler struct{}
+
+func (UnimplementedRecipesServiceHandler) List(context.Context, *v1.RecipesServiceListRequest) (*v1.RecipesServiceListResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.List is not implemented")
+}
+
+func (UnimplementedRecipesServiceHandler) Files(context.Context, *v1.RecipesServiceFilesRequest) (*v1.RecipesServiceFilesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.Files is not implemented")
+}
+
+func (UnimplementedRecipesServiceHandler) File(context.Context, *v1.RecipesServiceFileRequest) (*v1.RecipesServiceFileResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.File is not implemented")
+}
+
+func (UnimplementedRecipesServiceHandler) Commits(context.Context, *v1.RecipesServiceCommitsRequest) (*v1.RecipesServiceCommitsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.Commits is not implemented")
+}
+
+func (UnimplementedRecipesServiceHandler) Log(context.Context, *v1.RecipesServiceLogRequest, RecipesServiceLogServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.Log is not implemented")
+}
+
+func (UnimplementedRecipesServiceHandler) Build(context.Context, *v1.RecipesServiceBuildRequest, RecipesServiceBuildServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.Build is not implemented")
+}
+
+func (UnimplementedRecipesServiceHandler) SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.SetSource is not implemented")
+}
+
+func (UnimplementedRecipesServiceHandler) Delete(context.Context, *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.RecipesService.Delete is not implemented")
+}
+
+type recipesServiceClient struct {
+	client *connect.Client
+}
+
+func (c *recipesServiceClient) List(ctx context.Context, req *v1.RecipesServiceListRequest) (*v1.RecipesServiceListResponse, error) {
+	var res v1.RecipesServiceListResponse
+	if err := c.client.CallUnary(ctx, recipesServiceListSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipesServiceClient) Files(ctx context.Context, req *v1.RecipesServiceFilesRequest) (*v1.RecipesServiceFilesResponse, error) {
+	var res v1.RecipesServiceFilesResponse
+	if err := c.client.CallUnary(ctx, recipesServiceFilesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipesServiceClient) File(ctx context.Context, req *v1.RecipesServiceFileRequest) (*v1.RecipesServiceFileResponse, error) {
+	var res v1.RecipesServiceFileResponse
+	if err := c.client.CallUnary(ctx, recipesServiceFileSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipesServiceClient) Commits(ctx context.Context, req *v1.RecipesServiceCommitsRequest) (*v1.RecipesServiceCommitsResponse, error) {
+	var res v1.RecipesServiceCommitsResponse
+	if err := c.client.CallUnary(ctx, recipesServiceCommitsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipesServiceClient) Log(ctx context.Context, req *v1.RecipesServiceLogRequest) (RecipesServiceLogClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, recipesServiceLogSpec(), req)
+	if err != nil {
+		return RecipesServiceLogClientStream{}, err
+	}
+	return RecipesServiceLogClientStream{stream: stream}, nil
+}
+
+func (c *recipesServiceClient) Build(ctx context.Context, req *v1.RecipesServiceBuildRequest) (RecipesServiceBuildClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, recipesServiceBuildSpec(), req)
+	if err != nil {
+		return RecipesServiceBuildClientStream{}, err
+	}
+	return RecipesServiceBuildClientStream{stream: stream}, nil
+}
+
+func (c *recipesServiceClient) SetSource(ctx context.Context, req *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error) {
+	var res v1.RecipesServiceSetSourceResponse
+	if err := c.client.CallUnary(ctx, recipesServiceSetSourceSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *recipesServiceClient) Delete(ctx context.Context, req *v1.RecipesServiceDeleteRequest) (*v1.RecipesServiceDeleteResponse, error) {
+	var res v1.RecipesServiceDeleteResponse
+	if err := c.client.CallUnary(ctx, recipesServiceDeleteSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type recipesServiceHandler struct{ svc RecipesServiceHandler }
+
+func (h recipesServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.List(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipesServiceHandler) files(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceFilesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Files(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipesServiceHandler) file(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceFileRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.File(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipesServiceHandler) commits(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceCommitsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Commits(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipesServiceHandler) log(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceLogRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Log(ctx, &req, RecipesServiceLogServerStream{stream: stream})
+}
+
+func (h recipesServiceHandler) build(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceBuildRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.Build(ctx, &req, RecipesServiceBuildServerStream{stream: stream})
+}
+
+func (h recipesServiceHandler) setSource(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceSetSourceRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.SetSource(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h recipesServiceHandler) delete(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RecipesServiceDeleteRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Delete(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }

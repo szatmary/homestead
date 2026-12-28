@@ -40,8 +40,6 @@ func (c *Cluster) built(t *testing.T, owner *Node, name, commit string) *pb.Reci
 
 func TestPushBuildsImage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		// a leads and is of another CPU type than this machine's, which the
-		// fake builder builds for: it doesn't build.
 		c, a, b, w := builderCluster(t)
 		api := c.publicAPI(t, browserAddr, a)
 		builds := func(n *Node, yes bool) {
@@ -51,7 +49,6 @@ func TestPushBuildsImage(t *testing.T) {
 			}
 			c.Advance(oneRound)
 		}
-		builds(a, false)
 		c.Eventually(func() bool {
 			_, err := c.fetch(t, w, gitPort, "none")
 			return err != nil && strings.Contains(err.Error(), "no such recipe")
