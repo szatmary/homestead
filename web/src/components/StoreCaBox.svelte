@@ -12,22 +12,19 @@
   import StoreCaDialog from "./StoreCaDialog.svelte";
 
   // id: the box's id, for its <label for> beside it. describedby: the id of
-  // the warning of a CA on an unencrypted disk, while there is one.
-  // disabled: the box's screen has a call in flight. The box and its dialog
-  // must not sit inside a <label>: a click in the dialog would activate the
-  // box.
+  // the warning of a CA on an unencrypted disk, while there is one. The box
+  // and its dialog must not sit inside a <label>: a click in the dialog would
+  // activate the box.
   let {
     node,
     nodes,
     id,
     describedby,
-    disabled = false,
   }: {
     node: HeldNode;
     nodes: Client<typeof NodesService>;
     id: string;
     describedby?: string;
-    disabled?: boolean;
   } = $props();
 
   // The node as it was when the user clicked. The dialog keeps it until it
@@ -48,7 +45,7 @@
   aria-label="Store CA"
   aria-describedby={describedby}
   checked={node.priority !== Priority.NEVER}
-  disabled={disabled || needsPodman}
+  disabled={needsPodman}
   onclick={ask}
 />
 <label for={id}>Store CA</label>

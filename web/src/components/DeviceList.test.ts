@@ -1,123 +1,96 @@
-import { Code, ConnectError } from "@connectrpc/connect";
-import { fireEvent, render, screen, within } from "@testing-library/svelte";
-import { describe, expect, it, vi } from "vitest";
-import type { NodesServiceShareDeviceRequest, NodesServiceUnshareDeviceRequest } from "../gen/homestead/v1/public_pb";
-import { createClients } from "../lib/api";
+import { create } from "@bufbuild/protobuf";
+import { render, screen, within } from "@testing-library/svelte";
+import { describe, expect, it } from "vitest";
+import { NodeDeviceSchema, type NodeDevice } from "../gen/homestead/v1/public_pb";
+import { DeviceKind } from "../gen/homestead/v1/records_pb";
 import { checkedNode } from "../lib/state.svelte";
-import { fixtureDevices, fixtureTransport, LEADER_ID, leaderNode, type FixtureOverrides } from "../testing/fixtures";
+import { fixtureDevices, leaderNode } from "../testing/fixtures";
 import DeviceList from "./DeviceList.svelte";
 
-function props(overrides: FixtureOverrides["nodes"] = {}) {
-  const { nodes } = createClients(fixtureTransport(undefined, { nodes: overrides }));
+function renderDevices(devices: NodeDevice[] = fixtureDevices()): void {
   const node = leaderNode();
-  node.devices = fixtureDevices();
-  return { node: checkedNode(node), nodes };
+  node.devices = devices;
+  render(DeviceList, { props: { node: checkedNode(node) } });
 }
 
 // The row of the device or share called name.
 function row(name: string): HTMLElement {
-  const item = screen.getByText(name).closest("li");
+  const item = screen.getByText(name, { selector: "strong bdi" }).closest("li");
   if (item === null) throw new Error(`no row for ${name}`);
   return item;
 }
 
+// The fold of the devices that can't be used, if there is one.
+function fold(): HTMLDetailsElement | null {
+  return document.querySelector("details");
+}
+
+// The names of the devices listed, those under the fold or those above it.
+function names(folded: boolean): (string | null)[] {
+  return [...document.querySelectorAll("li")]
+    .filter((li) => (li.closest("details") !== null) === folded)
+    .map((li) => li.querySelector("strong")?.textContent ?? null);
+}
+
+// The text of each part of a row's status line.
+function status(name: string): (string | undefined)[] {
+  return [...(row(name).querySelector(".status")?.children ?? [])].map((c) => c.textContent?.trim());
+}
+
 describe("DeviceList", () => {
   it("describes each device: kind, ids, serial, driver and its nodes", () => {
-    render(DeviceList, { props: props() });
+    renderDevices();
     const gpu = within(row("Intel"));
     expect(gpu.getByText("GPU, 8086:3e9b, i915")).toBeTruthy();
     expect(gpu.getByText("→ card0, renderD128")).toBeTruthy();
     expect(within(row("Zigbee radio")).getByText("USB, 10c4:ea60, serial 0001, cp210x")).toBeTruthy();
   });
 
-  it("shows a device in containers by its name, with Stop… and the containers that use it", () => {
-    render(DeviceList, { props: props() });
-    const gpu = within(row("Intel"));
-    expect(gpu.getByText("in containers as gpu")).toBeTruthy();
-    expect(gpu.getByRole("button", { name: "Stop… gpu" })).toBeTruthy();
-    expect(gpu.getByText("used by mediaserver, tvserver")).toBeTruthy();
-    expect(gpu.queryByRole("button", { name: /^Use in containers…/ })).toBeNull();
+  it("lists first the devices in containers and those that can be, in the API's order", () => {
+    renderDevices();
+    expect(names(false)).toEqual(["Intel", "Zigbee radio", "tuner"]);
+    expect(status("Intel")).toEqual(["in containers as gpu", "used by mediaserver, tvserver"]);
+    expect(row("Zigbee radio").querySelector(".status")).toBeNull();
+    expect(within(row("Zigbee radio")).getByText("stays on port 1-2: no serial number of its own")).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("offers Use in containers… for a device that can be, with its note", () => {
-    render(DeviceList, { props: props() });
-    const radio = within(row("Zigbee radio"));
-    expect(radio.getByRole("button", { name: "Use in containers… Zigbee radio" })).toBeTruthy();
-    expect(radio.getByText("stays on port 1-2: no serial number of its own")).toBeTruthy();
+  it("keeps a share whose device is unplugged in the first list", () => {
+    renderDevices();
+    expect(within(row("tuner")).getByText("waiting for the device")).toBeTruthy();
+    expect(status("tuner")).toEqual(["in containers as tuner", "used by tv"]);
   });
 
-  it("offers nothing for a refused device, and says why", () => {
-    render(DeviceList, { props: props() });
-    const watchdog = within(row("watchdog0"));
-    expect(watchdog.queryByRole("button")).toBeNull();
-    expect(watchdog.getByText("can't be used in containers: it can restart this machine")).toBeTruthy();
+  it("folds, closed, those that can't be used, each with why", () => {
+    renderDevices();
+    expect(fold()?.open).toBe(false);
+    expect(fold()?.querySelector("summary")?.textContent).toBe("1 can't be used in containers");
+    expect(names(true)).toEqual(["watchdog0"]);
+    expect(within(row("watchdog0")).getByText("it can restart this machine")).toBeTruthy();
   });
 
-  it("shows a name with no device, with Stop…", () => {
-    render(DeviceList, { props: props() });
-    const tuner = within(row("tuner"));
-    expect(tuner.getByText("waiting for the device")).toBeTruthy();
-    expect(tuner.getByText("used by tv")).toBeTruthy();
-    expect(tuner.getByRole("button", { name: "Stop… tuner" })).toBeTruthy();
+  it("shows the fold alone for a node whose devices can't be used", () => {
+    renderDevices(fixtureDevices().filter((d) => d.device?.refused));
+    expect(fold()).not.toBeNull();
+    expect(document.querySelectorAll("ul")).toHaveLength(1);
+    expect(names(false)).toEqual([]);
   });
 
-  it("suggests the device's kind as its name", async () => {
-    render(DeviceList, { props: props() });
-    await fireEvent.click(within(row("Zigbee radio")).getByRole("button", { name: "Use in containers… Zigbee radio" }));
-    const dialog = screen.getByRole("dialog", { name: "Use Zigbee radio in containers" });
-    expect((within(dialog).getByLabelText("Name") as HTMLInputElement).value).toBe("usb");
+  it("has no fold when every device can be used", () => {
+    renderDevices(fixtureDevices().filter((d) => !d.device?.refused));
+    expect(fold()).toBeNull();
   });
 
-  it("lets containers use a device under the name the user gives, by its path", async () => {
-    const shareDevice = vi.fn((_req: NodesServiceShareDeviceRequest) => ({}));
-    render(DeviceList, { props: props({ shareDevice }) });
-    await fireEvent.click(within(row("Zigbee radio")).getByRole("button", { name: "Use in containers… Zigbee radio" }));
-    const dialog = screen.getByRole("dialog", { name: "Use Zigbee radio in containers" });
-    expect(within(dialog).getByText("containers pick it by this name")).toBeTruthy();
-    await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: "zigbee" } });
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Use" }));
-    await vi.waitFor(() => expect(shareDevice).toHaveBeenCalledTimes(1));
-    expect(shareDevice.mock.calls[0]?.[0]).toMatchObject({
-      nodeId: LEADER_ID,
-      path: "pci0000:00/0000:00:14.0/usb1/1-2",
-      name: "zigbee",
-    });
-    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  it("shows the server's refusal of a name in use", async () => {
-    const shareDevice = () => {
-      throw new ConnectError("the name gpu is taken", Code.AlreadyExists);
-    };
-    render(DeviceList, { props: props({ shareDevice }) });
-    await fireEvent.click(within(row("Zigbee radio")).getByRole("button", { name: "Use in containers… Zigbee radio" }));
-    const dialog = screen.getByRole("dialog");
-    await fireEvent.input(within(dialog).getByLabelText("Name"), { target: { value: "gpu" } });
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Use" }));
-    expect(await within(dialog).findByText("the name gpu is taken")).toBeTruthy();
-    expect(screen.getByRole("dialog")).toBeTruthy();
-  });
-
-  it("asks before containers stop using a device, naming those that stop, then calls UnshareDevice", async () => {
-    const unshareDevice = vi.fn((_req: NodesServiceUnshareDeviceRequest) => ({}));
-    render(DeviceList, { props: props({ unshareDevice }) });
-    await fireEvent.click(within(row("Intel")).getByRole("button", { name: "Stop… gpu" }));
-    const dialog = screen.getByRole("dialog", { name: "Stop containers using gpu?" });
-    expect(within(dialog).getByText("Containers that use it stop: mediaserver, tvserver.")).toBeTruthy();
-    expect(unshareDevice).not.toHaveBeenCalled();
-    await fireEvent.click(within(dialog).getByRole("button", { name: "Stop" }));
-    await vi.waitFor(() => expect(unshareDevice).toHaveBeenCalledTimes(1));
-    expect(unshareDevice.mock.calls[0]?.[0]).toMatchObject({ name: "gpu" });
-    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  });
-
-  it("says nothing of containers when none use the device", async () => {
-    const p = props();
-    const [gpu] = p.node.devices;
-    if (gpu === undefined) throw new Error("fixtureDevices: no rows");
-    gpu.usedBy = [];
-    render(DeviceList, { props: p });
-    await fireEvent.click(screen.getByRole("button", { name: "Stop… gpu" }));
-    expect(screen.queryByText(/Containers that use it stop/)).toBeNull();
+  it("keeps a shared device that is refused in the first list, saying why", () => {
+    renderDevices([
+      create(NodeDeviceSchema, {
+        device: { name: "disk1", path: "virtual/block/disk1", kind: DeviceKind.GPU, refused: "a disk" },
+        share: "scratch",
+        note: "can't be used in containers: a disk",
+      }),
+    ]);
+    expect(names(false)).toEqual(["disk1"]);
+    expect(fold()).toBeNull();
+    expect(within(row("disk1")).getByText("can't be used in containers: a disk")).toBeTruthy();
   });
 });

@@ -1,20 +1,25 @@
 <!-- One node's page (spec §16), in panels: its standing under its name, then
      its usage with the last hour beside each figure, the devices it lists
      for containers (when it lists any), its machine, its settings, and
-     removal. A PENDING node shows its join code and machine, and the
-     Approve dialog. A missing data key or a skewed clock is a banner under
-     the name; the CA on an unencrypted disk is under the Store CA box
-     (NodeSettings). -->
+     removal. The settings are the Store CA box, which asks first and changes
+     at once, and the priority of a node that stores the CA, in words. A
+     PENDING node shows its join code and machine, and the Approve dialog. A
+     missing data key or a skewed clock is a banner under the name; the CA on
+     an unencrypted disk is a warning right under the Store CA box. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import ApproveDialog from "../components/ApproveDialog.svelte";
   import DeviceList from "../components/DeviceList.svelte";
   import RemoveDialog from "../components/RemoveDialog.svelte";
   import Sparkline from "../components/Sparkline.svelte";
+  import StoreCaBox from "../components/StoreCaBox.svelte";
   import type { NodesService } from "../gen/homestead/v1/public_pb";
-  import { NodeState } from "../gen/homestead/v1/records_pb";
+  import { NodeState, Priority } from "../gen/homestead/v1/records_pb";
   import {
     bytes,
+    CA_ON_PLAIN_DISK_DETAIL,
+    CA_ON_PLAIN_DISK_WARNING,
+    caOnPlainDisk,
     clockTime,
     dateTime,
     diskUsage,
@@ -24,12 +29,13 @@
     MISSING_DATA_KEY_WARNING,
     offline,
     percent,
+    priorityMeaning,
+    priorityName,
     role,
     SKEWED_WARNING,
     version,
   } from "../lib/format";
   import type { ClusterStore, HeldNode } from "../lib/state.svelte";
-  import NodeSettings from "./node/NodeSettings.svelte";
 
   let {
     store,
@@ -40,6 +46,8 @@
     nodes: Client<typeof NodesService>;
     id: string;
   } = $props();
+
+  const uid = $props.id();
 
   const node = $derived(store.nodes.get(id));
   const samples = $derived(store.samplesOf(id));
@@ -174,7 +182,7 @@
       {#if node.devices.length > 0}
         <section class="page-section panel" aria-labelledby="devices-title">
           <h2 id="devices-title">Devices</h2>
-          <DeviceList {node} {nodes} />
+          <DeviceList {node} />
         </section>
       {/if}
     {/if}
@@ -236,7 +244,25 @@
     {#if node.state === NodeState.APPROVED}
       <section class="page-section panel" aria-labelledby="settings-title">
         <h2 id="settings-title">Settings</h2>
-        <NodeSettings {node} {nodes} />
+        <div>
+          <StoreCaBox
+            id="{uid}-store-ca"
+            {node}
+            {nodes}
+            describedby={caOnPlainDisk(node) ? `${uid}-ca-warning` : undefined}
+          />
+        </div>
+        {#if caOnPlainDisk(node)}
+          <div class="banner" id="{uid}-ca-warning" title={CA_ON_PLAIN_DISK_DETAIL}>
+            <span aria-hidden="true">⚠</span>
+            <p>{CA_ON_PLAIN_DISK_WARNING}</p>
+          </div>
+        {/if}
+        <!-- A node that doesn't store the CA has no priority to name. -->
+        <p class="priority">
+          {#if node.priority !== Priority.NEVER}Priority: {priorityName(node.priority)}{/if}
+          <span class="hint meaning">{priorityMeaning(node.priority)}</span>
+        </p>
       </section>
 
       <section class="page-section panel" aria-labelledby="remove-title">
@@ -346,6 +372,15 @@
   /* The panel's padding ends it, not its last part's margin. */
   .panel > :global(:last-child) {
     margin-bottom: 0;
+  }
+
+  .priority {
+    margin-top: 0.75rem;
+  }
+
+  .meaning {
+    display: block;
+    margin: 0;
   }
 
   .facts {

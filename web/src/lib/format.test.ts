@@ -23,7 +23,6 @@ import {
   clockTime,
   dateTime,
   deviceKindName,
-  deviceNameFor,
   diskUsage,
   diskWords,
   encryption,
@@ -363,14 +362,6 @@ describe("clusterCopyStateName", () => {
 
   it("refuses UNSPECIFIED, which the API never sends", () => {
     expect(() => clusterCopyStateName(ClusterCopyState.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
-  });
-});
-
-describe("deviceNameFor", () => {
-  it("names a device by its kind, in lower case, with a dash for a space", () => {
-    expect(deviceNameFor(DeviceKind.GPU)).toBe("gpu");
-    expect(deviceNameFor(DeviceKind.TV_TUNER)).toBe("tv-tuner");
-    expect(deviceNameFor(DeviceKind.I2C)).toBe("i2c-bus");
   });
 });
 
