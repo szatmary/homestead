@@ -1,0 +1,200 @@
+package mcpserver
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+
+	"connectrpc.com/connect/v2"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/quadlet"
+)
+
+// stubWrites is the part of a stubCluster that takes changes: it says how
+// they are answered, and keeps what was asked. It changes nothing else of the
+// cluster.
+type stubWrites struct {
+	err         error    // what every change fails with, if anything
+	unconfirmed bool     // Update of a node is written, not confirmed
+	changed     []string // the containers Deploy changes
+	tagsErr     error    // what RemoveOldTags alone fails with
+
+	mu     sync.Mutex
+	build  buildHandler    // Build, once its request is kept; nil sends the build events
+	called []string        // the procedures called, in order
+	asked  []proto.Message // the requests of the changes, in order
+}
+
+// buildHandler answers a call of Build.
+type buildHandler func(ctx context.Context, stream pbconnect.RecipesServiceBuildServerStream) error
+
+// answerBuilds has h answer the calls of Build from now on: one that was left
+// may still be starting.
+func (w *stubWrites) answerBuilds(h buildHandler) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.build = h
+}
+
+// recorded is api, with the procedures called kept.
+func (w *stubWrites) recorded(api http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.mu.Lock()
+		w.called = append(w.called, r.URL.Path)
+		w.mu.Unlock()
+		api.ServeHTTP(rw, r)
+	})
+}
+
+// take keeps req, a change asked for, and returns what it fails with.
+func (w *stubWrites) take(req proto.Message) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.asked = append(w.asked, req)
+	return w.err
+}
+
+// taken returns the procedures called and the changes asked for since the
+// last taken.
+func (w *stubWrites) taken() (called []string, asked []proto.Message) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	called, asked = w.called, w.asked
+	w.called, w.asked = nil, nil
+	return called, asked
+}
+
+type stubFolders struct {
+	*stubCluster
+	pbconnect.UnimplementedNetworkFoldersServiceHandler
+}
+
+func (s stubFolders) Save(_ context.Context, req *pb.NetworkFoldersServiceSaveRequest) (*pb.NetworkFoldersServiceSaveResponse, error) {
+	id := req.GetId()
+	if id == "" {
+		id = "66666666-6666-4666-8666-666666666666"
+	}
+	return &pb.NetworkFoldersServiceSaveResponse{Id: id}, s.writes.take(req)
+}
+
+func (s stubFolders) Remove(_ context.Context, req *pb.NetworkFoldersServiceRemoveRequest) (*pb.NetworkFoldersServiceRemoveResponse, error) {
+	return &pb.NetworkFoldersServiceRemoveResponse{}, s.writes.take(req)
+}
+
+func (s stubNodes) Update(_ context.Context, req *pb.NodesServiceUpdateRequest) (*pb.NodesServiceUpdateResponse, error) {
+	return &pb.NodesServiceUpdateResponse{Confirmed: !s.writes.unconfirmed}, s.writes.take(req)
+}
+
+func (s stubNodes) ShareDevice(_ context.Context, req *pb.NodesServiceShareDeviceRequest) (*pb.NodesServiceShareDeviceResponse, error) {
+	return &pb.NodesServiceShareDeviceResponse{}, s.writes.take(req)
+}
+
+func (s stubNodes) UnshareDevice(_ context.Context, req *pb.NodesServiceUnshareDeviceRequest) (*pb.NodesServiceUnshareDeviceResponse, error) {
+	return &pb.NodesServiceUnshareDeviceResponse{}, s.writes.take(req)
+}
+
+func (s stubImages) RemoveOld(_ context.Context, req *pb.ImagesServiceRemoveOldRequest) (*pb.ImagesServiceRemoveOldResponse, error) {
+	return &pb.ImagesServiceRemoveOldResponse{}, s.writes.take(req)
+}
+
+func (s stubImages) RemoveOldTags(_ context.Context, req *pb.ImagesServiceRemoveOldTagsRequest) (*pb.ImagesServiceRemoveOldTagsResponse, error) {
+	return &pb.ImagesServiceRemoveOldTagsResponse{}, errors.Join(s.writes.take(req), s.writes.tagsErr)
+}
+
+// checked refuses a file as the API does (internal/api/workloads.go).
+func checked(name, file string) ([]*pb.WorkloadProblem, error) {
+	_, err := quadlet.Check(name, []byte(file))
+	if err == nil {
+		err = quadlet.Allow([]byte(file))
+	}
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	var ignored []*pb.WorkloadProblem
+	for _, p := range quadlet.Ignored([]byte(file)) {
+		ignored = append(ignored, &pb.WorkloadProblem{Line: uint32(p.Line), Message: p.Message})
+	}
+	return ignored, nil
+}
+
+func (s stubWorkloads) Create(_ context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
+	if err := s.writes.take(req); err != nil {
+		return nil, err
+	}
+	ignored, err := checked(req.GetName(), req.GetSource().GetFile())
+	return &pb.WorkloadsServiceCreateResponse{Version: "v1", Ignored: ignored}, err
+}
+
+func (s stubWorkloads) Update(_ context.Context, req *pb.WorkloadsServiceUpdateRequest) (*pb.WorkloadsServiceUpdateResponse, error) {
+	if err := s.writes.take(req); err != nil {
+		return nil, err
+	}
+	ignored, err := checked(req.GetName(), req.GetSource().GetFile())
+	return &pb.WorkloadsServiceUpdateResponse{Version: "v8", Ignored: ignored}, err
+}
+
+func (s stubWorkloads) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
+	return &pb.WorkloadsServiceRemoveResponse{}, s.writes.take(req)
+}
+
+func (s stubWorkloads) Stop(_ context.Context, req *pb.WorkloadsServiceStopRequest) (*pb.WorkloadsServiceStopResponse, error) {
+	return &pb.WorkloadsServiceStopResponse{}, s.writes.take(req)
+}
+
+func (s stubWorkloads) Start(_ context.Context, req *pb.WorkloadsServiceStartRequest) (*pb.WorkloadsServiceStartResponse, error) {
+	return &pb.WorkloadsServiceStartResponse{}, s.writes.take(req)
+}
+
+func (s stubWorkloads) Restart(_ context.Context, req *pb.WorkloadsServiceRestartRequest) (*pb.WorkloadsServiceRestartResponse, error) {
+	return &pb.WorkloadsServiceRestartResponse{}, s.writes.take(req)
+}
+
+func (s stubWorkloads) Move(_ context.Context, req *pb.WorkloadsServiceMoveRequest) (*pb.WorkloadsServiceMoveResponse, error) {
+	return &pb.WorkloadsServiceMoveResponse{}, s.writes.take(req)
+}
+
+func (s stubRecipes) Build(ctx context.Context, req *pb.RecipesServiceBuildRequest, stream pbconnect.RecipesServiceBuildServerStream) error {
+	if err := s.writes.take(req); err != nil {
+		return err
+	}
+	s.writes.mu.Lock()
+	build := s.writes.build
+	s.writes.mu.Unlock()
+	if build != nil {
+		return build(ctx, stream)
+	}
+	for _, e := range s.build {
+		if err := stream.Send(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s stubRecipes) SetSource(_ context.Context, req *pb.RecipesServiceSetSourceRequest) (*pb.RecipesServiceSetSourceResponse, error) {
+	return &pb.RecipesServiceSetSourceResponse{}, s.writes.take(req)
+}
+
+func (s stubRecipes) Cancel(_ context.Context, req *pb.RecipesServiceCancelRequest) (*pb.RecipesServiceCancelResponse, error) {
+	return &pb.RecipesServiceCancelResponse{}, s.writes.take(req)
+}
+
+func (s stubRecipes) Deploy(_ context.Context, req *pb.RecipesServiceDeployRequest) (*pb.RecipesServiceDeployResponse, error) {
+	return &pb.RecipesServiceDeployResponse{Containers: s.writes.changed}, s.writes.take(req)
+}
+
+// shortProcedures returns procedures as Service/Method, sorted, each once.
+func shortProcedures(procedures []string) []string {
+	var short []string
+	for _, p := range procedures {
+		short = append(short, strings.TrimPrefix(p, "/homestead.v1."))
+	}
+	slices.Sort(short)
+	return slices.Compact(short)
+}
