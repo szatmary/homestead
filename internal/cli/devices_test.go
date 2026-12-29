@@ -64,7 +64,7 @@ func TestDeviceListWithNone(t *testing.T) {
 }
 
 func TestDeviceShareAndUnshare(t *testing.T) {
-	nodeA := &pb.Node{Id: "id-a", Name: "node-a"}
+	nodeA := &pb.Node{Id: "id-a", Name: "node-a", State: pb.NodeState_NODE_STATE_APPROVED}
 	u, calls := deviceUser(t, nil, nodeA)
 	r := u.succeeds(t, "", "device", "share", "node-a", "usb1/1-1", "zigbee")
 	if want := "Shared the device at usb1/1-1 on node-a as zigbee.\n"; r.stdout != want {
@@ -80,7 +80,7 @@ func TestDeviceShareAndUnshare(t *testing.T) {
 }
 
 func TestDeviceRefusals(t *testing.T) {
-	nodeA := &pb.Node{Id: "id-a", Name: "node-a"}
+	nodeA := &pb.Node{Id: "id-a", Name: "node-a", State: pb.NodeState_NODE_STATE_APPROVED}
 	u, calls := deviceUser(t, connect.NewError(connect.CodeAlreadyExists, "the name zigbee is taken"), nodeA)
 	for _, args := range [][]string{{"share", "node-a", "usb1/1-1", "zigbee"}, {"unshare", "zigbee"}} {
 		r := u.run("", append([]string{"device"}, args...)...)
@@ -89,7 +89,7 @@ func TestDeviceRefusals(t *testing.T) {
 		}
 	}
 	r := u.run("", "device", "share", "attic", "usb1/1-1", "zigbee")
-	if r.code != 1 || !strings.Contains(r.stderr, `no node is called "attic": there are node-a`) {
+	if r.code != 1 || !strings.Contains(r.stderr, `no approved node is called "attic": there are node-a`) {
 		t.Errorf("device share on an unknown node = %v", r)
 	}
 	if want := "ListNodes, ShareDevice id-a usb1/1-1 zigbee, UnshareDevice zigbee, ListNodes"; calls.String() != want {

@@ -337,7 +337,7 @@ func TestContainerLogs(t *testing.T) {
 		{map[string]any{"name": "app1", "lines": 1001}, "must be 1 to 1000"},
 		{map[string]any{"name": "app1", "lines": -1}, "must be 1 to 1000"},
 		{map[string]any{"name": "app1", "before": "noon"}, "must be a time"},
-		{map[string]any{"name": "app1", "node": "twin"}, idTwin2},
+		{map[string]any{"name": "app1", "node": idTwin2}, "no approved node is called"},
 	} {
 		wantIn(t, fmt.Sprint(tc.args), s.fails(t, "container_logs", tc.args), tc.want)
 	}

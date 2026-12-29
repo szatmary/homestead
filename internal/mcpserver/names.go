@@ -14,13 +14,14 @@ func (s *server) allNodes(ctx context.Context) ([]*pb.Node, error) {
 	return resp.GetNodes(), err
 }
 
-// node returns the node whose name or ID is nameOrID.
+// node returns the approved node whose name or ID is nameOrID, for what only
+// an approved node takes.
 func (s *server) node(ctx context.Context, nameOrID string) (*pb.Node, error) {
 	nodes, err := s.allNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return named.Pick("node", nodes, nameOrID)
+	return named.ApprovedNode(nodes, nameOrID)
 }
 
 // view returns every container and network folder.

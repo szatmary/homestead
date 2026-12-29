@@ -58,12 +58,14 @@ func (s stubFolders) Remove(_ context.Context, req *pb.NetworkFoldersServiceRemo
 	return &pb.NetworkFoldersServiceRemoveResponse{}, nil
 }
 
-// folderNodes are the nodes of a folder command's cluster: two of one name.
+// folderNodes are the nodes of a folder command's cluster: two of one name,
+// and a machine that waits, pending, under the name of an approved one.
 var folderNodes = []*pb.Node{
-	{Id: "id-a", Name: "node-a"},
-	{Id: "id-hub", Name: "hub1"},
-	{Id: "id-twin-1", Name: "twin"},
-	{Id: "id-twin-2", Name: "twin"},
+	{Id: "id-a", Name: "node-a", State: pb.NodeState_NODE_STATE_APPROVED},
+	{Id: "id-hub", Name: "hub1", State: pb.NodeState_NODE_STATE_APPROVED},
+	{Id: "id-twin-1", Name: "twin", State: pb.NodeState_NODE_STATE_APPROVED},
+	{Id: "id-twin-2", Name: "twin", State: pb.NodeState_NODE_STATE_APPROVED},
+	{Id: "id-hub-again", Name: "hub1", State: pb.NodeState_NODE_STATE_PENDING},
 }
 
 // folderUser is a user logged in to a stub node that lists folders and
@@ -173,9 +175,9 @@ func TestFolderNamesThatDoNotResolve(t *testing.T) {
 		args []string
 		says string
 	}{
-		{[]string{"add", "x", "--node", "attic", "--path", "/srv/x"}, `no node is called "attic": there are node-a, hub1, twin, twin`},
-		{[]string{"add", "x", "--node", "twin", "--path", "/srv/x"}, `2 nodes are called "twin": give the ID of one, of id-twin-1, id-twin-2`},
-		{[]string{"set", "media", "--node", "attic"}, `no node is called "attic"`},
+		{[]string{"add", "x", "--node", "attic", "--path", "/srv/x"}, `no approved node is called "attic": there are node-a, hub1, twin, twin`},
+		{[]string{"add", "x", "--node", "twin", "--path", "/srv/x"}, `2 approved nodes are called "twin": give the ID of one, of id-twin-1, id-twin-2`},
+		{[]string{"set", "media", "--node", "attic"}, `no approved node is called "attic"`},
 		{[]string{"set", "films", "--name", "x"}, `no network folder is called "films": there are media`},
 		{[]string{"rm", "films"}, `no network folder is called "films": there are media`},
 	} {

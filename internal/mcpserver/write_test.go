@@ -558,7 +558,7 @@ func TestSaveNetworkFolder(t *testing.T) {
 	for want, args := range map[string]map[string]any{
 		`no network folder is called "Musik", and a new one needs node, path and read_only`: {"name": "Musik", "node": "node-b", "path": "/srv/music"},
 		`no network folder is called "Musik", so none can get a new name`:                   {"name": "Musik", "node": "node-b", "path": "/srv/music", "read_only": true, "new_name": "Music"},
-		`no node is called "node-c"`: {"name": "Media", "node": "node-c"},
+		`no approved node is called "node-c"`:                                               {"name": "Media", "node": "node-c"},
 	} {
 		wantIn(t, fmt.Sprint(args), s.fails(t, "save_network_folder", args), want)
 	}

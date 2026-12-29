@@ -8,8 +8,8 @@ import (
 	"text/tabwriter"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/enumword"
+	"github.com/szatmary/homestead/internal/printable"
 )
 
 // The device commands, which call NodesService: device list, device share
@@ -84,7 +84,7 @@ func deviceLines(nodes []*pb.Node) (rows []deviceLine, unusable []string) {
 			rows = append(rows, row)
 		}
 		if left > 0 {
-			unusable = append(unusable, fmt.Sprintf("%s: %s can't be used in containers, not listed", devices.Printable(n.GetName()), counted(left, "device", "devices")))
+			unusable = append(unusable, fmt.Sprintf("%s: %s can't be used in containers, not listed", printable.Text(n.GetName()), counted(left, "device", "devices")))
 		}
 	}
 	return rows, unusable
@@ -113,7 +113,7 @@ func (c *invocation) shareDevice(args []string) error {
 	if _, err := r.nodes.ShareDevice(context.Background(), &pb.NodesServiceShareDeviceRequest{NodeId: on.GetId(), Path: path, Name: name}); err != nil {
 		return r.fail(err)
 	}
-	fmt.Fprintf(c.out, "Shared the device at %s on %s as %s.\n", path, devices.Printable(on.GetName()), name)
+	fmt.Fprintf(c.out, "Shared the device at %s on %s as %s.\n", path, printable.Text(on.GetName()), name)
 	return nil
 }
 

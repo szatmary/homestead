@@ -84,7 +84,7 @@ func (s *server) containerLogs(ctx context.Context, in containerLogsIn) (contain
 		return containerLogsOut{}, err
 	}
 	if in.Node != "" {
-		node, err := named.Pick("node", nodes, in.Node)
+		node, err := named.ApprovedNode(nodes, in.Node)
 		if err != nil {
 			return containerLogsOut{}, err
 		}
