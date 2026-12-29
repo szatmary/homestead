@@ -25,7 +25,7 @@ func TestNameFromFileName(t *testing.T) {
 	}
 	bad := []string{
 		"Hello.container", "-x.container", "x-.container", "a_b.container",
-		"new.container", strings.Repeat("a", 64) + ".container",
+		strings.Repeat("a", 64) + ".container",
 		"hello.pod", "hello", ".container",
 	}
 	for _, in := range bad {
@@ -59,12 +59,9 @@ func TestHelloPublishesItsPort(t *testing.T) {
 }
 
 func TestCheckRefusesName(t *testing.T) {
-	if _, err := Check("New", []byte(valid)); err == nil {
-		t.Fatal("Check accepted an invalid name")
-	}
 	var ps Problems
-	if _, err := Check("new", []byte(valid)); errors.As(err, &ps) {
-		t.Fatalf("a name error should not be Problems: %v", err)
+	if _, err := Check("Hello", []byte(valid)); err == nil || errors.As(err, &ps) {
+		t.Fatalf("Check of an invalid name = %v, want it refused, not as Problems", err)
 	}
 }
 
@@ -85,8 +82,8 @@ func TestRegistryIsAReservedContainerName(t *testing.T) {
 	if _, err := Check(RegistryName, []byte(valid)); err == nil || errors.As(err, &ps) {
 		t.Errorf("Check(%q) = %v, want the name refused, not Problems", RegistryName, err)
 	}
-	for _, name := range []string{"registry2", "my-registry", "new"} {
-		if err := CheckWorkloadName(name); (err == nil) != (name != "new") {
+	for _, name := range []string{"registry2", "my-registry"} {
+		if err := CheckWorkloadName(name); err != nil {
 			t.Errorf("CheckWorkloadName(%q) = %v", name, err)
 		}
 	}

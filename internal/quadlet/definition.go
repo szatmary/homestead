@@ -55,7 +55,6 @@ const _ = uint64(math.MaxInt - math.MaxUint32)
 const (
 	fileSuffix       = ".container"
 	maxNameLength    = 63
-	reservedName     = "new" // the page's #/workloads/new is the editor
 	homesteadSection = "Homestead"
 	containerSection = "Container"
 )
@@ -115,7 +114,6 @@ var SystemFolderNames = []string{RegistryName, KVName, LogsName, RecipesName}
 // CheckName applies the DNS-label rule to the name of a container, or of
 // what keeps Cluster folders as one does: lowercase letters, digits and
 // hyphens, 1 to 63 characters, starting and ending with a letter or digit.
-// The name "new" is reserved.
 func CheckName(name string) error {
 	if name == "" || len(name) > maxNameLength {
 		return fmt.Errorf("container name %q must be 1 to %d characters", name, maxNameLength)
@@ -128,9 +126,6 @@ func CheckName(name string) error {
 	}
 	if name[0] == '-' || name[len(name)-1] == '-' {
 		return fmt.Errorf("container name %q must start and end with a letter or digit", name)
-	}
-	if name == reservedName {
-		return fmt.Errorf("container name %q is reserved", name)
 	}
 	return nil
 }

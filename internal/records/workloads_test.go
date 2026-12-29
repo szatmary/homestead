@@ -46,7 +46,6 @@ func TestCheckWorkload(t *testing.T) {
 		"a deleted workload":       {r: store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "hello"}, Deleted: true}},
 		"a kind of quadlet":        {r: workloadRecord(t, "hello", withKind), wantErr: `"quadlet"`},
 		"an id in capitals":        {r: workloadRecord(t, "Hello", good()), wantErr: "Hello"},
-		"the reserved id new":      {r: workloadRecord(t, "new", good()), wantErr: "new"},
 		"no created time":          {r: workloadRecord(t, "hello", undated), wantErr: "created"},
 		"Placement= in the file":   {r: workloadRecord(t, "hello", oldKey), wantErr: "Copies="},
 		"a file without Image=":    {r: workloadRecord(t, "hello", noImage), wantErr: "Image="},

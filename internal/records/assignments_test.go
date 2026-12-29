@@ -54,7 +54,6 @@ func TestCheckAssignment(t *testing.T) {
 		"spares":                         {r: assignmentRecord(t, "hello", withSpares)},
 		"a spare ID that is no UUID":     {r: assignmentRecord(t, "hello", badSpare), wantErr: "not-a-node"},
 		"a name in capitals":             {r: assignmentRecord(t, "Hello", good()), wantErr: "Hello"},
-		"the reserved name new":          {r: assignmentRecord(t, "new", good()), wantErr: "new"},
 		"a value that won't parse":       {r: store.Record{Key: store.Key{Kind: store.KindAssignment, ID: "hello"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode assignment record"},
 	})
 }

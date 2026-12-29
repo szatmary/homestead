@@ -5593,7 +5593,7 @@ export const ImagesService: GenService<{
  * leader places each container: it chooses the nodes that run its copies, and
  * stores them in the container's assignment, which each node runs its copies
  * by. Its name is a DNS label: lowercase letters, digits and "-", 1 to 63
- * characters, starting and ending with a letter or digit, and not "new". A
+ * characters, starting and ending with a letter or digit. A
  * definition is a file of at most 64 KiB, or the fields of the form, from which
  * the file is made; what is stored is always a file. A definition that breaks a
  * rule, or a name that does, is InvalidArgument, and its message lists each
