@@ -34,8 +34,6 @@ import {
   RecipesService,
   SecretsService,
   SetupService,
-  NetworkFoldersService,
-  NetworkFoldersServiceBrowseResponseSchema,
   ClusterCopyState,
   TokenSchema,
   TokenScope,
@@ -175,39 +173,6 @@ function passingChecks(): DoctorCheck[] {
 // The secrets' names SecretsService.ListNames gives: db's password, and one
 // that immich-server's containers share.
 const FIXTURE_SECRET_NAMES = ["db/POSTGRES_PASSWORD", "immich-server/DB_PASSWORD"];
-
-// The ID NetworkFoldersService.Save gives a network folder.
-export const SAVED_NETWORK_FOLDER_ID = "7d3e9a1b-2c4f-4e6a-8b0d-1f3a5c7e9b24";
-
-const OWN_FOLDER = "Homestead's own folder";
-
-// The folders on each node, as NetworkFoldersService.Browse lists them, by the
-// folder they are in: the node keeps its own files in /var/lib/homestead,
-// which /, /var and /var/lib hold too, and Homestead can't read /root.
-// Browse of any other folder says there is no such folder, and of a path
-// that isn't absolute and clean, as Save's rule says, refuses it.
-const FIXTURE_FOLDERS: Readonly<Record<string, MessageInitShape<typeof NetworkFoldersServiceBrowseResponseSchema>>> = {
-  "/": {
-    problem: OWN_FOLDER,
-    folders: [
-      { name: "root", problem: "Homestead can't read there" },
-      { name: "srv", canOpen: true },
-      { name: "var", problem: OWN_FOLDER, canOpen: true },
-    ],
-  },
-  "/srv": {
-    folders: [
-      { name: "media", canOpen: true },
-      { name: "music", cantWrite: true, canOpen: true },
-      { name: "photos", canOpen: true },
-    ],
-  },
-  "/srv/media": {},
-  "/srv/music": { writeProblem: "needs sudo homestead fix on pi-garage" },
-  "/srv/photos": {},
-  "/var": { problem: OWN_FOLDER, folders: [{ name: "lib", problem: OWN_FOLDER, canOpen: true }] },
-  "/var/lib": { problem: OWN_FOLDER, folders: [{ name: "homestead", problem: OWN_FOLDER }] },
-};
 
 export const LEADER_VERSION = "v0.0.0-20261205205953-1e615bf69afa";
 
@@ -431,7 +396,6 @@ export interface FixtureOverrides {
   cluster?: Partial<ServiceImpl<typeof ClusterService>>;
   nodes?: Partial<ServiceImpl<typeof NodesService>>;
   workloads?: Partial<ServiceImpl<typeof WorkloadsService>>;
-  networkFolders?: Partial<ServiceImpl<typeof NetworkFoldersService>>;
   secrets?: Partial<ServiceImpl<typeof SecretsService>>;
   images?: Partial<ServiceImpl<typeof ImagesService>>;
   recipes?: Partial<ServiceImpl<typeof RecipesService>>;
@@ -664,27 +628,6 @@ export function fixtureTransport(
         yield* viewThenHold(fixtureWorkloads(), ctx.signal);
       },
       ...overrides.workloads,
-    });
-    service(NetworkFoldersService, {
-      save: () => {
-        session();
-        return { id: SAVED_NETWORK_FOLDER_ID };
-      },
-      browse: (req) => {
-        session();
-        const node = [leaderNode(), eligibleNode(), offlineWorkerNode()].find((n) => n.id === req.nodeId);
-        if (node === undefined) throw new ConnectError("no such node", Code.FailedPrecondition);
-        if (!/^\/$|^(\/[^/]+)+$/.test(req.path) || /\/\.\.?(\/|$)/.test(req.path)) {
-          throw new ConnectError(`the folder ${req.path} isn't absolute and clean`, Code.InvalidArgument);
-        }
-        if (!node.connected) throw new ConnectError(`${node.name} is offline`, Code.FailedPrecondition);
-        return FIXTURE_FOLDERS[req.path] ?? { unlisted: `no such folder on ${node.name}` };
-      },
-      remove: () => {
-        session();
-        return {};
-      },
-      ...overrides.networkFolders,
     });
     service(SecretsService, {
       listNames: () => {

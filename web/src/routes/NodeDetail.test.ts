@@ -4,13 +4,15 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
-import { NodesServiceWatchResponseSchema, type NodesServiceUpdateRequest } from "../gen/homestead/v1/public_pb";
+import { NodesServiceWatchResponseSchema } from "../gen/homestead/v1/public_pb";
+import { Priority } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import {
   CA_ON_PLAIN_DISK_DETAIL,
   CA_ON_PLAIN_DISK_WARNING,
   dateTime,
   MISSING_DATA_KEY_WARNING,
+  priorityMeaning,
   SKEWED_WARNING,
 } from "../lib/format";
 import { nodeHref } from "../lib/route";
@@ -66,29 +68,23 @@ describe("NodeDetail", () => {
     expect(screen.getByText("210G of 512G")).toBeTruthy();
   });
 
-  it("sends only the setting the user changed", async () => {
-    const update = vi.fn((_req: NodesServiceUpdateRequest) => ({ confirmed: true }));
-    await renderNode(LEADER_ID, { nodes: { update } });
-    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
-    await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "nuc-den" } });
-    await fireEvent.click(save);
-    expect(await screen.findByText("Saved.")).toBeTruthy();
-    expect(update.mock.calls[0]?.[0]).toMatchObject({ id: LEADER_ID, name: "nuc-den" });
-    expect(update.mock.calls[0]?.[0].priority).toBeUndefined();
-  });
-
-  it("shows the Store CA checkbox, checked for a node that stores the CA, in place of never in the menu", async () => {
+  it("shows the priority of a node that stores the CA in words, with no way to change it or the name", async () => {
     await renderNode(LEADER_ID);
-    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(true);
-    const options = [...(screen.getByLabelText("Priority") as HTMLSelectElement).options].map((o) => o.textContent);
-    expect(options).toEqual(["prefer", "normal", "avoid"]);
+    const settings = within(screen.getByRole("region", { name: "Settings" }));
+    expect(settings.getByText("Priority: prefer")).toBeTruthy();
+    expect(settings.getByText(priorityMeaning(Priority.PREFER))).toBeTruthy();
+    expect((settings.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
   });
 
-  it("hides the priority menu for a node that does not store the CA", async () => {
+  it("names no priority for a node that does not store the CA", async () => {
     await renderNode(WORKER_ID);
-    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(false);
-    expect(screen.queryByLabelText("Priority")).toBeNull();
+    const settings = within(screen.getByRole("region", { name: "Settings" }));
+    expect((settings.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).checked).toBe(false);
+    expect(settings.getByText(priorityMeaning(Priority.NEVER))).toBeTruthy();
+    expect(settings.queryByText(/^Priority/)).toBeNull();
   });
 
   it("asks before it changes the box, and says when a demotion of the leader waits for another node", async () => {
@@ -111,17 +107,6 @@ describe("NodeDetail", () => {
     await fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
     expect((await screen.findByRole("alert")).textContent).toBe(SENTENCE);
     expect(screen.getByRole("dialog").textContent?.split(SENTENCE)).toHaveLength(2);
-  });
-
-  it("disables the Store CA box while the form's own call runs", async () => {
-    const answer = held<{ confirmed: boolean }>();
-    await renderNode(LEADER_ID, { nodes: { update: () => answer.promise } });
-    await fireEvent.input(screen.getByLabelText("Name"), { target: { value: "nuc-den" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).disabled).toBe(true);
-    answer.resolve({ confirmed: true });
-    await screen.findByText("Saved.");
-    expect((screen.getByRole("checkbox", { name: "Store CA" }) as HTMLInputElement).disabled).toBe(false);
   });
 
   it("asks, as a click on the box does, when the box's Store CA text is clicked", async () => {
@@ -309,10 +294,11 @@ describe("NodeDetail", () => {
       return { nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) } };
     }
 
-    it("is its own panel, right after Usage", async () => {
+    it("is its own panel, right after Usage, with no button", async () => {
       await renderNode(LEADER_ID, withDevices());
       const panel = within(await screen.findByRole("region", { name: "Devices" }));
-      expect(panel.getByRole("button", { name: "Stop… gpu" })).toBeTruthy();
+      expect(panel.getByText("Intel")).toBeTruthy();
+      expect(panel.queryByRole("button")).toBeNull();
       expect(panels()).toEqual(["Usage", "Devices", "Machine", "Settings", "Remove"]);
     });
 

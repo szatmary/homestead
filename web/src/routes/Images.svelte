@@ -5,9 +5,9 @@
      no page, size or time; each with the containers that use it, at any tag.
      Then the registry's size in all, which counts a layer two images share once, marked "not synced"
      while a copy of the registry's folder isn't in sync, as a push the copy
-     in charge alone holds. Then the
-     steps to push an image from a computer to the node that answered, and
-     to run it. -->
+     in charge alone holds. Then,
+     folded, the steps to push an image from a computer to the node that
+     answered, and to run it. -->
 <script lang="ts">
   import ImageName from "../components/ImageName.svelte";
   import type { Client } from "@connectrpc/connect";
@@ -127,47 +127,49 @@
     </p>
   {/if}
 
-  <h2 id="{uid}-push">Push an image</h2>
-  <ol class="steps" aria-labelledby="{uid}-push">
-    <li>
-      Trust the <a href="#/settings">web CA</a> for <code>{listed.pushAddress}</code>
-      <dl>
-        <dt>Podman on Linux</dt>
-        <dd><code>~/.config/containers/certs.d/{listed.pushAddress}/ca.crt</code></dd>
-        <dt>Podman on a Mac</dt>
-        <dd>the same, inside <code>podman machine ssh</code></dd>
-        <dt>Docker on Linux</dt>
-        <dd><code>/etc/docker/certs.d/{listed.pushAddress}/ca.crt</code></dd>
-        <dt>Docker Desktop</dt>
-        <dd><code>~/.docker/certs.d/{listed.pushAddress}/ca.crt</code></dd>
-      </dl>
-    </li>
-    <li>
-      Log in: any user name, the admin password
-      <dl>
-        <dt>Podman</dt>
-        <dd><code>podman login {listed.pushAddress}</code></dd>
-        <dt>Docker</dt>
-        <dd><code>docker login {listed.pushAddress}</code></dd>
-      </dl>
-    </li>
-    <li>
-      Push
-      <dl>
-        <dt>Podman</dt>
-        <dd><code>podman push &lt;image&gt; {listed.pushAddress}/&lt;repo&gt;:&lt;tag&gt;</code></dd>
-        <dt>Docker</dt>
-        <dd>
-          <code>docker tag &lt;image&gt; {listed.pushAddress}/&lt;repo&gt;:&lt;tag&gt;</code>, then
-          <code>docker push {listed.pushAddress}/&lt;repo&gt;:&lt;tag&gt;</code>
-        </dd>
-      </dl>
-    </li>
-    <li>
-      Run, from a container file
-      <div class="line"><code>Image=registry.homestead.internal/&lt;repo&gt;:&lt;tag&gt;</code></div>
-    </li>
-  </ol>
+  <details>
+    <summary><h2 id="{uid}-push">Push an image</h2></summary>
+    <ol class="steps" aria-labelledby="{uid}-push">
+      <li>
+        Trust the <a href="#/settings">web CA</a> for <code>{listed.pushAddress}</code>
+        <dl>
+          <dt>Podman on Linux</dt>
+          <dd><code>~/.config/containers/certs.d/{listed.pushAddress}/ca.crt</code></dd>
+          <dt>Podman on a Mac</dt>
+          <dd>the same, inside <code>podman machine ssh</code></dd>
+          <dt>Docker on Linux</dt>
+          <dd><code>/etc/docker/certs.d/{listed.pushAddress}/ca.crt</code></dd>
+          <dt>Docker Desktop</dt>
+          <dd><code>~/.docker/certs.d/{listed.pushAddress}/ca.crt</code></dd>
+        </dl>
+      </li>
+      <li>
+        Log in: any user name, the admin password
+        <dl>
+          <dt>Podman</dt>
+          <dd><code>podman login {listed.pushAddress}</code></dd>
+          <dt>Docker</dt>
+          <dd><code>docker login {listed.pushAddress}</code></dd>
+        </dl>
+      </li>
+      <li>
+        Push
+        <dl>
+          <dt>Podman</dt>
+          <dd><code>podman push &lt;image&gt; {listed.pushAddress}/&lt;repo&gt;:&lt;tag&gt;</code></dd>
+          <dt>Docker</dt>
+          <dd>
+            <code>docker tag &lt;image&gt; {listed.pushAddress}/&lt;repo&gt;:&lt;tag&gt;</code>, then
+            <code>docker push {listed.pushAddress}/&lt;repo&gt;:&lt;tag&gt;</code>
+          </dd>
+        </dl>
+      </li>
+      <li>
+        Run, from a container file
+        <div class="line"><code>Image=registry.homestead.internal/&lt;repo&gt;:&lt;tag&gt;</code></div>
+      </li>
+    </ol>
+  </details>
 {/if}
 
 <style>
@@ -202,8 +204,16 @@
     }
   }
 
-  h2 {
+  details {
     margin-top: 1.5rem;
+  }
+
+  summary {
+    cursor: pointer;
+  }
+
+  h2 {
+    display: inline;
     font-size: 1.125rem;
   }
 

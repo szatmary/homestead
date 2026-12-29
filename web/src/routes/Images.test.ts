@@ -87,6 +87,12 @@ describe("Images", () => {
     expect(total.textContent?.replace(/\s+/g, " ").trim()).toBe("12M in the registry");
   });
 
+  it("folds the steps to push, closed", async () => {
+    renderImages({ list: () => LISTED });
+    const summary = (await screen.findByRole("heading", { name: "Push an image" })).closest("summary");
+    expect(summary?.closest("details")?.open).toBe(false);
+  });
+
   it("shows the steps to push to this node, and to run what was pushed", async () => {
     renderImages({ list: () => LISTED });
     const steps = await screen.findByRole("list", { name: "Push an image" });

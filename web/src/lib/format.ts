@@ -261,12 +261,6 @@ export function deviceKindName(kind: DeviceKind): string {
   }
 }
 
-// The name the page suggests for a device of kind, which containers pick it
-// by: its kind's, in lower case, with a dash for a space: "gpu", "tv-tuner".
-export function deviceNameFor(kind: DeviceKind): string {
-  return deviceKindName(kind).toLowerCase().replaceAll(" ", "-");
-}
-
 // One of an image's platforms, as a registry writes it: "linux/arm64/v8".
 export function platformText(p: WorkloadPlatform): string {
   return [p.os, p.arch, p.variant].filter((part) => part !== "").join("/");

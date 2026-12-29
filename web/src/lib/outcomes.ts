@@ -68,14 +68,6 @@ export const TOKEN_CREATE: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the token's name or scope.",
 };
 
-export const NETWORK_FOLDER_SAVE: Meanings = {
-  [Code.NotFound]: "This network folder was removed.",
-};
-
-export const NETWORK_FOLDER_REMOVE: Meanings = {
-  [Code.NotFound]: "This network folder was removed already.",
-};
-
 // ImagesService.List. Its Unavailable is the registry's or the recipes' copy
 // in charge not answering, as while its charge moves, or, through a worker, no
 // leader known: the cluster's message says which.
@@ -170,7 +162,7 @@ export const UPDATE: Meanings = {
   [Code.Aborted]: HAND_OFF_TIMED_OUT,
   [Code.FailedPrecondition]: "At least one node must store the CA: turn it on for another node first.",
   [Code.NotFound]: NOT_APPROVED,
-  [Code.InvalidArgument]: "The cluster refused the name or the priority.",
+  [Code.InvalidArgument]: "The cluster refused the priority.",
 };
 
 // NodesService.Update that turns Store CA on for a node: its

@@ -120,7 +120,7 @@
         <Image images={clients.images} recipes={clients.recipes} repository={route.repository} />
       {/key}
     {:else if route.page === "storage"}
-      <Storage view={workloads.view} {store} networkFolders={clients.networkFolders} />
+      <Storage view={workloads.view} />
     {:else if route.page === "doctor"}
       <Doctor {store} images={clients.images} />
     {:else if route.page === "settings"}
