@@ -20,7 +20,7 @@ import (
 const buildWait = 50 * time.Second
 
 func (s *server) addRecipeWriteTools(m *mcp.Server) {
-	add(m, writes("build_recipe", "Build a recipe's image from its main branch, or from a git tag, and wait up to 50 seconds for it. A longer build goes on: follow it with build_log, and don't ask for it again. No container changes: deploy_recipe has them run the image.", hints{outside: true}), s.buildRecipe)
+	add(m, writes("build_recipe", "Build a recipe's image from its main branch, or from a git tag, and wait up to 50 seconds for it. A longer build goes on without the call: follow it with build_log. A change of leader ends it, or loses it if it hasn't begun: ask for it again only then. No container changes: deploy_recipe has them run the image.", hints{outside: true}), s.buildRecipe)
 	add(m, writes("deploy_recipe", "Have every container that runs an image of the recipe run its image with this tag. They are saved one after the other: an error names those that were saved before it, which stay so.", hints{destroys: true, again: true}), s.deployRecipe)
 	add(m, writes("cancel_build", "Cancel the build of a recipe that runs, and those that wait for it.", hints{destroys: true, again: true}), s.cancelBuild)
 	add(m, writes("create_recipe", "Create a recipe: hosted by the cluster, for a person to push to, or fetched from url. A repository that needs a login takes a person: homestead recipe source NAME URL --secret SECRET. A recipe that exists is refused.", hints{again: true}), s.createRecipe)
@@ -57,33 +57,40 @@ func (s *server) buildRecipe(ctx context.Context, in buildRecipeIn) (buildRecipe
 		context.AfterFunc(wait, cancel)
 		return stream, nil
 	})
-	ended := build != nil
-	var current *pb.RecipeBuild // the recipe's, if the one queued hasn't ended
-	if err == nil && !ended {
-		current, err = s.lastBuild(ctx, in.Name)
-	}
-	if err != nil {
-		return buildRecipeOut{}, fmt.Errorf("the build of %s is queued, and goes on, but it can't be followed now: %w. Follow it with build_log, and don't ask for it again", in.Name, toolError(err))
-	}
 	what := in.Name + ", " + buildWords(queued)
-	switch {
-	case ended:
+	if err != nil {
+		return buildRecipeOut{}, fmt.Errorf("the build of %s, was queued, but it can't be followed now: %w. %s", what, toolError(err), ifLost)
+	}
+	if build != nil {
 		return buildRecipeOut{buildLogOut: buildLogOf(build, output, defaultLines, true)}, nil
+	}
+	current, err := s.lastBuild(ctx, in.Name)
+	switch {
+	case err != nil:
+		out := buildRecipeOut{buildLogOut: buildLogOf(queued, output, defaultLines, false)}
+		out.Build.State = "queued"
+		out.Next = "The build of " + what + ", was queued, but how it stands now isn't known (" + toolError(err).Error() + "). " + ifLost
+		return out, nil
 	case sameBuild(queued, current):
 		out := buildRecipeOut{buildLogOut: buildLogOf(current, output, defaultLines, false)}
 		if current.GetState() == pb.RecipeBuild_STATE_RUNNING {
-			out.Next = "The build of " + what + ", goes on without this call: follow it with build_log, and don't ask for it again. If build_log gives another commit, a later build has begun."
+			out.Next = "The build of " + what + ", goes on without this call: follow it with build_log. If that gives another queued time, a later build has begun. " + ifLost
 		}
 		return out, nil
 	case current.GetState() == pb.RecipeBuild_STATE_RUNNING && !current.GetQueued().AsTime().After(queued.GetQueued().AsTime()):
 		out := buildRecipeOut{buildLogOut: buildLogOf(queued, output, defaultLines, false)}
 		ahead := buildRowOf(current)
 		out.Build.State, out.Ahead = "queued", &ahead
-		out.Next = "The build of " + what + ", waits for the one ahead, and goes on without this call: don't ask for it again. build_log gives the one ahead until this one starts: it is this one once its commit and queued time are these."
+		out.Next = "The build of " + what + ", waits for the one ahead, and needs no call to go on. build_log gives the one ahead until this one starts: it is this one once its queued time is this. " + ifLost
 		return out, nil
 	}
 	return buildRecipeOut{}, fmt.Errorf("the build of %s, was queued, but it is no longer the recipe's current one, and how it ended isn't known: list_images shows whether its image is there", what)
 }
+
+// ifLost ends what is said of a build that is queued and hasn't ended: it
+// lives in the leader's memory, and a change of leader interrupts it, or drops
+// it without a record if it still waits.
+const ifLost = "It is lost if the leader changed: look with build_log or list_recipes, and ask for it again if it is interrupted or not there."
 
 // errNotQueued is why queueBuild fails at a leader older than the event that
 // says a build is queued.
@@ -116,7 +123,7 @@ func buildWords(b *pb.RecipeBuild) string {
 	if b.GetQueued() == nil {
 		return commit
 	}
-	return commit + ", queued " + when(b.GetQueued())
+	return commit + ", queued " + whenExactly(b.GetQueued())
 }
 
 // sameBuild says whether b is the build that queued was, which has no commit

@@ -26,12 +26,13 @@ type stubWrites struct {
 	tagsErr     error    // what RemoveOldTags alone fails with
 	notFound    []string // the images that RemoveOld and RemoveOldTags don't find
 
-	mu     sync.Mutex
-	queued *pb.RecipeBuild // what Build queues; nil for the recipe's last build
-	build  buildHandler    // Build, once the build is queued; nil sends the build events
-	older  buildHandler    // all of Build's answer, if set
-	called []string        // the procedures called, in order
-	asked  []proto.Message // the requests of the changes, in order
+	mu      sync.Mutex
+	queued  *pb.RecipeBuild             // what Build queues; nil for the recipe's last build
+	build   buildHandler                // Build, once the build is queued; nil sends the build events
+	older   buildHandler                // all of Build's answer, if set
+	listing func(context.Context) error // what List of the recipes waits for and fails with, if set
+	called  []string                    // the procedures called, in order
+	asked   []proto.Message             // the requests of the changes, in order
 }
 
 // buildHandler answers a call of Build.

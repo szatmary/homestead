@@ -718,3 +718,33 @@ func TestRenderRemovesLeftovers(t *testing.T) {
 		}
 	}
 }
+
+// A line that ends in a backslash with nothing after it to continue it takes
+// in none of the lines the engine adds: the container keeps its user
+// namespace.
+func TestRenderEndsADanglingLine(t *testing.T) {
+	want := string(render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\nExec=run\n")}, testBinary, testDataDir, testRunDir, nil, 0))
+	for _, end := range []string{"\\", " \\\n", " \\\\\n", " \\\n\n# note\n", " \\\n \\\n", " \\\n\\ \\\n\n; note \\"} {
+		got := string(render(workload.Spec{Name: "a", Quadlet: []byte("[Container]\nImage=x\nExec=run" + end)}, testBinary, testDataDir, testRunDir, nil, 0))
+		if got != want {
+			t.Errorf("Exec=run%q renders %q, want %q", end, got, want)
+		}
+	}
+}
+
+// A continued line is written on one, since the versions of Podman join lines
+// differently; a file without one keeps its bytes, odd spaces and comments
+// too.
+func TestRenderWritesAContinuedLineOnOne(t *testing.T) {
+	rendered := func(q string) string {
+		return string(render(workload.Spec{Name: "a", Quadlet: []byte(q)}, testBinary, testDataDir, testRunDir, nil, 0))
+	}
+	got := rendered("[Container]\nImage=x\nExec=run \\\n\n  # note\n  --now\\\n5\n# end\n")
+	if want := rendered("[Container]\nImage=x\nExec=run --now5\n# end\n"); got != want {
+		t.Errorf("render = %q, want %q", got, want)
+	}
+	same := "# first\n\n[Container]\n; second\\\n  Image = x \nLabel=a=\"b\\\\c\"  \n"
+	if got := rendered(same); !strings.HasPrefix(got, Header+"\n"+same) {
+		t.Errorf("render of %q = %q, want its lines as they are", same, got)
+	}
+}

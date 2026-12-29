@@ -112,7 +112,10 @@ func (e *engine) RemoveOldImages(ctx context.Context, keep, ids []string) (notFo
 		return nil, err
 	}
 	var remove []image
-	for _, id := range ids {
+	for n, id := range ids {
+		if slices.Contains(ids[:n], id) {
+			continue
+		}
 		at := slices.IndexFunc(all, func(i image) bool { return i.ID == id })
 		switch {
 		case at < 0:

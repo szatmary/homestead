@@ -63,8 +63,8 @@ func TestOldImages(t *testing.T) {
 }
 
 // RemoveOldImages deletes an image by all its names, or by its ID if it has
-// none, never forced, and passes over one that is gone, which it returns. If one is in use, it
-// deletes none.
+// none, never forced and only once however often it is named, and passes over
+// one that is gone, which it returns. If one is in use, it deletes none.
 func TestRemoveOldImages(t *testing.T) {
 	e, removed := imagesEngine(t)
 	for _, used := range []string{"running", "stopped", "pinned", "hold"} {
@@ -75,7 +75,7 @@ func TestRemoveOldImages(t *testing.T) {
 	if len(*removed) > 0 {
 		t.Fatalf("podman was asked to %q, want nothing", *removed)
 	}
-	if notFound, err := e.RemoveOldImages(t.Context(), keepImages, []string{"two", "gone", "untagged"}); err != nil || !slices.Equal(notFound, []string{"gone"}) {
+	if notFound, err := e.RemoveOldImages(t.Context(), keepImages, []string{"two", "gone", "untagged", "two", "gone", "untagged"}); err != nil || !slices.Equal(notFound, []string{"gone"}) {
 		t.Fatalf("RemoveOldImages = %q, %v; want gone alone not found", notFound, err)
 	}
 	if want := []string{"image rm r.io/two:1 r.io/two:2", "image rm untagged"}; !slices.Equal(*removed, want) {

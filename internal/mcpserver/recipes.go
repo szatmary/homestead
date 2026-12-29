@@ -45,7 +45,7 @@ type buildRow struct {
 	Ref       string   `json:"ref,omitempty" jsonschema:"the branch or git tag built"`
 	Tag       string   `json:"tag,omitempty" jsonschema:"the image's tag"`
 	Error     string   `json:"error,omitempty" jsonschema:"why it failed"`
-	Queued    string   `json:"queued,omitempty" jsonschema:"when it was asked for"`
+	Queued    string   `json:"queued,omitempty" jsonschema:"when it was asked for, to the fraction of a second: it tells a recipe's builds apart"`
 	Started   string   `json:"started,omitempty"`
 	Finished  string   `json:"finished,omitempty"`
 	Platforms []string `json:"platforms,omitempty"`
@@ -58,7 +58,7 @@ func buildRowOf(b *pb.RecipeBuild) buildRow {
 		Ref:       b.GetRef(),
 		Tag:       b.GetTag(),
 		Error:     cleanLine(b.GetError()),
-		Queued:    when(b.GetQueued()),
+		Queued:    whenExactly(b.GetQueued()),
 		Started:   when(b.GetStarted()),
 		Finished:  when(b.GetFinished()),
 		Platforms: b.GetPlatforms(),
@@ -206,8 +206,14 @@ func buildLogOf(build *pb.RecipeBuild, output []byte, count int, ended bool) bui
 	return out
 }
 
+// lastBuildWait is how long lastBuild waits for the cluster: with buildWait,
+// less than the minute after which clients give a call up.
+const lastBuildWait = 5 * time.Second
+
 // lastBuild returns the last build of the recipe name; none is an error.
 func (s *server) lastBuild(ctx context.Context, name string) (*pb.RecipeBuild, error) {
+	ctx, cancel := context.WithTimeout(ctx, lastBuildWait)
+	defer cancel()
 	resp, err := s.recipes.List(ctx, &pb.RecipesServiceListRequest{})
 	if err != nil {
 		return nil, err

@@ -2,7 +2,9 @@ package quadlet
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -34,6 +36,9 @@ type line struct {
 	value   string // for an assignment: continuations joined, trimmed
 	valueAt int    // for an assignment: where value starts in the text of parts, joined
 	parts   []part // where the line's text is in raw
+	// dangling says that the last of the line's text ends in a backslash, with
+	// nothing left in the file to continue it.
+	dangling bool
 	// comments are where raw holds comments, trimmed: a comment line's own, or
 	// those between the lines of a continuation.
 	comments []span
@@ -61,20 +66,51 @@ func (l line) rawAt(offset int) int {
 	panic(fmt.Sprintf("quadlet: byte %d of the text of line %d is none of the file's", offset, l.number))
 }
 
+// ended returns the line's raw bytes, for a line to follow: a dangling line
+// without the backslashes at the end of its text, which would continue it
+// onto that line, and any other as it is.
+func (l line) ended() []byte {
+	if !l.dangling {
+		return l.raw
+	}
+	raw := slices.Clone(l.raw)
+	// Every part of a dangling line has a backslash after it.
+	for _, p := range slices.Backward(l.parts) {
+		text := raw[p.raw : p.raw+p.size]
+		kept := len(bytes.TrimRightFunc(text, isDangling))
+		raw = slices.Delete(raw, p.raw+kept, p.raw+p.size+1)
+		if kept > 0 {
+			break
+		}
+	}
+	return raw
+}
+
+// isDangling reports whether c is part of what ends a dangling line's text:
+// the backslashes that continue it onto nothing, and spaces.
+func isDangling(c rune) bool { return c == '\\' || unicode.IsSpace(c) }
+
 // valueSpaces are the spaces around the "=" of a line that aren't part of its
 // key or its value.
 const valueSpaces = " \t\n\v\f\r"
 
-// parse splits file into logical lines as Podman's Quadlet does, which
-// makes the unit that systemd reads (Parse and parseKeyValuePair in
-// pkg/systemd/parser/unitfile.go of Podman 5.4.2): each physical line is
-// trimmed of Unicode's spaces, and one that ends in a backslash, escaped or
-// not, goes on with the text of the next line that is neither blank nor a
-// comment, with nothing between them. The spaces around a key's "=" are
-// ASCII's alone. Lines it cannot parse are reported as problems and kept in
-// the result as blank lines, so the result still joins back to file. A
-// problem doesn't repeat such a line: it may be the rest of a variable's
-// value, which a line break cut.
+// parse splits file into logical lines as the Quadlet of Podman 5.4.2 does,
+// which makes the unit that systemd reads (Parse and parseKeyValuePair in
+// pkg/systemd/parser/unitfile.go): each physical line is trimmed of
+// Unicode's spaces, and one that ends in a backslash, escaped or not, goes
+// on with the text of the next line that is neither blank nor a comment,
+// with nothing between them. The spaces around a key's "=" are ASCII's
+// alone. Podman 4.9 joins such lines differently, so what Podman is given
+// has none (OneLineEach).
+//
+// A backslash that continues the file's last line onto nothing is no part of
+// its text, nor are more before it, where 5.4.2 would keep them: no line that
+// others follow could say so.
+//
+// Lines it cannot parse are reported as problems and kept in the result as
+// blank lines, so the result still joins back to file. A problem doesn't
+// repeat such a line: it may be the rest of a variable's value, which a line
+// break cut.
 func parse(file []byte) ([]line, Problems) {
 	var (
 		lines    []line
@@ -89,6 +125,7 @@ func parse(file []byte) ([]line, Problems) {
 		l.number = number + 1
 		l.section = section
 		var text strings.Builder
+		continued := false // the text so far ends in a backslash
 		for {
 			end := bytes.IndexByte(rest, '\n') + 1
 			if end == 0 {
@@ -118,7 +155,7 @@ func parse(file []byte) ([]line, Problems) {
 				}
 				break
 			}
-			continued := false
+			continued = false
 			if !isComment(content) {
 				content, continued = strings.CutSuffix(content, `\`)
 			}
@@ -135,6 +172,9 @@ func parse(file []byte) ([]line, Problems) {
 			l.eol = []byte("\n")
 		}
 		content := text.String()
+		if l.dangling = continued; l.dangling {
+			content = strings.TrimRightFunc(content, isDangling)
+		}
 		switch {
 		case content == "":
 			l.kind = kindBlank
@@ -174,4 +214,45 @@ func parse(file []byte) ([]line, Problems) {
 // isComment reports whether a trimmed line starts a comment.
 func isComment(content string) bool {
 	return strings.HasPrefix(content, "#") || strings.HasPrefix(content, ";")
+}
+
+// OneLineEach returns file as Podman is to be given it, so that every version
+// that Homestead supports reads in it what Homestead read. A line continued
+// onto more lines is written on one, without the comments between them:
+// Podman 5.4.2 joins them as parse does, but 4.9.3 puts other text between
+// them, takes a comment there for text, and never ends at a blank one. For
+// the same reason, a comment that 4.9.3 would continue onto the next line, one
+// that holds a "=" and ends in a backslash, is left out. A section's name is
+// written without spaces around it, which Podman takes for part of the name,
+// and so for another section. Every other line keeps its bytes. file must
+// parse as a unit file: one that does not is a bug, and OneLineEach panics.
+func OneLineEach(file []byte) []byte {
+	lines, problems := parse(file)
+	if len(problems) > 0 {
+		panic(errors.New("quadlet.OneLineEach: file is not a unit file: " + problems.Error()))
+	}
+	var out []byte
+	for _, l := range lines {
+		continued := l.span > 1 || l.dangling
+		header := "[" + l.section + "]"
+		switch {
+		case l.kind == kindBlank && continued:
+		case l.kind == kindComment && l.continuesIn49():
+		case l.kind == kindHeader && (continued || !bytes.Contains(l.raw, []byte(header))):
+			out = append(append(out, header...), l.eol...)
+		case l.kind == kindAssignment && continued:
+			out = append(append(out, l.key+"="+l.value...), l.eol...)
+		default:
+			out = append(out, l.raw...)
+		}
+	}
+	return out
+}
+
+// continuesIn49 reports whether Podman 4.9.3 continues l, a comment line,
+// onto the next line, as it does any line that has a "=" and ends in a
+// backslash.
+func (l line) continuesIn49() bool {
+	comment := l.raw[l.comments[0].start:l.comments[0].end]
+	return bytes.Contains(comment, []byte("=")) && bytes.HasSuffix(comment, []byte(`\`))
 }

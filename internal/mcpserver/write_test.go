@@ -340,7 +340,27 @@ func TestBuildRecipe(t *testing.T) {
 	if out.Build.State != "queued" || out.Build.Queued != "2026-01-02T03:04:07Z" || out.Ahead == nil || out.Ahead.Queued != "2026-01-02T03:04:04Z" || !strings.Contains(out.Next, "commit abc123, queued 2026-01-02T03:04:07Z") {
 		t.Errorf("a build behind another = %+v", out)
 	}
-	last.Queued = at("2026-01-02T03:04:08Z")
+	// Times that differ by less than a second are told apart.
+	mine.Queued, last.Queued = at("2026-01-02T03:04:04.25Z"), at("2026-01-02T03:04:04.125Z")
+	out = answer[buildRecipeOut](t, s, "build_recipe", args)
+	if out.Build.Queued != "2026-01-02T03:04:04.25Z" || out.Ahead == nil || out.Ahead.Queued != "2026-01-02T03:04:04.125Z" || !strings.Contains(out.Next, "queued 2026-01-02T03:04:04.25Z") {
+		t.Errorf("a build queued in the same second as another = %+v", out)
+	}
+	// One that is fetched as it starts has no commit to look for yet.
+	mine.Commit = ""
+	if out = answer[buildRecipeOut](t, s, "build_recipe", args); !strings.Contains(out.Next, "main, queued 2026-01-02T03:04:04.25Z") || strings.Contains(out.Next, "once its commit") {
+		t.Errorf("a build that is yet to be fetched, behind another = %+v", out)
+	}
+	// Another ref or commit is another build, whatever the time.
+	mine.Queued = last.Queued
+	for _, other := range []*pb.RecipeBuild{{Ref: "v1", Commit: last.Commit}, {Ref: last.Ref, Commit: "def456"}} {
+		mine.Ref, mine.Commit = other.Ref, other.Commit
+		if out = answer[buildRecipeOut](t, s, "build_recipe", args); out.Build.State != "queued" || out.Ahead == nil {
+			t.Errorf("a build of %v beside one of %s at %s = %+v", other, last.Ref, last.Commit, out)
+		}
+	}
+	mine.Ref, mine.Commit = last.Ref, last.Commit
+	mine.Queued, last.Queued = at("2026-01-02T03:04:07Z"), at("2026-01-02T03:04:08Z")
 	wantIn(t, "a build with one after it", s.fails(t, "build_recipe", args), "no longer the recipe's current one")
 	// One that is fetched as it starts has its commit only then.
 	last.Queued, mine.Commit = mine.Queued, ""
@@ -376,11 +396,68 @@ func TestBuildRecipe(t *testing.T) {
 		return connect.NewError(connect.CodeUnavailable, "the leader changed")
 	})
 	got := s.fails(t, "build_recipe", args)
-	wantIn(t, "a call that broke", got, "the build of team/app is queued")
-	wantIn(t, "a call that broke", got, "the leader changed")
+	for _, want := range []string{"the build of team/app, ", " was queued", "the leader changed", "lost if the leader changed", "look with build_log or list_recipes", "ask for it again if it is interrupted or not there"} {
+		wantIn(t, "a call that broke", got, want)
+	}
+	if strings.Contains(got, "goes on") {
+		t.Errorf("a call that broke promises that its build goes on: %s", got)
+	}
 	c.writes.err = connect.NewError(connect.CodeNotFound, "no git tag v1")
 	if got := s.fails(t, "build_recipe", args); got != "no git tag v1" {
 		t.Errorf("a refusal is told as %q", got)
+	}
+}
+
+// TestBuildRecipeWithoutTheList has the cluster never say how the build
+// stands, or fail to: the build queued is told all the same.
+func TestBuildRecipeWithoutTheList(t *testing.T) {
+	t.Parallel()
+	c := newStubCluster()
+	c.writes.answerBuilds(func(ctx context.Context, _ pbconnect.RecipesServiceBuildServerStream) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	s := c.connected(t, ReadWrite, 200*time.Millisecond)
+	for what, list := range map[string]func(context.Context) error{
+		"never answers": func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		"fails": func(context.Context) error { return connect.NewError(connect.CodeUnavailable, "no leader") },
+	} {
+		c.writes.mu.Lock()
+		c.writes.listing = list
+		c.writes.mu.Unlock()
+		began := time.Now()
+		out := answer[buildRecipeOut](t, s, "build_recipe", map[string]any{"name": "team/app"})
+		if waited := time.Since(began); waited > 20*time.Second {
+			t.Errorf("a list that %s was waited for %v", what, waited)
+		}
+		if out.Build.State != "queued" || out.Build.Commit != "abc123" || !strings.Contains(out.Next, "isn't known") || !strings.Contains(out.Next, "ask for it again if it is interrupted or not there") {
+			t.Errorf("a build, with a list that %s = %+v", what, out)
+		}
+	}
+}
+
+// TestBuildRecipeWaitsOnce has the leader take most of the wait to say that
+// the build is queued: only the rest is left to follow it.
+func TestBuildRecipeWaitsOnce(t *testing.T) {
+	t.Parallel()
+	const wait = 3 * time.Second
+	c := newStubCluster()
+	c.writes.older = func(ctx context.Context, stream pbconnect.RecipesServiceBuildServerStream) error {
+		time.Sleep(wait * 2 / 3)
+		if err := stream.Send(&pb.BuildEvent{Event: &pb.BuildEvent_Queued{Queued: c.recipes[0].GetLastBuild()}}); err != nil {
+			return err
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	s := c.connected(t, ReadWrite, wait)
+	began := time.Now()
+	answer[buildRecipeOut](t, s, "build_recipe", map[string]any{"name": "team/app"})
+	if waited := time.Since(began); waited < wait || waited > wait*3/2 {
+		t.Errorf("build_recipe took %v, want about %v", waited, wait)
 	}
 }
 

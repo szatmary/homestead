@@ -594,14 +594,6 @@ func (e *editor) add(after int, text string) { e.insert[after] = append(e.insert
 // edit returns m's file changed to hold f.
 func (m *model) edit(f Fields) []byte {
 	e := newEditor(m.lines)
-	m.editHomestead(e, f)
-	if m.fields.KeepLogs && !f.KeepLogs {
-		e.removeFromHomestead(m.homestead.keepLogs)
-	}
-	if m.fields.Group != "" && f.Group == "" {
-		e.removeFromHomestead(m.homestead.group)
-	}
-
 	// checkFile guarantees the file has its Image= line.
 	imageAt := m.image
 	if m.fields.Image != f.Image {
@@ -644,6 +636,16 @@ func (m *model) edit(f Fields) []byte {
 	// A secret file the form leaves as the file has it keeps its line as
 	// written, without mode= as pasted, say: the rows compare as read.
 	editRows(e, m.fileAt, m.fields.SecretFiles, f.SecretFiles, secretFileLine, max(lastOr(m.envAt, imageAt), lastOr(m.fileAt, imageAt)))
+
+	// Last, as a new [Homestead] section goes after the lines added at the end
+	// of [Container].
+	m.editHomestead(e, f)
+	if m.fields.KeepLogs && !f.KeepLogs {
+		e.removeFromHomestead(m.homestead.keepLogs)
+	}
+	if m.fields.Group != "" && f.Group == "" {
+		e.removeFromHomestead(m.homestead.group)
+	}
 
 	return e.assemble(len(m.lines) == 0 || m.lines[len(m.lines)-1].eol != nil)
 }
@@ -854,7 +856,9 @@ func (m *model) rewriteEnvironment(e *editor, changed map[int]*EnvVar) {
 }
 
 // assemble joins the edited lines. Lines it writes take the file's own
-// line ending; a last line the file left without one stays so.
+// line ending; a last line the file left without one stays so. A last line
+// whose backslash continues it onto nothing loses the backslash where a line
+// is added after it (ended).
 func (e *editor) assemble(endsWithNewline bool) []byte {
 	eol := []byte("\n")
 	for _, l := range e.lines {
@@ -879,6 +883,8 @@ func (e *editor) assemble(endsWithNewline bool) []byte {
 		case e.remove[i]:
 		case replaced:
 			chunks = append(chunks, chunk{append([]byte(text), l.eol...), l.eol != nil})
+		case len(e.insert[i]) > 0:
+			chunks = append(chunks, chunk{l.ended(), l.eol != nil})
 		default:
 			chunks = append(chunks, chunk{l.raw, l.eol != nil})
 		}
