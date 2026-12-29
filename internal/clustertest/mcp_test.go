@@ -91,7 +91,7 @@ func (m *mcpClient) post(method, name string, body []byte) (answer, error) {
 	req.Header = m.header.Clone()
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	if method != "initialize" {
+	if method != "initialize" && m.version != "" {
 		req.Header.Set("Mcp-Protocol-Version", m.version)
 	}
 	if m.version == withoutHandshake {
@@ -357,6 +357,40 @@ func TestMCPOnAnOpenCluster(t *testing.T) {
 		for _, tools := range opened {
 			if !slices.Equal(tools, append(reads, writes...)) {
 				t.Errorf("an open cluster offers %q, and a write token is offered %q and %q", tools, reads, writes)
+			}
+		}
+	})
+}
+
+// A batch of messages is refused whole, before any of it is handled,
+// whatever version of the protocol its request names, or none, and through a
+// worker too.
+func TestMCPRefusesABatch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
+		c.Advance(oneRound)
+		c.Eventually(leads(leader, leader, worker), "the first node does not lead")
+		const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+		for _, n := range []*Node{leader, worker} {
+			for _, version := range []string{"", "2025-03-26", "2025-06-18", withHandshake, withoutHandshake} {
+				m := c.mcpAt(t, n, version, "")
+				for what, body := range map[string]string{
+					"a batch":                        "[" + list + "]",
+					"a batch of nothing":             "[]",
+					"a batch after white space":      " \t\r\n[" + list + "]",
+					"a batch after much white space": strings.Repeat(" ", 1<<16) + "[" + list + "]",
+				} {
+					if got, err := m.post("tools/list", "", []byte(body)); err != nil || got.status != http.StatusBadRequest || !strings.Contains(string(got.body), "a batch of messages is not accepted") {
+						t.Errorf("%s at %s, version %q = %d %.200q, %v; want 400, saying why", what, n.Name, version, got.status, got.body, err)
+					}
+				}
+			}
+			for _, version := range []string{"", "2025-03-26"} {
+				if got, err := c.mcpAt(t, n, version, "").post("tools/list", "", []byte("\n "+list)); err != nil || got.status != http.StatusOK {
+					t.Errorf("one message after white space at %s, version %q = %d %.200q, %v; want it answered", n.Name, version, got.status, got.body, err)
+				}
 			}
 		}
 	})

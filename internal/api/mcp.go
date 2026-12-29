@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -41,7 +43,8 @@ type mcpServers func(client *connect.Client, write bool) http.Handler
 //     the shell scope;
 //   - offers the write tools only to a caller who may write: one with a write
 //     token, or anyone while the cluster is open;
-//   - reads at most maxRequestBytes of its body.
+//   - reads at most maxRequestBytes of its body, and answers 400 one that is
+//     a batch (refusesBatch).
 //
 // A request that a browser sent for a page of another origin is refused, 403,
 // at the node it came in at (http.CrossOriginProtection): behind a forwarding
@@ -88,6 +91,9 @@ func (m *mcpNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if refusesBatch(w, r) {
+		return
+	}
 	calls, err := newCalls(r, m.forwarded, m.log)
 	if err != nil {
 		failed(w, r, m.log, err)
@@ -95,11 +101,42 @@ func (m *mcpNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer calls.end()
 	r = r.WithContext(withCalls(r.Context(), calls))
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
-	answer := &mcpAnswer{ResponseWriter: w}
+	answer := &mcpAnswer{ResponseWriter: w, ctx: r.Context()}
 	server.ServeHTTP(answer, r)
 	if !answer.begun && r.Context().Err() != nil {
 		http.Error(w, "the node stopped or changed its role before the call ended: look at what it did, then call again", http.StatusServiceUnavailable)
+	}
+}
+
+// refusesBatch answers r 400, and returns true, if its body is a JSON-RPC
+// batch, an array of messages, which the protocol had in its version of
+// 2025-03-26 alone. The SDK takes one from a request that names that version,
+// or none, handles all its messages at once, and holds every answer until the
+// last: the many small ones that fit in maxRequestBytes would take gigabytes.
+// Otherwise r's body, limited to maxRequestBytes, is left for the SDK to read,
+// but for the white space before it. An error of reading it is left too: the
+// next read gives it again.
+func refusesBatch(w http.ResponseWriter, r *http.Request) bool {
+	limited := http.MaxBytesReader(w, r.Body, maxRequestBytes)
+	body := bufio.NewReader(limited)
+	r.Body = struct {
+		io.Reader
+		io.Closer
+	}{body, limited}
+	for {
+		first, err := body.ReadByte()
+		if err != nil {
+			return false
+		}
+		switch first {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '[':
+			http.Error(w, "a batch of messages is not accepted: send each JSON-RPC message in a request of its own", http.StatusBadRequest)
+			return true
+		}
+		_ = body.UnreadByte() // it fails only after no read
+		return false
 	}
 }
 
@@ -190,21 +227,33 @@ func withinRequest(log *slog.Logger) mcp.Middleware {
 	}
 }
 
-// mcpAnswer notes whether an answer was begun: the MCP server returns
-// without one from a request whose context ends, which would read as an
-// empty answer.
+// mcpAnswer is the answer to a request whose context is ctx, and notes
+// whether it was begun. One not begun when ctx ends never is: the MCP server
+// then returns with no answer, which would read as an empty one, or, if the
+// tool was quicker, with the tool's error, which says only that it was
+// cancelled. ServeHTTP answers in its place.
 type mcpAnswer struct {
 	http.ResponseWriter
+	ctx   context.Context
 	begun bool
 }
 
+// begin reports whether the answer goes on: it was begun, or may be now.
+func (a *mcpAnswer) begin() bool {
+	a.begun = a.begun || a.ctx.Err() == nil
+	return a.begun
+}
+
 func (a *mcpAnswer) WriteHeader(status int) {
-	a.begun = true
-	a.ResponseWriter.WriteHeader(status)
+	if a.begin() {
+		a.ResponseWriter.WriteHeader(status)
+	}
 }
 
 func (a *mcpAnswer) Write(p []byte) (int, error) {
-	a.begun = true
+	if !a.begin() {
+		return 0, a.ctx.Err()
+	}
 	return a.ResponseWriter.Write(p)
 }
 

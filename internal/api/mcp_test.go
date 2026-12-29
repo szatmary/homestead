@@ -175,15 +175,22 @@ func TestMCPRequestLimit(t *testing.T) {
 func TestMCPRequestCutShortIsUnavailable(t *testing.T) {
 	n := newFakeNode(t)
 	a := auth.NewService(openNode{n}, n.clk)
-	h := mcpHandler(n, a, slog.New(slog.DiscardHandler), nil, func(*connect.Client, bool) http.Handler {
-		return http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
-	})
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, MCPPath, nil))
-	if w.Code != http.StatusServiceUnavailable {
-		t.Errorf("got %d %q, want 503", w.Code, w.Body)
+	for what, late := range map[string]string{"no answer": "", "the tool's error": "canceled"} {
+		h := mcpHandler(n, a, slog.New(slog.DiscardHandler), nil, func(*connect.Client, bool) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+				if late != "" {
+					io.WriteString(w, late)
+				}
+			})
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, MCPPath, nil))
+		if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "changed its role") {
+			t.Errorf("%s: got %d %q, want 503, saying why", what, w.Code, w.Body)
+		}
 	}
 }
 

@@ -88,7 +88,7 @@ It keeps the token, readable, in its configuration file.
   internet for this.
 - `/mcp` takes the token in `Authorization: Bearer` alone. It ignores the web
   page's login. Without a valid token the answer is 401.
-- A request may be 1 MiB at most.
+- A request may be 1 MiB at most, and holds one message: a batch is refused.
 - There are no sessions, and nothing is sent between answers. If the node
   stops or changes its role during a call, the answer is 503. A change may
   have been made by then: have the assistant look before it tries again.
