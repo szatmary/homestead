@@ -142,11 +142,9 @@ func (c *invocation) setNode(args []string) error {
 		})
 		flags.Var(&priority, "priority", "the node's new priority: prefer, normal, avoid or never")
 		flags.Func("builds", "whether the node builds images: yes or no", func(s string) error {
-			if s != "yes" && s != "no" {
-				return errors.New("yes or no")
-			}
-			builds = new(s == "yes")
-			return nil
+			yes, err := yesOrNo(s)
+			builds = &yes
+			return err
 		})
 	})
 	if err != nil {

@@ -23,9 +23,9 @@
 //   - remote.go: how the remote commands call the cluster's API, with the
 //     saved token, over a client that trusts only the saved CA, and the
 //     errors that every call of it shares;
-//   - nodes.go, secrets.go, workloads.go, images.go, tokens.go, sshkeys.go,
-//     settings.go: the remote commands: nodes and node, secret, workload, image,
-//     token, ssh-key, setting;
+//   - nodes.go, secrets.go, workloads.go, folders.go, devices.go, images.go,
+//     tokens.go, sshkeys.go, settings.go: the remote commands: nodes and node,
+//     secret, workload, folder, device, image, token, ssh-key, setting;
 //   - recipes.go: the image recipes;
 //   - mcp.go: homestead mcp, which serves an assistant the cluster's tools;
 //   - nodelist.go: how nodes shows the cluster's nodes;
@@ -120,6 +120,23 @@ Remote commands call the cluster's API with the token that login saves.
   homestead workload stop NAME         stop a container on every node, until workload start
   homestead workload start NAME        start a stopped container again
   homestead workload restart NAME      restart each copy of a container
+  homestead folder list                list the network folders, with the ID that
+                                       NetworkFolder= takes, what uses each, and
+                                       what keeps nodes from using it
+  homestead folder add NAME --node NODE --path PATH [--read-only]
+                                       add a network folder, the folder at PATH on
+                                       NODE, a node's name or ID
+  homestead folder set NAME [--name N] [--node NODE] [--path PATH]
+      [--read-only yes|no]             change what is given of a network folder
+  homestead folder rm NAME             remove a network folder that no container
+                                       uses; its files stay
+  homestead device list                list the nodes' devices that are shared with
+                                       containers, or can be
+  homestead device share NODE PATH NAME
+                                       share the device at PATH, as device list
+                                       gives it, under NAME, for Device=
+  homestead device unshare NAME        stop sharing a device; the containers that
+                                       name it stop
   homestead recipe list                list the image recipes, git repositories, with
                                        their last builds
   homestead recipe build NAME [--tag GITTAG]
@@ -344,6 +361,13 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"workload stop":    c.stopWorkload,
 		"workload start":   c.startWorkload,
 		"workload restart": c.restartWorkload,
+		"folder list":      c.listFolders,
+		"folder add":       c.addFolder,
+		"folder set":       c.setFolder,
+		"folder rm":        c.removeFolder,
+		"device list":      c.listDevices,
+		"device share":     c.shareDevice,
+		"device unshare":   c.unshareDevice,
 		"recipe list":      c.listRecipes,
 		"recipe build":     c.buildRecipe,
 		"recipe log":       c.recipeLog,
