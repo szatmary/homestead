@@ -11,9 +11,9 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// mountAPI serves the public API (api.Mount) on mux, the public mux of a run
-// of this node's tasks that holds h, the store this node holds, or nil on a
-// worker.
+// mountAPI serves the public API, and MCP (api.Mount), on mux, the public mux
+// of a run of this node's tasks that holds h, the store this node holds, or
+// nil on a worker.
 func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 	// Each of the API's calls of the registry is bounded as a read of an
 	// image is: a copy in charge that stops answering holds one up no

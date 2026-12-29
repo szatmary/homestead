@@ -284,8 +284,9 @@ func (c *Core) awaitPort(ctx context.Context) error {
 //     transport.ServicesServerName, goes to their calls to other nodes
 //     alone (fromServices).
 //   - Any other goes to the public services alone: JoinService, the public
-//     API (mountAPI), the registry at /v2/ (enterRegistry), and the web
-//     page at "/" (webPage). The node-only services are not served on it.
+//     API, and MCP, whose tools call it (mountAPI), the registry at /v2/
+//     (enterRegistry), and the web page at "/" (webPage). The node-only
+//     services are not served on it.
 //
 // A worker, which h is nil on, runs no services: its ShareService serves
 // its own shares alone, and every call under servicesPrefix, or with
