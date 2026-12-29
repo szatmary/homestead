@@ -67,8 +67,8 @@ Image=registry.homestead.internal/team/app:1.0
   name there:
   `~/.config/containers/registries.conf.d/homestead-registry.conf`.
 - Homestead reads the image there too: the leader, the platforms it is
-  built for, to place the container on a node that can run it; and the
-  editor, the folders it names.
+  built for, to place the container on a node that can run it; and
+  `WorkloadsService/ImageFolders`, the folders it names.
 - A container named `registry` is refused: the registry's folder has that
   name.
 

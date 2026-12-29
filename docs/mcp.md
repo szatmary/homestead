@@ -151,6 +151,10 @@ setting, the cluster's settings, the secret a recipe is fetched with, and
 deleting one image that may be in use. Do those on the web page or with the
 `homestead` command.
 
+The web page has no forms for containers, network folders, devices, or a
+node's name and priority. Without an assistant, use `homestead workload`,
+`homestead folder`, `homestead device` and `homestead node set`.
+
 An assistant that can run commands on your computer is not held to this
 list: it can run `homestead` itself, with your login.
 
