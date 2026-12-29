@@ -230,6 +230,8 @@ can't be reached; their message says why.
 
 ### WorkloadsService: containers
 
+A container's file, and its `[Homestead]` keys: [Containers](containers.md).
+
 | Method                            | Access | Does                                                                                     |
 | --------------------------------- | ------ | ---------------------------------------------------------------------------------------- |
 | `WorkloadsService/List`           | read   | Returns every container, and the network folders.                                        |

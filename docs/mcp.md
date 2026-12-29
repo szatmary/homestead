@@ -149,7 +149,9 @@ is.
 values of secrets, letting a node in or removing one, a node's **Store CA**
 setting, the cluster's settings, the secret a recipe is fetched with, and
 deleting one image that may be in use. Do those on the web page or with the
-`homestead` command.
+`homestead` command. A new secret is set with `homestead secret set NAME`,
+before the container that names it is stored: the page only changes the value
+of a secret that a stored container names.
 
 The web page has no forms for containers, network folders, devices, or a
 node's name and priority. Without an assistant, use `homestead workload`,
