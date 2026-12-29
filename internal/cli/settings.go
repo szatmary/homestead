@@ -77,8 +77,14 @@ var portHelp = map[string]string{
 	records.SettingRegistryPort: "the port of image pulls, on each node's loopback address",
 }
 
+// printSettings prints every port setting. A node of an older version leaves
+// out of s those it does not know, and each is said to be missing.
 func (c *invocation) printSettings(s *pb.ClusterSettings) {
 	for _, p := range records.PortSettings {
-		fmt.Fprintf(c.out, "%-13s  %d\n", p.Name, **p.Field(s))
+		value := "not given by the cluster"
+		if port := *p.Field(s); port != nil {
+			value = fmt.Sprint(*port)
+		}
+		fmt.Fprintf(c.out, "%-13s  %s\n", p.Name, value)
 	}
 }
