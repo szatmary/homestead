@@ -53,6 +53,10 @@ type Cluster interface {
 // or a node made it itself, and is never forwarded again: a node that holds
 // a store serves it, and a worker refuses it as Unavailable.
 //
+// MCPPath, which is no call of the API and so has no policy, is served as a
+// read is: on any node that holds a store. The calls its tools make are
+// forwarded each by its own policy (calls).
+//
 // Every call next serves carries its caller's address (callerAddr): the
 // ForwardedForHeader of a call on a node connection that has one, and
 // otherwise the connection's remote address.
@@ -148,13 +152,16 @@ func withCaller(ctx context.Context, caller string) context.Context {
 	return context.WithValue(ctx, callerKey{}, caller)
 }
 
+// errNoCaller is the error of a call that Forwarder did not serve.
+var errNoCaller = errors.New("api: the call has no caller address: it was not served behind Forwarder")
+
 // callerAddr returns the address of the caller of the call whose context ctx
 // is, as auth counts the attempts to log in by (AttemptAddr). A call that
 // Forwarder did not serve is an error.
 func callerAddr(ctx context.Context) (string, error) {
 	caller, ok := ctx.Value(callerKey{}).(string)
 	if !ok {
-		return "", errors.New("api: the call has no caller address: it was not served behind Forwarder")
+		return "", errNoCaller
 	}
 	return AttemptAddr(caller)
 }

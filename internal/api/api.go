@@ -12,6 +12,8 @@
 //   - policy.go: what each call needs of its caller, and whether it writes;
 //   - interceptor.go: authenticating callers, and the codes of errors;
 //   - forward.go: forwarding to the leader, and the caller's address;
+//   - inprocess.go: calling the API in this process, as a request's caller;
+//   - mcp.go: serving MCP, whose tools call the API so;
 //   - setup.go, authsvc.go, tokens.go, sshkeys.go, settings.go, cluster.go, nodes.go, secrets.go,
 //     networkfolders.go, images.go, recipes.go, workloads.go: one service each;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
