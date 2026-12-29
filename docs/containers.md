@@ -31,8 +31,9 @@ homestead workload list
 - Set each secret the file names first: `homestead secret set NAME` reads the
   value from standard input. A file that names a secret, network folder or
   shared device that doesn't exist is refused.
-- A secret that nothing names any more, after a replace or a remove, is
-  deleted.
+- A secret that the new file leaves out is deleted, if nothing else names it.
+- `homestead workload remove app1` keeps its folders and secrets for a
+  container of the same name. **Remove** on its page can delete them too.
 
 ## `[Homestead]` keys
 
