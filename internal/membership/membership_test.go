@@ -86,8 +86,18 @@ var sample = nodeinfo.Usage{
 	At:         start.Add(-3 * time.Second),
 	CPUPercent: 12.5,
 	MemUsed:    3 << 30,
-	Disks:      []nodeinfo.DiskUsage{{Mount: "/", Available: true, Used: 40 << 30, Total: 100 << 30}, {Mount: "/data", Available: true, Used: 1, Total: 2}, {Mount: "/backup"}},
+	Disks:      []nodeinfo.DiskUsage{{Mount: "/", Available: true, Used: 40 << 30, Total: 100 << 30, Free: new(uint64(55 << 30))}, {Mount: "/data", Available: true, Used: 1, Total: 2, Pool: "pool1"}, {Mount: "/backup", Pool: "spare"}},
 	GPU:        nodeinfo.GPUUsage{Available: true, Percent: 7.25, MemUsed: new(uint64(512 << 20))},
+
+	MemCache:    new(uint64(5 << 30)),
+	MemZFSCache: new(uint64(6 << 30)),
+	Sensors: nodeinfo.Sensors{
+		CPUCelsius: new(47.5), GPUCelsius: new(41.25),
+		FanRPM: []uint32{0, 2071},
+		Drives: []nodeinfo.DriveTemperature{{Name: "sda", Celsius: 32}, {Name: "nvme0", Celsius: 34.85}},
+	},
+	Pools:            []nodeinfo.Pool{{Name: "pool1", Size: 160e12, Allocated: 124e12, Health: "ONLINE"}},
+	PoolsUnavailable: true,
 }
 
 // report is the report of a node of capability tier tier that says it is

@@ -44,6 +44,19 @@ func usageOf(u nodeinfo.Usage) *pb.NodeUsage {
 		CpuPercent:   u.CPUPercent,
 		MemUsedBytes: u.MemUsed,
 		Gpu:          gpuOf(u.GPU),
+
+		MemCacheBytes:       u.MemCache,
+		MemZfsCacheBytes:    u.MemZFSCache,
+		CpuCelsius:          u.Sensors.CPUCelsius,
+		GpuCelsius:          u.Sensors.GPUCelsius,
+		FanRpm:              u.Sensors.FanRPM,
+		ZfsPoolsUnavailable: u.PoolsUnavailable,
+	}
+	for _, d := range u.Sensors.Drives {
+		out.Drives = append(out.Drives, &pb.DriveTemperature{Name: d.Name, Celsius: d.Celsius})
+	}
+	for _, p := range u.Pools {
+		out.ZfsPools = append(out.ZfsPools, &pb.ZfsPool{Name: p.Name, SizeBytes: p.Size, AllocatedBytes: p.Allocated, Health: p.Health})
 	}
 	for _, d := range u.Disks {
 		out.Disks = append(out.Disks, diskOf(d))
@@ -56,9 +69,10 @@ func usageOf(u nodeinfo.Usage) *pb.NodeUsage {
 // of zero.
 func diskOf(d nodeinfo.DiskUsage) *pb.NodeDiskUsage {
 	if !d.Available {
-		return &pb.NodeDiskUsage{Mount: d.Mount, Reading: &pb.NodeDiskUsage_Unavailable{Unavailable: &emptypb.Empty{}}}
+		return &pb.NodeDiskUsage{Mount: d.Mount, ZfsPool: d.Pool, Reading: &pb.NodeDiskUsage_Unavailable{Unavailable: &emptypb.Empty{}}}
 	}
-	return &pb.NodeDiskUsage{Mount: d.Mount, Reading: &pb.NodeDiskUsage_Measured{Measured: &pb.DiskMeasurement{UsedBytes: d.Used, TotalBytes: d.Total}}}
+	measured := &pb.DiskMeasurement{UsedBytes: d.Used, TotalBytes: d.Total, FreeBytes: d.Free}
+	return &pb.NodeDiskUsage{Mount: d.Mount, ZfsPool: d.Pool, Reading: &pb.NodeDiskUsage_Measured{Measured: measured}}
 }
 
 // gpuOf returns g, a sample's GPU reading, as the API reports it: a sample

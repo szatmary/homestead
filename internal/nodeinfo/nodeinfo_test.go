@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -37,7 +36,7 @@ func TestParseNvidiaSMI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := GPUUsage{Available: true, Percent: 37, MemUsed: new(uint64(2048 << 20))}
+	want := GPUUsage{Available: true, Percent: 37, MemUsed: new(uint64(2048 << 20)), Celsius: new(61.0)}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -46,32 +45,35 @@ func TestParseNvidiaSMI(t *testing.T) {
 // A GPU that shares the machine's memory (NVIDIA's GB10, for one) reports
 // its memory used as [N/A]: its reading keeps its use, with no memory figure.
 func TestParseNvidiaSMISharedMemory(t *testing.T) {
-	got, err := parseNvidiaSMI([]byte("96, [N/A]\n"))
+	got, err := parseNvidiaSMI([]byte("96, [N/A], 38\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (GPUUsage{Available: true, Percent: 96}); !reflect.DeepEqual(got, want) {
+	if want := (GPUUsage{Available: true, Percent: 96, Celsius: new(38.0)}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	if _, err := parseNvidiaSMI([]byte("[N/A], 10\n")); err == nil {
+	if _, err := parseNvidiaSMI([]byte("[N/A], 10, 38\n")); err == nil {
 		t.Fatal("a GPU whose use is not available read without an error")
 	}
 	// Only nvidia-smi's own marker means no figure: other text is an error.
-	if _, err := parseNvidiaSMI([]byte("96, [Not Supported]\n")); err == nil {
+	if _, err := parseNvidiaSMI([]byte("96, [Not Supported], 38\n")); err == nil {
 		t.Fatal("memory used of [Not Supported] read without an error")
 	}
 	// A GPU whose memory is all free has a figure of zero, not none.
-	got, err = parseNvidiaSMI([]byte("0, 0\n"))
+	got, err = parseNvidiaSMI([]byte("0, 0, [N/A]\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.MemUsed == nil || *got.MemUsed != 0 {
 		t.Fatalf("memory used of 0 MiB = %v, want a figure of 0", got.MemUsed)
 	}
+	if got.Celsius != nil {
+		t.Fatalf("temperature of [N/A] = %v, want none", *got.Celsius)
+	}
 }
 
 func TestParseNvidiaSMIUsesFirstGPU(t *testing.T) {
-	got, err := parseNvidiaSMI([]byte("5, 10\n90, 20\n"))
+	got, err := parseNvidiaSMI([]byte("5, 10, 40\n90, 20, 80\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,8 +421,13 @@ func usageOf(table map[string]error) func(string) (*disk.UsageStat, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &disk.UsageStat{Path: mount, Used: 1, Total: 2}, nil
+		return &disk.UsageStat{Path: mount, Used: 1, Total: 3, Free: 1}, nil
 	}
+}
+
+// measured is the reading that usageOf gives of the disk at mount.
+func measured(mount string) DiskUsage {
+	return DiskUsage{Mount: mount, Available: true, Used: 1, Total: 3, Free: new(uint64(1))}
 }
 
 func TestMeasureDisksSkipsVanishedMount(t *testing.T) {
@@ -431,8 +438,8 @@ func TestMeasureDisksSkipsVanishedMount(t *testing.T) {
 		partition("/dev/sdc1", "/mnt/sdc"),   // ...so its next mount is measured
 	}
 	got, unreadable := measureDisks(parts, usageOf(map[string]error{"/": nil, "/mnt/sdc": nil}))
-	want := []DiskUsage{{Mount: "/", Available: true, Used: 1, Total: 2}, {Mount: "/mnt/sdc", Available: true, Used: 1, Total: 2}}
-	if !slices.Equal(got, want) || len(unreadable) != 0 {
+	want := []DiskUsage{measured("/"), measured("/mnt/sdc")}
+	if !reflect.DeepEqual(got, want) || len(unreadable) != 0 {
 		t.Fatalf("disks = %+v, unreadable %v; want %+v, and none unreadable", got, unreadable, want)
 	}
 }
@@ -442,8 +449,8 @@ func TestMeasureDisksSkipsVanishedMount(t *testing.T) {
 func TestMeasureDisksReportsAnUnreadableDiskUnavailable(t *testing.T) {
 	parts := []disk.PartitionStat{partition("/dev/sda1", "/"), partition("/dev/sdb1", "/data"), partition("/dev/sdc1", "/backup")}
 	got, unreadable := measureDisks(parts, usageOf(map[string]error{"/": nil, "/data": syscall.EIO, "/backup": nil}))
-	want := []DiskUsage{{Mount: "/", Available: true, Used: 1, Total: 2}, {Mount: "/data"}, {Mount: "/backup", Available: true, Used: 1, Total: 2}}
-	if !slices.Equal(got, want) {
+	want := []DiskUsage{measured("/"), {Mount: "/data"}, measured("/backup")}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("disks = %+v, want %+v", got, want)
 	}
 	if err := unreadable["/data"]; len(unreadable) != 1 || !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "/data") {

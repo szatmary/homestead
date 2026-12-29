@@ -551,6 +551,38 @@ message NodeUsage {
   uint64 mem_used_bytes = 3; // memory in use, of NodeFacts.mem_total_bytes
   repeated NodeDiskUsage disks = 4; // space on each disk; empty when the node reports no disk
   GpuUsage gpu = 5; // always set: unavailable is a value of its own
+
+  // The readings from here on are absent, or empty, when the node has no such
+  // reading: the machine has no such sensor, or runs a build from before the
+  // field. Absent is never a reading of zero.
+
+  // Memory that holds the page cache, which the system gives back when a
+  // program needs it. mem_used_bytes does not count it.
+  optional uint64 mem_cache_bytes = 6;
+  // Memory that holds ZFS's own cache, which it also gives back. Unlike the
+  // page cache, mem_used_bytes counts it.
+  optional uint64 mem_zfs_cache_bytes = 7;
+  optional double cpu_celsius = 8; // the CPU's temperature
+  optional double gpu_celsius = 9; // the GPU's temperature; the CPU's for an Intel GPU on the same chip, which has no sensor of its own
+  repeated uint32 fan_rpm = 10; // the speed of each fan that reports one; 0 for a fan that is stopped
+  repeated DriveTemperature drives = 11; // each drive that reports its temperature, ordered by name
+  repeated ZfsPool zfs_pools = 12; // ordered by name; empty when the node has none
+  bool zfs_pools_unavailable = 13; // the node has ZFS, and reading its pools failed: zfs_pools is empty
+}
+
+// DriveTemperature is the temperature of one physical drive.
+message DriveTemperature {
+  string name = 1; // the kernel's name for the drive, such as "sda"
+  double celsius = 2;
+}
+
+// ZfsPool is a ZFS pool on a node. Its figures are the pool's own, of its raw
+// space, parity included; NodeDiskUsage has those of its filesystems.
+message ZfsPool {
+  string name = 1;
+  uint64 size_bytes = 2;
+  uint64 allocated_bytes = 3;
+  string health = 4; // as zpool says it: "ONLINE" when all is well, else such as "DEGRADED" or "FAULTED"
 }
 
 // NodeDiskUsage is the space in use on one of a node's disks, in one sample.
@@ -565,12 +597,17 @@ message NodeDiskUsage {
     google.protobuf.Empty unavailable = 4;
     DiskMeasurement measured = 5; // what the sample read
   }
+  string zfs_pool = 6; // the ZFS pool it is in; empty for a filesystem that is not ZFS
 }
 
 // DiskMeasurement is a disk reading.
 message DiskMeasurement {
   uint64 used_bytes = 1; // space in use
   uint64 total_bytes = 2; // the filesystem's size
+  // What an ordinary user can still write. Less than total less used where
+  // the filesystem keeps space for root, as ext4 does. Absent from a node
+  // built before the field.
+  optional uint64 free_bytes = 3;
 }
 
 // GpuUsage is a node's GPU use in one sample. "Unavailable" is a value of its

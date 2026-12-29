@@ -25,8 +25,8 @@ func NewHistory() *History {
 // the newest sample's: a repeated report of the same sample, or an older one
 // that arrived late, as a heartbeat's reply and an inbound heartbeat can. So
 // the history stays in order, and Latest never goes backwards. Once the
-// history is full, the oldest sample makes room. The history keeps u's Disks
-// slice; the caller must not change it afterwards.
+// history is full, the oldest sample makes room. The history keeps u's
+// slices; the caller must not change them afterwards.
 func (h *History) Add(node uuid.UUID, u Usage) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -78,8 +78,11 @@ func (h *History) Forget(node uuid.UUID) {
 	delete(h.samples, node)
 }
 
-// clone returns u with a Disks slice of its own.
+// clone returns u with slices of its own.
 func (u Usage) clone() Usage {
 	u.Disks = slices.Clone(u.Disks)
+	u.Sensors.FanRPM = slices.Clone(u.Sensors.FanRPM)
+	u.Sensors.Drives = slices.Clone(u.Sensors.Drives)
+	u.Pools = slices.Clone(u.Pools)
 	return u
 }

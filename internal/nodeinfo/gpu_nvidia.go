@@ -25,7 +25,7 @@ func hasNvidiaSMI() bool {
 type nvidiaSource struct{}
 
 func (nvidiaSource) Read(ctx context.Context) (GPUUsage, error) {
-	out, err := runCommand(ctx, nvidiaSMI, "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits")
+	out, err := runCommand(ctx, nvidiaSMI, "--query-gpu=utilization.gpu,memory.used,temperature.gpu", "--format=csv,noheader,nounits")
 	if err != nil {
 		return GPUUsage{}, err
 	}
@@ -47,26 +47,34 @@ func parseNvidiaName(out []byte) string {
 	return strings.TrimSpace(first)
 }
 
-// parseNvidiaSMI parses `utilization.gpu,memory.used` CSV (percent, MiB) for
-// the first GPU. A GPU that shares the machine's memory reports its memory
-// used as not available: its reading has no memory figure.
+// parseNvidiaSMI parses `utilization.gpu,memory.used,temperature.gpu` CSV
+// (percent, MiB, degrees Celsius) for the first GPU. A GPU that shares the
+// machine's memory reports its memory used as not available: its reading has
+// no memory figure.
 func parseNvidiaSMI(out []byte) (GPUUsage, error) {
 	first, _, _ := strings.Cut(string(out), "\n")
 	fields := strings.Split(first, ",")
-	if len(fields) != 2 {
-		return GPUUsage{}, fmt.Errorf("nvidia-smi output %q: want \"<percent>, <MiB>\"", strings.TrimSpace(string(out)))
+	if len(fields) != 3 {
+		return GPUUsage{}, fmt.Errorf("nvidia-smi output %q: want \"<percent>, <MiB>, <degrees>\"", strings.TrimSpace(string(out)))
 	}
 	percent, err := strconv.ParseFloat(strings.TrimSpace(fields[0]), 64)
 	if err != nil {
 		return GPUUsage{}, fmt.Errorf("nvidia-smi utilization %q: %w", fields[0], err)
 	}
-	mem := strings.TrimSpace(fields[1])
-	if mem == nvidiaNotAvailable {
-		return GPUUsage{Available: true, Percent: percent}, nil
+	usage := GPUUsage{Available: true, Percent: percent}
+	if mem := strings.TrimSpace(fields[1]); mem != nvidiaNotAvailable {
+		mib, err := strconv.ParseUint(mem, 10, 64)
+		if err != nil {
+			return GPUUsage{}, fmt.Errorf("nvidia-smi memory %q: %w", fields[1], err)
+		}
+		usage.MemUsed = new(mib << 20)
 	}
-	mib, err := strconv.ParseUint(mem, 10, 64)
-	if err != nil {
-		return GPUUsage{}, fmt.Errorf("nvidia-smi memory %q: %w", fields[1], err)
+	if celsius := strings.TrimSpace(fields[2]); celsius != nvidiaNotAvailable {
+		degrees, err := strconv.ParseFloat(celsius, 64)
+		if err != nil {
+			return GPUUsage{}, fmt.Errorf("nvidia-smi temperature %q: %w", fields[2], err)
+		}
+		usage.Celsius = &degrees
 	}
-	return GPUUsage{Available: true, Percent: percent, MemUsed: new(mib << 20)}, nil
+	return usage, nil
 }

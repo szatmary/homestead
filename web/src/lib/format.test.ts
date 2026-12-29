@@ -5,6 +5,7 @@ import {
   DiskMeasurementSchema,
   GpuMeasurementSchema,
   GpuUsageSchema,
+  ZfsPoolSchema,
   NodeDiskUsageSchema,
   NodeFactsSchema,
   NodeSchema,
@@ -27,10 +28,12 @@ import {
   diskWords,
   encryption,
   offline,
+  celsius,
   fullestDisk,
   gpu,
   machine,
   percent,
+  poolUsage,
   platformText,
   priorityChoices,
   priorityName,
@@ -125,6 +128,25 @@ describe("diskUsage", () => {
 
   it("refuses a disk usage with no reading, which the API never sends", () => {
     expect(() => diskUsage(create(NodeDiskUsageSchema, { mount: "/" }))).toThrow(/disk usage with no reading/);
+  });
+});
+
+describe("poolUsage", () => {
+  const pool = (health: string) =>
+    create(ZfsPoolSchema, { name: "pool1", sizeBytes: 160_000_000_000_000n, allocatedBytes: 124_000_000_000_000n, health });
+
+  it("shows a healthy pool as allocated of its size", () => {
+    expect(poolUsage(pool("ONLINE"))).toBe("124T of 160T");
+  });
+
+  it("puts the health of any other pool first", () => {
+    expect(poolUsage(pool("DEGRADED"))).toBe("DEGRADED: 124T of 160T");
+  });
+});
+
+describe("celsius", () => {
+  it("rounds to whole degrees", () => {
+    expect(celsius(47.6)).toBe("48 °C");
   });
 });
 

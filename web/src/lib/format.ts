@@ -14,6 +14,7 @@ import {
   type NodeFacts,
   type WorkloadPlatform,
   type WorkloadProblem,
+  type ZfsPool,
   RecipeBuild_State,
 } from "../gen/homestead/v1/public_pb";
 import { DeviceKind, DiskEncryption, LogMark, NodeState, Priority, WorkloadState } from "../gen/homestead/v1/records_pb";
@@ -84,6 +85,18 @@ function usedPercent(u: NodeDiskUsage): number | null {
 export function diskUsage(u: NodeDiskUsage): string {
   const m = diskReading(u);
   return m === null ? "—" : `${bytes(m.usedBytes)} of ${bytes(m.totalBytes)}`;
+}
+
+// A ZFS pool's space in use, of its raw size, and its health unless all is
+// well.
+export function poolUsage(p: ZfsPool): string {
+  const used = `${bytes(p.allocatedBytes)} of ${bytes(p.sizeBytes)}`;
+  return p.health === "ONLINE" ? used : `${p.health}: ${used}`;
+}
+
+// A temperature, in whole degrees.
+export function celsius(degrees: number): string {
+  return `${Math.round(degrees)} °C`;
 }
 
 // What the sample read of a disk; null when it could not read it.

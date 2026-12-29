@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"runtime"
+	"time"
 )
 
 // GPUUsage is one GPU reading. Available == false is the only representation
@@ -15,6 +16,9 @@ type GPUUsage struct {
 	Available bool
 	Percent   float64
 	MemUsed   *uint64
+	// Celsius is its temperature, from a source that gives it along with the
+	// use; nil from any other. Sensors.GPUCelsius is the one to report.
+	Celsius *float64
 }
 
 // GPUSource reads the current GPU usage.
@@ -23,8 +27,9 @@ type GPUSource interface {
 }
 
 // DetectGPU picks the GPU source for this machine: nvidia-smi when it is on
-// PATH, the AMD sysfs counters when they exist, Apple's accelerator on
-// darwin/arm64, otherwise a source that reports no GPU.
+// PATH, the AMD, Intel or Rockchip sysfs counters when they exist, the
+// graphics driver's own figures on a Mac, otherwise a source that reports no
+// GPU.
 func DetectGPU() GPUSource {
 	if hasNvidiaSMI() {
 		return nvidiaSource{}
@@ -32,8 +37,14 @@ func DetectGPU() GPUSource {
 	if len(amdBusyFiles()) > 0 {
 		return amdSource{}
 	}
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		return appleSource{}
+	if counters := intelIdleCounters("/sys"); len(counters) > 0 {
+		return &intelSource{counter: counters[0], now: time.Now}
+	}
+	if loads := rockchipLoads("/sys"); len(loads) > 0 {
+		return rockchipSource{load: loads[0]}
+	}
+	if runtime.GOOS == "darwin" {
+		return macSource{}
 	}
 	return noGPU{}
 }

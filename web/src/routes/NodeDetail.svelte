@@ -20,6 +20,7 @@
     CA_ON_PLAIN_DISK_DETAIL,
     CA_ON_PLAIN_DISK_WARNING,
     caOnPlainDisk,
+    celsius,
     clockTime,
     dateTime,
     diskUsage,
@@ -31,6 +32,7 @@
     percent,
     priorityMeaning,
     priorityName,
+    poolUsage,
     role,
     SKEWED_WARNING,
     version,
@@ -166,6 +168,42 @@
                   <dd class="wide">{bytes(usage.gpu.reading.value.memUsedBytes)}</dd>
                 </div>
               {/if}
+              {#if usage.cpuCelsius !== undefined}
+                <div>
+                  <dt>CPU temperature</dt>
+                  <dd class="wide">{celsius(usage.cpuCelsius)}</dd>
+                </div>
+              {/if}
+              {#if usage.gpuCelsius !== undefined}
+                <div>
+                  <dt>GPU temperature</dt>
+                  <dd class="wide">{celsius(usage.gpuCelsius)}</dd>
+                </div>
+              {/if}
+              {#if usage.drives.length > 0}
+                <div>
+                  <dt>Drive temperatures</dt>
+                  <dd class="wide"><bdi>{usage.drives.map((d) => `${d.name} ${celsius(d.celsius)}`).join(", ")}</bdi></dd>
+                </div>
+              {/if}
+              {#if usage.fanRpm.length > 0}
+                <div>
+                  <dt>{usage.fanRpm.length === 1 ? "Fan" : "Fans"}</dt>
+                  <dd class="wide">{usage.fanRpm.map((rpm) => `${rpm} rpm`).join(", ")}</dd>
+                </div>
+              {/if}
+              {#if usage.zfsPoolsUnavailable}
+                <div>
+                  <dt>ZFS pools</dt>
+                  <dd class="wide">can't be read</dd>
+                </div>
+              {/if}
+              {#each usage.zfsPools as pool (pool.name)}
+                <div>
+                  <dt>ZFS pool <code><bdi>{pool.name}</bdi></code></dt>
+                  <dd class="wide">{poolUsage(pool)}</dd>
+                </div>
+              {/each}
               {#each usage.disks as disk (disk.mount)}
                 <div>
                   <dt>Disk <code><bdi>{disk.mount}</bdi></code></dt>

@@ -12,11 +12,13 @@ import (
 
 // DiskUsage is the space used on one mounted filesystem. Available ==
 // false is the only representation of "no reading": the space on it could
-// not be read. Used and Total are meaningful only when it is true.
+// not be read. Used, Total and Free are meaningful only when it is true.
 type DiskUsage struct {
 	Mount       string
 	Available   bool
 	Used, Total uint64
+	Free        *uint64 // what an ordinary user can still write; nil from a node that does not report it
+	Pool        string  // the ZFS pool it is in; empty if it is not ZFS
 }
 
 // realFilesystems are the local, disk-backed filesystem types we report.
@@ -79,10 +81,10 @@ func measureDisks(parts []disk.PartitionStat, usage func(mount string) (*disk.Us
 		seen[p.Device] = true
 		if err != nil {
 			unreadable[p.Mountpoint] = fmt.Errorf("disk usage of %s: %w", p.Mountpoint, err)
-			disks = append(disks, DiskUsage{Mount: p.Mountpoint})
+			disks = append(disks, DiskUsage{Mount: p.Mountpoint, Pool: poolOf(p)})
 			continue
 		}
-		disks = append(disks, DiskUsage{Mount: p.Mountpoint, Available: true, Used: u.Used, Total: u.Total})
+		disks = append(disks, DiskUsage{Mount: p.Mountpoint, Available: true, Used: u.Used, Total: u.Total, Free: &u.Free, Pool: poolOf(p)})
 	}
 	return disks, unreadable
 }

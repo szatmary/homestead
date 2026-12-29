@@ -629,6 +629,30 @@ message Usage {
   uint64 mem_used = 3;
   repeated DiskUsage disks = 4;
   GPUUsage gpu = 5;
+  // Each of these is absent when the sender has no such reading, as one
+  // built before the field has none.
+  optional uint64 mem_cache = 6; // the page cache, which mem_used does not count
+  optional uint64 mem_zfs_cache = 7; // ZFS's own cache, which mem_used counts
+  optional double cpu_celsius = 8;
+  optional double gpu_celsius = 9;
+  repeated uint32 fan_rpm = 10;
+  repeated HeartbeatDrive drives = 11;
+  repeated HeartbeatPool pools = 12;
+  bool pools_unavailable = 13; // the sender has ZFS, and could not read its pools
+}
+
+// HeartbeatDrive is the temperature of one of the sender's drives.
+message HeartbeatDrive {
+  string name = 1; // the kernel's name for the drive, such as "sda"
+  double celsius = 2;
+}
+
+// HeartbeatPool is one of the sender's ZFS pools.
+message HeartbeatPool {
+  string name = 1;
+  uint64 size = 2;
+  uint64 allocated = 3;
+  string health = 4; // as zpool says it, such as "ONLINE"
 }
 
 message DiskUsage {
@@ -638,6 +662,8 @@ message DiskUsage {
   // False when the sample has no reading of the disk: reading the space on
   // it failed. Used and total are meaningful only when it is true.
   bool available = 4;
+  optional uint64 free = 5; // what an ordinary user can still write; absent when available is false, or from a sender built before the field
+  string zfs_pool = 6; // the pool it is in; empty for a filesystem that is not ZFS
 }
 
 message GPUUsage {

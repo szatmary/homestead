@@ -704,17 +704,19 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 }
 
 // unreadableLog logs what this node's usage samples cannot read: the GPU,
-// and each disk, by mount. Each is logged when it starts failing, or fails
+// each disk, by mount, and each of the other readings, by name. Each is logged when it starts failing, or fails
 // in a new way, and when it is read again; never at every sample.
 type unreadableLog struct {
 	gpu   *failurelog.Log[struct{}]
 	disks *failurelog.Log[string]
+	other *failurelog.Log[string]
 }
 
 func newUnreadableLog(log *slog.Logger) *unreadableLog {
 	return &unreadableLog{
 		gpu:   failurelog.New[struct{}](log, slog.LevelError, ""),
 		disks: failurelog.New[string](log, slog.LevelError, "mount"),
+		other: failurelog.New[string](log, slog.LevelError, "reading"),
 	}
 }
 
@@ -726,6 +728,13 @@ func (l *unreadableLog) settle(u nodeinfo.Unreadable) {
 		l.gpu.Recovered(struct{}{}, "gpu usage available again")
 	}
 	l.disks.Settle(u.Disks, "disk usage unavailable", "disk usage available again")
+	other := map[string]error{}
+	for name, err := range map[string]error{"memory caches": u.Caches, "sensors": u.Sensors, "zfs pools": u.Pools} {
+		if err != nil {
+			other[name] = err
+		}
+	}
+	l.other.Settle(other, "reading unavailable", "reading available again")
 }
 
 // setUsage keeps u, this node's latest usage sample, in its history: the

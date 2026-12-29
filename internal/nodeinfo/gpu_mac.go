@@ -13,9 +13,11 @@ var (
 	ioregModel       = regexp.MustCompile(`"model" = "([^"]*)"`)
 )
 
-type appleSource struct{}
+// macSource reads the figures macOS's graphics driver publishes, for an Apple
+// or an Intel GPU.
+type macSource struct{}
 
-func (appleSource) Read(ctx context.Context) (GPUUsage, error) {
+func (macSource) Read(ctx context.Context) (GPUUsage, error) {
 	out, err := ioregAccelerator(ctx)
 	if err != nil {
 		return GPUUsage{}, err
@@ -28,19 +30,20 @@ func ioregAccelerator(ctx context.Context) ([]byte, error) {
 }
 
 // parseIoreg extracts "Device Utilization %" and "In use system memory" from
-// `ioreg -r -d 1 -w 0 -c IOAccelerator` output.
+// `ioreg -r -d 1 -w 0 -c IOAccelerator` output. An Intel GPU's driver
+// publishes no memory figure, and its reading has none.
 func parseIoreg(out []byte) (GPUUsage, error) {
 	util := ioregUtilization.FindSubmatch(out)
 	if util == nil {
 		return GPUUsage{}, fmt.Errorf(`ioreg output has no "Device Utilization %%" statistic`)
 	}
-	mem := ioregMemInUse.FindSubmatch(out)
-	if mem == nil {
-		return GPUUsage{}, fmt.Errorf(`ioreg output has no "In use system memory" statistic`)
-	}
 	percent, err := strconv.ParseFloat(string(util[1]), 64)
 	if err != nil {
 		return GPUUsage{}, fmt.Errorf("ioreg device utilization: %w", err)
+	}
+	mem := ioregMemInUse.FindSubmatch(out)
+	if mem == nil {
+		return GPUUsage{Available: true, Percent: percent}, nil
 	}
 	used, err := strconv.ParseUint(string(mem[1]), 10, 64)
 	if err != nil {

@@ -347,9 +347,22 @@ func encodeUsage(u nodeinfo.Usage) *pb.Usage {
 		CpuPercent: u.CPUPercent,
 		MemUsed:    u.MemUsed,
 		Gpu:        &pb.GPUUsage{Available: u.GPU.Available, Percent: u.GPU.Percent, MemUsed: u.GPU.MemUsed},
+
+		MemCache:         u.MemCache,
+		MemZfsCache:      u.MemZFSCache,
+		CpuCelsius:       u.Sensors.CPUCelsius,
+		GpuCelsius:       u.Sensors.GPUCelsius,
+		FanRpm:           u.Sensors.FanRPM,
+		PoolsUnavailable: u.PoolsUnavailable,
+	}
+	for _, d := range u.Sensors.Drives {
+		m.Drives = append(m.Drives, &pb.HeartbeatDrive{Name: d.Name, Celsius: d.Celsius})
+	}
+	for _, p := range u.Pools {
+		m.Pools = append(m.Pools, &pb.HeartbeatPool{Name: p.Name, Size: p.Size, Allocated: p.Allocated, Health: p.Health})
 	}
 	for _, d := range u.Disks {
-		m.Disks = append(m.Disks, &pb.DiskUsage{Mount: d.Mount, Available: d.Available, Used: d.Used, Total: d.Total})
+		m.Disks = append(m.Disks, &pb.DiskUsage{Mount: d.Mount, Available: d.Available, Used: d.Used, Total: d.Total, Free: d.Free, ZfsPool: d.Pool})
 	}
 	return m
 }
@@ -571,13 +584,27 @@ func decodeUsage(m *pb.Usage) (nodeinfo.Usage, error) {
 		return nodeinfo.Usage{}, fieldError("usage.gpu", errors.New("missing"))
 	}
 	u := nodeinfo.Usage{
-		At:         at,
-		CPUPercent: m.GetCpuPercent(),
-		MemUsed:    m.GetMemUsed(),
-		GPU:        nodeinfo.GPUUsage{Available: gpu.GetAvailable(), Percent: gpu.GetPercent(), MemUsed: gpu.MemUsed},
+		At:          at,
+		CPUPercent:  m.GetCpuPercent(),
+		MemUsed:     m.GetMemUsed(),
+		GPU:         nodeinfo.GPUUsage{Available: gpu.GetAvailable(), Percent: gpu.GetPercent(), MemUsed: gpu.MemUsed},
+		MemCache:    m.MemCache,
+		MemZFSCache: m.MemZfsCache,
+		Sensors: nodeinfo.Sensors{
+			CPUCelsius: m.CpuCelsius,
+			GPUCelsius: m.GpuCelsius,
+			FanRPM:     m.GetFanRpm(),
+		},
+		PoolsUnavailable: m.GetPoolsUnavailable(),
+	}
+	for _, d := range m.GetDrives() {
+		u.Sensors.Drives = append(u.Sensors.Drives, nodeinfo.DriveTemperature{Name: d.GetName(), Celsius: d.GetCelsius()})
+	}
+	for _, p := range m.GetPools() {
+		u.Pools = append(u.Pools, nodeinfo.Pool{Name: p.GetName(), Size: p.GetSize(), Allocated: p.GetAllocated(), Health: p.GetHealth()})
 	}
 	for _, d := range m.GetDisks() {
-		u.Disks = append(u.Disks, nodeinfo.DiskUsage{Mount: d.GetMount(), Available: d.GetAvailable(), Used: d.GetUsed(), Total: d.GetTotal()})
+		u.Disks = append(u.Disks, nodeinfo.DiskUsage{Mount: d.GetMount(), Available: d.GetAvailable(), Used: d.GetUsed(), Total: d.GetTotal(), Free: d.Free, Pool: d.GetZfsPool()})
 	}
 	return u, nil
 }
