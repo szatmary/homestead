@@ -19,9 +19,8 @@ describe("parseRoute", () => {
     expect(parseRoute("#/settings")).toEqual({ page: "settings" });
   });
 
-  it("opens the container list, the page for a new one, and a container", () => {
+  it("opens the container list, and a container", () => {
     expect(parseRoute("#/containers")).toEqual({ page: "workloads" });
-    expect(parseRoute("#/containers/new")).toEqual({ page: "workload-new" });
     expect(parseRoute("#/containers/hello")).toEqual({ page: "workload", name: "hello" });
   });
 

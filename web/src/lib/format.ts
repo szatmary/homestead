@@ -272,11 +272,6 @@ export function platformText(p: WorkloadPlatform): string {
   return [p.os, p.arch, p.variant].filter((part) => part !== "").join("/");
 }
 
-// A node's platform, as an image's platforms name it: "linux/arm64".
-export function nodePlatform(facts: NodeFacts): string {
-  return `${facts.os}/${facts.arch}`;
-}
-
 // The start of a node's ID, for a node the page has no name for: its first 8
 // hex digits.
 function idStart(id: string): string {

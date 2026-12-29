@@ -339,7 +339,7 @@
 
   /* Text with more in its tooltip: anything with a title that is not a
      control or inside one, where the control's own cursor says more. */
-  :global([title]:not(a, button, input, select, textarea, label, a *, button *, label *)) {
+  :global([title]:not(a, button, input, select, label, a *, button *, label *)) {
     cursor: help;
   }
 

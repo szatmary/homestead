@@ -1,11 +1,13 @@
-// The rules the server enforces on the setup code and on a new password
-// (public.proto: SetupServiceCompleteRequest, AuthServiceChangePasswordRequest).
+// The rules the server enforces on the setup code, on a new password, and on
+// a secret's value (public.proto: SetupServiceCompleteRequest,
+// AuthServiceChangePasswordRequest, SecretsService).
 // The forms check them before sending, to say what is wrong at once; the
 // server still checks every one.
 
 const SETUP_CODE_LENGTH = 8;
 const PASSWORD_MIN_CHARACTERS = 8;
 const PASSWORD_MAX_BYTES = 1024;
+const SECRET_MAX_BYTES = 64 * 1024;
 
 // The setup code is eight characters. The server takes it in either case.
 export function setupCodeProblem(code: string): string | null {
@@ -27,5 +29,12 @@ export function newPasswordProblem(password: string, repeated: string): string |
     return `A password can be at most ${PASSWORD_MAX_BYTES} bytes; this is ${size}.`;
   }
   if (password !== repeated) return "The two passwords differ.";
+  return null;
+}
+
+// A secret's value is 1 byte to 64 KiB; size is its bytes.
+export function secretValueProblem(size: number): string | null {
+  if (size === 0) return "The value is empty.";
+  if (size > SECRET_MAX_BYTES) return "The value is over 64 KiB.";
   return null;
 }

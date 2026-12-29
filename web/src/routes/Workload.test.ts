@@ -1,26 +1,28 @@
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
+  NetworkFolderSchema,
   NodesServiceWatchResponseSchema,
   ClusterCopyState,
   WorkloadFieldsSchema,
-  WorkloadSettingSchema,
+  WorkloadSchema,
   WorkloadsServiceLogsResponseSchema,
   WorkloadsServiceWatchResponseSchema,
+  WorkloadsViewSchema,
   type NodesServiceWatchResponse,
-  type WorkloadsServiceFileFromFieldsRequest,
+  type SecretsServiceSetRequest,
   type WorkloadsServiceLogsResponse,
   type WorkloadsServiceMoveRequest,
-  type WorkloadsServiceUpdateRequest,
   type WorkloadsServiceWatchResponse,
   type Workload,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
 import { Failover, LogSource, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
+import { sentence } from "../testing/dialog";
 import { Feed } from "../testing/feed";
 import {
   ELIGIBLE_ID,
@@ -28,6 +30,7 @@ import {
   LEADER_ID,
   fixtureTransport,
   REMOVED_ID,
+  UNKNOWN_ID,
   viewThenHold,
   type FixtureOverrides,
 } from "../testing/fixtures";
@@ -38,18 +41,20 @@ const { RUNNING, FAILED, BLOCKED, STARTING, STOPPED, NO_REPORT, OFFLINE } = Work
 const IMAGE = "docker.io/traefik/whoami:v1.10";
 
 // Shows the page at hash, with view as the first Watch message (none when
-// undefined), and workloads answering its other calls. Returns the Watch
-// feed, for later views.
+// undefined), and workloads and secrets answering the other calls. Returns
+// the Watch feed, for later views.
 function renderPage(
   view: WorkloadsView | undefined,
   hash = "#/containers/whoami",
   workloads: FixtureOverrides["workloads"] = {},
+  secrets: FixtureOverrides["secrets"] = {},
 ): Feed<WorkloadsServiceWatchResponse> {
   location.hash = hash;
   const feed = new Feed<WorkloadsServiceWatchResponse>();
   if (view !== undefined) feed.push(watchMessage(view));
   const transport = fixtureTransport(undefined, {
     workloads: { watch: (_req, ctx) => feed.serve(ctx.signal), ...workloads },
+    secrets,
   });
   render(App, { props: { clients: createClients(transport) } });
   return feed;
@@ -63,21 +68,16 @@ function rowOf(node: string): HTMLElement {
   return within(screen.getByRole("table")).getByRole("row", { name: new RegExp(`^${node}\\b`) });
 }
 
-function tab(name: "Form" | "File"): HTMLElement {
-  return screen.getByRole("tab", { name });
-}
-
-function imageBox(): HTMLInputElement {
-  return screen.getByLabelText("Image") as HTMLInputElement;
-}
-
-function saveButton(): HTMLButtonElement {
-  return screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
-}
-
-function nodeBox(name: string): HTMLInputElement {
-  const list = screen.getByRole("group", { name: "Only on these nodes" });
-  return within(list).getByRole("checkbox", { name }) as HTMLInputElement;
+// The Settings list: the words of each row, by its name.
+function settings(): Record<string, string[]> {
+  const rows: Record<string, string[]> = {};
+  let row: string[] = [];
+  for (const el of document.querySelectorAll("dl > *")) {
+    const words = el.textContent.trim().replace(/\s+/g, " ");
+    if (el.tagName === "DT") rows[words] = row = [];
+    else row.push(words);
+  }
+  return rows;
 }
 
 // Waits for every answer already given to reach the page: the fixture
@@ -118,7 +118,7 @@ describe("Workload", () => {
     expect(calls).toBe(1);
   });
 
-  it("has no Edit link, and no page at the hash that was the editor's", async () => {
+  it("has no Edit link, and no page under its own", async () => {
     renderPage(viewOf(container("whoami", IMAGE, [RUNNING])));
     await screen.findByRole("table");
     expect(screen.queryByRole("link", { name: "Edit" })).toBeNull();
@@ -237,7 +237,7 @@ describe("Workload", () => {
     expect(screen.queryByText(/goes down/)).toBeNull();
   });
 
-  it("lists no nodes it does not run on, nor a removed node of its list", async () => {
+  it("lists no nodes it does not run on in its head and rows", async () => {
     const fields = create(WorkloadFieldsSchema, {
       image: IMAGE,
       copies: 2,
@@ -252,7 +252,7 @@ describe("Workload", () => {
     renderPage(viewOf(w));
     await screen.findByRole("table");
     expect(screen.queryByText(/Not running on/)).toBeNull();
-    expect(screen.queryByText(/was removed/)).toBeNull();
+    expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(2);
     expect(screen.getByText(/^running /).textContent).toBe("running 1 of 2 copies");
   });
 
@@ -367,117 +367,369 @@ describe("Workload", () => {
     expect(screen.queryByText(/removed|pi-garage/)).toBeNull();
     nodes.push(create(NodesServiceWatchResponseSchema, { event: { case: "snapshot", value: fixtureSnapshot() } }));
     await screen.findByRole("table");
-    expect(nodeBox("pi-garage").checked).toBe(true);
-    expect(nodeBox("removed node 5e0c93d1…").checked).toBe(true);
+    expect(settings()["Runs on"]).toContain("only on pi-garage, removed node 5e0c93d1…");
   });
 
-  describe("its definition", () => {
-    it("is on an editable Form tab, which lists the settings only in the file, and on the File tab", async () => {
-      const w = container("whoami", "traefik/whoami", [RUNNING], {
-        fileOnly: [create(WorkloadSettingSchema, { line: 4, section: "Service", key: "Restart", value: "always" })],
+  describe("its settings", () => {
+    const { MOVE, STAY } = Failover;
+    const FOLDER_ID = "4c5d6e7f-8a9b-4c0d-9e1f-2a3b4c5d6e7f";
+    const GONE_ID = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b";
+
+    // Shows app1 with fields; the view has networkFolders.
+    async function show(
+      fields: MessageInitShape<typeof WorkloadFieldsSchema>,
+      more: MessageInitShape<typeof WorkloadSchema> = {},
+      networkFolders: MessageInitShape<typeof NetworkFolderSchema>[] = [],
+    ): Promise<void> {
+      const app1 = container("app1", IMAGE, [RUNNING], {
+        fields: create(WorkloadFieldsSchema, { image: IMAGE, copies: 1, failover: MOVE, ...fields }),
+        ...more,
       });
-      renderPage(viewOf(w));
-      await screen.findByRole("table");
-      expect(tab("Form").getAttribute("aria-selected")).toBe("true");
-      await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
-      expect(imageBox().matches(":disabled")).toBe(false);
-      expect(screen.getByText("[Service] Restart=always")).toBeTruthy();
-      await fireEvent.click(tab("File"));
-      expect((screen.getByRole("textbox", { name: "File" }) as HTMLTextAreaElement).value).toBe(
-        "[Container]\nImage=traefik/whoami\n",
+      renderPage(create(WorkloadsViewSchema, { workloads: [app1], networkFolders }), "#/containers/app1");
+      await screen.findByRole("heading", { level: 2, name: "Settings" });
+    }
+
+    it("are only what the definition says: where it runs, for one that sets nothing else", async () => {
+      await show({});
+      expect(settings()).toEqual({ "Runs on": ["1 copy", "If its node goes away: move to another node"] });
+      expect(screen.queryAllByRole("textbox")).toEqual([]);
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    });
+
+    it("give the command, the ports, the devices, the group, the kept logs and those only in the file", async () => {
+      await show(
+        {
+          command: "serve --port 80",
+          ports: [
+            { host: 8080, container: 80, protocol: "tcp" },
+            { host: 53, container: 53, protocol: "udp" },
+          ],
+          devices: ["gpu", "radio"],
+          group: "media",
+          keepLogs: true,
+        },
+        {
+          fileOnly: [
+            { line: 4, section: "Container", key: "User", value: "1000" },
+            { line: 6, section: "Service", key: "Restart", value: "always" },
+          ],
+        },
       );
+      expect(settings()).toMatchObject({
+        Command: ["serve --port 80"],
+        Ports: ["8080 → 80", "53 → 53/udp"],
+        Devices: ["gpu", "radio"],
+        Group: ["media"],
+        Logs: ["kept"],
+        Other: ["User = 1000", "Restart = always"],
+      });
     });
 
-    it("saves from the Form tab, and the page stays, holding the version saved", async () => {
-      const file = "[Container]\nImage=traefik/whoami:v2\n";
-      const update = vi.fn((req: WorkloadsServiceUpdateRequest) => ({ version: req.version === "v1" ? "v2" : "v3" }));
-      renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/containers/whoami", {
-        fileFromFields: (_req: WorkloadsServiceFileFromFieldsRequest) => ({ file }),
-        update,
+    it("show a variable set twice and a host port published twice, as a file may have them", async () => {
+      await show({
+        ports: [
+          { host: 8080, container: 80, protocol: "tcp" },
+          { host: 8080, container: 80, protocol: "tcp" },
+        ],
+        environment: [
+          { key: "A", value: "1" },
+          { key: "A", value: "1" },
+        ],
       });
-      await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
-      await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
-      await fireEvent.click(saveButton());
-      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-      expect(update.mock.calls[0]?.[0]).toMatchObject({ name: "whoami", version: "v1" });
-      expect(update.mock.calls[0]?.[0].source?.source).toEqual({ case: "file", value: file });
-      await vi.waitFor(() => expect(saveButton().disabled).toBe(false));
-      expect(location.hash).toBe("#/containers/whoami");
-      expect(screen.getByRole("heading", { level: 1, name: "whoami" })).toBeTruthy();
-      expect(imageBox().value).toBe("traefik/whoami:v2");
-      await fireEvent.click(saveButton());
-      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-      expect(update.mock.calls[1]?.[0].version).toBe("v2");
+      expect(settings()).toMatchObject({ Ports: ["8080 → 80", "8080 → 80"], Environment: ["A = 1", "A = 1"] });
     });
 
-    it("takes a newer stored version as the view brings it, while the user has changed nothing", async () => {
-      const update = vi.fn((_req: WorkloadsServiceUpdateRequest) => ({ version: "v3" }));
-      const feed = renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/containers/whoami", { update });
-      await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
-      feed.push(watchMessage(viewOf(container("whoami", "traefik/whoami:v9", [RUNNING], { version: "v2" }))));
-      await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami:v9"));
-      await fireEvent.click(saveButton());
-      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(1));
-      expect(update.mock.calls[0]?.[0]).toMatchObject({ name: "whoami", version: "v2" });
-      expect(update.mock.calls[0]?.[0].source?.source).toEqual({ case: "file", value: "[Container]\nImage=traefik/whoami:v9\n" });
+    it("give each folder's path and where it is kept, and say which are read only", async () => {
+      await show(
+        {
+          local: ["/cache"],
+          network: [
+            { networkFolderId: FOLDER_ID, path: "/media", readOnly: true },
+            { networkFolderId: FOLDER_ID, path: "/more" },
+            { networkFolderId: REMOVED_ID, path: "/old" },
+          ],
+          cluster: ["/config"],
+        },
+        {},
+        [
+          { id: FOLDER_ID, name: "films", nodeId: LEADER_ID, nodeName: "nuc-office", path: "/srv/films" },
+          { id: REMOVED_ID, name: "old", nodeId: REMOVED_ID, nodeRemoved: true, path: "/srv/old", readOnly: true },
+        ],
+      );
+      expect(settings()["Folders"]).toEqual([
+        "/cache Local",
+        "/media Network: films (nuc-office:/srv/films) read only",
+        "/more Network: films (nuc-office:/srv/films)",
+        "/old Network: old (Removed node:/srv/old) read only",
+        "/config Cluster",
+      ]);
     });
 
-    it("keeps what it saved while the view still shows the version before", async () => {
-      const file = "[Container]\nImage=traefik/whoami:v2\n";
-      const feed = renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/containers/whoami", {
-        fileFromFields: () => ({ file }),
-        update: () => ({ version: "v2" }),
-      });
-      await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
-      await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
-      await fireEvent.click(saveButton());
-      await vi.waitFor(() => expect(saveButton().disabled).toBe(false));
-      feed.push(watchMessage(viewOf(container("whoami", "traefik/whoami", [RUNNING, RUNNING]))));
-      expect(await screen.findByText("running on 2 of 2 nodes")).toBeTruthy();
-      expect(imageBox().value).toBe("traefik/whoami:v2");
+    it("say so of an ID that no network folder has", async () => {
+      await show({ network: [{ networkFolderId: GONE_ID, path: "/media" }] });
+      expect(settings()["Folders"]).toEqual([`/media Network: unknown network folder ${GONE_ID}`]);
     });
 
-    it("says when the container changed since it was opened, and Reload takes the one stored", async () => {
-      const update = vi.fn((req: WorkloadsServiceUpdateRequest) => {
-        if (req.version === "v1") throw new ConnectError("this container changed since you opened it", Code.Aborted);
-        return { version: "v3" };
-      });
-      const feed = renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING])), "#/containers/whoami", {
-        fileFromFields: () => ({ file: "[Container]\nImage=traefik/whoami:v2\n" }),
-        update,
-      });
-      await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
-      await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
+    it("name the nodes it may run on, and those that are removed or unknown", async () => {
+      await show(
+        { copies: 2, failover: STAY, nodes: [ELIGIBLE_ID, REMOVED_ID, UNKNOWN_ID] },
+        { removedNodes: [REMOVED_ID] },
+      );
+      expect(settings()["Runs on"]).toEqual([
+        "2 copies",
+        "only on pi-garage, removed node 5e0c93d1…, node 0a1b2c3d…",
+        "If its node goes away: wait for it",
+      ]);
+    });
 
-      // Someone else saves it meanwhile: the view changes, the page's status
-      // with it, and the editor keeps what the user is editing.
-      const changed = container("whoami", "traefik/whoami:v9", [RUNNING, RUNNING], {
-        version: "v2",
-        file: "[Container]\nImage=traefik/whoami:v9\n",
-      });
-      feed.push(watchMessage(viewOf(changed)));
-      expect(await screen.findByText("running on 2 of 2 nodes")).toBeTruthy();
-      expect(imageBox().value).toBe("traefik/whoami:v2");
+    it("say every node, and nothing of a node going away, for a container on every node", async () => {
+      await show({ copies: 0, allNodes: true });
+      expect(settings()["Runs on"]).toEqual(["every node"]);
+    });
 
-      await fireEvent.click(saveButton());
-      expect((await screen.findByRole("alert")).textContent).toMatch(/This container changed since you opened it/);
-      const req = update.mock.calls[0]?.[0];
-      expect(req?.name).toBe("whoami");
-      expect(req?.version).toBe("v1");
-      expect(req?.source?.source).toEqual({ case: "file", value: "[Container]\nImage=traefik/whoami:v2\n" });
+    it("follow the view", async () => {
+      const feed = renderPage(viewOf(container("app1", IMAGE, [RUNNING])), "#/containers/app1");
+      await screen.findByRole("table");
+      expect(settings()["Runs on"]).toEqual(["every node"]);
+      feed.push(watchMessage(viewOf(container("app1", IMAGE, [RUNNING], { version: "v2", fields: copiesOf(IMAGE, 3) }))));
+      await vi.waitFor(() => expect(settings()["Runs on"]?.[0]).toBe("3 copies"));
+    });
+  });
 
-      await fireEvent.click(screen.getByRole("button", { name: "Reload, losing your changes" }));
-      expect(imageBox().value).toBe("traefik/whoami:v9");
-      expect(screen.queryByText(/This container changed/)).toBeNull();
-      await fireEvent.click(saveButton());
-      await vi.waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-      expect(update.mock.calls[1]?.[0]).toMatchObject({ name: "whoami", version: "v2" });
-      expect(update.mock.calls[1]?.[0].source?.source).toEqual({
-        case: "file",
-        value: "[Container]\nImage=traefik/whoami:v9\n",
+  describe("its secrets", () => {
+    // A container that takes TOKEN from the secret app1/TOKEN, and
+    // /etc/app/key from shared/key.
+    function withSecrets(name: string, more: MessageInitShape<typeof WorkloadSchema> = {}): Workload {
+      return container(name, IMAGE, [RUNNING], {
+        fields: create(WorkloadFieldsSchema, {
+          image: IMAGE,
+          copies: 1,
+          failover: Failover.MOVE,
+          environment: [
+            { key: "TZ", value: "UTC" },
+            { key: "TOKEN", secret: "app1/TOKEN" },
+          ],
+          secretFiles: [{ path: "/etc/app/key", secret: "shared/key", mode: 0o400 }],
+        }),
+        ...more,
       });
+    }
+
+    // Shows app1 in view, with the cluster's secrets answering as given.
+    async function show(secrets: FixtureOverrides["secrets"], view = viewOf(withSecrets("app1"))) {
+      const feed = renderPage(view, "#/containers/app1", {}, secrets);
+      await screen.findByRole("heading", { level: 2, name: "Settings" });
+      return feed;
+    }
+
+    const listing = (...names: string[]) => ({ listNames: () => ({ names }) });
+    const BOTH = listing("app1/TOKEN", "shared/key");
+
+    async function open(secret = "app1/TOKEN"): Promise<HTMLElement> {
+      await fireEvent.click(screen.getByRole("button", { name: `Set… ${secret}` }));
+      return screen.findByRole("dialog", { name: `Set ${secret}` });
+    }
+
+    const valueBox = (dialog: HTMLElement) => within(dialog).getByLabelText("Value") as HTMLInputElement;
+    const type = (dialog: HTMLElement, value: string) => fireEvent.input(valueBox(dialog), { target: { value } });
+    const choose = (dialog: HTMLElement, file: File) =>
+      fireEvent.change(within(dialog).getByLabelText("Or a file"), { target: { files: [file] } });
+    const send = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: "Set" }));
+    const setSpy = () => vi.fn((_req: SecretsServiceSetRequest) => ({}));
+
+    it("show by name beside their variable or file, with no mark while they have values", async () => {
+      const listNames = vi.fn(() => ({ names: ["app1/TOKEN", "shared/key"] }));
+      await show({ listNames });
+      await vi.waitFor(() => expect(listNames).toHaveBeenCalled());
       await settled();
-      expect(location.hash).toBe("#/containers/whoami");
+      expect(settings()).toMatchObject({
+        Environment: ["TZ = UTC", "TOKEN = secret app1/TOKEN Set…"],
+        "Secret files": ["/etc/app/key secret shared/key Set…"],
+      });
+    });
+
+    it("say which has no value yet, until one is set", async () => {
+      const names = ["shared/key"];
+      const set = vi.fn((req: SecretsServiceSetRequest) => {
+        names.push(req.name);
+        return {};
+      });
+      await show({ listNames: () => ({ names }), set });
+      expect((await screen.findByText("no value yet")).closest("dd")?.textContent).toContain("app1/TOKEN");
+      const dialog = await open();
+      expect(within(dialog).getByText(sentence("app1 can't start without it"))).toBeTruthy();
+      await type(dialog, "x");
+      await send(dialog);
+      await vi.waitFor(() => expect(screen.queryByText("no value yet")).toBeNull());
+    });
+
+    it("are listed again as a copy's state changes, for a value set elsewhere", async () => {
+      let names = ["shared/key"];
+      const feed = await show({ listNames: () => ({ names }) });
+      await screen.findByText("no value yet");
+      names = ["app1/TOKEN", "shared/key"];
+      feed.push(watchMessage(viewOf(withSecrets("app1", { nodes: [onNode(1, STARTING)] }))));
+      await vi.waitFor(() => expect(screen.queryByText("no value yet")).toBeNull());
+    });
+
+    it("say why they could not be listed, and mark none", async () => {
+      await show({
+        listNames: () => {
+          throw new ConnectError("the store is closed", Code.Internal);
+        },
+      });
+      expect((await screen.findByRole("alert")).textContent).toBe("Can't list the secrets: the store is closed");
+      expect(screen.queryByText("no value yet")).toBeNull();
+    });
+
+    it("are not listed for a container that uses none", async () => {
+      const listNames = vi.fn(() => ({ names: [] }));
+      await show({ listNames }, viewOf(container("app1", IMAGE, [RUNNING])));
+      await settled();
+      expect(listNames).not.toHaveBeenCalled();
+    });
+
+    it("take a typed value in a password box, sent exactly as typed", async () => {
+      const set = setSpy();
+      await show({ ...BOTH, set });
+      const dialog = await open();
+      expect(valueBox(dialog).type).toBe("password");
+      await type(dialog, "  pä ss  ");
+      await send(dialog);
+      await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(set).toHaveBeenCalledTimes(1);
+      expect(set.mock.calls[0]?.[0].name).toBe("app1/TOKEN");
+      expect(new TextDecoder().decode(set.mock.calls[0]?.[0].value)).toBe("  pä ss  ");
+    });
+
+    it("take a file's exact bytes, UTF-8 or not", async () => {
+      const set = setSpy();
+      await show({ ...BOTH, set });
+      const dialog = await open("shared/key");
+      const bytes = [0xff, 0xfe, 0x00, 0x0d, 0x0a, 0x80];
+      await choose(dialog, new File([new Uint8Array(bytes)], "key.bin"));
+      await send(dialog);
+      await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(1));
+      expect(set.mock.calls[0]?.[0].name).toBe("shared/key");
+      expect([...(set.mock.calls[0]?.[0].value ?? [])]).toEqual(bytes);
+    });
+
+    it("take the typed value or the file, whichever came last", async () => {
+      const set = setSpy();
+      await show({ ...BOTH, set });
+      let dialog = await open();
+      await type(dialog, "typed");
+      await choose(dialog, new File(["filed"], "key"));
+      expect(valueBox(dialog).value).toBe("");
+      await send(dialog);
+      await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      dialog = await open();
+      await choose(dialog, new File(["filed"], "key"));
+      await type(dialog, "typed");
+      await send(dialog);
+      await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(2));
+      expect(set.mock.calls.map(([req]) => new TextDecoder().decode(req.value))).toEqual(["filed", "typed"]);
+    });
+
+    it("refuse an empty value, and one over 64 KiB, before sending", async () => {
+      const set = setSpy();
+      await show({ ...BOTH, set });
+      const dialog = await open();
+      const alert = () => within(dialog).getByRole("alert").textContent;
+      await send(dialog);
+      expect(alert()).toBe("The value is empty.");
+      await choose(dialog, new File([], "empty"));
+      await send(dialog);
+      expect(alert()).toBe("The value is empty.");
+      await choose(dialog, new File([new Uint8Array(65537)], "large"));
+      await send(dialog);
+      expect(alert()).toBe("The value is over 64 KiB.");
+      await type(dialog, "é".repeat(32769));
+      await send(dialog);
+      expect(alert()).toBe("The value is over 64 KiB.");
+      expect(set).not.toHaveBeenCalled();
+      await choose(dialog, new File([new Uint8Array(65536)], "fits"));
+      await send(dialog);
+      await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(1));
+    });
+
+    it("say why a file can't be read", async () => {
+      const set = setSpy();
+      await show({ ...BOTH, set });
+      const dialog = await open();
+      const file = new File(["x"], "key.bin");
+      file.arrayBuffer = () => Promise.reject(new Error("it moved"));
+      await choose(dialog, file);
+      await send(dialog);
+      expect((await within(dialog).findByRole("alert")).textContent).toBe("Can't read key.bin: it moved");
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    it("say why a value was not set, and keep the dialog", async () => {
+      await show({
+        ...BOTH,
+        set: () => {
+          throw new ConnectError("the secret store can't be reached now", Code.Unavailable);
+        },
+      });
+      const dialog = await open();
+      await type(dialog, "x");
+      await send(dialog);
+      expect((await within(dialog).findByRole("alert")).textContent).toBe(
+        "Can't save now. (the secret store can't be reached now)",
+      );
+      expect(valueBox(dialog).value).toBe("x");
+    });
+
+    it("drop a value typed as the dialog closes", async () => {
+      const set = setSpy();
+      await show({ ...BOTH, set });
+      const first = await open();
+      await type(first, "typed");
+      await fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+      await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(valueBox(await open()).value).toBe("");
+      expect(set).not.toHaveBeenCalled();
+    });
+
+    it("say which containers use one, and when each gets the new value", async () => {
+      await show(BOTH, viewOf(withSecrets("app1"), withSecrets("app2"), withSecrets("app3", { stopped: true })));
+      await settled();
+      const dialog = await open();
+      expect(within(dialog).getByText(sentence("Used by app1, app2, app3"))).toBeTruthy();
+      expect(within(dialog).getByText(sentence("Restarts app1, app2 at once"))).toBeTruthy();
+      expect(within(dialog).getByText(sentence("app3 gets it when started"))).toBeTruthy();
+    });
+
+    it("say only when it takes effect for one that no other container uses", async () => {
+      await show(BOTH, viewOf(withSecrets("app1"), container("app2", IMAGE, [RUNNING])));
+      await settled();
+      const dialog = await open();
+      expect(within(dialog).queryByText(/Used by/)).toBeNull();
+      expect(within(dialog).getByText(sentence("Restarts app1 at once"))).toBeTruthy();
+    });
+  });
+
+  describe("its file", () => {
+    it("is shown whole, folded, and downloads as <name>.container", async () => {
+      const file = "# é & <b>\n[Container]\nImage=app\nEnvironment=A=100%\n";
+      renderPage(viewOf(container("app1", IMAGE, [RUNNING], { file })), "#/containers/app1");
+      const link = (await screen.findByRole("link", { name: "Download app1.container" })) as HTMLAnchorElement;
+      expect(link.download).toBe("app1.container");
+      expect(decodeURIComponent(link.href.slice(link.href.indexOf(",") + 1))).toBe(file);
+      const pre = document.querySelector("pre");
+      expect(pre?.textContent).toBe(file);
+      expect(pre?.closest("details")?.open).toBe(false);
+      expect(screen.queryByText("Homestead ignores these lines:")).toBeNull();
+    });
+
+    it("has the lines Homestead ignores listed under it", async () => {
+      const ignored = [{ line: 3, message: "AutoUpdate= does nothing here" }];
+      renderPage(viewOf(container("app1", IMAGE, [RUNNING], { ignored })), "#/containers/app1");
+      const list = await screen.findByRole("list", { name: "Homestead ignores these lines:" });
+      expect(within(list).getAllByRole("listitem").map((l) => l.textContent)).toEqual([
+        "line 3: AutoUpdate= does nothing here",
+      ]);
     });
   });
 
@@ -665,31 +917,6 @@ describe("Workload", () => {
     expect(getComputedStyle(detail).whiteSpace).toBe("pre-line");
   });
 
-  it("shows a variable set twice and a host port published twice, as a file may have them", async () => {
-    const w = container("whoami", "traefik/whoami", [FAILED], {
-      fields: create(WorkloadFieldsSchema, {
-        image: "traefik/whoami",
-        allNodes: true,
-        failover: Failover.MOVE,
-        ports: [
-          { host: 8080, container: 80, protocol: "tcp" },
-          { host: 8080, container: 81, protocol: "tcp" },
-        ],
-        environment: [
-          { key: "A", value: "1" },
-          { key: "A", value: "2" },
-        ],
-      }),
-    });
-    renderPage(viewOf(w));
-    await vi.waitFor(() => expect(imageBox().value).toBe("traefik/whoami"));
-    const value = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
-    expect([value("Port 1 on the node"), value("Port 1 in the container")]).toEqual(["8080", "80"]);
-    expect([value("Port 2 on the node"), value("Port 2 in the container")]).toEqual(["8080", "81"]);
-    expect([value("Variable 1 name"), value("Variable 1 value")]).toEqual(["A", "1"]);
-    expect([value("Variable 2 name"), value("Variable 2 value")]).toEqual(["A", "2"]);
-  });
-
   it("confirms a removal, naming the container and its nodes, then calls Remove and goes to the list", async () => {
     const remove = vi.fn((_req: { name: string }) => ({}));
     renderPage(viewOf(container("whoami", "traefik/whoami", [RUNNING, RUNNING, FAILED, BLOCKED])), "#/containers/whoami", {
@@ -705,18 +932,6 @@ describe("Workload", () => {
     await vi.waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
     expect(remove.mock.calls[0]?.[0]).toMatchObject({ name: "whoami" });
     await vi.waitFor(() => expect(location.hash).toBe("#/containers"));
-  });
-
-  it("goes to the list after a removal without asking about unsaved changes", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    renderPage(viewOf(container("whoami", IMAGE, [RUNNING])), "#/containers/whoami", { remove: () => ({}) });
-    await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
-    await fireEvent.input(imageBox(), { target: { value: "traefik/whoami:v2" } });
-    await fireEvent.click(screen.getByRole("button", { name: "Remove…" }));
-    await fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Containers" })).toBeTruthy();
-    expect(confirm).not.toHaveBeenCalled();
-    confirm.mockRestore();
   });
 
   it("offers to delete the folders and secrets of a container with folders in the removal's box", async () => {

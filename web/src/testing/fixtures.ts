@@ -174,7 +174,7 @@ function passingChecks(): DoctorCheck[] {
 
 // The secrets' names SecretsService.ListNames gives: db's password, and one
 // that immich-server's containers share.
-export const FIXTURE_SECRET_NAMES = ["db/POSTGRES_PASSWORD", "immich-server/DB_PASSWORD"];
+const FIXTURE_SECRET_NAMES = ["db/POSTGRES_PASSWORD", "immich-server/DB_PASSWORD"];
 
 // The ID NetworkFoldersService.Save gives a network folder.
 export const SAVED_NETWORK_FOLDER_ID = "7d3e9a1b-2c4f-4e6a-8b0d-1f3a5c7e9b24";
@@ -690,6 +690,10 @@ export function fixtureTransport(
       listNames: () => {
         session();
         return { names: FIXTURE_SECRET_NAMES };
+      },
+      set: () => {
+        session();
+        return {};
       },
       ...overrides.secrets,
     });

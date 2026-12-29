@@ -37,15 +37,13 @@
   </li>
 {/snippet}
 
-<div class="head">
-  <h1>Containers</h1>
-  <a class="button primary" href="#/containers/new">New container</a>
-</div>
+<h1>Containers</h1>
 
 {#if view === undefined}
   <p class="hint">Loading…</p>
 {:else if view.workloads.length === 0}
   <p class="hint">No containers yet.</p>
+  <p><code>homestead workload add &lt;file&gt;.container</code></p>
 {:else}
   {#each byHost(view.workloads) as host (host.id)}
     <section aria-labelledby={`host-${host.id}`}>
@@ -70,13 +68,6 @@
 {/if}
 
 <style>
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-  }
-
   h2 {
     margin: 1.25rem 0 0;
     font-size: 1.125rem;

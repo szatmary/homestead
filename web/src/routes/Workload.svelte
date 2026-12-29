@@ -5,17 +5,20 @@
      up, its restarts, links to open it, and Move for a copy that waits for
      its node; below the rows, that the image's platforms are being read, or
      why they could not be, if so; each Cluster folder, with how each store
-     node's copy of it stands; its logs, once Logs is pressed; and the editor
-     of its definition, which the rest of the page keeps updating around. -->
+     node's copy of it stands; its logs, once Logs is pressed; and its
+     definition, only shown: its settings, where a secret's value can be set,
+     and its file. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
-  import { flushSync, onMount } from "svelte";
+  import { onMount } from "svelte";
   import LogView from "../components/LogView.svelte";
   import MoveCopyDialog from "../components/MoveCopyDialog.svelte";
   import NoContainer from "../components/NoContainer.svelte";
   import RunButtons from "../components/RunButtons.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
-  import WorkloadEditor from "../components/WorkloadEditor.svelte";
+  import SetSecretDialog from "../components/SetSecretDialog.svelte";
+  import WorkloadFile from "../components/WorkloadFile.svelte";
+  import WorkloadSettings from "../components/WorkloadSettings.svelte";
   import {
     ClusterCopyState,
     type SecretsService,
@@ -23,14 +26,16 @@
     type WorkloadsService,
   } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
+  import { secretsOf, secretUsers } from "../lib/definition";
   import { dateTime, platformText, secondsUntil, clusterCopyStateName, upFor, workloadStateName } from "../lib/format";
+  import { errorText } from "../lib/outcomes";
   import type { ClusterStore } from "../lib/state.svelte";
   import WebLinks from "../components/WebLinks.svelte";
   import { ifNodeGoesDown, runningWords, clusterFolders, waitsForItsNode, whyShort } from "../lib/workload";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
   // view is undefined until the first view arrives. store names the nodes of
-  // the container's node list, and gives those it may be limited to.
+  // the container's node list.
   let {
     view,
     workloads,
@@ -64,9 +69,41 @@
   let removing = $state.raw<HeldWorkload | null>(null);
   // The row of the copy to move, as it was when the user opened the dialog.
   let moving = $state.raw<WorkloadOnNode | null>(null);
-  // The user removed the container here: the editor goes before the page
-  // does, so that leaving asks nothing of its unsaved changes.
-  let removed = $state(false);
+  // The secret whose value the user is setting.
+  let setting = $state<string | null>(null);
+
+  // The names of the cluster's secrets (SecretsService.ListNames), each of
+  // which has a value; undefined until they are listed, and once a listing
+  // fails, with why.
+  let secretNames = $state.raw<readonly string[] | undefined>(undefined);
+  let secretNamesError = $state<string | null>(null);
+  // The listings asked for: only the last one's answer counts.
+  let listings = 0;
+  async function listSecrets(): Promise<void> {
+    const listing = ++listings;
+    let names: readonly string[] | undefined;
+    let error: string | null = null;
+    try {
+      names = (await secrets.listNames({})).names;
+    } catch (err) {
+      error = errorText(err);
+    }
+    if (listing !== listings) return;
+    secretNames = names;
+    secretNamesError = error;
+  }
+
+  // A container that uses secrets has them listed, and again as its
+  // definition or a copy's state changes: a value set elsewhere starts a copy
+  // that waited for it. Empty for one that uses none.
+  const listedFor = $derived(
+    workload === undefined || secretsOf(workload.fields).length === 0
+      ? ""
+      : JSON.stringify([workload.version, workload.nodes.map((on) => [on.nodeId, on.state])]),
+  );
+  $effect(() => {
+    if (listedFor !== "") void listSecrets();
+  });
 </script>
 
 <p class="back"><a href="#/containers">← All containers</a></p>
@@ -165,7 +202,15 @@
 
   {#if showLogs}<LogView {name} nodes={workload.nodes} {workloads} onclose={() => (showLogs = false)} />{/if}
 
-  {#if !removed}<WorkloadEditor {workloads} {secrets} approved={store.approved} networkFolders={view.networkFolders} {workload} />{/if}
+  <WorkloadSettings
+    {workload}
+    approved={store.approved}
+    networkFolders={view.networkFolders}
+    {secretNames}
+    {secretNamesError}
+    onset={(secret) => (setting = secret)}
+  />
+  <WorkloadFile {workload} />
 {/if}
 
 {#if moving}
@@ -177,11 +222,18 @@
     workload={removing}
     {workloads}
     onclose={() => (removing = null)}
-    onremoved={() => {
-      removed = true;
-      flushSync();
-      location.hash = "#/containers";
-    }}
+    onremoved={() => (location.hash = "#/containers")}
+  />
+{/if}
+
+{#if setting !== null && view !== undefined}
+  <SetSecretDialog
+    secret={setting}
+    noValue={secretNames !== undefined && !secretNames.includes(setting)}
+    users={secretUsers(view.workloads, setting)}
+    {secrets}
+    onclose={() => (setting = null)}
+    onset={() => void listSecrets()}
   />
 {/if}
 

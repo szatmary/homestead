@@ -1,8 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 import {
-  NodeDeviceSchema,
-  NodeFactsSchema,
   WorkloadFieldsSchema,
   WorkloadOnNodeSchema,
   WorkloadSchema,
@@ -11,18 +9,16 @@ import {
   type Workload,
   type WorkloadFields,
 } from "../gen/homestead/v1/public_pb";
-import { DeviceKind, Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
-import { LEADER_ID, REMOVED_ID, UNKNOWN_ID, WORKER_ID } from "../testing/fixtures";
+import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { REMOVED_ID, UNKNOWN_ID } from "../testing/fixtures";
 import { container, copiesOf, onNode } from "../testing/workloads";
 import {
   ifNodeGoesDown,
-  listedUnnamed,
   runningOn,
   runningWords,
   shortReason,
   unnamedNode,
   waitsForItsNode,
-  whyCannotRun,
   whyShort,
 } from "./workload";
 import type { HeldWorkload } from "./workloads.svelte";
@@ -145,42 +141,6 @@ describe("whyShort", () => {
   });
 });
 
-describe("whyCannotRun", () => {
-  // A node of os with a device plugged in under each share named.
-  function node(os: string, ...shares: string[]) {
-    return {
-      facts: create(NodeFactsSchema, { os, arch: "arm64" }),
-      devices: shares.map((share) =>
-        create(NodeDeviceSchema, { share, device: { kind: DeviceKind.USB, name: share, path: `usb/${share}` } }),
-      ),
-    };
-  }
-
-  it("is nothing for a Linux node with every device used plugged in", () => {
-    expect(whyCannotRun(node("linux", "gpu", "ups"), ["ups", "gpu"])).toBe("");
-    expect(whyCannotRun(node("linux"), [])).toBe("");
-  });
-
-  it("names every device used that the node does not have, in the form's order", () => {
-    expect(whyCannotRun(node("linux", "tuner"), ["gpu", "tuner", "ups"])).toBe("no gpu, ups");
-  });
-
-  it("counts a share whose device is unplugged as a device the node does not have", () => {
-    const waiting = node("linux", "gpu");
-    waiting.devices.push(create(NodeDeviceSchema, { share: "tuner", note: "waiting for the device" }));
-    expect(whyCannotRun(waiting, ["gpu", "tuner"])).toBe("no tuner");
-  });
-
-  it("says a node that is not Linux needs Linux, before any device", () => {
-    expect(whyCannotRun(node("darwin"), ["gpu"])).toBe("needs Linux");
-  });
-
-  it("says it in the words the leader's reasons are shortened to", () => {
-    expect(whyCannotRun(node("darwin"), [])).toBe(shortReason("can't run here: containers run on Linux nodes only, for now"));
-    expect(whyCannotRun(node("linux"), ["gpu"])).toBe(shortReason("doesn't have the device gpu"));
-  });
-});
-
 describe("ifNodeGoesDown", () => {
   // A container of copies that fail over as failover says, running on the
   // nodes named, with the spares the leader recorded, if any.
@@ -240,11 +200,6 @@ describe("waitsForItsNode", () => {
 });
 
 describe("the node list", () => {
-  const approved = [
-    { id: LEADER_ID, name: "nuc-office" },
-    { id: WORKER_ID, name: "pi-attic" },
-  ];
-
   it("calls an ID a removed node only where the leader found it removed", () => {
     expect(unnamedNode(REMOVED_ID, [REMOVED_ID])).toBe("removed node 5e0c93d1…");
   });
@@ -252,9 +207,5 @@ describe("the node list", () => {
   it("gives any other ID it cannot name by its start, and does not call it removed", () => {
     expect(unnamedNode(UNKNOWN_ID, [REMOVED_ID])).toBe("node 0a1b2c3d…");
     expect(unnamedNode(REMOVED_ID, [])).toBe("node 5e0c93d1…");
-  });
-
-  it("gives the IDs it cannot name, in its order", () => {
-    expect(listedUnnamed([REMOVED_ID, LEADER_ID, UNKNOWN_ID], approved)).toEqual([REMOVED_ID, UNKNOWN_ID]);
   });
 });

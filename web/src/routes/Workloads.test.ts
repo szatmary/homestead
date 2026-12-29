@@ -100,12 +100,6 @@ describe("Containers", () => {
     ]);
   });
 
-  it("links the New container button to the editor", async () => {
-    renderList(viewOf());
-    const button = (await screen.findByRole("link", { name: "New container" })) as HTMLAnchorElement;
-    expect(button.getAttribute("href")).toBe("#/containers/new");
-  });
-
   it("says live updates of containers are paused while the stream is down, not before the first view", async () => {
     location.hash = "#/containers";
     const feed = new Feed<WorkloadsServiceWatchResponse>();
@@ -121,9 +115,11 @@ describe("Containers", () => {
     expect(screen.getByRole("link", { name: /hello/ })).toBeTruthy();
   });
 
-  it("says so when there are no containers", async () => {
+  it("says so when there are no containers, with the command that adds one, and offers no form", async () => {
     renderList(viewOf());
     expect(await screen.findByText("No containers yet.")).toBeTruthy();
+    expect(screen.getByText("homestead workload add <file>.container").tagName).toBe("CODE");
+    expect(screen.queryByRole("link", { name: "New container" })).toBeNull();
   });
 
   it("shows the Containers nav item between Nodes and Images", async () => {

@@ -25,7 +25,7 @@ export function sentence(text: string): (content: string, el: Element | null) =>
 }
 
 // An answer the test gives when it chooses, to hold a call in flight.
-export interface Held<T> {
+interface Held<T> {
   promise: Promise<T>;
   resolve(value: T): void;
   reject(error: unknown): void;

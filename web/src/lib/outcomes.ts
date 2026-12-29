@@ -140,32 +140,14 @@ export const REMOVE_WORKLOAD: Meanings = {
   [Code.NotFound]: "No container has this name; it may already be removed.",
 };
 
-// The Unavailable of a call that stores secret values: no leader known, or
-// the secret store can't be reached now; the cluster's message says which.
-const CANT_SAVE_NOW = "Can't save now.";
-
-// WorkloadsService.Create. Its AlreadyExists message names the container
-// itself.
-export const CREATE_WORKLOAD: Meanings = {
-  [Code.InvalidArgument]: "The cluster refused the name or the definition.",
-  [Code.Unavailable]: CANT_SAVE_NOW,
+// SecretsService.Set. Its Unavailable is no leader known, or the secret store
+// that can't be reached now: the cluster's message says which.
+export const SET_SECRET: Meanings = {
+  [Code.InvalidArgument]: "The cluster refused the value.",
+  [Code.Unavailable]: "Can't save now.",
 };
 
 const CONTAINER_GONE = "No container has this name any more; it may have been removed.";
-
-// WorkloadsService.Update. Its Aborted, a container changed since the editor
-// opened it, is not an error to show: the editor offers to reload it.
-// WorkloadsService.ImageFolders. Its InvalidArgument, an image that names no
-// registry host, is not shown: the form's problems say so already.
-export const IMAGE_FOLDERS: Meanings = {
-  [Code.FailedPrecondition]: "Can't read the image.",
-};
-
-export const UPDATE_WORKLOAD: Meanings = {
-  [Code.InvalidArgument]: "The cluster refused the definition.",
-  [Code.NotFound]: CONTAINER_GONE,
-  [Code.Unavailable]: CANT_SAVE_NOW,
-};
 
 // WorkloadsService.Stop, Start and Restart. Restart's FailedPrecondition
 // message says that the container is stopped.

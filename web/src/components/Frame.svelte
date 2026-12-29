@@ -6,7 +6,6 @@
   import type { Clients } from "../lib/api";
   import { Call, type FirstPassword, type Session } from "../lib/call.svelte";
   import { clusterHealth } from "../lib/health";
-  import { setGuardLeaving, type LeaveGuard } from "../lib/leaving";
   import { parseRoute } from "../lib/route";
   import OpenBanner from "./OpenBanner.svelte";
   import type { ClusterStore } from "../lib/state.svelte";
@@ -15,7 +14,6 @@
   import Image from "../routes/Image.svelte";
   import Images from "../routes/Images.svelte";
   import NodeDetail from "../routes/NodeDetail.svelte";
-  import NewWorkload from "../routes/NewWorkload.svelte";
   import Nodes from "../routes/Nodes.svelte";
   import Overview from "../routes/Overview.svelte";
   import Settings from "../routes/Settings.svelte";
@@ -43,26 +41,8 @@
   } = $props();
 
   let hash = $state(location.hash);
-  // The guard of the page showing, if it holds work that leaving would lose
-  // (lib/leaving.ts).
-  let guard: LeaveGuard | null = null;
-  setGuardLeaving((g) => {
-    guard = g;
-    return () => {
-      if (guard === g) guard = null;
-    };
-  });
   onMount(() => {
-    // A hashchange fires after the change, so the hash may be back already,
-    // or have moved on to what Frame follows: then there is nothing to ask.
-    // When the page's guard says to stay, the hash that names the page comes
-    // back, with no new entry in the history.
     const follow = (): void => {
-      if (location.hash === hash) return;
-      if (guard !== null && !guard()) {
-        history.replaceState(history.state, "", hash);
-        return;
-      }
       hash = location.hash;
     };
     addEventListener("hashchange", follow);
@@ -70,11 +50,6 @@
   });
 
   const route = $derived(parseRoute(hash));
-  // The Containers area: the list, a container's page, and the new
-  // container's.
-  const inWorkloads = $derived(
-    route.page === "workloads" || route.page === "workload" || route.page === "workload-new",
-  );
   const health = $derived(clusterHealth(store, workloads.view));
 
   const logoutCall = new Call();
@@ -107,7 +82,7 @@
   <nav class="side" aria-label="Areas">
     <a href="#/" aria-current={route.page === "overview" ? "page" : undefined}>Overview</a>
     <a href="#/nodes" aria-current={route.page === "nodes" || route.page === "node" ? "page" : undefined}>Nodes</a>
-    <a href="#/containers" aria-current={inWorkloads ? "page" : undefined}>Containers</a>
+    <a href="#/containers" aria-current={route.page === "workloads" || route.page === "workload" ? "page" : undefined}>Containers</a>
     <a href="#/images" aria-current={route.page === "images" || route.page === "image" ? "page" : undefined}>Images</a>
     <a href="#/storage" aria-current={route.page === "storage" ? "page" : undefined}>Storage</a>
     <a href="#/doctor" aria-current={route.page === "doctor" ? "page" : undefined}>Doctor</a>
@@ -138,8 +113,6 @@
       {#key route.name}
         <Workload view={workloads.view} workloads={clients.workloads} secrets={clients.secrets} {store} name={route.name} />
       {/key}
-    {:else if route.page === "workload-new"}
-      <NewWorkload view={workloads.view} workloads={clients.workloads} secrets={clients.secrets} {store} />
     {:else if route.page === "images"}
       <Images images={clients.images} />
     {:else if route.page === "image"}

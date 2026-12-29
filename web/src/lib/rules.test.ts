@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newPasswordProblem, setupCodeProblem } from "./rules";
+import { newPasswordProblem, secretValueProblem, setupCodeProblem } from "./rules";
 
 describe("setupCodeProblem", () => {
   it("accepts eight characters, in either case", () => {
@@ -34,5 +34,13 @@ describe("newPasswordProblem", () => {
 
   it("refuses two different entries", () => {
     expect(newPasswordProblem("12345678", "12345679")).toBe("The two passwords differ.");
+  });
+});
+
+describe("secretValueProblem", () => {
+  it("accepts 1 byte to 64 KiB, and nothing else", () => {
+    expect([secretValueProblem(1), secretValueProblem(65536)]).toEqual([null, null]);
+    expect(secretValueProblem(0)).toBe("The value is empty.");
+    expect(secretValueProblem(65537)).toBe("The value is over 64 KiB.");
   });
 });

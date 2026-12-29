@@ -7,7 +7,6 @@ type Route =
   | { page: "node"; id: string }
   | { page: "workloads" }
   | { page: "workload"; name: string }
-  | { page: "workload-new" }
   | { page: "images" }
   | { page: "image"; repository: string }
   | { page: "storage" }
@@ -24,9 +23,6 @@ export function parseRoute(hash: string): Route {
   if (path === "/doctor") return { page: "doctor" };
   if (path === "/settings") return { page: "settings" };
   if (path === "/containers") return { page: "workloads" };
-  // No container is called "new" (public.proto, WorkloadsService), so this
-  // path is never a container's.
-  if (path === "/containers/new") return { page: "workload-new" };
   const node = /^\/nodes\/([^/]+)$/.exec(path);
   if (node?.[1] !== undefined) {
     const id = decodedOrNull(node[1]);

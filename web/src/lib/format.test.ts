@@ -32,7 +32,6 @@ import {
   gpu,
   machine,
   percent,
-  nodePlatform,
   platformText,
   priorityChoices,
   priorityName,
@@ -422,12 +421,6 @@ describe("platformText", () => {
     expect(platformText(create(WorkloadPlatformSchema, { os: "linux", arch: "arm64", variant: "v8" }))).toBe(
       "linux/arm64/v8",
     );
-  });
-});
-
-describe("nodePlatform", () => {
-  it("writes a node's system and architecture as an image's platforms name them", () => {
-    expect(nodePlatform(create(NodeFactsSchema, { os: "darwin", arch: "amd64" }))).toBe("darwin/amd64");
   });
 });
 

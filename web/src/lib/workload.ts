@@ -1,12 +1,9 @@
 // What a container's rows on the nodes and its node list add up to, for the
-// Containers list, a container's page and its editor (spec §5.10), and which
-// nodes can run it.
+// Containers list and a container's page (spec §5.10).
 
-import type { Node, ClusterCopy, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
+import type { ClusterCopy, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
-import { CLUSTER, type FormFields } from "./draft.svelte";
 import { removedNode, unknownNode, workloadStateName } from "./format";
-import type { HeldNode } from "./state.svelte";
 import type { HeldWorkload } from "./workloads.svelte";
 
 // How many nodes run the container.
@@ -50,14 +47,6 @@ export function ifNodeGoesDown(w: HeldWorkload): string {
   return `if ${which} goes down: ${spares.length === 0 ? "nowhere to go" : spares.join(", ")}`;
 }
 
-// The few words the page says a node can't run a container in, which the
-// leader's reasons, shortened, and the node picker share: a node that is not
-// Linux, and one without some of the devices the container uses.
-const NEEDS_LINUX = "needs Linux";
-function lacking(shares: readonly string[]): string {
-  return `no ${shares.join(", ")}`;
-}
-
 // The leader's reason that a node does not run a container (internal/
 // placement, whyNotEligible and whyNotChosen), in the page's few words where
 // the leader's are long; any other as the leader gives it. The texts matched
@@ -66,45 +55,12 @@ export function shortReason(reason: string): string {
   // Another container of its group is the reason: "<name>: <reason>".
   const [, member, theirs] = /^([a-z0-9-]+): (.+)$/.exec(reason) ?? [];
   if (member !== undefined && theirs !== undefined) return `${member}: ${shortReason(theirs)}`;
-  if (reason === "can't run here: containers run on Linux nodes only, for now") return NEEDS_LINUX;
+  if (reason === "can't run here: containers run on Linux nodes only, for now") return "needs Linux";
   const device = /^doesn't have the device (.+)$/.exec(reason)?.[1];
-  if (device !== undefined) return lacking([device]);
+  if (device !== undefined) return `no ${device}`;
   const build = /^can't run here: the image has no (.+) build$/.exec(reason)?.[1];
   if (build !== undefined) return `no ${build} build`;
   return reason;
-}
-
-// Whether a device shared under share is plugged in on the node. A share
-// whose device is unplugged, or whose node is gone, has a row with no device.
-export function hasDevice(node: Pick<HeldNode, "devices">, share: string): boolean {
-  return node.devices.some((d) => d.device !== undefined && d.share === share);
-}
-
-// Why the node can't run a container that uses devices, the shares named, in
-// the page's few words; empty when it can. The node picker asks it of the
-// facts the page holds: a node that is not Linux, and one without every
-// device used plugged in. The leader's placement stays the authority, which
-// also weighs the image's platforms, ports, and devices in use.
-export function whyCannotRun(node: Pick<HeldNode, "facts" | "devices">, devices: readonly string[]): string {
-  if (node.facts.os !== "linux") return NEEDS_LINUX;
-  const missing = devices.filter((share) => !hasDevice(node, share));
-  return missing.length === 0 ? "" : lacking(missing);
-}
-
-// Why a container can't have a Cluster folder as its fields stand, in the
-// page's few words, as the server words it; empty when it can: it runs one
-// copy. The folder's copies are kept on the store nodes, wherever the
-// container runs.
-export function whyNotCluster(fields: Pick<FormFields, "allNodes" | "copies">): string {
-  return fields.allNodes || fields.copies !== 1 ? "Cluster needs one copy" : "";
-}
-
-// What the form says under its folders while one is Cluster and can't be
-// kept as the fields stand (whyNotCluster); empty otherwise. The server's
-// answer gives the same words as a problem of the fields, which the editor
-// leaves to the form, so as not to say it twice.
-export function clusterCannot(fields: Pick<FormFields, "allNodes" | "copies" | "folders">): string {
-  return fields.folders.some((f) => f.keptOn === CLUSTER) ? whyNotCluster(fields) : "";
 }
 
 // One Cluster folder of a container, and each node's copy of it.
@@ -166,17 +122,11 @@ export function waitsForItsNode(fields: WorkloadFields, on: WorkloadOnNode): boo
   return !fields.allNodes && fields.failover === Failover.STAY && on.state === WorkloadState.OFFLINE;
 }
 
-// The IDs of a container's node list that name none of the APPROVED nodes,
-// in its order: the editor shows each checked, to be taken out.
-export function listedUnnamed(ids: readonly string[], approved: readonly Pick<Node, "id">[]): string[] {
-  return ids.filter((id) => !approved.some((n) => n.id === id));
-}
-
 // What the page calls an ID of a container's node list that names none of
 // the APPROVED nodes it has. Where the leader found it removed (the
 // container's removedNodes, spec §5.5), a removed node. Otherwise the page
 // cannot tell what it names: a node approved since the node stream last
-// spoke, a pending node or a mistyped ID typed on the File tab. So it gives
+// spoke, a pending node or a mistyped ID in the file. So it gives
 // the ID alone.
 export function unnamedNode(id: string, removedNodes: readonly string[]): string {
   return removedNodes.includes(id) ? removedNode(id) : unknownNode(id);
