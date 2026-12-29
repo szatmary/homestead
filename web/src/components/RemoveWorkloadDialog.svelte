@@ -1,8 +1,8 @@
 <!-- Removes a container: every node then stops it and removes it. It names
      the container and the number of nodes running it. A container with
      Local or Cluster folders, or secrets, offers to delete them too: its
-     folders on every node, and the secrets no other container names. Without
-     the box ticked, they stay. -->
+     folders on every node, and the secrets no other container and no recipe
+     uses. Without the box ticked, they stay. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import type { WorkloadsService } from "../gen/homestead/v1/public_pb";

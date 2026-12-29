@@ -17,7 +17,8 @@ import (
 // secretsService is SecretsService: the values the cluster keeps sealed
 // (spec §8). No call returns one.
 type secretsService struct {
-	node Node
+	node    Node
+	secrets *recipeSecrets
 }
 
 // Set has the node put the value in the KV, and then writes the record that
@@ -66,13 +67,13 @@ func storeValues(ctx context.Context, node Node, values map[string][]byte) ([]st
 	return recs, nil
 }
 
-// Delete deletes the secret, only if it exists and no container names it:
-// the checks and the delete are one step under the node's write lock, as a
-// container's save checks that the secrets it names exist. Intake does not
+// Delete deletes the secret, only if it exists and nothing uses it
+// (secretUsers): the checks and the delete are one step under the node's
+// write lock, as a container's save checks that the secrets it names exist. Intake does not
 // check a deletion's name, so Delete applies the rule of secret names itself
 // (records.CheckSecretName, whose error wraps records.ErrInvalidName, which
 // codes maps).
-func (s secretsService) Delete(_ context.Context, req *pb.SecretsServiceDeleteRequest) (*pb.SecretsServiceDeleteResponse, error) {
+func (s secretsService) Delete(ctx context.Context, req *pb.SecretsServiceDeleteRequest) (*pb.SecretsServiceDeleteResponse, error) {
 	name := req.GetName()
 	if err := records.CheckSecretName(name); err != nil {
 		return nil, err
@@ -80,18 +81,20 @@ func (s secretsService) Delete(_ context.Context, req *pb.SecretsServiceDeleteRe
 	if err := callersSecret(name); err != nil {
 		return nil, err
 	}
-	err := s.node.DeleteIf(records.SecretKey(name), func(_ store.Record, ok bool) error {
-		if !ok {
-			return connect.Errorf(connect.CodeNotFound, "api: no secret is called %q", name)
-		}
-		ws, err := records.Workloads(s.node.Store())
-		if err != nil {
-			return err
-		}
-		if users := secretUsers(ws, name); len(users) > 0 {
-			return connect.Errorf(connect.CodeFailedPrecondition, "used by %s", strings.Join(users, ", "))
-		}
-		return nil
+	err := s.secrets.deleting(ctx, func(uses recipeUses) error {
+		return s.node.DeleteIf(records.SecretKey(name), func(_ store.Record, ok bool) error {
+			if !ok {
+				return connect.Errorf(connect.CodeNotFound, "api: no secret is called %q", name)
+			}
+			users, err := secretUsers(s.node.Store(), name, "", uses)
+			if err != nil {
+				return err
+			}
+			if len(users) > 0 {
+				return connect.Errorf(connect.CodeFailedPrecondition, "used by %s", strings.Join(users, ", "))
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		return nil, err

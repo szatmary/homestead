@@ -105,7 +105,8 @@ func recipesFixture(t *testing.T, stub *recipeServicesStub) recipesService {
 	if err := n.Write(rec.Key, rec.Value); err != nil {
 		t.Fatal(err)
 	}
-	return recipesService{node: n, recipes: recipesOver(t, stub), port: "7443"}
+	served := recipesOver(t, stub)
+	return recipesService{node: n, recipes: served, port: "7443", secrets: &recipeSecrets{recipes: served}}
 }
 
 // recipesOver is Recipes over stub, served.

@@ -16,6 +16,7 @@
 //   - mcp.go: serving MCP, whose tools call the API so;
 //   - setup.go, authsvc.go, tokens.go, sshkeys.go, settings.go, cluster.go, nodes.go, secrets.go,
 //     networkfolders.go, images.go, recipes.go, workloads.go: one service each;
+//   - secretusers.go: what uses a secret, so that none in use is deleted;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
 //   - watch.go: NodesService.Watch, and the events between two views;
 //     and how every Watch waits for its next look at its view;
@@ -232,12 +233,13 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterSSHKeyServiceHandler(rpc, sshKeyService{node: cfg.Node})
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
-	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
+	secrets := &recipeSecrets{recipes: cfg.Recipes}
+	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node, secrets: secrets})
 	pbconnect.RegisterNetworkFoldersServiceHandler(rpc, networkFoldersService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
 	images := imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port, recipes: cfg.Recipes, oldImages: cfg.OldImages, removeOldImages: cfg.RemoveOldImages}
-	workloads := workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log}
+	workloads := workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log, secrets: secrets}
 	pbconnect.RegisterImagesServiceHandler(rpc, images)
-	pbconnect.RegisterRecipesServiceHandler(rpc, recipesService{node: cfg.Node, recipes: cfg.Recipes, port: cfg.Port, images: images, workloads: workloads})
+	pbconnect.RegisterRecipesServiceHandler(rpc, recipesService{node: cfg.Node, recipes: cfg.Recipes, port: cfg.Port, images: images, workloads: workloads, secrets: secrets})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloads)
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))

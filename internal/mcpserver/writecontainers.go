@@ -13,7 +13,7 @@ import (
 
 func (s *server) addContainerWriteTools(m *mcp.Server) {
 	add(m, writes("create_container", "Store a new container, which the cluster then places on nodes and starts. Check its file with check_container_file first. The secrets it names must exist: a person sets them.", hints{again: true, outside: true}), s.createContainer)
-	add(m, writes("update_container", "Replace a container's whole file. Send the version and the file that get_container gave, the file with your change and each NAME="+quadlet.Hidden+" kept, which stands for the stored value. A container changed since is refused: read it again. A secret that the old file names and the new one doesn't is deleted for good, unless another container names it.", hints{destroys: true, again: true, outside: true}), s.updateContainer)
+	add(m, writes("update_container", "Replace a container's whole file. Send the version and the file that get_container gave, the file with your change and each NAME="+quadlet.Hidden+" kept, which stands for the stored value. A container changed since is refused: read it again. A secret that the old file names and the new one doesn't is deleted for good, unless another container or a recipe uses it.", hints{destroys: true, again: true, outside: true}), s.updateContainer)
 	add(m, writes("start_container", "Start a container that was stopped. list_containers shows how it comes up.", hints{again: true, outside: true}), s.startContainer)
 	add(m, writes("stop_container", "Stop every copy of a container, until start_container. It keeps its nodes, folders and logs.", hints{destroys: true, again: true}), s.stopContainer)
 	add(m, writes("restart_container", "Restart each copy of a container once.", hints{destroys: true, outside: true}), s.restartContainer)
@@ -55,7 +55,7 @@ type updateContainerIn struct {
 
 type updateContainerOut struct {
 	Version   string   `json:"version" jsonschema:"of the file, as stored now"`
-	Dropped   []string `json:"secrets_no_longer_named" jsonschema:"the secrets that the old file named and the new one doesn't: each was deleted, unless another container names it"`
+	Dropped   []string `json:"secrets_no_longer_named" jsonschema:"the secrets that the old file named and the new one doesn't: each was deleted, unless another container or a recipe uses it"`
 	Ignored   []string `json:"ignored" jsonschema:"the lines of the file that Homestead ignores, and why"`
 	Truncated string   `json:"truncated,omitempty" jsonschema:"what was left out to keep the answer short"`
 }
@@ -172,7 +172,7 @@ func (s *server) moveContainer(ctx context.Context, in moveContainerIn) (doneOut
 
 type removeContainerIn struct {
 	Name       string `json:"name" jsonschema:"the container's name"`
-	DeleteData bool   `json:"delete_data,omitempty" jsonschema:"also delete, for good, its Local and Cluster folders on every node and the secrets that no other container names; false by default"`
+	DeleteData bool   `json:"delete_data,omitempty" jsonschema:"also delete, for good, its Local and Cluster folders on every node and the secrets that no other container and no recipe uses; false by default"`
 }
 
 func (s *server) removeContainer(ctx context.Context, in removeContainerIn) (doneOut, error) {
@@ -180,7 +180,7 @@ func (s *server) removeContainer(ctx context.Context, in removeContainerIn) (don
 		return doneOut{}, err
 	}
 	if in.DeleteData {
-		return doneOut{in.Name + " is removed, with its Local and Cluster folders and the secrets that no other container names."}, nil
+		return doneOut{in.Name + " is removed, with its Local and Cluster folders and the secrets that no other container and no recipe uses."}, nil
 	}
 	return doneOut{in.Name + " is removed. Its Local and Cluster folders and its secrets stay."}, nil
 }

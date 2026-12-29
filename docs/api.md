@@ -176,7 +176,7 @@ No call returns a secret's value.
 | Method                       | Access | Does                                                     |
 | ---------------------------- | ------ | -------------------------------------------------------- |
 | `SecretsService/Set`         | write  | Stores a secret under a name. Refuses an empty value.    |
-| `SecretsService/Delete`      | write  | Deletes a secret that no container names.                |
+| `SecretsService/Delete`      | write  | Deletes a secret that no container or recipe uses.       |
 | `SecretsService/ListNames`   | read   | Lists the secrets' names.                                |
 
 ### NetworkFoldersService: folders shared with containers
@@ -249,8 +249,11 @@ file's line `Secret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN`.
   as the container. A secret the file names must exist, or come with a
   value.
 - Saving a container that no longer names a secret deletes the secret, in
-  the same write, when no other container names it. So does removing a
-  container with its data.
+  the same write, when no other container names it and no recipe is fetched
+  with it. So does removing a container with its data.
+- When only the recipes can tell whether a secret is still used, and they
+  can't be read, such a call is `unavailable`, and changes nothing. So is
+  `SecretsService/Delete`.
 
 A container can also get a secret as a read-only file: the file's line
 `Secret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0400`.

@@ -45,7 +45,8 @@ type workloadsService struct {
 	logs func(ctx context.Context, node uuid.UUID, name string, tail uint32, follow bool, send func([]*pb.LogLine) error) error
 	// readKept reads a page of a container's kept logs (Config.KeptLogs).
 	readKept func(ctx context.Context, req *pb.LogReadRequest) (*pb.LogReadResponse, error)
-	log      *slog.Logger // Config.Log
+	log      *slog.Logger   // Config.Log
+	secrets  *recipeSecrets // has a save and a Remove delete no secret in use
 }
 
 // Create stores the container's definition, with the new values of its
@@ -76,7 +77,7 @@ func (s workloadsService) Create(ctx context.Context, req *pb.WorkloadsServiceCr
 	if err != nil {
 		return nil, err
 	}
-	stamp, err := s.save(name, def, values, func(st *store.Store) ([]byte, []quadlet.SecretUse, error) {
+	stamp, err := s.save(ctx, name, def, values, func(st *store.Store) ([]byte, []quadlet.SecretUse, error) {
 		return value, nil, nameFree(st, name)
 	})
 	if err != nil {
@@ -131,7 +132,7 @@ func (s workloadsService) Update(ctx context.Context, req *pb.WorkloadsServiceUp
 	if err != nil {
 		return nil, err
 	}
-	stamp, err := s.save(name, def, values, func(st *store.Store) ([]byte, []quadlet.SecretUse, error) {
+	stamp, err := s.save(ctx, name, def, values, func(st *store.Store) ([]byte, []quadlet.SecretUse, error) {
 		current, ok, err := records.WorkloadNamed(st, name)
 		switch {
 		case err != nil:
@@ -248,29 +249,33 @@ func namesSecret(uses []quadlet.SecretUse, name string) bool {
 // key, returns no error, and def names no network folder and no secret that is
 // missing (networkFoldersExist, secretsExist). next returns the record's new
 // value, and the secrets that the definition def replaces names, none for a new
-// container: each that def does not name, and no other container names, is
-// deleted in the same write (unusedSecrets). It returns the stamp of the
-// container's record: its version.
-func (s workloadsService) save(name string, def quadlet.Definition, values []store.Record, next func(st *store.Store) (value []byte, was []quadlet.SecretUse, err error)) (hlc.Stamp, error) {
-	stamps, err := s.node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
-		value, was, err := next(st)
-		if err != nil {
-			return nil, err
-		}
-		if err := networkFoldersExist(st, def.Network); err != nil {
-			return nil, err
-		}
-		if err := secretsExist(st, def.Secrets, values); err != nil {
-			return nil, err
-		}
-		unused, err := unusedSecrets(st, name, was, def.Secrets)
-		if err != nil {
-			return nil, err
-		}
-		// The values come before the container, and the deletions after it:
-		// a node that takes the records in turn never has the container name
-		// a secret it lacks.
-		return slices.Concat(values, []store.Record{{Key: records.WorkloadKey(name), Value: value}}, unused), nil
+// container: each that def does not name, and nothing else uses, is deleted
+// in the same write (unusedSecrets). It returns the stamp of the container's
+// record: its version. It may call next twice (recipeSecrets.deleting).
+func (s workloadsService) save(ctx context.Context, name string, def quadlet.Definition, values []store.Record, next func(st *store.Store) (value []byte, was []quadlet.SecretUse, err error)) (hlc.Stamp, error) {
+	var stamps []hlc.Stamp
+	err := s.secrets.deleting(ctx, func(uses recipeUses) (err error) {
+		stamps, err = s.node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
+			value, was, err := next(st)
+			if err != nil {
+				return nil, err
+			}
+			if err := networkFoldersExist(st, def.Network); err != nil {
+				return nil, err
+			}
+			if err := secretsExist(st, def.Secrets, values); err != nil {
+				return nil, err
+			}
+			unused, err := unusedSecrets(st, name, was, def.Secrets, uses)
+			if err != nil {
+				return nil, err
+			}
+			// The values come before the container, and the deletions after
+			// it: a node that takes the records in turn never has the
+			// container name a secret it lacks.
+			return slices.Concat(values, []store.Record{{Key: records.WorkloadKey(name), Value: value}}, unused), nil
+		})
+		return err
 	})
 	if err != nil {
 		return hlc.Stamp{}, err
@@ -298,7 +303,7 @@ func networkFoldersExist(st *store.Store, network []quadlet.NetworkFolder) error
 // secretsExist returns InvalidArgument if a secret of uses is neither in st
 // nor among values, the records of the new values written with it. It is
 // checked with the write, under the node's write lock, as SecretsService's
-// Delete checks that no container names the secret it deletes.
+// Delete checks that nothing uses the secret it deletes.
 func secretsExist(st *store.Store, uses []quadlet.SecretUse, values []store.Record) error {
 	for _, u := range uses {
 		k := records.SecretKey(u.Name)
@@ -316,54 +321,6 @@ func secretsExist(st *store.Store, uses []quadlet.SecretUse, values []store.Reco
 	return nil
 }
 
-// unusedSecrets returns the deletions of the secrets in st that was, the
-// secrets the definition of the container name named, names and now, those
-// of what replaces it, does not, and that no other container names: the
-// clean-up of a secret goes with the write that drops its last use, as a
-// container's folders go with it.
-func unusedSecrets(st *store.Store, name string, was, now []quadlet.SecretUse) ([]store.Record, error) {
-	var dropped []string
-	for _, u := range was {
-		if !namesSecret(now, u.Name) && !slices.Contains(dropped, u.Name) {
-			dropped = append(dropped, u.Name)
-		}
-	}
-	if len(dropped) == 0 {
-		return nil, nil
-	}
-	ws, err := records.Workloads(st)
-	if err != nil {
-		return nil, err
-	}
-	var deletions []store.Record
-	for _, secret := range dropped {
-		if slices.ContainsFunc(secretUsers(ws, secret), func(user string) bool { return user != name }) {
-			continue
-		}
-		k := records.SecretKey(secret)
-		_, ok, err := st.Get(k)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
-			deletions = append(deletions, store.Record{Key: k, Deleted: true})
-		}
-	}
-	return deletions, nil
-}
-
-// secretUsers returns the names of the containers among ws that name the
-// secret name, in the order of ws.
-func secretUsers(ws []records.Workload, name string) []string {
-	var users []string
-	for _, w := range ws {
-		if namesSecret(w.Secrets, name) {
-			users = append(users, w.Name)
-		}
-	}
-	return users
-}
-
 // errChanged is an Update at a version the container has left.
 var errChanged = connect.NewError(connect.CodeAborted, "this container changed since you opened it")
 
@@ -377,15 +334,12 @@ func noContainer(name string) error {
 // check and the delete are one step under the node's write lock. Its Local
 // folders and its secrets stay; with delete_data, its folders are marked for
 // deletion on every node (an erase record of the container's creation), and
-// the secrets that no other container names are deleted with its record
-// (unusedSecrets). The mark is written first: no node then sees a container
-// made again under the name without it, and takes the folders it deletes.
-// If the container then can't be deleted, the mark is taken back.
-func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
+// the secrets that nothing else uses are deleted with its record
+// (removeWithData).
+func (s workloadsService) Remove(ctx context.Context, req *pb.WorkloadsServiceRemoveRequest) (*pb.WorkloadsServiceRemoveResponse, error) {
 	name := req.GetName()
-	key := records.WorkloadKey(name)
 	if !req.GetDeleteData() {
-		if err := s.node.DeleteIf(key, func(_ store.Record, ok bool) error {
+		if err := s.node.DeleteIf(records.WorkloadKey(name), func(_ store.Record, ok bool) error {
 			if !ok {
 				return noContainer(name)
 			}
@@ -395,12 +349,29 @@ func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemo
 		}
 		return &pb.WorkloadsServiceRemoveResponse{}, nil
 	}
-	w, ok, err := records.WorkloadNamed(s.node.Store(), name)
-	if err != nil {
+	if err := s.secrets.deleting(ctx, func(uses recipeUses) error { return s.removeWithData(name, uses) }); err != nil {
 		return nil, err
 	}
+	return &pb.WorkloadsServiceRemoveResponse{}, nil
+}
+
+// removeWithData marks the folders of the container name for deletion, and
+// then deletes its record, with the secrets that nothing else uses, uses
+// being the recipes' (unusedSecrets). The mark is written first: no node
+// then sees a container made again under the name without it, and takes the
+// folders it deletes. If the container then can't be deleted, the mark is
+// taken back. Whether the recipes must be read is found before the mark, so
+// that a call they fail writes nothing.
+func (s workloadsService) removeWithData(name string, uses recipeUses) error {
+	w, ok, err := records.WorkloadNamed(s.node.Store(), name)
+	if err != nil {
+		return err
+	}
 	if !ok {
-		return nil, noContainer(name)
+		return noContainer(name)
+	}
+	if _, err := unusedSecrets(s.node.Store(), name, w.Secrets, nil, uses); err != nil {
+		return err
 	}
 	mark := records.EraseKey(name, w.Created)
 	value, err := records.EraseValue(w.Created)
@@ -408,7 +379,7 @@ func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemo
 		err = s.node.Write(mark, value)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("container %s is not removed: its folders can't be marked for deletion: %w", name, err)
+		return fmt.Errorf("container %s is not removed: its folders can't be marked for deletion: %w", name, err)
 	}
 	_, err = s.node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
 		now, ok, err := records.WorkloadNamed(st, name)
@@ -420,19 +391,19 @@ func (s workloadsService) Remove(_ context.Context, req *pb.WorkloadsServiceRemo
 		case !now.Created.Equal(w.Created):
 			return nil, errChanged
 		}
-		unused, err := unusedSecrets(st, name, now.Secrets, nil)
+		unused, err := unusedSecrets(st, name, now.Secrets, nil, uses)
 		if err != nil {
 			return nil, err
 		}
-		return append([]store.Record{{Key: key, Deleted: true}}, unused...), nil
+		return append([]store.Record{{Key: records.WorkloadKey(name), Deleted: true}}, unused...), nil
 	})
 	if err != nil {
 		if undo := s.node.Delete(mark); undo != nil {
-			return nil, errors.Join(err, fmt.Errorf("container %s's folders stay marked for deletion: %w", name, undo))
+			return errors.Join(err, fmt.Errorf("container %s's folders stay marked for deletion: %w", name, undo))
 		}
-		return nil, err
+		return err
 	}
-	return &pb.WorkloadsServiceRemoveResponse{}, nil
+	return nil
 }
 
 // Stop has no node run the container, until Start.

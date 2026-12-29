@@ -38,6 +38,49 @@ func (c *Cluster) built(t *testing.T, owner *Node, name, commit string) *pb.Reci
 	return got
 }
 
+// A secret that a recipe is fetched with outlives the last container that
+// names it, asked through a worker, and goes once neither uses it.
+func TestARecipesSecretOutlivesItsContainer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, _, _, w := builderCluster(t)
+		c.servesRecipes(t, w)
+		api := c.publicAPI(t, browserAddr, w)
+		file := &pb.WorkloadSource{Source: &pb.WorkloadSource_File{File: "[Container]\nImage=docker.io/library/busybox:1.37\nSecret=git-key,type=env,target=KEY\n"}}
+		source := func(url, secret string) {
+			t.Helper()
+			if _, err := api.recipes.SetSource(t.Context(), &pb.RecipesServiceSetSourceRequest{Name: "team/app", Url: url, Secret: secret}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		removed := func(values map[string][]byte) []string {
+			t.Helper()
+			if _, err := api.workloads.Create(t.Context(), &pb.WorkloadsServiceCreateRequest{Name: "app1", Source: file, SecretValues: values}); err != nil {
+				t.Fatal(err)
+			}
+			if values != nil {
+				source("https://git.example/team/app", "git-key")
+			}
+			if _, err := api.workloads.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "app1", DeleteData: true}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := api.secrets.ListNames(t.Context(), &pb.SecretsServiceListNamesRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got.GetNames()
+		}
+		if got := removed(map[string][]byte{"git-key": []byte("v")}); !slices.Equal(got, []string{"git-key"}) {
+			t.Errorf("the secrets after Remove = %q, want the recipe's kept", got)
+		}
+		_, err := api.secrets.Delete(t.Context(), &pb.SecretsServiceDeleteRequest{Name: "git-key"})
+		wantCode(t, "Delete of the recipe's secret", err, connect.CodeFailedPrecondition)
+		source("", "")
+		if got := removed(nil); len(got) != 0 {
+			t.Errorf("the secrets after Remove, with the recipe hosted = %q, want none", got)
+		}
+	})
+}
+
 func TestPushBuildsImage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := builderCluster(t)

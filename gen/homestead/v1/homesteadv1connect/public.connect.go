@@ -1602,7 +1602,10 @@ type SecretsServiceClient interface {
 	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
 	// name; PermissionDenied for a name under "system/"; NotFound when no
 	// secret has the name; FailedPrecondition, "used by X, Y", naming the
-	// containers that name the secret, sorted, when any does.
+	// containers that name the secret, sorted, when any does, or else, "used
+	// by the recipe X, the recipe Y", the recipes that are fetched with it;
+	// Unavailable, and nothing changes, when only the recipes can tell whether
+	// it is used, and they can't be read.
 	Delete(context.Context, *v1.SecretsServiceDeleteRequest) (*v1.SecretsServiceDeleteResponse, error)
 	// ListNames lists the secrets' names. Access: read.
 	ListNames(context.Context, *v1.SecretsServiceListNamesRequest) (*v1.SecretsServiceListNamesResponse, error)
@@ -1625,7 +1628,10 @@ type SecretsServiceHandler interface {
 	// Delete deletes a secret. Access: write. InvalidArgument for a malformed
 	// name; PermissionDenied for a name under "system/"; NotFound when no
 	// secret has the name; FailedPrecondition, "used by X, Y", naming the
-	// containers that name the secret, sorted, when any does.
+	// containers that name the secret, sorted, when any does, or else, "used
+	// by the recipe X, the recipe Y", the recipes that are fetched with it;
+	// Unavailable, and nothing changes, when only the recipes can tell whether
+	// it is used, and they can't be read.
 	Delete(context.Context, *v1.SecretsServiceDeleteRequest) (*v1.SecretsServiceDeleteResponse, error)
 	// ListNames lists the secrets' names. Access: read.
 	ListNames(context.Context, *v1.SecretsServiceListNamesRequest) (*v1.SecretsServiceListNamesResponse, error)
@@ -2290,7 +2296,9 @@ type WorkloadsServiceClient interface {
 	// whole file, and stores the new values of its secrets, in the same write.
 	// A container given as fields keeps every line of its file that no field
 	// names. A secret the old definition named and the new one does not is
-	// deleted in that write when no other container names it. Access: write.
+	// deleted in that write when no other container names it and no recipe is
+	// fetched with it; when that can't be told, as the recipes can't be read,
+	// the call is Unavailable, and nothing is written. Access: write.
 	// NotFound when no container has the name; Aborted, "this container
 	// changed since you opened it", when version is not the stored one, so
 	// that two people editing one container cannot silently undo each other,
@@ -2302,9 +2310,11 @@ type WorkloadsServiceClient interface {
 	// NotFound when no container has the name. With delete_data, its Local
 	// folders and its copies of Cluster folders are deleted on every node, as
 	// each can, and a container made again with the name never finds them;
-	// the secrets it names that no other container names are deleted with it,
-	// in the same write; Aborted if one is made as it is removed. Without,
-	// they stay, and a container made again with the name finds them.
+	// the secrets it names that no other container names, and no recipe is
+	// fetched with, are deleted with it, in the same write; Aborted if one is
+	// made as it is removed; Unavailable, and nothing is removed, when a secret
+	// would be deleted and the recipes can't be read. Without, they stay, and
+	// a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Stop stops every copy of a container, until Start, whatever restarts,
 	// leads or changes the definition meanwhile. A node that missed the call,
@@ -2452,7 +2462,9 @@ type WorkloadsServiceHandler interface {
 	// whole file, and stores the new values of its secrets, in the same write.
 	// A container given as fields keeps every line of its file that no field
 	// names. A secret the old definition named and the new one does not is
-	// deleted in that write when no other container names it. Access: write.
+	// deleted in that write when no other container names it and no recipe is
+	// fetched with it; when that can't be told, as the recipes can't be read,
+	// the call is Unavailable, and nothing is written. Access: write.
 	// NotFound when no container has the name; Aborted, "this container
 	// changed since you opened it", when version is not the stored one, so
 	// that two people editing one container cannot silently undo each other,
@@ -2464,9 +2476,11 @@ type WorkloadsServiceHandler interface {
 	// NotFound when no container has the name. With delete_data, its Local
 	// folders and its copies of Cluster folders are deleted on every node, as
 	// each can, and a container made again with the name never finds them;
-	// the secrets it names that no other container names are deleted with it,
-	// in the same write; Aborted if one is made as it is removed. Without,
-	// they stay, and a container made again with the name finds them.
+	// the secrets it names that no other container names, and no recipe is
+	// fetched with, are deleted with it, in the same write; Aborted if one is
+	// made as it is removed; Unavailable, and nothing is removed, when a secret
+	// would be deleted and the recipes can't be read. Without, they stay, and
+	// a container made again with the name finds them.
 	Remove(context.Context, *v1.WorkloadsServiceRemoveRequest) (*v1.WorkloadsServiceRemoveResponse, error)
 	// Stop stops every copy of a container, until Start, whatever restarts,
 	// leads or changes the definition meanwhile. A node that missed the call,
@@ -3019,7 +3033,8 @@ type RecipesServiceClient interface {
 	// url, hosted by the cluster, keeping its history; it makes the recipe if
 	// there is none. A url that isn't ssh://, user@host:path or https:// with
 	// no user in it, or an SSH one with no secret, is InvalidArgument; a
-	// secret that doesn't exist is NotFound. Access: write.
+	// secret that doesn't exist is NotFound. The secret can't be deleted while
+	// the recipe is fetched with it. Access: write.
 	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
 	// Cancel ends the recipe's build that runs, and those queued after it, and
 	// returns once they have ended: each FAILED, its error "cancelled". The
@@ -3119,7 +3134,8 @@ type RecipesServiceHandler interface {
 	// url, hosted by the cluster, keeping its history; it makes the recipe if
 	// there is none. A url that isn't ssh://, user@host:path or https:// with
 	// no user in it, or an SSH one with no secret, is InvalidArgument; a
-	// secret that doesn't exist is NotFound. Access: write.
+	// secret that doesn't exist is NotFound. The secret can't be deleted while
+	// the recipe is fetched with it. Access: write.
 	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
 	// Cancel ends the recipe's build that runs, and those queued after it, and
 	// returns once they have ended: each FAILED, its error "cancelled". The

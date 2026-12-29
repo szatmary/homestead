@@ -43,6 +43,7 @@ homestead recipe build team/app
   repository is private. An HTTPS server's certificate must be publicly
   trusted. A name that only your network's mDNS knows, under `.local`, may
   not be found.
+- The secret can't be deleted while the recipe uses it.
 - Nothing polls the server: the cluster fetches `main` and the tags when you
   build.
 - An SSH server's host key is trusted at the first fetch, and one that

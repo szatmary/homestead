@@ -49,6 +49,7 @@ type recipesService struct {
 	// saves containers, with.
 	images    imagesService
 	workloads workloadsService
+	secrets   *recipeSecrets
 }
 
 // recipesCall calls the services in charge of the recipes about the recipe
@@ -189,7 +190,13 @@ func (s recipesService) Delete(ctx context.Context, req *pb.RecipesServiceDelete
 	})
 }
 
+// SetSource holds the lock of recipeSecrets, so that the secret it finds
+// isn't deleted before the recipe names it.
 func (s recipesService) SetSource(ctx context.Context, req *pb.RecipesServiceSetSourceRequest) (*pb.RecipesServiceSetSourceResponse, error) {
+	s.secrets.mu.Lock()
+	defer s.secrets.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, recipeSecretsTimeout)
+	defer cancel()
 	if err := s.checkSource(req.GetUrl(), req.GetSecret()); err != nil {
 		return nil, err
 	}
