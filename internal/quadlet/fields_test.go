@@ -985,3 +985,14 @@ func TestFieldsKeepLogsSection(t *testing.T) {
 		t.Errorf("WithoutKeepLogs = %q, want %q", got, want)
 	}
 }
+
+// A file that ends in its [Container] section takes a new variable there, and
+// not in the [Homestead] section that the same edit adds after it.
+func TestEditAddsHomesteadAfterTheContainersLines(t *testing.T) {
+	file := []byte("[Container]\nImage=docker.io/library/app1:1\n")
+	fields := Fields{Image: "docker.io/library/app1:1", Command: "run", Copies: 1, KeepLogs: true, Environment: []EnvVar{{Key: "A", Value: "1"}}}
+	got, err := FileFromFields(fields, file)
+	if want := string(file) + "Exec=run\nEnvironment=A=1\n\n[Homestead]\nKeepLogs=yes\n"; err != nil || string(got) != want {
+		t.Errorf("FileFromFields = %q, %v; want %q", got, err, want)
+	}
+}

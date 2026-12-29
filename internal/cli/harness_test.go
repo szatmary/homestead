@@ -33,6 +33,7 @@ import (
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery/discoverytest"
 	"github.com/szatmary/homestead/internal/imagebuild/imagebuildtest"
+	"github.com/szatmary/homestead/internal/mcpstdio"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/registry"
@@ -302,8 +303,7 @@ func userOf(t *testing.T, n *node) *user { return userOn(t, n.cfg.DataDir) }
 // not logged in.
 func userOn(t *testing.T, dataDir string) *user {
 	d := &dials{}
-	version := func() (string, error) { return testVersion, nil }
-	return &user{env: Env{DataDir: dataDir, ConfigDir: t.TempDir(), Version: version, Dialer: d}, dials: d}
+	return &user{env: Env{DataDir: dataDir, ConfigDir: t.TempDir(), MCP: mcpstdio.Server(testVersion), Dialer: d}, dials: d}
 }
 
 // result is what one run of the tool did.

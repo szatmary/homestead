@@ -43,6 +43,8 @@ import (
 	"io/fs"
 	"strings"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/szatmary/homestead/internal/rootfix"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -162,9 +164,12 @@ type Env struct {
 	// a command that needs the login, which fails with its error when it
 	// names none.
 	ConfigDir string
-	// Version returns the binary's Homestead version, which homestead mcp
-	// tells an assistant.
-	Version func() (string, error)
+	// MCP serves the cluster's tools, called over conn, to an assistant that
+	// writes to in and reads from out, until in ends: all of them, or only
+	// those that change nothing. homestead mcp runs it. It comes from
+	// cmd/homestead, so that homestead-fix, which runs as root by this
+	// package, holds nothing of the MCP SDK.
+	MCP func(conn *connect.Client, readOnly bool, in io.Reader, out io.Writer) error
 	// Dialer opens every connection the tool makes: to the local socket, and
 	// to the cluster.
 	Dialer transport.Dialer

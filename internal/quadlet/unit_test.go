@@ -78,7 +78,7 @@ func TestCommentInsideContinuationIsSkipped(t *testing.T) {
 	}
 }
 
-// Quadlet looks at the last backslash alone.
+// Podman 5.4.2 looks at the last backslash alone.
 func TestEscapedBackslashContinues(t *testing.T) {
 	lines, problems := parse([]byte("[S]\nA=x\\\\\nB=1\nC=y\\\nz\n"))
 	if len(problems) != 0 {
@@ -90,7 +90,7 @@ func TestEscapedBackslashContinues(t *testing.T) {
 }
 
 // A backslash that continues a line leaves nothing in its place, as in
-// Quadlet, where systemd would put a space.
+// Podman 5.4.2, where systemd and Podman 4.9 would put something.
 func TestContinuationJoinsWithNothing(t *testing.T) {
 	lines, problems := parse([]byte("[Container]\nImage=docker.io/library/\\\nbusybox\nEnvironment=A=1\\\nB=2\n"))
 	if len(problems) != 0 {

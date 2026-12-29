@@ -57,6 +57,12 @@ Config**, add this to `claude_desktop_config.json`, and start it again:
 Every node serves `/mcp` on its port, 7443, over Streamable HTTP. Any node
 does: one that doesn't store the CA sends the request to the leader.
 
+You can have the `homestead` command on a computer that isn't a node, and use
+it as above instead. Build it as the [README](../README.md#trying-it) says,
+and copy that system's `homestead` alone to the computer, in
+`/usr/local/bin`. Don't run `homestead install` there: that makes the computer
+run Homestead.
+
 1. **Make a token** on the web page, under Settings, **API tokens**, or with
    `homestead token create NAME --scope read`. With a **Read** token the
    assistant is offered only the tools that change nothing. With a **Write**
@@ -72,10 +78,13 @@ has to be set each time it starts:
 ```sh
 claude mcp add --transport http homestead https://node-a.local:7443/mcp \
   --header "Authorization: Bearer <token>"
-NODE_EXTRA_CA_CERTS=$HOME/web-ca.crt claude
+NODE_EXTRA_CA_CERTS=$HOME/Downloads/homestead-web-ca.crt claude
 ```
 
-It keeps the token, readable, in its configuration file.
+That is where most browsers put the download: if yours put it elsewhere, or you
+moved it, name that file.
+
+Claude Code keeps the token, readable, in its configuration file.
 
 - **The client must offer a post-quantum key exchange** in TLS 1.3
   ([API](api.md#tls)). Claude Code 2.1.358 on a Mac does (tried). Others
