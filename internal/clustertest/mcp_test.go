@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -34,7 +37,7 @@ var mcpCalls = []struct {
 	args   func(app string) map[string]any
 	says   string
 }{
-	{"list_nodes", false, noArgs, `"leader":true`},  // any node that holds the store answers it
+	{"list_nodes", false, noArgs, `"leader":true`}, // any node that holds the store answers it
 	{"list_recipes", false, noArgs, `"recipes":[`}, // the leader alone answers it
 	{"create_recipe", true, func(app string) map[string]any { return map[string]any{"name": app} }, `{`},
 }
@@ -51,6 +54,7 @@ const (
 // mcpClient is an assistant's client of MCP at one node, at browserAddr.
 type mcpClient struct {
 	t       *testing.T
+	ctx     context.Context // the requests end with it
 	client  *http.Client
 	url     string
 	version string
@@ -67,7 +71,7 @@ func (c *Cluster) mcpAt(t *testing.T, n *Node, version, token string) *mcpClient
 		t.Fatal(err)
 	}
 	t.Cleanup(client.CloseIdleConnections)
-	m := &mcpClient{t: t, client: client, url: "https://" + n.addr + api.MCPPath, version: version, header: http.Header{}}
+	m := &mcpClient{t: t, ctx: t.Context(), client: client, url: "https://" + n.addr + api.MCPPath, version: version, header: http.Header{}}
 	if token != "" {
 		m.header.Set("Authorization", "Bearer "+token)
 	}
@@ -85,7 +89,7 @@ func (m *mcpClient) with(key, value string) *mcpClient {
 // post posts body, as a request of method, and for a tool's call, of the
 // tool name, and returns the answer.
 func (m *mcpClient) post(method, name string, body []byte) (answer, error) {
-	req, err := http.NewRequestWithContext(m.t.Context(), http.MethodPost, m.url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(m.ctx, http.MethodPost, m.url, bytes.NewReader(body))
 	if err != nil {
 		return answer{}, err
 	}
@@ -456,6 +460,81 @@ func TestMCPCallEndsAcrossARoleChange(t *testing.T) {
 		close(release)
 		if built := c.built(t, a, "team/app", commit); built.GetState() != pb.RecipeBuild_STATE_BUILT {
 			t.Errorf("the build = %v, want it built", built)
+		}
+	})
+}
+
+// build_recipe hears that its build is queued, and what it prints, while the
+// build runs, at the leader and through a worker: it follows it for its time,
+// and says that the build goes on. A call that its caller cancels leaves the
+// build running too.
+func TestMCPBuildGoesOnWithoutItsCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := builderCluster(t)
+		c.servesRecipes(t, w)
+		var starts atomic.Int32
+		release := make(chan struct{})
+		b.podman.Start = func(ctx context.Context, cmd podmancmd.Command) error {
+			if _, err := io.WriteString(cmd.Stdout, fmt.Sprintf("STEP of build %d\n", starts.Add(1))); err != nil {
+				return err
+			}
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		recipes := c.recipesAt(t, a)
+		state := func() pb.RecipeBuild_State {
+			got, err := recipes.List(t.Context(), &pb.RecipesServiceListRequest{})
+			if err != nil || len(got.GetRecipes()) != 1 {
+				t.Fatalf("List = %v, %v; want one recipe", got, err)
+			}
+			return got.GetRecipes()[0].GetLastBuild().GetState()
+		}
+		// ends releases build n, which has to run on, and waits for its end.
+		ends := func(n int32) {
+			t.Helper()
+			synctest.Wait()
+			if got := starts.Load(); got != n || state() != pb.RecipeBuild_STATE_RUNNING {
+				t.Fatalf("build %d of %d is %v, want build %d to run", got, got, state(), n)
+			}
+			release <- struct{}{}
+			c.Eventually(func() bool { return state() == pb.RecipeBuild_STATE_BUILT }, fmt.Sprintf("build %d isn't built", n))
+		}
+		c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		c.Eventually(func() bool { return starts.Load() == 1 }, "the push builds nothing")
+		ends(1)
+
+		args := map[string]any{"name": "team/app"}
+		build := int32(1)
+		for _, at := range []struct {
+			name string
+			node *Node
+		}{{"leader", a}, {"worker", w}} {
+			build++
+			text, failed := c.mcpAt(t, at.node, withoutHandshake, "").call("build_recipe", args)
+			if failed || !strings.Contains(text, fmt.Sprintf("STEP of build %d", build)) || !strings.Contains(text, "The build goes on without this call") {
+				t.Errorf("build_recipe through the %s, while the build runs = %q (an error: %t); want its output so far, and that it goes on", at.name, text, failed)
+			}
+			ends(build)
+
+			build++
+			ctx, cancel := context.WithCancel(t.Context())
+			m := c.mcpAt(t, at.node, withoutHandshake, "")
+			m.ctx = ctx
+			left := make(chan error, 1)
+			go func() {
+				_, err := m.request("tools/call", map[string]any{"name": "build_recipe", "arguments": args})
+				left <- err
+			}()
+			synctest.Wait()
+			cancel()
+			if err := <-left; !errors.Is(err, context.Canceled) {
+				t.Errorf("the call cancelled through the %s = %v, want it cancelled while the build runs", at.name, err)
+			}
+			ends(build)
 		}
 	})
 }

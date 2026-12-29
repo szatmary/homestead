@@ -326,19 +326,14 @@ func TestCancelABuild(t *testing.T) {
 		commit, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
 		<-started
 		api := c.recipesAt(t, w)
-		// A queued build sends nothing until it starts or ends, so the call
-		// that asks for one doesn't return before then.
-		var queued followed
-		asked := make(chan error, 1)
-		go func() {
-			stream, err := api.Build(t.Context(), &pb.RecipesServiceBuildRequest{Name: "team/app"})
-			if err == nil {
-				defer stream.Close()
-				err = queued.receive(t, stream, "")
-			}
-			asked <- err
-		}()
-		synctest.Wait()
+		stream, err := api.Build(t.Context(), &pb.RecipesServiceBuildRequest{Name: "team/app"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		if first, err := stream.Receive(); err != nil || first.GetQueued() == nil {
+			t.Fatalf("the first message of a build = %v, %v; want it queued", first, err)
+		}
 		removals := func() (n int) {
 			for _, call := range b.podman.Calls() {
 				if strings.HasPrefix(call, "rm ") {
@@ -355,7 +350,8 @@ func TestCancelABuild(t *testing.T) {
 		if removals() <= before {
 			t.Errorf("the builder's container wasn't removed: %q", b.podman.Calls())
 		}
-		if err := <-asked; err != nil {
+		var queued followed
+		if err := queued.receive(t, stream, ""); err != nil {
 			t.Fatal(err)
 		}
 		if queued.build.GetState() != pb.RecipeBuild_STATE_FAILED || queued.build.GetError() != "cancelled" {
@@ -365,7 +361,7 @@ func TestCancelABuild(t *testing.T) {
 			t.Errorf("the build that ran = %v, want it cancelled", ran)
 		}
 		wantNoImages(t, a)
-		_, err := api.Cancel(t.Context(), &pb.RecipesServiceCancelRequest{Name: "team/app"})
+		_, err = api.Cancel(t.Context(), &pb.RecipesServiceCancelRequest{Name: "team/app"})
 		wantCode(t, "Cancel of no build", err, connect.CodeFailedPrecondition)
 		if _, err := api.Delete(t.Context(), &pb.RecipesServiceDeleteRequest{Name: "team/app"}); err != nil {
 			t.Errorf("Delete after Cancel = %v", err)
