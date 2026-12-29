@@ -6,17 +6,23 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"io"
+	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -256,6 +262,172 @@ func TestRecipesCatalog(t *testing.T) {
 	got, err = client.Get(t.Context(), &pb.RecipeServiceGetRequest{Name: "team/app"})
 	if err != nil || got.GetRecipe().GetSource() != nil {
 		t.Errorf("Get of the recipe made again = %v, %v", got, err)
+	}
+}
+
+// A fetch keeps the host key its server showed only with the source it
+// fetched from: one set meanwhile, or taken away, stays as it is. The
+// sources are read and set while a fetch waits for its server.
+func TestAFetchKeepsASourceSetMeanwhile(t *testing.T) {
+	g := gittest.New(t)
+	g.UseSSH("")
+	a := newTestNodes().start(t, uuid.New(), t.TempDir())
+	a.setClusterFolders(t, recipesFolder(a.id, 1))
+	address := serveRecipes(t, a)
+	url := "ssh://git@" + address + "/team/source"
+	eventually(t, "the recipes are served", func() bool {
+		out, err := g.Run(t.TempDir(), "ls-remote", url)
+		return err != nil && strings.Contains(out, "no such recipe")
+	})
+	g.Must(g.WorkTree(url), "push", "-q", "origin", "main")
+	client := pbconnect.NewRecipeServiceClient(connect.NewClient(connecthttp.NewTransport(testPortClient(), a.addr)))
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(key, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, meanwhile := range map[string]*pb.RecipesServiceSetSourceRequest{
+		"team/same":   nil,
+		"team/other":  {Url: "https://git.example/other", Secret: "new-key"},
+		"team/hosted": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			slow, came, answer := slowServer(t, address)
+			old := &pb.RecipesServiceSetSourceRequest{Name: name, Url: "ssh://git@" + slow + "/team/source", Secret: "old-key"}
+			set := func(req *pb.RecipesServiceSetSourceRequest) {
+				t.Helper()
+				if _, err := client.SetSource(t.Context(), req); err != nil {
+					t.Fatal(err)
+				}
+			}
+			source := func() *pb.RecipeSource {
+				t.Helper()
+				list, err := client.List(t.Context(), &pb.RecipeServiceListRequest{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range list.GetRecipes() {
+					if r.GetName() == name {
+						return r.GetSource()
+					}
+				}
+				t.Fatalf("List = %v, want %s in it", list, name)
+				return nil
+			}
+			set(old)
+			fetched := make(chan error, 1)
+			go func() {
+				_, err := client.Fetch(t.Context(), &pb.RecipeServiceFetchRequest{Name: name, SecretValue: pem.EncodeToMemory(block)})
+				fetched <- err
+			}()
+			<-came
+			if meanwhile != nil {
+				meanwhile.Name = name
+				set(meanwhile)
+			}
+			before := source()
+			answer()
+			if err := <-fetched; err != nil {
+				t.Fatal(err)
+			}
+			after := source()
+			if meanwhile == nil {
+				if after.GetHostKey() == "" || after.GetUrl() != old.GetUrl() || after.GetSecret() != "old-key" {
+					t.Errorf("the source after its first fetch = %v, want it with the host key", after)
+				}
+			} else if !proto.Equal(before, after) {
+				t.Errorf("the source set during a fetch = %v after it, want %v", after, before)
+			}
+		})
+	}
+}
+
+// slowServer is a server that takes one connection, closes came then, and
+// passes it on to address once answer is called.
+func slowServer(t *testing.T, address string) (slow string, came <-chan struct{}, answer func()) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	arrived, release := make(chan struct{}), make(chan struct{})
+	answer = sync.OnceFunc(func() { close(release) })
+	t.Cleanup(answer)
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		close(arrived)
+		<-release
+		to, err := net.Dial("tcp", address)
+		if err != nil {
+			return
+		}
+		defer to.Close()
+		go func() { _, _ = io.Copy(to, conn) }()
+		_, _ = io.Copy(conn, to)
+	}()
+	return l.Addr().String(), arrived, answer
+}
+
+// List waits for a source being written, so that it never misses one whose
+// caller is gone; and a SetSource that waited until its caller was gone
+// changes nothing.
+func TestSourcesAreReadAndWrittenInTurn(t *testing.T) {
+	// No copy is open: a call that has its turn is Unavailable.
+	s := &recipeService{clusterFolders: newClusterFolders(t.TempDir(), "", nil, slog.New(slog.DiscardHandler))}
+	ctx, leave := context.WithCancel(t.Context())
+	calls := map[string]struct {
+		call func() error
+		want connect.Code
+	}{
+		"List": {func() error { _, err := s.List(t.Context(), &pb.RecipeServiceListRequest{}); return err }, connect.CodeUnavailable},
+		"Delete": {func() error {
+			_, err := s.Delete(t.Context(), &pb.RecipesServiceDeleteRequest{Name: "app"})
+			return err
+		}, connect.CodeUnavailable},
+		"SetSource": {func() error {
+			_, err := s.SetSource(t.Context(), &pb.RecipesServiceSetSourceRequest{Name: "app"})
+			return err
+		}, connect.CodeUnavailable},
+		"SetSource without its caller": {func() error {
+			_, err := s.SetSource(ctx, &pb.RecipesServiceSetSourceRequest{Name: "app"})
+			return err
+		}, connect.CodeCanceled},
+	}
+	type ended struct {
+		name string
+		err  error
+	}
+	done := make(chan ended, len(calls))
+	s.sources.Lock()
+	for name, c := range calls {
+		go func() { done <- ended{name, c.call()} }()
+	}
+	select {
+	case e := <-done:
+		t.Errorf("%s didn't wait for the source being written: %v", e.name, e.err)
+		done <- e
+	case <-time.After(100 * time.Millisecond):
+	}
+	leave()
+	s.sources.Unlock()
+	for range calls {
+		e := <-done
+		got := connect.CodeOf(e.err)
+		if errors.Is(e.err, context.Canceled) {
+			got = connect.CodeCanceled
+		}
+		if got != calls[e.name].want {
+			t.Errorf("%s = %v, want %v", e.name, e.err, calls[e.name].want)
+		}
 	}
 }
 

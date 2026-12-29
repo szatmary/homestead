@@ -42,6 +42,7 @@ func (s *recipeService) source(name string) (*pb.RecipeSource, error) {
 	return source, proto.Unmarshal(data, source)
 }
 
+// keepSource writes the source of the recipe name. s.sources is held.
 func (s *recipeService) keepSource(name string, source *pb.RecipeSource) error {
 	folder, err := s.records(name)
 	if err != nil {
@@ -70,6 +71,8 @@ func (s *recipeService) state(name string) (*pb.RecipeState, error) {
 }
 
 func (s *recipeService) List(context.Context, *pb.RecipeServiceListRequest) (*pb.RecipeServiceListResponse, error) {
+	s.sources.Lock()
+	defer s.sources.Unlock()
 	repositories, err := s.repositories()
 	if err != nil {
 		return nil, err
@@ -104,7 +107,14 @@ func (s *recipeService) Get(_ context.Context, req *pb.RecipeServiceGetRequest) 
 	return &pb.RecipeServiceGetResponse{Recipe: state}, nil
 }
 
-func (s *recipeService) SetSource(_ context.Context, req *pb.RecipesServiceSetSourceRequest) (*pb.RecipesServiceSetSourceResponse, error) {
+// SetSource changes nothing once its caller is gone, who may have let the
+// secret be deleted since.
+func (s *recipeService) SetSource(ctx context.Context, req *pb.RecipesServiceSetSourceRequest) (*pb.RecipesServiceSetSourceResponse, error) {
+	s.sources.Lock()
+	defer s.sources.Unlock()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	repositories, err := s.repositories()
 	if err != nil {
 		return nil, err
@@ -154,12 +164,25 @@ func (s *recipeService) Fetch(ctx context.Context, req *pb.RecipeServiceFetchReq
 		return nil, connect.NewError(connect.CodeFailedPrecondition, without(err.Error(), req.GetSecretValue()))
 	}
 	if hostKey != nil && source.GetHostKey() == "" {
-		source.HostKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(hostKey)))
-		if err := s.keepSource(req.GetName(), source); err != nil {
+		if err := s.keepHostKey(req.GetName(), source, hostKey); err != nil {
 			return nil, err
 		}
 	}
 	return &pb.RecipeServiceFetchResponse{}, nil
+}
+
+// keepHostKey adds key to the source of the recipe name, if that is still
+// fetched, the source it was fetched from: one set or removed meanwhile
+// stays as it is.
+func (s *recipeService) keepHostKey(name string, fetched *pb.RecipeSource, key ssh.PublicKey) error {
+	s.sources.Lock()
+	defer s.sources.Unlock()
+	source, err := s.source(name)
+	if err != nil || !proto.Equal(source, fetched) {
+		return err
+	}
+	source.HostKey = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key)))
+	return s.keepSource(name, source)
 }
 
 // without is message with the secret's value taken out, as it is and as an
@@ -221,6 +244,8 @@ func (s *recipeService) Commits(_ context.Context, req *pb.RecipesServiceCommits
 }
 
 func (s *recipeService) Delete(_ context.Context, req *pb.RecipesServiceDeleteRequest) (*pb.RecipesServiceDeleteResponse, error) {
+	s.sources.Lock()
+	defer s.sources.Unlock()
 	repositories, err := s.repositories()
 	if err != nil {
 		return nil, err

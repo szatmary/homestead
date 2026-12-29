@@ -1330,7 +1330,8 @@ export const RecipeService: GenService<{
     output: typeof RecipeServiceGetBuildResponseSchema;
   },
   /**
-   * List returns every recipe, sorted by name.
+   * List returns every recipe, sorted by name, once any SetSource or Delete
+   * under way has ended.
    *
    * @generated from rpc homestead.v1.RecipeService.List
    */
@@ -1364,7 +1365,8 @@ export const RecipeService: GenService<{
   /**
    * Fetch fetches main and the tags of a recipe from its source, with the
    * source's secret's value, which is kept nowhere. The host key of an SSH
-   * source is kept at its first fetch, and another is refused after. A fetch
+   * source is kept at its first fetch, unless the source was set meanwhile,
+   * and another is refused after. A fetch
    * that fails, and one of a recipe with no source, is FailedPrecondition,
    * saying why.
    *

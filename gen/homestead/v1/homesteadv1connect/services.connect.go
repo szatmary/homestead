@@ -710,7 +710,8 @@ type RecipeServiceClient interface {
 	// GetBuild returns a recipe's last build and its log, as PutBuild kept
 	// them: NotFound for a recipe with none.
 	GetBuild(context.Context, *v1.RecipeServiceGetBuildRequest) (*v1.RecipeServiceGetBuildResponse, error)
-	// List returns every recipe, sorted by name.
+	// List returns every recipe, sorted by name, once any SetSource or Delete
+	// under way has ended.
 	List(context.Context, *v1.RecipeServiceListRequest) (*v1.RecipeServiceListResponse, error)
 	// Get returns one recipe; an unknown one is NotFound.
 	Get(context.Context, *v1.RecipeServiceGetRequest) (*v1.RecipeServiceGetResponse, error)
@@ -720,7 +721,8 @@ type RecipeServiceClient interface {
 	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
 	// Fetch fetches main and the tags of a recipe from its source, with the
 	// source's secret's value, which is kept nowhere. The host key of an SSH
-	// source is kept at its first fetch, and another is refused after. A fetch
+	// source is kept at its first fetch, unless the source was set meanwhile,
+	// and another is refused after. A fetch
 	// that fails, and one of a recipe with no source, is FailedPrecondition,
 	// saying why.
 	Fetch(context.Context, *v1.RecipeServiceFetchRequest) (*v1.RecipeServiceFetchResponse, error)
@@ -818,7 +820,8 @@ type RecipeServiceHandler interface {
 	// GetBuild returns a recipe's last build and its log, as PutBuild kept
 	// them: NotFound for a recipe with none.
 	GetBuild(context.Context, *v1.RecipeServiceGetBuildRequest) (*v1.RecipeServiceGetBuildResponse, error)
-	// List returns every recipe, sorted by name.
+	// List returns every recipe, sorted by name, once any SetSource or Delete
+	// under way has ended.
 	List(context.Context, *v1.RecipeServiceListRequest) (*v1.RecipeServiceListResponse, error)
 	// Get returns one recipe; an unknown one is NotFound.
 	Get(context.Context, *v1.RecipeServiceGetRequest) (*v1.RecipeServiceGetResponse, error)
@@ -828,7 +831,8 @@ type RecipeServiceHandler interface {
 	SetSource(context.Context, *v1.RecipesServiceSetSourceRequest) (*v1.RecipesServiceSetSourceResponse, error)
 	// Fetch fetches main and the tags of a recipe from its source, with the
 	// source's secret's value, which is kept nowhere. The host key of an SSH
-	// source is kept at its first fetch, and another is refused after. A fetch
+	// source is kept at its first fetch, unless the source was set meanwhile,
+	// and another is refused after. A fetch
 	// that fails, and one of a recipe with no source, is FailedPrecondition,
 	// saying why.
 	Fetch(context.Context, *v1.RecipeServiceFetchRequest) (*v1.RecipeServiceFetchResponse, error)

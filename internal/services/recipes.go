@@ -40,6 +40,12 @@ type recipeService struct {
 	mu    sync.Mutex
 	copy  *storage.CopyInCharge // the copy repos serves
 	repos *repos.Repos
+
+	// sources is held while a recipe's source is written or removed, and
+	// while List reads them all, so that a caller whose SetSource was cut off
+	// learns from List how it ended. It is taken before a repository's lock,
+	// and never held while a server elsewhere is waited for.
+	sources sync.Mutex
 }
 
 var _ pbconnect.RecipeServiceHandler = (*recipeService)(nil)
