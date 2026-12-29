@@ -12,7 +12,6 @@ import {
   RecipesService,
   SecretsService,
   SetupService,
-  NetworkFoldersService,
   TokenService,
   WorkloadsService,
 } from "../gen/homestead/v1/public_pb";
@@ -24,7 +23,6 @@ export interface Clients {
   cluster: Client<typeof ClusterService>;
   nodes: Client<typeof NodesService>;
   workloads: Client<typeof WorkloadsService>;
-  networkFolders: Client<typeof NetworkFoldersService>;
   secrets: Client<typeof SecretsService>;
   images: Client<typeof ImagesService>;
   recipes: Client<typeof RecipesService>;
@@ -61,7 +59,6 @@ export function createClients(transport: Transport): Clients {
     cluster: createClient(ClusterService, watched),
     nodes: createClient(NodesService, watched),
     workloads: createClient(WorkloadsService, watched),
-    networkFolders: createClient(NetworkFoldersService, watched),
     secrets: createClient(SecretsService, watched),
     images: createClient(ImagesService, watched),
     recipes: createClient(RecipesService, watched),
