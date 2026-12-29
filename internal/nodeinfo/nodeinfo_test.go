@@ -396,6 +396,11 @@ func TestIsReportableDisk(t *testing.T) {
 		{"autofs", disk.PartitionStat{Device: "map auto_home", Mountpoint: "/home", Fstype: "autofs"}, false},
 		{"tmpfs", disk.PartitionStat{Device: "tmpfs", Mountpoint: "/run", Fstype: "tmpfs"}, false},
 		{"overlay", disk.PartitionStat{Device: "overlay", Mountpoint: "/", Fstype: "overlay"}, false},
+		{"zfs pool", disk.PartitionStat{Device: "pool1", Mountpoint: "/pool1", Fstype: "zfs"}, true},
+		{"zfs dataset", disk.PartitionStat{Device: "pool1/data", Mountpoint: "/pool1/data", Fstype: "zfs"}, true},
+		{"zfs pool's snapshot", disk.PartitionStat{Device: "pool1@snap", Mountpoint: "/pool1/.zfs/snapshot/snap", Fstype: "zfs"}, false},
+		{"zfs dataset's snapshot", disk.PartitionStat{Device: "pool1/data@snap", Mountpoint: "/pool1/data/.zfs/snapshot/snap", Fstype: "zfs"}, false},
+		{"ext4 labelled with an @", disk.PartitionStat{Device: "/dev/mapper/a@b", Mountpoint: "/b", Fstype: "ext4"}, true},
 		{"nfs", disk.PartitionStat{Device: "srv:/x", Mountpoint: "/mnt/x", Fstype: "nfs"}, false},
 	}
 	for _, c := range cases {

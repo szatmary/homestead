@@ -40,12 +40,17 @@ const (
 // isReportableDisk applies the reporting rule: a local disk-backed filesystem
 // type, excluding read-only APFS volumes (the sealed system snapshot mounted
 // at "/" and Xcode simulator runtime images) and macOS's system support
-// volumes other than Data (VM, Preboot, Update, ...).
+// volumes other than Data (VM, Preboot, Update, ...), and excluding ZFS
+// snapshots, such as "pool1/data@snap", which ZFS mounts when something looks
+// inside them.
 func isReportableDisk(p disk.PartitionStat) bool {
 	if !realFilesystems[p.Fstype] {
 		return false
 	}
 	if p.Fstype == "apfs" && slices.Contains(p.Opts, "ro") {
+		return false
+	}
+	if p.Fstype == "zfs" && strings.Contains(p.Device, "@") {
 		return false
 	}
 	return !strings.HasPrefix(p.Mountpoint, macSystemVolumes) || p.Mountpoint == macDataVolume
