@@ -36,24 +36,46 @@ afterEach(() => {
 });
 
 describe("Containers", () => {
-  it("shows one row per container with its image, a dot per assigned node and how many of its copies run", async () => {
+  // The names, states and links under each host's heading.
+  async function hosts(): Promise<Record<string, string[]>> {
+    await screen.findAllByRole("heading", { level: 2 });
+    return Object.fromEntries(
+      screen.getAllByRole("region").map((r) => [
+        within(r).getByRole("heading", { level: 2 }).textContent,
+        within(r)
+          .getAllByRole("listitem")
+          .map((l) => `${within(l).getAllByRole("link")[0]?.textContent} ${l.querySelector(".state")?.textContent?.trim()}`),
+      ]),
+    );
+  }
+
+  it("groups the containers by host, each with its image and its state there", async () => {
     renderList(
       viewOf(
-        container("hello", "busybox:1.37", [RUNNING, RUNNING, RUNNING, RUNNING, RUNNING, RUNNING, BLOCKED]),
-        container("whoami", "traefik/whoami", [RUNNING, RUNNING], { fields: copiesOf("traefik/whoami", 2) }),
-        container("web", "nginx", [RUNNING, FAILED], { fields: copiesOf("nginx", 3) }),
+        container("hello", "busybox:1.37", [RUNNING, BLOCKED]),
+        container("web", "nginx", [], { nodes: [onNode(2, FAILED)] }),
+        container("zoo", "nginx", [], { nodes: [onNode(1, RUNNING)] }),
       ),
     );
-    expect((await screen.findByRole("link", { name: "hello" })).getAttribute("href")).toBe("#/containers/hello");
-    const hello = await rowOf(/^hello$/);
-    expect(within(hello).getByText("busybox:1.37")).toBeTruthy();
-    expect(within(hello).getAllByRole("img")).toHaveLength(7);
-    expect(within(hello).getByText("running on 6 of 7 nodes")).toBeTruthy();
-    const whoami = await rowOf(/^whoami$/);
-    expect(within(whoami).getAllByRole("img")).toHaveLength(2);
-    expect(within(whoami).getByText("running 2 of 2 copies")).toBeTruthy();
-    const web = await rowOf(/^web$/);
-    expect(within(web).getByText("running 1 of 3 copies")).toBeTruthy();
+    expect(await hosts()).toEqual({ "node-1": ["hello running", "zoo running"], "node-2": ["hello blocked", "web failed"] });
+    expect(screen.getByRole("link", { name: "node-2" }).getAttribute("href")).toBe("#/nodes/id-2");
+    expect(screen.getByRole("link", { name: "web" }).getAttribute("href")).toBe("#/containers/web");
+    expect(screen.getAllByText("busybox:1.37")).toHaveLength(2);
+  });
+
+  it("lists last a container with a copy no host takes, and why, and keeps a stopped one under its host", async () => {
+    const unplaced = [{ nodeId: "id-9", nodeName: "node-9", reason: "port 80 is taken" }];
+    renderList(
+      viewOf(
+        container("half", "nginx", [RUNNING], { fields: copiesOf("nginx", 2), unplaced }),
+        container("nowhere", "nginx", [], { fields: copiesOf("nginx", 1), unplaced }),
+        container("off", "nginx", [STOPPED], { stopped: true }),
+      ),
+    );
+    expect(await hosts()).toEqual({
+      "node-1": ["half running", "off stopped"],
+      "Not placed": ["half running 1 of 2 copiesport 80 is taken", "nowhere running 0 of 1 copyport 80 is taken"],
+    });
   });
 
   it("names a container's group on its row", async () => {
@@ -62,55 +84,15 @@ describe("Containers", () => {
     expect(within(await rowOf(/^web$/)).getByText("apps")).toBeTruthy();
   });
 
-  it("titles each dot with its node and state", async () => {
-    renderList(viewOf(container("hello", "busybox:1.37", [RUNNING, BLOCKED])));
-    const row = await rowOf(/^hello$/);
-    expect(within(row).getAllByRole("img").map((d) => d.getAttribute("title"))).toEqual([
-      "node-1: running",
-      "node-2: blocked",
-    ]);
-  });
-
-  it("notes the failed and the blocked nodes, and nothing when there are none", async () => {
-    renderList(
-      viewOf(
-        container("hello", "busybox:1.37", [RUNNING, BLOCKED]),
-        container("whoami", "traefik/whoami", [RUNNING, FAILED]),
-        container("both", "busybox:1.37", [FAILED, BLOCKED, BLOCKED]),
-        container("fine", "busybox:1.37", [RUNNING, RUNNING]),
-      ),
-    );
-    const row = (name: string) => rowOf(new RegExp(`^${name}$`));
-    expect(within(await row("hello")).getByText("1 can't run")).toBeTruthy();
-    expect(within(await row("whoami")).getByText("1 failed")).toBeTruthy();
-    expect(within(await row("both")).getByText("1 failed, 2 can't run")).toBeTruthy();
-    expect(within(await row("fine")).queryByText(/failed|can't run/)).toBeNull();
-  });
-
-  it("names the nodes a container is on, each linking to its page and to its web pages there", async () => {
+  it("links to the web pages a container serves on each host", async () => {
     const link = (port: number) => ({ url: `http://node-1.local:${port}/`, label: `:${port}` });
-    renderList(
-      viewOf(
-        container("web", "nginx", [], {
-          nodes: [onNode(1, RUNNING, { links: [link(80), link(9090)] }), onNode(2, FAILED)],
-        }),
-        container("off", "nginx", [STOPPED], { stopped: true }),
-        container("nowhere", "nginx", [], {
-          fields: copiesOf("nginx", 1),
-          unplaced: [{ nodeId: "id-1", nodeName: "node-1", reason: "port 80 is taken" }],
-        }),
-      ),
-    );
-    const links = within(await rowOf(/^web$/)).getAllByRole("link") as HTMLAnchorElement[];
+    renderList(viewOf(container("web", "nginx", [], { nodes: [onNode(1, RUNNING, { links: [link(80), link(9090)] })] })));
+    const links = within(await rowOf(/^web$/)).getAllByRole("link");
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
       ["web", "#/containers/web"],
-      ["node-1", "#/nodes/id-1"],
       [":80", "http://node-1.local:80/"],
       [":9090", "http://node-1.local:9090/"],
-      ["node-2", "#/nodes/id-2"],
     ]);
-    expect(within(await rowOf(/^off$/)).getAllByRole("link")).toHaveLength(1);
-    expect(within(await rowOf(/^nowhere$/)).getByText("port 80 is taken")).toBeTruthy();
   });
 
   it("links the New container button to the editor", async () => {

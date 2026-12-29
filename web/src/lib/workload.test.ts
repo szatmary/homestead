@@ -20,7 +20,6 @@ import {
   runningOn,
   runningWords,
   shortReason,
-  trouble,
   unnamedNode,
   waitsForItsNode,
   whyCannotRun,
@@ -257,17 +256,5 @@ describe("the node list", () => {
 
   it("gives the IDs it cannot name, in its order", () => {
     expect(listedUnnamed([REMOVED_ID, LEADER_ID, UNKNOWN_ID], approved)).toEqual([REMOVED_ID, UNKNOWN_ID]);
-  });
-});
-
-describe("trouble", () => {
-  it("counts failed states, and blocked ones as can't run", () => {
-    expect(trouble(on(RUNNING, FAILED, FAILED))).toBe("2 failed");
-    expect(trouble(on(RUNNING, BLOCKED))).toBe("1 can't run");
-  });
-
-  it("joins both with a comma, and is empty with neither", () => {
-    expect(trouble(on(FAILED, BLOCKED, BLOCKED))).toBe("1 failed, 2 can't run");
-    expect(trouble(on(RUNNING, STOPPED))).toBe("");
   });
 });

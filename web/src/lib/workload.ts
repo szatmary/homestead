@@ -5,7 +5,7 @@
 import type { Node, SyncedCopy, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { SYNCED, type FormFields } from "./draft.svelte";
-import { removedNode, unknownNode } from "./format";
+import { removedNode, unknownNode, workloadStateName } from "./format";
 import type { HeldNode } from "./state.svelte";
 import type { HeldWorkload } from "./workloads.svelte";
 
@@ -177,25 +177,38 @@ export function unnamedNode(id: string, removedNodes: readonly string[]): string
   return removedNodes.includes(id) ? removedNode(id) : unknownNode(id);
 }
 
-// The nodes a container's row names: those it is assigned, or, for a stopped
-// one, those where a copy still runs.
-export function machines(w: HeldWorkload): WorkloadOnNode[] {
-  return w.stopped ? w.nodes.filter((on) => on.state === WorkloadState.RUNNING) : w.nodes;
+// A host, and the containers on it.
+interface Host {
+  id: string;
+  name: string;
+  containers: { w: HeldWorkload; on: WorkloadOnNode }[];
 }
 
-// What a container's row notes: the nodes it failed on or cannot run on
-// (trouble), and why no node takes a copy it is short of (whyShort).
-export function rowNote(w: HeldWorkload): string {
-  return [trouble(w), ...whyShort(w).map((why) => why.reason)].filter((part) => part !== "").join(", ");
+// The hosts that containers are assigned to, by name, each with its
+// containers, in the order given.
+export function byHost(workloads: readonly HeldWorkload[]): Host[] {
+  const hosts = new Map<string, Host>();
+  for (const w of workloads) {
+    for (const on of w.nodes) {
+      let host = hosts.get(on.nodeId);
+      if (host === undefined) {
+        host = { id: on.nodeId, name: on.nodeName, containers: [] };
+        hosts.set(on.nodeId, host);
+      }
+      host.containers.push({ w, on });
+    }
+  }
+  return [...hosts.values()].sort((a, b) => a.name.localeCompare(b.name) || (a.id < b.id ? -1 : 1));
 }
 
-// The short note after a container's row: how many nodes it failed on and
-// how many it cannot run on ("1 failed, 2 can't run"); empty when neither.
-export function trouble(w: Workload): string {
-  const failed = w.nodes.filter((on) => on.state === WorkloadState.FAILED).length;
-  const blocked = w.nodes.filter((on) => on.state === WorkloadState.BLOCKED).length;
-  const parts: string[] = [];
-  if (failed > 0) parts.push(`${failed} failed`);
-  if (blocked > 0) parts.push(`${blocked} can't run`);
-  return parts.join(", ");
+// The containers on no host, or short of a copy that no host takes.
+export function notPlaced(workloads: readonly HeldWorkload[]): HeldWorkload[] {
+  return workloads.filter((w) => w.nodes.length === 0 || whyShort(w).length > 0);
+}
+
+// How a container stands on one of its hosts, in a word: a stopped one is
+// stopped there, whatever the host last said, or stopping while it runs.
+export function stateWords(w: HeldWorkload, on: WorkloadOnNode): string {
+  if (w.stopped) return on.state === WorkloadState.RUNNING ? "stopping" : "stopped";
+  return workloadStateName(on.state);
 }
