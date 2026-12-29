@@ -176,8 +176,8 @@ func TestSecretTargetSetTwice(t *testing.T) {
 	}
 }
 
-// Check reads every Environment= value, as the form does: a file whose
-// variables the form can't read is refused, not stored to fail later.
+// Check reads every Environment= value, as FieldsFromFile does: a
+// file whose variables can't be read is refused, not stored to fail later.
 func TestCheckReadsEnvironment(t *testing.T) {
 	problemAt(t, containerWith(`Environment="A=1`), 3, "quote is never closed")
 	problemAt(t, containerWith("Environment=NOEQUALS"), 3, "KEY=VALUE")
@@ -194,7 +194,7 @@ func TestLeaveOutRefusesASecretWithNoType(t *testing.T) {
 	}
 }
 
-// The form reads a Secret= line as a variable that takes its value from
+// A Secret= line reads as a variable that takes its value from
 // the secret, with no value: the rows keep the file's order.
 func TestFieldsFromFileReadsSecretRows(t *testing.T) {
 	f, settings, err := FieldsFromFile([]byte(hs + "[Container]\nImage=r.io/x\nEnvironment=TZ=UTC\nSecret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN\nEnvironment=A=1 B=2\n"))

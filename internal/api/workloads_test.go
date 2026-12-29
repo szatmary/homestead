@@ -1596,9 +1596,9 @@ func TestFieldsFromFileLeavesOutRefusedLines(t *testing.T) {
 		leftOut = append(leftOut, fmt.Sprintf("%d %s", p.GetLine(), p.GetMessage()))
 	}
 	if want := []string{
-		"7 Volume=mediaserver-config:/config: moved to Folders",
-		"8 Volume=mediaserver-cache:/cache: moved to Folders",
-		"10 AddDevice=/dev/dri/renderD128: pick it under Devices",
+		"7 Volume=mediaserver-config:/config: moved to LocalFolder=",
+		"8 Volume=mediaserver-cache:/cache: moved to LocalFolder=",
+		"10 AddDevice=/dev/dri/renderD128: use Device=",
 	}; !slices.Equal(leftOut, want) {
 		t.Errorf("left out = %q, want %q", leftOut, want)
 	}

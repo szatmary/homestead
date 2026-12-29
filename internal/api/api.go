@@ -164,7 +164,7 @@ type Config struct {
 	// NetworkFoldersService.Save's check.
 	CheckShareFolder func(ctx context.Context, node uuid.UUID, path string) error
 	// BrowseShareFolder has node list the folders in path, a folder there,
-	// for the folder picker, and says why it didn't in a few words:
+	// to choose a share's folder by, and says why it didn't in a few words:
 	// NetworkFoldersService.Browse's answer.
 	BrowseShareFolder func(ctx context.Context, node uuid.UUID, path string) (*pb.NetworkFoldersServiceBrowseResponse, error)
 	// ImageFolders reads the folders an image's configuration names from its

@@ -237,7 +237,7 @@ func TestUpdateDeletesASecretWithItsLastUse(t *testing.T) {
 		t.Fatal("the secret shared is gone while immich-db names it")
 	}
 
-	// Unticked in the form: the variable becomes a plain value.
+	// Given as a plain value: the variable is no secret's any more.
 	fields := &pb.WorkloadFields{Image: "docker.io/library/busybox:1.37", AllNodes: true, Environment: []*pb.WorkloadEnv{{Key: "DB_PASSWORD", Value: "plain"}}}
 	before := n.writesMade()
 	updateWith(t, s, "immich-db", b, fieldsSource(fields), nil)
@@ -290,7 +290,7 @@ func TestSaveKeepsASecretStillNamedByAVariable(t *testing.T) {
 	}
 }
 
-// The form's calls carry a secret file row's path, name and mode both ways.
+// The calls on fields carry a secret file row's path, name and mode both ways.
 func TestFieldsConversionCarriesSecretFiles(t *testing.T) {
 	s := newFakeNode(t).service(t)
 	files := []*pb.WorkloadSecretFile{
@@ -308,7 +308,7 @@ func TestFieldsConversionCarriesSecretFiles(t *testing.T) {
 	}
 }
 
-// The form's calls carry a secret row's name, and never a value: a row with
+// The calls on fields carry a secret row's name, and never a value: a row with
 // one is a problem that does not show it.
 func TestFormCallsCarrySecretNames(t *testing.T) {
 	s := newFakeNode(t).service(t)

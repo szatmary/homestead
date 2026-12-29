@@ -4268,7 +4268,7 @@ type BrowsedFolder struct {
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	Problem       string                 `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`                       // why it can't be a network folder, in a few words, as "Homestead's own folder"; empty if it can
 	CantWrite     bool                   `protobuf:"varint,4,opt,name=cant_write,json=cantWrite,proto3" json:"cant_write,omitempty"` // the node can list it, not write in it, as write_problem of NetworkFoldersServiceBrowseResponse says
-	CanOpen       bool                   `protobuf:"varint,3,opt,name=can_open,json=canOpen,proto3" json:"can_open,omitempty"`       // the picker may go into it: the node can list it
+	CanOpen       bool                   `protobuf:"varint,3,opt,name=can_open,json=canOpen,proto3" json:"can_open,omitempty"`       // it can be browsed into: the node can list it
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5554,8 +5554,8 @@ func (x *WorkloadEnv) GetSecret() string {
 	return ""
 }
 
-// WorkloadFields are what the form shows of a container; every other
-// setting of its file is a WorkloadSetting.
+// WorkloadFields are the settings of a container that have fields of their
+// own; every other setting of its file is a WorkloadSetting.
 type WorkloadFields struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Image       string                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`     // the image to run, such as "traefik/whoami:v1.10"; required
@@ -5847,8 +5847,8 @@ func (x *NetworkFolderUse) GetReadOnly() bool {
 	return false
 }
 
-// WorkloadSetting is a line of a file that no field shows, so that the form
-// leaves it as it is.
+// WorkloadSetting is a line of a file that no field holds, so that
+// FileFromFields leaves it as it is.
 type WorkloadSetting struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Line          uint32                 `protobuf:"varint,1,opt,name=line,proto3" json:"line,omitempty"`      // its line in the file, counted from 1
@@ -5970,8 +5970,7 @@ func (x *WorkloadProblem) GetMessage() string {
 	return ""
 }
 
-// WorkloadSource is a container's definition, as the form's fields or as a
-// whole file.
+// WorkloadSource is a container's definition, as fields or as a whole file.
 type WorkloadSource struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Source:
@@ -6235,7 +6234,7 @@ type Workload struct {
 	// an unchanged definition.
 	Version  string             `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
 	File     string             `protobuf:"bytes,3,opt,name=file,proto3" json:"file,omitempty"`                         // the whole definition, [Homestead] section included
-	Fields   *WorkloadFields    `protobuf:"bytes,4,opt,name=fields,proto3" json:"fields,omitempty"`                     // what the file shows as the form's fields
+	Fields   *WorkloadFields    `protobuf:"bytes,4,opt,name=fields,proto3" json:"fields,omitempty"`                     // what the file says, as fields
 	FileOnly []*WorkloadSetting `protobuf:"bytes,5,rep,name=file_only,json=fileOnly,proto3" json:"file_only,omitempty"` // the settings of the file that no field shows, in file order
 	// One row for each node the container is assigned to, ordered by node
 	// name, then node id, as the nodes of a ClusterSnapshot are. An assigned
@@ -7635,7 +7634,7 @@ type WorkloadsServiceFieldsFromFileResponse struct {
 	Ignored  []*WorkloadProblem     `protobuf:"bytes,4,rep,name=ignored,proto3" json:"ignored,omitempty"`   // lines Homestead ignores, with the note for each, in line order; the file is stored as written
 	// The lines taken out of the file, as Homestead refuses them, in line
 	// order: each at its line in the file as sent, its message the line's text
-	// and what became of it, such as "Volume=data:/config: moved to Folders";
+	// and what became of it, such as "Volume=data:/config: moved to LocalFolder=";
 	// of an Environment= line, the key alone, as no problem shows a value.
 	// A section Homestead refuses goes whole, with one entry, at its header.
 	LeftOut []*WorkloadProblem `protobuf:"bytes,5,rep,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`

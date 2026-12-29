@@ -22,7 +22,8 @@ type Port struct {
 // Value, and a Secret= line Secret, with Value empty.
 type EnvVar struct{ Key, Value, Secret string }
 
-// Fields are what the form shows. Everything else in a file is a Setting.
+// Fields are the settings of a file that have fields of their own, as the
+// API's WorkloadFields. Everything else in a file is a Setting.
 type Fields struct {
 	Image       string
 	Command     string // Exec= as written, quoting and all
@@ -187,7 +188,7 @@ func readModel(file []byte) (*model, error) {
 	return m, nil
 }
 
-// FieldsFromFile reads the form's fields out of file, with the settings
+// FieldsFromFile reads file into Fields, with the settings
 // that exist only in the file. Its error is Problems; on error the fields
 // are zero.
 func FieldsFromFile(file []byte) (Fields, []Setting, error) {
@@ -633,7 +634,7 @@ func (m *model) edit(f Fields) []byte {
 		e.add(lastOr(m.envAt, imageAt), envLine(f.Environment[added[k]]))
 	}
 
-	// A secret file the form leaves as the file has it keeps its line as
+	// A secret file that fields give as the file has it keeps its line as
 	// written, without mode= as pasted, say: the rows compare as read.
 	editRows(e, m.fileAt, m.fields.SecretFiles, f.SecretFiles, secretFileLine, max(lastOr(m.envAt, imageAt), lastOr(m.fileAt, imageAt)))
 

@@ -1,7 +1,7 @@
 // Package registry reads images from their registries over the OCI
 // distribution API: which platforms an image is published for, so the placer
-// can tell which nodes can run it, and the folders it lists, which the form
-// offers a new container.
+// can tell which nodes can run it, and the folders it names as its volumes,
+// which a new container of it would keep.
 package registry
 
 import (

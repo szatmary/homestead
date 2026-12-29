@@ -32,7 +32,7 @@ type SecretUse struct {
 }
 
 // SecretFile is a secret the container gets as a read-only file, owned by
-// the user it runs as: a Secret=…,type=mount line, as the form shows it.
+// the user it runs as: a Secret=…,type=mount line, as Fields holds it.
 type SecretFile struct {
 	Path   string // in the container
 	Secret string // the secret's name

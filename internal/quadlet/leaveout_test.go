@@ -8,7 +8,7 @@ import (
 )
 
 // mediaserver is a usual quadlet file from the internet: two named volumes, a
-// bind mount and a device, none of them for Homestead's form.
+// bind mount and a device, none of them a line Homestead takes.
 const mediaserver = `[Unit]
 Description=Media server
 
@@ -38,8 +38,8 @@ func leftFile(t *testing.T, file string) (string, Problems) {
 	return string(out), leftOut
 }
 
-// The named volumes become Local folders, the device goes, to be chosen
-// under Devices, and every other line stays: a file the form reads, which
+// The named volumes become Local folders, the device goes, for a Device=
+// line to give, and every other line stays: a file that reads into fields, which
 // Allow passes.
 func TestLeaveOutMediaServer(t *testing.T) {
 	out, leftOut := leftFile(t, mediaserver)
@@ -65,9 +65,9 @@ LocalFolder=/cache
 		t.Errorf("LeaveOut(mediaserver) = %q, want %q", out, want)
 	}
 	wantLeftOut := Problems{
-		{7, "Volume=mediaserver-config:/config: moved to Folders"},
-		{8, "Volume=mediaserver-cache:/cache: moved to Folders"},
-		{10, "AddDevice=/dev/dri/renderD128: pick it under Devices"},
+		{7, "Volume=mediaserver-config:/config: moved to LocalFolder="},
+		{8, "Volume=mediaserver-cache:/cache: moved to LocalFolder="},
+		{10, "AddDevice=/dev/dri/renderD128: use Device="},
 	}
 	if !reflect.DeepEqual(leftOut, wantLeftOut) {
 		t.Errorf("left out = %v, want %v", leftOut, wantLeftOut)
@@ -96,7 +96,7 @@ func TestLeaveOutAddsAPathOnce(t *testing.T) {
 	if out != want {
 		t.Errorf("LeaveOut = %q, want %q", out, want)
 	}
-	if len(leftOut) != 3 || leftOut[0] != (Problem{6, "Volume=data:/config: moved to Folders"}) || leftOut[2].Line != 8 {
+	if len(leftOut) != 3 || leftOut[0] != (Problem{6, "Volume=data:/config: moved to LocalFolder="}) || leftOut[2].Line != 8 {
 		t.Errorf("left out = %v, want the three volumes, moved", leftOut)
 	}
 }
@@ -112,7 +112,7 @@ func TestLeaveOutKeepsAClusterPath(t *testing.T) {
 
 // A section Allow refuses goes whole, with one entry at its header; a key
 // Allow refuses goes with its reason, as a source under /dev does, to be
-// chosen under Devices.
+// given by a Device= line.
 func TestLeaveOutRefusedSectionsAndKeys(t *testing.T) {
 	file := "[Container]\nImage=r.io/x\nAddCapability=SYS_ADMIN\nMount=type=bind,source=/dev/ttyUSB0,destination=/dev/ttyUSB0\n\n[X-Other]\nA=1\n\n[Service]\nRestart=always\nExecStartPre=/bin/true\n"
 	out, leftOut := leftFile(t, file)
@@ -121,7 +121,7 @@ func TestLeaveOutRefusedSectionsAndKeys(t *testing.T) {
 	}
 	want := Problems{
 		{3, "AddCapability=SYS_ADMIN: only NET_ADMIN may be added"},
-		{4, "Mount=type=bind,source=/dev/ttyUSB0,destination=/dev/ttyUSB0: pick it under Devices"},
+		{4, "Mount=type=bind,source=/dev/ttyUSB0,destination=/dev/ttyUSB0: use Device="},
 		{6, "[X-Other]: a container definition may only have [Unit], [Service], [Container] and [Homestead]"},
 		{11, "ExecStartPre=/bin/true: only Restart, RestartSec, TimeoutStartSec may be set in [Service]"},
 	}
@@ -166,7 +166,7 @@ func TestLeaveOutKeepsAFileWithNothingRefused(t *testing.T) {
 	}
 }
 
-// A file the form can't read errs with its problems, as FieldsFromFile
+// A file that reads into no fields errs with its problems, as FieldsFromFile
 // gives them, at its own lines; so does one it still can't read without the
 // lines Allow refuses, whose problems are then those lines, as Allow gives
 // them.

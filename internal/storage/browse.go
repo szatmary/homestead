@@ -23,18 +23,18 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// A share's folder picker lists the folders in a folder on the share's
+// Browsing for a share's folder lists the folders in a folder on the share's
 // node (browseFolder), each with whether it can be a share's folder, by
 // the rule a share's folder is checked by (hostfolder), whether the
-// homestead account can write in it, and whether the picker may go into
-// it. The folder is opened once, and each name in it is judged there, not
+// homestead account can write in it, and whether it can be browsed
+// into. The folder is opened once, and each name in it is judged there, not
 // by the folder's path again (hostfolder.Folder). Whether the homestead
 // account may read and write a folder is told by its permissions (may), as
 // it is when a share's folder is checked. A folder of millions of files is
 // read a batch at a time, keeping only the first folders by name, and the
 // listing stops once its caller gives up.
 
-// maxBrowsed is the most folders a folder picker is shown of one folder.
+// maxBrowsed is the most folders a listing gives of one folder.
 const maxBrowsed = 1000
 
 // readBatch is how many names a listing reads of a folder at a time.
@@ -93,7 +93,7 @@ func folderRow(f *hostfolder.Folder, dir, name string, refusal error, log *slog.
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, hostfolder.ErrChanged):
 		return nil, false
 	case err != nil:
-		log.Warn("storage: a folder picker can't tell whether a folder can be a share's: it lists it as one Homestead can't read", "folder", filepath.Join(dir, name), "err", err)
+		log.Warn("storage: browsing can't tell whether a folder can be a share's: it lists it as one Homestead can't read", "folder", filepath.Join(dir, name), "err", err)
 		st = folderStanding{problem: pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_READ}
 	}
 	return &pb.ShareBrowseFolder{Name: name, Problem: st.problem, CantWrite: st.cantWrite, CanOpen: st.canOpen}, true
@@ -156,7 +156,7 @@ func leadsToFolder(f *hostfolder.Folder, dir, name string, log *slog.Logger) boo
 	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.EACCES), errors.Is(err, unix.EPERM), errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR):
 		return false
 	default:
-		log.Warn("storage: a folder picker leaves out a link it can't follow", "link", filepath.Join(dir, name), "err", err)
+		log.Warn("storage: browsing leaves out a link it can't follow", "link", filepath.Join(dir, name), "err", err)
 		return false
 	}
 }
@@ -187,7 +187,7 @@ func (h *firstNames) Pop() any {
 }
 
 // folderStanding is whether a folder can be a share's, and whether a
-// picker may go into it.
+// listing can be taken into it.
 type folderStanding struct {
 	problem   pb.ShareFolderProblem // why it can't be a share's; UNSPECIFIED if it can
 	cantWrite bool                  // the homestead account can list it, not write in it
@@ -238,7 +238,7 @@ func may(fd int, dir, name string, mode uint32) (bool, error) {
 }
 
 // BrowseFolder lists the folders in dir, a folder on this node, called
-// node, for a share's folder picker, as NetworkFoldersService.Browse answers,
+// node, to choose a share's folder by, as NetworkFoldersService.Browse answers,
 // until ctx ends: ownDirs are the directories where this node keeps its
 // own files, and log is told of a folder in dir that can't be judged. A
 // failure is in a few words for the page, wrapping its cause.

@@ -28,8 +28,8 @@ import (
 
 // imageReader reads an image from its registry: a *registry.Client, or a
 // test's own. The placer places a container by the platforms its image is
-// published for, and the form offers a new container the folders its image
-// names (WorkloadsService.ImageFolders).
+// published for, and WorkloadsService.ImageFolders answers with the folders
+// its image names.
 type imageReader interface {
 	Platforms(ctx context.Context, image string) ([]registry.Platform, error)
 	Folders(ctx context.Context, image string) ([]string, error)

@@ -1790,10 +1790,10 @@ type NetworkFoldersServiceClient interface {
 	// Remove removes a network folder. Access: write. NotFound for an ID none has;
 	// FailedPrecondition, naming them, while containers use it.
 	Remove(context.Context, *v1.NetworkFoldersServiceRemoveRequest) (*v1.NetworkFoldersServiceRemoveResponse, error)
-	// Browse lists the folders in a folder on a node, for the folder picker
-	// of a network folder, each with why it can't be a network folder, by Save's
-	// check, if it can't, whether the node can write in it, and whether the
-	// picker may go into it. The node
+	// Browse lists the folders in a folder on a node, to choose a network
+	// folder by: each with why it can't be a network folder, by Save's check, if
+	// it can't, whether the node can write in it, and whether it can be browsed
+	// into. The node
 	// reads the names in the folder, never what is in a file; a folder whose
 	// path breaks Save's rule is left out. A folder the node can't list is an
 	// answer, saying why, as "no such folder on hub1".
@@ -1838,10 +1838,10 @@ type NetworkFoldersServiceHandler interface {
 	// Remove removes a network folder. Access: write. NotFound for an ID none has;
 	// FailedPrecondition, naming them, while containers use it.
 	Remove(context.Context, *v1.NetworkFoldersServiceRemoveRequest) (*v1.NetworkFoldersServiceRemoveResponse, error)
-	// Browse lists the folders in a folder on a node, for the folder picker
-	// of a network folder, each with why it can't be a network folder, by Save's
-	// check, if it can't, whether the node can write in it, and whether the
-	// picker may go into it. The node
+	// Browse lists the folders in a folder on a node, to choose a network
+	// folder by: each with why it can't be a network folder, by Save's check, if
+	// it can't, whether the node can write in it, and whether it can be browsed
+	// into. The node
 	// reads the names in the folder, never what is in a file; a folder whose
 	// path breaks Save's rule is left out. A folder the node can't list is an
 	// answer, saying why, as "no such folder on hub1".
@@ -2394,19 +2394,19 @@ type WorkloadsServiceClient interface {
 	// the node runs no copy of it, when the node is connected, or when no
 	// other node can take the copy, with each node's reason.
 	Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error)
-	// FieldsFromFile reads the form's fields out of a file. A file with
+	// FieldsFromFile reads a file into fields (WorkloadFields). A file with
 	// problems is not an error: the problems come back, and the fields are
 	// empty. Lines Homestead refuses are no problem: they are taken out, and
 	// the fields come back with the file they leave. Access: read.
 	FieldsFromFile(context.Context, *v1.WorkloadsServiceFieldsFromFileRequest) (*v1.WorkloadsServiceFieldsFromFileResponse, error)
-	// FileFromFields makes the file for the form's fields, by editing
+	// FileFromFields makes the file for the fields given, by editing
 	// current_file when it is given, so that every line the fields do not
 	// name stays as it was. Fields with problems are not an error: the
 	// problems come back, and the file is empty. Access: read.
 	FileFromFields(context.Context, *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error)
 	// ImageFolders lists the folders an image's configuration in its registry
-	// names as its volumes, sorted: the folders the form offers a new
-	// container as Local. Access: write, as making the container is: the node
+	// names as its volumes, sorted: the folders a new container of the image
+	// would keep as Local folders. Access: write, as making the container is: the node
 	// that answers reads the registry the image names. InvalidArgument when
 	// the image names no registry host and repository; FailedPrecondition,
 	// saying why, when its registry can't be read.
@@ -2560,19 +2560,19 @@ type WorkloadsServiceHandler interface {
 	// the node runs no copy of it, when the node is connected, or when no
 	// other node can take the copy, with each node's reason.
 	Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error)
-	// FieldsFromFile reads the form's fields out of a file. A file with
+	// FieldsFromFile reads a file into fields (WorkloadFields). A file with
 	// problems is not an error: the problems come back, and the fields are
 	// empty. Lines Homestead refuses are no problem: they are taken out, and
 	// the fields come back with the file they leave. Access: read.
 	FieldsFromFile(context.Context, *v1.WorkloadsServiceFieldsFromFileRequest) (*v1.WorkloadsServiceFieldsFromFileResponse, error)
-	// FileFromFields makes the file for the form's fields, by editing
+	// FileFromFields makes the file for the fields given, by editing
 	// current_file when it is given, so that every line the fields do not
 	// name stays as it was. Fields with problems are not an error: the
 	// problems come back, and the file is empty. Access: read.
 	FileFromFields(context.Context, *v1.WorkloadsServiceFileFromFieldsRequest) (*v1.WorkloadsServiceFileFromFieldsResponse, error)
 	// ImageFolders lists the folders an image's configuration in its registry
-	// names as its volumes, sorted: the folders the form offers a new
-	// container as Local. Access: write, as making the container is: the node
+	// names as its volumes, sorted: the folders a new container of the image
+	// would keep as Local folders. Access: write, as making the container is: the node
 	// that answers reads the registry the image names. InvalidArgument when
 	// the image names no registry host and repository; FailedPrecondition,
 	// saying why, when its registry can't be read.
