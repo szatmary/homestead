@@ -149,9 +149,11 @@ func containerLogPath(logDir, name string) string { return filepath.Join(logDir,
 func logRecordPath(logDir, name string) string { return filepath.Join(logDir, name+".run") }
 
 // render is the content of a container's file: the Header, then q, the
-// stored quadlet, without the lines that decide when it starts
-// (quadlet.WithoutIgnored) and those that name a secret file
-// (quadlet.WithoutSecretFiles), and with the keys that only the engine sets:
+// stored quadlet, with each continued line written on one, so that every
+// version of Podman reads in it what Homestead read (quadlet.OneLineEach),
+// without the lines that decide when it starts (quadlet.WithoutIgnored) and
+// those that name a secret file (quadlet.WithoutSecretFiles), and with the
+// keys that only the engine sets:
 // its own user namespace, and logs that the account can read, in dataDir, the
 // container's own capped at a megabyte (Podman reads max-size=1mb as
 // 1,000,000 bytes). It has TimeoutStartSec=900 in its [Service] section
@@ -206,7 +208,7 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 		// their root may not listen below the usual limit.
 		podmanArgs += " --network-alias=" + name + " --sysctl=net.ipv4.ip_unprivileged_port_start=0"
 	}
-	file := quadlet.WithoutSecretFiles(quadlet.WithoutIgnored(q))
+	file := quadlet.WithoutSecretFiles(quadlet.WithoutIgnored(quadlet.OneLineEach(q)))
 	file = quadlet.WithKey(file, "Container", "UserNS", userNS)
 	file = quadlet.WithKey(file, "Container", "LogDriver", "k8s-file")
 	file = quadlet.WithKey(file, "Container", "PodmanArgs", podmanArgs)

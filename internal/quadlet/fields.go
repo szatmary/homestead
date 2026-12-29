@@ -856,7 +856,9 @@ func (m *model) rewriteEnvironment(e *editor, changed map[int]*EnvVar) {
 }
 
 // assemble joins the edited lines. Lines it writes take the file's own
-// line ending; a last line the file left without one stays so.
+// line ending; a last line the file left without one stays so. A last line
+// whose backslash continues it onto nothing loses the backslash where a line
+// is added after it (ended).
 func (e *editor) assemble(endsWithNewline bool) []byte {
 	eol := []byte("\n")
 	for _, l := range e.lines {
@@ -881,6 +883,8 @@ func (e *editor) assemble(endsWithNewline bool) []byte {
 		case e.remove[i]:
 		case replaced:
 			chunks = append(chunks, chunk{append([]byte(text), l.eol...), l.eol != nil})
+		case len(e.insert[i]) > 0:
+			chunks = append(chunks, chunk{l.ended(), l.eol != nil})
 		default:
 			chunks = append(chunks, chunk{l.raw, l.eol != nil})
 		}
