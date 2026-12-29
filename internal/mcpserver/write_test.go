@@ -275,65 +275,36 @@ func TestBuildRecipe(t *testing.T) {
 			return ctx.Err()
 		}
 	}
-	c.writes.answerBuilds(runs(c.build[0]))
-	out = answer[buildRecipeOut](t, s, "build_recipe", args)
-	if out.Build.State != "running" || !strings.Contains(out.Next, "still runs") || !slices.Contains(out.Lines, "20%") {
-		t.Errorf("a build that runs = %+v", out)
+	for _, events := range [][]*pb.BuildEvent{c.build[:1], nil} {
+		c.writes.answerBuilds(runs(events...))
+		out = answer[buildRecipeOut](t, s, "build_recipe", args)
+		if out.Build.State != "running" || !strings.Contains(out.Next, "goes on") || slices.Contains(out.Lines, "20%") != (events != nil) {
+			t.Errorf("a build that runs, after %v = %+v", events, out)
+		}
 	}
-	silent, end := context.WithCancel(t.Context())
-	defer end()
-	c.writes.answerBuilds(func(context.Context, pbconnect.RecipesServiceBuildServerStream) error {
-		<-silent.Done()
-		return nil
-	})
-	out = answer[buildRecipeOut](t, s, "build_recipe", args)
-	if out.Build.State != "running" || !strings.Contains(out.Next, "no output yet") {
-		t.Errorf("a build with no output = %+v", out)
-	}
-
-	// With no build that runs, the last one isn't told as the one asked for.
-	c.recipes[0].LastBuild.State = pb.RecipeBuild_STATE_BUILT
-	wantIn(t, "no answer", s.fails(t, "build_recipe", args), "it isn't known whether the build of team/app was queued")
-	c.recipes[0].LastBuild = nil
-	wantIn(t, "no build at all", s.fails(t, "build_recipe", args), "it isn't known whether the build of team/app was queued: the cluster shows no build of team/app yet")
 
 	// A refusal is the API's, and a call that breaks later leaves a build.
 	c.writes.answerBuilds(func(context.Context, pbconnect.RecipesServiceBuildServerStream) error {
-		return connect.NewError(connect.CodeNotFound, "no git tag v1")
-	})
-	if got := s.fails(t, "build_recipe", args); got != "no git tag v1" {
-		t.Errorf("a refusal is told as %q", got)
-	}
-	c.writes.answerBuilds(func(context.Context, pbconnect.RecipesServiceBuildServerStream) error {
-		return connect.NewError(connect.CodeUnavailable, "the call could not be forwarded")
-	})
-	wantIn(t, "a call that may have come through", s.fails(t, "build_recipe", args), "it isn't known whether the build of team/app was queued: the call could not be forwarded")
-	c.writes.answerBuilds(func(_ context.Context, stream pbconnect.RecipesServiceBuildServerStream) error {
-		if err := stream.Send(c.build[0]); err != nil {
-			return err
-		}
 		return connect.NewError(connect.CodeUnavailable, "the leader changed")
 	})
 	got := s.fails(t, "build_recipe", args)
-	wantIn(t, "a call that broke", got, "the build of team/app was queued")
+	wantIn(t, "a call that broke", got, "the build of team/app is queued")
 	wantIn(t, "a call that broke", got, "the leader changed")
+	c.writes.err = connect.NewError(connect.CodeNotFound, "no git tag v1")
+	if got := s.fails(t, "build_recipe", args); got != "no git tag v1" {
+		t.Errorf("a refusal is told as %q", got)
+	}
 }
 
-// TestCancelledCallKeepsTheBuild cancels build_recipe before the API has
-// queued the build: the API's call goes on until its first event.
-func TestCancelledCallKeepsTheBuild(t *testing.T) {
+// TestBuildCallEndsWithItsCaller cancels build_recipe as its build runs: the
+// API's call ends too, and leaves nothing behind.
+func TestBuildCallEndsWithItsCaller(t *testing.T) {
 	c := newStubCluster()
-	asked, resolve, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	var beforeQueued error
-	c.writes.answerBuilds(func(ctx context.Context, stream pbconnect.RecipesServiceBuildServerStream) error {
+	asked, ended := make(chan struct{}), make(chan struct{})
+	c.writes.answerBuilds(func(ctx context.Context, _ pbconnect.RecipesServiceBuildServerStream) error {
 		defer close(ended)
 		close(asked)
-		<-resolve
-		beforeQueued = ctx.Err()
-		if err := stream.Send(c.build[0]); err != nil {
-			return err
-		}
-		<-ctx.Done() // the build is queued: the call may end now
+		<-ctx.Done()
 		return ctx.Err()
 	})
 	s := c.connected(t, ReadWrite, time.Minute)
@@ -348,17 +319,10 @@ func TestCancelledCallKeepsTheBuild(t *testing.T) {
 	if err := <-called; err == nil {
 		t.Error("the cancelled call succeeded")
 	}
-	// Once another call is answered, the server has heard of the cancelling.
-	answer[listSecretsOut](t, s, "list_secrets", nil)
-	time.Sleep(50 * time.Millisecond)
-	close(resolve)
 	select {
 	case <-ended:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the API's call goes on though the build is queued")
-	}
-	if beforeQueued != nil {
-		t.Errorf("the API's call was cancelled before the build was queued: %v", beforeQueued)
+		t.Fatal("the API's call goes on without its caller")
 	}
 }
 

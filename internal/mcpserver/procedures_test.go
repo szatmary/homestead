@@ -124,10 +124,7 @@ func TestToolsCallWhatProceduresSays(t *testing.T) {
 	// build_log and build_recipe look at the recipe only of a build that
 	// doesn't end.
 	c.building, c.build = true, c.build[:2]
-	c.writes.answerBuilds(func(ctx context.Context, stream pbconnect.RecipesServiceBuildServerStream) error {
-		if err := stream.Send(c.build[0]); err != nil {
-			return err
-		}
+	c.writes.answerBuilds(func(ctx context.Context, _ pbconnect.RecipesServiceBuildServerStream) error {
 		<-ctx.Done()
 		return ctx.Err()
 	})

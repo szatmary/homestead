@@ -26,7 +26,7 @@ type stubWrites struct {
 	tagsErr     error    // what RemoveOldTags alone fails with
 
 	mu     sync.Mutex
-	build  buildHandler    // Build, once its request is kept; nil sends the build events
+	build  buildHandler    // Build, once the build is queued; nil sends the build events
 	called []string        // the procedures called, in order
 	asked  []proto.Message // the requests of the changes, in order
 }
@@ -166,6 +166,9 @@ func (s stubRecipes) Build(ctx context.Context, req *pb.RecipesServiceBuildReque
 	s.writes.mu.Lock()
 	build := s.writes.build
 	s.writes.mu.Unlock()
+	if err := stream.Send(&pb.BuildEvent{Event: &pb.BuildEvent_Queued{Queued: s.recipes[0].GetLastBuild()}}); err != nil {
+		return err
+	}
 	if build != nil {
 		return build(ctx, stream)
 	}

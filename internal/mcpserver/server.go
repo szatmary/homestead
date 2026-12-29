@@ -33,7 +33,7 @@
 //     start_container, stop_container, restart_container, move_container and
 //     remove_container;
 //   - writerecipes.go: build_recipe, deploy_recipe, cancel_build and
-//     create_recipe, and how a build is asked for and left;
+//     create_recipe;
 //   - writecluster.go: update_node, share_device, unshare_device,
 //     save_network_folder, remove_network_folder and remove_old_images.
 package mcpserver
