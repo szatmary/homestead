@@ -169,11 +169,11 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 // the store holds no record of; and a PENDING one, which is not a member:
 // its join is rejected instead (join.Server.Reject).
 //
-// Unless force is set, the charge of each Cluster container whose copy in
-// charge is a connected node's first moves to another copy, as a planned
-// move (moveClusterFoldersOff), which may fail the removal with join.ErrNotMoved;
-// with force, the node is removed at once, and the charge moves after as
-// from a node gone.
+// Unless force is set, the charge of each container with Cluster folders whose
+// copy in charge is a connected node's first moves to another copy, as a
+// planned move (moveClusterFoldersOff), which may fail the removal with
+// join.ErrNotMoved; with force, the node is removed at once, and the charge
+// moves after as from a node gone.
 func (c *Core) RemoveNode(id uuid.UUID, force bool) error {
 	c.requireMember("RemoveNode")
 	return c.removeNode(context.Background(), id, force)
@@ -211,11 +211,11 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID, force bool) error {
 	return c.endEligibility(ctx, id, removal)
 }
 
-// MoveClusterFoldersOff moves the charge of each Cluster container whose copy in
-// charge is node id's to another copy, as planned moves, and returns once
-// each new copy in charge has started in charge, or a *join.NotMovedError
-// (moveClusterFoldersOff): as a removal does first, for a node that leaves, and
-// asks it before it departs (Leave). It is join.Server's.
+// MoveClusterFoldersOff moves the charge of each container with Cluster folders
+// whose copy in charge is node id's to another copy, as planned moves, and
+// returns once each new copy in charge has started in charge, or a
+// *join.NotMovedError (moveClusterFoldersOff): as a removal does first, for a
+// node that leaves, and asks it before it departs (Leave). It is join.Server's.
 func (c *Core) MoveClusterFoldersOff(ctx context.Context, id uuid.UUID) error {
 	c.requireMember("MoveClusterFoldersOff")
 	return c.moveClusterFoldersOff(ctx, id)
@@ -471,17 +471,16 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // ErrHandoffUnconfirmed again, as its removal is still written and not
 // confirmed (removalWritten).
 //
-// Without force, the charge of each Cluster container whose copy in charge
-// is this node's first moves to another copy, which takes the calls this
-// node's copy holds before it starts in charge. A leader moves it itself
+// Without force, the charge of each container with Cluster folders whose copy
+// in charge is this node's first moves to another copy, which takes the calls
+// this node's copy holds before it starts in charge. A leader moves it itself
 // (removeNode). Any other node asks the leader to (join.MoveClusterFoldersOff)
-// before it asks to leave, as a member still: it departs only once the
-// leader answers that the charge moved, so until then it follows the
-// store, which moves it, and its services serve its copies to the new
-// copies in charge. A charge that doesn't move leaves the node a member,
-// and Leave returns an error that wraps a *join.NotMovedError; any other
-// failure of that ask says its own cause (movesOffError). With force, the
-// node doesn't wait for the moves.
+// before it asks to leave, as a member still: it departs only once the leader
+// answers that the charge moved, so until then it follows the store, which
+// moves it, and its services serve its copies to the new copies in charge. A
+// charge that doesn't move leaves the node a member, and Leave returns an error
+// that wraps a *join.NotMovedError; any other failure of that ask says its own
+// cause (movesOffError). With force, the node doesn't wait for the moves.
 //
 // If no leader answers, Leave returns an error that satisfies errors.Is(err,
 // ErrNoLeaderAnswered), and the node keeps its files. Whether
@@ -557,13 +556,12 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 }
 
 // movesOffError is the error of a leave whose ask for the charge of its
-// Cluster containers to move (join.MoveClusterFoldersOff) failed with err, other
-// than as the node is removed, by its own cause; the node is still a
-// member. The leader's refusal as it didn't move (join.NotMovedError) is
-// as it is;
-// a leave that ended first, as when its caller went away, is its context's
-// error; the leader's refusal of another kind (join.RefusedError) keeps
-// its code; and otherwise no leader answered (ErrNoLeaderAnswered).
+// containers with Cluster folders to move (join.MoveClusterFoldersOff) failed
+// with err, other than as the node is removed, by its own cause; the node is
+// still a member. The leader's refusal as it didn't move (join.NotMovedError)
+// is as it is; a leave that ended first, as when its caller went away, is its
+// context's error; the leader's refusal of another kind (join.RefusedError)
+// keeps its code; and otherwise no leader answered (ErrNoLeaderAnswered).
 func movesOffError(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(err, join.ErrNotMoved):
@@ -574,7 +572,7 @@ func movesOffError(ctx context.Context, err error) error {
 	if refused, ok := errors.AsType[*join.RefusedError](err); ok {
 		return fmt.Errorf("daemon: leave: this node is still a member: %w", refused)
 	}
-	return fmt.Errorf("%w: no leader answered to move this node's Cluster containers off it first, so it is still a member (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
+	return fmt.Errorf("%w: no leader answered to move this node's containers with Cluster folders off it first, so it is still a member (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
 }
 
 // removalWritten reports whether the store this node holds records the

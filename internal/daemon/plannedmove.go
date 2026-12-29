@@ -17,33 +17,33 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 )
 
-// A node leaving loses nothing (the spec's "Cluster: mirror mode"): before
-// the leader removes a connected node, it moves the charge of each Cluster
-// container whose copy in charge is the node's to another copy, as a
+// A node leaving loses nothing (the spec's "Synced: mirror mode"): before the
+// leader removes a connected node, it moves the charge of each container with
+// Cluster folders whose copy in charge is the node's to another copy, as a
 // planned move, and removes the node only once each new copy in charge has
-// started in charge. The new copy in charge takes what its copy still
-// lacks from the node's before it opens, and the containers' calls wait
-// for it meanwhile. For that the leaving node must still follow the store,
-// which moves the charge, and run its services: a node that leaves asks
-// the leader for the moves (MoveClusterFoldersOff) before it departs (Leave). A
-// move that didn't finish in time is still a move off the node, which a
-// retry waits for as well (movesOff). The containers themselves move off
-// the node as from any node removed: their folders don't stay with it. The
-// system folders move as a Cluster container's do (clusterFoldersHolders).
+// started in charge. The new copy in charge takes what its copy still lacks
+// from the node's before it opens, and the containers' calls wait for it
+// meanwhile. For that the leaving node must still follow the store, which moves
+// the charge, and run its services: a node that leaves asks the leader for the
+// moves (MoveClusterFoldersOff) before it departs (Leave). A move that didn't
+// finish in time is still a move off the node, which a retry waits for as well
+// (movesOff). The containers themselves move off the node as from any node
+// removed: their folders don't stay with it. The system folders move as a
+// container's Cluster folders do (clusterFoldersHolders).
 
 // RemovalMoveTimeout bounds the planned moves a removal, or a
 // MoveClusterFoldersOff, makes (moveClusterFoldersOff), all of them together.
 const RemovalMoveTimeout = 2 * time.Minute
 
-// moveClusterFoldersOff moves the charge of each Cluster container whose copy in
-// charge is node id's off it, if id is connected (see above), and returns
-// once each container whose charge moves off id (movesOff) has a copy in
-// charge elsewhere that started in charge (dropMoved), within
-// RemovalMoveTimeout or until ctx ends. A container no other copy can
-// take charge of, or one whose new copy in charge doesn't start in time,
-// is a *join.NotMovedError, naming it; what moved stays where it went. A
-// node that isn't connected moves nothing here: the charge moves off it as
-// from a node gone, once it is removed.
+// moveClusterFoldersOff moves the charge of each container with Cluster folders
+// whose copy in charge is node id's off it, if id is connected (see above), and
+// returns once each container whose charge moves off id (movesOff) has a copy
+// in charge elsewhere that started in charge (dropMoved), within
+// RemovalMoveTimeout or until ctx ends. A container no other copy can take
+// charge of, or one whose new copy in charge doesn't start in time, is a
+// *join.NotMovedError, naming it; what moved stays where it went. A node that
+// isn't connected moves nothing here: the charge moves off it as from a node
+// gone, once it is removed.
 func (c *Core) moveClusterFoldersOff(ctx context.Context, id uuid.UUID) error {
 	moving, err := c.movesOff(id)
 	if err != nil || len(moving) == 0 {
@@ -75,15 +75,14 @@ func (c *Core) moveClusterFoldersOff(ctx context.Context, id uuid.UUID) error {
 	}
 }
 
-// movesOff returns each Cluster container whose charge moves off node id,
-// if id is connected, with the node whose copy it moves to, by name: each
-// whose copy in charge is id's, by its cluster-folders record, whose charge it
-// moves in one placement pass; and each an earlier move took off id whose
-// new copy in charge hasn't started in charge (startedInCharge), as when
-// that move didn't finish in time. Its record names id as previous, and
-// the new copy in charge may still be taking id's calls, so the move isn't
-// done. One that no other copy can take charge of is a
-// *join.NotMovedError, naming it.
+// movesOff returns each container with Cluster folders whose charge moves off
+// node id, if id is connected, with the node whose copy it moves to, by name:
+// each whose copy in charge is id's, by its cluster-folders record, whose
+// charge it moves in one placement pass; and each an earlier move took off id
+// whose new copy in charge hasn't started in charge (startedInCharge), as when
+// that move didn't finish in time. Its record names id as previous, and the new
+// copy in charge may still be taking id's calls, so the move isn't done. One
+// that no other copy can take charge of is a *join.NotMovedError, naming it.
 func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 	all, err := records.ClusterFoldersAll(c.Store())
 	if err != nil {

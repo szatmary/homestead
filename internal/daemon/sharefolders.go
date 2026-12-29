@@ -24,7 +24,7 @@ import (
 // run to wait for, so that a folder `sudo homestead fix` opened up shows so
 // within a heartbeat. A share whose folder Homestead can't use goes into
 // this node's heartbeats, among the shares it can't use, saying why, as
-// "needs sudo homestead fix on hub1"; and the Doctor's Share folders
+// "needs sudo homestead fix on hub1"; and the Doctor's Network folders
 // check, which the heartbeats carry beside the Doctor's own, fails while a
 // writable share's folder needs the fix, or a folder needs Full Disk Access
 // on a Mac (foldersCheck). The check is contained: the containers that use
@@ -315,7 +315,7 @@ func (s *shareFolders) problems() []membership.ShareProblem {
 	return out
 }
 
-// doctorCheck returns the Share folders check of the verdicts so far
+// doctorCheck returns the Network folders check of the verdicts so far
 // (foldersCheck), and whether it is shown: on a node that keeps a share.
 func (s *shareFolders) doctorCheck() (doctor.Check, bool) {
 	s.mu.Lock()
@@ -323,7 +323,7 @@ func (s *shareFolders) doctorCheck() (doctor.Check, bool) {
 	return foldersCheck(s.checkedLocked())
 }
 
-// foldersCheck returns the Share folders check of checked, the folders of
+// foldersCheck returns the Network folders check of checked, the folders of
 // the shares on a node, and whether it is shown: when there is one. It
 // fails while a writable share's folder needs `sudo homestead fix`, and
 // otherwise while a folder needs Full Disk Access, which the fix can't

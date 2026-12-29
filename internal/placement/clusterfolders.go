@@ -29,7 +29,7 @@ type Charge struct {
 	// by node, as the nodes report them: a node with no position of a
 	// folder holds no copy of it.
 	Positions map[uuid.UUID][]membership.MirrorPosition
-	// PreviousGone says the copy in charge before Current, as the synced
+	// PreviousGone says the copy in charge before Current, as the cluster-folders
 	// record names it, is gone by the cluster's view (removed, or not heard
 	// from for MoveAfter), or that it names none: Current's copy, if a
 	// takeover left it partly copied, can then never be completed.
@@ -117,7 +117,7 @@ func anyCopyHolds(c Charge, folder string) bool {
 
 // copyOrder orders the nodes that keep copies of a container's Cluster
 // folders by how far their copies have come: charge goes to the node
-// whose copies are furthest along (the spec's "Cluster: mirror mode").
+// whose copies are furthest along (the spec's "Synced: mirror mode").
 type copyOrder struct {
 	folders   []string                                           // the container's Cluster folders, in order of path
 	positions map[uuid.UUID]map[string]membership.MirrorPosition // by node, then folder

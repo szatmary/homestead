@@ -1062,16 +1062,16 @@ type NodesServiceClient interface {
 	// node has the id.
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
 	// Remove takes an APPROVED node out of the cluster for good. A PENDING node
-	// is rejected, not removed. Unless force is set, the charge of each Cluster
-	// container whose copy in charge is a connected node's first moves to
-	// another copy, which starts in charge within two minutes: nothing it took
+	// is rejected, not removed. Unless force is set, the charge of each container
+	// with Cluster folders whose copy in charge is a connected node's first moves
+	// to another copy, which starts in charge within two minutes: nothing it took
 	// is lost. Removing the leader then hands off. Access: write.
 	//
 	//   Outcome                                               Code
 	//   removed                                               OK, confirmed true
 	//   the leader's removal is written, not yet confirmed    OK, confirmed false
 	//   the hand-off timed out: not removed; may retry        Aborted
-	//   a Cluster container's charge didn't move off the node  Aborted, NotMoved
+	//   a container's Cluster charge didn't move off the node  Aborted, NotMoved
 	//     first: not removed; the message names it, as "web
 	//     didn't move"; force removes anyway
 	//   the node is the last leader-eligible node             FailedPrecondition
@@ -1213,16 +1213,16 @@ type NodesServiceHandler interface {
 	// node has the id.
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
 	// Remove takes an APPROVED node out of the cluster for good. A PENDING node
-	// is rejected, not removed. Unless force is set, the charge of each Cluster
-	// container whose copy in charge is a connected node's first moves to
-	// another copy, which starts in charge within two minutes: nothing it took
+	// is rejected, not removed. Unless force is set, the charge of each container
+	// with Cluster folders whose copy in charge is a connected node's first moves
+	// to another copy, which starts in charge within two minutes: nothing it took
 	// is lost. Removing the leader then hands off. Access: write.
 	//
 	//   Outcome                                               Code
 	//   removed                                               OK, confirmed true
 	//   the leader's removal is written, not yet confirmed    OK, confirmed false
 	//   the hand-off timed out: not removed; may retry        Aborted
-	//   a Cluster container's charge didn't move off the node  Aborted, NotMoved
+	//   a container's Cluster charge didn't move off the node  Aborted, NotMoved
 	//     first: not removed; the message names it, as "web
 	//     didn't move"; force removes anyway
 	//   the node is the last leader-eligible node             FailedPrecondition

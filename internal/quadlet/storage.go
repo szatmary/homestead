@@ -232,7 +232,7 @@ func (p *placementReader) clusterProblems() Problems {
 // (checkFolderFields).
 const clusterOneCopy = "Cluster needs one copy"
 
-// network returns the file's Network folders, in file order.
+// networkFolders returns the file's Network folders, in file order.
 func (p *placementReader) networkFolders() []NetworkFolder {
 	var out []NetworkFolder
 	for _, f := range p.folders {

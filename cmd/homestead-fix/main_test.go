@@ -51,8 +51,8 @@ func TestFinishSaysWhatFailedLast(t *testing.T) {
 	}{
 		{nil, 0, ""},
 		{errors.New("apt-get update failed: exit status 100"), 1, "homestead-fix: apt-get update failed: exit status 100\n"},
-		{errors.Join(errors.New("Share folders: /srv/media: a system folder"), errors.New("Share folders: /srv/films: no such folder")), 1,
-			"homestead-fix: Share folders: /srv/media: a system folder; Share folders: /srv/films: no such folder\n"},
+		{errors.Join(errors.New("Network folders: /srv/media: a system folder"), errors.New("Network folders: /srv/films: no such folder")), 1,
+			"homestead-fix: Network folders: /srv/media: a system folder; Network folders: /srv/films: no such folder\n"},
 	} {
 		var out bytes.Buffer
 		if code := finish(tc.err, &out); code != tc.code || out.String() != tc.line {

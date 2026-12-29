@@ -91,20 +91,20 @@ export function whyCannotRun(node: Pick<HeldNode, "facts" | "devices">, devices:
   return missing.length === 0 ? "" : lacking(missing);
 }
 
-// Why a container can't keep a folder Cluster as its fields stand, in the
+// Why a container can't have a Cluster folder as its fields stand, in the
 // page's few words, as the server words it; empty when it can: it runs one
 // copy. The folder's copies are kept on the store nodes, wherever the
 // container runs.
-export function whyNotSynced(fields: Pick<FormFields, "allNodes" | "copies">): string {
+export function whyNotCluster(fields: Pick<FormFields, "allNodes" | "copies">): string {
   return fields.allNodes || fields.copies !== 1 ? "Cluster needs one copy" : "";
 }
 
 // What the form says under its folders while one is Cluster and can't be
-// kept as the fields stand (whyNotSynced); empty otherwise. The server's
+// kept as the fields stand (whyNotCluster); empty otherwise. The server's
 // answer gives the same words as a problem of the fields, which the editor
 // leaves to the form, so as not to say it twice.
 export function clusterCannot(fields: Pick<FormFields, "allNodes" | "copies" | "folders">): string {
-  return fields.folders.some((f) => f.keptOn === CLUSTER) ? whyNotSynced(fields) : "";
+  return fields.folders.some((f) => f.keptOn === CLUSTER) ? whyNotCluster(fields) : "";
 }
 
 // One Cluster folder of a container, and each node's copy of it.

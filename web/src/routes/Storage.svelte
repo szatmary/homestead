@@ -15,7 +15,7 @@
   import type { HeldView } from "../lib/workloads.svelte";
 
   // view is undefined until the first view arrives. store gives the nodes a
-  // network folder's folder may be on.
+  // network folder may be on.
   let {
     view,
     store,

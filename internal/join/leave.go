@@ -26,11 +26,11 @@ import (
 // notLeader. It must be served behind transport.RequireNode, which refuses a
 // caller already removed as removed.
 //
-// A caller whose record turns REMOVED after RequireNode lets it in, as when
-// the user removes it on the web page as it leaves, has left all the same:
+// A caller whose record turns REMOVED after RequireNode lets it in, as when the
+// user removes it on the web page as it leaves, has left all the same:
 // RemoveNode refuses it as REMOVED already (ErrRemovedAlready), and Leave
-// answers OK, as for a removal it makes. Without the request's force, a
-// caller whose Cluster containers didn't move off it first isn't removed:
+// answers OK, as for a removal it makes. Without the request's force, a caller
+// whose containers with Cluster folders didn't move off it first isn't removed:
 // NotMovedError's answer.
 func (s *Server) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
 	caller, ok := transport.NodeFromContext(ctx)
@@ -51,11 +51,11 @@ func (s *Server) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResp
 	}
 }
 
-// MoveClusterFoldersOff moves the charge of each Cluster container whose copy in
-// charge is the calling node's to another copy (Deps.MoveClusterFoldersOff): see
-// peer.proto. Only the leader answers; any other node refuses with
-// notLeader. It must be served behind transport.RequireNode. A charge that
-// doesn't move is NotMovedError's answer.
+// MoveClusterFoldersOff moves the charge of each container with Cluster folders
+// whose copy in charge is the calling node's to another copy
+// (Deps.MoveClusterFoldersOff): see peer.proto. Only the leader answers; any
+// other node refuses with notLeader. It must be served behind
+// transport.RequireNode. A charge that doesn't move is NotMovedError's answer.
 func (s *Server) MoveClusterFoldersOff(ctx context.Context, _ *pb.MoveClusterFoldersOffRequest) (*pb.MoveClusterFoldersOffResponse, error) {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
@@ -80,12 +80,12 @@ var ErrRemovedAlready = errors.New("join: the node is REMOVED already")
 // ErrNotMoved is what each NotMovedError wraps.
 var ErrNotMoved = errors.New("not removed")
 
-// NotMovedError is a removal refused as its planned moves didn't complete:
-// the charge of a Cluster container whose copy in charge is the node's
-// can't move to another copy, or the new copy in charge didn't start in
-// charge in time. The node isn't removed, though what moved stays where it
-// went; a removal by force removes it anyway. Words are the refusal's few
-// words, as "web didn't move".
+// NotMovedError is a removal refused as its planned moves didn't complete: the
+// charge of a container with Cluster folders whose copy in charge is the node's
+// can't move to another copy, or the new copy in charge didn't start in charge
+// in time. The node isn't removed, though what moved stays where it went; a
+// removal by force removes it anyway. Words are the refusal's few words, as
+// "web didn't move".
 type NotMovedError struct {
 	Words string
 }
@@ -130,9 +130,9 @@ func AsNotMoved(err error) (*NotMovedError, bool) {
 // over the node's node client. It returns nil once the leader has recorded self
 // as REMOVED. A peer refusing self as removed means it is removed already: the
 // error then satisfies errors.Is(err, transport.ErrRemoved). The leader
-// refusing it as its Cluster containers didn't move off it first ends the
-// asking: the error then wraps a *NotMovedError. With force, the leader removes
-// self without moving them first.
+// refusing it as its containers with Cluster folders didn't move off it first
+// ends the asking: the error then wraps a *NotMovedError. With force, the
+// leader removes self without moving them first.
 func Leave(ctx context.Context, self uuid.UUID, force bool, peers []membership.PeerAddr, client func(addr string) pbconnect.PeerServiceClient) error {
 	err := askLeader(ctx, peers, func(ctx context.Context, p membership.PeerAddr) error {
 		_, err := client(p.Addr).Leave(ctx, &pb.LeaveRequest{Force: force})
@@ -147,8 +147,8 @@ func Leave(ctx context.Context, self uuid.UUID, force bool, peers []membership.P
 	return nil
 }
 
-// MoveClusterFoldersOff asks the leader to move the charge of each Cluster
-// container whose copy in charge is this node's to another copy, with
+// MoveClusterFoldersOff asks the leader to move the charge of each container
+// with Cluster folders whose copy in charge is this node's to another copy, with
 // MoveClusterFoldersOff, asking peers in turn, as Leave does. It returns nil once
 // each new copy in charge has started in charge. A charge that doesn't
 // move ends the asking: the error then wraps a *NotMovedError. A
@@ -170,7 +170,7 @@ func MoveClusterFoldersOff(ctx context.Context, peers []membership.PeerAddr, cli
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("join: move the Cluster containers off this node: %w", err)
+		return fmt.Errorf("join: move the containers with Cluster folders off this node: %w", err)
 	}
 	return nil
 }

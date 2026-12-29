@@ -233,7 +233,7 @@ func (c *invocation) status(args []string) error {
 func (c *invocation) leave(args []string) error {
 	var force, destroyCluster bool
 	d, _, err := c.localDaemon("leave", args, NoOperand, func(flags *flag.FlagSet) {
-		flags.BoolVar(&force, "force", false, "leave even when the leader cannot be reached, or this node's Cluster containers cannot move off it first")
+		flags.BoolVar(&force, "force", false, "leave even when the leader cannot be reached, or this node's containers with Cluster folders cannot move off it first")
 		flags.BoolVar(&destroyCluster, "destroy-cluster", false, "on the last leader-eligible node, delete the cluster for good")
 	})
 	if err != nil {
@@ -269,7 +269,7 @@ func (d *daemonClient) leaveError(err error) error {
 		return fmt.Errorf("the leader cannot be reached, so this node is still a member (%s). homestead leave --force deletes this node's files anyway, without the cluster recording its removal: the node then shows as offline on the web page until you remove it there", a.Message())
 	case connect.CodeAborted:
 		if notMoved(a) {
-			return fmt.Errorf("this node is still a member: %s. You may retry homestead leave; homestead leave --force leaves anyway, and loses what this node's Cluster containers wrote that no other copy took", a.Message())
+			return fmt.Errorf("this node is still a member: %s. You may retry homestead leave; homestead leave --force leaves anyway, and loses what this node's containers with Cluster folders wrote that no other copy took", a.Message())
 		}
 		return fmt.Errorf("the hand-off to another leader-eligible node timed out: this node is still a member, and leads. You may retry homestead leave (%s)", a.Message())
 	case connect.CodePermissionDenied:

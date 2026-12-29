@@ -28,8 +28,8 @@ func (n *removingNode) RemoveNode(_ uuid.UUID, force bool) error {
 	return n.err
 }
 
-// A removal refused as the node's Cluster containers didn't move off it
-// first is Aborted, with a NotMoved detail, and its few words alone,
+// A removal refused as the node's containers with Cluster folders didn't move
+// off it first is Aborted, with a NotMoved detail, and its few words alone,
 // however the node's error wraps it; force reaches the node.
 func TestRemoveRefusedAsNotMovedIsItsFewWords(t *testing.T) {
 	n := &removingNode{fakeNode: newFakeNode(t), err: fmt.Errorf("daemon: remove: %w", &join.NotMovedError{Words: "web didn't move"})}

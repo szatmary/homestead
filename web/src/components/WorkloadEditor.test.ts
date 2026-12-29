@@ -1130,7 +1130,7 @@ describe("WorkloadEditor", () => {
       return deviceBoxes().map((b) => b.labels?.[0]?.textContent?.replace(/\s+/g, " ").trim());
     }
 
-    it("offers each name a node network folders, sorted, each with the nodes that have it plugged in", async () => {
+    it("offers each name a node shares, sorted, each with the nodes that have it plugged in", async () => {
       await editing("traefik/whoami", []);
       expect(chips()).toEqual(["gpu nuc-office, pi-garage", "tuner", "zigbee pi-attic"]);
       expect(deviceGroup().getByRole("checkbox", { name: "gpu" })).toBeTruthy();
@@ -1139,7 +1139,7 @@ describe("WorkloadEditor", () => {
       expect(screen.queryByText(EMPTY)).toBeNull();
     });
 
-    it("checks the names the container uses, even one no node network folders, and writes the ticked ones", async () => {
+    it("checks the names the container uses, even one no node shares, and writes the ticked ones", async () => {
       const fileFromFields = await editing("traefik/whoami", ["gone"]);
       expect(chips()).toEqual(["gone", "gpu nuc-office, pi-garage", "tuner", "zigbee pi-attic"]);
       expect(deviceBoxes().map((b) => b.checked)).toEqual([true, false, false, false]);
@@ -1440,10 +1440,9 @@ describe("WorkloadEditor", () => {
           ["Network", true],
           ["Cluster", false],
         ]);
-        expect(screen.getByText("Cluster: one folder, kept by the cluster")).toBeTruthy();
         await fireEvent.input(folderBox(1), { target: { value: "/config" } });
         await fireEvent.change(where(1), { target: { value: "cluster" } });
-        expect(screen.queryByLabelText("Folder 1 in the network folder")).toBeNull();
+        expect(screen.queryByLabelText("Folder 1 network folder")).toBeNull();
         await fireEvent.click(tab("File"));
         await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
         expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ local: [], network: [], cluster: ["/config"] });
@@ -1453,14 +1452,12 @@ describe("WorkloadEditor", () => {
         await editing([WORKER_ID]);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
         expect(where(1).options[2]?.disabled).toBe(false);
-        expect(screen.getByText("Cluster: one folder, kept by the cluster")).toBeTruthy();
       });
 
       it("is open with a non-Linux node checked", async () => {
         await editing([LEADER_ID, WORKER_ID, ELIGIBLE_ID]);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
         expect(where(1).options[2]?.disabled).toBe(false);
-        expect(screen.getByText("Cluster: one folder, kept by the cluster")).toBeTruthy();
       });
 
       it("is greyed, saying why, for more than one copy", async () => {

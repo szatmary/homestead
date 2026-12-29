@@ -591,7 +591,7 @@ func (c *Core) SelfReport() membership.Report {
 
 // selfStatus is this node's Status as its heartbeats carry it, but for its
 // usage: the status of leader choice, with the leader it chooses; the
-// Doctor's latest checks, with the Share folders and storage-client checks,
+// Doctor's latest checks, with the Network folders and storage-client checks,
 // and what the last run of the fix helper failed with, if it did
 // (fixes.go), the state of each of its containers (workloads.go), the
 // shares they can't use (folders.go), or whose folders here can't be used

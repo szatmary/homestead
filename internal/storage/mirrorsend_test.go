@@ -408,13 +408,13 @@ func TestSyncDoesntWaitForAMirrorThatReplays(t *testing.T) {
 	f.setMirrors([]*pb.StorageMirror{{NodeId: mirror.id.String(), Address: port.addr}})
 	eventually(t, "the mirror took the stream", func() bool { return gated.hellos.Load() == 1 })
 
-	clusterFolder := make(chan struct{})
+	synced := make(chan struct{})
 	go func() {
-		defer close(clusterFolder)
+		defer close(synced)
 		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
 	}()
 	select {
-	case <-clusterFolder:
+	case <-synced:
 	case <-time.After(patience):
 		close(gated.open)
 		t.Fatal("a sync waits for a mirror that replays the log")
@@ -501,21 +501,21 @@ func TestHungMirrorStopsHoldingSyncs(t *testing.T) {
 
 	close(hung.hang)
 	before := f.log.last()
-	clusterFolder := make(chan struct{})
+	synced := make(chan struct{})
 	go func() {
-		defer close(clusterFolder)
+		defer close(synced)
 		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
 	}()
 	eventually(t, "the mirror was sent the sync", func() bool { return hung.sent.Load() > before })
 	fake.Advance(maxAckWait - time.Second)
 	select {
-	case <-clusterFolder:
+	case <-synced:
 		t.Fatalf("a sync returned before the mirror had left it unacknowledged for %v", maxAckWait)
 	case <-time.After(100 * time.Millisecond):
 	}
 	fake.Advance(time.Second)
 	select {
-	case <-clusterFolder:
+	case <-synced:
 	case <-time.After(patience):
 		t.Fatalf("a sync still waits for a mirror that acknowledged nothing for %v", maxAckWait)
 	}

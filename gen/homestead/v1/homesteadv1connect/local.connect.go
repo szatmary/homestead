@@ -145,13 +145,13 @@ type LocalServiceClient interface {
 	// goes away completes the join all the same: the daemon is a MEMBER, as
 	// its cluster records it. Refused unless the daemon is UNINITIALIZED.
 	Join(context.Context, *v1.LocalServiceJoinRequest) (LocalServiceJoinClientStream, error)
-	// Leave takes this node out of its cluster (spec §12, "Leaving and
-	// removal"): it asks the leader to mark the node REMOVED, deletes its
-	// certificates, store and identity, and returns the daemon to
-	// UNINITIALIZED. Without force, the charge of each Cluster container whose
-	// copy in charge is this node's first moves to another copy, which starts
-	// in charge while this node is a member still. If this node leads, it
-	// hands off first (spec §12, "Role changes").
+	// Leave takes this node out of its cluster (spec §12, "Leaving and removal"):
+	// it asks the leader to mark the node REMOVED, deletes its certificates,
+	// store and identity, and returns the daemon to UNINITIALIZED. Without force,
+	// the charge of each container with Cluster folders whose copy in charge is
+	// this node's first moves to another copy, which starts in charge while this
+	// node is a member still. If this node leads, it hands off first (spec §12,
+	// "Role changes").
 	//
 	//   Outcome                                                Code
 	//   left                                                   OK, confirmed true
@@ -164,7 +164,7 @@ type LocalServiceClient interface {
 	//   the leader cannot be reached (without force)           Unavailable
 	//   the hand-off timed out: still a member; may retry      Aborted
 	//     (without force)
-	//   a Cluster container's charge didn't move off this node  Aborted, NotMoved
+	//   a container's Cluster charge didn't move off this node  Aborted, NotMoved
 	//     first: still a member; the message names it, as
 	//     "web didn't move" (without force)
 	//   the last leader-eligible node, without destroy_cluster PermissionDenied
@@ -286,13 +286,13 @@ type LocalServiceHandler interface {
 	// goes away completes the join all the same: the daemon is a MEMBER, as
 	// its cluster records it. Refused unless the daemon is UNINITIALIZED.
 	Join(context.Context, *v1.LocalServiceJoinRequest, LocalServiceJoinServerStream) error
-	// Leave takes this node out of its cluster (spec §12, "Leaving and
-	// removal"): it asks the leader to mark the node REMOVED, deletes its
-	// certificates, store and identity, and returns the daemon to
-	// UNINITIALIZED. Without force, the charge of each Cluster container whose
-	// copy in charge is this node's first moves to another copy, which starts
-	// in charge while this node is a member still. If this node leads, it
-	// hands off first (spec §12, "Role changes").
+	// Leave takes this node out of its cluster (spec §12, "Leaving and removal"):
+	// it asks the leader to mark the node REMOVED, deletes its certificates,
+	// store and identity, and returns the daemon to UNINITIALIZED. Without force,
+	// the charge of each container with Cluster folders whose copy in charge is
+	// this node's first moves to another copy, which starts in charge while this
+	// node is a member still. If this node leads, it hands off first (spec §12,
+	// "Role changes").
 	//
 	//   Outcome                                                Code
 	//   left                                                   OK, confirmed true
@@ -305,7 +305,7 @@ type LocalServiceHandler interface {
 	//   the leader cannot be reached (without force)           Unavailable
 	//   the hand-off timed out: still a member; may retry      Aborted
 	//     (without force)
-	//   a Cluster container's charge didn't move off this node  Aborted, NotMoved
+	//   a container's Cluster charge didn't move off this node  Aborted, NotMoved
 	//     first: still a member; the message names it, as
 	//     "web didn't move" (without force)
 	//   the last leader-eligible node, without destroy_cluster PermissionDenied

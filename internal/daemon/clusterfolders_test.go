@@ -749,7 +749,7 @@ func TestMountReachesClusterFoldersAtTheirCopyInCharge(t *testing.T) {
 		{Container: "db", Cluster: []*pb.StorageFolder{share("db", hub.String(), "hub1", "hub1.local:7443", 2)}},
 		{Container: "web", Cluster: []*pb.StorageFolder{share("web", core.ID().String(), "first", "127.0.0.1:7443", 1)}},
 	}
-	if mounts := f.clusterFolders[len(f.clusterFolders)-1]; !slices.EqualFunc(mounts, want, func(a, b *pb.StorageMount) bool { return proto.Equal(a, b) }) {
+	if mounts := f.syncs[len(f.syncs)-1]; !slices.EqualFunc(mounts, want, func(a, b *pb.StorageMount) bool { return proto.Equal(a, b) }) {
 		t.Errorf("the storage-client was asked for %v, want %v", mounts, want)
 	}
 }

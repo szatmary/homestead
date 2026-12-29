@@ -207,12 +207,12 @@ func TestRemovalFailsWhileTheNewCopyInChargeDoesntStart(t *testing.T) {
 	}
 }
 
-// A move of charge that didn't finish in time is a move still: the synced
-// record names the new copy in charge, whose takeover from the leaving
-// node may still run. So a retry, as the refusal invites, waits for the
-// new copy in charge to start, as the first try did, and only then is the
-// node removed: a removal retried; a leave retried, its moves and then its
-// removal; and the removal a node asks for after its moves timed out.
+// A move of charge that didn't finish in time is a move still: the
+// cluster-folders record names the new copy in charge, whose takeover from the
+// leaving node may still run. So a retry, as the refusal invites, waits for the
+// new copy in charge to start, as the first try did, and only then is the node
+// removed: a removal retried; a leave retried, its moves and then its removal;
+// and the removal a node asks for after its moves timed out.
 func TestARetryWaitsForAMoveThatDidntFinishInTime(t *testing.T) {
 	remove := func(m *leavingOwner) <-chan error { return m.remove(m.owner, false) }
 	moveOff := func(m *leavingOwner) <-chan error { return m.moveOff(m.owner) }

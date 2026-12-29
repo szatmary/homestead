@@ -1191,9 +1191,9 @@ func TestFreeAddrIsFreeOnTCPAndUDP(t *testing.T) {
 	}
 }
 
-// A leave refused as this node's Cluster containers didn't move off it first
-// reaches the CLI as its few words alone, Aborted, with a NotMoved detail,
-// however deep the leave's error wraps the leader's refusal.
+// A leave refused as this node's containers with Cluster folders didn't move
+// off it first reaches the CLI as its few words alone, Aborted, with a NotMoved
+// detail, however deep the leave's error wraps the leader's refusal.
 func TestLocalErrorOfALeaveRefusedAsNotMoved(t *testing.T) {
 	err := localError(fmt.Errorf("join: leave: no member removed node %s: at node %s: %w", uuid.New(), uuid.New(), &join.NotMovedError{Words: "db didn't move"}))
 	cerr, ok := errors.AsType[*connect.Error](err)
@@ -1209,9 +1209,9 @@ func TestLocalErrorOfALeaveRefusedAsNotMoved(t *testing.T) {
 	}
 }
 
-// A leave whose ask for its Cluster containers' moves fails says why, by
-// its own cause, as the local API answers it: the leader's refusal as not
-// moved; the leave cancelled; the leader's refusal of another kind, with
+// A leave whose ask for its moves of containers with Cluster folders fails says
+// why, by its own cause, as the local API answers it: the leader's refusal as
+// not moved; the leave cancelled; the leader's refusal of another kind, with
 // its code; and only otherwise no leader answering.
 func TestLeaveSaysWhyItsMovesFailed(t *testing.T) {
 	cancelled, cancel := context.WithCancel(t.Context())
@@ -1224,10 +1224,10 @@ func TestLeaveSaysWhyItsMovesFailed(t *testing.T) {
 		code     connect.Code
 		noLeader bool // the error satisfies errors.Is(err, ErrNoLeaderAnswered)
 	}{
-		{"not moved", t.Context(), fmt.Errorf("join: move the Cluster containers off this node: at node hub1: %w", &join.NotMovedError{Words: "db didn't move"}), connect.CodeAborted, false},
-		{"cancelled", cancelled, fmt.Errorf("join: move the Cluster containers off this node: at node hub1: %w", connect.NewError(connect.CodeCanceled, context.Canceled.Error()).WithCause(context.Canceled)), connect.CodeCanceled, false},
-		{"refused", t.Context(), fmt.Errorf("join: move the Cluster containers off this node: %w", errors.Join(fmt.Errorf("node hub1: %w", refusal), errors.New("node nuc-office: unavailable"))), connect.CodeInternal, false},
-		{"no leader", t.Context(), fmt.Errorf("join: move the Cluster containers off this node: %w", errors.New("node hub1: unavailable")), connect.CodeUnavailable, true},
+		{"not moved", t.Context(), fmt.Errorf("join: move the containers with Cluster folders off this node: at node hub1: %w", &join.NotMovedError{Words: "db didn't move"}), connect.CodeAborted, false},
+		{"cancelled", cancelled, fmt.Errorf("join: move the containers with Cluster folders off this node: at node hub1: %w", connect.NewError(connect.CodeCanceled, context.Canceled.Error()).WithCause(context.Canceled)), connect.CodeCanceled, false},
+		{"refused", t.Context(), fmt.Errorf("join: move the containers with Cluster folders off this node: %w", errors.Join(fmt.Errorf("node hub1: %w", refusal), errors.New("node nuc-office: unavailable"))), connect.CodeInternal, false},
+		{"no leader", t.Context(), fmt.Errorf("join: move the containers with Cluster folders off this node: %w", errors.New("node hub1: unavailable")), connect.CodeUnavailable, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := movesOffError(tc.ctx, tc.err)

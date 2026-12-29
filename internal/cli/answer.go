@@ -26,8 +26,8 @@ func answer(err error) (*connect.Error, bool) {
 }
 
 // notMoved reports whether a, an Aborted answer, refuses a removal as the
-// node's Cluster containers didn't move off it first: it carries a NotMoved
-// detail (public.proto), which a hand-off that timed out doesn't. Its
+// node's containers with Cluster folders didn't move off it first: it carries a
+// NotMoved detail (public.proto), which a hand-off that timed out doesn't. Its
 // message is then the refusal's few words, as "web didn't move".
 func notMoved(a *connect.Error) bool {
 	return slices.ContainsFunc(a.Details(), func(d *connect.ErrorDetail) bool {

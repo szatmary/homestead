@@ -18,7 +18,7 @@ import (
 // value may hold: two node IDs and a number, and room for some more fields.
 const maxClusterFoldersRecordBytes = 1 << 10
 
-// Cluster is a live cluster-folders record: which node writes the Cluster
+// ClusterFolders is a live cluster-folders record: which node writes the Cluster
 // folders of the container Name, its Owner, since which Generation, and the
 // owner before it, Previous, uuid.Nil for none.
 type ClusterFolders struct {

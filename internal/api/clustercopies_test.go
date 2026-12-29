@@ -71,7 +71,7 @@ func clusterFile(nodes ...uuid.UUID) string {
 	return "[Homestead]\nNodes=" + strings.Join(ids, " ") + "\nClusterFolder=/data\nClusterFolder=/config\n\n[Container]\nImage=r.io/x\n"
 }
 
-// A Cluster container's view gives each leader-eligible node's copy of each
+// A container's view gives each leader-eligible node's copy of each
 // Cluster folder, wherever the container runs, folder by folder in the order
 // of its lines, nodes by name: in sync when it holds what the copy in
 // charge holds, behind when it holds less, catching up when it differs or

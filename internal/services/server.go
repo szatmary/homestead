@@ -11,7 +11,7 @@
 //   - datasize.go: how much data the services keep, as Status says;
 //   - nodes.go: how the services and other nodes reach each other, through
 //     their daemons;
-//   - synced.go: the Cluster folders the services keep, and their
+//   - clusterfolders.go: the Cluster folders the services keep, and their
 //     MirrorService and ShareService;
 //   - incharge.go: the runner of each copy in charge they keep;
 //   - clustercheck.go: the checks of what SetClusterFolders names;

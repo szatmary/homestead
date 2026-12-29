@@ -1984,12 +1984,11 @@ export const PeerService: GenService<{
    * that the last leader-eligible node is never removed. Like RenewCert, only
    * the leader answers, and the call is never relayed, since the caller's
    * identity, from its certificate, is what it asks about: any other node
-   * refuses it with FailedPrecondition and a NotLeader detail. A caller
-   * already removed is refused as removed. Unless force is set, the leader
-   * first moves the charge of each Cluster container whose copy in charge is
-   * the caller's to another copy, as Remove does: one whose charge doesn't
-   * move is Aborted, with a NotMoved detail, naming it, and the caller
-   * stays.
+   * refuses it with FailedPrecondition and a NotLeader detail. A caller already
+   * removed is refused as removed. Unless force is set, the leader first moves
+   * the charge of each container with Cluster folders whose copy in charge is
+   * the caller's to another copy, as Remove does: one whose charge doesn't move
+   * is Aborted, with a NotMoved detail, naming it, and the caller stays.
    *
    * @generated from rpc homestead.v1.PeerService.Leave
    */
@@ -1999,8 +1998,8 @@ export const PeerService: GenService<{
     output: typeof LeaveResponseSchema;
   },
   /**
-   * MoveClusterFoldersOff asks the leader to move the charge of each Cluster
-   * container whose copy in charge is the caller's to another copy, as
+   * MoveClusterFoldersOff asks the leader to move the charge of each container
+   * with Cluster folders whose copy in charge is the caller's to another copy, as
    * Leave does first, and answers once each new copy in charge has started
    * in charge. A node that leaves asks it before Leave, as a member still,
    * which follows the store, and whose services serve its copies to the new

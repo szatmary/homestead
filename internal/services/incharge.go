@@ -10,7 +10,7 @@ import (
 	"github.com/szatmary/homestead/internal/storage"
 )
 
-// The runner of each copy in charge this node keeps (synced.go): it opens
+// The runner of each copy in charge this node keeps (clusterfolders.go): it opens
 // the copy, keeps its mirrors, opens it anew once it broke, and closes it
 // once it is stopped.
 

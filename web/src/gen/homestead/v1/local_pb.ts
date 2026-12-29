@@ -776,13 +776,13 @@ export const LocalService: GenService<{
     output: typeof LocalServiceJoinResponseSchema;
   },
   /**
-   * Leave takes this node out of its cluster (spec §12, "Leaving and
-   * removal"): it asks the leader to mark the node REMOVED, deletes its
-   * certificates, store and identity, and returns the daemon to
-   * UNINITIALIZED. Without force, the charge of each Cluster container whose
-   * copy in charge is this node's first moves to another copy, which starts
-   * in charge while this node is a member still. If this node leads, it
-   * hands off first (spec §12, "Role changes").
+   * Leave takes this node out of its cluster (spec §12, "Leaving and removal"):
+   * it asks the leader to mark the node REMOVED, deletes its certificates,
+   * store and identity, and returns the daemon to UNINITIALIZED. Without force,
+   * the charge of each container with Cluster folders whose copy in charge is
+   * this node's first moves to another copy, which starts in charge while this
+   * node is a member still. If this node leads, it hands off first (spec §12,
+   * "Role changes").
    *
    *   Outcome                                                Code
    *   left                                                   OK, confirmed true
@@ -795,7 +795,7 @@ export const LocalService: GenService<{
    *   the leader cannot be reached (without force)           Unavailable
    *   the hand-off timed out: still a member; may retry      Aborted
    *     (without force)
-   *   a Cluster container's charge didn't move off this node  Aborted, NotMoved
+   *   a container's Cluster charge didn't move off this node  Aborted, NotMoved
    *     first: still a member; the message names it, as
    *     "web didn't move" (without force)
    *   the last leader-eligible node, without destroy_cluster PermissionDenied

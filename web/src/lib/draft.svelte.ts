@@ -89,7 +89,7 @@ export const NEW_FILE_MODE = "0400";
 // accident, in the container called container: the name that an unsaved row
 // derives (secretOf, fileSecretOf) and another row names already, as a saved
 // row does whose path or key has changed. Rows that name one secret because
-// the user picked it network folder it.
+// the user picked it share it.
 function takenNames(form: FormFields, container: string): string[] {
   const variables = form.environment.filter((v) => v.secret);
   const rows = [...variables, ...form.secretFiles];

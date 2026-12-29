@@ -92,7 +92,7 @@ const (
 // before it reads anything.
 // RemoveNode refuses a node whose record is REMOVED already with an error
 // that satisfies errors.Is(err, ErrRemovedAlready), and, unless force is
-// set, one whose Cluster containers didn't move off it first with a
+// set, one whose containers with Cluster folders didn't move off it first with a
 // *NotMovedError. MoveClusterFoldersOff makes those moves alone, as RemoveNode
 // does first, and fails as it does.
 type Deps interface {

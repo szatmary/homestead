@@ -130,7 +130,7 @@ const wrongSecret = "api: the password or code is wrong"
 // "Errors"):
 //   - a *connect.Error, which a handler or newInterceptor chose, as it is;
 //   - a wrong password or setup code, PermissionDenied, saying no more;
-//   - a removal whose Cluster containers didn't move off the node first, as
+//   - a removal whose containers with Cluster folders didn't move off the node first, as
 //     join.NotMovedError answers it: Aborted, with a NotMoved detail, and
 //     its few words;
 //   - an error of codes, its code, with its message;

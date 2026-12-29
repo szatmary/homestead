@@ -79,9 +79,9 @@ func TestLeaveOfARemovedNodeIsRefusedAsRemoved(t *testing.T) {
 	}
 }
 
-// refusingLeader is a leader that refuses each Leave without force, and
-// each MoveClusterFoldersOff, as the caller's Cluster containers didn't move, and
-// removes the caller with force.
+// refusingLeader is a leader that refuses each Leave without force, and each
+// MoveClusterFoldersOff, as the caller's containers with Cluster folders didn't
+// move, and removes the caller with force.
 type refusingLeader struct {
 	pbconnect.UnimplementedPeerServiceHandler
 }

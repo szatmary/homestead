@@ -51,10 +51,10 @@ type clusterFolder struct {
 	created      time.Time // the container's creation
 }
 
-// synced is the Cluster folders the services keep, as SetClusterFolders last
-// named them: their copies on this node, of which it runs the copies in charge
-// (inCharge), keeps the others (MirrorServer), and serves the copies in charge
-// to their callers (ShareServer).
+// clusterFolders is the Cluster folders the services keep, as SetClusterFolders
+// last named them: their copies on this node, of which it runs the copies in
+// charge (inCharge), keeps the others (MirrorServer), and serves the copies in
+// charge to their callers (ShareServer).
 type clusterFolders struct {
 	dir        string
 	daemonAddr string       // the daemon's host:port, at which the services reach every node

@@ -23,8 +23,8 @@ import (
 // one. The services in charge of the registry's folder serve the registry
 // (registry.go), those in charge of the KV's, the KV (kv.go), and those in
 // charge of the logs', the kept logs (keptlogs.go): this node's calls of each
-// go where routeToCopyInCharge says, by the owner of each that the synced
-// records name (setSystemOwners).
+// go where routeToCopyInCharge says, by the owner of each that the
+// cluster-folders records name (setSystemOwners).
 
 // clusterFoldersHolders returns ws, the containers, and the system folders after
 // them, each as the workload of no container that keeps it: under its
@@ -39,9 +39,9 @@ func clusterFoldersHolders(ws []records.Workload) []records.Workload {
 	return out
 }
 
-// setSystemOwners keeps the node whose copy of each system folder is in
-// charge, as synced, the cluster-folders records this node takes in, name them: a
-// folder that none names has none.
+// setSystemOwners keeps the node whose copy of each system folder is in charge,
+// as clusterFolders, the cluster-folders records this node takes in, name them:
+// a folder that none names has none.
 func (c *Core) setSystemOwners(clusterFolders []records.ClusterFolders) {
 	owners := map[string]uuid.UUID{}
 	for _, r := range clusterFolders {

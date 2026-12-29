@@ -50,9 +50,9 @@ func wantNotIn(t *testing.T, what, out string, phrases ...string) {
 	}
 }
 
-// notMovedError is the refusal of a removal whose Cluster containers didn't
-// move off the node first, as the daemon and the cluster answer it: Aborted,
-// with a NotMoved detail, and its few words.
+// notMovedError is the refusal of a removal whose containers with Cluster
+// folders didn't move off the node first, as the daemon and the cluster answer
+// it: Aborted, with a NotMoved detail, and its few words.
 func notMovedError(t *testing.T, words string) *connect.Error {
 	t.Helper()
 	d, err := connectproto.NewErrorDetail(&pb.NotMoved{})
@@ -599,8 +599,8 @@ func TestNodeSetBuildsRefusesOtherWords(t *testing.T) {
 	wantIn(t, "its error", r.stderr, "yes or no")
 }
 
-// node remove --force reaches the cluster; and a removal refused as a
-// Cluster container didn't move off the node first says that the node isn't
+// node remove --force reaches the cluster; and a removal refused as a container
+// with Cluster folders didn't move off the node first says that the node isn't
 // removed, what didn't move, and that --force removes it anyway; never that
 // nothing changed, as other containers may have moved.
 func TestNodeRemoveForce(t *testing.T) {

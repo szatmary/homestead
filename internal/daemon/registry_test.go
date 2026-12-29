@@ -85,11 +85,11 @@ func (f *registryServices) calls() []heardCall {
 	return slices.Clone(f.heard)
 }
 
-// The daemon's own calls of the registry (registryClient), of any method,
-// go from any node to the services in charge of its folder, as its synced
-// record names them: with the path, query and body they name, the
-// services' token, and no login, though a password is set; and with no
-// header of the nodes' that the caller set.
+// The daemon's own calls of the registry (registryClient), of any method, go
+// from any node to the services in charge of its folder, as its cluster-folders
+// record names them: with the path, query and body they name, the services'
+// token, and no login, though a password is set; and with no header of the
+// nodes' that the caller set.
 func TestTheDaemonsOwnRegistryCallsReachTheCopyInCharge(t *testing.T) {
 	leader, member := settledMembers(t, slog.New(slog.DiscardHandler), slog.New(slog.DiscardHandler))
 	nodes := map[uuid.UUID]*running{leader.member(t).ID(): leader, member.member(t).ID(): member}

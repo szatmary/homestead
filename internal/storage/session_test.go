@@ -172,8 +172,8 @@ func TestServedShareNamesItsFolder(t *testing.T) {
 	if got := (ServedShare{Folder: "/srv/films"}).where(); got != "/srv/films" {
 		t.Errorf("a folder's share names %q, want its path", got)
 	}
-	clusterFolders := ServedShare{Cluster: &CopyInCharge{f: &mirroredFolder{container: "app1", path: "/data"}}}
-	if got := clusterFolders.where(); got != "/data in app1" {
+	share := ServedShare{Cluster: &CopyInCharge{f: &mirroredFolder{container: "app1", path: "/data"}}}
+	if got := share.where(); got != "/data in app1" {
 		t.Errorf("a Cluster folder's share names %q, want %q", got, "/data in app1")
 	}
 }

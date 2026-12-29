@@ -329,16 +329,16 @@ service NodesService {
   // node has the id.
   rpc Reject(NodesServiceRejectRequest) returns (NodesServiceRejectResponse);
   // Remove takes an APPROVED node out of the cluster for good. A PENDING node
-  // is rejected, not removed. Unless force is set, the charge of each Cluster
-  // container whose copy in charge is a connected node's first moves to
-  // another copy, which starts in charge within two minutes: nothing it took
+  // is rejected, not removed. Unless force is set, the charge of each container
+  // with Cluster folders whose copy in charge is a connected node's first moves
+  // to another copy, which starts in charge within two minutes: nothing it took
   // is lost. Removing the leader then hands off. Access: write.
   //
   //   Outcome                                               Code
   //   removed                                               OK, confirmed true
   //   the leader's removal is written, not yet confirmed    OK, confirmed false
   //   the hand-off timed out: not removed; may retry        Aborted
-  //   a Cluster container's charge didn't move off the node  Aborted, NotMoved
+  //   a container's Cluster charge didn't move off the node  Aborted, NotMoved
   //     first: not removed; the message names it, as "web
   //     didn't move"; force removes anyway
   //   the node is the last leader-eligible node             FailedPrecondition
@@ -684,16 +684,16 @@ message NodesServiceRejectRequest {
 message NodesServiceRejectResponse {}
 
 // NotMoved is the detail of an Aborted removal whose planned moves didn't
-// complete (NodesService.Remove; LocalService.Leave; PeerService.Leave):
-// the charge of a Cluster container whose copy in charge is the node's
-// didn't move off it first, or the new copy in charge didn't start in time.
-// The message says which in a few words, as "web didn't move". The node
-// isn't removed; force removes it anyway.
+// complete (NodesService.Remove; LocalService.Leave; PeerService.Leave): the
+// charge of a container with Cluster folders whose copy in charge is the node's
+// didn't move off it first, or the new copy in charge didn't start in time. The
+// message says which in a few words, as "web didn't move". The node isn't
+// removed; force removes it anyway.
 message NotMoved {}
 
 message NodesServiceRemoveRequest {
   string id = 1; // the APPROVED node's UUID, canonical text
-  bool force = 2; // remove the node at once: the charge of its Cluster containers moves after it, as from a node gone, and what no other copy took is lost
+  bool force = 2; // remove the node at once: the charge of its containers with Cluster folders moves after it, as from a node gone, and what no other copy took is lost
 }
 
 message NodesServiceRemoveResponse {

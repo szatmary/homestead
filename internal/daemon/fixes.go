@@ -299,7 +299,7 @@ func (c *Core) runFixes(ctx context.Context) error {
 }
 
 // fixState returns the state of root's jobs on this node (fixStateOf), from
-// its latest checks, with the Share folders check, its shares, and the
+// its latest checks, with the Network folders check, its shares, and the
 // ports and device shares of its containers; and whether it is known: once
 // the Doctor has run, and the node has its lists of shares and of
 // containers.

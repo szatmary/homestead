@@ -105,7 +105,7 @@ type Node interface {
 	// member, Errors.NotApproved.
 	UpdateMember(id uuid.UUID, name *string, priority *pb.Priority, builds *bool) error
 	// RemoveNode records an APPROVED member as REMOVED. Any other node is
-	// Errors.NotApproved. Unless force is set, the Cluster containers a
+	// Errors.NotApproved. Unless force is set, the containers with Cluster folders a
 	// connected node owns move off it first, or the removal is a
 	// *join.NotMovedError.
 	RemoveNode(id uuid.UUID, force bool) error

@@ -34,7 +34,7 @@
   } from "../lib/draft.svelte";
   import { fileSize, nodePlatform } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
-  import { hasDevice, listedUnnamed, clusterCannot, unnamedNode, whyCannotRun, whyNotSynced } from "../lib/workload";
+  import { hasDevice, listedUnnamed, clusterCannot, unnamedNode, whyCannotRun, whyNotCluster } from "../lib/workload";
 
   let {
     fields = $bindable(),
@@ -81,8 +81,8 @@
   // user can only take out.
   const unnamed = $derived(listedUnnamed(fields.nodes, approved));
 
-  // The names a container may give in Device=: every name a node network folders, and
-  // every one the container uses, which no node may network folder now.
+  // The names a container may give in Device=: every name a node shares, and
+  // every one the container uses, which no node may share now.
   const deviceNames = $derived(
     [...new Set([...approved.flatMap((n) => n.devices.map((d) => d.share)), ...fields.devices])]
       .filter((name) => name !== "")
@@ -128,10 +128,10 @@
     [...new Set(fields.folders.filter(isNetwork).map((f) => f.keptOn))].filter((id) => !networkFolders.some((s) => s.id === id)),
   );
 
-  // Why no folder can be Cluster as the form stands, in a few words; empty
-  // when one can. A folder Cluster already stays so until changed, and the
+  // Why no folder can be a Cluster one as the form stands, in a few words; empty
+  // when one can. A Cluster folder stays one until changed, and the
   // form says why it can't be kept (cannotKeep).
-  const notCluster = $derived(whyNotSynced(fields));
+  const notCluster = $derived(whyNotCluster(fields));
   const cannotKeep = $derived(clusterCannot(fields));
 
   // Whether the network folder whose ID is id is read-only: its Network folders are,

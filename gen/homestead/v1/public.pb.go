@@ -3445,11 +3445,11 @@ func (*NodesServiceRejectResponse) Descriptor() ([]byte, []int) {
 }
 
 // NotMoved is the detail of an Aborted removal whose planned moves didn't
-// complete (NodesService.Remove; LocalService.Leave; PeerService.Leave):
-// the charge of a Cluster container whose copy in charge is the node's
-// didn't move off it first, or the new copy in charge didn't start in time.
-// The message says which in a few words, as "web didn't move". The node
-// isn't removed; force removes it anyway.
+// complete (NodesService.Remove; LocalService.Leave; PeerService.Leave): the
+// charge of a container with Cluster folders whose copy in charge is the node's
+// didn't move off it first, or the new copy in charge didn't start in time. The
+// message says which in a few words, as "web didn't move". The node isn't
+// removed; force removes it anyway.
 type NotMoved struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -3489,7 +3489,7 @@ func (*NotMoved) Descriptor() ([]byte, []int) {
 type NodesServiceRemoveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`        // the APPROVED node's UUID, canonical text
-	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"` // remove the node at once: the charge of its Cluster containers moves after it, as from a node gone, and what no other copy took is lost
+	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"` // remove the node at once: the charge of its containers with Cluster folders moves after it, as from a node gone, and what no other copy took is lost
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

@@ -3,7 +3,7 @@
      Choose hands the folder it shows to onchoose, with what a writable
      network folder of it needs, if Homestead can't write in it. It starts at start,
      the network folder so far, if the node lists it, and at / otherwise. A
-     folder that can't be a network folder's is greyed, saying why, and can still be
+     folder that can't be a network folder is greyed, saying why, and can still be
      gone into if the node lets it; one Homestead can't write in says so,
      and can be chosen. A listing changes
      nothing, so the picker can be left while one runs: leaving ends it. -->
@@ -24,7 +24,7 @@
   }: {
     nodeId: string;
     nodeName: string;
-    // The network folder's folder so far: empty, or a path the node may not list.
+    // The network folder's path so far: empty, or a path the node may not list.
     start: string;
     networkFolders: Client<typeof NetworkFoldersService>;
     // Takes the folder chosen, and what a writable network folder of it needs, in a

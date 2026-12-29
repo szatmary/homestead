@@ -379,7 +379,7 @@ func sameMount(a, b wantedFolder) bool {
 
 // checkMount returns m, checked: a container name, and its folders' paths in
 // the container, each once, each Network folder's share by the rules of
-// shares (checkRemote), and each Cluster folder's (checkClusterFolders).
+// shares (checkNetwork), and each Cluster folder's (checkClusterFolders).
 func checkMount(m *pb.StorageMount) (wantedMount, error) {
 	invalid := func(format string, args ...any) (wantedMount, error) {
 		return wantedMount{}, connect.Errorf(connect.CodeInvalidArgument, "storage: "+format, args...)
@@ -392,7 +392,7 @@ func checkMount(m *pb.StorageMount) (wantedMount, error) {
 		folders = append(folders, wantedFolder{path: p})
 	}
 	for _, r := range m.GetNetwork() {
-		if err := checkRemote(r); err != nil {
+		if err := checkNetwork(r); err != nil {
 			return invalid("the Network folder at %s: %v", r.GetPath(), err)
 		}
 		folders = append(folders, wantedFolder{path: r.GetPath(), remote: r})
@@ -418,11 +418,11 @@ func checkMount(m *pb.StorageMount) (wantedMount, error) {
 	return wantedMount{container: m.GetContainer(), folders: folders}, nil
 }
 
-// checkRemote returns why r is no Network folder, or nil: its share needs a
+// checkNetwork returns why r is no Network folder, or nil: its share needs a
 // canonical ID, a name by the rules of shares, no generation, a node
 // (checkShareNode), and either its folder, by the rules of shares, or its
 // node's address (transport.ParseNodeAddr).
-func checkRemote(r *pb.StorageFolder) error {
+func checkNetwork(r *pb.StorageFolder) error {
 	sh := r.GetShare()
 	if err := checkCanonical("the share's ID", sh.GetId()); err != nil {
 		return err

@@ -173,7 +173,7 @@ function passingChecks(): DoctorCheck[] {
 }
 
 // The secrets' names SecretsService.ListNames gives: db's password, and one
-// that immich-server's containers network folder.
+// that immich-server's containers share.
 export const FIXTURE_SECRET_NAMES = ["db/POSTGRES_PASSWORD", "immich-server/DB_PASSWORD"];
 
 // The ID NetworkFoldersService.Save gives a network folder.
@@ -452,7 +452,7 @@ export async function* snapshotThenHold(
 }
 
 // The images in the fixture cluster's registry, pushed to the leader: two
-// tags of one repository, whose images network folder their base layers, and one of
+// tags of one repository, whose images share their base layers, and one of
 // another; the copies of the registry's folder on the two store nodes are
 // in sync.
 export function fixtureImages(): ImagesServiceListResponse {

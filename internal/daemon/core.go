@@ -52,7 +52,7 @@
 //     and sweeping expired sessions;
 //   - placer.go: the leader's placer, which assigns each container's copies
 //     to nodes, and Move, which takes a waiting copy off its node;
-//   - synced.go: the Cluster folders of containers: what this node tells
+//   - clusterfolders.go: the Cluster folders of containers: what this node tells
 //     its services of them, and the leader's pick of each copy in charge;
 //   - plannedmove.go: the moves of the charge of a leaving node's Cluster
 //     folders, before the leader removes it;
@@ -493,8 +493,8 @@ type Core struct {
 	// them (setSystemOwners): nil before the first.
 	systemOwners atomic.Pointer[map[string]uuid.UUID]
 	// clusterFeed is what this node's services last said of the copies of the
-	// Cluster folders they keep (synced.go); clusterFoldersFeedDue wakes the feed
-	// that tells them the folders, as a store change may change them
+	// Cluster folders they keep (clusterfolders.go); clusterFoldersFeedDue wakes
+	// the feed that tells them the folders, as a store change may change them
 	// (wakeClusterFoldersFeed).
 	clusterFeed           *clusterFoldersFeed
 	clusterFoldersFeedDue chan struct{}

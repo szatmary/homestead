@@ -54,11 +54,11 @@ func writeErase(t *testing.T, core *Core, name string, created time.Time) {
 type fakeStorageClient struct {
 	pbconnect.UnimplementedStorageClientServiceHandler
 
-	mu             sync.Mutex
-	statuses       map[string]*pb.StorageMountStatus // by container
-	others         []*pb.StorageMountStatus
-	clusterFolders [][]*pb.StorageMount // each Sync's mounts
-	old            bool
+	mu       sync.Mutex
+	statuses map[string]*pb.StorageMountStatus // by container
+	others   []*pb.StorageMountStatus
+	syncs    [][]*pb.StorageMount // each Sync's mounts
+	old      bool
 }
 
 // revisionLocked is what f reports as its storage revision. f.mu is held.
@@ -78,7 +78,7 @@ func (f *fakeStorageClient) Status(context.Context, *pb.StorageClientServiceStat
 func (f *fakeStorageClient) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.clusterFolders = append(f.clusterFolders, req.GetMounts())
+	f.syncs = append(f.syncs, req.GetMounts())
 	resp := &pb.StorageClientServiceSyncResponse{Mounts: f.others, Revision: f.revisionLocked()}
 	for _, m := range req.GetMounts() {
 		st, ok := f.statuses[m.GetContainer()]
@@ -199,11 +199,11 @@ func TestFolderDetails(t *testing.T) {
 			t.Errorf("%s's folders are %+v, want %+v", name, g, w)
 		}
 	}
-	if len(f.clusterFolders) != 1 {
-		t.Fatalf("the storage-client was synced %d times, want once", len(f.clusterFolders))
+	if len(f.syncs) != 1 {
+		t.Fatalf("the storage-client was synced %d times, want once", len(f.syncs))
 	}
 	var names []string
-	for _, m := range f.clusterFolders[0] {
+	for _, m := range f.syncs[0] {
 		names = append(names, m.GetContainer())
 		if !slices.Equal(m.GetLocal(), []string{"/data"}) {
 			t.Errorf("the mount of %s is %+v, want the Local folder /data", m.GetContainer(), m)
@@ -456,7 +456,7 @@ func TestWhenTheStorageClientIsRestarted(t *testing.T) {
 			engine.During("RestartStorageClient", func(context.Context) error {
 				f.mu.Lock()
 				defer f.mu.Unlock()
-				restarts = append(restarts, len(f.clusterFolders))
+				restarts = append(restarts, len(f.syncs))
 				f.old = false
 				return nil
 			})
@@ -487,8 +487,8 @@ func TestStorageClientOfAnotherRevisionIsToldNothing(t *testing.T) {
 	if _, err := core.folders.Mount(t.Context(), []workload.Spec{folderSpec("web")}); !errors.Is(err, failed) {
 		t.Errorf("Mount = %v, want %v", err, failed)
 	}
-	if len(f.clusterFolders) != 0 {
-		t.Errorf("the storage-client was synced %d times, want none", len(f.clusterFolders))
+	if len(f.syncs) != 0 {
+		t.Errorf("the storage-client was synced %d times, want none", len(f.syncs))
 	}
 }
 
@@ -690,10 +690,10 @@ func TestContainerMadeAgainWaitsForItsOldDataToGo(t *testing.T) {
 		t.Errorf("the old data: %v; want it gone", err)
 	}
 	f.mu.Lock()
-	clusterFolders := f.clusterFolders[len(f.clusterFolders)-1]
+	last := f.syncs[len(f.syncs)-1]
 	f.mu.Unlock()
-	if len(clusterFolders) != 1 || clusterFolders[0].GetContainer() != "db" {
-		t.Errorf("the last Sync asked for %v, want db's folders", clusterFolders)
+	if len(last) != 1 || last[0].GetContainer() != "db" {
+		t.Errorf("the last Sync asked for %v, want db's folders", last)
 	}
 	if _, err = core.folders.Mount(t.Context(), []workload.Spec{again}); err != nil {
 		t.Fatal(err)
@@ -787,8 +787,8 @@ func TestMountGivesNetworkFoldersWhereTheirShareIs(t *testing.T) {
 		t.Errorf("states %+v, want films waiting for the worker, lost for its share", got)
 	}
 	media := onShare("media", &pb.StorageShare{Id: mediaID, Name: "Media", NodeId: core.ID().String(), NodeName: "first", At: &pb.StorageShare_Folder{Folder: "/srv/media"}})
-	if clusterFolders := f.clusterFolders[len(f.clusterFolders)-1]; len(clusterFolders) != 1 || !proto.Equal(clusterFolders[0], media) {
-		t.Errorf("synced %v, want %v alone", clusterFolders, media)
+	if last := f.syncs[len(f.syncs)-1]; len(last) != 1 || !proto.Equal(last[0], media) {
+		t.Errorf("synced %v, want %v alone", last, media)
 	}
 
 	if err := core.table.Hint(membership.PeerAddr{ID: worker.ID(), Addr: "worker.local:7443"}); err != nil {
@@ -801,8 +801,8 @@ func TestMountGivesNetworkFoldersWhereTheirShareIs(t *testing.T) {
 		t.Errorf("films is %+v, want it waiting as the storage-client says", got["films"])
 	}
 	films := onShare("films", &pb.StorageShare{Id: filmsID, Name: "Films", NodeId: worker.ID().String(), NodeName: "worker", At: &pb.StorageShare_Address{Address: "worker.local:7443"}})
-	if clusterFolders := f.clusterFolders[len(f.clusterFolders)-1]; len(clusterFolders) != 3 || !proto.Equal(clusterFolders[0], media) || !proto.Equal(clusterFolders[1], films) {
-		t.Errorf("synced %v, want %v, %v, and shows", clusterFolders, media, films)
+	if last := f.syncs[len(f.syncs)-1]; len(last) != 3 || !proto.Equal(last[0], media) || !proto.Equal(last[1], films) {
+		t.Errorf("synced %v, want %v, %v, and shows", last, media, films)
 	}
 	if shares := core.SelfReport().Shares; !slices.Equal(shares, []membership.ShareProblem{{Share: filmsID, Problem: "lost the connection to worker"}}) {
 		t.Errorf("the report's shares %+v, want Films' problem once", shares)

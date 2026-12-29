@@ -382,13 +382,13 @@ func TestFsyncWaitsForOneOtherCopy(t *testing.T) {
 	if took := time.Since(began); took < nodes.slowApply {
 		t.Errorf("FSYNC returned after %v, before another copy could apply it, after %v", took, nodes.slowApply)
 	}
-	clusterFolders := a.position(t)
-	if clusterFolders.GetNotSynced() {
-		t.Fatalf("the copy in charge's position is %v, want it synced with another copy", clusterFolders)
+	position := a.position(t)
+	if position.GetNotSynced() {
+		t.Fatalf("the copy in charge's position is %v, want it synced with another copy", position)
 	}
 	applied := max(b.position(t).GetApplied(), c.position(t).GetApplied())
-	if applied < clusterFolders.GetApplied() {
-		t.Errorf("as FSYNC returned, the other copies had applied call %d at most, want call %d, the FSYNC", applied, clusterFolders.GetApplied())
+	if applied < position.GetApplied() {
+		t.Errorf("as FSYNC returned, the other copies had applied call %d at most, want call %d, the FSYNC", applied, position.GetApplied())
 	}
 }
 

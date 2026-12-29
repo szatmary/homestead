@@ -135,11 +135,11 @@ func TestResumeKeepsFlags(t *testing.T) {
 	s := newShareTest(t)
 	r, _ := s.openRemote(t)
 	appended := create(t, r, "log", &pb.FileOpenFlags{Write: true, Append: true, Truncate: true, Exclusive: true})
-	clusterFolders := create(t, r, "db", &pb.FileOpenFlags{Write: true, Sync: true, Truncate: true})
+	synced := create(t, r, "db", &pb.FileOpenFlags{Write: true, Sync: true, Truncate: true})
 	dsynced := create(t, r, "wal", &pb.FileOpenFlags{Write: true, Dsync: true})
 	read := mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: "db", Flags: &pb.FileOpenFlags{}}).GetHandle()
 	mustCall(t, r, writeAt(appended, 0, "one "))
-	mustCall(t, r, writeAt(clusterFolders, 0, "kept"))
+	mustCall(t, r, writeAt(synced, 0, "kept"))
 	s.restart(t, s.media())
 	mustCall(t, r, writeAt(appended, 0, "two"))
 	wantInFolder(t, s.folder, "log", "one two")
@@ -153,7 +153,7 @@ func TestResumeKeepsFlags(t *testing.T) {
 		want int
 	}{
 		"append": {appended, os.O_RDWR | os.O_APPEND},
-		"sync":   {clusterFolders, os.O_RDWR | os.O_SYNC},
+		"sync":   {synced, os.O_RDWR | os.O_SYNC},
 		"dsync":  {dsynced, os.O_RDWR | syscall.O_DSYNC},
 		"read":   {read, os.O_RDONLY},
 	} {

@@ -97,8 +97,8 @@ Remote commands call the cluster's API with the token that login saves.
                                        machine suggests
   homestead node reject ID             refuse a pending node
   homestead node remove ID [--force]   take a node out of the cluster for good, once
-                                       its Cluster containers move off it; --force
-                                       doesn't wait for them
+                                       its containers with Cluster folders move off
+                                       it; --force doesn't wait for them
   homestead node set ID [--name NAME] [--priority PRIORITY] [--builds yes|no]
                                        rename a node, change its priority, or set whether
                                        it builds images
