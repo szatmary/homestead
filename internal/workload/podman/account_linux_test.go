@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -163,19 +162,6 @@ func TestUserNamespacesCheck(t *testing.T) {
 			e.lookPath = hasUidmap
 			writeRoot(t, e.root, "/proc/sys/user/max_user_namespaces", "31000\n")
 		}, found, "Ubuntu's AppArmor may block Podman: see its podman profile"},
-		{"podman is not installed", func(e *engine) {
-			e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
-				return nil, &exec.Error{Name: "podman", Err: exec.ErrNotFound}
-			}
-			e.podmanPath = "homestead-no-such-podman"
-			writeRoot(t, e.root, "/etc/os-release", debian13)
-		}, "needs Podman", "sudo homestead fix"},
-		{"podman is not installed elsewhere", func(e *engine) {
-			e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
-				return nil, &exec.Error{Name: "podman", Err: exec.ErrNotFound}
-			}
-			e.podmanPath = "homestead-no-such-podman"
-		}, "needs Podman", "install Podman 4.9 or later"},
 		{"runs as root", func(e *engine) {
 			e.euid = 0
 			e.lookPath = hasUidmap

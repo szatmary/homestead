@@ -93,7 +93,8 @@ system service that starts at boot.
 
 Containers run on Linux machines with systemd and Podman 4.9 or later. The
 Doctor tab says what a machine lacks. `sudo homestead fix` installs Podman
-on Debian 13, Raspberry Pi OS 13, Ubuntu 24.04 and Fedora 40.
+on Debian 13, Raspberry Pi OS 13, Ubuntu 24.04 and Fedora 40. On another
+system, install it yourself, with its files in `/usr`.
 
 A machine with **Store CA** on needs Podman too, a Mac included: it runs
 the cluster's services, which keep the Synced folders, in a Podman

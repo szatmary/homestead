@@ -58,7 +58,7 @@ describe("Doctor", () => {
     const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(names).toEqual(["pi-garage"]);
     expect(within(garage()).getByText("not installed")).toBeTruthy();
-    expect(within(garage()).getByText("install Podman 4.9 or later").closest("code")).toBeNull();
+    expect(within(garage()).getByText("manually install Podman 4.9+").closest("code")).toBeNull();
     expect(within(garage()).getAllByRole("img", { name: "failed" })).toHaveLength(1);
   });
 

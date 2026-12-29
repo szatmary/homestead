@@ -319,7 +319,7 @@ export function eligibleNode(): Node {
         name: "Podman",
         ok: false,
         found: "not installed",
-        fix: "install Podman 4.9 or later",
+        fix: "manually install Podman 4.9+",
       }),
       create(DoctorCheckSchema, { name: "systemd", ok: true, found: "257" }),
     ],
@@ -349,7 +349,7 @@ export function offlineWorkerNode(): Node {
     connected: false,
     lastHeard: timestampFromDate(WORKER_LAST_HEARD),
     // What it found before it went offline: the page does not show it.
-    checks: [create(DoctorCheckSchema, { name: "Podman", ok: false, found: "not installed", fix: "install Podman 4.9 or later" })],
+    checks: [create(DoctorCheckSchema, { name: "Podman", ok: false, found: "not installed", fix: "manually install Podman 4.9+" })],
   });
 }
 

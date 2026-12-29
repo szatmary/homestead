@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"time"
@@ -31,9 +32,13 @@ type image struct {
 }
 
 // images returns every image of the account's Podman, less the layers in
-// between that it leaves out.
+// between that it leaves out: none without Podman, which the Doctor's check
+// says.
 func (e *engine) images(ctx context.Context) ([]image, error) {
 	out, err := e.run(ctx, nil, e.podmanPath, "image", "ls", "--format", "json")
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list the images: %s", lastLine(out, err))
 	}

@@ -737,8 +737,23 @@ func TestPodmanCheckOSReleaseMissingIsElsewhere(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.podmanPath = "homestead-no-such-podman"
 	c := e.podmanCheck(context.Background())
-	if c.OK || c.Found != "not installed" || c.Fix != "install Podman 4.9 or later" {
+	if c.OK || c.Found != "not installed" || c.Fix != "manually install Podman 4.9+" {
 		t.Errorf("check = %+v, want not installed with the general fix", c)
+	}
+}
+
+// A node with no Podman says so once: no check that needs Podman beside its
+// own fails too, and it has no old images.
+func TestNoPodmanIsSaidOnce(t *testing.T) {
+	e := testEngine(t, t.TempDir(), &fakeSystemd{})
+	e.podmanPath = "homestead-no-such-podman"
+	for _, c := range e.Checks(t.Context()) {
+		if c.Name == "User namespaces" {
+			t.Errorf("the check %+v is given without Podman", c)
+		}
+	}
+	if old, err := e.OldImages(t.Context(), nil); err != nil || len(old) > 0 {
+		t.Errorf("OldImages = %v, %v; want none", old, err)
 	}
 }
 
@@ -763,7 +778,7 @@ func TestPodmanCheckOSReleaseUnreadableIsSaid(t *testing.T) {
 	if c.OK || c.Found != "not installed" {
 		t.Fatalf("check = %+v, want not installed", c)
 	}
-	if !strings.HasPrefix(c.Fix, "install Podman 4.9 or later; ") || !strings.Contains(c.Fix, "is a directory") {
+	if !strings.HasPrefix(c.Fix, "manually install Podman 4.9+; ") || !strings.Contains(c.Fix, "is a directory") {
 		t.Errorf("Fix = %q, want the general fix and the read error", c.Fix)
 	}
 }

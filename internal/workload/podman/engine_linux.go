@@ -179,13 +179,18 @@ func (e *engine) PullClusterImagesFrom(addr string) error {
 }
 
 func (e *engine) Checks(ctx context.Context) []doctor.Check {
-	return []doctor.Check{
+	podman := e.podmanCheck(ctx)
+	checks := []doctor.Check{
 		e.accountCheck(),
 		e.startsAtBootCheck(),
-		e.podmanCheck(ctx),
+		podman,
 		e.systemdCheck(ctx),
-		e.userNamespacesCheck(ctx),
 	}
+	// Podman makes the namespaces: without it, its own check says all.
+	if podman.Found != notInstalled {
+		checks = append(checks, e.userNamespacesCheck(ctx))
+	}
+	return checks
 }
 
 func (e *engine) podmanCheck(ctx context.Context) doctor.Check {
@@ -198,7 +203,7 @@ func (e *engine) podmanCheck(ctx context.Context) doctor.Check {
 	osRelease, err := os.ReadFile(e.rootPath("/etc/os-release"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		c := podmanCheck(string(out), runErr, nil)
-		if !c.OK && c.Found == "not installed" {
+		if !c.OK && c.Found == notInstalled {
 			c.Fix += "; the node's OS is unknown, as " + err.Error()
 		}
 		return c

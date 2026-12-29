@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -153,8 +152,8 @@ func (e *engine) startsAtBootCheck() doctor.Check {
 
 // userNamespacesCheck is the Doctor's check that Podman can make a user
 // namespace for a container, by making one for a command that prints its
-// group map. When it cannot, the fix is by the cause: no Podman and a process
-// of root's are other checks' failures, and are named so. A command that
+// group map. When it cannot, the fix is by the cause: a process of root's is
+// another check's failure, and is named so. A command that
 // outlives the check's limit, namespacesLimit, says so, with the limit. From the map it
 // keeps h, the device group's ID in the account's namespace, and where the
 // namespace maps the group, it has the placeholder hold it (ensureHold): one
@@ -168,8 +167,6 @@ func (e *engine) userNamespacesCheck(ctx context.Context) doctor.Check {
 	if err = endOf(ctx, err); err != nil {
 		_, slow := errors.AsType[*limitError](err)
 		switch {
-		case errors.Is(err, exec.ErrNotFound):
-			c.Found, c.Fix = "needs Podman", e.podmanCheck(ctx).Fix
 		case slow:
 			c.Found, c.Fix = err.Error(), e.namespacesFix()
 		case e.euid == 0:

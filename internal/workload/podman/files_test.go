@@ -452,7 +452,7 @@ func TestPodmanCheck(t *testing.T) {
 		wantOK bool
 	}{
 		{"missing", "", missing, doctor.Check{Name: "Podman", Found: "not installed", Fix: "sudo homestead fix"}, false},
-		{"too old", "podman version 4.8.4\n", nil, doctor.Check{Name: "Podman", Found: "4.8.4", Fix: "quadlets need Podman 4.9 or later; this node has 4.8.4"}, false},
+		{"too old", "podman version 4.8.4\n", nil, doctor.Check{Name: "Podman", Found: "4.8.4", Fix: "manually install Podman 4.9+"}, false},
 		{"minimum", "podman version 4.9.0\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "4.9.0"}, true},
 		{"newer", "podman version 5.4.2\n", nil, doctor.Check{Name: "Podman", OK: true, Found: "5.4.2"}, true},
 	} {
@@ -467,7 +467,7 @@ func TestPodmanCheck(t *testing.T) {
 	if got := podmanCheck("hello", nil, []byte(debianRelease)); got.OK || got.Found == "" || got.Fix == "" {
 		t.Errorf("unreadable version = %+v, want a failed check", got)
 	}
-	if got := podmanCheck("", missing, nil); got.Fix != "install Podman 4.9 or later" {
+	if got := podmanCheck("", missing, nil); got.Fix != "manually install Podman 4.9+" {
 		t.Errorf("missing on an unknown OS = %+v, want the general fix", got)
 	}
 }
@@ -485,7 +485,7 @@ func TestMacPodmanCheck(t *testing.T) {
 		want doctor.Check
 	}{
 		{"missing", "", missing, doctor.Check{Name: doctor.PodmanCheck, Found: "not installed", Fix: doctor.FixCommand, Contained: true}},
-		{"too old", "podman version 4.9.3\n", nil, doctor.Check{Name: doctor.PodmanCheck, Found: "4.9.3", Fix: "the services need Podman 5.0 or later; this node has 4.9.3", Contained: true}},
+		{"too old", "podman version 4.9.3\n", nil, doctor.Check{Name: doctor.PodmanCheck, Found: "4.9.3", Fix: "manually install Podman 5.0+", Contained: true}},
 		{"minimum", "podman version 5.0.0\n", nil, doctor.Check{Name: doctor.PodmanCheck, OK: true, Found: "5.0.0"}},
 		{"newer", "podman version 5.8.9\n", nil, doctor.Check{Name: doctor.PodmanCheck, OK: true, Found: "5.8.9"}},
 	} {
@@ -496,7 +496,7 @@ func TestMacPodmanCheck(t *testing.T) {
 	if got := macPodmanCheck("", errors.New("exit status 125")); got.OK || got.Found == "" || got.Fix == "" || !got.Contained {
 		t.Errorf("a failing podman = %+v, want a failed check saying what happened, holding no container back", got)
 	}
-	if got := macPodmanCheck("hello", nil); got.OK || got.Found == "" || got.Fix != "install Podman 5.0 or later" {
+	if got := macPodmanCheck("hello", nil); got.OK || got.Found == "" || got.Fix != "manually install Podman 5.0+" {
 		t.Errorf("unreadable version = %+v, want a failed check, with the general fix", got)
 	}
 }
