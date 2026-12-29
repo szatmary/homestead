@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/recipes"
@@ -42,9 +44,8 @@ type Recipes interface {
 type recipesService struct {
 	node    Node
 	recipes Recipes
-	// port is this node's port: the hostname it is under is the one a clone
-	// URL names.
-	port string
+	// holdsClusterName is Config.HoldsClusterName.
+	holdsClusterName func() bool
 	// images and workloads are the services Deploy reads the registry, and
 	// saves containers, with.
 	images    imagesService
@@ -100,7 +101,11 @@ func (s recipesService) List(ctx context.Context, _ *pb.RecipesServiceListReques
 	if err != nil {
 		return nil, err
 	}
-	at := localAddress(self.GetHostname(), strconv.FormatUint(uint64(settings.GetGitPort()), 10))
+	port := strconv.FormatUint(uint64(settings.GetGitPort()), 10)
+	at := localAddress(self.GetHostname(), port)
+	if s.holdsClusterName() {
+		at = net.JoinHostPort(ca.ClusterDNSName, port)
+	}
 	resp := &pb.RecipesServiceListResponse{}
 	for _, state := range got.GetRecipes() {
 		build, err := s.lastBuild(ctx, client, state)

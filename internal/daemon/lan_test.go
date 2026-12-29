@@ -54,9 +54,15 @@ func TestNodeListeningOnAnIPIsAnnouncedThere(t *testing.T) {
 		if holders, err := lan.ClusterNameHolders(t.Context(), nil); err != nil || fmt.Sprint(holders) != "[192.0.2.7]" {
 			t.Errorf("the cluster's name is held at %v (%v), want at [192.0.2.7]", holders, err)
 		}
+		if !core.holdsClusterName.Load() {
+			t.Error("the node claims the cluster's name, and doesn't say that it holds it")
+		}
 		tasks.cancel()
 		if err := tasks.wait(); err != nil {
 			t.Fatal(err)
+		}
+		if core.holdsClusterName.Load() {
+			t.Error("the node says that it holds the cluster's name once its claim has ended")
 		}
 	})
 }

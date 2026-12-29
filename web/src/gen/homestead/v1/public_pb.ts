@@ -4476,7 +4476,8 @@ export type Recipe = Message<"homestead.v1.Recipe"> & {
 
   /**
    * Where its git repository is: a recipe from elsewhere, that address; a
-   * hosted one, the URL to clone it from the node that answers.
+   * hosted one, the URL to clone it, at the cluster's name if the node that
+   * answers holds it, and otherwise at that node's own.
    *
    * @generated from field: string url = 2;
    */

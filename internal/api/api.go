@@ -197,6 +197,10 @@ type Config struct {
 	Registry *http.Client
 	// Recipes reaches the image recipes and their builds: RecipesService.
 	Recipes Recipes
+	// HoldsClusterName says whether this node claims the cluster's name on
+	// the local network, which another cluster may hold: RecipesService.List
+	// gives it in the URLs then, and this node's own name otherwise.
+	HoldsClusterName func() bool
 	// Version is this build of Homestead, which the MCP server says it is.
 	Version string
 	// Log is where a call that fails for a reason no caller is told is
@@ -240,7 +244,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	images := imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port, recipes: cfg.Recipes, oldImages: cfg.OldImages, removeOldImages: cfg.RemoveOldImages}
 	workloads := workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log, secrets: secrets}
 	pbconnect.RegisterImagesServiceHandler(rpc, images)
-	pbconnect.RegisterRecipesServiceHandler(rpc, recipesService{node: cfg.Node, recipes: cfg.Recipes, port: cfg.Port, images: images, workloads: workloads, secrets: secrets})
+	pbconnect.RegisterRecipesServiceHandler(rpc, recipesService{node: cfg.Node, recipes: cfg.Recipes, holdsClusterName: cfg.HoldsClusterName, images: images, workloads: workloads, secrets: secrets})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloads)
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))

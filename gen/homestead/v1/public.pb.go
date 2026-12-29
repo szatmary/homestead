@@ -8638,7 +8638,8 @@ type Recipe struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"` // the image repository's, as "team/app"
 	// Where its git repository is: a recipe from elsewhere, that address; a
-	// hosted one, the URL to clone it from the node that answers.
+	// hosted one, the URL to clone it, at the cluster's name if the node that
+	// answers holds it, and otherwise at that node's own.
 	Url      string `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
 	External bool   `protobuf:"varint,3,opt,name=external,proto3" json:"external,omitempty"` // fetched from url, and not pushed to
 	Secret   string `protobuf:"bytes,4,opt,name=secret,proto3" json:"secret,omitempty"`      // the secret that url is reached with; empty for none
