@@ -26,12 +26,15 @@ import (
 	"syscall"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/szatmary/homestead/internal/ca"
 	"github.com/szatmary/homestead/internal/cli"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/daemon"
 	"github.com/szatmary/homestead/internal/discovery"
 	"github.com/szatmary/homestead/internal/logfile"
+	"github.com/szatmary/homestead/internal/mcpstdio"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/podmancmd"
@@ -66,10 +69,20 @@ func run(args []string) int {
 	}
 	if command == nil {
 		env := cli.ProcessEnv(discovery.NewDialer())
-		env.Version = func() (string, error) { return versionFrom(debug.ReadBuildInfo()) }
+		env.MCP = serveMCP
 		return cli.Run(args, os.Stdin, os.Stdout, os.Stderr, env)
 	}
 	return cli.Exit(command(args[1:]), os.Stderr)
+}
+
+// serveMCP is the cli.Env.MCP of this binary: its assistants are told its
+// version.
+func serveMCP(conn *connect.Client, readOnly bool, in io.Reader, out io.Writer) error {
+	version, err := versionFrom(debug.ReadBuildInfo())
+	if err != nil {
+		return err
+	}
+	return mcpstdio.Server(version)(conn, readOnly, in, out)
 }
 
 // parse parses args, the arguments of command, one of the node's own
