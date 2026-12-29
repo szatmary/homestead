@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { fireEvent, render, screen } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
-import { WorkloadFieldsSchema } from "../gen/homestead/v1/public_pb";
+import { WorkloadFieldsSchema, WorkloadSecretFileSchema } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import type { HeldWorkload } from "../lib/workloads.svelte";
@@ -67,6 +67,17 @@ describe("RemoveWorkloadDialog", () => {
 
   it("offers the box for a container with secrets only, whose secrets it deletes", async () => {
     const p = props(held(false, [], "web/CLAIM_TOKEN"));
+    render(RemoveWorkloadDialog, { props: p });
+    await fireEvent.click(screen.getByRole("checkbox", { name: BOX }));
+    await fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    await vi.waitFor(() => expect(p.onremoved).toHaveBeenCalled());
+    expect(p.remove.mock.calls[0]?.[0]).toMatchObject({ name: "web", deleteData: true });
+  });
+
+  it("offers the box for a container with secret files only, whose secrets it deletes", async () => {
+    const workload = held(false);
+    workload.fields.secretFiles = [create(WorkloadSecretFileSchema, { path: "/etc/app/key", secret: "web/key", mode: 0o400 })];
+    const p = props(workload);
     render(RemoveWorkloadDialog, { props: p });
     await fireEvent.click(screen.getByRole("checkbox", { name: BOX }));
     await fireEvent.click(screen.getByRole("button", { name: "Remove" }));

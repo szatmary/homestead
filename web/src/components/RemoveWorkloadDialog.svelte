@@ -31,6 +31,7 @@
   const hasData = $derived(
     workload.fields.local.length > 0 ||
       workload.fields.cluster.length > 0 ||
+      workload.fields.secretFiles.length > 0 ||
       workload.fields.environment.some((e) => e.secret !== ""),
   );
 
