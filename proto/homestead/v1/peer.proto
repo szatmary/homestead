@@ -650,8 +650,8 @@ message HeartbeatDrive {
 // HeartbeatPool is one of the sender's ZFS pools.
 message HeartbeatPool {
   string name = 1;
-  uint64 size = 2;
-  uint64 allocated = 3;
+  optional uint64 size = 2; // absent, as allocated is, when zpool has no figure, as for a FAULTED pool
+  optional uint64 allocated = 3;
   string health = 4; // as zpool says it, such as "ONLINE"
 }
 

@@ -2374,11 +2374,13 @@ func (x *DriveTemperature) GetCelsius() float64 {
 // ZfsPool is a ZFS pool on a node. Its figures are the pool's own, of its raw
 // space, parity included; NodeDiskUsage has those of its filesystems.
 type ZfsPool struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Name           string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	SizeBytes      uint64                 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
-	AllocatedBytes uint64                 `protobuf:"varint,3,opt,name=allocated_bytes,json=allocatedBytes,proto3" json:"allocated_bytes,omitempty"`
-	Health         string                 `protobuf:"bytes,4,opt,name=health,proto3" json:"health,omitempty"` // as zpool says it: "ONLINE" when all is well, else such as "DEGRADED" or "FAULTED"
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Its size, and what is allocated of it. Both are absent for a pool that
+	// zpool has no figures for, as one that is "FAULTED": health says why.
+	SizeBytes      *uint64 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3,oneof" json:"size_bytes,omitempty"`
+	AllocatedBytes *uint64 `protobuf:"varint,3,opt,name=allocated_bytes,json=allocatedBytes,proto3,oneof" json:"allocated_bytes,omitempty"`
+	Health         string  `protobuf:"bytes,4,opt,name=health,proto3" json:"health,omitempty"` // as zpool says it: "ONLINE" when all is well, else such as "DEGRADED" or "FAULTED"
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -2421,15 +2423,15 @@ func (x *ZfsPool) GetName() string {
 }
 
 func (x *ZfsPool) GetSizeBytes() uint64 {
-	if x != nil {
-		return x.SizeBytes
+	if x != nil && x.SizeBytes != nil {
+		return *x.SizeBytes
 	}
 	return 0
 }
 
 func (x *ZfsPool) GetAllocatedBytes() uint64 {
-	if x != nil {
-		return x.AllocatedBytes
+	if x != nil && x.AllocatedBytes != nil {
+		return *x.AllocatedBytes
 	}
 	return 0
 }
@@ -9852,13 +9854,15 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\f_gpu_celsius\"@\n" +
 	"\x10DriveTemperature\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\acelsius\x18\x02 \x01(\x01R\acelsius\"}\n" +
+	"\acelsius\x18\x02 \x01(\x01R\acelsius\"\xaa\x01\n" +
 	"\aZfsPool\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\"\n" +
 	"\n" +
-	"size_bytes\x18\x02 \x01(\x04R\tsizeBytes\x12'\n" +
-	"\x0fallocated_bytes\x18\x03 \x01(\x04R\x0eallocatedBytes\x12\x16\n" +
-	"\x06health\x18\x04 \x01(\tR\x06health\"\xe9\x01\n" +
+	"size_bytes\x18\x02 \x01(\x04H\x00R\tsizeBytes\x88\x01\x01\x12,\n" +
+	"\x0fallocated_bytes\x18\x03 \x01(\x04H\x01R\x0eallocatedBytes\x88\x01\x01\x12\x16\n" +
+	"\x06health\x18\x04 \x01(\tR\x06healthB\r\n" +
+	"\v_size_bytesB\x12\n" +
+	"\x10_allocated_bytes\"\xe9\x01\n" +
 	"\rNodeDiskUsage\x12\x14\n" +
 	"\x05mount\x18\x01 \x01(\tR\x05mount\x12:\n" +
 	"\vunavailable\x18\x04 \x01(\v2\x16.google.protobuf.EmptyH\x00R\vunavailable\x12;\n" +
@@ -10857,6 +10861,7 @@ func file_homestead_v1_public_proto_init() {
 	}
 	file_homestead_v1_records_proto_init()
 	file_homestead_v1_public_proto_msgTypes[35].OneofWrappers = []any{}
+	file_homestead_v1_public_proto_msgTypes[37].OneofWrappers = []any{}
 	file_homestead_v1_public_proto_msgTypes[38].OneofWrappers = []any{
 		(*NodeDiskUsage_Unavailable)(nil),
 		(*NodeDiskUsage_Measured)(nil),

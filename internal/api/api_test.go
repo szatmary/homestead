@@ -336,7 +336,7 @@ func TestUsageOfKeepsAbsentReadingsAbsent(t *testing.T) {
 			CPUCelsius: new(47.5), GPUCelsius: new(41.0), FanRPM: []uint32{0},
 			Drives: []nodeinfo.DriveTemperature{{Name: "sda", Celsius: 32}},
 		},
-		Pools:            []nodeinfo.Pool{{Name: "pool1", Size: 9, Allocated: 7, Health: "DEGRADED"}},
+		Pools:            []nodeinfo.Pool{{Name: "pool1", Size: new(uint64(9)), Allocated: new(uint64(0)), Health: "DEGRADED"}, {Name: "pool2", Health: "FAULTED"}},
 		PoolsUnavailable: true,
 	})
 	want := &pb.NodeUsage{
@@ -347,7 +347,7 @@ func TestUsageOfKeepsAbsentReadingsAbsent(t *testing.T) {
 		MemCacheBytes: new(uint64(5)), MemZfsCacheBytes: new(uint64(0)),
 		CpuCelsius: new(47.5), GpuCelsius: new(41.0), FanRpm: []uint32{0},
 		Drives:              []*pb.DriveTemperature{{Name: "sda", Celsius: 32}},
-		ZfsPools:            []*pb.ZfsPool{{Name: "pool1", SizeBytes: 9, AllocatedBytes: 7, Health: "DEGRADED"}},
+		ZfsPools:            []*pb.ZfsPool{{Name: "pool1", SizeBytes: new(uint64(9)), AllocatedBytes: new(uint64(0)), Health: "DEGRADED"}, {Name: "pool2", Health: "FAULTED"}},
 		ZfsPoolsUnavailable: true,
 	}
 	if !proto.Equal(got, want) {

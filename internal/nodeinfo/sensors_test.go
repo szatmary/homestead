@@ -2,6 +2,7 @@ package nodeinfo
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -150,17 +151,63 @@ func TestParseIoregIntel(t *testing.T) {
 
 func TestParsePools(t *testing.T) {
 	got, err := parsePools([]byte("pool1\t160000000000000\t124000000000000\tONLINE\nbackup\t100\t7\tDEGRADED\n"))
-	want := []Pool{{"backup", 100, 7, "DEGRADED"}, {"pool1", 160000000000000, 124000000000000, "ONLINE"}}
+	want := []Pool{
+		{"backup", new(uint64(100)), new(uint64(7)), "DEGRADED"},
+		{"pool1", new(uint64(160000000000000)), new(uint64(124000000000000)), "ONLINE"},
+	}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, %v; want %+v", got, err, want)
 	}
 	if got, err := parsePools(nil); err != nil || got != nil {
 		t.Fatalf("no pools = %+v, %v", got, err)
 	}
-	for _, out := range []string{"pool1\t1\t2\n", "pool1\t-\t2\tONLINE\n", "pool1\t1\t-\tONLINE\n"} {
+	for _, out := range []string{"pool1\t1\t2\n", "pool1\tx\t2\tONLINE\n", "pool1\t1\tx\tONLINE\n"} {
 		if _, err := parsePools([]byte(out)); err == nil {
 			t.Errorf("%q was read without an error", out)
 		}
+	}
+}
+
+// zpool has no figures for a pool it can't open: the pool keeps its name and
+// health, and the others their figures.
+func TestParsePoolsOfAnUnavailablePool(t *testing.T) {
+	got, err := parsePools([]byte("pool1\t100\t7\tONLINE\npool2\t-\t-\tFAULTED\n"))
+	want := []Pool{{"pool1", new(uint64(100)), new(uint64(7)), "ONLINE"}, {Name: "pool2", Health: "FAULTED"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v; want %+v", got, err, want)
+	}
+}
+
+// Without ZFS nothing runs and nothing fails; with it, a zpool that is
+// missing or fails is an error.
+func TestReadPools(t *testing.T) {
+	without := func() (bool, error) { return false, nil }
+	with := func() (bool, error) { return true, nil }
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	if got, err := readPools(t.Context(), with); err == nil {
+		t.Errorf("a missing zpool read as %+v without an error", got)
+	}
+	zpool := func(script string) {
+		if err := os.WriteFile(filepath.Join(bin, "zpool"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zpool("exit 1")
+	if got, err := readPools(t.Context(), without); err != nil || got != nil {
+		t.Errorf("a machine without ZFS = %+v, %v; want no pools and no error", got, err)
+	}
+	if got, err := readPools(t.Context(), with); err == nil {
+		t.Errorf("a failing zpool read as %+v without an error", got)
+	}
+	zpool(`printf 'pool1\t100\t7\tONLINE\n'`)
+	want := []Pool{{"pool1", new(uint64(100)), new(uint64(7)), "ONLINE"}}
+	if got, err := readPools(t.Context(), with); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("pools = %+v, %v; want %+v", got, err, want)
+	}
+	unknown := errors.New("permission denied")
+	if _, err := readPools(t.Context(), func() (bool, error) { return false, unknown }); !errors.Is(err, unknown) {
+		t.Errorf("err = %v, want why it can't tell whether the machine has ZFS", err)
 	}
 }
 

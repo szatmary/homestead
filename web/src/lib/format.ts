@@ -88,8 +88,10 @@ export function diskUsage(u: NodeDiskUsage): string {
 }
 
 // A ZFS pool's space in use, of its raw size, and its health unless all is
-// well.
+// well. A pool without figures, as one that is faulted, shows its health
+// alone.
 export function poolUsage(p: ZfsPool): string {
+  if (p.allocatedBytes === undefined || p.sizeBytes === undefined) return p.health;
   const used = `${bytes(p.allocatedBytes)} of ${bytes(p.sizeBytes)}`;
   return p.health === "ONLINE" ? used : `${p.health}: ${used}`;
 }

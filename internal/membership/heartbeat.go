@@ -601,7 +601,7 @@ func decodeUsage(m *pb.Usage) (nodeinfo.Usage, error) {
 		u.Sensors.Drives = append(u.Sensors.Drives, nodeinfo.DriveTemperature{Name: d.GetName(), Celsius: d.GetCelsius()})
 	}
 	for _, p := range m.GetPools() {
-		u.Pools = append(u.Pools, nodeinfo.Pool{Name: p.GetName(), Size: p.GetSize(), Allocated: p.GetAllocated(), Health: p.GetHealth()})
+		u.Pools = append(u.Pools, nodeinfo.Pool{Name: p.GetName(), Size: p.Size, Allocated: p.Allocated, Health: p.GetHealth()})
 	}
 	for _, d := range m.GetDisks() {
 		u.Disks = append(u.Disks, nodeinfo.DiskUsage{Mount: d.GetMount(), Available: d.GetAvailable(), Used: d.GetUsed(), Total: d.GetTotal(), Free: d.Free, Pool: d.GetZfsPool()})

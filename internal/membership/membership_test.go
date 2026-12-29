@@ -96,7 +96,7 @@ var sample = nodeinfo.Usage{
 		FanRPM: []uint32{0, 2071},
 		Drives: []nodeinfo.DriveTemperature{{Name: "sda", Celsius: 32}, {Name: "nvme0", Celsius: 34.85}},
 	},
-	Pools:            []nodeinfo.Pool{{Name: "pool1", Size: 160e12, Allocated: 124e12, Health: "ONLINE"}},
+	Pools:            []nodeinfo.Pool{{Name: "pool1", Size: new(uint64(160e12)), Allocated: new(uint64(0)), Health: "ONLINE"}, {Name: "pool2", Health: "FAULTED"}},
 	PoolsUnavailable: true,
 }
 

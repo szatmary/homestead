@@ -3184,8 +3184,8 @@ func (x *HeartbeatDrive) GetCelsius() float64 {
 type HeartbeatPool struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Size          uint64                 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
-	Allocated     uint64                 `protobuf:"varint,3,opt,name=allocated,proto3" json:"allocated,omitempty"`
+	Size          *uint64                `protobuf:"varint,2,opt,name=size,proto3,oneof" json:"size,omitempty"` // absent, as allocated is, when zpool has no figure, as for a FAULTED pool
+	Allocated     *uint64                `protobuf:"varint,3,opt,name=allocated,proto3,oneof" json:"allocated,omitempty"`
 	Health        string                 `protobuf:"bytes,4,opt,name=health,proto3" json:"health,omitempty"` // as zpool says it, such as "ONLINE"
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3229,15 +3229,15 @@ func (x *HeartbeatPool) GetName() string {
 }
 
 func (x *HeartbeatPool) GetSize() uint64 {
-	if x != nil {
-		return x.Size
+	if x != nil && x.Size != nil {
+		return *x.Size
 	}
 	return 0
 }
 
 func (x *HeartbeatPool) GetAllocated() uint64 {
-	if x != nil {
-		return x.Allocated
+	if x != nil && x.Allocated != nil {
+		return *x.Allocated
 	}
 	return 0
 }
@@ -4043,12 +4043,15 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\f_gpu_celsius\">\n" +
 	"\x0eHeartbeatDrive\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\acelsius\x18\x02 \x01(\x01R\acelsius\"m\n" +
+	"\acelsius\x18\x02 \x01(\x01R\acelsius\"\x8e\x01\n" +
 	"\rHeartbeatPool\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x1c\n" +
-	"\tallocated\x18\x03 \x01(\x04R\tallocated\x12\x16\n" +
-	"\x06health\x18\x04 \x01(\tR\x06health\"\xa6\x01\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
+	"\x04size\x18\x02 \x01(\x04H\x00R\x04size\x88\x01\x01\x12!\n" +
+	"\tallocated\x18\x03 \x01(\x04H\x01R\tallocated\x88\x01\x01\x12\x16\n" +
+	"\x06health\x18\x04 \x01(\tR\x06healthB\a\n" +
+	"\x05_sizeB\f\n" +
+	"\n" +
+	"_allocated\"\xa6\x01\n" +
 	"\tDiskUsage\x12\x14\n" +
 	"\x05mount\x18\x01 \x01(\tR\x05mount\x12\x12\n" +
 	"\x04used\x18\x02 \x01(\x04R\x04used\x12\x14\n" +
@@ -4317,6 +4320,7 @@ func file_homestead_v1_peer_proto_init() {
 	file_homestead_v1_records_proto_init()
 	file_homestead_v1_storage_proto_init()
 	file_homestead_v1_peer_proto_msgTypes[52].OneofWrappers = []any{}
+	file_homestead_v1_peer_proto_msgTypes[54].OneofWrappers = []any{}
 	file_homestead_v1_peer_proto_msgTypes[55].OneofWrappers = []any{}
 	file_homestead_v1_peer_proto_msgTypes[56].OneofWrappers = []any{}
 	file_homestead_v1_peer_proto_msgTypes[62].OneofWrappers = []any{

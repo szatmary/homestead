@@ -142,6 +142,10 @@ describe("poolUsage", () => {
   it("puts the health of any other pool first", () => {
     expect(poolUsage(pool("DEGRADED"))).toBe("DEGRADED: 124T of 160T");
   });
+
+  it("shows the health alone of a pool without figures", () => {
+    expect(poolUsage(create(ZfsPoolSchema, { name: "pool1", health: "FAULTED" }))).toBe("FAULTED");
+  });
 });
 
 describe("celsius", () => {

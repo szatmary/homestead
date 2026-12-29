@@ -83,7 +83,7 @@ func (s *Sampler) Sample(ctx context.Context) (Usage, Unreadable, error) {
 	if gpu.Celsius != nil {
 		sensors.GPUCelsius = gpu.Celsius
 	}
-	pools, poolsErr := listPools(ctx)
+	pools, poolsErr := readPools(ctx, hasZFS)
 	return Usage{
 		At:               s.clock.Now(),
 		CPUPercent:       cpus[0],
