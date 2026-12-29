@@ -22,8 +22,9 @@ const Hidden = "<hidden>"
 // where its variables can't be read, with the comment lines a backslash
 // continues it onto; and so is a commented-out part of an Environment= line.
 // Every other byte stays. RestoreEnvironment undoes it. The error is
-// Problems, which show no value, if file is not a unit file or a line's words
-// can't be read, as no file that passes Check is.
+// Problems, which show no value, if file is not a unit file, or if the words
+// of a line can't be read. No file that passes both Check and Allow has such a line;
+// Check alone lets one through outside [Container].
 func HideEnvironment(file []byte) ([]byte, error) {
 	if !utf8.Valid(file) {
 		return nil, Problems{{0, "the file is not valid UTF-8"}}
@@ -306,7 +307,7 @@ func (e environmentFile) rests() []string {
 func (e environmentFile) settingFor(v variable, nth, count int) (string, error) {
 	all := e.settings[v]
 	if len(all) == 0 {
-		return "", fmt.Errorf("%s=%s stands for a stored value, and the stored file sets no %s in [%s]: write its value", v.name, Hidden, v.name, v.section)
+		return "", fmt.Errorf("%s=%s stands for a stored value, and the stored file sets no %s in [%s]: keep the name it is stored under, or have a person set %[1]s, or a secret for it", v.name, Hidden, v.name, v.section)
 	}
 	if count == len(all) {
 		return all[nth].source, nil
@@ -314,7 +315,7 @@ func (e environmentFile) settingFor(v variable, nth, count int) (string, error) 
 	last := all[len(all)-1]
 	for _, s := range all {
 		if s.value != last.value {
-			return "", fmt.Errorf("%s=%s stands for a stored value, and the stored file sets %s %d times, not %d: set it as often, or write its value", v.name, Hidden, v.name, len(all), count)
+			return "", fmt.Errorf("%s=%s stands for a stored value, and the stored file sets %s %d times, not %d: set it as often, or have a person set it", v.name, Hidden, v.name, len(all), count)
 		}
 	}
 	return last.source, nil

@@ -88,7 +88,7 @@ func TestRestoreRefuses(t *testing.T) {
 	const stored = "[Container]\nEnvironment=A=s3cret1 A=s3cret2 B=s3cret3\nSecret=pw,type=env,target=P\n"
 	const commented = "[Container]\nEnvironment=A=s3cret1\n# Environment=C=s3cret2\n# Environment=C=s3cret3\n"
 	for _, tc := range []struct{ name, stored, file, want string }{
-		{"unknown", stored, "[Container]\nEnvironment=X=<hidden>\n", "line 2: X=<hidden> stands for a stored value, and the stored file sets no X in [Container]: write its value"},
+		{"unknown", stored, "[Container]\nEnvironment=X=<hidden>\n", "line 2: X=<hidden> stands for a stored value, and the stored file sets no X in [Container]: keep the name it is stored under, or have a person set X, or a secret for it"},
 		{"a secret's variable", stored, "[Container]\nEnvironment=P=<hidden>\n", "sets no P in"},
 		{"another section", stored, "[Service]\nEnvironment=B=<hidden>\n", "sets no B in [Service]"},
 		{"a new file", "", "[Container]\nEnvironment=A=<hidden>\n", "sets no A in"},
