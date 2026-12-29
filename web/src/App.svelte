@@ -295,15 +295,13 @@
     cursor: default;
   }
 
-  :global(button.primary),
-  :global(a.button.primary) {
+  :global(button.primary) {
     background: var(--accent);
     border-color: var(--accent);
     color: var(--accent-text);
   }
 
-  :global(button.primary:hover:not(:disabled)),
-  :global(a.button.primary:hover) {
+  :global(button.primary:hover:not(:disabled)) {
     background: var(--accent);
     filter: brightness(1.1);
   }
@@ -319,7 +317,7 @@
     font-weight: 600;
   }
 
-  :global(input:not([type="checkbox"], [type="radio"]), select) {
+  :global(input:not([type="checkbox"]), select) {
     box-sizing: border-box;
     width: 100%;
     max-width: 24rem;

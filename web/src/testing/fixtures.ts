@@ -419,7 +419,7 @@ export async function* snapshotThenHold(
 // tags of one repository, whose images share their base layers, and one of
 // another; the copies of the registry's folder on the two store nodes are
 // in sync.
-export function fixtureImages(): ImagesServiceListResponse {
+function fixtureImages(): ImagesServiceListResponse {
   return create(ImagesServiceListResponseSchema, {
     images: [
       {
