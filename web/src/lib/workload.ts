@@ -125,6 +125,11 @@ export function syncedFolders(w: Workload): SyncedFolder[] {
   return [...groups].map(([folder, copies]) => ({ folder, copies }));
 }
 
+// Whether the leader has placed fewer copies of a container than it wants.
+function isShort(w: HeldWorkload): boolean {
+  return !w.stopped && !w.fields.allNodes && w.nodes.length < w.fields.copies;
+}
+
 // One reason no more of a container's copies are placed, and the names of
 // the nodes it holds for.
 interface ShortReason {
@@ -141,7 +146,7 @@ interface ShortReason {
 // not run has a row that says why; none for a container on every node, whose
 // missing copies are on its rows too; and none for a stopped one.
 export function whyShort(w: HeldWorkload): ShortReason[] {
-  if (w.stopped || w.fields.allNodes || w.nodes.length >= w.fields.copies) return [];
+  if (!isShort(w)) return [];
   const listed = w.fields.nodes;
   const groups = new Map<string, string[]>();
   for (const u of w.unplaced) {
@@ -203,7 +208,7 @@ export function byHost(workloads: readonly HeldWorkload[]): Host[] {
 
 // The containers on no host, or short of a copy that no host takes.
 export function notPlaced(workloads: readonly HeldWorkload[]): HeldWorkload[] {
-  return workloads.filter((w) => w.nodes.length === 0 || whyShort(w).length > 0);
+  return workloads.filter((w) => w.nodes.length === 0 || isShort(w));
 }
 
 // How a container stands on one of its hosts, in a word: a stopped one is

@@ -84,6 +84,11 @@ describe("Containers", () => {
     expect(within(await rowOf(/^web$/)).getByText("apps")).toBeTruthy();
   });
 
+  it("lists a container short of a copy for which there is no reason", async () => {
+    renderList(viewOf(container("web", "nginx", [RUNNING, RUNNING], { fields: copiesOf("nginx", 3) })));
+    expect((await hosts())["Not placed"]).toEqual(["web running 2 of 3 copies"]);
+  });
+
   it("links to the web pages a container serves on each host", async () => {
     const link = (port: number) => ({ url: `http://node-1.local:${port}/`, label: `:${port}` });
     renderList(viewOf(container("web", "nginx", [], { nodes: [onNode(1, RUNNING, { links: [link(80), link(9090)] })] })));

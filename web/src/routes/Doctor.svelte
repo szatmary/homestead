@@ -69,12 +69,16 @@
       .filter(({ problems, old }) => problems.length > 0 || old !== undefined),
   );
   const registry = $derived(old !== null && (old.registry.length > 0 || old.registryError !== ""));
+  // Nothing to change, once every node has said what it checked.
+  const clear = $derived(
+    old !== null && !oldError && nodes.length === 0 && !registry && store.approved.every((n) => !n.connected || n.checks.length > 0),
+  );
 </script>
 
 <h1>Doctor</h1>
 {#if oldError}<p class="error" role="alert"><bdi>{oldError}</bdi></p>{/if}
 
-{#if old !== null && !oldError && nodes.length === 0 && !registry}<p class="hint">Nothing to change.</p>{/if}
+{#if clear}<p class="hint">Nothing to change.</p>{/if}
 
 {#each nodes as { node, problems, old: here } (node.id)}
   <section class="node" aria-labelledby={`doctor-${node.id}`}>

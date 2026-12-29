@@ -52,7 +52,7 @@
       <h2 id={`host-${host.id}`}><a href={nodeHref(host.id)}><bdi>{host.name}</bdi></a></h2>
       <ul>
         {#each host.containers as { w, on } (w.name)}
-          {@render row(w, on.state, on.links, stateWords(w, on), "")}
+          {@render row(w, w.stopped ? undefined : on.state, on.links, stateWords(w, on), "")}
         {/each}
       </ul>
     </section>

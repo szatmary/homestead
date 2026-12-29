@@ -178,7 +178,7 @@ func (w *WebWatcher) Annotate(statuses []Status) []Status {
 
 // targets returns where to look for each listed container's pages. A port
 // that a container names, on another's network, is that container's, and not
-// also the other's, which publishes it.
+// also the other's, which publishes it, and is dialed where that publishes it.
 func (w *WebWatcher) targets() map[string][]quadlet.WebTarget {
 	w.reconciler.mu.Lock()
 	defer w.reconciler.mu.Unlock()
@@ -187,16 +187,24 @@ func (w *WebWatcher) targets() map[string][]quadlet.WebTarget {
 		port uint16
 	}
 	claimed := map[published]bool{}
+	address := map[published]string{} // where the node dials it
 	for _, s := range w.reconciler.list {
 		for _, t := range s.Web {
 			if s.NetworkOf != "" {
 				claimed[published{s.NetworkOf, t.Port}] = true
+			} else {
+				address[published{s.Name, t.Port}] = t.Address
 			}
 		}
 	}
 	targets := map[string][]quadlet.WebTarget{}
 	for _, s := range w.reconciler.list {
 		own := slices.DeleteFunc(slices.Clone(s.Web), func(t quadlet.WebTarget) bool { return claimed[published{s.Name, t.Port}] })
+		for i, t := range own {
+			if at, ok := address[published{s.NetworkOf, t.Port}]; ok {
+				own[i].Address = at
+			}
+		}
 		if len(own) > 0 {
 			targets[s.Name] = own
 		}

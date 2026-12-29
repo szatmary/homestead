@@ -137,6 +137,17 @@ describe("Images", () => {
     expect(screen.getByRole("link", { name: "app2" }).getAttribute("href")).toBe("#/containers/app2");
   });
 
+  it("names a container once that uses two tags of one image, beside an image from elsewhere of the repository's name", async () => {
+    const images = LISTED.images.map((i) => ({ ...i, usedBy: ["web"] }));
+    const others = [create(OtherImageSchema, { name: "team/app:2.0", usedBy: ["app1"] })];
+    renderImages({ list: () => create(ImagesServiceListResponseSchema, { ...LISTED, images, others }) });
+    await screen.findByRole("link", { name: "team/app:2.0" });
+    expect(rows()).toEqual([
+      ["team/app:2.0 +1 older", "web"],
+      ["team/app:2.0", "app1"],
+    ]);
+  });
+
   it("lists a recipe with no image", async () => {
     renderImages({ list: () => create(ImagesServiceListResponseSchema, { recipes: ["team/new"] }) });
     const link = await screen.findByRole("link", { name: "team/new" });

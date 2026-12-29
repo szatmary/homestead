@@ -30,6 +30,7 @@
   const notSynced = $derived(listed !== null && listed.synced.some((c) => c.state !== SyncedState.IN_SYNC));
 
   interface Row {
+    key: string; // a repository may be called what an image from elsewhere is
     name: string;
     href?: string; // its page, if it has one
     latest?: Image;
@@ -48,6 +49,7 @@
       const row = byRepository.get(repository);
       if (row === undefined) {
         byRepository.set(repository, {
+          key: `own ${repository}`,
           name: `${repository}:${tag}`,
           href: imageHref(repository),
           latest: image,
@@ -56,17 +58,18 @@
         });
       } else {
         row.older++;
-        row.usedBy.push(...usedBy);
+        // Two tags of one image have the same users.
+        row.usedBy.push(...usedBy.filter((name) => !row.usedBy.includes(name)));
       }
     }
     for (const repository of listed.recipes) {
       if (!byRepository.has(repository)) {
-        byRepository.set(repository, { name: repository, href: imageHref(repository), older: 0, usedBy: [] });
+        byRepository.set(repository, { key: `own ${repository}`, name: repository, href: imageHref(repository), older: 0, usedBy: [] });
       }
     }
     // As the API sorts: by code unit.
     const own = [...byRepository].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, row]) => row);
-    return [...own, ...listed.others.map(({ name, usedBy }) => ({ name, older: 0, usedBy }))];
+    return [...own, ...listed.others.map(({ name, usedBy }) => ({ key: `other ${name}`, name, older: 0, usedBy }))];
   });
 
   async function load(): Promise<void> {
@@ -102,7 +105,7 @@
         </tr>
       </thead>
       <tbody>
-        {#each rows as { name, href, latest, older, usedBy } (name)}
+        {#each rows as { key, name, href, latest, older, usedBy } (key)}
           <tr>
             <td>
               {#if href}<a {href}><ImageName image={name} /></a>{:else}<ImageName image={name} />{/if}

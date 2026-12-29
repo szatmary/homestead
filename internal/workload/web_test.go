@@ -165,7 +165,7 @@ func TestWebPagesOnAnothersNetwork(t *testing.T) {
 		list: []Spec{
 			{Name: "app1", NetworkOf: "vpn1", Web: []quadlet.WebTarget{at(8080)}},
 			{Name: "other", Web: []quadlet.WebTarget{at(8080)}},
-			{Name: "vpn1", Web: []quadlet.WebTarget{at(8080), at(9000)}},
+			{Name: "vpn1", Web: []quadlet.WebTarget{{Address: "192.0.2.5", Port: 8080, Path: "/"}, at(9000)}},
 		},
 	}
 	for _, s := range r.list {
@@ -174,6 +174,9 @@ func TestWebPagesOnAnothersNetwork(t *testing.T) {
 	probe := func(context.Context, quadlet.WebTarget, string, bool) bool { return true }
 	w := NewWebWatcher(r, "hub1.local", probe, clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))
 	w.look(context.Background())
+	if got := w.targets()["app1"][0].Address; got != "192.0.2.5" {
+		t.Errorf("app1's page is looked for at %s, want where vpn1 publishes it", got)
+	}
 	want := map[string]uint16{"app1": 8080, "other": 8080, "vpn1": 9000}
 	for _, s := range w.Annotate(r.Statuses()) {
 		if len(s.Web) != 1 || s.Web[0].Port != want[s.Name] {

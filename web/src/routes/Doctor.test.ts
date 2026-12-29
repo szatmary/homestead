@@ -84,6 +84,14 @@ describe("Doctor", () => {
     expect(await screen.findByText("Nothing to change.")).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
   });
+
+  it("doesn't say so before a node's first results", async () => {
+    const listOld = vi.fn(() => ({}));
+    renderDoctor(snapshotOf(withChecks(leaderNode(), [])), { listOld });
+    await vi.waitFor(() => expect(listOld).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByText("Nothing to change.")).toBeNull();
+  });
 });
 
 describe("Doctor, a fix to type at the node", () => {
