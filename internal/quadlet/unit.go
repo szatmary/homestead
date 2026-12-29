@@ -34,7 +34,13 @@ type line struct {
 	value   string // for an assignment: continuations joined, trimmed
 	valueAt int    // for an assignment: where value starts in the text of parts, joined
 	parts   []part // where the line's text is in raw
+	// comments are where raw holds comments, trimmed: a comment line's own, or
+	// those between the lines of a continuation.
+	comments []span
 }
+
+// span is a run of bytes, from start up to end.
+type span struct{ start, end int }
 
 // part is a run of a logical line's text, its physical lines trimmed and
 // joined, that stands whole in the line's raw bytes. The space that joins
@@ -95,6 +101,9 @@ func parse(file []byte) ([]line, Problems) {
 			}
 			content := strings.TrimSpace(string(physical))
 			contentAt := len(l.raw) - len(bytes.TrimLeftFunc(physical, unicode.IsSpace))
+			if isComment(content) {
+				l.comments = append(l.comments, span{contentAt, contentAt + len(content)})
+			}
 			if l.span > 1 && isComment(content) {
 				// systemd skips a comment line inside a continuation.
 				if len(rest) > 0 {

@@ -280,6 +280,9 @@ Environment="PASSWORD=s3cret \"one\"" TOKEN=s3cret-two EMPTY=
 Environment=
 Environment="LONG=s3cret \
   three"
+# Environment="PASSWORD=s3cret old" \
+#   TOKEN=s3cret-old
+; Environment="s3cret
 Exec=serve <all> & wait
 `
 
@@ -292,6 +295,8 @@ Image=registry.example/app1:1
 Environment=PASSWORD=<hidden> TOKEN=<hidden> EMPTY=<hidden>
 Environment=
 Environment=LONG=<hidden>
+# Environment=PASSWORD=<hidden> TOKEN=<hidden>
+; Environment=<hidden>
 Exec=serve <all> & wait
 `
 
