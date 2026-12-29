@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/named"
 )
 
 const (
@@ -83,7 +84,7 @@ func (s *server) containerLogs(ctx context.Context, in containerLogsIn) (contain
 		return containerLogsOut{}, err
 	}
 	if in.Node != "" {
-		node, err := pick("node", nodes, in.Node)
+		node, err := named.Pick("node", nodes, in.Node)
 		if err != nil {
 			return containerLogsOut{}, err
 		}

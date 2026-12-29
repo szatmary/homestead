@@ -9,6 +9,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/bytesize"
 	"github.com/szatmary/homestead/internal/enumword"
+	"github.com/szatmary/homestead/internal/named"
 )
 
 func (s *server) addNodeTools(m *mcp.Server) {
@@ -67,7 +68,7 @@ func (s *server) listNodes(ctx context.Context, in listNodesIn) (listNodesOut, e
 		return listNodesOut{}, err
 	}
 	if in.Node != "" {
-		one, err := pick("node", nodes, in.Node)
+		one, err := named.Pick("node", nodes, in.Node)
 		if err != nil {
 			return listNodesOut{}, err
 		}
