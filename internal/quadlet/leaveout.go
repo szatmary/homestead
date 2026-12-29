@@ -2,19 +2,19 @@ package quadlet
 
 import "slices"
 
-// LeaveOut returns file without the lines Allow refuses, so that the form
-// can read a file from elsewhere, and leftOut, a Problem for each line it
+// LeaveOut returns file without the lines Allow refuses, so that a file from
+// elsewhere can be read into fields, and leftOut, a Problem for each line it
 // takes out, in line order: the line's text, but for the values of an
 // Environment= line, then what became of it. A named
 // volume, Volume=<name>:<path>, becomes a Local folder: its path goes into
 // [Homestead] as LocalFolder=<path>, unless the file keeps the path already, and
 // its options go. A device, given by AddDevice= or by a source
-// under /dev, is chosen under the form's Devices instead. Any other line
+// under /dev, is given by a Device= line of [Homestead] instead. Any other line
 // goes with Allow's reason. A section Allow refuses goes whole, with one
 // Problem, at its first header. A file with nothing to take out is out as
 // it is.
 //
-// The error is Problems, at the lines of file, when the form can't read
+// The error is Problems, at the lines of file, when no fields can be read from
 // file even without the lines Allow refuses: those of FieldsFromFile, if it
 // can't read file, or else those of Allow. Then out and leftOut are nil.
 func LeaveOut(file []byte, dataDirs ...string) (out []byte, leftOut Problems, err error) {
@@ -77,9 +77,9 @@ func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 				kept = append(kept, path)
 				added = append(added, localLine(path))
 			}
-			note = "moved to Folders"
+			note = "moved to LocalFolder="
 		case r.reason == useDevice || r.reason == devSource:
-			note = "pick it under Devices"
+			note = useDevice
 		}
 		leftOut = append(leftOut, Problem{l.number, text + ": " + note})
 	}

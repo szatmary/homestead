@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/szatmary/homestead/internal/printable"
 )
 
 // devicesDir is sysfs's tree of devices, which each Device.Path is relative
@@ -383,7 +385,7 @@ func (r *reader) device(g *group) (d Device, listed bool, err error) {
 	if len(kept) > 0 {
 		first = kept[0]
 	}
-	d.Kind, d.Name = first.kind(), Printable(path.Base(g.dir))
+	d.Kind, d.Name = first.kind(), printable.Text(path.Base(g.dir))
 	if d.Refused == "" {
 		for _, n := range kept {
 			d.Nodes = append(d.Nodes, n.Node)
@@ -500,7 +502,7 @@ func (r *reader) usbDevice(g *group) (Device, bool, error) {
 		Serial:  marked(attrs["serial"]),
 		Port:    path.Base(g.dir),
 	}
-	d.Name = cmp.Or(Printable(attrs["product"]), d.Port)
+	d.Name = cmp.Or(printable.Text(attrs["product"]), d.Port)
 	interfaces, err := r.interfaces(g.dir, d.Port)
 	if err != nil {
 		return Device{}, false, err
@@ -698,18 +700,6 @@ func field(uevent, key string) string {
 		}
 	}
 	return ""
-}
-
-// Printable returns s, text another machine or its hardware gave, without its
-// control and format characters, as a right-to-left override, and the space
-// around it, so that it shows safely in a terminal.
-func Printable(s string) string {
-	return strings.TrimSpace(strings.Map(func(c rune) rune {
-		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
-			return -1
-		}
-		return c
-	}, s))
 }
 
 // marked returns s, a serial number, with each control character and each

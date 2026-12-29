@@ -19,7 +19,7 @@
 // by that directory's own path. Nothing is looked up inside the folder
 // checked, and nothing but search permission is needed on the folders
 // above it, as for a bind; a share's folder is opened to read, which its
-// share needs all the same (OpenDir). A folder picker opens a folder the
+// share needs all the same (OpenDir). Browsing opens a folder the
 // same way, and checks each name in it there, not by the folder's path
 // again (Folder.CheckName). Away from the node, as a definition is saved,
 // there is only the text to check (CheckWritten). A folder root opens up
@@ -116,7 +116,7 @@ func OpenOutside(path string, ownDirs, systemDirs []string) (*os.File, error) {
 	return f.File, nil
 }
 
-// Folder is a folder open to read for a folder picker (Open), which may
+// Folder is a folder open to read to browse it (Open), which may
 // list a folder OpenDir refuses, as one that holds a directory of
 // Homestead's: the rule's refusal of it, if any, and the names in it,
 // checked by the rule in the folder opened (CheckName).
@@ -130,7 +130,7 @@ type Folder struct {
 }
 
 // Open opens the folder at path as OpenDir does, with OpenDir's refusal of
-// it, if any, for a folder picker.
+// it, if any, to browse it.
 func Open(path string, ownDirs []string) (*Folder, error) {
 	r, err := ruleOf(ownDirs, nil)
 	if err != nil {

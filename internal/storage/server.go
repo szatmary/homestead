@@ -398,7 +398,7 @@ func (s *ShareServer) Check(ctx context.Context, req *pb.ShareServiceCheckReques
 	return &pb.ShareServiceCheckResponse{}, nil
 }
 
-// Browse lists a folder's folders for a share's folder picker, as
+// Browse lists a folder's folders, to choose a share's folder by, as
 // storage.proto states (browseFolder), for a node that may lead, until the
 // caller gives up.
 func (s *ShareServer) Browse(ctx context.Context, req *pb.ShareServiceBrowseRequest) (*pb.ShareServiceBrowseResponse, error) {

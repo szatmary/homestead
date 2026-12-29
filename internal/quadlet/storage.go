@@ -228,8 +228,7 @@ func (p *placementReader) clusterProblems() Problems {
 }
 
 // clusterOneCopy is the problem of a placement that can't keep a Cluster
-// folder, in a file (clusterProblems) and in the form's fields
-// (checkFolderFields).
+// folder, in a file (clusterProblems) and in Fields (checkFolderFields).
 const clusterOneCopy = "Cluster needs one copy"
 
 // networkFolders returns the file's Network folders, in file order.

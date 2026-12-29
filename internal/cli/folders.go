@@ -9,8 +9,8 @@ import (
 	"text/tabwriter"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/named"
+	"github.com/szatmary/homestead/internal/printable"
 )
 
 // The network folder commands, which call NetworkFoldersService: folder list,
@@ -44,7 +44,7 @@ func (c *invocation) listFolders(args []string) error {
 		if f.GetReadOnly() {
 			readOnly = "yes"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", devices.Printable(f.GetName()), f.GetId(), folderNode(f), devices.Printable(f.GetPath()),
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", printable.Text(f.GetName()), f.GetId(), folderNode(f), printable.Text(f.GetPath()),
 			readOnly, cell(strings.Join(f.GetUsedBy(), ", ")), cell(folderProblems(f)))
 	}
 	return tw.Flush()
@@ -53,7 +53,7 @@ func (c *invocation) listFolders(args []string) error {
 // cell is s, text of the cluster, as a cell of a table: safe for a terminal,
 // and "-" for none.
 func cell(s string) string {
-	if s = devices.Printable(s); s != "" {
+	if s = printable.Text(s); s != "" {
 		return s
 	}
 	return "-"
@@ -67,7 +67,7 @@ func folderNode(f *pb.NetworkFolder) string {
 	case f.GetNodeName() == "":
 		return "unknown node"
 	}
-	return devices.Printable(f.GetNodeName())
+	return printable.Text(f.GetNodeName())
 }
 
 // folderProblems is why nodes can't use f now. A problem of the folder's own
@@ -160,7 +160,7 @@ func (c *invocation) setFolder(args []string) error {
 	if _, err := r.folders.Update(context.Background(), req); err != nil {
 		return r.fail(err)
 	}
-	fmt.Fprintf(c.out, "Changed network folder %s.\n", devices.Printable(folder.GetName()))
+	fmt.Fprintf(c.out, "Changed network folder %s.\n", printable.Text(folder.GetName()))
 	return nil
 }
 
@@ -183,7 +183,7 @@ func (c *invocation) removeFolder(args []string) error {
 	if _, err := r.folders.Remove(context.Background(), &pb.NetworkFoldersServiceRemoveRequest{Id: folder.GetId()}); err != nil {
 		return r.fail(err)
 	}
-	fmt.Fprintf(c.out, "Removed network folder %s: the folder on its node stays, with its files.\n", devices.Printable(folder.GetName()))
+	fmt.Fprintf(c.out, "Removed network folder %s: the folder on its node stays, with its files.\n", printable.Text(folder.GetName()))
 	return nil
 }
 
@@ -205,11 +205,12 @@ func (r *remoteCluster) folder(nameOrID string) (*pb.NetworkFolder, error) {
 	return named.Pick("network folder", folders, nameOrID)
 }
 
-// node returns the node whose name or ID is nameOrID.
+// node returns the approved node whose name or ID is nameOrID: only such a
+// node has a network folder, or shares a device.
 func (r *remoteCluster) node(nameOrID string) (*pb.Node, error) {
 	resp, err := r.nodes.List(context.Background(), &pb.NodesServiceListRequest{})
 	if err != nil {
 		return nil, r.fail(err)
 	}
-	return named.Pick("node", resp.GetNodes(), nameOrID)
+	return named.ApprovedNode(resp.GetNodes(), nameOrID)
 }

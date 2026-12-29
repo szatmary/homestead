@@ -50,7 +50,7 @@ func TestWebRefusals(t *testing.T) {
 }
 
 // Web= lines are Homestead's: the unit's file is the same without them, and
-// the form shows them as settings of the file alone.
+// they are settings of the file alone, with no field.
 func TestWebLinesStayInTheFile(t *testing.T) {
 	plain := "[Homestead]\nCopies=1\n\n[Container]\nImage=r.io/x\n"
 	with := strings.Replace(plain, "Copies=1\n", "Copies=1\nWeb=80/admin\n", 1)

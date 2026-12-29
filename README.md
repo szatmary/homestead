@@ -94,7 +94,9 @@ system service that starts at boot.
 4. **Say what to run:** the web page shows the cluster, and starts, stops
    and removes things. To define them, log in with `homestead login`, then
    use the command line, or an assistant ([Assistants](docs/mcp.md)):
-   - containers: `homestead workload add <name>.container`;
+   - containers: `homestead workload add <name>.container`
+     ([Containers](docs/containers.md)); set each secret it names first, with
+     `homestead secret set NAME`;
    - network folders: `homestead folder add NAME --node NODE --path PATH`;
    - devices: `homestead device list`, then
      `homestead device share NODE PATH NAME`;
@@ -148,6 +150,7 @@ macOS. Windows is not a goal for now.
 
 ## Documentation
 
+- [Containers](docs/containers.md): the file that defines a container.
 - [Storage](docs/storage.md): the folders a container keeps its files in,
   network folders, and Cluster folders.
 - [Recipes](docs/recipes.md): git repositories the cluster builds your images from.

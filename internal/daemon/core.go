@@ -177,7 +177,8 @@ type Config struct {
 	Podman podmancmd.Runner
 	// Registry reads the platforms of each container's image, which the
 	// leader's placer places it by (platforms.go), and the folders an image
-	// names, which the form offers a new container: of every registry but
+	// names, which
+	// WorkloadsService.ImageFolders answers with: of every registry but
 	// the cluster's own, which the daemon reads itself (imagesOf). The daemon
 	// passes a *registry.Client over HTTPS; tests pass their own.
 	Registry imageReader

@@ -813,7 +813,7 @@ func TestCheckFieldsLocal(t *testing.T) {
 	}
 }
 
-// The form reads a Secret=…,type=mount line as a secret file, beside the
+// A Secret=…,type=mount line reads as a secret file, beside the
 // variables: a variable's Secret= line is still an environment row.
 func TestFieldsFromFileReadsSecretFiles(t *testing.T) {
 	f, settings, err := FieldsFromFile([]byte(hs + "[Container]\nImage=r.io/x\nSecret=team/app,type=env,target=TOKEN\nSecret=app1/etc/app/key,type=mount,target=/etc/app/key,mode=0400\n"))

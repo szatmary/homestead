@@ -76,7 +76,7 @@ func TestOpenDirRefusesTheDataDirectoryByAnyPath(t *testing.T) {
 }
 
 // Open opens a folder OpenDir refuses, and says why it would: whether the
-// folder only holds the data directory, as a folder picker may go into it,
+// folder only holds the data directory, as browsing may go into it,
 // or is it, or lies inside it.
 func TestOpenSaysWhetherAFolderOnlyHoldsIt(t *testing.T) {
 	parent, dir := dataDir(t)

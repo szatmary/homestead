@@ -23,7 +23,7 @@ import (
 
 // shareCheckTimeout bounds the check of a share's folder on its node, as a
 // share is saved (checkShareFolder), and a listing of a folder there, for
-// a share's folder picker (browseShareFolder).
+// choosing a share's folder (browseShareFolder).
 const shareCheckTimeout = 10 * time.Second
 
 // servedShares returns what node self serves of shares: each share on self,

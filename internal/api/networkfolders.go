@@ -31,8 +31,8 @@ type networkFoldersService struct {
 	browseFolder func(ctx context.Context, node uuid.UUID, path string) (*pb.NetworkFoldersServiceBrowseResponse, error)
 }
 
-// Browse has a node list the folders in a folder there, for a network folder's
-// folder picker, as public.proto states: the path is held to Save's rule,
+// Browse has a node list the folders in a folder there, to choose a network
+// folder by, as public.proto states: the path is held to Save's rule,
 // and the node must be an approved member. A folder whose path the rule
 // refuses is left out: it could be neither gone into nor chosen.
 func (s networkFoldersService) Browse(ctx context.Context, req *pb.NetworkFoldersServiceBrowseRequest) (*pb.NetworkFoldersServiceBrowseResponse, error) {

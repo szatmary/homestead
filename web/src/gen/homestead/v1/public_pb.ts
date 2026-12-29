@@ -2230,7 +2230,7 @@ export type BrowsedFolder = Message<"homestead.v1.BrowsedFolder"> & {
   cantWrite: boolean;
 
   /**
-   * the picker may go into it: the node can list it
+   * it can be browsed into: the node can list it
    *
    * @generated from field: bool can_open = 3;
    */
@@ -2875,8 +2875,8 @@ export const WorkloadEnvSchema: GenMessage<WorkloadEnv> = /*@__PURE__*/
   messageDesc(file_homestead_v1_public, 98);
 
 /**
- * WorkloadFields are what the form shows of a container; every other
- * setting of its file is a WorkloadSetting.
+ * WorkloadFields are the settings of a container that have fields of their
+ * own; every other setting of its file is a WorkloadSetting.
  *
  * @generated from message homestead.v1.WorkloadFields
  */
@@ -3069,8 +3069,8 @@ export const NetworkFolderUseSchema: GenMessage<NetworkFolderUse> = /*@__PURE__*
   messageDesc(file_homestead_v1_public, 101);
 
 /**
- * WorkloadSetting is a line of a file that no field shows, so that the form
- * leaves it as it is.
+ * WorkloadSetting is a line of a file that no field holds, so that
+ * FileFromFields leaves it as it is.
  *
  * @generated from message homestead.v1.WorkloadSetting
  */
@@ -3134,8 +3134,7 @@ export const WorkloadProblemSchema: GenMessage<WorkloadProblem> = /*@__PURE__*/
   messageDesc(file_homestead_v1_public, 103);
 
 /**
- * WorkloadSource is a container's definition, as the form's fields or as a
- * whole file.
+ * WorkloadSource is a container's definition, as fields or as a whole file.
  *
  * @generated from message homestead.v1.WorkloadSource
  */
@@ -3305,7 +3304,7 @@ export type Workload = Message<"homestead.v1.Workload"> & {
   file: string;
 
   /**
-   * what the file shows as the form's fields
+   * what the file says, as fields
    *
    * @generated from field: homestead.v1.WorkloadFields fields = 4;
    */
@@ -4039,7 +4038,7 @@ export type WorkloadsServiceFieldsFromFileResponse = Message<"homestead.v1.Workl
   /**
    * The lines taken out of the file, as Homestead refuses them, in line
    * order: each at its line in the file as sent, its message the line's text
-   * and what became of it, such as "Volume=data:/config: moved to Folders";
+   * and what became of it, such as "Volume=data:/config: moved to LocalFolder=";
    * of an Environment= line, the key alone, as no problem shows a value.
    * A section Homestead refuses goes whole, with one entry, at its header.
    *
@@ -5603,10 +5602,10 @@ export const NetworkFoldersService: GenService<{
     output: typeof NetworkFoldersServiceRemoveResponseSchema;
   },
   /**
-   * Browse lists the folders in a folder on a node, for the folder picker
-   * of a network folder, each with why it can't be a network folder, by Save's
-   * check, if it can't, whether the node can write in it, and whether the
-   * picker may go into it. The node
+   * Browse lists the folders in a folder on a node, to choose a network
+   * folder by: each with why it can't be a network folder, by Save's check, if
+   * it can't, whether the node can write in it, and whether it can be browsed
+   * into. The node
    * reads the names in the folder, never what is in a file; a folder whose
    * path breaks Save's rule is left out. A folder the node can't list is an
    * answer, saying why, as "no such folder on hub1".
@@ -5731,7 +5730,7 @@ export const ImagesService: GenService<{
  * stores them in the container's assignment, which each node runs its copies
  * by. Its name is a DNS label: lowercase letters, digits and "-", 1 to 63
  * characters, starting and ending with a letter or digit. A
- * definition is a file of at most 64 KiB, or the fields of the form, from which
+ * definition is a file of at most 64 KiB, or fields (WorkloadFields), from which
  * the file is made; what is stored is always a file. A definition that breaks a
  * rule, or a name that does, is InvalidArgument, and its message lists each
  * problem as "line N: ..." (a problem of the file as a whole has no line).
@@ -5858,7 +5857,7 @@ export const WorkloadsService: GenService<{
     output: typeof WorkloadsServiceMoveResponseSchema;
   },
   /**
-   * FieldsFromFile reads the form's fields out of a file. A file with
+   * FieldsFromFile reads a file into fields (WorkloadFields). A file with
    * problems is not an error: the problems come back, and the fields are
    * empty. Lines Homestead refuses are no problem: they are taken out, and
    * the fields come back with the file they leave. Access: read.
@@ -5871,7 +5870,7 @@ export const WorkloadsService: GenService<{
     output: typeof WorkloadsServiceFieldsFromFileResponseSchema;
   },
   /**
-   * FileFromFields makes the file for the form's fields, by editing
+   * FileFromFields makes the file for the fields given, by editing
    * current_file when it is given, so that every line the fields do not
    * name stays as it was. Fields with problems are not an error: the
    * problems come back, and the file is empty. Access: read.
@@ -5885,8 +5884,8 @@ export const WorkloadsService: GenService<{
   },
   /**
    * ImageFolders lists the folders an image's configuration in its registry
-   * names as its volumes, sorted: the folders the form offers a new
-   * container as Local. Access: write, as making the container is: the node
+   * names as its volumes, sorted: the folders a new container of the image
+   * would keep as Local folders. Access: write, as making the container is: the node
    * that answers reads the registry the image names. InvalidArgument when
    * the image names no registry host and repository; FailedPrecondition,
    * saying why, when its registry can't be read.
