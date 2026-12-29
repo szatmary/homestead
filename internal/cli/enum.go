@@ -1,6 +1,10 @@
 package cli
 
-import "github.com/szatmary/homestead/internal/enumword"
+import (
+	"errors"
+
+	"github.com/szatmary/homestead/internal/enumword"
+)
 
 // enumFlag is a flag whose value is one of E's but the zero value,
 // UNSPECIFIED, given as its word (package enumword).
@@ -18,4 +22,12 @@ func (f *enumFlag[E]) Set(s string) error {
 	}
 	f.value, f.set = v, true
 	return nil
+}
+
+// yesOrNo is the value of a flag that takes yes or no.
+func yesOrNo(s string) (bool, error) {
+	if s != "yes" && s != "no" {
+		return false, errors.New("yes or no")
+	}
+	return s == "yes", nil
 }

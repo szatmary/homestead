@@ -510,8 +510,8 @@ func TestPrintable(t *testing.T) {
 		"zero\u200Bwidth\uFEFF": "zerowidth",
 		"Ultra Fit":             "Ultra Fit",
 	} {
-		if got := printable(in); got != want {
-			t.Errorf("printable(%q) = %q, want %q", in, got, want)
+		if got := Printable(in); got != want {
+			t.Errorf("Printable(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

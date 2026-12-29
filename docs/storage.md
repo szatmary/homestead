@@ -11,8 +11,7 @@ container, and a place to keep it:
   node with **Store CA** on, kept the same. A container on any node uses it
   over the network.
 
-Write folders in the `[Homestead]` section of the container file, or choose
-them under **Folders** on the editor's Form tab.
+Write folders in the `[Homestead]` section of the container file.
 
 Containers run only on Linux nodes for now, so Local folders are on Linux
 nodes. A network folder can be on any node, a Mac included, and so can a
@@ -38,7 +37,7 @@ Image=docker.io/example/mediaserver:latest
 
 - `Nodes=` names nodes by ID.
 - `NetworkFolder=` names a network folder by its ID: here, `/srv/media` on
-  hub1. The editor shows its name.
+  hub1. `homestead folder list` shows each folder's ID, name and path.
 
 | Kind    | Where the files are       | When the container moves                         |
 | ------- | ------------------------- | ------------------------------------------------ |
@@ -98,14 +97,20 @@ image, `nobody` and `nogroup` included.
 
 ### Adding a network folder
 
-On the **Storage** tab, **Add a network folder** asks for:
-- **Name**: unique, whatever the case;
-- **Node**: the node the folder is on;
-- **Folder on that node**: type it, or pick it with **Browse** while the
-  node is online;
-- **Read only**.
+```sh
+homestead folder add films --node hub1 --path /srv/films --read-only
+homestead folder set films --path /srv/video
+homestead folder list
+homestead folder rm films
+```
 
-**Save** has that node check the folder first, following links. It refuses:
+- The name is unique, whatever the case.
+- `--node` takes a node's name or ID; the folder is on that node.
+- `folder set` changes only what you give: `--name`, `--node`, `--path`, or
+  `--read-only yes` or `no`.
+
+`folder add` and `folder set` have that node check the folder first, following
+links. They refuse:
 - a path with no folder: "no such folder on hub1";
 - a folder Homestead can't read and list: "Homestead can't read there";
 - Homestead's data directory, a folder in it, or one that holds it, such as
@@ -115,10 +120,12 @@ On the **Storage** tab, **Add a network folder** asks for:
 A writable network folder is saved even when Homestead can't write in its
 folder ([Write access](#write-access-to-a-network-folder)).
 
-The tab lists each network folder with its node, its folder, whether it is
-read only, and the containers that use it. A row under a network folder says
-why a node can't use it now. **Remove** is greyed while a container uses the
-network folder.
+The **Storage** tab and `folder list` show each network folder with its node,
+its folder, whether it is read only, the containers that use it, and why a
+node can't use it now. A network folder that a container uses isn't removed.
+
+A container file names a network folder by its ID, which `folder list`
+shows.
 
 ### Using a network folder
 
@@ -141,10 +148,9 @@ folder ID>:<path>:ro`
 ### Read-only
 
 - **A Read only network folder:** its node refuses every change, and every node
-  mounts it read only. In the editor, the **Read-only** box of its folders
-  is ticked and greyed.
-- **One container reading a writable network folder:** add `:ro`, or tick the
-  folder's **Read-only** box. Only that container's mount is read only.
+  mounts it read only.
+- **One container reading a writable network folder:** add `:ro`. Only that
+  container's mount is read only.
 
 ### When the network folder's node is away
 
@@ -296,25 +302,11 @@ node's copy:
 
 When a node's services don't run, the Doctor shows a **Services** row for it.
 
-## In the editor
-
-The Form tab's **Folders** section has a row for each folder: its path in
-the container, and where it is kept.
-- Choose **Local**, **Network** or **Cluster**. **Network** adds a second
-  list to pick the network folder; with no network folders it is greyed, and
-  a link says **Add a network folder in Storage**.
-- **Cluster** is greyed, saying why, until the container can have it.
-- A Network row has a **Read-only** box.
-- **Add a folder** adds a row, and **Remove** takes one out.
-
-For a new container, the folders the image names as its volumes (a
-Dockerfile's `VOLUME` lines) become Local folders once you enter the image.
+## Volumes
 
 Named volumes aren't supported: `Volume=data:/config` is refused with "use
-LocalFolder=". When the editor reads a file that has one, it moves it to
-Folders as `LocalFolder=/config`, and says so. A `Volume=` with a host path,
-other than Homestead's own folders or `/dev`, binds that path on whichever
-node runs the container.
+LocalFolder=". A `Volume=` with a host path, other than Homestead's own
+folders or `/dev`, binds that path on whichever node runs the container.
 
 ### Removing a container
 

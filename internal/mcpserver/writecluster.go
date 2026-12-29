@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/named"
 )
 
 func (s *server) addNodeWriteTools(m *mcp.Server) {
@@ -123,7 +124,7 @@ func (s *server) saveNetworkFolder(ctx context.Context, in saveNetworkFolderIn) 
 		}
 		return saveNetworkFolderOut{Created: true, Name: in.Name, ID: resp.GetId(), Node: on.GetName(), Path: *in.Path, ReadOnly: *in.ReadOnly}, nil
 	}
-	folder, err := pick("network folder", folders, in.Name)
+	folder, err := named.Pick("network folder", folders, in.Name)
 	if err != nil {
 		return saveNetworkFolderOut{}, err
 	}
@@ -148,7 +149,7 @@ func (s *server) removeNetworkFolder(ctx context.Context, in removeNetworkFolder
 	if err != nil {
 		return doneOut{}, err
 	}
-	folder, err := pick("network folder", view.GetNetworkFolders(), in.Name)
+	folder, err := named.Pick("network folder", view.GetNetworkFolders(), in.Name)
 	if err != nil {
 		return doneOut{}, err
 	}

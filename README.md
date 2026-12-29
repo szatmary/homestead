@@ -91,6 +91,15 @@ system service that starts at boot.
 3. **Add the other machines:** on each, run `sudo homestead join`. It
    prints a six-digit code. Approve the machine on the web page when it
    shows the same code.
+4. **Say what to run:** the web page shows the cluster, and starts, stops
+   and removes things. To define them, log in with `homestead login`, then
+   use the command line, or an assistant ([Assistants](docs/mcp.md)):
+   - containers: `homestead workload add <name>.container`;
+   - network folders: `homestead folder add NAME --node NODE --path PATH`;
+   - devices: `homestead device list`, then
+     `homestead device share NODE PATH NAME`;
+   - a node's name or priority: `homestead node set ID`, with the ID
+     `homestead nodes` lists.
 
 Containers run on Linux machines with systemd and Podman 4.9 or later. The
 Doctor tab says what a machine lacks. `sudo homestead fix` installs Podman

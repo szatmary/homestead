@@ -293,7 +293,7 @@ environment variable or as a read-only file.
   name, or a Mac's firmlink. It checks a network folder when the network
   folder is saved and each time a session opens, and the session serves the
   folder it checked. It never makes a file in a network folder setuid or
-  setgid. Browse, beside a network folder, shows anyone who can save a
+  setgid. The API's `NetworkFoldersService/Browse` shows anyone who can save a
   network folder the names of the folders, and links to folders, in any
   folder the `homestead` account can read on that machine, and whether it
   can read and write each; it reads no file.

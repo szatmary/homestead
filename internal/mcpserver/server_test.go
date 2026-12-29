@@ -202,18 +202,6 @@ func TestListNodesSaysWhatIsUnhealthy(t *testing.T) {
 	}
 }
 
-func TestPickNetworkFolder(t *testing.T) {
-	folders := newStubCluster().view.GetNetworkFolders()
-	for _, by := range []string{"Media", idFolder} {
-		if f, err := pick("network folder", folders, by); err != nil || f.GetId() != idFolder {
-			t.Errorf("pick(%q) = %v, %v", by, f, err)
-		}
-	}
-	if _, err := pick("network folder", folders[:0], "x"); err == nil || err.Error() != `no network folder is called "x": there are none` {
-		t.Errorf("pick of none = %v", err)
-	}
-}
-
 func TestContainers(t *testing.T) {
 	s := newStubCluster().connected(t, ReadOnly, time.Minute)
 	list := answer[listContainersOut](t, s, "list_containers", nil).Containers

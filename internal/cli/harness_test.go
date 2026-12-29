@@ -864,13 +864,36 @@ func (s stubTokens) Revoke(ctx context.Context, req *pb.TokenServiceRevokeReques
 	return &pb.TokenServiceRevokeResponse{}, nil
 }
 
-// stubNodes is a NodesService whose Remove and Update answer err, or else
-// confirmed.
+// stubNodes is a NodesService whose List returns listed, whose Remove and
+// Update answer err, or else confirmed, and whose ShareDevice and
+// UnshareDevice answer err, or else succeed.
 type stubNodes struct {
 	pbconnect.UnimplementedNodesServiceHandler
 	calls     *calls
 	confirmed bool
 	err       error
+	listed    []*pb.Node
+}
+
+func (s stubNodes) List(context.Context, *pb.NodesServiceListRequest) (*pb.NodesServiceListResponse, error) {
+	s.calls.add("ListNodes")
+	return &pb.NodesServiceListResponse{Nodes: s.listed}, nil
+}
+
+func (s stubNodes) ShareDevice(_ context.Context, req *pb.NodesServiceShareDeviceRequest) (*pb.NodesServiceShareDeviceResponse, error) {
+	s.calls.add("ShareDevice " + req.GetNodeId() + " " + req.GetPath() + " " + req.GetName())
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &pb.NodesServiceShareDeviceResponse{}, nil
+}
+
+func (s stubNodes) UnshareDevice(_ context.Context, req *pb.NodesServiceUnshareDeviceRequest) (*pb.NodesServiceUnshareDeviceResponse, error) {
+	s.calls.add("UnshareDevice " + req.GetName())
+	if s.err != nil {
+		return nil, s.err
+	}
+	return &pb.NodesServiceUnshareDeviceResponse{}, nil
 }
 
 func (s stubNodes) Remove(_ context.Context, req *pb.NodesServiceRemoveRequest) (*pb.NodesServiceRemoveResponse, error) {

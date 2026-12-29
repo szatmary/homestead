@@ -159,6 +159,9 @@ with no reinstall:
 | `NodesService/ShareDevice`    | write  | Shares a device on a node with containers, under a name.            |
 | `NodesService/UnshareDevice`  | write  | Ends a device's share.                                              |
 
+From a terminal, `homestead node set` renames a node and changes its
+priority, and `homestead device` lists, shares and unshares devices.
+
 ### SecretsService: secrets
 
 No call returns a secret's value.
@@ -187,6 +190,9 @@ No call returns a secret's value.
 | `NetworkFoldersService/Update` | write  | Changes the fields given of a network folder, and leaves the others.              |
 | `NetworkFoldersService/Remove` | write  | Removes a network folder that no container uses.                                  |
 | `NetworkFoldersService/Browse` | write  | Lists the folders in a folder on a node, to pick a network folder.                |
+
+From a terminal, `homestead folder` lists, adds, changes and removes
+network folders.
 
 ### ImagesService: the cluster's images
 
@@ -236,8 +242,8 @@ can't be reached; their message says why.
 | `WorkloadsService/Start`          | write  | Starts a stopped container again.                                                        |
 | `WorkloadsService/Restart`        | write  | Restarts each copy of a container once. Refused while it is stopped.                     |
 | `WorkloadsService/Move`           | write  | Moves a container's copy off a disconnected node.                                        |
-| `WorkloadsService/FieldsFromFile` | read   | Reads the editor's fields out of a container file.                                       |
-| `WorkloadsService/FileFromFields` | read   | Writes the container file for the editor's fields.                                       |
+| `WorkloadsService/FieldsFromFile` | read   | Reads a container file into fields.                                                      |
+| `WorkloadsService/FileFromFields` | read   | Writes the container file for those fields.                                              |
 | `WorkloadsService/ImageFolders`   | write  | Lists the folders an image names as its volumes.                                         |
 
 A container's environment variable can take its value from a secret: the

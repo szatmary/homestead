@@ -20,14 +20,16 @@ type stubWorkloads struct {
 	pbconnect.UnimplementedWorkloadsServiceHandler
 	calls  *calls
 	listed []*pb.Workload
-	err    error // what Update and Restart answer, when not nil
+	// folders are the network folders List returns.
+	folders []*pb.NetworkFolder
+	err     error // what Update and Restart answer, when not nil
 	// ignored are the lines Create and Update report as ignored.
 	ignored []*pb.WorkloadProblem
 }
 
 func (s stubWorkloads) List(context.Context, *pb.WorkloadsServiceListRequest) (*pb.WorkloadsServiceListResponse, error) {
 	s.calls.add("List")
-	return &pb.WorkloadsServiceListResponse{View: &pb.WorkloadsView{Workloads: s.listed}}, nil
+	return &pb.WorkloadsServiceListResponse{View: &pb.WorkloadsView{Workloads: s.listed, NetworkFolders: s.folders}}, nil
 }
 
 func (s stubWorkloads) Create(_ context.Context, req *pb.WorkloadsServiceCreateRequest) (*pb.WorkloadsServiceCreateResponse, error) {
