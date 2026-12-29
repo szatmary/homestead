@@ -26,7 +26,7 @@
     type WorkloadsService,
   } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
-  import { secretsOf, secretUsers } from "../lib/definition";
+  import { secretsOf, secretUsers, startedWith } from "../lib/definition";
   import { dateTime, platformText, secondsUntil, clusterCopyStateName, upFor, workloadStateName } from "../lib/format";
   import { errorText } from "../lib/outcomes";
   import type { ClusterStore } from "../lib/state.svelte";
@@ -227,10 +227,12 @@
 {/if}
 
 {#if setting !== null && view !== undefined}
+  {@const users = secretUsers(view.workloads, setting)}
   <SetSecretDialog
     secret={setting}
     noValue={secretNames !== undefined && !secretNames.includes(setting)}
-    users={secretUsers(view.workloads, setting)}
+    {users}
+    starting={startedWith(view.workloads, users)}
     {secrets}
     onclose={() => (setting = null)}
     onset={() => void listSecrets()}

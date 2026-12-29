@@ -681,6 +681,26 @@ describe("Workload", () => {
       expect(valueBox(dialog).value).toBe("x");
     });
 
+    it.each([
+      ["paste", "clipboardData"],
+      ["drop", "dataTransfer"],
+    ] as const)("refuse a %s of several lines into the password box, and take one line", async (kind, data) => {
+      await show(BOTH);
+      const dialog = await open();
+      const box = valueBox(dialog);
+      await type(dialog, "before");
+      // Whether the browser goes on to put text in the box.
+      const taken = (text: string) => fireEvent[kind](box, { [data]: { getData: () => text } });
+      for (const text of ["line 1\nline 2", "line 1\r\nline 2", "line 1\rline 2"]) {
+        expect(await taken(text)).toBe(false);
+        expect(within(dialog).getByRole("alert").textContent).toBe("Several lines: choose a file");
+        expect(box.value).toBe("before");
+      }
+      expect(await taken("one line")).toBe(true);
+      await type(dialog, "one line");
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+    });
+
     it("drop a value typed as the dialog closes", async () => {
       const set = setSpy();
       await show({ ...BOTH, set });
@@ -699,6 +719,20 @@ describe("Workload", () => {
       expect(within(dialog).getByText(sentence("Used by app1, app2, app3"))).toBeTruthy();
       expect(within(dialog).getByText(sentence("Restarts app1, app2 at once"))).toBeTruthy();
       expect(within(dialog).getByText(sentence("app3 gets it when started"))).toBeTruthy();
+    });
+
+    it("count a container on the network of one that uses it among those restarted, or that can't start", async () => {
+      const onNetwork = container("app2", IMAGE, [RUNNING], {
+        fileOnly: [{ line: 5, section: "Container", key: "Network", value: "app1.container" }],
+      });
+      await show(listing("shared/key"), viewOf(withSecrets("app1"), onNetwork));
+      await screen.findByText("no value yet");
+      let dialog = await open("shared/key");
+      expect(within(dialog).queryByText(/Used by/)).toBeNull();
+      expect(within(dialog).getByText(sentence("Restarts app1, app2 at once"))).toBeTruthy();
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      dialog = await open("app1/TOKEN");
+      expect(within(dialog).getByText(sentence("app1, app2 can't start without it"))).toBeTruthy();
     });
 
     it("say only when it takes effect for one that no other container uses", async () => {

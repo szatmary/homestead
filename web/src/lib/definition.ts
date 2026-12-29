@@ -48,3 +48,28 @@ export function secretsOf(fields: WorkloadFields): string[] {
 export function secretUsers(workloads: readonly HeldWorkload[], secret: string): HeldWorkload[] {
   return workloads.filter((w) => secretsOf(w.fields).includes(secret));
 }
+
+// The container whose network w uses, as its file's Network=<name>.container
+// says (internal/quadlet, placementReader.network); undefined for one with a
+// network of its own.
+function networkOf(w: HeldWorkload): string | undefined {
+  const values = w.fileOnly.filter((s) => s.section === "Container" && s.key === "Network").map((s) => s.value);
+  return values.find((value) => value.endsWith(".container"))?.slice(0, -".container".length);
+}
+
+// The containers that the nodes start again once those of users get a new
+// value, and that can't start while it is missing, in the order of workloads:
+// users, and the containers on the network of one. None is stopped, nor on
+// the network of a stopped one. A node starts no container on the network of one
+// that itself uses another's, or that is not in its group (internal/workload,
+// networkProblem).
+export function startedWith(workloads: readonly HeldWorkload[], users: readonly HeldWorkload[]): HeldWorkload[] {
+  const starting = users.filter((w) => !w.stopped);
+  const owners = new Map(starting.filter((w) => networkOf(w) === undefined).map((w) => [w.name, w]));
+  return workloads.filter((w) => {
+    if (w.stopped) return false;
+    if (starting.some((u) => u.name === w.name)) return true;
+    const of = networkOf(w);
+    return of !== undefined && owners.get(of)?.fields.group === w.fields.group;
+  });
+}
