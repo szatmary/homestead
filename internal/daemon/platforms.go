@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/registry"
 )
 
@@ -28,10 +29,11 @@ import (
 
 // imageReader reads an image from its registry: a *registry.Client, or a
 // test's own. The placer places a container by the platforms its image is
-// published for, and WorkloadsService.ImageFolders answers with the folders
-// its image names.
+// published for, WorkloadsService.ImageFolders answers with the folders its
+// image names, and the checks and updates of the containers' images
+// (api.ImageReader) read the rest.
 type imageReader interface {
-	Platforms(ctx context.Context, image string) ([]registry.Platform, error)
+	api.ImageReader
 	Folders(ctx context.Context, image string) ([]string, error)
 }
 
@@ -190,9 +192,7 @@ func (c *Core) readWantedPlatforms(ctx context.Context) {
 // readPlatforms reads the platforms of image, within registryTimeout.
 func (c *Core) readPlatforms(ctx context.Context, image string) platformsRead {
 	tried := c.cfg.Clock.Now()
-	read, cancel := context.WithTimeout(ctx, registryTimeout)
-	defer cancel()
-	platforms, err := c.imagesOf(image).Platforms(read, image)
+	platforms, err := imageRegistries{c}.Platforms(ctx, image)
 	return platformsRead{platforms: platforms, err: err, tried: tried}
 }
 

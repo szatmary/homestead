@@ -16,6 +16,8 @@
 //   - mcp.go: serving MCP, whose tools call the API so;
 //   - setup.go, authsvc.go, tokens.go, sshkeys.go, settings.go, cluster.go, nodes.go, secrets.go,
 //     networkfolders.go, images.go, recipes.go, workloads.go: one service each;
+//   - imageupdates.go: the changes of the containers' images, which the leader
+//     runs, and imagechecks.go: the checks for newer ones;
 //   - secretusers.go: what uses a secret, so that none in use is deleted;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
 //   - watch.go: NodesService.Watch, and the events between two views;
@@ -117,6 +119,11 @@ type Node interface {
 	// are the answer's, each with its code, as WorkloadsService.Move states
 	// them; a node that does not lead is Errors.NotLeader or NoLeader.
 	MoveCopy(ctx context.Context, name string, from uuid.UUID) error
+	// WhileLeading runs work by itself, with a context that ends as this node
+	// stops leading, or serving, and returns once it has begun. The node
+	// waits for work to return before it releases its store. A node that does
+	// not lead runs nothing, and the error is Errors.NotLeader.
+	WhileLeading(work func(ctx context.Context)) error
 }
 
 // Errors are the errors of the node, the daemon's, that the API answers with
@@ -190,6 +197,15 @@ type Config struct {
 	// with its code, as ImagesService.RemoveOld states them.
 	OldImages       func(ctx context.Context, node uuid.UUID, keep []string) ([]*pb.OldImage, error)
 	RemoveOldImages func(ctx context.Context, node uuid.UUID, keep, ids []string) (notFound []string, err error)
+	// Images reads what a container's image is from its registry, whichever
+	// it is; ImageDigests has node say, by container, the digests of the image
+	// each of its containers was made from; and PullImage has node download
+	// image, however long that takes, unless it has it. Their errors are in
+	// words for the caller: ImagesService.Check, and WorkloadsService's
+	// UpdateImage and GoBack.
+	Images       ImageReader
+	ImageDigests func(ctx context.Context, node uuid.UUID) (map[string][]string, error)
+	PullImage    func(ctx context.Context, node uuid.UUID, image string) error
 	// Registry makes this node's own calls of the cluster's registry, which
 	// need no login: whatever host a call's URL names, it goes to the
 	// services in charge of the registry's folder. ImagesService reads and
@@ -241,8 +257,9 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	secrets := newRecipeSecrets(cfg.Recipes)
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node, secrets: secrets})
 	pbconnect.RegisterNetworkFoldersServiceHandler(rpc, networkFoldersService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
-	images := imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port, recipes: cfg.Recipes, oldImages: cfg.OldImages, removeOldImages: cfg.RemoveOldImages}
-	workloads := workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log, secrets: secrets}
+	updates := newImageUpdates(cfg)
+	images := imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port, recipes: cfg.Recipes, oldImages: cfg.OldImages, removeOldImages: cfg.RemoveOldImages, updates: updates}
+	workloads := workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log, secrets: secrets, updates: updates}
 	pbconnect.RegisterImagesServiceHandler(rpc, images)
 	pbconnect.RegisterRecipesServiceHandler(rpc, recipesService{node: cfg.Node, recipes: cfg.Recipes, holdsClusterName: cfg.HoldsClusterName, images: images, workloads: workloads, secrets: secrets})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloads)

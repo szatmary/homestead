@@ -87,16 +87,17 @@ Image=registry.homestead.internal/team/app:1.0
   `registry.homestead.internal/team/app:1.0`.
 - **Deleting a tag frees its space an hour after the last push.** The tag
   goes at once. Every 10 minutes the registry looks for the layers and
-  manifests that no tag names, and deletes them once nothing has been
+  manifests that no tag names, and that no container runs by digest, as an
+  updated one does, or can go back to. It deletes them once nothing has been
   pushed to it for an hour: a push under way uploads its layers, the
   first of them perhaps hours before the last, then the manifest that
   names them. A registry pushed to at least hourly frees nothing until a
   quiet hour comes. An upload left unfinished is deleted after 24 hours.
 - A node that pulled the image keeps it. The **Doctor** lists the old images
   on each connected node: those no container there was made from, running or
-  not, and no container's definition names. It lists the registry's too: the
-  tags before the latest that no container's definition names. Delete them
-  there. Nothing deletes them by itself. Images share layers, so deleting
+  not, and that no container runs or can go back to. It lists the registry's
+  too: the tags before the latest that no container's definition names, and
+  that no container runs or can go back to. Delete them there. Nothing deletes them by itself. Images share layers, so deleting
   several can free less than their sizes add up to.
 - **An old image may be your own.** On a node, one you pulled or built by
   hand as the `homestead` account, and run no container from, is listed too.

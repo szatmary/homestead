@@ -221,8 +221,12 @@ func (s *session) get(ctx context.Context, rawURL, accept string) ([]byte, strin
 	return body, resp.Header.Get("Content-Type"), nil
 }
 
+// ErrNotFound is in the error of a read of an image that its registry doesn't
+// have.
+var ErrNotFound = errors.New("the registry has no such image")
+
 // ask sends a request and returns the answer, which is 200 OK: any other is
-// an error. When the registry answers 401 with a bearer challenge, it fetches
+// an error, a 404 one that wraps ErrNotFound. When the registry answers 401 with a bearer challenge, it fetches
 // a token and retries once. The caller closes the answer's body.
 func (s *session) ask(ctx context.Context, method, rawURL, accept string) (*http.Response, error) {
 	resp, err := s.do(ctx, method, rawURL, accept)
@@ -239,11 +243,16 @@ func (s *session) ask(ctx context.Context, method, rawURL, accept string) (*http
 			return nil, err
 		}
 	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, fmt.Errorf("%s answered %s", rawURL, resp.Status)
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return resp, nil
+	case http.StatusNotFound:
+		err = fmt.Errorf("%s answered %s: %w", rawURL, resp.Status, ErrNotFound)
+	default:
+		err = fmt.Errorf("%s answered %s", rawURL, resp.Status)
 	}
-	return resp, nil
+	resp.Body.Close()
+	return nil, err
 }
 
 // do sends one request, with the bearer token when there is one.

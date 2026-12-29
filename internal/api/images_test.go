@@ -230,7 +230,7 @@ func imagesFixture(t *testing.T, reg *http.Client) imagesService {
 	}
 	self.Hostname = "node-a"
 	n.putNode(t, self)
-	return imagesService{node: n, registry: reg, port: "7443", recipes: recipesOver(t, &recipeServicesStub{})}
+	return imagesService{node: n, registry: reg, port: "7443", recipes: recipesOver(t, &recipeServicesStub{}), updates: n.updates}
 }
 
 // List lists each tag, by repository, the latest pushed first, with the digest

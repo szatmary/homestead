@@ -59,6 +59,14 @@ func (r *fakeRegistry) Platforms(_ context.Context, image string) ([]registry.Pl
 	return slices.Clone(published), nil
 }
 
+func (*fakeRegistry) Digest(context.Context, string) (string, error) {
+	return "", errors.New("the daemon's tests read no image's digest")
+}
+
+func (*fakeRegistry) Version(context.Context, string) (string, error) {
+	return "", errors.New("the daemon's tests read no image's version")
+}
+
 func (*fakeRegistry) Folders(context.Context, string) ([]string, error) {
 	return nil, errors.New("the daemon's tests read no image's folders")
 }

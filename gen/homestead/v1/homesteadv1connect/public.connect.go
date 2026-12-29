@@ -122,6 +122,8 @@ const (
 	// ImagesServiceRemoveOldTagsProcedure is the procedure name of the ImagesService's RemoveOldTags
 	// RPC.
 	ImagesServiceRemoveOldTagsProcedure = "/homestead.v1.ImagesService/RemoveOldTags"
+	// ImagesServiceCheckProcedure is the procedure name of the ImagesService's Check RPC.
+	ImagesServiceCheckProcedure = "/homestead.v1.ImagesService/Check"
 	// WorkloadsServiceCreateProcedure is the procedure name of the WorkloadsService's Create RPC.
 	WorkloadsServiceCreateProcedure = "/homestead.v1.WorkloadsService/Create"
 	// WorkloadsServiceUpdateProcedure is the procedure name of the WorkloadsService's Update RPC.
@@ -134,6 +136,11 @@ const (
 	WorkloadsServiceStartProcedure = "/homestead.v1.WorkloadsService/Start"
 	// WorkloadsServiceRestartProcedure is the procedure name of the WorkloadsService's Restart RPC.
 	WorkloadsServiceRestartProcedure = "/homestead.v1.WorkloadsService/Restart"
+	// WorkloadsServiceUpdateImageProcedure is the procedure name of the WorkloadsService's UpdateImage
+	// RPC.
+	WorkloadsServiceUpdateImageProcedure = "/homestead.v1.WorkloadsService/UpdateImage"
+	// WorkloadsServiceGoBackProcedure is the procedure name of the WorkloadsService's GoBack RPC.
+	WorkloadsServiceGoBackProcedure = "/homestead.v1.WorkloadsService/GoBack"
 	// WorkloadsServiceMoveProcedure is the procedure name of the WorkloadsService's Move RPC.
 	WorkloadsServiceMoveProcedure = "/homestead.v1.WorkloadsService/Move"
 	// WorkloadsServiceFieldsFromFileProcedure is the procedure name of the WorkloadsService's
@@ -2005,6 +2012,13 @@ var (
 			Procedure:  ImagesServiceRemoveOldTagsProcedure,
 		}
 	})
+	imagesServiceCheckSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("ImagesService").Methods().ByName("Check"),
+			Procedure:  ImagesServiceCheckProcedure,
+		}
+	})
 )
 
 // ImagesServiceClient is a client for the homestead.v1.ImagesService service.
@@ -2018,19 +2032,21 @@ type ImagesServiceClient interface {
 	// elsewhere. Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
 	// Remove deletes a tag. The space its image alone used is freed an hour
-	// after the last push: the registry deletes what no tag names once
-	// nothing has been written to it for an hour, as a push under way names
-	// its layers only once they are all up. Access: write. InvalidArgument
-	// for a repository or tag that breaks the registry's grammar; NotFound
-	// when the repository has no such tag.
+	// after the last push: the registry deletes what no tag names, and no
+	// container runs by its digest or can go back to, once nothing has been
+	// written to it for an hour, as a push under way names its layers only
+	// once they are all up. Access: write. InvalidArgument for a repository or
+	// tag that breaks the registry's grammar; NotFound when the repository has
+	// no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
 	// ListOld lists the old images that take space: on each connected node,
 	// the images Podman keeps there that no container on the node was made
-	// from, running or not, that no container's definition names, and that
-	// aren't Homestead's own; and in the registry, the tags that aren't their
-	// repository's latest, and that no container's definition names. Access:
-	// read. What can't be listed says why in the answer, and hides nothing
-	// else.
+	// from, running or not, that no container runs or can go back to, that no
+	// update under way downloads, and that aren't Homestead's own; and in the
+	// registry, the tags that aren't their repository's latest, that no
+	// container's definition names, and that no container runs or can go back
+	// to. The leader answers, as it runs the updates. Access: read. What can't
+	// be listed says why in the answer, and hides nothing else.
 	ListOld(context.Context, *v1.ImagesServiceListOldRequest) (*v1.ImagesServiceListOldResponse, error)
 	// RemoveOld deletes old images from a node, each checked again as ListOld
 	// lists them. One the node doesn't have is passed over, and named in the
@@ -2048,6 +2064,13 @@ type ImagesServiceClient interface {
 	// InvalidArgument when no tag is given; Unavailable as Remove's. After that
 	// or any other error, those before it may be deleted.
 	RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error)
+	// Check finds which containers have a newer image: it asks each registry
+	// which image the containers' tags name now, and each connected node which
+	// its containers run. It downloads no image. The leader answers, and keeps
+	// the answer in memory, as Workload.image_check, until the next. What
+	// can't be told of a container says why, and hides nothing else. Access:
+	// read.
+	Check(context.Context, *v1.ImagesServiceCheckRequest) (*v1.ImagesServiceCheckResponse, error)
 }
 
 // NewImagesServiceClient constructs a client for the homestead.v1.ImagesService service. Multiple
@@ -2067,19 +2090,21 @@ type ImagesServiceHandler interface {
 	// elsewhere. Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
 	// Remove deletes a tag. The space its image alone used is freed an hour
-	// after the last push: the registry deletes what no tag names once
-	// nothing has been written to it for an hour, as a push under way names
-	// its layers only once they are all up. Access: write. InvalidArgument
-	// for a repository or tag that breaks the registry's grammar; NotFound
-	// when the repository has no such tag.
+	// after the last push: the registry deletes what no tag names, and no
+	// container runs by its digest or can go back to, once nothing has been
+	// written to it for an hour, as a push under way names its layers only
+	// once they are all up. Access: write. InvalidArgument for a repository or
+	// tag that breaks the registry's grammar; NotFound when the repository has
+	// no such tag.
 	Remove(context.Context, *v1.ImagesServiceRemoveRequest) (*v1.ImagesServiceRemoveResponse, error)
 	// ListOld lists the old images that take space: on each connected node,
 	// the images Podman keeps there that no container on the node was made
-	// from, running or not, that no container's definition names, and that
-	// aren't Homestead's own; and in the registry, the tags that aren't their
-	// repository's latest, and that no container's definition names. Access:
-	// read. What can't be listed says why in the answer, and hides nothing
-	// else.
+	// from, running or not, that no container runs or can go back to, that no
+	// update under way downloads, and that aren't Homestead's own; and in the
+	// registry, the tags that aren't their repository's latest, that no
+	// container's definition names, and that no container runs or can go back
+	// to. The leader answers, as it runs the updates. Access: read. What can't
+	// be listed says why in the answer, and hides nothing else.
 	ListOld(context.Context, *v1.ImagesServiceListOldRequest) (*v1.ImagesServiceListOldResponse, error)
 	// RemoveOld deletes old images from a node, each checked again as ListOld
 	// lists them. One the node doesn't have is passed over, and named in the
@@ -2097,6 +2122,13 @@ type ImagesServiceHandler interface {
 	// InvalidArgument when no tag is given; Unavailable as Remove's. After that
 	// or any other error, those before it may be deleted.
 	RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error)
+	// Check finds which containers have a newer image: it asks each registry
+	// which image the containers' tags name now, and each connected node which
+	// its containers run. It downloads no image. The leader answers, and keeps
+	// the answer in memory, as Workload.image_check, until the next. What
+	// can't be told of a container says why, and hides nothing else. Access:
+	// read.
+	Check(context.Context, *v1.ImagesServiceCheckRequest) (*v1.ImagesServiceCheckResponse, error)
 }
 
 // RegisterImagesServiceHandler registers svc as the homestead.v1.ImagesService implementation on
@@ -2109,6 +2141,7 @@ func RegisterImagesServiceHandler(server *connect.Server, svc ImagesServiceHandl
 		connect.Method{Spec: imagesServiceListOldSpec(), Handler: adapter.listOld},
 		connect.Method{Spec: imagesServiceRemoveOldSpec(), Handler: adapter.removeOld},
 		connect.Method{Spec: imagesServiceRemoveOldTagsSpec(), Handler: adapter.removeOldTags},
+		connect.Method{Spec: imagesServiceCheckSpec(), Handler: adapter.check},
 	)
 }
 
@@ -2133,6 +2166,10 @@ func (UnimplementedImagesServiceHandler) RemoveOld(context.Context, *v1.ImagesSe
 
 func (UnimplementedImagesServiceHandler) RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.RemoveOldTags is not implemented")
+}
+
+func (UnimplementedImagesServiceHandler) Check(context.Context, *v1.ImagesServiceCheckRequest) (*v1.ImagesServiceCheckResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ImagesService.Check is not implemented")
 }
 
 type imagesServiceClient struct {
@@ -2174,6 +2211,14 @@ func (c *imagesServiceClient) RemoveOld(ctx context.Context, req *v1.ImagesServi
 func (c *imagesServiceClient) RemoveOldTags(ctx context.Context, req *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error) {
 	var res v1.ImagesServiceRemoveOldTagsResponse
 	if err := c.client.CallUnary(ctx, imagesServiceRemoveOldTagsSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *imagesServiceClient) Check(ctx context.Context, req *v1.ImagesServiceCheckRequest) (*v1.ImagesServiceCheckResponse, error) {
+	var res v1.ImagesServiceCheckResponse
+	if err := c.client.CallUnary(ctx, imagesServiceCheckSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -2241,6 +2286,18 @@ func (h imagesServiceHandler) removeOldTags(ctx context.Context, _ connect.Spec,
 	return stream.Send(res)
 }
 
+func (h imagesServiceHandler) check(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImagesServiceCheckRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Check(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
 var (
 	workloadsServiceCreateSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
@@ -2282,6 +2339,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("Restart"),
 			Procedure:  WorkloadsServiceRestartProcedure,
+		}
+	})
+	workloadsServiceUpdateImageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("UpdateImage"),
+			Procedure:  WorkloadsServiceUpdateImageProcedure,
+		}
+	})
+	workloadsServiceGoBackSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("WorkloadsService").Methods().ByName("GoBack"),
+			Procedure:  WorkloadsServiceGoBackProcedure,
 		}
 	})
 	workloadsServiceMoveSpec = sync.OnceValue(func() connect.Spec {
@@ -2385,6 +2456,28 @@ type WorkloadsServiceClient interface {
 	// away when that is back. Access: write. NotFound when no container has the
 	// name; FailedPrecondition, "X is stopped", when it is.
 	Restart(context.Context, *v1.WorkloadsServiceRestartRequest) (*v1.WorkloadsServiceRestartResponse, error)
+	// UpdateImage has a container run the image its file's tag names now, on
+	// every node, a later one too, until the next update. It returns once that
+	// has begun: each connected node that has the container downloads the image
+	// while the old one runs, and once all have it, each restarts its copy with
+	// it. A node that is away gets it when it is back, and a stopped container
+	// stays stopped. If a download fails, nothing changes, and
+	// Workload.image_change says why. A change of leader drops an update that
+	// still downloads, and nothing changes: call again. The file stays as it
+	// is; one that comes to name another image runs that. Access: write.
+	// NotFound when no container has the name; FailedPrecondition, "up to
+	// date"; "updating", while an UpdateImage or a GoBack is under way; or "its
+	// file names a digest"; Unavailable, saying why, when the registry or a
+	// connected node of the container's doesn't answer.
+	UpdateImage(context.Context, *v1.WorkloadsServiceUpdateImageRequest) (*v1.WorkloadsServiceUpdateImageResponse, error)
+	// GoBack has a container run the image it ran before its last UpdateImage
+	// or GoBack, by the same steps: called twice, it ends where it began. It
+	// restores the image alone, and not what the app changed in its folders.
+	// Access: write. NotFound and "updating" as UpdateImage's;
+	// FailedPrecondition, "nothing to go back to", when its image was never
+	// updated, when its file names another image since, or when no copy ran as
+	// it was first updated.
+	GoBack(context.Context, *v1.WorkloadsServiceGoBackRequest) (*v1.WorkloadsServiceGoBackResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
 	// picks it; the old node removes its copy when it is back. Access: write.
@@ -2411,14 +2504,17 @@ type WorkloadsServiceClient interface {
 	// the image names no registry host and repository; FailedPrecondition,
 	// saying why, when its registry can't be read.
 	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
-	// List returns every container, ordered by name. Access: read.
+	// List returns every container, ordered by name. The leader answers, or,
+	// while none is known, the node called, without what the leader alone
+	// knows: image_change and image_check. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
 	// Watch streams the containers and the network folders: the first message is
 	// the whole view, and each later one the whole view again, sent only when it
 	// differs from the last one sent. It is checked every few seconds and as a
-	// container, a node, a token or a session is stored. Access: read. Like
-	// NodesService's, the stream may end at any time, and the caller calls Watch
-	// again.
+	// container, a node, a token or a session is stored. The leader answers, as
+	// it does List, and the stream ends once another node leads. Access: read.
+	// Like NodesService's, the stream may end at any time, and the caller calls
+	// Watch again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest) (WorkloadsServiceWatchClientStream, error)
 	// Logs streams what a container prints, and what Podman says as it runs it,
 	// from one of the nodes it is assigned to, or from all of them. First come
@@ -2551,6 +2647,28 @@ type WorkloadsServiceHandler interface {
 	// away when that is back. Access: write. NotFound when no container has the
 	// name; FailedPrecondition, "X is stopped", when it is.
 	Restart(context.Context, *v1.WorkloadsServiceRestartRequest) (*v1.WorkloadsServiceRestartResponse, error)
+	// UpdateImage has a container run the image its file's tag names now, on
+	// every node, a later one too, until the next update. It returns once that
+	// has begun: each connected node that has the container downloads the image
+	// while the old one runs, and once all have it, each restarts its copy with
+	// it. A node that is away gets it when it is back, and a stopped container
+	// stays stopped. If a download fails, nothing changes, and
+	// Workload.image_change says why. A change of leader drops an update that
+	// still downloads, and nothing changes: call again. The file stays as it
+	// is; one that comes to name another image runs that. Access: write.
+	// NotFound when no container has the name; FailedPrecondition, "up to
+	// date"; "updating", while an UpdateImage or a GoBack is under way; or "its
+	// file names a digest"; Unavailable, saying why, when the registry or a
+	// connected node of the container's doesn't answer.
+	UpdateImage(context.Context, *v1.WorkloadsServiceUpdateImageRequest) (*v1.WorkloadsServiceUpdateImageResponse, error)
+	// GoBack has a container run the image it ran before its last UpdateImage
+	// or GoBack, by the same steps: called twice, it ends where it began. It
+	// restores the image alone, and not what the app changed in its folders.
+	// Access: write. NotFound and "updating" as UpdateImage's;
+	// FailedPrecondition, "nothing to go back to", when its image was never
+	// updated, when its file names another image since, or when no copy ran as
+	// it was first updated.
+	GoBack(context.Context, *v1.WorkloadsServiceGoBackRequest) (*v1.WorkloadsServiceGoBackResponse, error)
 	// Move takes the copy of a container with Failover=stay off a node that
 	// is disconnected, and places it on another node, as the placement rule
 	// picks it; the old node removes its copy when it is back. Access: write.
@@ -2577,14 +2695,17 @@ type WorkloadsServiceHandler interface {
 	// the image names no registry host and repository; FailedPrecondition,
 	// saying why, when its registry can't be read.
 	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
-	// List returns every container, ordered by name. Access: read.
+	// List returns every container, ordered by name. The leader answers, or,
+	// while none is known, the node called, without what the leader alone
+	// knows: image_change and image_check. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
 	// Watch streams the containers and the network folders: the first message is
 	// the whole view, and each later one the whole view again, sent only when it
 	// differs from the last one sent. It is checked every few seconds and as a
-	// container, a node, a token or a session is stored. Access: read. Like
-	// NodesService's, the stream may end at any time, and the caller calls Watch
-	// again.
+	// container, a node, a token or a session is stored. The leader answers, as
+	// it does List, and the stream ends once another node leads. Access: read.
+	// Like NodesService's, the stream may end at any time, and the caller calls
+	// Watch again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest, WorkloadsServiceWatchServerStream) error
 	// Logs streams what a container prints, and what Podman says as it runs it,
 	// from one of the nodes it is assigned to, or from all of them. First come
@@ -2632,6 +2753,8 @@ func RegisterWorkloadsServiceHandler(server *connect.Server, svc WorkloadsServic
 		connect.Method{Spec: workloadsServiceStopSpec(), Handler: adapter.stop},
 		connect.Method{Spec: workloadsServiceStartSpec(), Handler: adapter.start},
 		connect.Method{Spec: workloadsServiceRestartSpec(), Handler: adapter.restart},
+		connect.Method{Spec: workloadsServiceUpdateImageSpec(), Handler: adapter.updateImage},
+		connect.Method{Spec: workloadsServiceGoBackSpec(), Handler: adapter.goBack},
 		connect.Method{Spec: workloadsServiceMoveSpec(), Handler: adapter.move},
 		connect.Method{Spec: workloadsServiceFieldsFromFileSpec(), Handler: adapter.fieldsFromFile},
 		connect.Method{Spec: workloadsServiceFileFromFieldsSpec(), Handler: adapter.fileFromFields},
@@ -2697,6 +2820,14 @@ func (UnimplementedWorkloadsServiceHandler) Start(context.Context, *v1.Workloads
 
 func (UnimplementedWorkloadsServiceHandler) Restart(context.Context, *v1.WorkloadsServiceRestartRequest) (*v1.WorkloadsServiceRestartResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.Restart is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) UpdateImage(context.Context, *v1.WorkloadsServiceUpdateImageRequest) (*v1.WorkloadsServiceUpdateImageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.UpdateImage is not implemented")
+}
+
+func (UnimplementedWorkloadsServiceHandler) GoBack(context.Context, *v1.WorkloadsServiceGoBackRequest) (*v1.WorkloadsServiceGoBackResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.WorkloadsService.GoBack is not implemented")
 }
 
 func (UnimplementedWorkloadsServiceHandler) Move(context.Context, *v1.WorkloadsServiceMoveRequest) (*v1.WorkloadsServiceMoveResponse, error) {
@@ -2774,6 +2905,22 @@ func (c *workloadsServiceClient) Start(ctx context.Context, req *v1.WorkloadsSer
 func (c *workloadsServiceClient) Restart(ctx context.Context, req *v1.WorkloadsServiceRestartRequest) (*v1.WorkloadsServiceRestartResponse, error) {
 	var res v1.WorkloadsServiceRestartResponse
 	if err := c.client.CallUnary(ctx, workloadsServiceRestartSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) UpdateImage(ctx context.Context, req *v1.WorkloadsServiceUpdateImageRequest) (*v1.WorkloadsServiceUpdateImageResponse, error) {
+	var res v1.WorkloadsServiceUpdateImageResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceUpdateImageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workloadsServiceClient) GoBack(ctx context.Context, req *v1.WorkloadsServiceGoBackRequest) (*v1.WorkloadsServiceGoBackResponse, error) {
+	var res v1.WorkloadsServiceGoBackResponse
+	if err := c.client.CallUnary(ctx, workloadsServiceGoBackSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -2903,6 +3050,30 @@ func (h workloadsServiceHandler) restart(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	res, err := h.svc.Restart(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) updateImage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceUpdateImageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateImage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workloadsServiceHandler) goBack(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.WorkloadsServiceGoBackRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GoBack(ctx, &req)
 	if err != nil {
 		return err
 	}

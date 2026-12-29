@@ -41,7 +41,8 @@ type Cluster interface {
 // Forwarder serves the public API's calls with next where c can serve them,
 // and forwards the rest to the leader (spec §15): a worker, which holds no
 // store, forwards every call, and a node that holds one but does not lead
-// forwards each call whose policy Mutates. A forwarded call goes as it came, its cookie and Authorization
+// forwards each call whose policy Mutates, and each whose policy LeaderKnows
+// while a leader is known. A forwarded call goes as it came, its cookie and Authorization
 // included, which the leader checks itself, with the caller's address in
 // ForwardedForHeader; the leader's answer comes back as it is, but for
 // transport.RefusalHeader, which is the forwarding node's business alone.
@@ -77,12 +78,25 @@ func Forwarder(c Cluster, log *slog.Logger, next http.Handler) http.Handler {
 		switch {
 		case onNode && !c.HoldsStore():
 			writeError(w, r, connect.NewError(connect.CodeUnavailable, "api: this node is a worker, which holds no store, and a call forwarded to it is not forwarded again: call again"))
-		case onNode || c.HoldsStore() && (!Policies[r.URL.Path].Mutates || c.IsLeader()):
+		case onNode || c.HoldsStore() && !leaders(c, Policies[r.URL.Path]):
 			next.ServeHTTP(w, r)
 		default:
 			forward(c, log, w, r, caller)
 		}
 	})
+}
+
+// leaders reports whether a call whose policy is p is for the leader, and not
+// for c, a node that holds a store.
+func leaders(c Cluster, p Policy) bool {
+	switch {
+	case c.IsLeader():
+		return false
+	case p.LeaderKnows:
+		_, _, known := c.LeaderClient()
+		return known
+	}
+	return p.Mutates
 }
 
 // notForwarded is the message of a call that could not be forwarded to the

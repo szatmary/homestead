@@ -18,6 +18,8 @@ func (s *server) addContainerWriteTools(m *mcp.Server) {
 	add(m, writes("start_container", "Start a container that was stopped. list_containers shows how it comes up.", hints{again: true, outside: true}), s.startContainer)
 	add(m, writes("stop_container", "Stop every copy of a container, until start_container. It keeps its nodes, folders and logs.", hints{destroys: true, again: true}), s.stopContainer)
 	add(m, writes("restart_container", "Restart each copy of a container once.", hints{destroys: true, outside: true}), s.restartContainer)
+	add(m, writes("update_image", "Have a container run the image its file's tag names now, which check_images finds. Its nodes download it first, while the old one runs, and then restart the container. The file stays as it is. It returns as the download begins: get_container shows how it goes, and running_image is the new one once it is done.", hints{destroys: true, again: true, outside: true}), s.updateImage)
+	add(m, writes("go_back_image", "Have a container run the image it ran before its last update_image or go_back_image, by the same steps: called twice, it ends where it began. It doesn't bring back what the app changed in its folders.", hints{destroys: true, outside: true}), s.goBackImage)
 	add(m, writes("move_container", "Move a container's copy off a node that is disconnected, to another node that the cluster picks. It is for a container with Failover=stay, which otherwise waits for its node. The data in its LocalFolder= folders stays on the old node: the container starts with empty ones on the new one.", hints{destroys: true, again: true, outside: true}), s.moveContainer)
 	add(m, writes("remove_container", "Remove a container from the cluster. Its folders and secrets stay, unless delete_data is true. A node that is off then deletes its folders once it is back.", hints{destroys: true, again: true, person: true}), s.removeContainer)
 }
@@ -163,6 +165,28 @@ func (s *server) restartContainer(ctx context.Context, in containerIn) (doneOut,
 		return doneOut{}, err
 	}
 	return doneOut{in.Name + " is set to restart: its nodes restart it now, and one that is away once it is back."}, nil
+}
+
+func (s *server) updateImage(ctx context.Context, in containerIn) (doneOut, error) {
+	resp, err := s.workloads.UpdateImage(ctx, &pb.WorkloadsServiceUpdateImageRequest{Name: in.Name})
+	if err != nil {
+		return doneOut{}, err
+	}
+	return downloading(in.Name, resp.GetImage()), nil
+}
+
+func (s *server) goBackImage(ctx context.Context, in containerIn) (doneOut, error) {
+	resp, err := s.workloads.GoBack(ctx, &pb.WorkloadsServiceGoBackRequest{Name: in.Name})
+	if err != nil {
+		return doneOut{}, err
+	}
+	return downloading(in.Name, resp.GetImage()), nil
+}
+
+// downloading says that a change of the image of the container name, to image,
+// has begun.
+func downloading(name, image string) doneOut {
+	return doneOut{fmt.Sprintf("The nodes of %s download %s now, and it restarts with it once all have it: get_container shows how that goes.", name, image)}
 }
 
 type moveContainerIn struct {

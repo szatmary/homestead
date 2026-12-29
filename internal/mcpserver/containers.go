@@ -127,6 +127,10 @@ type getContainerOut struct {
 	ImageNote string        `json:"image_note,omitempty"`
 	Ignored   []string      `json:"ignored" jsonschema:"the lines of the file that Homestead ignores, and why"`
 	Copies    []copyRow     `json:"cluster_folder_copies" jsonschema:"the copies of its ClusterFolder= folders"`
+
+	RunningImage string `json:"running_image,omitempty" jsonschema:"what update_image or go_back_image had it run; without one, it runs what its file's tag named as each node downloaded it"`
+	CanGoBack    bool   `json:"can_go_back" jsonschema:"go_back_image has an image to go back to"`
+	ImageChange  string `json:"image_change,omitempty" jsonschema:"downloading, while update_image or go_back_image is under way; or failed, and why, if the last one did: nothing changed"`
 }
 
 type copyRow struct {
@@ -159,11 +163,28 @@ func (s *server) getContainer(ctx context.Context, in containerIn) (getContainer
 		ImageNote: imageNote(w),
 		Ignored:   messages(w.GetIgnored()),
 		Copies:    []copyRow{},
+
+		RunningImage: w.GetRunningImage(),
+		CanGoBack:    w.GetCanGoBack(),
+		ImageChange:  imageChange(w.GetImageChange()),
 	}
 	for _, c := range w.GetClusterCopies() {
 		out.Copies = append(out.Copies, copyRow{Folder: c.GetFolder(), Node: c.GetNodeName(), State: enumword.Plain(c.GetState())})
 	}
 	return out, nil
+}
+
+// imageChange says how c, a change of a container's image, stands; "" if
+// there is none.
+func imageChange(c *pb.ImageChange) string {
+	if c == nil {
+		return ""
+	}
+	says := enumword.Plain(c.GetState())
+	if c.GetError() != "" {
+		says += ": " + cleanLine(c.GetError())
+	}
+	return says
 }
 
 // invisibleNote says which characters of file, a container's as it is shown,

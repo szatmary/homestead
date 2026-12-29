@@ -84,6 +84,14 @@ func (noRegistry) Platforms(context.Context, string) ([]registry.Platform, error
 	return nil, errors.New("these tests reach no image registry")
 }
 
+func (noRegistry) Digest(context.Context, string) (string, error) {
+	return "", errors.New("these tests reach no image registry")
+}
+
+func (noRegistry) Version(context.Context, string) (string, error) {
+	return "", errors.New("these tests reach no image registry")
+}
+
 func (noRegistry) Folders(context.Context, string) ([]string, error) {
 	return nil, errors.New("these tests reach no image registry")
 }

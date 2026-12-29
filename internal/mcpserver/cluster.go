@@ -7,6 +7,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/bytesize"
+	"github.com/szatmary/homestead/internal/enumword"
 	"github.com/szatmary/homestead/internal/registry"
 )
 
@@ -15,6 +16,7 @@ func (s *server) addClusterTools(m *mcp.Server) {
 	add(m, reads("list_secrets", "List the names of the secrets. No tool shows a value."), s.listSecrets)
 	add(m, reads("list_images", "List the images in the cluster's own registry, the latest of each repository first, and those containers use from elsewhere. A container file names one of the registry's as "+registry.ClusterHost+"/NAME."), s.listImages)
 	add(m, reads("list_old_images", "List the images that take space and that nothing uses: on each node, and in the cluster's registry."), s.listOldImages)
+	add(m, reads("check_images", "Ask the registries which containers have a newer image than they run. It downloads none: update_image does."), s.checkImages)
 }
 
 type listNetworkFoldersOut struct {
@@ -111,6 +113,35 @@ func (s *server) listImages(ctx context.Context, _ struct{}) (listImagesOut, err
 	out := listImagesOut{TotalSize: bytesize.Words(resp.GetTotalBytes()), PushAddress: resp.GetPushAddress()}
 	out.Images, out.Others = fitFirst(&left, images), fitFirst(&left, others)
 	out.Truncated = shortened("first", len(out.Images)+len(out.Others), len(images)+len(others), "images")
+	return out, nil
+}
+
+type checkImagesOut struct {
+	Checks    []imageCheckRow `json:"checks"`
+	Truncated string          `json:"truncated,omitempty" jsonschema:"what was left out to keep the answer short"`
+}
+
+type imageCheckRow struct {
+	Container  string `json:"container"`
+	Image      string `json:"image" jsonschema:"as its file names it"`
+	State      string `json:"state" jsonschema:"current, update available, fixed (its file names a digest, which never changes) or unknown"`
+	Version    string `json:"version,omitempty" jsonschema:"with an update: the version it runs, if its maker labelled it"`
+	NewVersion string `json:"new_version,omitempty" jsonschema:"with an update: the new one's version, if its maker labelled it"`
+	Error      string `json:"error,omitempty" jsonschema:"why the state is unknown, or a version couldn't be read"`
+}
+
+func (s *server) checkImages(ctx context.Context, _ struct{}) (checkImagesOut, error) {
+	resp, err := s.images.Check(ctx, &pb.ImagesServiceCheckRequest{})
+	if err != nil {
+		return checkImagesOut{}, err
+	}
+	rows := make([]imageCheckRow, len(resp.GetChecks()))
+	for i, c := range resp.GetChecks() {
+		rows[i] = imageCheckRow{Container: c.GetContainer(), Image: c.GetImage(), State: enumword.Plain(c.GetState()), Version: cleanLine(c.GetVersion()), NewVersion: cleanLine(c.GetNewVersion()), Error: cleanLine(c.GetError())}
+	}
+	left := room(resultLimit)
+	out := checkImagesOut{Checks: fitFirst(&left, rows)}
+	out.Truncated = shortened("first", len(out.Checks), len(rows), "containers")
 	return out, nil
 }
 

@@ -188,6 +188,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("housekeeping", func() error { return c.housekeep(ctx, h) })
 		tasks.start("the placer", func() error { return c.runPlacer(ctx) })
 		tasks.start("recipe builds", func() error { return c.runRecipeBuilds(ctx) })
+		tasks.start("the leader's own work", func() error { return c.runLeadWork(ctx) })
 		tasks.start("the secret store's sweep", func() error { return c.newKVSweep(h.store).run(ctx) })
 		tasks.start("the kept logs' sweep", func() error { return c.newLogSweep().run(ctx) })
 		tasks.start("the platform reader", func() error { return c.runPlatformReader(ctx) })

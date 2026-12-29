@@ -30,6 +30,7 @@ var readCalls = map[string]map[string]any{
 	"list_secrets":         {},
 	"list_images":          {},
 	"list_old_images":      {},
+	"check_images":         {},
 	"list_recipes":         {},
 	"list_recipe_files":    {"name": "team/app"},
 	"read_recipe_file":     {"name": "team/app", "path": "Containerfile"},
@@ -215,6 +216,12 @@ func TestContainers(t *testing.T) {
 	out := answer[getContainerOut](t, s, "get_container", map[string]any{"name": "app1"})
 	if out.File != shownFile || out.Version != "v7" || len(out.Unplaced) != 1 || out.Copies[0] != (copyRow{"/data", "node-a", "in sync"}) || !slices.Equal(out.Ignored, []string{"After= is ignored"}) {
 		t.Errorf("get_container = %+v", out)
+	}
+	if out.RunningImage != "registry.example/app1@sha256:11" || !out.CanGoBack || out.ImageChange != "failed: node-a: no space left" {
+		t.Errorf("get_container gives the image %q, can go back: %v, and the change %q", out.RunningImage, out.CanGoBack, out.ImageChange)
+	}
+	if out := answer[getContainerOut](t, s, "get_container", map[string]any{"name": "app2"}); out.RunningImage != "" || out.CanGoBack || out.ImageChange != "downloading" {
+		t.Errorf("get_container of one being updated = %+v", out)
 	}
 	if back, err := quadlet.RestoreEnvironment([]byte(out.File), []byte(appFile)); err != nil || string(back) != appFile {
 		t.Errorf("the file shown comes back as %q, %v", back, err)
@@ -409,6 +416,7 @@ func TestClusterLists(t *testing.T) {
 		"list_secrets":         `{"names":["app1/key"]}`,
 		"list_images":          `{"images":[{"name":"team/app:2","size":"12M","pushed":"2026-01-02T03:04:05Z","used_by":[]}],"total_size":"5G","push_address":"hub1.local:7443","others":[{"name":"registry.example/app1:1","used_by":["app1"]}]}`,
 		"list_old_images":      `{"nodes":[{"node":"node-a","images":[{"id":"0123abcd","names":[],"size":"300M","created":"2026-01-02T03:04:05Z"}]},{"node":"node-b","images":[],"error":"no answer"}],"registry":[],"registry_error":"the registry doesn't answer"}`,
+		"check_images":         `{"checks":[{"container":"app1","image":"registry.example/app1:1","state":"update available","version":"1.0","new_version":"1.1"},{"container":"app2","image":"registry.example/app2:1","state":"unknown","error":"node-a: no answer"}]}`,
 	} {
 		if whole, _, text := s.call(t, tool, nil); text != want {
 			t.Errorf("%s = %s\nwant %s", tool, whole, want)

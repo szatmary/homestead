@@ -65,6 +65,7 @@ var procedures = map[string]procedure{
 	"ImagesService/List":          {tools: "list_images"},
 	"ImagesService/Remove":        {why: never + "it deletes a tag that may be in use"},
 	"ImagesService/ListOld":       {tools: "list_old_images"},
+	"ImagesService/Check":         {tools: "check_images"},
 	"ImagesService/RemoveOld":     {tools: "remove_old_images"},
 	"ImagesService/RemoveOldTags": {tools: "remove_old_images"},
 
@@ -75,6 +76,8 @@ var procedures = map[string]procedure{
 	"WorkloadsService/Start":          {tools: "start_container"},
 	"WorkloadsService/Restart":        {tools: "restart_container"},
 	"WorkloadsService/Move":           {tools: "move_container"},
+	"WorkloadsService/UpdateImage":    {tools: "update_image"},
+	"WorkloadsService/GoBack":         {tools: "go_back_image"},
 	"WorkloadsService/FieldsFromFile": {tools: "check_container_file update_container"},
 	"WorkloadsService/FileFromFields": {why: "an assistant writes files, not fields"},
 	"WorkloadsService/ImageFolders":   {why: "it suggests folders to a person who writes a container"},

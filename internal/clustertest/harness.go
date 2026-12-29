@@ -705,7 +705,7 @@ func (noGPU) Read(context.Context) (nodeinfo.GPUReading, error) { return nodeinf
 
 // everyImage is the image registry the machines reach, but the cluster's
 // own, which each daemon reads itself: it publishes every image for Linux on both CPU types the machines
-// have (tierFacts), and each image names imageFolders.
+// have (tierFacts), each image names imageFolders, and each tag, newestDigest.
 type everyImage struct{}
 
 // imageFolders are the folders every image names.
@@ -714,6 +714,12 @@ var imageFolders = []string{"/config"}
 func (everyImage) Platforms(context.Context, string) ([]registry.Platform, error) {
 	return []registry.Platform{{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}}, nil
 }
+
+// newestDigest is the digest that every tag names.
+var newestDigest = "sha256:" + strings.Repeat("2", 64)
+
+func (everyImage) Digest(context.Context, string) (string, error)  { return newestDigest, nil }
+func (everyImage) Version(context.Context, string) (string, error) { return "", nil }
 
 func (everyImage) Folders(context.Context, string) ([]string, error) {
 	return slices.Clone(imageFolders), nil

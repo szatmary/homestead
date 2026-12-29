@@ -10,19 +10,21 @@ import (
 	"github.com/google/uuid"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/quadlet"
 	"github.com/szatmary/homestead/internal/records"
 )
 
 // The checks of what SetClusterFolders names (services.proto): each folder, and
 // the folders of each container, which must agree, and each creation of a
-// container removed with its data.
+// container removed with its data, and each pinned image.
 
 // toldClusterFolders is what a SetClusterFoldersRequest names, checked.
 type toldClusterFolders struct {
 	self    uuid.UUID
 	folders []clusterFolder
 	erased  map[string][]time.Time // by container: its creations removed with their data
+	pinned  []ociregistry.Pinned
 }
 
 // checkSetClusterFolders returns what req names, checked, as services.proto
@@ -62,6 +64,12 @@ func checkSetClusterFolders(req *pb.SetClusterFoldersRequest) (toldClusterFolder
 			return toldClusterFolders{}, fmt.Errorf("services: the erased container %s, created %s, is named twice", e.GetContainer(), created.Format(time.RFC3339Nano))
 		}
 		told.erased[e.GetContainer()] = append(told.erased[e.GetContainer()], created)
+	}
+	for _, p := range req.GetPinnedImages() {
+		if err := errors.Join(ociregistry.CheckName(p.GetRepository()), ociregistry.CheckDigest(p.GetDigest())); err != nil {
+			return toldClusterFolders{}, fmt.Errorf("services: a pinned image: %w", err)
+		}
+		told.pinned = append(told.pinned, ociregistry.Pinned{Repository: p.GetRepository(), Digest: p.GetDigest()})
 	}
 	return told, nil
 }

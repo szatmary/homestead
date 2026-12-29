@@ -120,7 +120,7 @@ func (c *clusterRegistry) sweep(ctx context.Context, ticks <-chan time.Time) {
 		if server == nil {
 			continue
 		}
-		err := server.Sweep(ctx)
+		err := server.Sweep(ctx, c.clusterFolders.pinnedImages())
 		switch {
 		case ctx.Err() != nil:
 			return

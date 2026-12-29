@@ -595,6 +595,17 @@ func TestSetClusterFoldersChecksWhatItIsTold(t *testing.T) {
 			}
 		})
 	}
+	for name, pinned := range map[string]*pb.ServicesPinnedImage{
+		"a pinned image of no repository": {Repository: "Team/App", Digest: digestOf(nil)},
+		"a pinned image with no digest":   {Repository: "team/app", Digest: "latest"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := a.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: a.id.String(), PinnedImages: []*pb.ServicesPinnedImage{pinned}})
+			if connect.CodeOf(err) != connect.CodeInvalidArgument {
+				t.Errorf("SetClusterFolders = %v, want InvalidArgument", err)
+			}
+		})
+	}
 	t.Run("folders of a container made at different times", func(t *testing.T) {
 		second := valid()
 		second.Path, second.ShareId = "/config", records.ClusterShareID(testContainer, "/config").String()

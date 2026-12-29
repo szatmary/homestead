@@ -41,6 +41,7 @@ type stubCluster struct {
 	secrets   []string
 	images    *pb.ImagesServiceListResponse
 	oldImages *pb.ImagesServiceListOldResponse
+	checks    []*pb.ImageCheck
 
 	recipes  []*pb.Recipe
 	files    *pb.RecipesServiceFilesResponse
@@ -136,6 +137,10 @@ func (s stubImages) List(context.Context, *pb.ImagesServiceListRequest) (*pb.Ima
 
 func (s stubImages) ListOld(context.Context, *pb.ImagesServiceListOldRequest) (*pb.ImagesServiceListOldResponse, error) {
 	return s.oldImages, s.err
+}
+
+func (s stubImages) Check(context.Context, *pb.ImagesServiceCheckRequest) (*pb.ImagesServiceCheckResponse, error) {
+	return &pb.ImagesServiceCheckResponse{Checks: s.checks}, s.err
 }
 
 func (s stubRecipes) List(ctx context.Context, _ *pb.RecipesServiceListRequest) (*pb.RecipesServiceListResponse, error) {
@@ -339,7 +344,8 @@ func newStubCluster() *stubCluster {
 		},
 		view: &pb.WorkloadsView{
 			Workloads: []*pb.Workload{
-				{Name: "app1", Version: "v7", File: appFile,
+				{Name: "app1", Version: "v7", File: appFile, RunningImage: "registry.example/app1@sha256:11", CanGoBack: true,
+					ImageChange:   &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: "node-a: no space left"},
 					Fields:        &pb.WorkloadFields{Image: "registry.example/app1:1", Environment: []*pb.WorkloadEnv{{Key: "PASSWORD", Value: `s3cret "one"`}, {Key: "TOKEN", Value: "s3cret-two"}}},
 					FileOnly:      []*pb.WorkloadSetting{{Line: 6, Section: "Container", Key: "Environment", Value: "TOKEN=s3cret-two"}},
 					PlatformsRead: at("2026-01-02T03:04:05Z"),
@@ -348,7 +354,7 @@ func newStubCluster() *stubCluster {
 					Unplaced:      []*pb.WorkloadUnplaced{{NodeId: idB, NodeName: "node-b", Reason: "not needed"}},
 					Ignored:       []*pb.WorkloadProblem{{Line: 2, Message: "After= is ignored"}},
 					ClusterCopies: []*pb.ClusterCopy{{NodeId: idA, NodeName: "node-a", Folder: "/data", State: pb.ClusterCopyState_CLUSTER_COPY_STATE_IN_SYNC}}},
-				{Name: "app2", Version: "v1", File: "[Container]\nImage=registry.example/app2:1\n", Fields: &pb.WorkloadFields{Image: "registry.example/app2:1"},
+				{Name: "app2", Version: "v1", File: "[Container]\nImage=registry.example/app2:1\n", ImageChange: &pb.ImageChange{State: pb.ImageChange_STATE_DOWNLOADING}, Fields: &pb.WorkloadFields{Image: "registry.example/app2:1"},
 					PlatformsRead: at("2026-01-02T03:04:05Z"), Unplaced: []*pb.WorkloadUnplaced{{NodeId: idA, NodeName: "node-a", Reason: "no build for arm64"}}},
 				{Name: "app3", Fields: &pb.WorkloadFields{Image: "registry.example/app3:1"}, Stopped: true},
 			},
@@ -368,6 +374,10 @@ func newStubCluster() *stubCluster {
 		oldImages: &pb.ImagesServiceListOldResponse{
 			Nodes:         []*pb.NodeOldImages{{NodeId: idA, NodeName: "node-a", Images: []*pb.OldImage{{Id: "0123abcd", SizeBytes: 3e8, CreatedAt: at("2026-01-02T03:04:05Z")}}}, {NodeId: idB, NodeName: "node-b", Error: "no answer"}},
 			RegistryError: "the registry doesn't answer",
+		},
+		checks: []*pb.ImageCheck{
+			{Container: "app1", Image: "registry.example/app1:1", State: pb.ImageCheck_STATE_UPDATE_AVAILABLE, Version: "1.0", NewVersion: "1.1"},
+			{Container: "app2", Image: "registry.example/app2:1", State: pb.ImageCheck_STATE_UNKNOWN, Error: "node-a: no\x1b[0m answer"},
 		},
 		recipes: []*pb.Recipe{{Name: "team/app", Url: "ssh://hub1.local/team/app", LastBuild: running}, {Name: "team/new", Url: "https://git.example/new", External: true, Secret: "git-token"}},
 		files:   &pb.RecipesServiceFilesResponse{Commit: "abc123", Files: []*pb.RecipeFile{{Path: "Containerfile", Size: 1200}}},

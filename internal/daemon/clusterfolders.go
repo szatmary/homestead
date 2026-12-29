@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -19,8 +20,10 @@ import (
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/placement"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -143,7 +146,8 @@ func (c *Core) feedServices(ctx context.Context) error {
 // the creations of the containers removed with their data, whose copies the
 // services delete. A folder whose copy in charge keeps no copy, as on a node
 // made a worker since, is left out: the leader moves its charge
-// (pickCopyInCharge), and the services would refuse it.
+// (pickCopyInCharge), and the services would refuse it. It names the images
+// of the cluster's registry that the containers pin too (pinnedImages).
 func (c *Core) clusterFolders(s *store.Store) (*pb.SetClusterFoldersRequest, error) {
 	ws, err := records.Workloads(s)
 	if err != nil {
@@ -196,7 +200,31 @@ func (c *Core) clusterFolders(s *store.Store) (*pb.SetClusterFoldersRequest, err
 	for _, e := range erased {
 		req.Erased = append(req.Erased, &pb.ServicesErased{Container: e.Name, Created: timestamppb.New(e.Created)})
 	}
+	req.PinnedImages = pinnedImages(ws)
 	return req, nil
+}
+
+// pinnedImages returns the images of the cluster's registry that ws, the
+// containers, run by their digest or can go back to, sorted, each once: the
+// registry's sweep keeps them. A file may name what the registry can't hold,
+// which there is nothing to keep of.
+func pinnedImages(ws []records.Workload) []*pb.ServicesPinnedImage {
+	var pinned []*pb.ServicesPinnedImage
+	for _, w := range ws {
+		for _, image := range []string{w.RunImage(), w.PreviousImage()} {
+			repo, ours := registry.ClusterRepository(image)
+			digest, ok := registry.DigestIn(image)
+			if !ours || !ok || ociregistry.CheckName(repo) != nil || ociregistry.CheckDigest(digest) != nil {
+				continue
+			}
+			pinned = append(pinned, &pb.ServicesPinnedImage{Repository: repo, Digest: digest})
+		}
+	}
+	byName := func(a, b *pb.ServicesPinnedImage) int {
+		return cmp.Or(cmp.Compare(a.GetRepository(), b.GetRepository()), cmp.Compare(a.GetDigest(), b.GetDigest()))
+	}
+	slices.SortFunc(pinned, byName)
+	return slices.CompactFunc(pinned, func(a, b *pb.ServicesPinnedImage) bool { return byName(a, b) == 0 })
 }
 
 // leaderEligible returns the leader-eligible nodes of the node records in s

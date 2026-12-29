@@ -954,7 +954,7 @@ func TestAssignedToRunsThePinnedImage(t *testing.T) {
 }
 
 // A worker, which holds no store, runs the pinned image too, and restarts its
-// container once the pin comes.
+// container once the pin comes; a file of another image drops the pin there.
 func TestWorkerRunsThePinnedImage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fake := clock.NewFake(start)
@@ -994,6 +994,24 @@ func TestWorkerRunsThePinnedImage(t *testing.T) {
 		}
 		if calls := e.Take(); !slices.Contains(calls, "Restart app1") {
 			t.Errorf("once pinned, the worker's engine was asked %q, want app1 restarted", calls)
+		}
+
+		if w, _, err = records.WorkloadNamed(first.Store(), "app1"); err != nil {
+			t.Fatal(err)
+		}
+		const other = "[Container]\nImage=registry.example.com/team/app:2\n"
+		if value, err = w.WithFile([]byte(other)); err != nil {
+			t.Fatal(err)
+		}
+		if err := first.Write(records.WorkloadKey("app1"), value); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := string(e.Files()["app1"]); got != other {
+			t.Errorf("once its file names another image, the worker's file is %q, want %q", got, other)
 		}
 	})
 }

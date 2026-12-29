@@ -25,7 +25,39 @@ type stubWorkloads struct {
 	err     error // what Update and Restart answer, when not nil
 	// ignored are the lines Create and Update report as ignored.
 	ignored []*pb.WorkloadProblem
+	// watched are the views each Watch sends, in turn, before it ends: with
+	// err once there are no more.
+	watched [][]*pb.Workload
 }
+
+func (s stubWorkloads) UpdateImage(_ context.Context, req *pb.WorkloadsServiceUpdateImageRequest) (*pb.WorkloadsServiceUpdateImageResponse, error) {
+	s.calls.add("UpdateImage " + req.GetName())
+	if s.watched == nil {
+		return nil, s.err
+	}
+	return &pb.WorkloadsServiceUpdateImageResponse{Image: newImage}, nil
+}
+
+func (s stubWorkloads) GoBack(_ context.Context, req *pb.WorkloadsServiceGoBackRequest) (*pb.WorkloadsServiceGoBackResponse, error) {
+	s.calls.add("GoBack " + req.GetName())
+	if s.watched == nil {
+		return nil, s.err
+	}
+	return &pb.WorkloadsServiceGoBackResponse{Image: newImage}, nil
+}
+
+// Watch sends one of watched, a later call the next, and ends.
+func (s stubWorkloads) Watch(_ context.Context, _ *pb.WorkloadsServiceWatchRequest, stream pbconnect.WorkloadsServiceWatchServerStream) error {
+	s.calls.add("Watch")
+	n := strings.Count(s.calls.String(), "Watch")
+	if n > len(s.watched) {
+		return s.err
+	}
+	return stream.Send(&pb.WorkloadsServiceWatchResponse{View: &pb.WorkloadsView{Workloads: s.watched[n-1]}})
+}
+
+// newImage is the image that the stub's UpdateImage and GoBack begin to.
+const newImage = "registry.example.com/team/app@sha256:22"
 
 func (s stubWorkloads) List(context.Context, *pb.WorkloadsServiceListRequest) (*pb.WorkloadsServiceListResponse, error) {
 	s.calls.add("List")
@@ -118,20 +150,109 @@ func TestWorkloadAddPrintsTheIgnoredLines(t *testing.T) {
 		t.Errorf("workload add = %v, want the added line and the notes", r)
 	}
 	u, _ = workloadUser(t, stubWorkloads{ignored: ignored, listed: []*pb.Workload{{Name: "hello", Version: "v7"}}})
-	r = u.succeeds(t, "", "workload", "add", definition(t, "hello.container", whoami))
+	r = u.succeeds(t, "", "workload", "add", "--replace", definition(t, "hello.container", whoami))
 	if r.stdout != "Replaced container hello.\n"+want {
 		t.Errorf("workload add of an existing container = %v, want the replaced line and the notes", r)
 	}
 }
 
+// Without the version it was read at, a file replaces a container only with
+// --replace.
 func TestWorkloadAddReplaces(t *testing.T) {
 	u, calls := workloadUser(t, stubWorkloads{listed: []*pb.Workload{{Name: "other", Version: "x"}, {Name: "hello", Version: "v7"}}})
-	r := u.succeeds(t, "", "workload", "add", definition(t, "hello.container", whoami))
+	r := u.run("", "workload", "add", definition(t, "hello.container", whoami))
+	if want := "homestead: a container called hello exists: use \"homestead workload file hello\", or --replace\n"; r.code != 1 || r.stderr != want || calls.String() != "List" {
+		t.Errorf("workload add over a container = %v, with the calls %q; want exit 1, saying %q", r, calls, want)
+	}
+	u, calls = workloadUser(t, stubWorkloads{listed: []*pb.Workload{{Name: "hello", Version: "v7"}}})
+	r = u.succeeds(t, "", "workload", "add", definition(t, "hello.container", whoami), "--replace")
 	if want := "Replaced container hello.\n"; r.stdout != want {
 		t.Errorf("workload add = %v, want stdout %q", r, want)
 	}
 	if want := fmt.Sprintf("List, Update hello v7 %q", whoami); calls.String() != want {
 		t.Errorf("calls = %q, want %q", calls, want)
+	}
+}
+
+// workload file prints a container's file under a line with its version;
+// workload add takes that line off, and replaces the container only at that
+// version, --replace or not. The lines it notes are counted in the file as it
+// is on disk.
+func TestWorkloadFileAndBack(t *testing.T) {
+	w := stubWorkloads{
+		listed:  []*pb.Workload{{Name: "other"}, {Name: "hello", Version: "v7", File: whoami}},
+		ignored: []*pb.WorkloadProblem{{Line: 2, Message: "After= is ignored"}},
+	}
+	u, _ := workloadUser(t, w)
+	printed := u.succeeds(t, "", "workload", "file", "hello").stdout
+	if want := "# homestead: version v7\n" + whoami; printed != want {
+		t.Errorf("workload file = %q, want %q", printed, want)
+	}
+	for _, file := range []string{printed, strings.Replace(printed, "\n", "\r\n", 1)} {
+		for _, more := range [][]string{nil, {"--replace"}} {
+			u, calls := workloadUser(t, w)
+			r := u.succeeds(t, "", append([]string{"workload", "add", definition(t, "hello.container", file)}, more...)...)
+			if want := "Replaced container hello.\nline 3: After= is ignored\n"; r.stdout != want {
+				t.Errorf("workload add = %v, want stdout %q", r, want)
+			}
+			if want := fmt.Sprintf("Update hello v7 %q", whoami); calls.String() != want {
+				t.Errorf("calls = %q, want %q", calls, want)
+			}
+		}
+	}
+	for code, says := range map[connect.Code]string{
+		connect.CodeAborted:         "homestead: the cluster's words\n",
+		connect.CodeNotFound:        "homestead: the cluster's words: to add it, take out the file's first line, its version\n",
+		connect.CodeInvalidArgument: "homestead: the cluster's words\nLines are counted without the file's first, its version.\n",
+	} {
+		w.err = connect.NewError(code, "the cluster's words")
+		u, _ := workloadUser(t, w)
+		if r := u.run("", "workload", "add", definition(t, "hello.container", printed)); r.code != 1 || r.stdout != "" || r.stderr != says {
+			t.Errorf("workload add refused as %v = %v, want exit 1, saying %q", code, r, says)
+		}
+	}
+	u, _ = workloadUser(t, w)
+	if r := u.run("", "workload", "file", "gone"); r.code != 1 || r.stderr != "homestead: no container is called gone\n" {
+		t.Errorf("workload file of no container = %v", r)
+	}
+}
+
+// workload update and workload back follow the change to its end, over a
+// Watch that ends too, and fail as it does.
+func TestWorkloadUpdateAndBack(t *testing.T) {
+	const old = "registry.example.com/team/app@sha256:11"
+	view := func(running string, change *pb.ImageChange) []*pb.Workload {
+		return []*pb.Workload{{Name: "other"}, {Name: "hello", RunningImage: running, ImageChange: change}}
+	}
+	downloading := view(old, &pb.ImageChange{State: pb.ImageChange_STATE_DOWNLOADING})
+	failed := view(old, &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: "node-a: no space left"})
+	for _, tc := range []struct{ command, call, done string }{
+		{"update", "UpdateImage hello", "Updated container hello.\n"},
+		{"back", "GoBack hello", "Container hello is back on its previous image.\n"},
+	} {
+		run := func(w stubWorkloads) (result, *calls) {
+			u, calls := workloadUser(t, w)
+			return u.run("", "workload", tc.command, "hello"), calls
+		}
+		r, calls := run(stubWorkloads{watched: [][]*pb.Workload{downloading, view(newImage, nil)}})
+		if want := "Downloading " + newImage + "\n" + tc.done; r.code != 0 || r.stdout != want {
+			t.Errorf("workload %s = %v, want stdout %q", tc.command, r, want)
+		}
+		if want := tc.call + ", Watch, Watch"; calls.String() != want {
+			t.Errorf("workload %s made the calls %q, want %q", tc.command, calls, want)
+		}
+		lost := connect.NewError(connect.CodeUnavailable, "no leader is known")
+		for says, w := range map[string]stubWorkloads{
+			"up to date": {err: connect.NewError(connect.CodeFailedPrecondition, "up to date")},
+			"hello didn't change: node-a: no space left": {watched: [][]*pb.Workload{downloading, failed}},
+			"hello was removed":                          {watched: [][]*pb.Workload{downloading, {}}},
+			"hello didn't change: the cluster's leader did, which drops a download: run \"homestead workload " + tc.command + " hello\" again": {watched: [][]*pb.Workload{downloading, view(old, nil)}},
+			"how it ended isn't known: the cluster can't do this now: no leader is known":                                                      {watched: [][]*pb.Workload{downloading}, err: lost},
+		} {
+			if r, _ := run(w); r.code != 1 || r.stderr != "homestead: "+says+"\n" {
+				t.Errorf("workload %s = %v, want exit 1, saying %q", tc.command, r, says)
+			}
+		}
 	}
 }
 
@@ -142,7 +263,7 @@ func TestWorkloadAddReportsAChangedContainer(t *testing.T) {
 		listed: []*pb.Workload{{Name: "hello", Version: "v7"}},
 		err:    connect.NewError(connect.CodeAborted, "this container changed since you opened it"),
 	})
-	r := u.run("", "workload", "add", definition(t, "hello.container", whoami))
+	r := u.run("", "workload", "add", "--replace", definition(t, "hello.container", whoami))
 	if r.code != 1 || r.stdout != "" || !strings.Contains(r.stderr, "this container changed since you opened it") {
 		t.Errorf("workload add = %v, want exit 1 with the cluster's message", r)
 	}

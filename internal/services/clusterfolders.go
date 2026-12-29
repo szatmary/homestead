@@ -19,6 +19,7 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/failurelog"
+	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/storage"
 )
 
@@ -85,6 +86,7 @@ type clusterFolders struct {
 	mirrors  *storage.MirrorServer // made as the first SetClusterFolders names self
 	inCharge map[folderKey]*inCharge
 	erased   map[string][]time.Time // by container: its creations removed with their data
+	pinned   []ociregistry.Pinned   // the images of the registry that its sweep keeps, though no tag names them
 	closed   bool
 	// runners counts the runners of copies in charge (inCharge) under
 	// way: those inCharge holds, and those a SetClusterFolders stopped, which may
@@ -141,7 +143,9 @@ func (s *clusterFolders) set(req *pb.SetClusterFoldersRequest) error {
 		s.mu.Unlock()
 		return connect.Errorf(connect.CodeFailedPrecondition, "services: they run for node %s, not %s: a node's services serve that node alone", s.self, self)
 	}
-	s.erased = told.erased
+	// Before any copy in charge starts: the registry is never swept without
+	// them.
+	s.erased, s.pinned = told.erased, told.pinned
 	view := storage.MirrorView{}
 	owned := map[folderKey]clusterFolder{}
 	for _, f := range told.folders {
@@ -322,6 +326,14 @@ func (s *clusterFolders) copyInCharge(key folderKey) *storage.CopyInCharge {
 		return r.copy
 	}
 	return nil
+}
+
+// pinnedImages returns the images of the registry that SetClusterFolders last
+// said are pinned.
+func (s *clusterFolders) pinnedImages() []ociregistry.Pinned {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pinned
 }
 
 // publishShares sets the share view to the copies in charge open, each

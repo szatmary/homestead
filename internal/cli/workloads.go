@@ -2,28 +2,94 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"text/tabwriter"
+
+	"connectrpc.com/connect/v2"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/enumword"
 	"github.com/szatmary/homestead/internal/quadlet"
 )
 
-// The workload commands, which call WorkloadsService: workload add, list,
-// remove, stop, start and restart. A workload is a container, which the
+// The workload commands, which call WorkloadsService: workload add, file, list,
+// remove, stop, start, restart, update and back. A workload is a container, which the
 // cluster runs as a number of copies, or on every node that can run it.
 
-// addWorkload is `homestead workload add FILE`: it runs the container that
-// the quadlet file FILE defines, whose name is the file's, in place of a
-// container of that name, if there is one. Whether one exists is read from the
-// cluster's list; if the container changes between that and the update, the
-// cluster refuses the update, and the user runs the command again.
+// versionLine begins the first line that `workload file` prints, before the
+// file: the version of the container that the file was read at.
+const versionLine = "# homestead: version "
+
+// workloadFile is `homestead workload file NAME`: it prints the container's
+// file, under a line that names its version, for addWorkload to replace it at.
+func (c *invocation) workloadFile(args []string) error {
+	name, err := c.parse("workload file", args, Operand{Name: "NAME"}, noFlags)
+	if err != nil {
+		return err
+	}
+	r, err := c.connect()
+	if err != nil {
+		return err
+	}
+	defer r.close()
+	w, err := r.workload(name)
+	if err != nil {
+		return err
+	}
+	if w == nil {
+		return fmt.Errorf("no container is called %s", name)
+	}
+	fmt.Fprintf(c.out, "%s%s\n%s", versionLine, w.GetVersion(), w.GetFile())
+	return nil
+}
+
+// workload returns the container called name as the cluster lists it; nil if
+// there is none.
+func (r *remoteCluster) workload(name string) (*pb.Workload, error) {
+	resp, err := r.workloads.List(context.Background(), &pb.WorkloadsServiceListRequest{})
+	if err != nil {
+		return nil, r.fail(err)
+	}
+	return workloadIn(resp.GetView(), name), nil
+}
+
+// workloadIn returns the container called name in v; nil if there is none.
+func workloadIn(v *pb.WorkloadsView, name string) *pb.Workload {
+	for _, w := range v.GetWorkloads() {
+		if w.GetName() == name {
+			return w
+		}
+	}
+	return nil
+}
+
+// takeVersion returns file without its first line, if that is the one
+// workloadFile printed, and the version it names; "" if it isn't.
+func takeVersion(file string) (version, rest string) {
+	first, after, _ := strings.Cut(file, "\n")
+	version, ok := strings.CutPrefix(strings.TrimSuffix(first, "\r"), versionLine)
+	if !ok {
+		return "", file
+	}
+	return version, after
+}
+
+// addWorkload is `homestead workload add FILE [--replace]`: it runs the
+// container that the quadlet file FILE defines, whose name is the file's. A
+// file that workloadFile printed replaces the container it is of, if that is
+// still at the version it was read at, which the cluster checks. Any other
+// replaces a container of its name only with --replace.
 func (c *invocation) addWorkload(args []string) error {
-	path, err := c.parse("workload add", args, Operand{Name: "FILE"}, noFlags)
+	var replace bool
+	path, err := c.parse("workload add", args, Operand{Name: "FILE"}, func(f *flag.FlagSet) {
+		f.BoolVar(&replace, "replace", false, "replace a container of the same name")
+	})
 	if err != nil {
 		return err
 	}
@@ -31,47 +97,68 @@ func (c *invocation) addWorkload(args []string) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.ReadFile(path)
+	read, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	source := &pb.WorkloadSource{Source: &pb.WorkloadSource_File{File: string(file)}}
+	version, file := takeVersion(string(read))
 	r, err := c.connect()
 	if err != nil {
 		return err
 	}
 	defer r.close()
-	listed, err := r.workloads.List(context.Background(), &pb.WorkloadsServiceListRequest{})
-	if err != nil {
-		return r.fail(err)
+	if version != "" {
+		return c.replaceWorkload(r, name, version, file, 1)
 	}
-	for _, w := range listed.GetView().GetWorkloads() {
-		if w.GetName() != name {
-			continue
-		}
-		req := &pb.WorkloadsServiceUpdateRequest{Name: name, Version: w.GetVersion(), Source: source}
-		resp, err := r.workloads.Update(context.Background(), req)
+	now, err := r.workload(name)
+	switch {
+	case err != nil:
+		return err
+	case now == nil:
+		resp, err := r.workloads.Create(context.Background(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: fileSource(file)})
 		if err != nil {
 			return r.fail(err)
 		}
-		fmt.Fprintf(c.out, "Replaced container %s.\n", name)
-		c.printIgnored(resp.GetIgnored())
+		fmt.Fprintf(c.out, "Added container %s.\n", name)
+		c.printIgnored(resp.GetIgnored(), 0)
 		return nil
+	case !replace:
+		return fmt.Errorf(`a container called %s exists: use "homestead workload file %s", or --replace`, name, name)
 	}
-	resp, err := r.workloads.Create(context.Background(), &pb.WorkloadsServiceCreateRequest{Name: name, Source: source})
+	return c.replaceWorkload(r, name, now.GetVersion(), file, 0)
+}
+
+func fileSource(file string) *pb.WorkloadSource {
+	return &pb.WorkloadSource{Source: &pb.WorkloadSource_File{File: file}}
+}
+
+// replaceWorkload replaces the container called name with file, if it is
+// still at version. taken is how many lines addWorkload took off the top of
+// the user's file: the cluster counts the lines of what is left.
+func (c *invocation) replaceWorkload(r *remoteCluster, name, version, file string, taken uint32) error {
+	resp, err := r.workloads.Update(context.Background(), &pb.WorkloadsServiceUpdateRequest{Name: name, Version: version, Source: fileSource(file)})
+	if a, ok := answer(err); ok && taken > 0 {
+		switch a.Code() {
+		case connect.CodeNotFound:
+			return fmt.Errorf("%s: to add it, take out the file's first line, its version", a.Message())
+		case connect.CodeInvalidArgument:
+			return fmt.Errorf("%s\nLines are counted without the file's first, its version.", a.Message())
+		}
+	}
 	if err != nil {
 		return r.fail(err)
 	}
-	fmt.Fprintf(c.out, "Added container %s.\n", name)
-	c.printIgnored(resp.GetIgnored())
+	fmt.Fprintf(c.out, "Replaced container %s.\n", name)
+	c.printIgnored(resp.GetIgnored(), taken)
 	return nil
 }
 
 // printIgnored prints a note for each line of the file that Homestead
-// ignores.
-func (c *invocation) printIgnored(ignored []*pb.WorkloadProblem) {
+// ignores, counted in the user's file, taken lines of whose top the cluster
+// wasn't sent.
+func (c *invocation) printIgnored(ignored []*pb.WorkloadProblem, taken uint32) {
 	for _, p := range ignored {
-		fmt.Fprintf(c.out, "line %d: %s\n", p.GetLine(), p.GetMessage())
+		fmt.Fprintf(c.out, "line %d: %s\n", p.GetLine()+taken, p.GetMessage())
 	}
 }
 
@@ -196,4 +283,86 @@ func (c *invocation) onWorkload(command string, args []string, done string, call
 	}
 	fmt.Fprintf(c.out, "%s container %s.\n", done, name)
 	return nil
+}
+
+// updateWorkload is `homestead workload update NAME`: the container runs the
+// image its file's tag names now.
+func (c *invocation) updateWorkload(args []string) error {
+	return c.changeImage("workload update", args, "Updated container %s.\n", func(r *remoteCluster, name string) (string, error) {
+		resp, err := r.workloads.UpdateImage(context.Background(), &pb.WorkloadsServiceUpdateImageRequest{Name: name})
+		return resp.GetImage(), err
+	})
+}
+
+// takeBackWorkload is `homestead workload back NAME`: the container runs the
+// image it ran before its last updateWorkload or takeBackWorkload.
+func (c *invocation) takeBackWorkload(args []string) error {
+	return c.changeImage("workload back", args, "Container %s is back on its previous image.\n", func(r *remoteCluster, name string) (string, error) {
+		resp, err := r.workloads.GoBack(context.Background(), &pb.WorkloadsServiceGoBackRequest{Name: name})
+		return resp.GetImage(), err
+	})
+}
+
+// changeImage runs command, whose operand is a container's name: begin begins
+// a change of the container's image, and returns the new one. It follows the
+// change to its end, and then prints done, a format of the name.
+func (c *invocation) changeImage(command string, args []string, done string, begin func(r *remoteCluster, name string) (image string, err error)) error {
+	name, err := c.parse(command, args, Operand{Name: "NAME"}, noFlags)
+	if err != nil {
+		return err
+	}
+	r, err := c.connect()
+	if err != nil {
+		return err
+	}
+	defer r.close()
+	image, err := begin(r, name)
+	if err != nil {
+		return r.fail(err)
+	}
+	fmt.Fprintf(c.out, "Downloading %s\n", image)
+	for {
+		// A Watch may end at any time, as when another node leads: the next
+		// begins with how things stand.
+		changed, err := r.watchImage(command, name, image)
+		if err != nil {
+			return err
+		}
+		if changed {
+			fmt.Fprintf(c.out, done, name)
+			return nil
+		}
+	}
+}
+
+// watchImage watches the container called name until it runs image, which
+// command began, and reports that it does; false if the Watch ended first. A
+// change that failed, or was dropped, is an error.
+func (r *remoteCluster) watchImage(command, name, image string) (changed bool, err error) {
+	unknown := func(err error) error { return fmt.Errorf("how it ended isn't known: %w", r.fail(err)) }
+	stream, err := r.workloads.Watch(context.Background(), &pb.WorkloadsServiceWatchRequest{})
+	if err != nil {
+		return false, unknown(err)
+	}
+	defer func() { err = errors.Join(err, stream.Close()) }()
+	for {
+		m, err := stream.Receive()
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+		if err != nil {
+			return false, unknown(err)
+		}
+		w := workloadIn(m.GetView(), name)
+		switch change := w.GetImageChange(); {
+		case w == nil:
+			return false, fmt.Errorf("%s was removed", name)
+		case w.GetRunningImage() == image:
+			return true, nil
+		case change.GetState() == pb.ImageChange_STATE_FAILED:
+			return false, fmt.Errorf("%s didn't change: %s", name, change.GetError())
+		case change == nil:
+			return false, fmt.Errorf(`%s didn't change: the cluster's leader did, which drops a download: run "homestead %s %s" again`, name, command, name)
+		}
+	}
 }

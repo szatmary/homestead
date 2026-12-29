@@ -10,10 +10,12 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/bytesize"
+	"github.com/szatmary/homestead/internal/enumword"
 	"github.com/szatmary/homestead/internal/registry"
 )
 
-// The image commands, which call ImagesService: image list and image rm.
+// The image commands, which call ImagesService: image list, image check and
+// image rm.
 
 // listImages is `homestead image list`: a row for each tag of the cluster's
 // registry, with the size of its image, then the registry's size in all,
@@ -45,6 +47,55 @@ func (c *invocation) listImages(args []string) error {
 	}
 	fmt.Fprintf(c.out, "%s in all\n", bytesize.Words(resp.GetTotalBytes()))
 	return nil
+}
+
+// checkImages is `homestead image check`: a row for each container, with
+// whether it runs the image its file's tag names now.
+func (c *invocation) checkImages(args []string) error {
+	if _, err := c.parse("image check", args, NoOperand, noFlags); err != nil {
+		return err
+	}
+	r, err := c.connect()
+	if err != nil {
+		return err
+	}
+	defer r.close()
+	resp, err := r.images.Check(context.Background(), &pb.ImagesServiceCheckRequest{})
+	if err != nil {
+		return r.fail(err)
+	}
+	if len(resp.GetChecks()) == 0 {
+		fmt.Fprintln(c.out, "No containers.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "CONTAINER\tIMAGE\tSTATE")
+	for _, check := range resp.GetChecks() {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", check.GetContainer(), check.GetImage(), checkSummary(check))
+	}
+	return tw.Flush()
+}
+
+// checkSummary is check's state, then, in brackets, the versions it knows of
+// an update, and why it can't tell more.
+func checkSummary(check *pb.ImageCheck) string {
+	var more []string
+	switch was, is := check.GetVersion(), check.GetNewVersion(); {
+	case was != "" && is != "":
+		more = append(more, was+" to "+is)
+	case is != "":
+		more = append(more, "to "+is)
+	case was != "":
+		more = append(more, "from "+was)
+	}
+	if check.GetError() != "" {
+		more = append(more, check.GetError())
+	}
+	summary := enumword.Plain(check.GetState())
+	if len(more) > 0 {
+		summary += " (" + strings.Join(more, "; ") + ")"
+	}
+	return summary
 }
 
 // removeImage is `homestead image rm REPOSITORY:TAG`: it deletes a tag. The

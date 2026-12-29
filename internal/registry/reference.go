@@ -60,10 +60,20 @@ func Canonical(image string) (string, error) {
 		return "", err
 	}
 	separator := ":"
-	if digestPattern.MatchString(ref.tagOrDigest) {
+	if _, ok := DigestIn(image); ok {
 		separator = "@"
 	}
 	return ref.apiHost + "/" + ref.repository + separator + ref.tagOrDigest, nil
+}
+
+// DigestIn returns the digest that image, a fully qualified reference, names;
+// ok is false if it names a tag.
+func DigestIn(image string) (digest string, ok bool) {
+	ref, err := parseReference(image)
+	if err != nil || !digestPattern.MatchString(ref.tagOrDigest) {
+		return "", false
+	}
+	return ref.tagOrDigest, true
 }
 
 // WithDigest returns the reference of the image digest in image's repository:

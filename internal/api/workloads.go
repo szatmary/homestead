@@ -47,6 +47,7 @@ type workloadsService struct {
 	readKept func(ctx context.Context, req *pb.LogReadRequest) (*pb.LogReadResponse, error)
 	log      *slog.Logger   // Config.Log
 	secrets  *recipeSecrets // has a save and a Remove delete no secret in use
+	updates  *imageUpdates  // the changes of the containers' images
 }
 
 // Create stores the container's definition, with the new values of its
@@ -420,28 +421,29 @@ func (s workloadsService) Start(_ context.Context, req *pb.WorkloadsServiceStart
 // setStopped writes whether the container name is stopped, unless its record
 // says so already.
 func (s workloadsService) setStopped(name string, stopped bool) error {
-	return s.changeRun(name, func(w *pb.WorkloadRecord) error {
-		w.Stopped = stopped
+	return changeRun(s.node, name, func(_ records.Workload, rec *pb.WorkloadRecord) error {
+		rec.Stopped = stopped
 		return nil
 	})
 }
 
 // Restart has each node of the container restart its copy, once.
 func (s workloadsService) Restart(_ context.Context, req *pb.WorkloadsServiceRestartRequest) (*pb.WorkloadsServiceRestartResponse, error) {
-	return &pb.WorkloadsServiceRestartResponse{}, s.changeRun(req.GetName(), func(w *pb.WorkloadRecord) error {
-		if w.GetStopped() {
+	return &pb.WorkloadsServiceRestartResponse{}, changeRun(s.node, req.GetName(), func(_ records.Workload, rec *pb.WorkloadRecord) error {
+		if rec.GetStopped() {
 			return connect.Errorf(connect.CodeFailedPrecondition, "%s is stopped", req.GetName())
 		}
-		w.Restarted = records.EncodeStamp(s.node.Stamp())
+		rec.Restarted = records.EncodeStamp(s.node.Stamp())
 		return nil
 	})
 }
 
 // changeRun makes change to the record of the container name, whose
-// definition it leaves, in one step under the node's write lock. One that
-// changes nothing writes nothing.
-func (s workloadsService) changeRun(name string, change func(*pb.WorkloadRecord) error) error {
-	_, err := s.node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
+// definition it leaves, in one step under node's write lock: change is given
+// the container as it is, and its record to edit. One that changes nothing
+// writes nothing.
+func changeRun(node Node, name string, change func(w records.Workload, rec *pb.WorkloadRecord) error) error {
+	_, err := node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
 		w, ok, err := records.WorkloadNamed(st, name)
 		if err != nil {
 			return nil, err
@@ -449,7 +451,7 @@ func (s workloadsService) changeRun(name string, change func(*pb.WorkloadRecord)
 		if !ok {
 			return nil, noContainer(name)
 		}
-		value, err := w.WithRun(change)
+		value, err := w.WithRun(func(rec *pb.WorkloadRecord) error { return change(w, rec) })
 		if err != nil || value == nil {
 			return nil, err
 		}
@@ -539,7 +541,9 @@ func (s workloadsService) List(context.Context, *pb.WorkloadsServiceListRequest)
 // a record of a kind in workloadWakes is stored, and every
 // membership.Interval, which brings the states the nodes report; woken, it
 // authenticates the call's credential again before it reads the view, as
-// NodesService.Watch does, and ends as it does.
+// NodesService.Watch does, and ends as it does. It ends too once another node
+// leads, which alone knows what becomes of the containers' images: the caller
+// calls again, and Forwarder sends the call there.
 func (s workloadsService) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatchRequest, stream pbconnect.WorkloadsServiceWatchServerStream) error {
 	wake, stop := newWaiter(s.node, workloadWakes, false)
 	defer stop()
@@ -561,6 +565,9 @@ func (s workloadsService) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatch
 		if err := authorize(ctx, s.auth, pbconnect.WorkloadsServiceWatchProcedure); err != nil {
 			return err
 		}
+		if _, _, another := s.node.LeaderClient(); another {
+			return nil
+		}
 	}
 }
 
@@ -579,11 +586,13 @@ var workloadWakes = map[store.Kind]bool{
 }
 
 // view returns every container, as this node sees them now: the definitions
-// and the leader's assignments from its store, and the state of each copy on
+// and the leader's assignments from its store, what it knows of their images
+// if it leads (imageUpdates.states), and the state of each copy on
 // its assigned nodes from this node's own report and the latest heartbeats of
 // the others, and of each node's copy of its Cluster folders (copiesOf); and
 // every network folder, with the problems the same reports give.
 func (s workloadsService) view() (*pb.WorkloadsView, error) {
+	images := s.updates.states()
 	st, table := s.node.Store(), s.node.Table()
 	nodeList, err := records.Nodes(st)
 	if err != nil {
@@ -620,6 +629,7 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 		if err != nil {
 			return nil, err
 		}
+		images.show(out, w)
 		// A container the leader has not placed yet has no assignment.
 		if i := slices.IndexFunc(assignments, func(a records.Assignment) bool { return a.Name == w.Name }); i >= 0 {
 			if err := showAssignment(out, assignments[i], nodes, reports); err != nil {
@@ -719,15 +729,20 @@ func workloadOf(w records.Workload) (*pb.Workload, error) {
 	if err != nil {
 		return nil, fmt.Errorf("api: the stored file of container %s, which records.Check passed, cannot be read: %w", w.Name, err)
 	}
-	return &pb.Workload{
-		Name:     w.Name,
-		Version:  w.Version(),
-		File:     string(w.Rec.GetFile()),
-		Fields:   fieldsMessage(f),
-		FileOnly: settingsOf(settings),
-		Ignored:  problemMessages(quadlet.Ignored(w.Rec.GetFile())),
-		Stopped:  w.Rec.GetStopped(),
-	}, nil
+	out := &pb.Workload{
+		Name:      w.Name,
+		Version:   w.Version(),
+		File:      string(w.Rec.GetFile()),
+		Fields:    fieldsMessage(f),
+		FileOnly:  settingsOf(settings),
+		Ignored:   problemMessages(quadlet.Ignored(w.Rec.GetFile())),
+		Stopped:   w.Rec.GetStopped(),
+		CanGoBack: w.PreviousImage() != "",
+	}
+	if _, pinned := pinnedTo(w); pinned {
+		out.RunningImage = w.RunImage()
+	}
+	return out, nil
 }
 
 // nodeReports is what the nodes say of their containers at one moment.

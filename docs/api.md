@@ -205,6 +205,7 @@ its copy in charge moves; their message says why.
 | ------------------------ | ------ | -------------------------------------------------------------------------------- |
 | `ImagesService/List`     | read   | Lists the registry's tags, size, copies and recipes, and other images in use.    |
 | `ImagesService/Remove`   | write  | Deletes a tag; what its image alone used is freed an hour after the last push.   |
+| `ImagesService/Check`    | read   | Asks the registries which containers have a newer image. Downloads none.         |
 | `ImagesService/ListOld`  | read   | Lists the images nothing uses, on each connected node and in the registry.       |
 | `ImagesService/RemoveOld` | write | Deletes images nothing uses from a node.                                         |
 | `ImagesService/RemoveOldTags` | write | Deletes tags nothing uses from the registry, but never the latest.          |
@@ -243,6 +244,8 @@ A container's file, and its `[Homestead]` keys: [Containers](containers.md).
 | `WorkloadsService/Stop`           | write  | Stops every copy of a container until Start, through reboots and edits.                  |
 | `WorkloadsService/Start`          | write  | Starts a stopped container again.                                                        |
 | `WorkloadsService/Restart`        | write  | Restarts each copy of a container once. Refused while it is stopped.                     |
+| `WorkloadsService/UpdateImage`    | write  | Begins to run the image a container's tag names now, once its nodes have it.             |
+| `WorkloadsService/GoBack`         | write  | Begins to run the image a container ran before its last UpdateImage or GoBack.           |
 | `WorkloadsService/Move`           | write  | Moves a container's copy off a disconnected node.                                        |
 | `WorkloadsService/FieldsFromFile` | read   | Reads a container file into fields.                                                      |
 | `WorkloadsService/FileFromFields` | read   | Writes the container file for those fields.                                              |

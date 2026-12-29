@@ -27,6 +27,8 @@ var writeCalls = map[string]map[string]any{
 	"start_container":       {"name": "app1"},
 	"stop_container":        {"name": "app1"},
 	"restart_container":     {"name": "app1"},
+	"update_image":          {"name": "app1"},
+	"go_back_image":         {"name": "app1"},
 	"move_container":        {"name": "app1", "node": "node-b"},
 	"remove_container":      {"name": "app1"},
 	"build_recipe":          {"name": "team/app"},
@@ -49,6 +51,8 @@ func TestWriteToolsHints(t *testing.T) {
 		"start_container":       {again: true, outside: true},
 		"stop_container":        {destroys: true, again: true},
 		"restart_container":     {destroys: true, outside: true},
+		"update_image":          {destroys: true, again: true, outside: true},
+		"go_back_image":         {destroys: true, outside: true},
 		"move_container":        {destroys: true, again: true, outside: true},
 		"remove_container":      {destroys: true, again: true, person: true},
 		"build_recipe":          {outside: true},
@@ -284,6 +288,15 @@ func TestContainerCommands(t *testing.T) {
 	}
 	if req := only[*pb.WorkloadsServiceRestartRequest](t, c, s, "restart_container", writeCalls["restart_container"]); req.GetName() != "app1" {
 		t.Errorf("restart_container asked for %v", req)
+	}
+	if req := only[*pb.WorkloadsServiceUpdateImageRequest](t, c, s, "update_image", writeCalls["update_image"]); req.GetName() != "app1" {
+		t.Errorf("update_image asked for %v", req)
+	}
+	if req := only[*pb.WorkloadsServiceGoBackRequest](t, c, s, "go_back_image", writeCalls["go_back_image"]); req.GetName() != "app1" {
+		t.Errorf("go_back_image asked for %v", req)
+	}
+	if done := answer[doneOut](t, s, "update_image", writeCalls["update_image"]).Done; !strings.Contains(done, "registry.example/app1@sha256:22") {
+		t.Errorf("update_image says %q, want the image it downloads", done)
 	}
 	if req := only[*pb.WorkloadsServiceMoveRequest](t, c, s, "move_container", writeCalls["move_container"]); req.GetName() != "app1" || req.GetNodeId() != idB {
 		t.Errorf("move_container asked for %v", req)

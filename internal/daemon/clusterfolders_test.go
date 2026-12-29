@@ -594,6 +594,50 @@ func TestServicesAreToldTheClusterFolders(t *testing.T) {
 	}
 }
 
+// The services are told the images of the cluster's registry that containers
+// run by their digest or can go back to: by a pin that counts, or by the file.
+// A digest that the registry can't hold isn't told, as the services would
+// refuse the call.
+func TestServicesAreToldThePinnedImages(t *testing.T) {
+	core, _ := bootstrapped(t, clock.NewFake(start))
+	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
+	const app = "registry.homestead.internal/team/app"
+	write := func(name, image string, pin *pb.ImagePin) {
+		t.Helper()
+		writeWorkload(t, core, name, []byte("[Container]\nImage="+image+"\n"))
+		w := workloadNamed(t, core, name)
+		value, err := w.WithRun(func(rec *pb.WorkloadRecord) error {
+			rec.Pin = pin
+			rec.Stopped = true
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := core.Write(records.WorkloadKey(name), value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("app1", app+":latest", &pb.ImagePin{Image: app + ":latest", Digest: digest("b"), Previous: digest("a")})
+	write("app2", app+":latest", &pb.ImagePin{Image: app + ":latest", Digest: digest("b")})
+	write("app3", app+":2", &pb.ImagePin{Image: app + ":1", Digest: digest("c")}) // the pin doesn't count
+	write("app4", app+"@"+digest("d"), nil)
+	write("app5", app+"@sha256:ab", nil)
+	write("app6", "registry.example.com/team/app:1", &pb.ImagePin{Image: "registry.example.com/team/app:1", Digest: digest("e")})
+	services := &clusterFoldersServices{}
+	serveClusterFoldersServices(t, core, services)
+	if err := core.feedServices(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range services.last(t).GetPinnedImages() {
+		got = append(got, p.GetRepository()+"@"+p.GetDigest())
+	}
+	if want := []string{"team/app@" + digest("a"), "team/app@" + digest("b"), "team/app@" + digest("d")}; !slices.Equal(got, want) {
+		t.Errorf("the services were told the pinned images %q, want %q", got, want)
+	}
+}
+
 // A Cluster folder whose copy in charge the records name on a node that
 // keeps no copy, as one made a worker since, isn't told the services,
 // which would refuse it: the leader moves its charge first. Nor is one

@@ -939,7 +939,8 @@ message NetworkFoldersServiceRemoveResponse {}
 // registry.homestead.internal/<repository>:<tag>. The answering node reads them
 // from the registry's copy in charge. List and Remove are Unavailable while
 // that copy doesn't answer, as while its charge moves, their message saying
-// why: try again.
+// why: try again. Check asks whichever registries the containers' images are
+// in, and that one's failure is in its answer.
 service ImagesService {
   // List lists every tag of every repository, sorted by repository, then the
   // latest pushed first: the first of a repository is its latest image. It
@@ -950,19 +951,21 @@ service ImagesService {
   // elsewhere. Access: read.
   rpc List(ImagesServiceListRequest) returns (ImagesServiceListResponse);
   // Remove deletes a tag. The space its image alone used is freed an hour
-  // after the last push: the registry deletes what no tag names once
-  // nothing has been written to it for an hour, as a push under way names
-  // its layers only once they are all up. Access: write. InvalidArgument
-  // for a repository or tag that breaks the registry's grammar; NotFound
-  // when the repository has no such tag.
+  // after the last push: the registry deletes what no tag names, and no
+  // container runs by its digest or can go back to, once nothing has been
+  // written to it for an hour, as a push under way names its layers only
+  // once they are all up. Access: write. InvalidArgument for a repository or
+  // tag that breaks the registry's grammar; NotFound when the repository has
+  // no such tag.
   rpc Remove(ImagesServiceRemoveRequest) returns (ImagesServiceRemoveResponse);
   // ListOld lists the old images that take space: on each connected node,
   // the images Podman keeps there that no container on the node was made
-  // from, running or not, that no container's definition names, and that
-  // aren't Homestead's own; and in the registry, the tags that aren't their
-  // repository's latest, and that no container's definition names. Access:
-  // read. What can't be listed says why in the answer, and hides nothing
-  // else.
+  // from, running or not, that no container runs or can go back to, that no
+  // update under way downloads, and that aren't Homestead's own; and in the
+  // registry, the tags that aren't their repository's latest, that no
+  // container's definition names, and that no container runs or can go back
+  // to. The leader answers, as it runs the updates. Access: read. What can't
+  // be listed says why in the answer, and hides nothing else.
   rpc ListOld(ImagesServiceListOldRequest) returns (ImagesServiceListOldResponse);
   // RemoveOld deletes old images from a node, each checked again as ListOld
   // lists them. One the node doesn't have is passed over, and named in the
@@ -980,6 +983,41 @@ service ImagesService {
   // InvalidArgument when no tag is given; Unavailable as Remove's. After that
   // or any other error, those before it may be deleted.
   rpc RemoveOldTags(ImagesServiceRemoveOldTagsRequest) returns (ImagesServiceRemoveOldTagsResponse);
+  // Check finds which containers have a newer image: it asks each registry
+  // which image the containers' tags name now, and each connected node which
+  // its containers run. It downloads no image. The leader answers, and keeps
+  // the answer in memory, as Workload.image_check, until the next. What
+  // can't be told of a container says why, and hides nothing else. Access:
+  // read.
+  rpc Check(ImagesServiceCheckRequest) returns (ImagesServiceCheckResponse);
+}
+
+// ImageCheck is whether a container runs the image its file's tag names now.
+message ImageCheck {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_CURRENT = 1; // every copy that answered runs it
+    STATE_UPDATE_AVAILABLE = 2; // the tag names another image: WorkloadsService.UpdateImage gets it
+    STATE_FIXED = 3; // the file names a digest, which never changes
+    STATE_UNKNOWN = 4; // error says why
+  }
+  string container = 1;
+  string image = 2; // as its file names it
+  State state = 3; // never UNSPECIFIED
+  // With UPDATE_AVAILABLE, the versions that the makers of the image it runs
+  // and of the new one labelled them with; each empty if they didn't.
+  string version = 4;
+  string new_version = 5;
+  // Why the state is UNKNOWN, or, with UPDATE_AVAILABLE, why a version
+  // couldn't be read; in a few words. Empty otherwise.
+  string error = 6;
+  google.protobuf.Timestamp checked_at = 7;
+}
+
+message ImagesServiceCheckRequest {}
+
+message ImagesServiceCheckResponse {
+  repeated ImageCheck checks = 1; // one for each container, by its name
 }
 
 // Image is a tag of a repository in the cluster's registry, and the image it
@@ -1083,11 +1121,11 @@ message ImagesServiceRemoveOldTagsResponse {
 // the file is made; what is stored is always a file. A definition that breaks a
 // rule, or a name that does, is InvalidArgument, and its message lists each
 // problem as "line N: ..." (a problem of the file as a whole has no line).
-// Create, Update, Remove, Stop, Start, Restart and Move write to the cluster,
-// and need write access, whatever the credential: while the cluster is open
-// (see above), they are allowed with no credential, and so is anyone on the
-// network who can reach a node to run any container as root on every node that
-// can run one.
+// Create, Update, Remove, Stop, Start, Restart, Move, UpdateImage and GoBack
+// write to the cluster, and need write access, whatever the credential: while
+// the cluster is open (see above), they are allowed with no credential, and so
+// is anyone on the network who can reach a node to run any container as root
+// on every node that can run one.
 service WorkloadsService {
   // Create stores a new container, which the leader then places: the nodes
   // its assignment names run its copies, and the new values of its secrets,
@@ -1137,6 +1175,28 @@ service WorkloadsService {
   // away when that is back. Access: write. NotFound when no container has the
   // name; FailedPrecondition, "X is stopped", when it is.
   rpc Restart(WorkloadsServiceRestartRequest) returns (WorkloadsServiceRestartResponse);
+  // UpdateImage has a container run the image its file's tag names now, on
+  // every node, a later one too, until the next update. It returns once that
+  // has begun: each connected node that has the container downloads the image
+  // while the old one runs, and once all have it, each restarts its copy with
+  // it. A node that is away gets it when it is back, and a stopped container
+  // stays stopped. If a download fails, nothing changes, and
+  // Workload.image_change says why. A change of leader drops an update that
+  // still downloads, and nothing changes: call again. The file stays as it
+  // is; one that comes to name another image runs that. Access: write.
+  // NotFound when no container has the name; FailedPrecondition, "up to
+  // date"; "updating", while an UpdateImage or a GoBack is under way; or "its
+  // file names a digest"; Unavailable, saying why, when the registry or a
+  // connected node of the container's doesn't answer.
+  rpc UpdateImage(WorkloadsServiceUpdateImageRequest) returns (WorkloadsServiceUpdateImageResponse);
+  // GoBack has a container run the image it ran before its last UpdateImage
+  // or GoBack, by the same steps: called twice, it ends where it began. It
+  // restores the image alone, and not what the app changed in its folders.
+  // Access: write. NotFound and "updating" as UpdateImage's;
+  // FailedPrecondition, "nothing to go back to", when its image was never
+  // updated, when its file names another image since, or when no copy ran as
+  // it was first updated.
+  rpc GoBack(WorkloadsServiceGoBackRequest) returns (WorkloadsServiceGoBackResponse);
   // Move takes the copy of a container with Failover=stay off a node that
   // is disconnected, and places it on another node, as the placement rule
   // picks it; the old node removes its copy when it is back. Access: write.
@@ -1163,14 +1223,17 @@ service WorkloadsService {
   // the image names no registry host and repository; FailedPrecondition,
   // saying why, when its registry can't be read.
   rpc ImageFolders(WorkloadsServiceImageFoldersRequest) returns (WorkloadsServiceImageFoldersResponse);
-  // List returns every container, ordered by name. Access: read.
+  // List returns every container, ordered by name. The leader answers, or,
+  // while none is known, the node called, without what the leader alone
+  // knows: image_change and image_check. Access: read.
   rpc List(WorkloadsServiceListRequest) returns (WorkloadsServiceListResponse);
   // Watch streams the containers and the network folders: the first message is
   // the whole view, and each later one the whole view again, sent only when it
   // differs from the last one sent. It is checked every few seconds and as a
-  // container, a node, a token or a session is stored. Access: read. Like
-  // NodesService's, the stream may end at any time, and the caller calls Watch
-  // again.
+  // container, a node, a token or a session is stored. The leader answers, as
+  // it does List, and the stream ends once another node leads. Access: read.
+  // Like NodesService's, the stream may end at any time, and the caller calls
+  // Watch again.
   rpc Watch(WorkloadsServiceWatchRequest) returns (stream WorkloadsServiceWatchResponse);
   // Logs streams what a container prints, and what Podman says as it runs it,
   // from one of the nodes it is assigned to, or from all of them. First come
@@ -1383,6 +1446,29 @@ message Workload {
   // Stop was called, and Start not since: no copy is to run. A row still says
   // RUNNING until its node has stopped the copy.
   bool stopped = 16;
+  // The image an UpdateImage or a GoBack had it run, by its digest, as
+  // "docker.io/library/busybox@sha256:<hex>"; empty if none did since its file
+  // named its image: its nodes then run what the tag named as each
+  // downloaded it.
+  string running_image = 17;
+  bool can_go_back = 18; // GoBack has an image to go back to
+  // The UpdateImage or GoBack under way, or the last one, if it failed;
+  // unset otherwise. The leader keeps it in memory.
+  ImageChange image_change = 19;
+  // What the last ImagesService.Check found, which the leader keeps in
+  // memory; unset if none ran since the container's image changed.
+  ImageCheck image_check = 20;
+}
+
+// ImageChange is an UpdateImage or a GoBack that isn't done.
+message ImageChange {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_DOWNLOADING = 1; // nodes download the image; the container runs as before
+    STATE_FAILED = 2; // nothing changed; error says why
+  }
+  State state = 1; // never UNSPECIFIED
+  string error = 2; // in a few words; empty unless FAILED
 }
 
 // ClusterCopy is one node's copy of one of a container's Cluster folders.
@@ -1514,6 +1600,22 @@ message WorkloadsServiceRestartRequest {
 }
 
 message WorkloadsServiceRestartResponse {}
+
+message WorkloadsServiceUpdateImageRequest {
+  string name = 1;
+}
+
+message WorkloadsServiceUpdateImageResponse {
+  string image = 1; // what Workload.running_image is once the update is done
+}
+
+message WorkloadsServiceGoBackRequest {
+  string name = 1;
+}
+
+message WorkloadsServiceGoBackResponse {
+  string image = 1; // what Workload.running_image is once it is done
+}
 
 message WorkloadsServiceMoveRequest {
   string name = 1; // the container's name

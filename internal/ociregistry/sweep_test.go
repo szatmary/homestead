@@ -12,9 +12,9 @@ import (
 )
 
 // sweep runs s's sweep, failing the test when it fails.
-func sweep(t *testing.T, s *Server) {
+func sweep(t *testing.T, s *Server, pinned ...Pinned) {
 	t.Helper()
-	if err := s.Sweep(t.Context()); err != nil {
+	if err := s.Sweep(t.Context(), pinned); err != nil {
 		t.Fatalf("Sweep: %v", err)
 	}
 }
@@ -114,6 +114,38 @@ func TestSweepDeletesWhatNoTagNamesAfterAnHour(t *testing.T) {
 	}
 }
 
+// An image that is pinned is kept, though its tag names another now, with the
+// images its index names; and goes once it isn't pinned. A pinned image that
+// the registry doesn't have, and one of a repository it doesn't have, stop no
+// sweep.
+func TestSweepKeepsPinnedImages(t *testing.T) {
+	clk := clock.NewFake(time.Now())
+	r, s := serve(t, dirFiles(t.TempDir()), clk)
+	config, layer := []byte(`{"image":"old"}`), []byte("the old image's layer")
+	r.pushBlob("team/app", config)
+	r.pushBlob("team/app", layer)
+	child := manifestOf(config, layer)
+	resp, body := r.putManifest("team/app", sha(child), registry.OCIManifest, child)
+	wantStatus(t, resp, body, http.StatusCreated)
+	index := indexOf(child)
+	resp, body = r.putManifest("team/app", "latest", registry.OCIIndex, index)
+	wantStatus(t, resp, body, http.StatusCreated)
+	r.pushImage("team/app", "latest", []byte(`{"image":"new"}`))
+
+	gone := sha([]byte("an image deleted by its digest"))
+	clk.Advance(BlobGrace + time.Minute)
+	sweep(t, s, Pinned{"team/app", sha(index)}, Pinned{"team/app", gone}, Pinned{"team/gone", gone})
+	r.wantManifest("team/app", sha(index))
+	r.wantManifest("team/app", sha(child))
+	r.wantBlob("team/app", config)
+	r.wantBlob("team/app", layer)
+
+	sweep(t, s, Pinned{"team/other", sha(index)})
+	r.wantGone("/v2/team/app/manifests/"+sha(index), "MANIFEST_UNKNOWN")
+	r.wantGone("/v2/team/app/blobs/"+sha(layer), "BLOB_UNKNOWN")
+	r.wantManifest("team/app", "latest")
+}
+
 // A push of an index puts the manifests it names before the index, and its
 // blobs may be old ones, which nothing named for a while.
 func TestSweepKeepsWhatANewManifestNames(t *testing.T) {
@@ -153,7 +185,7 @@ func TestSweepRefusesATagWithoutItsManifest(t *testing.T) {
 	}
 
 	clk.Advance(BlobGrace + time.Minute)
-	if err := s.Sweep(t.Context()); err == nil {
+	if err := s.Sweep(t.Context(), nil); err == nil {
 		t.Fatal("Sweep passed a tag without its manifest")
 	}
 	r.wantBlob("team/app", config)

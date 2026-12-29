@@ -25,14 +25,14 @@
 //   - containers.go: list_containers, get_container and
 //     check_container_file;
 //   - logs.go: container_logs;
-//   - cluster.go: list_network_folders, list_secrets, list_images and
-//     list_old_images;
+//   - cluster.go: list_network_folders, list_secrets, list_images,
+//     list_old_images and check_images;
 //   - recipes.go: list_recipes, list_recipe_files, read_recipe_file and
 //     build_log, and how a build is followed for a while;
 //   - writes.go: how a tool that writes is described;
 //   - writecontainers.go: create_container, update_container,
-//     start_container, stop_container, restart_container, move_container and
-//     remove_container;
+//     start_container, stop_container, restart_container, update_image,
+//     go_back_image, move_container and remove_container;
 //   - writerecipes.go: build_recipe, deploy_recipe, cancel_build and
 //     create_recipe;
 //   - writecluster.go: update_node, share_device, unshare_device,

@@ -59,6 +59,10 @@ type Policy struct {
 	// decide or to know, so only the leader can serve it: a node that does not lead
 	// forwards it (Forwarder).
 	Mutates bool
+	// LeaderKnows says the leader's answer says more than another node's: a
+	// node that does not lead forwards the call while it knows the leader, and
+	// serves it from its store otherwise (Forwarder).
+	LeaderKnows bool
 	// MakesToken says the call issues an API token, or adds an SSH key, so it is
 	// refused while the cluster is open, not allowed as every other call is then:
 	// setting the first password revokes no token, so one made while anyone could
@@ -113,10 +117,12 @@ var Policies = map[string]Policy{
 
 	// The registry's copy in charge takes an image's deletion from any node
 	// that holds the store: it changes the registry's folder, not the store.
-	// Old images are deleted by what the leader knows the containers name.
+	// The leader runs the changes of the containers' images, and so knows what
+	// old images are, and keeps what a check found.
 	pbconnect.ImagesServiceListProcedure:          {Access: AccessRead},
+	pbconnect.ImagesServiceCheckProcedure:         {Access: AccessRead, Mutates: true},
 	pbconnect.ImagesServiceRemoveProcedure:        {Access: AccessWrite},
-	pbconnect.ImagesServiceListOldProcedure:       {Access: AccessRead},
+	pbconnect.ImagesServiceListOldProcedure:       {Access: AccessRead, Mutates: true},
 	pbconnect.ImagesServiceRemoveOldProcedure:     {Access: AccessWrite, Mutates: true},
 	pbconnect.ImagesServiceRemoveOldTagsProcedure: {Access: AccessWrite, Mutates: true},
 
@@ -141,10 +147,12 @@ var Policies = map[string]Policy{
 	pbconnect.WorkloadsServiceStartProcedure:          {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceRestartProcedure:        {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceMoveProcedure:           {Access: AccessWrite, Mutates: true},
+	pbconnect.WorkloadsServiceUpdateImageProcedure:    {Access: AccessWrite, Mutates: true},
+	pbconnect.WorkloadsServiceGoBackProcedure:         {Access: AccessWrite, Mutates: true},
 	pbconnect.WorkloadsServiceFieldsFromFileProcedure: {Access: AccessRead},
 	pbconnect.WorkloadsServiceFileFromFieldsProcedure: {Access: AccessRead},
 	pbconnect.WorkloadsServiceImageFoldersProcedure:   {Access: AccessWrite},
-	pbconnect.WorkloadsServiceListProcedure:           {Access: AccessRead},
-	pbconnect.WorkloadsServiceWatchProcedure:          {Access: AccessRead},
+	pbconnect.WorkloadsServiceListProcedure:           {Access: AccessRead, LeaderKnows: true},
+	pbconnect.WorkloadsServiceWatchProcedure:          {Access: AccessRead, LeaderKnows: true},
 	pbconnect.WorkloadsServiceLogsProcedure:           {Access: AccessRead},
 }

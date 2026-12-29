@@ -8,12 +8,20 @@ import (
 	"time"
 )
 
+// Pinned is an image that a sweep keeps, though no tag names it: one a
+// container runs by its digest, or can go back to.
+type Pinned struct {
+	Repository string // as CheckName takes it
+	Digest     string // of its manifest or index, as CheckDigest takes it
+}
+
 // Sweep deletes the uploads UploadGrace after their last write, and, once
 // nothing has been written for BlobGrace (recent), what nothing names:
-//   - the manifests no tag reaches, and the blobs no kept manifest names;
+//   - the manifests that neither a tag nor pinned reaches, and the blobs no
+//     kept manifest names;
 //   - the repositories left with neither tags nor manifests;
 //   - the temporary files a failure left.
-func (s *Server) Sweep(ctx context.Context) error {
+func (s *Server) Sweep(ctx context.Context, pinned []Pinned) error {
 	s.named.Lock()
 	defer s.named.Unlock()
 	w := &sweeping{s: s, ctx: ctx, now: s.clock.Now(), blobs: map[digest]bool{}}
@@ -23,7 +31,7 @@ func (s *Server) Sweep(ctx context.Context) error {
 	}
 	blobs := 0
 	if !recent {
-		if blobs, err = w.sweepUnnamed(); err != nil {
+		if blobs, err = w.sweepUnnamed(pinned); err != nil {
 			return err
 		}
 	}
@@ -91,7 +99,7 @@ func (w *sweeping) recent() (bool, error) {
 
 // sweepUnnamed deletes what nothing names, as Sweep says, and returns how
 // many blobs it deleted.
-func (w *sweeping) sweepUnnamed() (int, error) {
+func (w *sweeping) sweepUnnamed(pinned []Pinned) (int, error) {
 	repos, err := w.s.repositories()
 	if err != nil {
 		return 0, err
@@ -103,7 +111,7 @@ func (w *sweeping) sweepUnnamed() (int, error) {
 		if err := w.ctx.Err(); err != nil {
 			return 0, err
 		}
-		if kept[i], err = w.mark(repo); err != nil {
+		if kept[i], err = w.mark(repo, pinned); err != nil {
 			return 0, fmt.Errorf("sweeping the registry: %s: %w", repo.name, err)
 		}
 	}
@@ -124,25 +132,25 @@ func (w *sweeping) sweepUnnamed() (int, error) {
 	return blobs, nil
 }
 
-// mark returns the manifests of repo that are kept, those a tag reaches,
-// with the manifests they name, and marks the blobs they name, their own
-// bytes too.
-func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
+// mark returns the manifests of repo that are kept, those a tag or an image
+// of pinned reaches, with the manifests they name, and marks the blobs they
+// name, their own bytes too.
+func (w *sweeping) mark(repo repository, pinned []Pinned) (map[digest]bool, error) {
 	tags, err := w.s.tags(repo)
 	if err != nil {
 		return nil, err
 	}
 	kept := map[digest]bool{}
-	var keep func(d digest, child bool) error
-	keep = func(d digest, child bool) error {
+	var keep func(d digest, mayBeGone bool) error
+	keep = func(d digest, mayBeGone bool) error {
 		if kept[d] {
 			return nil
 		}
 		mediaType, err := w.s.readFile(repo.manifestLink(d))
-		if errors.Is(err, fs.ErrNotExist) && child {
-			// An index may name a manifest since deleted by its digest:
-			// nothing of it is left to keep. A tag's manifest goes only
-			// after the tag.
+		if errors.Is(err, fs.ErrNotExist) && mayBeGone {
+			// An index may name a manifest since deleted by its digest, and
+			// so may a container: nothing of it is left to keep. A tag's
+			// manifest goes only after the tag.
 			return nil
 		}
 		if err != nil {
@@ -174,6 +182,18 @@ func (w *sweeping) mark(repo repository) (map[digest]bool, error) {
 			return nil, err
 		}
 		if err := keep(d, false); err != nil {
+			return nil, err
+		}
+	}
+	for _, p := range pinned {
+		if p.Repository != repo.name {
+			continue
+		}
+		d, err := parseDigest(p.Digest)
+		if err != nil {
+			return nil, fmt.Errorf("a pinned image: %w", err)
+		}
+		if err := keep(d, true); err != nil {
 			return nil, err
 		}
 	}

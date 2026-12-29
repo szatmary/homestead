@@ -24,16 +24,51 @@ homestead workload list
 - The file's name is the container's name: lowercase letters, digits and
   `-`. A browser's second download, `app1 (1).container`, is refused: rename
   it first.
-- To change a container, edit its file and add it again. **Download** on the
-  container's page gives the file as stored.
-- `add` replaces what is stored, also a change made since you downloaded the
-  file.
+- To change a container, print its file, edit it and add it again:
+  `homestead workload file app1 > app1.container`. Its first line,
+  `# homestead: version ...`, isn't stored: with it, `add` replaces the
+  container only if nothing changed it since. Leave it in.
+- A file without that line, as **Download** on the container's page gives
+  it, replaces a container only with `--replace`, also a change made since
+  you downloaded it.
 - Set each secret the file names first: `homestead secret set NAME` reads the
   value from standard input. A file that names a secret, network folder or
   shared device that doesn't exist is refused.
 - A secret that the new file leaves out is deleted, if nothing else names it.
 - `homestead workload remove app1` keeps its folders and secrets for a
   container of the same name. **Remove** on its page can delete them too.
+
+## Updating an image
+
+A node downloads an image once. When its tag, such as `latest`, names a newer
+one, your container runs the old one until you update it. Nothing updates by
+itself.
+
+```sh
+homestead image check
+homestead workload update app1
+homestead workload back app1
+```
+
+- `image check` asks each registry, and each connected node, and lists every
+  container as `current`, `update available`, `fixed` (its file names a
+  digest, which never changes) or `unknown`, with the reason. It gives the
+  versions where the image's makers labelled them.
+- `workload update` has every connected node of the container download the
+  image while the old one runs, and restarts the copies once all have it. A
+  node that is away gets it when it is back. If a download fails, nothing
+  changes, and the command says why.
+- From then on every node runs that same image, until the next update.
+  Without an update, a node runs what the tag named as it downloaded it, and
+  two nodes may differ.
+- `workload back` returns to the image from before the last update; called
+  again, to the newer one. One previous image is kept. **It doesn't undo what
+  the new version did to the app's data**: an app that changed its database
+  may not start on the old image. Copy its folders first.
+- A container that was stopped at its first update has no image to go back to.
+- The file doesn't change. To run another tag, edit `Image=`: that drops the
+  updated image, and the one before it.
+- A change of leader drops an update that still downloads. Run it again.
 
 ## `[Homestead]` keys
 

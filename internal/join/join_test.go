@@ -68,6 +68,9 @@ func (noRegistry) Platforms(context.Context, string) ([]registry.Platform, error
 	return nil, errNoNetwork
 }
 
+func (noRegistry) Digest(context.Context, string) (string, error)  { return "", errNoNetwork }
+func (noRegistry) Version(context.Context, string) (string, error) { return "", errNoNetwork }
+
 func (noRegistry) Folders(context.Context, string) ([]string, error) { return nil, errNoNetwork }
 
 // newLeader returns a new cluster's first node, closed when the test ends,

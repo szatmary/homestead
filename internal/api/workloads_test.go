@@ -75,6 +75,12 @@ type fakeNode struct {
 	events   []string          // "put <secret>" for each value put, "write <kind>/<id> ..." for each write, in order; under mu
 	reportMu sync.Mutex
 	report   membership.Report
+
+	images  *imagesFake
+	updates *imageUpdates   // which every service of the node shares
+	work    sync.WaitGroup  // what WhileLeading runs
+	leading context.Context // ends as the node stops leading, by lose
+	lose    context.CancelFunc
 }
 
 func newFakeNode(t *testing.T) *fakeNode {
@@ -85,7 +91,13 @@ func newFakeNode(t *testing.T) *fakeNode {
 	}
 	t.Cleanup(func() { st.Close() })
 	id, clk := uuid.New(), clock.NewFake(start)
-	n := &fakeNode{id: id, st: st, stamp: hlc.New(id, clk, hlc.Stamp{}), clk: clk, kv: map[string][]byte{}}
+	n := &fakeNode{id: id, st: st, stamp: hlc.New(id, clk, hlc.Stamp{}), clk: clk, kv: map[string][]byte{}, images: newImagesFake()}
+	n.updates = newTestUpdates(n)
+	n.leading, n.lose = context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		n.lose()
+		n.work.Wait()
+	})
 	n.table = membership.NewTable(id, clk, func(uuid.UUID) (pb.Priority, bool) { return pb.Priority_PRIORITY_NORMAL, true }, nodeinfo.NewHistory())
 	n.addNode(t, id, "self", pb.NodeState_NODE_STATE_APPROVED)
 	return n
@@ -109,9 +121,26 @@ func (n *fakeNode) setReport(r membership.Report) {
 }
 
 func (n *fakeNode) HoldsStore() bool          { return true }
-func (n *fakeNode) IsLeader() bool            { return true }
+func (n *fakeNode) IsLeader() bool            { return n.leading.Err() == nil }
 func (n *fakeNode) Leader() (uuid.UUID, bool) { return n.id, true }
 func (n *fakeNode) Eligible() bool            { return true }
+
+// LeaderClient knows another leader once this node leads no more.
+func (n *fakeNode) LeaderClient() (*http.Client, string, bool) {
+	if n.IsLeader() {
+		return nil, "", false
+	}
+	return http.DefaultClient, "https://node-b.example.com", true
+}
+
+func (n *fakeNode) WhileLeading(work func(context.Context)) error {
+	if !n.IsLeader() {
+		return errNotLeading
+	}
+	n.work.Go(func() { work(n.leading) })
+	return nil
+}
+
 func (n *fakeNode) Write(k store.Key, v []byte) error {
 	_, err := n.WriteIf(k, v, nil)
 	return err
@@ -143,6 +172,9 @@ func (n *fakeNode) writeIf(r store.Record, cond func(store.Record, bool) error) 
 func (n *fakeNode) WriteRecords(next func(*store.Store) ([]store.Record, error)) ([]hlc.Stamp, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if !n.IsLeader() {
+		return nil, errNotLeading
+	}
 	recs, err := next(n.st)
 	if err != nil || len(recs) == 0 {
 		return nil, err
@@ -266,7 +298,7 @@ func (n *fakeNode) hear(peer uuid.UUID, report membership.Report) {
 
 func (n *fakeNode) service(t *testing.T) workloadsService {
 	t.Helper()
-	return workloadsService{node: n, auth: auth.NewService(openNode{n}, n.clk), dataDirs: []string{"/var/lib/homestead"}}
+	return workloadsService{node: n, auth: auth.NewService(openNode{n}, n.clk), dataDirs: []string{"/var/lib/homestead"}, updates: n.updates}
 }
 
 // openNode is the node an auth.Service runs on: a cluster with no password.
@@ -1319,6 +1351,25 @@ func TestWatchSendsOnWorkloadWrite(t *testing.T) {
 	n.clk.Advance(membership.Interval)
 	if v := receive(); v.GetWorkloads()[0].GetNodes()[0].GetState() != pb.WorkloadState_WORKLOAD_STATE_RUNNING {
 		t.Fatalf("the view after the node reported = %v, want hello running on this node", v)
+	}
+}
+
+// Watch ends, with no error, once another node leads.
+func TestWatchEndsOnceAnotherNodeLeads(t *testing.T) {
+	n := newFakeNode(t)
+	client, _ := serve(t, n)
+	stream, err := client.Watch(t.Context(), &pb.WorkloadsServiceWatchRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	if _, err := stream.Receive(); err != nil {
+		t.Fatal(err)
+	}
+	n.lose()
+	n.clk.Advance(membership.Interval)
+	if m, err := stream.Receive(); !errors.Is(err, io.EOF) {
+		t.Errorf("once another node leads, Watch gives %v, %v; want its end", m, err)
 	}
 }
 

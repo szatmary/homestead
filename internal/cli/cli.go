@@ -112,14 +112,21 @@ Remote commands call the cluster's API with the token that login saves.
   homestead secret set NAME            store the value read from standard input
   homestead secret list                list the secrets' names
   homestead secret rm NAME             delete a secret
-  homestead workload add FILE          run the container a quadlet .container file
+  homestead workload add FILE [--replace]
+                                       run the container a quadlet .container file
                                        defines, on the nodes its [Homestead] section
-                                       allows; replaces one of the same name
+                                       allows. A file workload file printed replaces
+                                       its container, unless that changed since; any
+                                       other replaces one only with --replace
+  homestead workload file NAME         print a container's file, to edit and add
   homestead workload list              list the containers, with their state on each node
   homestead workload remove NAME       stop and remove a container on the nodes that run it
   homestead workload stop NAME         stop a container on every node, until workload start
   homestead workload start NAME        start a stopped container again
   homestead workload restart NAME      restart each copy of a container
+  homestead workload update NAME       download the image the container's tag names now
+                                       to its nodes, then run it
+  homestead workload back NAME         run the image from before the last update or back
   homestead folder list                list the network folders, with the ID that
                                        NetworkFolder= takes, what uses each, and
                                        what keeps nodes from using it
@@ -154,6 +161,7 @@ Remote commands call the cluster's API with the token that login saves.
   homestead recipe rm NAME             delete a recipe; its images stay
   homestead image list                 list the images in the cluster's registry, with
                                        their sizes
+  homestead image check                list which containers have a newer image
   homestead image rm REPOSITORY:TAG    delete an image's tag; the space its image alone
                                        used is freed an hour after the last push
   homestead token create NAME --scope read|write|shell
@@ -356,11 +364,14 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"secret list":      c.listSecrets,
 		"secret rm":        c.removeSecret,
 		"workload add":     c.addWorkload,
+		"workload file":    c.workloadFile,
 		"workload list":    c.listWorkloads,
 		"workload remove":  c.removeWorkload,
 		"workload stop":    c.stopWorkload,
 		"workload start":   c.startWorkload,
 		"workload restart": c.restartWorkload,
+		"workload update":  c.updateWorkload,
+		"workload back":    c.takeBackWorkload,
 		"folder list":      c.listFolders,
 		"folder add":       c.addFolder,
 		"folder set":       c.setFolder,
@@ -376,6 +387,7 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"recipe source":    c.sourceRecipe,
 		"recipe rm":        c.removeRecipe,
 		"image list":       c.listImages,
+		"image check":      c.checkImages,
 		"image rm":         c.removeImage,
 		"token create":     c.createToken,
 		"token list":       c.listTokens,

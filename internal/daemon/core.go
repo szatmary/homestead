@@ -370,6 +370,8 @@ type Core struct {
 
 	// recipeQueue is the builds of recipes that this node runs as it leads.
 	recipeQueue recipeQueue
+	// leadWork is the other work this node does by itself as it leads.
+	leadWork leadWork
 
 	probation   atomic.Int64 // time.Duration, records.Probation of the store
 	probationMu sync.Mutex   // serializes reloadProbation

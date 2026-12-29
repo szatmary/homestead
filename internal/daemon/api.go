@@ -8,6 +8,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/api"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -38,21 +39,47 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 		Port:              c.port,
 		CheckShareFolder:  c.checkShareFolder,
 		BrowseShareFolder: c.browseShareFolder,
-		ImageFolders: func(ctx context.Context, image string) ([]string, error) {
-			ctx, cancel := context.WithTimeout(ctx, registryTimeout)
-			defer cancel()
-			return c.imagesOf(image).Folders(ctx, image)
-		},
-		Logs:             c.logs,
-		OldImages:        c.oldImages,
-		RemoveOldImages:  c.removeOldImages,
-		KeptLogs:         c.readKeptLogs,
-		Registry:         images,
-		Recipes:          apiRecipes{c},
-		HoldsClusterName: c.holdsClusterName.Load,
-		Version:          c.cfg.Version,
-		Log:              c.cfg.Log,
+		ImageFolders:      imageRegistries{c}.Folders,
+		Images:            imageRegistries{c},
+		ImageDigests:      c.imageDigests,
+		PullImage:         c.pullImage,
+		Logs:              c.logs,
+		OldImages:         c.oldImages,
+		RemoveOldImages:   c.removeOldImages,
+		KeptLogs:          c.readKeptLogs,
+		Registry:          images,
+		Recipes:           apiRecipes{c},
+		HoldsClusterName:  c.holdsClusterName.Load,
+		Version:           c.cfg.Version,
+		Log:               c.cfg.Log,
 	})
+}
+
+// imageRegistries reads each image from its registry (imagesOf), within
+// registryTimeout.
+type imageRegistries struct{ core *Core }
+
+func (r imageRegistries) Folders(ctx context.Context, image string) ([]string, error) {
+	return readWithin(ctx, image, r.core.imagesOf(image).Folders)
+}
+
+func (r imageRegistries) Platforms(ctx context.Context, image string) ([]registry.Platform, error) {
+	return readWithin(ctx, image, r.core.imagesOf(image).Platforms)
+}
+
+func (r imageRegistries) Digest(ctx context.Context, image string) (string, error) {
+	return readWithin(ctx, image, r.core.imagesOf(image).Digest)
+}
+
+func (r imageRegistries) Version(ctx context.Context, image string) (string, error) {
+	return readWithin(ctx, image, r.core.imagesOf(image).Version)
+}
+
+// readWithin reads image with read, within registryTimeout.
+func readWithin[T any](ctx context.Context, image string, read func(context.Context, string) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, registryTimeout)
+	defer cancel()
+	return read(ctx, image)
 }
 
 // apiNode is this node as the public API runs on it (api.Node), for one run

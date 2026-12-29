@@ -120,6 +120,7 @@ These only read:
 | `check_container_file` | What is wrong with a container file. Stores nothing. |
 | `list_network_folders`, `list_secrets` | The network folders, and the secrets' names. |
 | `list_images`, `list_old_images` | The images in the cluster's registry, and those nothing uses. |
+| `check_images` | Which containers have a newer image. Downloads none. |
 | `list_recipes`, `list_recipe_files`, `read_recipe_file`, `build_log` | The image recipes, their files, and the last build's output. |
 
 These change the cluster:
@@ -128,6 +129,7 @@ These change the cluster:
 | ---- | ---- |
 | `create_container`, `update_container`, `remove_container` | Adds, changes or removes a container, and its data if asked. |
 | `start_container`, `stop_container`, `restart_container`, `move_container` | Runs a container, or not, or moves its copy off a disconnected node. |
+| `update_image`, `go_back_image` | Has a container run its tag's newest image, or the one before. |
 | `create_recipe`, `build_recipe`, `cancel_build`, `deploy_recipe` | Adds a recipe, builds it, and has its containers run the image. |
 | `save_network_folder`, `remove_network_folder` | Adds, changes or removes a network folder. |
 | `share_device`, `unshare_device` | Shares a node's device with containers, or stops. |

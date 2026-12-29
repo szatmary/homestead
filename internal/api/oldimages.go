@@ -1,13 +1,11 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
@@ -17,10 +15,6 @@ import (
 	"github.com/szatmary/homestead/internal/registry"
 )
 
-// oldImagesLimit is how long ListOld waits for a node, and for the registry: a
-// busy Pi's Podman takes seconds to list its images.
-const oldImagesLimit = 20 * time.Second
-
 // ListOld asks every connected node for its old images at once, and reads
 // the registry's, as public.proto states.
 func (s imagesService) ListOld(ctx context.Context, _ *pb.ImagesServiceListOldRequest) (*pb.ImagesServiceListOldResponse, error) {
@@ -28,39 +22,21 @@ func (s imagesService) ListOld(ctx context.Context, _ *pb.ImagesServiceListOldRe
 	if err != nil {
 		return nil, err
 	}
-	nodes, err := records.Nodes(s.node.Store())
+	nodes, err := connectedNodes(s.node)
 	if err != nil {
 		return nil, err
 	}
-	up := map[string]bool{s.node.ID().String(): true}
-	for _, p := range s.node.Table().Connected() {
-		up[p.From.String()] = true
-	}
-	var asked []*pb.NodeOldImages
+	var asked map[copyNode]answer[[]*pb.OldImage]
 	var wg sync.WaitGroup
-	for _, n := range nodes {
-		if n.GetState() != pb.NodeState_NODE_STATE_APPROVED || !up[n.GetId()] {
-			continue
-		}
-		id, err := uuid.Parse(n.GetId())
-		if err != nil {
-			return nil, err
-		}
-		of := &pb.NodeOldImages{NodeId: n.GetId(), NodeName: n.GetName()}
-		asked = append(asked, of)
-		wg.Go(func() {
-			ctx, cancel := context.WithTimeout(ctx, oldImagesLimit)
+	wg.Go(func() {
+		asked = readEach(ctx, nodes, func(ctx context.Context, n copyNode) ([]*pb.OldImage, error) {
+			ctx, cancel := context.WithTimeout(ctx, nodeImagesLimit)
 			defer cancel()
-			images, err := s.oldImages(ctx, id, keep)
-			if err != nil {
-				of.Error = words(err)
-				return
-			}
-			of.Images = images
+			return s.oldImages(ctx, n.id, keep)
 		})
-	}
+	})
 	resp := &pb.ImagesServiceListOldResponse{}
-	tagsCtx, cancel := context.WithTimeout(ctx, oldImagesLimit)
+	tagsCtx, cancel := context.WithTimeout(ctx, nodeImagesLimit)
 	defer cancel()
 	images, _, err := s.tags(tagsCtx)
 	wg.Wait()
@@ -72,14 +48,15 @@ func (s imagesService) ListOld(ctx context.Context, _ *pb.ImagesServiceListOldRe
 	default:
 		resp.Registry = oldTags(images)
 	}
-	for _, of := range asked {
-		if len(of.GetImages()) > 0 || of.GetError() != "" {
-			resp.Nodes = append(resp.Nodes, of)
+	for _, n := range nodes {
+		of := &pb.NodeOldImages{NodeId: n.id.String(), NodeName: n.name}
+		if err := asked[n].err; err != nil {
+			of.Error = words(err)
+		} else if of.Images = asked[n].value; len(of.Images) == 0 {
+			continue
 		}
+		resp.Nodes = append(resp.Nodes, of)
 	}
-	slices.SortFunc(resp.Nodes, func(a, b *pb.NodeOldImages) int {
-		return cmp.Or(cmp.Compare(a.GetNodeName(), b.GetNodeName()), cmp.Compare(a.GetNodeId(), b.GetNodeId()))
-	})
 	return resp, nil
 }
 
@@ -87,15 +64,18 @@ func (s imagesService) ListOld(ctx context.Context, _ *pb.ImagesServiceListOldRe
 // canonical references (registry.Canonical), sorted: the one each runs, and
 // the one it can go back to. The tag in the file of a container that an
 // update pinned isn't one: on a node, it goes on naming the image from before
-// the first update.
+// the first update. The image an update under way downloads is one, which
+// nothing runs until every node has it.
 func (s imagesService) keptImages() ([]string, error) {
+	// Read before the records, as one that ends in between is in them.
+	downloads := s.updates.downloads()
 	all, err := records.Workloads(s.node.Store())
 	if err != nil {
 		return nil, err
 	}
 	var kept []string
 	for _, w := range all {
-		refs, err := canonicalImages(w, w.RunImage(), w.PreviousImage())
+		refs, err := canonicalImages(w, w.RunImage(), w.PreviousImage(), downloads[w.Name])
 		if err != nil {
 			return nil, err
 		}

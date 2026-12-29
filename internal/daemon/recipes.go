@@ -18,7 +18,6 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/imagebuild"
-	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/ociregistry"
 	"github.com/szatmary/homestead/internal/recipes"
 	"github.com/szatmary/homestead/internal/records"
@@ -64,8 +63,6 @@ func (q *recipeQueue) end() {
 // runRecipeBuilds lets this node, which holds h, queue builds while it
 // leads, until ctx ends, and ends them as it stops leading.
 func (c *Core) runRecipeBuilds(ctx context.Context) error {
-	look := c.cfg.Clock.NewTicker(membership.Interval)
-	defer look.Stop()
 	q := &c.recipeQueue
 	q.mu.Lock()
 	q.run = ctx
@@ -76,16 +73,8 @@ func (c *Core) runRecipeBuilds(ctx context.Context) error {
 		q.mu.Unlock()
 		q.end()
 	}()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-look.C():
-			if !c.IsLeader() {
-				q.end()
-			}
-		}
-	}
+	c.whenNotLeading(ctx, q.end)
+	return nil
 }
 
 // currentBuild returns the build of the recipe name that this node runs.

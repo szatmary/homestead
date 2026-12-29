@@ -287,7 +287,7 @@ func TestSweepDuringBuildKeepsFirstPlatform(t *testing.T) {
 	f.build = func(platform string, _ io.Writer) error {
 		if platform == "linux/arm64" {
 			f.clock.Advance(2 * ociregistry.BlobGrace)
-			return f.registry.Sweep(context.Background())
+			return f.registry.Sweep(context.Background(), nil)
 		}
 		return nil
 	}

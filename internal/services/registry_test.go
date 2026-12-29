@@ -235,10 +235,11 @@ func newLocalRegistry(t *testing.T, clk clock.Clock, log *slog.Logger) *localReg
 	return l
 }
 
-// set tells the services the registry's folder, as folder names it.
-func (l *localRegistry) set(folder *pb.ServicesClusterFolder) {
+// set tells the services the registry's folder, as folder names it,
+// and the images pinned.
+func (l *localRegistry) set(folder *pb.ServicesClusterFolder, pinned ...*pb.ServicesPinnedImage) {
 	l.t.Helper()
-	if err := l.clusterFolders.set(&pb.SetClusterFoldersRequest{SelfNode: l.self.String(), Folders: []*pb.ServicesClusterFolder{folder}}); err != nil {
+	if err := l.clusterFolders.set(&pb.SetClusterFoldersRequest{SelfNode: l.self.String(), Folders: []*pb.ServicesClusterFolder{folder}, PinnedImages: pinned}); err != nil {
 		l.t.Fatal(err)
 	}
 }
@@ -472,13 +473,9 @@ func TestAPushUnderWayAsTheServicesStopIsUnavailable(t *testing.T) {
 	wantUnavailable(t, a, lines.Take())
 }
 
-// The services in charge of the registry's folder sweep it as each tick
-// comes: a blob nothing names goes once ociregistry.BlobGrace has passed
-// since it was written, an unfinished upload once ociregistry.UploadGrace
-// has, each by its time in the copy.
-func TestTheCopyInChargeSweepsTheRegistry(t *testing.T) {
-	clk := clock.NewFake(time.Now())
-	l := newLocalRegistry(t, clk, slog.New(slog.DiscardHandler))
+// sweeping runs the registry's sweep until the test ends, and returns what
+// has it sweep once, and returns once it has.
+func (l *localRegistry) sweeping(clk clock.Clock) (sweep func()) {
 	ticks := make(chan time.Time)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -486,15 +483,52 @@ func TestTheCopyInChargeSweepsTheRegistry(t *testing.T) {
 		defer close(done)
 		l.reg.sweep(ctx, ticks)
 	}()
-	t.Cleanup(func() {
+	l.t.Cleanup(func() {
 		cancel()
 		<-done
 	})
 	// The second tick is taken once the first one's sweep has ended.
-	sweep := func() {
+	return func() {
 		ticks <- clk.Now()
 		ticks <- clk.Now()
 	}
+}
+
+// The sweep keeps the images SetClusterFolders last said are pinned, though no
+// tag names them, and deletes one no longer pinned. Services that restarted, or
+// that another node's took over from, sweep nothing before that call: it is
+// what puts their copy in charge.
+func TestTheSweepKeepsThePinnedImages(t *testing.T) {
+	clk := clock.NewFake(time.Now())
+	l := newLocalRegistry(t, clk, slog.New(slog.DiscardHandler))
+	sweep := l.sweeping(clk)
+	config := []byte(`{"architecture":"arm64","os":"linux"}`)
+	l.pushBlob("team/app", config)
+	old := manifestOf(t, 0, config)
+	l.putManifest("team/app", "latest", old)
+	l.putManifest("team/app", "latest", manifestOf(t, 1000, config))
+	pinned := &pb.ServicesPinnedImage{Repository: "team/app", Digest: digestOf(old)}
+
+	folder := registryFolder(l.self, 1, l.self)
+	l.set(folder, pinned)
+	clk.Advance(ociregistry.BlobGrace + time.Minute)
+	sweep()
+	l.wantRead("/v2/team/app/manifests/"+digestOf(old), old)
+
+	l.set(folder)
+	sweep()
+	resp, body := l.call(http.MethodGet, "/v2/team/app/manifests/"+digestOf(old), nil)
+	wantError(t, resp, body, http.StatusNotFound, "MANIFEST_UNKNOWN")
+}
+
+// The services in charge of the registry's folder sweep it as each tick
+// comes: a blob nothing names goes once ociregistry.BlobGrace has passed
+// since it was written, an unfinished upload once ociregistry.UploadGrace
+// has, each by its time in the copy.
+func TestTheCopyInChargeSweepsTheRegistry(t *testing.T) {
+	clk := clock.NewFake(time.Now())
+	l := newLocalRegistry(t, clk, slog.New(slog.DiscardHandler))
+	sweep := l.sweeping(clk)
 	upload := l.startUpload("team/app")
 	blob := []byte("a blob no manifest names")
 	l.pushBlob("team/app", blob)

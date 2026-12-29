@@ -168,6 +168,14 @@ func (s stubWorkloads) Restart(_ context.Context, req *pb.WorkloadsServiceRestar
 	return &pb.WorkloadsServiceRestartResponse{}, s.writes.take(req)
 }
 
+func (s stubWorkloads) UpdateImage(_ context.Context, req *pb.WorkloadsServiceUpdateImageRequest) (*pb.WorkloadsServiceUpdateImageResponse, error) {
+	return &pb.WorkloadsServiceUpdateImageResponse{Image: "registry.example/app1@sha256:22"}, s.writes.take(req)
+}
+
+func (s stubWorkloads) GoBack(_ context.Context, req *pb.WorkloadsServiceGoBackRequest) (*pb.WorkloadsServiceGoBackResponse, error) {
+	return &pb.WorkloadsServiceGoBackResponse{Image: "registry.example/app1@sha256:00"}, s.writes.take(req)
+}
+
 func (s stubWorkloads) Move(_ context.Context, req *pb.WorkloadsServiceMoveRequest) (*pb.WorkloadsServiceMoveResponse, error) {
 	return &pb.WorkloadsServiceMoveResponse{}, s.writes.take(req)
 }
