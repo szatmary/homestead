@@ -256,7 +256,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 				problems = append(problems, Problem{l.number, "Exec= is set twice"})
 			}
 			sawExec = true
-		case l.section == containerSection && l.key == "Environment":
+		case l.section == containerSection && l.key == environmentKey:
 			vars, err := parseEnvironment(l.value)
 			if err != nil {
 				problems = append(problems, Problem{l.number, fmt.Sprintf("Environment=: %v", err)})
@@ -427,7 +427,7 @@ func setsOwnNetwork(l line) bool {
 	}
 	// Words that do not split are Quadlet's to refuse.
 	words, err := splitWords(l.value)
-	return err == nil && slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, "net.") })
+	return err == nil && slices.ContainsFunc(words, func(w word) bool { return strings.HasPrefix(w.text, "net.") })
 }
 
 // network applies the rules of a group to the Network= lines, and returns

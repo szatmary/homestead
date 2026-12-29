@@ -4,7 +4,8 @@ import "slices"
 
 // LeaveOut returns file without the lines Allow refuses, so that the form
 // can read a file from elsewhere, and leftOut, a Problem for each line it
-// takes out, in line order: the line's text, then what became of it. A named
+// takes out, in line order: the line's text, but for the values of an
+// Environment= line, then what became of it. A named
 // volume, Volume=<name>:<path>, becomes a Local folder: its path goes into
 // [Homestead] as LocalFolder=<path>, unless the file keeps the path already, and
 // its options go. A device, given by AddDevice= or by a source
@@ -63,6 +64,9 @@ func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 		l := lines[r.at]
 		e.remove[r.at] = true
 		text := l.key + "=" + l.value
+		if l.key == environmentKey {
+			text = l.key + "="
+		}
 		note := r.reason
 		switch path, ok := namedVolumePath(l, r); {
 		case l.kind == kindHeader:

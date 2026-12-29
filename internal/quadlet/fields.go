@@ -178,7 +178,7 @@ func readModel(file []byte) (*model, error) {
 			} else {
 				m.envAt = append(m.envAt, i)
 			}
-		case l.key == "Environment":
+		case l.key == environmentKey:
 			m.envAt = append(m.envAt, i)
 		default:
 			setting()
@@ -220,24 +220,50 @@ func parsePort(value string) (Port, bool) {
 	return Port{uint16(h), uint16(c), protocol}, true
 }
 
-// parseEnvironment reads the assignments of one Environment= value.
+// environmentKey is the key of an Environment= line.
+const environmentKey = "Environment"
+
+// parseEnvironment reads the assignments of one Environment= value. Its
+// error names a word that is none by its place: the word may be a part of a
+// value, written without the quotes it needs, and is not shown.
 func parseEnvironment(value string) ([]EnvVar, error) {
+	words, err := environmentWords(value)
+	if err != nil {
+		return nil, err
+	}
+	vars := make([]EnvVar, len(words))
+	for i, w := range words {
+		vars[i] = w.env
+	}
+	return vars, nil
+}
+
+// environmentWord is a word of an Environment= value, and the variable it
+// sets.
+type environmentWord struct {
+	word
+	env EnvVar
+}
+
+// environmentWords reads the words of one Environment= value, as
+// parseEnvironment does.
+func environmentWords(value string) ([]environmentWord, error) {
 	words, err := splitWords(value)
 	if err != nil {
 		return nil, err
 	}
-	vars := make([]EnvVar, 0, len(words))
-	for _, w := range words {
-		key, val, ok := strings.Cut(w, "=")
+	vars := make([]environmentWord, 0, len(words))
+	for i, w := range words {
+		key, val, ok := strings.Cut(w.text, "=")
 		switch {
 		case !ok:
-			return nil, fmt.Errorf("%q is not KEY=VALUE", w)
+			return nil, fmt.Errorf("word %d is not KEY=VALUE: a value with spaces needs quotes", i+1)
 		case !validEnvKey(key):
-			return nil, fmt.Errorf("the key %q must be letters, digits and _, not starting with a digit", key)
+			return nil, fmt.Errorf("the key of word %d must be letters, digits and _, not starting with a digit", i+1)
 		case strings.ContainsAny(val, "\r\n"):
 			return nil, fmt.Errorf("the value of %s contains a line break", key)
 		}
-		vars = append(vars, EnvVar{Key: key, Value: val})
+		vars = append(vars, environmentWord{w, EnvVar{Key: key, Value: val}})
 	}
 	return vars, nil
 }
