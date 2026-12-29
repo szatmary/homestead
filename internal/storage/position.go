@@ -12,10 +12,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// The position of this node's copy of a Synced folder, whether this node
+// The position of this node's copy of a Cluster folder, whether this node
 // owns the folder or keeps a copy of another node's: whose calls the copy
 // holds, and how far it has come. It is in a file of its own in the folder's
-// log folder (nodefiles.SyncedLog), copyPositionFile, which whatever has the
+// log folder (nodefiles.ClusterLog), copyPositionFile, which whatever has the
 // copy open holds locked: the copy in charge while this node owns the
 // folder (openMirroredFolder), the MirrorServer while it keeps another
 // node's (openCopy). Each save is synced.

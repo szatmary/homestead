@@ -21,7 +21,7 @@ import (
 // container's folders at once, ready from the first Sync that names them.
 // It opens no session of a share: it keeps the mounts the last Sync asked
 // for, so that a test opens one where the real storage-client would
-// (syncedShare).
+// (clusterShare).
 type storageClient struct {
 	pbconnect.UnimplementedStorageClientServiceHandler
 	clock clock.Clock
@@ -61,20 +61,20 @@ func (s *storageClient) Status(context.Context, *pb.StorageClientServiceStatusRe
 	return &pb.StorageClientServiceStatusResponse{Revision: storage.Revision}, nil
 }
 
-// syncedShare returns the share the last Sync asked to mount the Synced
+// clusterShare returns the share the last Sync asked to mount the Cluster
 // folder path of the container name from: the copy in charge, at its
 // node's address. ok is false if it asked for none.
-func (s *storageClient) syncedShare(container, path string) (share *pb.StorageShare, ok bool) {
+func (s *storageClient) clusterShare(container, path string) (share *pb.StorageShare, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.mounts, func(m *pb.StorageMount) bool { return m.GetContainer() == container })
 	if i < 0 {
 		return nil, false
 	}
-	synced := s.mounts[i].GetSynced()
-	j := slices.IndexFunc(synced, func(r *pb.StorageRemote) bool { return r.GetPath() == path })
+	clusterFolders := s.mounts[i].GetCluster()
+	j := slices.IndexFunc(clusterFolders, func(r *pb.StorageFolder) bool { return r.GetPath() == path })
 	if j < 0 {
 		return nil, false
 	}
-	return proto.CloneOf(synced[j].GetShare()), true
+	return proto.CloneOf(clusterFolders[j].GetShare()), true
 }

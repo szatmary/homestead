@@ -17,7 +17,8 @@ import (
 
 const dataDir = "/var/lib/homestead"
 
-// containerWith returns a minimal definition with the extra lines under [Container].
+// containerWith returns a minimal definition with the extra lines under
+// [Container].
 func containerWith(lines ...string) []byte {
 	return []byte("[Container]\nImage=r.io/x\n" + strings.Join(lines, "\n") + "\n")
 }
@@ -116,7 +117,7 @@ func TestAllowVolumeSources(t *testing.T) {
 // either instead.
 func TestAllowSaysWhatToUseInstead(t *testing.T) {
 	wantRefused(t, "AddDevice=", containerWith("AddDevice=/dev/dri/renderD128"), 3, "AddDevice= is not allowed: use Device=")
-	wantRefused(t, "a named volume", containerWith("Volume=data:/x"), 3, "Volume=data:/x is not allowed: a named volume is not supported: use Local=")
+	wantRefused(t, "a named volume", containerWith("Volume=data:/x"), 3, "Volume=data:/x is not allowed: a named volume is not supported: use LocalFolder=")
 }
 
 // A source in /dev is refused, pointing at Device=, which gives a container

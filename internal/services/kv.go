@@ -15,25 +15,25 @@ import (
 
 // The KV (KVService), which the services serve on their port, to calls
 // that carry the token: the sealed values of the containers' secrets, each
-// a file named by its value's ID in the KV's Synced folder, which they
-// read and write in their copy in charge of it (syncedfiles.go), so the
+// a file named by its value's ID in the KV's Cluster folder, which they
+// read and write in their copy in charge of it (clusterfiles.go), so the
 // copy logs every change and streams it to the other copies. Only the
 // services in charge of the folder serve it; the others answer
 // Unavailable, as their registry answers that it is elsewhere.
 
-// kvKey is the KV's Synced folder.
+// kvKey is the KV's Cluster folder.
 var kvKey = folderKey{container: records.KVName, path: records.KVFolder}
 
 // kvService is KVService, served from this node's copy in charge of the
-// KV's folder, which synced keeps.
-type kvService struct{ synced *synced }
+// KV's folder, which clusterFolders keeps.
+type kvService struct{ clusterFolders *clusterFolders }
 
 var _ pbconnect.KVServiceHandler = kvService{}
 
 // files returns the KV's folder in this node's copy in charge of it, or
 // Unavailable (folderInCharge).
-func (k kvService) files() (syncedFiles, error) {
-	return folderInCharge(k.synced, kvKey, "secret store")
+func (k kvService) files() (clusterFiles, error) {
+	return folderInCharge(k.clusterFolders, kvKey, "secret store")
 }
 
 func (k kvService) Put(_ context.Context, req *pb.KVPutRequest) (*pb.KVPutResponse, error) {
@@ -109,12 +109,12 @@ func checkValueID(id string) error {
 	return nil
 }
 
-// writeValue makes the file id in f hold sealed, as durably as a Synced
+// writeValue makes the file id in f hold sealed, as durably as a Cluster
 // write is: written under a temp name, a new value ID (records.NewValueID),
-// synced, and renamed to id, whose folder is synced (syncedFiles.Rename).
+// synced, and renamed to id, whose folder is synced (clusterFiles.Rename).
 // The temp file of a write cut short stays, a file that no secret names,
 // which the leader's sweep of the KV deletes.
-func writeValue(f syncedFiles, id string, sealed []byte) error {
+func writeValue(f clusterFiles, id string, sealed []byte) error {
 	temp := records.NewValueID()
 	w, err := f.Create(temp)
 	if err != nil {
@@ -133,7 +133,7 @@ func writeValue(f syncedFiles, id string, sealed []byte) error {
 }
 
 // readValue returns what the file id in f holds.
-func readValue(f syncedFiles, id string) ([]byte, error) {
+func readValue(f clusterFiles, id string) ([]byte, error) {
 	r, err := f.Open(id)
 	if err != nil {
 		return nil, err

@@ -36,12 +36,12 @@ type Fields struct {
 	// AllNodes, where nothing moves, FileFromFields does not use it, and
 	// writes no Failover=.
 	Failover Failover
-	KeepLogs bool     // its logs are kept: the file's KeepLogs=yes
-	Group    string   // the file's Group=; "" for none
-	Devices  []string // the shares it names in Device=, in order
-	Local    []string // the paths of its Local folders, in order
-	Remote   []Remote // its Remote folders, in order
-	Synced   []string // the paths of its Synced folders, in order
+	KeepLogs bool            // its logs are kept: the file's KeepLogs=yes
+	Group    string          // the file's Group=; "" for none
+	Devices  []string        // the shares it names in Device=, in order
+	Local    []string        // the paths of its Local folders, in order
+	Network  []NetworkFolder // its Network folders, in order
+	Cluster  []string        // the paths of its Cluster folders, in order
 	// SecretFiles are its Secret=…,type=mount lines, in file order.
 	SecretFiles []SecretFile
 }
@@ -82,9 +82,9 @@ type homesteadLines struct {
 	group    int   // index of the Group= line; -1 if none
 	nodes    []int // every Nodes= line
 	devices  []int // every Device= line
-	local    []int // every Local= line
-	remote   []int // every Remote= line
-	synced   []int // every Synced= line
+	local    []int // every LocalFolder= line
+	network  []int // every NetworkFolder= line
+	cluster  []int // every ClusterFolder= line
 }
 
 type modelPort struct {
@@ -113,7 +113,7 @@ func readModel(file []byte) (*model, error) {
 	for _, id := range placement.Nodes {
 		m.fields.Nodes = append(m.fields.Nodes, id.String())
 	}
-	m.fields.Local, m.fields.Remote, m.fields.Synced = def.Local, def.Remote, def.Synced
+	m.fields.Local, m.fields.Network, m.fields.Cluster = def.Local, def.Network, def.Cluster
 	for _, v := range env {
 		m.fields.Environment = append(m.fields.Environment, v.env)
 	}
@@ -147,12 +147,12 @@ func readModel(file []byte) (*model, error) {
 				m.homestead.nodes = append(m.homestead.nodes, i)
 			case "Device":
 				m.homestead.devices = append(m.homestead.devices, i)
-			case "Local":
+			case "LocalFolder":
 				m.homestead.local = append(m.homestead.local, i)
-			case "Remote":
-				m.homestead.remote = append(m.homestead.remote, i)
-			case "Synced":
-				m.homestead.synced = append(m.homestead.synced, i)
+			case "NetworkFolder":
+				m.homestead.network = append(m.homestead.network, i)
+			case "ClusterFolder":
+				m.homestead.cluster = append(m.homestead.cluster, i)
 			}
 		case l.section != containerSection:
 			setting()
@@ -309,11 +309,11 @@ func checkFields(f Fields) error {
 	for _, p := range f.Local {
 		noNewline("a Local path", p)
 	}
-	for _, r := range f.Remote {
-		noNewline("a Remote folder", r.String())
+	for _, r := range f.Network {
+		noNewline("a Network folder", r.String())
 	}
-	for _, p := range f.Synced {
-		noNewline("a Synced path", p)
+	for _, p := range f.Cluster {
+		noNewline("a Cluster path", p)
 	}
 	checkDeviceFields(f, add)
 	checkFolderFields(f, add)
@@ -381,9 +381,9 @@ func checkDeviceFields(f Fields, add func(format string, args ...any)) {
 	}
 }
 
-// checkFolderFields reports what is wrong with f's Local, Remote and Synced
-// folders, as Check finds it in their lines, and with its placement for a
-// Synced folder (syncedProblems).
+// checkFolderFields reports what is wrong with f's Local, NetworkFolder and
+// Cluster folders, as Check finds it in their lines, and with its placement for
+// a Cluster folder (clusterProblems).
 func checkFolderFields(f Fields, add func(format string, args ...any)) {
 	var p placementReader
 	for _, path := range f.Local {
@@ -391,22 +391,22 @@ func checkFolderFields(f Fields, add func(format string, args ...any)) {
 			add("%s", problem.Message)
 		}
 	}
-	// Each Remote folder is checked as it is, not as its line: a path with a
+	// Each Network folder is checked as it is, not as its line: a path with a
 	// colon would read as another folder's.
-	for _, r := range f.Remote {
+	for _, r := range f.Network {
 		if message := r.check(); message != "" {
 			add("%s", message)
-		} else if problem, bad := p.addFolder(folderLine{path: r.Path, remote: &r}); bad {
+		} else if problem, bad := p.addFolder(folderLine{path: r.Path, network: &r}); bad {
 			add("%s", problem.Message)
 		}
 	}
-	for _, path := range f.Synced {
-		if problem, bad := p.readSynced(line{value: path}); bad {
+	for _, path := range f.Cluster {
+		if problem, bad := p.readCluster(line{value: path}); bad {
 			add("%s", problem.Message)
 		}
 	}
-	if len(f.Synced) > 0 && (f.AllNodes || f.Copies != 1) {
-		add("%s", syncedOneCopy)
+	if len(f.Cluster) > 0 && (f.AllNodes || f.Copies != 1) {
+		add("%s", clusterOneCopy)
 	}
 }
 
@@ -491,11 +491,11 @@ func newFile(f Fields) []byte {
 	for _, p := range f.Local {
 		b.WriteString(localLine(p) + "\n")
 	}
-	for _, r := range f.Remote {
-		b.WriteString(remoteLine(r.String()) + "\n")
+	for _, r := range f.Network {
+		b.WriteString(networkLine(r.String()) + "\n")
 	}
-	for _, p := range f.Synced {
-		b.WriteString(syncedLine(p) + "\n")
+	for _, p := range f.Cluster {
+		b.WriteString(clusterLine(p) + "\n")
 	}
 	b.WriteString("\n[Container]\nImage=" + f.Image + "\n")
 	if f.Command != "" {
@@ -531,11 +531,11 @@ func groupLine(f Fields) string { return groupKey + "=" + f.Group }
 
 func deviceLine(name string) string { return "Device=" + name }
 
-func localLine(p string) string { return "Local=" + p }
+func localLine(p string) string { return "LocalFolder=" + p }
 
-func remoteLine(value string) string { return "Remote=" + value }
+func networkLine(value string) string { return "NetworkFolder=" + value }
 
-func syncedLine(p string) string { return "Synced=" + p }
+func clusterLine(p string) string { return "ClusterFolder=" + p }
 
 func nodesLine(f Fields) string { return "Nodes=" + strings.Join(f.Nodes, " ") }
 
@@ -694,12 +694,12 @@ func (m *model) editHomestead(e *editor, f Fields) {
 	}
 	added = append(added, m.editLines(e, h.devices, f.Devices, deviceLine)...)
 	added = append(added, m.editLines(e, h.local, f.Local, localLine)...)
-	remotes := make([]string, len(f.Remote))
-	for i, r := range f.Remote {
-		remotes[i] = r.String()
+	network := make([]string, len(f.Network))
+	for i, r := range f.Network {
+		network[i] = r.String()
 	}
-	added = append(added, m.editLines(e, h.remote, remotes, remoteLine)...)
-	added = append(added, m.editLines(e, h.synced, f.Synced, syncedLine)...)
+	added = append(added, m.editLines(e, h.network, network, networkLine)...)
+	added = append(added, m.editLines(e, h.cluster, f.Cluster, clusterLine)...)
 	e.addToHomestead(h.header, h.last, added)
 }
 

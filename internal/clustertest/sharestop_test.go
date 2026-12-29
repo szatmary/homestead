@@ -41,14 +41,14 @@ func (s *shareSession) awaitStop() <-chan stopNotice {
 	return got
 }
 
-// The services of a Synced folder's copy in charge stop while a session
+// The services of a Cluster folder's copy in charge stop while a session
 // writes in it: their notice comes through their node's daemon, with the
 // answer the writer hasn't said it has, and the first call refused, which
 // isn't in it, didn't run.
 func TestStoppingServicesSayWhichCallsRan(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, hub, _, worker := syncedCharge(t)
-		s := c.openSynced(t, worker, leader, "db", "/data")
+		c, leader, hub, _, worker := clusterCharge(t)
+		s := c.openClusterFolders(t, worker, leader, "db", "/data")
 		notice := s.awaitStop()
 		type refusal struct {
 			number uint64
@@ -86,7 +86,7 @@ func TestStoppingServicesSayWhichCallsRan(t *testing.T) {
 		if a := got.GetAnswers(); len(a) != 1 || a[0].GetNumber() != first.number-1 || a[0].GetResult().GetErrno() != 0 {
 			t.Errorf("the notice's answers are %v, want call %d's alone, the last that ran", a, first.number-1)
 		}
-		folder := nodefiles.SyncedFolder(hub.services.volume(), "db", "/data")
+		folder := nodefiles.ClusterFolder(hub.services.volume(), "db", "/data")
 		if _, err := os.Stat(filepath.Join(folder, fmt.Sprintf("file%d", first.number-1))); err != nil {
 			t.Errorf("the last file made: %v", err)
 		}
@@ -115,7 +115,7 @@ func TestNodeSaysWhichCallsRanOnlyAsItStops(t *testing.T) {
 		if err := leader.Core.Write(records.ShareKey(id), value); err != nil {
 			t.Fatal(err)
 		}
-		writeWorkload(t, leader, "app1", fmt.Appendf(nil, "[Homestead]\nCopies=1\nNodes=%s\nRemote=%s:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", worker.Core.ID(), id))
+		writeWorkload(t, leader, "app1", fmt.Appendf(nil, "[Homestead]\nCopies=1\nNodes=%s\nNetworkFolder=%s:/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", worker.Core.ID(), id))
 		s := c.openShare(t, worker, leader, "Media", func() (*pb.StorageShare, bool) {
 			return &pb.StorageShare{Id: id, NodeId: hub.Core.ID().String(), At: &pb.StorageShare_Address{Address: hub.addr}}, true
 		})

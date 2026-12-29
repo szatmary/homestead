@@ -58,8 +58,8 @@ Restart=always
 WantedBy=default.target
 
 [Homestead]
-Local=/config
-Local=/cache
+LocalFolder=/config
+LocalFolder=/cache
 `
 	if out != want {
 		t.Errorf("LeaveOut(mediaserver) = %q, want %q", out, want)
@@ -90,9 +90,9 @@ func TestLeftFileChecks(t *testing.T) {
 }
 
 func TestLeaveOutAddsAPathOnce(t *testing.T) {
-	file := "[Homestead]\nLocal=/config\n\n[Container]\nImage=r.io/x\nVolume=data:/config\nVolume=cache:/cache:Z\nVolume=more:/cache\n"
+	file := "[Homestead]\nLocalFolder=/config\n\n[Container]\nImage=r.io/x\nVolume=data:/config\nVolume=cache:/cache:Z\nVolume=more:/cache\n"
 	out, leftOut := leftFile(t, file)
-	want := "[Homestead]\nLocal=/config\nLocal=/cache\n\n[Container]\nImage=r.io/x\n"
+	want := "[Homestead]\nLocalFolder=/config\nLocalFolder=/cache\n\n[Container]\nImage=r.io/x\n"
 	if out != want {
 		t.Errorf("LeaveOut = %q, want %q", out, want)
 	}
@@ -101,11 +101,11 @@ func TestLeaveOutAddsAPathOnce(t *testing.T) {
 	}
 }
 
-// A named volume at the path of a Synced folder adds no Local folder there.
-func TestLeaveOutKeepsASyncedPath(t *testing.T) {
-	file := "[Homestead]\n" + twoNodes + "Synced=/config\n\n[Container]\nImage=r.io/x\nVolume=data:/config\n"
+// A named volume at the path of a Cluster folder adds no Local folder there.
+func TestLeaveOutKeepsAClusterPath(t *testing.T) {
+	file := "[Homestead]\n" + twoNodes + "ClusterFolder=/config\n\n[Container]\nImage=r.io/x\nVolume=data:/config\n"
 	out, _ := leftFile(t, file)
-	if want := "[Homestead]\n" + twoNodes + "Synced=/config\n\n[Container]\nImage=r.io/x\n"; out != want {
+	if want := "[Homestead]\n" + twoNodes + "ClusterFolder=/config\n\n[Container]\nImage=r.io/x\n"; out != want {
 		t.Errorf("LeaveOut = %q, want %q", out, want)
 	}
 }
@@ -136,7 +136,7 @@ func TestLeaveOutRefusedSectionsAndKeys(t *testing.T) {
 func TestLeaveOutANamedVolumeWithNoPathToKeep(t *testing.T) {
 	out, leftOut := leftFile(t, string(containerWith("Volume=data:relative")))
 	if out != "[Container]\nImage=r.io/x\n" || len(leftOut) != 1 ||
-		leftOut[0] != (Problem{3, "Volume=data:relative: a named volume is not supported: use Local="}) {
+		leftOut[0] != (Problem{3, "Volume=data:relative: a named volume is not supported: use LocalFolder="}) {
 		t.Errorf("LeaveOut = %q, %v; want the volume gone, with its reason", out, leftOut)
 	}
 }

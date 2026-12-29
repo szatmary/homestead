@@ -1,7 +1,7 @@
 // Package rootfix builds the commands that need root, and the files they
 // need written, which the daemon never runs or writes: homestead fix does,
 // when a person types it with sudo. It also gives the homestead account
-// write access to a share's folder, which it opens and checks first
+// write access to a network folder, which it opens and checks first
 // (sharefolders.go).
 package rootfix
 

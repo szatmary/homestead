@@ -21,8 +21,8 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
 
-// The log of a Synced folder's changing calls, which its owner keeps in
-// synced-log in its data directory (nodefiles.SyncedLog), and sends from to
+// The log of a Cluster folder's changing calls, which its owner keeps in
+// synced-log in its data directory (nodefiles.ClusterLog), and sends from to
 // each other node of the container's list (mirrorSender).
 //
 // A log has an ID, which a copy knows its calls by, and a number, which
@@ -63,7 +63,7 @@ const (
 // errTrimmed is the error of from for a call the log no longer keeps.
 var errTrimmed = errors.New("storage: the mirror log no longer keeps that call")
 
-// mirrorLog is the log of one Synced folder's changing calls, in sequence,
+// mirrorLog is the log of one Cluster folder's changing calls, in sequence,
 // from 1. It is safe for concurrent use.
 type mirrorLog struct {
 	dir       string
@@ -446,7 +446,7 @@ func (l *mirrorLog) close() error {
 	return errors.Join(errs...)
 }
 
-// loggedCall returns req as a Synced folder's log keeps it, once the
+// loggedCall returns req as a Cluster folder's log keeps it, once the
 // owner's copy answered resp, or nil if it keeps nothing of it: a read, a
 // call that failed, an OPEN that neither writes nor truncates, or a RELEASE
 // of a handle whose OPEN or CREATE wasn't logged (logged says whether it

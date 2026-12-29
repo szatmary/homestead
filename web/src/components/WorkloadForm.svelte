@@ -8,25 +8,25 @@
      why it can't, if so, and, for a number of copies, what a copy does when
      its node goes away; its folders: the paths in the container kept on the
      node it runs on, the same on every node of its list, or each a whole
-     share, which it may only read; whether its logs are kept; and,
+     network folder, which it may only read; whether its logs are kept; and,
      read-only, the settings only in its file. It edits fields in place, and
      calls onedit after every change, and onimage, if given, once an image is
      entered. -->
 <script lang="ts">
   import { SvelteMap } from "svelte/reactivity";
-  import type { Share, WorkloadSetting } from "../gen/homestead/v1/public_pb";
+  import type { NetworkFolder, WorkloadSetting } from "../gen/homestead/v1/public_pb";
   import { Failover } from "../gen/homestead/v1/records_pb";
   import { ANY_NODE, FIELD } from "../lib/definition";
   import {
     fileSecretOf,
     folderType,
-    isRemote,
+    isNetwork,
     LOCAL,
     NEW_FILE_MODE,
     NEW_VALUE,
-    REMOTE,
+    NETWORK,
     secretOf,
-    SYNCED,
+    CLUSTER,
     type FormFields,
     type FormSecretFile,
     type FormFolder,
@@ -34,7 +34,7 @@
   } from "../lib/draft.svelte";
   import { fileSize, nodePlatform } from "../lib/format";
   import type { HeldNode } from "../lib/state.svelte";
-  import { hasDevice, listedUnnamed, syncedCannot, unnamedNode, whyCannotRun, whyNotSynced } from "../lib/workload";
+  import { hasDevice, listedUnnamed, clusterCannot, unnamedNode, whyCannotRun, whyNotSynced } from "../lib/workload";
 
   let {
     fields = $bindable(),
@@ -44,7 +44,7 @@
     approved,
     removedNodes,
     fileOnly,
-    shares,
+    networkFolders,
     disabled,
     onedit,
     onimage,
@@ -64,8 +64,8 @@
     // The IDs of the node list that the leader found naming removed nodes.
     removedNodes: readonly string[];
     fileOnly: readonly WorkloadSetting[];
-    // The shares a folder may be kept on, by name.
-    shares: readonly Share[];
+    // The network folders a folder may be kept on, by name.
+    networkFolders: readonly NetworkFolder[];
     disabled: boolean;
     onedit: () => void;
     // Called as the image input's value is committed, on a new container,
@@ -81,8 +81,8 @@
   // user can only take out.
   const unnamed = $derived(listedUnnamed(fields.nodes, approved));
 
-  // The names a container may give in Device=: every name a node shares, and
-  // every one the container uses, which no node may share now.
+  // The names a container may give in Device=: every name a node network folders, and
+  // every one the container uses, which no node may network folder now.
   const deviceNames = $derived(
     [...new Set([...approved.flatMap((n) => n.devices.map((d) => d.share)), ...fields.devices])]
       .filter((name) => name !== "")
@@ -122,22 +122,22 @@
     onedit();
   }
 
-  // The IDs of the shares the folders name that no share has, as a pasted
+  // The IDs of the network folders the folders name that no network folder has, as a pasted
   // file may: the user can only choose another.
-  const unknownShares = $derived(
-    [...new Set(fields.folders.filter(isRemote).map((f) => f.keptOn))].filter((id) => !shares.some((s) => s.id === id)),
+  const unknownNetworkFolders = $derived(
+    [...new Set(fields.folders.filter(isNetwork).map((f) => f.keptOn))].filter((id) => !networkFolders.some((s) => s.id === id)),
   );
 
-  // Why no folder can be Synced as the form stands, in a few words; empty
-  // when one can. A folder Synced already stays so until changed, and the
+  // Why no folder can be Cluster as the form stands, in a few words; empty
+  // when one can. A folder Cluster already stays so until changed, and the
   // form says why it can't be kept (cannotKeep).
-  const notSynced = $derived(whyNotSynced(fields));
-  const cannotKeep = $derived(syncedCannot(fields));
+  const notCluster = $derived(whyNotSynced(fields));
+  const cannotKeep = $derived(clusterCannot(fields));
 
-  // Whether the share whose ID is id is read-only: its Remote folders are,
+  // Whether the network folder whose ID is id is read-only: its Network folders are,
   // whatever their lines say.
-  function readOnlyShare(id: string): boolean {
-    return shares.some((s) => s.id === id && s.readOnly);
+  function readOnlyNetworkFolder(id: string): boolean {
+    return networkFolders.some((s) => s.id === id && s.readOnly);
   }
 
   function addFolder(): void {
@@ -145,24 +145,24 @@
     onedit();
   }
 
-  // A folder that leaves the shares, or goes to a read-only one, where the
+  // A folder that leaves the network folders, or goes to a read-only one, where the
   // box would add nothing to its line, is writable; one that moves from a
-  // writable share to another keeps its box.
+  // writable network folder to another keeps its box.
   function keptElsewhere(folder: FormFolder): void {
-    if (!isRemote(folder) || readOnlyShare(folder.keptOn)) {
+    if (!isNetwork(folder) || readOnlyNetworkFolder(folder.keptOn)) {
       folder.readOnly = false;
     }
     onedit();
   }
 
-  // The folder's type chosen: Remote keeps it on the first share, Local or
-  // Synced take it off the shares.
+  // The folder's type chosen: Network keeps it on the first network folder, Local or
+  // Cluster take it off the network folders.
   function keepOn(folder: FormFolder, type: string): void {
-    if (type === REMOTE) {
-      if (!isRemote(folder)) {
-        const first = shares[0];
+    if (type === NETWORK) {
+      if (!isNetwork(folder)) {
+        const first = networkFolders[0];
         if (first === undefined) {
-          throw new Error("Remote chosen with no share to keep the folder on");
+          throw new Error("Network chosen with no network folder to keep the folder on");
         }
         folder.keptOn = first.id;
       }
@@ -530,7 +530,7 @@
   <fieldset class="section">
     <legend>{FIELD.folders}</legend>
     {#each fields.folders as folder, i}
-      {@const onReadOnlyShare = readOnlyShare(folder.keptOn)}
+      {@const onReadOnlyNetworkFolder = readOnlyNetworkFolder(folder.keptOn)}
       <div class="path">
         <input
           aria-label="Folder {i + 1} in the container"
@@ -546,20 +546,20 @@
           onchange={(event) => keepOn(folder, event.currentTarget.value)}
         >
           <option value={LOCAL}>Local</option>
-          <option value={REMOTE} disabled={shares.length === 0 && !isRemote(folder)}>Remote</option>
-          <option value={SYNCED} disabled={notSynced !== "" && folder.keptOn !== SYNCED}>Synced</option>
+          <option value={NETWORK} disabled={networkFolders.length === 0 && !isNetwork(folder)}>Network</option>
+          <option value={CLUSTER} disabled={notCluster !== "" && folder.keptOn !== CLUSTER}>Cluster</option>
         </select>
-        {#if isRemote(folder)}
-          <select aria-label="Folder {i + 1} share" bind:value={folder.keptOn} onchange={() => keptElsewhere(folder)}>
-            {#each shares as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
-            {#each unknownShares as id (id)}<option value={id} disabled>Unknown share</option>{/each}
+        {#if isNetwork(folder)}
+          <select aria-label="Folder {i + 1} network folder" bind:value={folder.keptOn} onchange={() => keptElsewhere(folder)}>
+            {#each networkFolders as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+            {#each unknownNetworkFolders as id (id)}<option value={id} disabled>Unknown network folder</option>{/each}
           </select>
           <label class="tick">
             <input
               type="checkbox"
               aria-label="Folder {i + 1} read-only"
-              checked={folder.readOnly || onReadOnlyShare}
-              disabled={onReadOnlyShare}
+              checked={folder.readOnly || onReadOnlyNetworkFolder}
+              disabled={onReadOnlyNetworkFolder}
               onchange={(event) => (folder.readOnly = event.currentTarget.checked)}
             />
             Read-only
@@ -569,16 +569,16 @@
       </div>
     {/each}
     <button type="button" onclick={addFolder}>Add a folder</button>
-    <p class="hint">Local: on this node only</p>
-    {#if notSynced === ""}
-      <p class="hint">Synced: kept on store nodes</p>
-    {:else if cannotKeep !== ""}
+    <p class="hint">Local: each node has its own</p>
+    <p class="hint">Network: one folder, on a node you pick</p>
+    <p class="hint">Cluster: one folder, kept by the cluster</p>
+    {#if cannotKeep !== ""}
       <p class="cannot">{cannotKeep}</p>
-    {:else if fields.folders.length > 0}
-      <p class="hint">{notSynced}</p>
+    {:else if notCluster !== "" && fields.folders.length > 0}
+      <p class="hint">{notCluster}</p>
     {/if}
-    {#if shares.length === 0 && fields.folders.length > 0}
-      <p class="hint"><a href="#/storage">Add a share in Storage</a></p>
+    {#if networkFolders.length === 0 && fields.folders.length > 0}
+      <p class="hint"><a href="#/storage">Add a network folder in Storage</a></p>
     {/if}
   </fieldset>
 

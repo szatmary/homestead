@@ -31,7 +31,7 @@ import (
 // of the member list it follows (takeMembers): a container that is assigned
 // to no node runs nowhere. The erase records beside them say which removed
 // containers' folders the node deletes, and the share records where the
-// shares of their Remote folders are, and which shares the node serves, to
+// shares of their Network folders are, and which shares the node serves, to
 // which nodes (setWorkloads). Stopping the daemon stops no container;
 // leaving the cluster removes them all, and has the storage-client let go
 // of their folders (removeWorkloads).
@@ -129,12 +129,12 @@ func (c *Core) runWorkloads(ctx context.Context) error {
 	return c.reconciler.Run(ctx)
 }
 
-// reloadWorkloads takes in the workload, assignment, erase, share and synced
-// records of the store this node holds, and the value IDs of the secrets its
-// workloads name (setWorkloads). It serializes the reloads (listMu), so that
-// the last taken in are the store's latest: each record stored is taken in
-// after it is (applied). A record the store holds that records.Check refuses
-// is an error.
+// reloadWorkloads takes in the workload, assignment, erase, share and
+// cluster-folders records of the store this node holds, and the value IDs of
+// the secrets its workloads name (setWorkloads). It serializes the reloads
+// (listMu), so that the last taken in are the store's latest: each record
+// stored is taken in after it is (applied). A record the store holds that
+// records.Check refuses is an error.
 func (c *Core) reloadWorkloads() error {
 	c.listMu.Lock()
 	defer c.listMu.Unlock()
@@ -156,9 +156,9 @@ func (c *Core) reloadWorkloads() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the share records: %w", err)
 	}
-	synced, err := records.SyncedAll(s)
+	clusterFolders, err := records.ClusterFoldersAll(s)
 	if err != nil {
-		return fmt.Errorf("daemon: load the synced records: %w", err)
+		return fmt.Errorf("daemon: load the cluster-folders records: %w", err)
 	}
 	var named []string
 	for _, w := range ws {
@@ -170,48 +170,48 @@ func (c *Core) reloadWorkloads() error {
 	if err != nil {
 		return fmt.Errorf("daemon: load the secret records: %w", err)
 	}
-	c.setWorkloads(listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced, secretValueIDs: valueIDs})
+	c.setWorkloads(listed{workloads: ws, assignments: as, erased: erased, shares: shares, clusterFolders: clusterFolders, secretValueIDs: valueIDs})
 	return nil
 }
 
 // listed is what a node's list of containers is made from: the workload,
-// assignment, erase, share and synced records, each checked, of its store,
-// or of a worker's member list, and the value ID of each secret that the
+// assignment, erase, share and cluster-folders records, each checked, of its
+// store, or of a worker's member list, and the value ID of each secret that the
 // node knows, by secret.
 type listed struct {
 	workloads      []records.Workload
 	assignments    []records.Assignment
 	erased         []records.Erase
 	shares         []records.Share
-	synced         []records.Synced
+	clusterFolders []records.ClusterFolders
 	secretValueIDs map[string]string
 }
 
 // setWorkloads gives the folder storage the marks of the folders to
-// delete, the shares, and the synced records, which name the copy in
-// charge of each container's Synced folders, and the calls to the services
+// delete, the shares, and the cluster-folders records, which name the copy in
+// charge of each container's Cluster folders, and the calls to the services
 // in charge of a system folder the one of each (setSystemOwners); the
 // share server the shares on this node and the nodes that use each
-// (servedShares), and the share router the Synced folders' shares, which
-// the services serve (syncedShareIDs); the check of share folders the
+// (servedShares), and the share router the Cluster folders' shares, which
+// the services serve (clusterShareIDs); the check of share folders the
 // shares; the reconciler, as its list, the containers that l assigns to
 // this node (assignedTo); and the log keeper those whose logs are kept.
 func (c *Core) setWorkloads(l listed) {
 	c.folders.setErased(l.erased)
 	c.folders.setShares(l.shares)
-	c.folders.setSynced(l.synced)
-	c.setSystemOwners(l.synced)
+	c.folders.setClusterFolders(l.clusterFolders)
+	c.setSystemOwners(l.clusterFolders)
 	c.shares.SetView(servedShares(c.id.ID, l.workloads, l.assignments, l.shares))
-	c.shareRouter.setSynced(syncedShareIDs(l.workloads))
+	c.shareRouter.setClusterFolders(clusterShareIDs(l.workloads))
 	c.shareFolders.set(l.shares)
 	mine := assignedTo(c.id.ID, l.workloads, l.assignments, l.secretValueIDs)
 	c.reconciler.SetList(mine)
 	c.logsToKeep.set(mine, l.workloads)
 }
 
-// listedWorkloads returns the workload, assignment, erase, share and synced
-// records of the member list list, each checked, and the value ID of each
-// secret it names. A record that records.Check refuses is an error,
+// listedWorkloads returns the workload, assignment, erase, share and
+// cluster-folders records of the member list list, each checked, and the value
+// ID of each secret it names. A record that records.Check refuses is an error,
 // which join's check of each list it receives rules out.
 func listedWorkloads(list join.MemberList) (listed, error) {
 	ws, err := checkedAll(list.Workloads, records.CheckedWorkload)
@@ -230,11 +230,11 @@ func listedWorkloads(list join.MemberList) (listed, error) {
 	if err != nil {
 		return listed{}, fmt.Errorf("daemon: the member list's share records: %w", err)
 	}
-	synced, err := checkedAll(list.Synced, records.CheckedSynced)
+	clusterFolders, err := checkedAll(list.ClusterFolders, records.CheckedClusterFolders)
 	if err != nil {
-		return listed{}, fmt.Errorf("daemon: the member list's synced records: %w", err)
+		return listed{}, fmt.Errorf("daemon: the member list's cluster-folders records: %w", err)
 	}
-	return listed{workloads: ws, assignments: as, erased: erased, shares: shares, synced: synced, secretValueIDs: list.SecretValueIDs}, nil
+	return listed{workloads: ws, assignments: as, erased: erased, shares: shares, clusterFolders: clusterFolders, secretValueIDs: list.SecretValueIDs}, nil
 }
 
 // checkedAll returns each of rs, as check decodes and checks it.
@@ -250,18 +250,18 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 	return out, nil
 }
 
-// assignedTo returns the container of each workload in ws that an assignment
-// in as lists node self for, in the order of ws: its file, without its
-// [Homestead] section, which only Homestead reads (quadlet.Quadlet), taken
-// after its KeepLogs= line and what was added for that alone
-// (quadlet.WithoutKeepLogs), so that ticking Keep logs changes no byte of it,
-// and with each secret its Secret= lines name renamed to the Podman secret of
-// the secret's value ID in valueIDs (workload.PodmanSecretName); the devices
-// its assignment holds; its Local, Remote and Synced folders; the secrets it
-// names, each with its value ID in valueIDs, if any, and whether it is a
-// file, with the file's mode; when it was created; whether it is stopped,
-// when Restart was last called, and its group and whose network it uses. A container with no assignment runs
-// nowhere, and an assignment for a container that has no workload is ignored.
+// assignedTo returns the container of each workload in ws that an assignment in
+// as lists node self for, in the order of ws: its file, without its [Homestead]
+// section, which only Homestead reads (quadlet.Quadlet), taken after its
+// KeepLogs= line and what was added for that alone (quadlet.WithoutKeepLogs),
+// so that ticking Keep logs changes no byte of it, and with each secret its
+// Secret= lines name renamed to the Podman secret of the secret's value ID in
+// valueIDs (workload.PodmanSecretName); the devices its assignment holds; its
+// Local, Network and Cluster folders; the secrets it names, each with its value
+// ID in valueIDs, if any, and whether it is a file, with the file's mode; when
+// it was created; whether it is stopped, when Restart was last called, and its
+// group and whose network it uses. A container with no assignment runs nowhere,
+// and an assignment for a container that has no workload is ignored.
 func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, valueIDs map[string]string) []workload.Spec {
 	mine := make(map[string]records.Assignment, len(as))
 	for _, a := range as {
@@ -277,7 +277,7 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, 
 			for i, use := range w.Secrets {
 				uses[i] = workload.SecretUse{Name: use.Name, Target: use.Target, ValueID: valueIDs[use.Name], File: use.Type == quadlet.SecretMount, Mode: use.Mode}
 			}
-			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(quadlet.WithoutKeepLogs(file)), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Remote: w.Remote, Synced: w.Synced, Web: w.Web, Secrets: uses, Created: w.Created, Stopped: w.Rec.GetStopped(), Restarted: w.Restarted, Group: w.Placement.Group, NetworkOf: w.NetworkOf})
+			specs = append(specs, workload.Spec{Name: w.Name, Quadlet: quadlet.Quadlet(quadlet.WithoutKeepLogs(file)), Ports: w.Ports, Devices: a.Devices, Local: w.Local, Network: w.Network, Cluster: w.Cluster, Web: w.Web, Secrets: uses, Created: w.Created, Stopped: w.Rec.GetStopped(), Restarted: w.Restarted, Group: w.Placement.Group, NetworkOf: w.NetworkOf})
 		}
 	}
 	return specs

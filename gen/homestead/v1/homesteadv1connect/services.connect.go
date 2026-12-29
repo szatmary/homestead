@@ -32,8 +32,9 @@ const (
 const (
 	// ServicesServiceStatusProcedure is the procedure name of the ServicesService's Status RPC.
 	ServicesServiceStatusProcedure = "/homestead.v1.ServicesService/Status"
-	// ServicesServiceSetSyncedProcedure is the procedure name of the ServicesService's SetSynced RPC.
-	ServicesServiceSetSyncedProcedure = "/homestead.v1.ServicesService/SetSynced"
+	// ServicesServiceSetClusterFoldersProcedure is the procedure name of the ServicesService's
+	// SetClusterFolders RPC.
+	ServicesServiceSetClusterFoldersProcedure = "/homestead.v1.ServicesService/SetClusterFolders"
 	// KVServicePutProcedure is the procedure name of the KVService's Put RPC.
 	KVServicePutProcedure = "/homestead.v1.KVService/Put"
 	// KVServiceGetProcedure is the procedure name of the KVService's Get RPC.
@@ -86,11 +87,11 @@ var (
 			Procedure:  ServicesServiceStatusProcedure,
 		}
 	})
-	servicesServiceSetSyncedSpec = sync.OnceValue(func() connect.Spec {
+	servicesServiceSetClusterFoldersSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("ServicesService").Methods().ByName("SetSynced"),
-			Procedure:  ServicesServiceSetSyncedProcedure,
+			Schema:     v1.File_homestead_v1_services_proto.Services().ByName("ServicesService").Methods().ByName("SetClusterFolders"),
+			Procedure:  ServicesServiceSetClusterFoldersProcedure,
 		}
 	})
 )
@@ -98,15 +99,15 @@ var (
 // ServicesServiceClient is a client for the homestead.v1.ServicesService service.
 type ServicesServiceClient interface {
 	// Status says which build of the services answers, how much data they
-	// keep, and how far each copy of a Synced folder they keep has come.
+	// keep, and how far each copy of a Cluster folder they keep has come.
 	Status(context.Context, *v1.ServicesStatusRequest) (*v1.ServicesStatusResponse, error)
-	// SetSynced tells the services every Synced folder of the cluster, which
-	// they keep a copy of if their node is among its copies: of each it is in
-	// charge of, logging each changing call and streaming it to the other
+	// SetClusterFolders tells the services every Cluster folder of the cluster,
+	// which they keep a copy of if their node is among its copies: of each it is
+	// in charge of, logging each changing call and streaming it to the other
 	// copies, and serving share sessions of it to its callers; of each other,
-	// applying what the copy in charge streams. Each call replaces the last:
-	// a folder it no longer names is let go. The first names the node the
-	// services run for, and every later one must name the same.
+	// applying what the copy in charge streams. Each call replaces the last: a
+	// folder it no longer names is let go. The first names the node the services
+	// run for, and every later one must name the same.
 	//
 	// The copies of a container are in one folder, marked with the
 	// container's creation: a container made again under a name takes the
@@ -117,7 +118,7 @@ type ServicesServiceClient interface {
 	//   Refusal                                                Code
 	//   a field breaks the rules below                         InvalidArgument
 	//   self_node isn't the node an earlier call named         FailedPrecondition
-	SetSynced(context.Context, *v1.SetSyncedRequest) (*v1.SetSyncedResponse, error)
+	SetClusterFolders(context.Context, *v1.SetClusterFoldersRequest) (*v1.SetClusterFoldersResponse, error)
 }
 
 // NewServicesServiceClient constructs a client for the homestead.v1.ServicesService service.
@@ -129,15 +130,15 @@ func NewServicesServiceClient(client *connect.Client) ServicesServiceClient {
 // ServicesServiceHandler is an implementation of the homestead.v1.ServicesService service.
 type ServicesServiceHandler interface {
 	// Status says which build of the services answers, how much data they
-	// keep, and how far each copy of a Synced folder they keep has come.
+	// keep, and how far each copy of a Cluster folder they keep has come.
 	Status(context.Context, *v1.ServicesStatusRequest) (*v1.ServicesStatusResponse, error)
-	// SetSynced tells the services every Synced folder of the cluster, which
-	// they keep a copy of if their node is among its copies: of each it is in
-	// charge of, logging each changing call and streaming it to the other
+	// SetClusterFolders tells the services every Cluster folder of the cluster,
+	// which they keep a copy of if their node is among its copies: of each it is
+	// in charge of, logging each changing call and streaming it to the other
 	// copies, and serving share sessions of it to its callers; of each other,
-	// applying what the copy in charge streams. Each call replaces the last:
-	// a folder it no longer names is let go. The first names the node the
-	// services run for, and every later one must name the same.
+	// applying what the copy in charge streams. Each call replaces the last: a
+	// folder it no longer names is let go. The first names the node the services
+	// run for, and every later one must name the same.
 	//
 	// The copies of a container are in one folder, marked with the
 	// container's creation: a container made again under a name takes the
@@ -148,7 +149,7 @@ type ServicesServiceHandler interface {
 	//   Refusal                                                Code
 	//   a field breaks the rules below                         InvalidArgument
 	//   self_node isn't the node an earlier call named         FailedPrecondition
-	SetSynced(context.Context, *v1.SetSyncedRequest) (*v1.SetSyncedResponse, error)
+	SetClusterFolders(context.Context, *v1.SetClusterFoldersRequest) (*v1.SetClusterFoldersResponse, error)
 }
 
 // RegisterServicesServiceHandler registers svc as the homestead.v1.ServicesService implementation
@@ -157,7 +158,7 @@ func RegisterServicesServiceHandler(server *connect.Server, svc ServicesServiceH
 	adapter := servicesServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: servicesServiceStatusSpec(), Handler: adapter.status},
-		connect.Method{Spec: servicesServiceSetSyncedSpec(), Handler: adapter.setSynced},
+		connect.Method{Spec: servicesServiceSetClusterFoldersSpec(), Handler: adapter.setClusterFolders},
 	)
 }
 
@@ -168,8 +169,8 @@ func (UnimplementedServicesServiceHandler) Status(context.Context, *v1.ServicesS
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ServicesService.Status is not implemented")
 }
 
-func (UnimplementedServicesServiceHandler) SetSynced(context.Context, *v1.SetSyncedRequest) (*v1.SetSyncedResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ServicesService.SetSynced is not implemented")
+func (UnimplementedServicesServiceHandler) SetClusterFolders(context.Context, *v1.SetClusterFoldersRequest) (*v1.SetClusterFoldersResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.ServicesService.SetClusterFolders is not implemented")
 }
 
 type servicesServiceClient struct {
@@ -184,9 +185,9 @@ func (c *servicesServiceClient) Status(ctx context.Context, req *v1.ServicesStat
 	return &res, nil
 }
 
-func (c *servicesServiceClient) SetSynced(ctx context.Context, req *v1.SetSyncedRequest) (*v1.SetSyncedResponse, error) {
-	var res v1.SetSyncedResponse
-	if err := c.client.CallUnary(ctx, servicesServiceSetSyncedSpec(), req, &res); err != nil {
+func (c *servicesServiceClient) SetClusterFolders(ctx context.Context, req *v1.SetClusterFoldersRequest) (*v1.SetClusterFoldersResponse, error) {
+	var res v1.SetClusterFoldersResponse
+	if err := c.client.CallUnary(ctx, servicesServiceSetClusterFoldersSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -206,12 +207,12 @@ func (h servicesServiceHandler) status(ctx context.Context, _ connect.Spec, stre
 	return stream.Send(res)
 }
 
-func (h servicesServiceHandler) setSynced(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SetSyncedRequest
+func (h servicesServiceHandler) setClusterFolders(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.SetClusterFoldersRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.SetSynced(ctx, &req)
+	res, err := h.svc.SetClusterFolders(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -253,7 +254,7 @@ var (
 type KVServiceClient interface {
 	// Put makes the file of id hold sealed: written under another name,
 	// synced, and renamed to id, whose folder is synced. It returns once the
-	// file is as durable as a Synced write is: kept by another copy too, if
+	// file is as durable as a Cluster write is: kept by another copy too, if
 	// one is connected.
 	Put(context.Context, *v1.KVPutRequest) (*v1.KVPutResponse, error)
 	// Get returns what the file of id holds.
@@ -274,7 +275,7 @@ func NewKVServiceClient(client *connect.Client) KVServiceClient {
 type KVServiceHandler interface {
 	// Put makes the file of id hold sealed: written under another name,
 	// synced, and renamed to id, whose folder is synced. It returns once the
-	// file is as durable as a Synced write is: kept by another copy too, if
+	// file is as durable as a Cluster write is: kept by another copy too, if
 	// one is connected.
 	Put(context.Context, *v1.KVPutRequest) (*v1.KVPutResponse, error)
 	// Get returns what the file of id holds.
@@ -435,7 +436,7 @@ var (
 // LogServiceClient is a client for the homestead.v1.LogService service.
 type LogServiceClient interface {
 	// Append keeps lines, of one node's run of an owner, after those kept
-	// already. It returns once they are as durable as a Synced write is. A
+	// already. It returns once they are as durable as a Cluster write is. A
 	// caller that doesn't know whether an earlier call kept its lines sends
 	// them again with again set, and lines after them if it has more.
 	Append(context.Context, *v1.LogAppendRequest) (*v1.LogAppendResponse, error)
@@ -459,7 +460,7 @@ func NewLogServiceClient(client *connect.Client) LogServiceClient {
 // LogServiceHandler is an implementation of the homestead.v1.LogService service.
 type LogServiceHandler interface {
 	// Append keeps lines, of one node's run of an owner, after those kept
-	// already. It returns once they are as durable as a Synced write is. A
+	// already. It returns once they are as durable as a Cluster write is. A
 	// caller that doesn't know whether an earlier call kept its lines sends
 	// them again with again set, and lines after them if it has more.
 	Append(context.Context, *v1.LogAppendRequest) (*v1.LogAppendResponse, error)

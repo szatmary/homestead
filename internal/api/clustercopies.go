@@ -11,19 +11,19 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 )
 
-// copySight is what the nodes say of their copies of Synced folders at one
+// copySight is what the nodes say of their copies of Cluster folders at one
 // moment: this node's own positions and each peer's from its latest
 // heartbeat, up or not, and which nodes are up.
 type copySight struct {
 	up      map[uuid.UUID]bool                        // the nodes whose copies serve now (servesCopies)
 	heard   map[uuid.UUID][]membership.MirrorPosition // by node: each copy's position, as it last reported them
-	charges map[string]records.Synced                 // the synced record of each container that has one, by name
+	charges map[string]records.ClusterFolders         // the cluster-folders record of each container that has one, by name
 }
 
 // newCopySight returns what node sees of the copies of every node in nodes
 // now.
 func newCopySight(node Node, nodes []*pb.NodeRecord) (copySight, error) {
-	all, err := records.SyncedAll(node.Store())
+	all, err := records.ClusterFoldersAll(node.Store())
 	if err != nil {
 		return copySight{}, err
 	}
@@ -32,7 +32,7 @@ func newCopySight(node Node, nodes []*pb.NodeRecord) (copySight, error) {
 	sight := copySight{
 		up:      map[uuid.UUID]bool{self: servesCopies(report.ServicesSilentFor)},
 		heard:   map[uuid.UUID][]membership.MirrorPosition{self: report.Mirrors},
-		charges: map[string]records.Synced{},
+		charges: map[string]records.ClusterFolders{},
 	}
 	for _, p := range table.Connected() {
 		sight.up[p.From] = servesCopies(p.ServicesSilent(now))
@@ -56,20 +56,20 @@ func newCopySight(node Node, nodes []*pb.NodeRecord) (copySight, error) {
 // servicesSilent), for silent services serve nothing.
 func servesCopies(silent time.Duration) bool { return silent < membership.DownAfter }
 
-// copiesOf returns each node's copy of each of folders, the Synced folders
+// copiesOf returns each node's copy of each of folders, the Cluster folders
 // of the container called name, or of the registry (records.RegistryName),
 // as the API reports them: folder by folder, in the order of folders, a
-// container's Synced= lines, and for each, the leader-eligible nodes,
+// container's ClusterFolder= lines, and for each, the leader-eligible nodes,
 // APPROVED, with a priority other than NEVER, whose services keep a copy
-// of every Synced folder, wherever the container runs, ordered as the
+// of every Cluster folder, wherever the container runs, ordered as the
 // Nodes list is (nodeOrder). nodes holds every node record.
 //
 // Each copy is judged against the copy in charge, as its node last
-// reported it, and against the generation of the synced record
+// reported it, and against the generation of the cluster-folders record
 // (yardstick.state). With no copy in charge yet, or no report of it, it is
 // judged against the furthest copy the nodes report: the one the leader
 // would put in charge.
-func (c copySight) copiesOf(name string, folders []string, nodes []*pb.NodeRecord) []*pb.SyncedCopy {
+func (c copySight) copiesOf(name string, folders []string, nodes []*pb.NodeRecord) []*pb.ClusterCopy {
 	if len(folders) == 0 {
 		return nil
 	}
@@ -84,7 +84,7 @@ func (c copySight) copiesOf(name string, folders []string, nodes []*pb.NodeRecor
 		return nodeOrder(a.GetName(), a.GetId(), b.GetName(), b.GetId())
 	})
 
-	var out []*pb.SyncedCopy
+	var out []*pb.ClusterCopy
 	for _, folder := range folders {
 		judge := yardstick{}
 		ok := false
@@ -98,7 +98,7 @@ func (c copySight) copiesOf(name string, folders []string, nodes []*pb.NodeRecor
 		for _, rec := range holders {
 			id := uuid.MustParse(rec.GetId())
 			p, _ := c.position(id, name, folder)
-			out = append(out, &pb.SyncedCopy{
+			out = append(out, &pb.ClusterCopy{
 				NodeId:   rec.GetId(),
 				NodeName: rec.GetName(),
 				Folder:   folder,
@@ -109,7 +109,7 @@ func (c copySight) copiesOf(name string, folders []string, nodes []*pb.NodeRecor
 	return out
 }
 
-// position returns node's copy of the container's Synced folder, as node
+// position returns node's copy of the container's Cluster folder, as node
 // last reported it; ok is false if it reported none. A node that holds no
 // copy holds no call, as the zero position does.
 func (c copySight) position(node uuid.UUID, container, folder string) (membership.MirrorPosition, bool) {
@@ -122,7 +122,7 @@ func (c copySight) position(node uuid.UUID, container, folder string) (membershi
 	return c.heard[node][i], true
 }
 
-// furthest returns the furthest copy of the container's Synced folder that
+// furthest returns the furthest copy of the container's Cluster folder that
 // nodes report (membership.MirrorPosition.Compare): the zero position, which
 // holds no call, if none reports one.
 func (c copySight) furthest(nodes []*pb.NodeRecord, container, folder string) membership.MirrorPosition {
@@ -135,11 +135,11 @@ func (c copySight) furthest(nodes []*pb.NodeRecord, container, folder string) me
 	return best
 }
 
-// yardstick is what every node's copy of one Synced folder is judged by.
+// yardstick is what every node's copy of one Cluster folder is judged by.
 type yardstick struct {
 	reference  membership.MirrorPosition // the copy each is judged against
-	owner      uuid.UUID                 // the node of the copy in charge, as the synced record names it; uuid.Nil with no record
-	generation uint64                    // the synced record's generation, from 1; 0 with no record
+	owner      uuid.UUID                 // the node of the copy in charge, as the cluster-folders record names it; uuid.Nil with no record
+	generation uint64                    // the cluster-folders record's generation, from 1; 0 with no record
 }
 
 // state returns how p, node's copy, stands: down when node isn't up (not
@@ -155,17 +155,17 @@ type yardstick struct {
 // nodes report at different moments, so a copy that took the calls of the
 // copy in charge since its last report is ahead of it; and in a takeover
 // the copy the copy in charge catches up from is ahead of it.
-func (y yardstick) state(node uuid.UUID, up bool, p membership.MirrorPosition) pb.SyncedState {
+func (y yardstick) state(node uuid.UUID, up bool, p membership.MirrorPosition) pb.ClusterCopyState {
 	isOwner := y.owner != uuid.Nil && node == y.owner
 	switch {
 	case !up:
-		return pb.SyncedState_SYNCED_STATE_DOWN
+		return pb.ClusterCopyState_CLUSTER_COPY_STATE_DOWN
 	case p.CatchingUp || p.Differs, y.generation > 0 && p.Generation > y.generation:
-		return pb.SyncedState_SYNCED_STATE_CATCHING_UP
+		return pb.ClusterCopyState_CLUSTER_COPY_STATE_CATCHING_UP
 	case isOwner && p.NotSynced:
-		return pb.SyncedState_SYNCED_STATE_NOT_SYNCED
+		return pb.ClusterCopyState_CLUSTER_COPY_STATE_NOT_SYNCED
 	case !isOwner && p.Compare(y.reference) < 0:
-		return pb.SyncedState_SYNCED_STATE_BEHIND
+		return pb.ClusterCopyState_CLUSTER_COPY_STATE_BEHIND
 	}
-	return pb.SyncedState_SYNCED_STATE_IN_SYNC
+	return pb.ClusterCopyState_CLUSTER_COPY_STATE_IN_SYNC
 }

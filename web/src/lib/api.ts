@@ -12,7 +12,7 @@ import {
   RecipesService,
   SecretsService,
   SetupService,
-  SharesService,
+  NetworkFoldersService,
   TokenService,
   WorkloadsService,
 } from "../gen/homestead/v1/public_pb";
@@ -24,7 +24,7 @@ export interface Clients {
   cluster: Client<typeof ClusterService>;
   nodes: Client<typeof NodesService>;
   workloads: Client<typeof WorkloadsService>;
-  shares: Client<typeof SharesService>;
+  networkFolders: Client<typeof NetworkFoldersService>;
   secrets: Client<typeof SecretsService>;
   images: Client<typeof ImagesService>;
   recipes: Client<typeof RecipesService>;
@@ -45,7 +45,7 @@ export const UNARY_TIMEOUT_MS = 60_000;
 
 // How long the page waits for the answer of NodesService.Remove without
 // force: five minutes, twice the longest it waits on the cluster, for the
-// node's Synced containers to move off it (daemon.RemovalMoveTimeout, two
+// node's Cluster containers to move off it (daemon.RemovalMoveTimeout, two
 // minutes) and then for a leader's hand-off.
 export const REMOVE_TIMEOUT_MS = 300_000;
 
@@ -61,7 +61,7 @@ export function createClients(transport: Transport): Clients {
     cluster: createClient(ClusterService, watched),
     nodes: createClient(NodesService, watched),
     workloads: createClient(WorkloadsService, watched),
-    shares: createClient(SharesService, watched),
+    networkFolders: createClient(NetworkFoldersService, watched),
     secrets: createClient(SecretsService, watched),
     images: createClient(ImagesService, watched),
     recipes: createClient(RecipesService, watched),

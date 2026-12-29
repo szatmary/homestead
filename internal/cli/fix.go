@@ -31,7 +31,7 @@ const nothingToFix = "Nothing to fix on this machine."
 // and writes and runs them once the user agrees, or at once with --yes. It
 // writes and runs only what rootfix builds: the daemon tells it port
 // numbers, devices and folders, which it checks, and nothing else. A
-// machine that is not Linux, a Mac, has only Podman and its share folders
+// machine that is not Linux, a Mac, has only Podman and its network folders
 // to fix.
 func (c *invocation) fix(args []string) error {
 	var yes bool
@@ -65,7 +65,7 @@ func (c *invocation) fix(args []string) error {
 }
 
 // systemFixes returns what root can set right on this machine, past its
-// share folders: on Linux, packages, low ports and devices (linuxFixes); on
+// network folders: on Linux, packages, low ports and devices (linuxFixes); on
 // a Mac, Podman (macFixes).
 func (c *invocation) systemFixes(d *daemonClient) ([]rootfix.Fix, error) {
 	if c.env.Linux {

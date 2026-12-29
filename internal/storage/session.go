@@ -18,7 +18,7 @@ import (
 const sessionAbandonedAfter = 2 * (shareKeepalive + noAnswerFor)
 
 // session is a node's session of a share: the share's files, opened for it
-// (files): a folder, with the files it opened, or a view of a Synced
+// (files): a folder, with the files it opened, or a view of a Cluster
 // folder's copy in charge; and the answers of its calls that changed the
 // folder, until the node has them. The node numbers its calls, and
 // sends one again, with its number, only when the connection it went over

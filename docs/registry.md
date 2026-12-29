@@ -46,7 +46,7 @@ of the node that answers: on a worker, the leader.
   ([API](api.md#tls)), which Go offers from 1.24. Podman and Docker
   built with an older Go are refused at the handshake.
 - A push is done when it says so: each layer and manifest it finished is
-  synced as a Synced folder's sync is, on another store node too while one
+  synced as a Cluster folder's sync is, on another store node too while one
   is connected. The **Images** tab marks the size in all **not synced**
   while a store node's copy isn't in sync, as while no other is connected.
 - A push that fills the disk of the node in charge fails, saying "no space
@@ -105,9 +105,9 @@ Image=registry.homestead.internal/team/app:1.0
 
 ## Where the images are
 
-- The registry keeps its files in a Synced folder of its own, `registry`.
-  Like every Synced folder, it has a copy on every store node, and one copy
-  in charge ([Storage](storage.md#synced-folders)).
+- The registry keeps its files in a Cluster folder of its own, `registry`.
+  Like every Cluster folder, it has a copy on every store node, and one copy
+  in charge ([Storage](storage.md#cluster-folders)).
 - The services whose copy is in charge serve the registry. Every node's
   port sends pushes and pulls on to them, and its loopback port, pulls.
 

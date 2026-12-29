@@ -238,11 +238,11 @@ func may(fd int, dir, name string, mode uint32) (bool, error) {
 }
 
 // BrowseFolder lists the folders in dir, a folder on this node, called
-// node, for a share's folder picker, as SharesService.Browse answers,
+// node, for a share's folder picker, as NetworkFoldersService.Browse answers,
 // until ctx ends: ownDirs are the directories where this node keeps its
 // own files, and log is told of a folder in dir that can't be judged. A
 // failure is in a few words for the page, wrapping its cause.
-func BrowseFolder(ctx context.Context, node, dir string, ownDirs []string, log *slog.Logger) (*pb.SharesServiceBrowseResponse, error) {
+func BrowseFolder(ctx context.Context, node, dir string, ownDirs []string, log *slog.Logger) (*pb.NetworkFoldersServiceBrowseResponse, error) {
 	resp, err := browseFolder(ctx, dir, ownDirs, log)
 	switch {
 	case err != nil && ctx.Err() != nil:
@@ -255,9 +255,9 @@ func BrowseFolder(ctx context.Context, node, dir string, ownDirs []string, log *
 
 // BrowseRemoteFolder has node id, called node, at addr, host:port, list the
 // folders in dir, a folder there, over h, a NodeH3Client, within ctx, as
-// SharesService.Browse answers. A failure is in a few words for the page,
+// NetworkFoldersService.Browse answers. A failure is in a few words for the page,
 // wrapping its cause, as CheckRemoteFolder's.
-func BrowseRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node, addr, dir string) (*pb.SharesServiceBrowseResponse, error) {
+func BrowseRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node, addr, dir string) (*pb.NetworkFoldersServiceBrowseResponse, error) {
 	resp, err := NewShareClient(h, "https://"+addr).Browse(transport.WithPeer(ctx, id), &pb.ShareServiceBrowseRequest{Path: dir})
 	if err != nil {
 		return nil, askProblem(ctx, node, err, "to list folders", "can't list the folder")
@@ -266,7 +266,7 @@ func BrowseRemoteFolder(ctx context.Context, h *http.Client, id uuid.UUID, node,
 }
 
 // browsed is resp, node's answer, by name, in words for the page.
-func browsed(node string, resp *pb.ShareServiceBrowseResponse) (*pb.SharesServiceBrowseResponse, error) {
+func browsed(node string, resp *pb.ShareServiceBrowseResponse) (*pb.NetworkFoldersServiceBrowseResponse, error) {
 	unlisted, err := problemWords(node, resp.GetUnlisted())
 	if err != nil {
 		return nil, err
@@ -275,7 +275,7 @@ func browsed(node string, resp *pb.ShareServiceBrowseResponse) (*pb.SharesServic
 	if err != nil {
 		return nil, err
 	}
-	out := &pb.SharesServiceBrowseResponse{Unlisted: unlisted, Problem: problem, More: resp.GetMore()}
+	out := &pb.NetworkFoldersServiceBrowseResponse{Unlisted: unlisted, Problem: problem, More: resp.GetMore()}
 	if resp.GetCantWrite() {
 		if out.WriteProblem, err = problemWords(node, pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE); err != nil {
 			return nil, err

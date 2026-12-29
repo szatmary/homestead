@@ -17,15 +17,15 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
-// A Synced folder's copy in charge, as the services keep it (spec §5.5):
-// the copies of a Synced folder live in the services of the leader-eligible
+// A Cluster folder's copy in charge, as the services keep it (spec §5.5):
+// the copies of a Cluster folder live in the services of the leader-eligible
 // nodes, and the copy in charge logs each changing call and streams it to
 // the others (mirroredFolder). The nodes the container runs on reach it
 // through share sessions (ShareServer), each a view of the copy of its own
 // (inChargeSession); the MirrorService of its node holds its changing calls
 // for another copy's catch-up (MirrorConfig.Hold).
 
-// CopyInCharge is this node's copy of a Synced folder, open as the copy in
+// CopyInCharge is this node's copy of a Cluster folder, open as the copy in
 // charge of it. Close waits for every call under way through it.
 type CopyInCharge struct {
 	f     *mirroredFolder
@@ -37,8 +37,8 @@ type CopyInCharge struct {
 }
 
 // OpenCopyInCharge opens this node's copy, in the data directory dir, of
-// the Synced folder at path in container, as the copy in charge of it,
-// which synced describes (openMirroredFolder): its copy and its log, which
+// the Cluster folder at path in container, as the copy in charge of it,
+// which clusterFolder describes (openMirroredFolder): its copy and its log, which
 // it streams to the other copies, at their addresses, through nodes, until
 // calls ends or it is closed, keeping time by clk. A copy that holds no
 // calls of this node's at the generation first takes over from the previous
@@ -46,10 +46,10 @@ type CopyInCharge struct {
 // then of no more use (Problem), and must be closed, and opened anew. An
 // error that waits (Waiting) passes, as the copy is in use on this node, or
 // its takeover waits for the previous copy in charge. The folder of the
-// container's copies must be claimed (ClaimSyncedCopies): the copy's own is
+// container's copies must be claimed (ClaimClusterCopies): the copy's own is
 // made in it if it isn't there.
-func OpenCopyInCharge(dir, container, path string, synced *pb.StorageSynced, nodes *http.Client, calls context.Context, clk clock.Clock, log *slog.Logger, broke func()) (*CopyInCharge, error) {
-	at := nodefiles.SyncedFolder(dir, container, path)
+func OpenCopyInCharge(dir, container, path string, clusterFolder *pb.StorageClusterFolder, nodes *http.Client, calls context.Context, clk clock.Clock, log *slog.Logger, broke func()) (*CopyInCharge, error) {
+	at := nodefiles.ClusterFolder(dir, container, path)
 	if err := os.Mkdir(at, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
@@ -57,7 +57,7 @@ func OpenCopyInCharge(dir, container, path string, synced *pb.StorageSynced, nod
 	if err != nil {
 		return nil, fmt.Errorf("storage: %w", err)
 	}
-	f, err := openMirroredFolder(files, nodefiles.SyncedLog(dir, container, path), container, path, synced, nodes, calls, clk, log, broke)
+	f, err := openMirroredFolder(files, nodefiles.ClusterLog(dir, container, path), container, path, clusterFolder, nodes, calls, clk, log, broke)
 	if err != nil {
 		return nil, errors.Join(err, files.close())
 	}
@@ -77,7 +77,7 @@ func Waiting(err error) bool {
 func (c *CopyInCharge) SetMirrors(mirrors []*pb.StorageMirror) { c.f.setMirrors(mirrors) }
 
 // Position is how far the copy's log has come.
-func (c *CopyInCharge) Position() *pb.StorageSyncedPosition { return c.f.position() }
+func (c *CopyInCharge) Position() *pb.StorageClusterFolderPosition { return c.f.position() }
 
 // Problem is why the copy's calls can't be logged, or nil while they can.
 func (c *CopyInCharge) Problem() error { return c.f.problem() }

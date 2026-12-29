@@ -42,8 +42,8 @@ var _ pbconnect.KVServiceHandler = (*KV)(nil)
 // NewKV returns a KV that holds no file, and has heard no call.
 func NewKV() *KV { return &KV{files: map[string][]byte{}} }
 
-// ServeKV has the services serve a new KV (NewKV), as Serve does, and
-// returns it. The daemon calls the KV only once a synced record names its
+// ServeKV has the services serve a new KV (NewKV), as Serve does, and returns
+// it. The daemon calls the KV only once a cluster-folders record names its
 // node's copy of the KV's folder as the one in charge.
 func (s *Supervisor) ServeKV(t testing.TB) *KV {
 	t.Helper()

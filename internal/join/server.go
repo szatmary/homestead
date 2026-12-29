@@ -92,8 +92,8 @@ const (
 // before it reads anything.
 // RemoveNode refuses a node whose record is REMOVED already with an error
 // that satisfies errors.Is(err, ErrRemovedAlready), and, unless force is
-// set, one whose Synced containers didn't move off it first with a
-// *NotMovedError. MoveSyncedOff makes those moves alone, as RemoveNode
+// set, one whose Cluster containers didn't move off it first with a
+// *NotMovedError. MoveClusterFoldersOff makes those moves alone, as RemoveNode
 // does first, and fails as it does.
 type Deps interface {
 	IsLeader() bool
@@ -103,7 +103,7 @@ type Deps interface {
 	SecretValue(ctx context.Context, name string) (value []byte, valueID string, err error)
 	UpdateNode(id uuid.UUID, change func(current *pb.NodeRecord) (*pb.NodeRecord, error)) error
 	RemoveNode(id uuid.UUID, force bool) error
-	MoveSyncedOff(ctx context.Context, id uuid.UUID) error
+	MoveClusterFoldersOff(ctx context.Context, id uuid.UUID) error
 	IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error)
 	IssueSetupCode(ctx context.Context) (string, error)
 	Clock() clock.Clock

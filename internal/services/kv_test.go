@@ -24,13 +24,13 @@ const (
 	secondValue = "fedcba9876543210fedcba9876543210"
 )
 
-// kvFolder is the KV's Synced folder, as SetSynced names it: in charge on
-// owner at generation, kept on copies, with no callers, as no container
-// uses it.
-func kvFolder(owner uuid.UUID, generation uint64, copies ...uuid.UUID) *pb.ServicesSynced {
-	return &pb.ServicesSynced{
+// kvFolder is the KV's Cluster folder, as SetClusterFolders names it: in charge
+// on owner at generation, kept on copies, with no callers, as no container uses
+// it.
+func kvFolder(owner uuid.UUID, generation uint64, copies ...uuid.UUID) *pb.ServicesClusterFolder {
+	return &pb.ServicesClusterFolder{
 		Container: records.KVName, Path: records.KVFolder,
-		ShareId: records.SyncedShareID(records.KVName, records.KVFolder).String(),
+		ShareId: records.ClusterShareID(records.KVName, records.KVFolder).String(),
 		Owner:   owner.String(), Generation: generation, Copies: ids(copies),
 		Created: timestamppb.New(records.KVCreated),
 	}
@@ -68,7 +68,7 @@ func put(t *testing.T, kv pbconnect.KVServiceClient, id string, sealed []byte) {
 // lowercase hex digits, is refused.
 func TestKVPutGetListDelete(t *testing.T) {
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
-	a.setSynced(t, kvFolder(a.id, 1, a.id))
+	a.setClusterFolders(t, kvFolder(a.id, 1, a.id))
 	kv := a.kv()
 	waitKVServed(t, kv)
 
@@ -125,7 +125,7 @@ func TestKVPutGetListDelete(t *testing.T) {
 func TestKVIsUnavailableWhenNotInCharge(t *testing.T) {
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
 	other := uuid.New()
-	a.setSynced(t, kvFolder(other, 1, a.id, other))
+	a.setClusterFolders(t, kvFolder(other, 1, a.id, other))
 	kv := a.kv()
 	errs := map[string]error{}
 	_, errs["Put"] = kv.Put(t.Context(), &pb.KVPutRequest{Id: firstValue, Sealed: []byte("x")})
@@ -141,14 +141,14 @@ func TestKVIsUnavailableWhenNotInCharge(t *testing.T) {
 
 // A Put returns once another copy of the KV's folder holds the file, if
 // one is connected, however slowly the copies' streams go: as durable as a
-// Synced write.
+// Cluster write.
 func TestKVPutIsDurableBeforeItAnswers(t *testing.T) {
 	nodes := newTestNodes()
 	nodes.slowApply = 300 * time.Millisecond
 	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
 	folder := kvFolder(a.id, 1, a.id, b.id)
-	a.setSynced(t, folder)
-	b.setSynced(t, folder)
+	a.setClusterFolders(t, folder)
+	b.setClusterFolders(t, folder)
 	kv := a.kv()
 	waitKVServed(t, kv)
 	eventually(t, "the copy in charge reaches the other copy", func() bool {
@@ -158,7 +158,7 @@ func TestKVPutIsDurableBeforeItAnswers(t *testing.T) {
 
 	sealed := []byte("a sealed value, kept on two nodes")
 	put(t, kv, firstValue, sealed)
-	copied := filepath.Join(nodefiles.SyncedFolder(b.dir, records.KVName, records.KVFolder), firstValue)
+	copied := filepath.Join(nodefiles.ClusterFolder(b.dir, records.KVName, records.KVFolder), firstValue)
 	if got, err := os.ReadFile(copied); err != nil || !bytes.Equal(got, sealed) {
 		t.Errorf("as Put returned, the other copy held %q, %v in %s, want the value", got, err, copied)
 	}

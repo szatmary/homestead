@@ -43,7 +43,7 @@ func granted(t *testing.T, path string, account Account) bool {
 // On Linux, a grant merges an entry for the account, read and write, into
 // the ACL of the folder and each folder and file in it, through
 // descriptors: run too on a file one may run, and search on a folder. Each
-// folder gets default entries for the account and the share folder's
+// folder gets default entries for the account and the network folder's
 // owner and group, which a file made there later takes, whatever the
 // umask. What links lead to, and a file with other links, keep their ACLs.
 // The test's own files stand for the folder, which their owner may give

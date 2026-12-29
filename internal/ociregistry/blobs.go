@@ -18,7 +18,7 @@ import (
 )
 
 // pieceSize is the size an upload's small writes are gathered into, and the
-// size it is read back in: a Synced folder takes at most 1 MiB in one call,
+// size it is read back in: a Cluster folder takes at most 1 MiB in one call,
 // and few large calls cost it less than many small ones.
 const pieceSize = 1 << 20
 

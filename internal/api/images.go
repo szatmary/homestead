@@ -80,12 +80,12 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 		return nil, err
 	}
 	return &pb.ImagesServiceListResponse{
-		Images:      images,
-		TotalBytes:  total,
-		PushAddress: push,
-		Recipes:     recipeNames,
-		Synced:      copies.copiesOf(records.RegistryName, []string{records.RegistryFolder}, nodes),
-		Others:      others,
+		Images:        images,
+		TotalBytes:    total,
+		PushAddress:   push,
+		Recipes:       recipeNames,
+		ClusterCopies: copies.copiesOf(records.RegistryName, []string{records.RegistryFolder}, nodes),
+		Others:        others,
 	}, nil
 }
 

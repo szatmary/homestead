@@ -107,14 +107,14 @@ func (c *Core) place() error {
 	return err
 }
 
-// MoveCopy takes the copy of the container name off node from, and places it
-// on another node by the rule of spec §5.2, from left out; from removes its
-// copy when it is back (spec §5.4). It is for a copy that waits for its node:
-// the container, or one of its group, has Failover=stay, from runs a copy of
-// it, and from is disconnected. Anything else is FailedPrecondition, saying why, and so is a
-// copy that no other node can take, with each node's reason; a container
-// that does not exist is NotFound. A node that does not lead is ErrNotLeader
-// or ErrNoLeader, and moves nothing.
+// MoveCopy takes the copy of the container name off node from, and places it on
+// another node by the rule of spec §5.2, from left out; from removes its copy
+// when it is back (spec §5.4). It is for a copy that waits for its node: the
+// container, or one of its group, has Failover=stay, from runs a copy of it,
+// and from is disconnected. Anything else is FailedPrecondition, saying why,
+// and so is a copy that no other node can take, with each node's reason; a
+// container that does not exist is NotFound. A node that does not lead is
+// ErrNotLeader or ErrNoLeader, and moves nothing.
 //
 // Move is one pass with the copy left off its node, which, as every pass,
 // waits for no read of an image's platforms. Nothing of it is kept: later
@@ -198,16 +198,16 @@ func (c *Core) nodeLabel(id uuid.UUID) string {
 
 // placementInput is what a pass places from, read at one moment.
 type placementInput struct {
-	now         time.Time                                 // the moment
-	workloads   []records.Workload                        // every container, by name
-	assignments map[string]records.Assignment             // the assignment record of each container that has one, and of any that is gone, by name
-	nodes       []placement.Node                          // the approved nodes (placementNodes)
-	copies      []placement.Node                          // the leader-eligible ones, which keep the copies of the Synced folders
-	removed     map[uuid.UUID]bool                        // the IDs of the REMOVED nodes
-	shares      map[string]devices.Share                  // every share, by name
-	listings    []devices.Listing                         // the devices of the nodes (deviceListings)
-	synced      map[string]records.Synced                 // the synced record of each container that has one, by name
-	positions   map[uuid.UUID][]membership.MirrorPosition // how far the nodes' copies of Synced folders have come, by node (copyPositions)
+	now            time.Time                                 // the moment
+	workloads      []records.Workload                        // every container, by name
+	assignments    map[string]records.Assignment             // the assignment record of each container that has one, and of any that is gone, by name
+	nodes          []placement.Node                          // the approved nodes (placementNodes)
+	copies         []placement.Node                          // the leader-eligible ones, which keep the copies of the Cluster folders
+	removed        map[uuid.UUID]bool                        // the IDs of the REMOVED nodes
+	shares         map[string]devices.Share                  // every share, by name
+	listings       []devices.Listing                         // the devices of the nodes (deviceListings)
+	clusterFolders map[string]records.ClusterFolders         // the cluster-folders record of each container that has one, by name
+	positions      map[uuid.UUID][]membership.MirrorPosition // how far the nodes' copies of Cluster folders have come, by node (copyPositions)
 }
 
 // readPlacementInput returns what a pass places from now, if this node leads,
@@ -255,17 +255,17 @@ func (c *Core) readPlacementInput() (placementInput, error) {
 	for _, d := range ds {
 		shares[d.Name] = d
 	}
-	ss, err := records.SyncedAll(s)
+	ss, err := records.ClusterFoldersAll(s)
 	if err != nil {
-		return placementInput{}, fmt.Errorf("daemon: load the synced records: %w", err)
+		return placementInput{}, fmt.Errorf("daemon: load the cluster-folders records: %w", err)
 	}
-	synced := make(map[string]records.Synced, len(ss))
+	clusterFolders := make(map[string]records.ClusterFolders, len(ss))
 	for _, r := range ss {
-		synced[r.Name] = r
+		clusterFolders[r.Name] = r
 	}
 	return placementInput{
 		now: now, workloads: ws, assignments: assignments, nodes: nodes, copies: copies, removed: removed,
-		shares: shares, listings: c.deviceListings(nodes), synced: synced, positions: c.copyPositions(eligible),
+		shares: shares, listings: c.deviceListings(nodes), clusterFolders: clusterFolders, positions: c.copyPositions(eligible),
 	}, nil
 }
 
@@ -344,9 +344,9 @@ func blockedBy(checks []doctor.Check) string {
 }
 
 // moveOff is the copies a pass takes off a node, as Move takes one, or the
-// charge of the Synced folders whose copy in charge is the node's, as a
+// charge of the Cluster folders whose copy in charge is the node's, as a
 // removal takes it: the names of the containers, or of the system folders
-// (syncedHolders), and the node. The zero moveOff is none.
+// (clusterFoldersHolders), and the node. The zero moveOff is none.
 type moveOff struct {
 	names []string
 	from  uuid.UUID
@@ -355,16 +355,15 @@ type moveOff struct {
 // placeAll is one pass, from in (spec §5.2–§5.5). It places every container
 // (placement.Place), with move's copy left off its node, by the platforms its
 // assignment record holds, or by the read of its image's that is done since
-// (nextPlatforms), and by where its devices are (placementDevices); writes
-// each container's assignment record whose content changed, with the shares
-// its Device= lines name; deletes each assignment record whose container is
-// gone; and asks for the reads of image platforms that are due
-// (platformsDue), which it does not wait for. Each container with Synced
-// folders, and each system folder, which is placed nowhere
-// (syncedHolders), has its copy in charge picked first, with charge's left
-// off its node (pickCopyInCharge). It returns the decisions, by container
-// name, and the node whose copy is in charge of each one's Synced folders,
-// by name.
+// (nextPlatforms), and by where its devices are (placementDevices); writes each
+// container's assignment record whose content changed, with the shares its
+// Device= lines name; deletes each assignment record whose container is gone;
+// and asks for the reads of image platforms that are due (platformsDue), which
+// it does not wait for. Each container with Cluster folders, and each system
+// folder, which is placed nowhere (clusterFoldersHolders), has its copy in
+// charge picked first, with charge's left off its node (pickCopyInCharge). It
+// returns the decisions, by container name, and the node whose copy is in
+// charge of each one's Cluster folders, by name.
 //
 // A write that fails, as one does once this node no longer leads, ends the
 // pass, with its error: the next pass writes what is left, the reads this one
@@ -413,7 +412,7 @@ func (c *Core) placeAll(in placementInput, move, charge moveOff) (map[string]pla
 	decisions := placement.Place(in.nodes, containers)
 
 	charges := map[string]uuid.UUID{}
-	for _, w := range syncedHolders(in.workloads) {
+	for _, w := range clusterFoldersHolders(in.workloads) {
 		var off uuid.UUID
 		if slices.Contains(charge.names, w.Name) {
 			off = charge.from

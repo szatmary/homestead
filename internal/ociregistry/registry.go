@@ -1,6 +1,6 @@
 // Package ociregistry serves the part of the OCI distribution API that
 // Podman and Docker use to push and pull images, over a folder (Files): the
-// cluster's own registry, which the services serve from a Synced folder.
+// cluster's own registry, which the services serve from a Cluster folder.
 //
 // The folder holds:
 //   - blobs/sha256/<hex>: every blob and every manifest's bytes, shared by

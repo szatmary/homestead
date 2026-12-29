@@ -53,18 +53,18 @@ const (
 )
 
 // The folders of containers' storage in the data directory: the Local folders
-// the node keeps for containers, its copies of their Synced folders and
+// the node keeps for containers, its copies of their Cluster folders and
 // those folders' logs. In the run directory (RunDir): the mount points of the
-// storage-client, of containers' Local and Synced folders, and of shares; and
+// storage-client, of containers' Local and Cluster folders, and of shares; and
 // containers' secret files.
 const (
-	localDir     = "local"
-	syncedDir    = "synced"
-	syncedLogDir = "synced-log"
-	runDir       = "homestead"
-	mountsDir    = "mounts"
-	sharesDir    = "shares"
-	secretsDir   = "secrets"
+	localDir          = "local"
+	clusterFoldersDir = "synced"
+	clusterLogDir     = "synced-log"
+	runDir            = "homestead"
+	mountsDir         = "mounts"
+	sharesDir         = "shares"
+	secretsDir        = "secrets"
 )
 
 // in returns the path of f inside the data directory dir.
@@ -213,29 +213,29 @@ func LocalFolder(dir, container, path string) string {
 	return filepath.Join(LocalDir(dir, container), unit.UnitNamePathEscape(path))
 }
 
-// SyncedDir is the folder, in dir, of this node's copies of the Synced
+// ClusterFoldersDir is the folder, in dir, of this node's copies of the Cluster
 // folders of container, marked with the creation of the container they are
 // of, as LocalDir is.
-func SyncedDir(dir, container string) string {
-	return filepath.Join(dir, syncedDir, container)
+func ClusterFoldersDir(dir, container string) string {
+	return filepath.Join(dir, clusterFoldersDir, container)
 }
 
-// SyncedFolder is this node's copy, in dir, of path, a Synced path in
+// ClusterFolder is this node's copy, in dir, of path, a Cluster path in
 // container, escaped as LocalFolder escapes a Local path.
-func SyncedFolder(dir, container, path string) string {
-	return filepath.Join(SyncedDir(dir, container), unit.UnitNamePathEscape(path))
+func ClusterFolder(dir, container, path string) string {
+	return filepath.Join(ClusterFoldersDir(dir, container), unit.UnitNamePathEscape(path))
 }
 
-// SyncedLogDir is the folder, in dir, of the logs of the Synced folders of
-// container: it goes with SyncedDir, and holds no mark of its own.
-func SyncedLogDir(dir, container string) string {
-	return filepath.Join(dir, syncedLogDir, container)
+// ClusterLogDir is the folder, in dir, of the logs of the Cluster folders of
+// container: it goes with ClusterFoldersDir, and holds no mark of its own.
+func ClusterLogDir(dir, container string) string {
+	return filepath.Join(dir, clusterLogDir, container)
 }
 
-// SyncedLog is the folder, in dir, of the log of path, a Synced path in
+// ClusterLog is the folder, in dir, of the log of path, a Cluster path in
 // container, and of how far this node's copy of it has come.
-func SyncedLog(dir, container, path string) string {
-	return filepath.Join(SyncedLogDir(dir, container), unit.UnitNamePathEscape(path))
+func ClusterLog(dir, container, path string) string {
+	return filepath.Join(ClusterLogDir(dir, container), unit.UnitNamePathEscape(path))
 }
 
 // RunDir is Homestead's folder in runtime, the homestead account's runtime
@@ -251,7 +251,7 @@ func RunDir(runtime string) string { return filepath.Join(runtime, runDir) }
 func MountsDir(run string) string { return filepath.Join(run, mountsDir) }
 
 // MountPoint is where the storage-client, of the run directory run, mounts
-// path, a Local or Synced path in container: its name is the path's bytes in
+// path, a Local or Cluster path in container: its name is the path's bytes in
 // hex.
 func MountPoint(run, container, path string) string {
 	return filepath.Join(MountsDir(run), container, hex.EncodeToString([]byte(path)))
@@ -444,7 +444,8 @@ func saveLocal(dir string, l Local) error {
 	return saveJSON(dir, nodeJSONFile, l)
 }
 
-// LoadLocal reads node.json. A missing file satisfies errors.Is(err, os.ErrNotExist).
+// LoadLocal reads node.json. A missing file satisfies errors.Is(err,
+// os.ErrNotExist).
 func LoadLocal(dir string) (Local, error) {
 	var l Local
 	err := loadJSON(dir, nodeJSONFile, &l)

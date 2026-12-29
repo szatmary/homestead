@@ -25,37 +25,37 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// syncedFile is the file of a container of one copy, placed on one of
-// nodes, with the Synced folder /data.
-func syncedFile(nodes ...*Node) []byte {
+// clusterFile is the file of a container of one copy, placed on one of
+// nodes, with the Cluster folder /data.
+func clusterFile(nodes ...*Node) []byte {
 	ids := make([]string, len(nodes))
 	for i, n := range nodes {
 		ids[i] = n.Core.ID().String()
 	}
-	return fmt.Appendf(nil, "[Homestead]\nCopies=1\nNodes=%s\nSynced=/data\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", strings.Join(ids, " "))
+	return fmt.Appendf(nil, "[Homestead]\nCopies=1\nNodes=%s\nClusterFolder=/data\n\n[Container]\nImage=docker.io/library/busybox:1.37\n", strings.Join(ids, " "))
 }
 
-// syncedRecord returns the synced record of the container name in n's
-// store, and false if it holds none.
-func syncedRecord(t *testing.T, n *Node, name string) (records.Synced, bool) {
+// clusterFoldersRecord returns the cluster-folders record of the container name
+// in n's store, and false if it holds none.
+func clusterFoldersRecord(t *testing.T, n *Node, name string) (records.ClusterFolders, bool) {
 	t.Helper()
-	all, err := records.SyncedAll(n.Core.Store())
+	all, err := records.ClusterFoldersAll(n.Core.Store())
 	if err != nil {
 		t.Fatal(err)
 	}
-	i := slices.IndexFunc(all, func(r records.Synced) bool { return r.Name == name })
+	i := slices.IndexFunc(all, func(r records.ClusterFolders) bool { return r.Name == name })
 	if i < 0 {
-		return records.Synced{}, false
+		return records.ClusterFolders{}, false
 	}
 	return all[i], true
 }
 
-// putInCharge has leader write the synced record of the container name,
-// which has none yet, putting owner's copy in charge of its Synced
+// putInCharge has leader write the cluster-folders record of the container name,
+// which has none yet, putting owner's copy in charge of its Cluster
 // folders: the leader keeps it there while owner is connected.
 func putInCharge(t *testing.T, leader *Node, name string, owner *Node) {
 	t.Helper()
-	r, err := records.NextSynced(name, records.Synced{}, false, owner.Core.ID(), false)
+	r, err := records.NextClusterFolders(name, records.ClusterFolders{}, false, owner.Core.ID(), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +65,8 @@ func putInCharge(t *testing.T, leader *Node, name string, owner *Node) {
 }
 
 // shareSession is a session of a share, as a node's storage-client opens it
-// (openShare): of a container's Synced folder (openSynced), or of a folder
-// on a node.
+// (openShare): of a container's Cluster folder (openClusterFolders), or of a
+// folder on a node.
 type shareSession struct {
 	t       *testing.T
 	share   pbconnect.ShareServiceClient
@@ -76,19 +76,19 @@ type shareSession struct {
 	last    uint64 // the number of the last call made
 }
 
-// openSynced opens a session of the Synced folder path of the container
+// openClusterFolders opens a session of the Cluster folder path of the container
 // name, as n's storage-client does: over QUIC, at the copy in charge that
-// the last mount n's daemon asked for names (storageClient.syncedShare).
+// the last mount n's daemon asked for names (storageClient.clusterShare).
 // It waits until the daemon has asked for one, and the copy in charge's
 // services let n in, logging each new refusal, for a test that fails.
 // checker's member list checks the copy in charge's node.
-func (c *Cluster) openSynced(t *testing.T, n, checker *Node, name, path string) *shareSession {
+func (c *Cluster) openClusterFolders(t *testing.T, n, checker *Node, name, path string) *shareSession {
 	t.Helper()
-	return c.openShare(t, n, checker, name+"'s "+path, func() (*pb.StorageShare, bool) { return n.storage.syncedShare(name, path) })
+	return c.openShare(t, n, checker, name+"'s "+path, func() (*pb.StorageShare, bool) { return n.storage.clusterShare(name, path) })
 }
 
 // openShare opens a session of the share find finds, which what names, as
-// openSynced does, once find finds it, and its server lets n in.
+// openClusterFolders does, once find finds it, and its server lets n in.
 func (c *Cluster) openShare(t *testing.T, n, checker *Node, what string, find func() (*pb.StorageShare, bool)) *shareSession {
 	t.Helper()
 	h3 := c.h3Client(t, n, checker).Client
@@ -159,11 +159,11 @@ func (s *shareSession) read(name string) []byte {
 	return data
 }
 
-// A container on a worker, which keeps no copy, uses its Synced folder
+// A container on a worker, which keeps no copy, uses its Cluster folder
 // over the network, at the copy in charge on a leader-eligible node: what
 // it writes on one worker it reads back once it has moved to another, as
 // the first went away.
-func TestContainerOnAWorkerUsesItsSyncedFolder(t *testing.T) {
+func TestContainerOnAWorkerUsesItsClusterFolder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
@@ -172,32 +172,32 @@ func TestContainerOnAWorkerUsesItsSyncedFolder(t *testing.T) {
 		second := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, hub, first, second), "the first node does not lead")
-		writeWorkload(t, leader, "db", syncedFile(first, second))
+		writeWorkload(t, leader, "db", clusterFile(first, second))
 		c.Eventually(func() bool { return len(assignedTo(t, leader, "db")) == 1 }, "the leader does not place db")
 		if assignedTo(t, leader, "db")[0] == second.Core.ID() {
 			first, second = second, first
 		}
 		c.Eventually(runs(first, "db"), first.Name+" does not run db")
-		if r, ok := syncedRecord(t, leader, "db"); !ok || (r.Owner != leader.Core.ID() && r.Owner != hub.Core.ID()) {
-			t.Fatalf("db's synced record is %+v (%v), want its copy in charge on a leader-eligible node", r, ok)
+		if r, ok := clusterFoldersRecord(t, leader, "db"); !ok || (r.Owner != leader.Core.ID() && r.Owner != hub.Core.ID()) {
+			t.Fatalf("db's cluster-folders record is %+v (%v), want its copy in charge on a leader-eligible node", r, ok)
 		}
 
-		c.openSynced(t, first, leader, "db", "/data").write("note", []byte("written on the first worker"))
+		c.openClusterFolders(t, first, leader, "db", "/data").write("note", []byte("written on the first worker"))
 		c.Stop(first)
 		c.Advance(placement.MoveAfter + 2*oneRound)
 		c.Eventually(runs(second, "db"), second.Name+" does not run db, which moved to it")
-		if got := c.openSynced(t, second, leader, "db", "/data").read("note"); string(got) != "written on the first worker" {
+		if got := c.openClusterFolders(t, second, leader, "db", "/data").read("note"); string(got) != "written on the first worker" {
 			t.Errorf("on the second worker, db reads %q, want what it wrote on the first", got)
 		}
 	})
 }
 
-// The copy in charge of a container's Synced folder going away moves the
+// The copy in charge of a container's Cluster folder going away moves the
 // charge, once it has been gone for placement.MoveAfter, to another copy,
 // which holds what it synced; the container's node then mounts the folder
 // from there, at the next generation, and reads what it wrote before, with
 // no hand work.
-func TestSyncedMountFollowsTheNewCopyInCharge(t *testing.T) {
+func TestClusterMountFollowsTheNewCopyInCharge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
 		leader := c.Init()
@@ -205,13 +205,13 @@ func TestSyncedMountFollowsTheNewCopyInCharge(t *testing.T) {
 		worker := c.AddMember(pb.Priority_PRIORITY_NEVER, 3)
 		c.Advance(oneRound)
 		c.Eventually(leads(leader, leader, hubs[0], hubs[1], worker), "the first node does not lead")
-		writeWorkload(t, leader, "db", syncedFile(worker))
+		writeWorkload(t, leader, "db", clusterFile(worker))
 		c.Eventually(runs(worker, "db"), worker.Name+" does not run db")
-		c.openSynced(t, worker, leader, "db", "/data").write("note", []byte("written before"))
+		c.openClusterFolders(t, worker, leader, "db", "/data").write("note", []byte("written before"))
 
-		r, ok := syncedRecord(t, leader, "db")
+		r, ok := clusterFoldersRecord(t, leader, "db")
 		if !ok {
-			t.Fatal("the leader holds no synced record of db")
+			t.Fatal("the leader holds no cluster-folders record of db")
 		}
 		copies := append([]*Node{leader}, hubs...)
 		i := slices.IndexFunc(copies, func(n *Node) bool { return n.Core.ID() == r.Owner })
@@ -223,41 +223,41 @@ func TestSyncedMountFollowsTheNewCopyInCharge(t *testing.T) {
 		c.Stop(gone)
 		c.Advance(placement.MoveAfter + 2*oneRound)
 		c.Eventually(func() bool {
-			share, ok := worker.storage.syncedShare("db", "/data")
+			share, ok := worker.storage.clusterShare("db", "/data")
 			return ok && share.GetNodeId() != gone.Core.ID().String() && share.GetGeneration() == 2
 		}, worker.Name+" does not mount db's /data from a new copy in charge")
-		if got := c.openSynced(t, worker, left[0], "db", "/data").read("note"); string(got) != "written before" {
+		if got := c.openClusterFolders(t, worker, left[0], "db", "/data").read("note"); string(got) != "written before" {
 			t.Errorf("from the new copy in charge, db reads %q, want what it wrote before", got)
 		}
 	})
 }
 
-// A copy in charge of a container's Synced folder whose node stays
+// A copy in charge of a container's Cluster folder whose node stays
 // connected, but whose services stop answering, loses the charge once
 // they have been silent for placement.MoveAfter, as one whose node has
 // gone: another copy, which holds what it synced, takes charge, and the
 // container's node mounts the folder from there, at the next generation.
-func TestSyncedMountFollowsTheChargeOffSilentServices(t *testing.T) {
+func TestClusterMountFollowsTheChargeOffSilentServices(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, hub, _, worker := syncedCharge(t)
+		c, leader, hub, _, worker := clusterCharge(t)
 		if err := hub.services.breakDown(); err != nil {
 			t.Fatal(err)
 		}
 		c.Advance(placement.MoveAfter + 2*oneRound)
 		c.Eventually(func() bool {
-			share, ok := worker.storage.syncedShare("db", "/data")
+			share, ok := worker.storage.clusterShare("db", "/data")
 			return ok && share.GetNodeId() != hub.Core.ID().String() && share.GetGeneration() == 2
 		}, worker.Name+" does not mount db's /data from a new copy in charge")
 		if !slices.ContainsFunc(leader.Core.Table().Connected(), func(p membership.Peer) bool { return p.From == hub.Core.ID() }) {
 			t.Errorf("%s, whose services were silent, is not connected: the test wants it connected", hub.Name)
 		}
-		if got := c.openSynced(t, worker, leader, "db", "/data").read("note"); string(got) != "written before" {
+		if got := c.openClusterFolders(t, worker, leader, "db", "/data").read("note"); string(got) != "written before" {
 			t.Errorf("from the new copy in charge, db reads %q, want what it wrote before", got)
 		}
 	})
 }
 
-// A container removed with its data takes the copies of its Synced
+// A container removed with its data takes the copies of its Cluster
 // folders with it, from every leader-eligible node's services; one made
 // again under its name starts with its folders empty.
 func TestContainerRemovedWithItsDataLeavesNoCopy(t *testing.T) {
@@ -271,9 +271,9 @@ func TestContainerRemovedWithItsDataLeavesNoCopy(t *testing.T) {
 		passwordSet(t, leader)
 		public := c.publicAPI(t, browserAddr, leader)
 		write := withToken(t.Context(), newToken(t, leader, auth.ScopeWrite))
-		writeWorkload(t, leader, "db", syncedFile(worker))
+		writeWorkload(t, leader, "db", clusterFile(worker))
 		c.Eventually(runs(worker, "db"), worker.Name+" does not run db")
-		c.openSynced(t, worker, leader, "db", "/data").write("note", []byte("the first db's"))
+		c.openClusterFolders(t, worker, leader, "db", "/data").write("note", []byte("the first db's"))
 		c.waitLevel(t, leader, "db", "/data", leader, hub)
 
 		if _, err := public.workloads.Remove(write, &pb.WorkloadsServiceRemoveRequest{Name: "db", DeleteData: true}); err != nil {
@@ -281,7 +281,7 @@ func TestContainerRemovedWithItsDataLeavesNoCopy(t *testing.T) {
 		}
 		for _, n := range []*Node{leader, hub} {
 			c.Eventually(func() bool {
-				for _, dir := range []string{nodefiles.SyncedDir(n.services.volume(), "db"), nodefiles.SyncedLogDir(n.services.volume(), "db")} {
+				for _, dir := range []string{nodefiles.ClusterFoldersDir(n.services.volume(), "db"), nodefiles.ClusterLogDir(n.services.volume(), "db")} {
 					if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 						return false
 					}
@@ -290,16 +290,16 @@ func TestContainerRemovedWithItsDataLeavesNoCopy(t *testing.T) {
 			}, n.Name+"'s services keep the copies of db, removed with its data")
 		}
 
-		writeWorkload(t, leader, "db", syncedFile(worker))
+		writeWorkload(t, leader, "db", clusterFile(worker))
 		c.Eventually(runs(worker, "db"), worker.Name+" does not run db, made again")
 		open := &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: "note", Flags: &pb.FileOpenFlags{}}
-		if errno := syscall.Errno(c.openSynced(t, worker, leader, "db", "/data").try(open).GetErrno()); errno != syscall.ENOENT {
+		if errno := syscall.Errno(c.openClusterFolders(t, worker, leader, "db", "/data").try(open).GetErrno()); errno != syscall.ENOENT {
 			t.Errorf("db, made again, opens the first db's note: %v, want ENOENT", errno)
 		}
 	})
 }
 
-// positionsHeard returns how far n's copies of Synced folders have come, as
+// positionsHeard returns how far n's copies of Cluster folders have come, as
 // leader last heard it: from its own services if n is leader, and from
 // n's latest heartbeat otherwise.
 func positionsHeard(leader, n *Node) []membership.MirrorPosition {
@@ -314,7 +314,7 @@ func positionsHeard(leader, n *Node) []membership.MirrorPosition {
 }
 
 // waitLevel waits, as the cluster's clock moves on, until leader hears
-// that the copy of each of copies of the container name's Synced folder at
+// that the copy of each of copies of the container name's Cluster folder at
 // path holds what the copy in charge's does, a log of calls, with none
 // catching up or differing: any of them may then take charge.
 func (c *Cluster) waitLevel(t *testing.T, leader *Node, name, path string, copies ...*Node) {
@@ -346,7 +346,7 @@ func (c *Cluster) waitLevel(t *testing.T, leader *Node, name, path string, copie
 
 // block has n's Doctor find that its Podman doesn't work, as on a machine
 // whose Podman broke, and waits until leader, which places the containers
-// and the charge of the Synced folders, finds it so: neither goes to n
+// and the charge of the Cluster folders, finds it so: neither goes to n
 // then.
 func (c *Cluster) block(t *testing.T, leader, n *Node) {
 	t.Helper()

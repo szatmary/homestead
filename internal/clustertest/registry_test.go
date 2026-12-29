@@ -30,7 +30,7 @@ import (
 )
 
 // The cluster's registry (daemon/registry.go), which the services in
-// charge of its Synced folder serve, as clients reach it: through any
+// charge of its Cluster folder serve, as clients reach it: through any
 // node's port, and through a node's loopback port, from its machine.
 
 // registryCluster is a cluster of two leader-eligible nodes, a and b, and a
@@ -265,15 +265,15 @@ func (r *registryClient) pulled(repo, tag string, img image) {
 	}
 }
 
-// The registry's Synced folder gets a copy in charge on a leader-eligible
+// The registry's Cluster folder gets a copy in charge on a leader-eligible
 // node as the cluster starts, which the services of each leader-eligible
 // node keep a copy of; no node runs a container of the registry's name.
 func TestTheRegistryFolderGetsACopyInCharge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := registryCluster(t)
-		r, ok := syncedRecord(t, a, records.RegistryName)
+		r, ok := clusterFoldersRecord(t, a, records.RegistryName)
 		if !ok || (r.Owner != a.Core.ID() && r.Owner != b.Core.ID()) {
-			t.Fatalf("the registry's synced record is %+v (%v), want its copy in charge on a leader-eligible node", r, ok)
+			t.Fatalf("the registry's cluster-folders record is %+v (%v), want its copy in charge on a leader-eligible node", r, ok)
 		}
 		for _, n := range []*Node{a, b} {
 			c.Eventually(func() bool {
@@ -438,7 +438,7 @@ func TestLoopbackRefusesPushes(t *testing.T) {
 }
 
 // The registry's copy in charge, on a node that leaves, moves to the other
-// leader-eligible node's copy, as a container's Synced folder's does,
+// leader-eligible node's copy, as a container's Cluster folder's does,
 // before the node is removed: what was pushed before is pulled after.
 func TestAPlannedRemoveMovesTheRegistrysCharge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -455,8 +455,8 @@ func TestAPlannedRemoveMovesTheRegistrysCharge(t *testing.T) {
 		if err := c.stoppedOnItsOwn(a); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
 		}
-		if r, _ := syncedRecord(t, b, records.RegistryName); r.Owner != b.Core.ID() || r.Previous != a.Core.ID() {
-			t.Fatalf("the registry's synced record is %+v, want its charge moved to %s, off %s", r, b.Name, a.Name)
+		if r, _ := clusterFoldersRecord(t, b, records.RegistryName); r.Owner != b.Core.ID() || r.Previous != a.Core.ID() {
+			t.Fatalf("the registry's cluster-folders record is %+v, want its charge moved to %s, off %s", r, b.Name, a.Name)
 		}
 		c.Eventually(func() bool {
 			return pullsAt(t, b).try(http.MethodGet, "/v2/", nil, nil).status == http.StatusOK

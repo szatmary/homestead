@@ -17,25 +17,25 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 )
 
-// A node leaving loses nothing (the spec's "Synced: mirror mode"): before
-// the leader removes a connected node, it moves the charge of each Synced
+// A node leaving loses nothing (the spec's "Cluster: mirror mode"): before
+// the leader removes a connected node, it moves the charge of each Cluster
 // container whose copy in charge is the node's to another copy, as a
 // planned move, and removes the node only once each new copy in charge has
 // started in charge. The new copy in charge takes what its copy still
 // lacks from the node's before it opens, and the containers' calls wait
 // for it meanwhile. For that the leaving node must still follow the store,
 // which moves the charge, and run its services: a node that leaves asks
-// the leader for the moves (MoveSyncedOff) before it departs (Leave). A
+// the leader for the moves (MoveClusterFoldersOff) before it departs (Leave). A
 // move that didn't finish in time is still a move off the node, which a
 // retry waits for as well (movesOff). The containers themselves move off
 // the node as from any node removed: their folders don't stay with it. The
-// system folders move as a Synced container's do (syncedHolders).
+// system folders move as a Cluster container's do (clusterFoldersHolders).
 
 // RemovalMoveTimeout bounds the planned moves a removal, or a
-// MoveSyncedOff, makes (moveSyncedOff), all of them together.
+// MoveClusterFoldersOff, makes (moveClusterFoldersOff), all of them together.
 const RemovalMoveTimeout = 2 * time.Minute
 
-// moveSyncedOff moves the charge of each Synced container whose copy in
+// moveClusterFoldersOff moves the charge of each Cluster container whose copy in
 // charge is node id's off it, if id is connected (see above), and returns
 // once each container whose charge moves off id (movesOff) has a copy in
 // charge elsewhere that started in charge (dropMoved), within
@@ -44,7 +44,7 @@ const RemovalMoveTimeout = 2 * time.Minute
 // is a *join.NotMovedError, naming it; what moved stays where it went. A
 // node that isn't connected moves nothing here: the charge moves off it as
 // from a node gone, once it is removed.
-func (c *Core) moveSyncedOff(ctx context.Context, id uuid.UUID) error {
+func (c *Core) moveClusterFoldersOff(ctx context.Context, id uuid.UUID) error {
 	moving, err := c.movesOff(id)
 	if err != nil || len(moving) == 0 {
 		return err
@@ -75,9 +75,9 @@ func (c *Core) moveSyncedOff(ctx context.Context, id uuid.UUID) error {
 	}
 }
 
-// movesOff returns each Synced container whose charge moves off node id,
+// movesOff returns each Cluster container whose charge moves off node id,
 // if id is connected, with the node whose copy it moves to, by name: each
-// whose copy in charge is id's, by its synced record, whose charge it
+// whose copy in charge is id's, by its cluster-folders record, whose charge it
 // moves in one placement pass; and each an earlier move took off id whose
 // new copy in charge hasn't started in charge (startedInCharge), as when
 // that move didn't finish in time. Its record names id as previous, and
@@ -85,11 +85,11 @@ func (c *Core) moveSyncedOff(ctx context.Context, id uuid.UUID) error {
 // done. One that no other copy can take charge of is a
 // *join.NotMovedError, naming it.
 func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
-	all, err := records.SyncedAll(c.Store())
+	all, err := records.ClusterFoldersAll(c.Store())
 	if err != nil {
-		return nil, fmt.Errorf("daemon: load the synced records: %w", err)
+		return nil, fmt.Errorf("daemon: load the cluster-folders records: %w", err)
 	}
-	if !slices.ContainsFunc(all, func(r records.Synced) bool { return r.Owner == id || r.Previous == id }) {
+	if !slices.ContainsFunc(all, func(r records.ClusterFolders) bool { return r.Owner == id || r.Previous == id }) {
 		return nil, nil
 	}
 	c.placeMu.Lock()
@@ -103,9 +103,9 @@ func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 	}
 	moving := map[string]uuid.UUID{}
 	var owned []string
-	for _, w := range syncedHolders(in.workloads) {
-		r, ok := in.synced[w.Name]
-		if !ok || len(w.Synced) == 0 {
+	for _, w := range clusterFoldersHolders(in.workloads) {
+		r, ok := in.clusterFolders[w.Name]
+		if !ok || len(w.Cluster) == 0 {
 			continue
 		}
 		switch {
@@ -137,7 +137,7 @@ func (c *Core) movesOff(id uuid.UUID) (map[string]uuid.UUID, error) {
 	return moving, nil
 }
 
-// movedName is what a refused move calls the holder of Synced folders
+// movedName is what a refused move calls the holder of Cluster folders
 // named name: a container by its name; a system folder, whose name no
 // container may take, by its words (records.SystemFolder).
 func movedName(name string) string {
@@ -148,14 +148,14 @@ func movedName(name string) string {
 }
 
 // dropMoved drops from moving each container whose charge has moved off
-// node id: its synced record names a copy in charge other than id's that
+// node id: its cluster-folders record names a copy in charge other than id's that
 // started in charge, by the copies' latest positions (startedInCharge), or
 // it has none, its container gone.
 func (c *Core) dropMoved(id uuid.UUID, moving map[string]uuid.UUID) error {
 	s := c.Store()
-	all, err := records.SyncedAll(s)
+	all, err := records.ClusterFoldersAll(s)
 	if err != nil {
-		return fmt.Errorf("daemon: load the synced records: %w", err)
+		return fmt.Errorf("daemon: load the cluster-folders records: %w", err)
 	}
 	copies, err := leaderEligible(s)
 	if err != nil {
@@ -163,7 +163,7 @@ func (c *Core) dropMoved(id uuid.UUID, moving map[string]uuid.UUID) error {
 	}
 	positions := c.copyPositions(copies)
 	maps.DeleteFunc(moving, func(name string, _ uuid.UUID) bool {
-		i := slices.IndexFunc(all, func(r records.Synced) bool { return r.Name == name })
+		i := slices.IndexFunc(all, func(r records.ClusterFolders) bool { return r.Name == name })
 		return i < 0 || all[i].Owner != id && startedInCharge(all[i], positions)
 	})
 	return nil

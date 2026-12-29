@@ -21,7 +21,7 @@ import (
 
 // ShareServer is ShareService: it serves the shares this node keeps, each a
 // folder on this node, over the folder backend, or, in the services, a
-// Synced folder's copy in charge (CopyInCharge), to the nodes its view
+// Cluster folder's copy in charge (CopyInCharge), to the nodes its view
 // allows. It must be served behind transport.RequireNode, which names the
 // calling node, or under the services' own check of the caller their daemon
 // names (transport.WithCallingNode). Who may call is this node's view of
@@ -56,15 +56,15 @@ var _ pbconnect.ShareServiceHandler = (*ShareServer)(nil)
 type ShareView map[string]ServedShare
 
 // ServedShare is a share this node keeps: its folder, whether it is read
-// only, or the copy in charge of the Synced folder it is, and the nodes
+// only, or the copy in charge of the Cluster folder it is, and the nodes
 // that may call it, those assigned a container whose file names it.
 type ServedShare struct {
-	Folder   string // absolute, on this node; empty for a Synced folder's
+	Folder   string // absolute, on this node; empty for a Cluster folder's
 	ReadOnly bool   // every call that would change the folder is refused
-	// Synced is the copy in charge of the Synced folder the share is, which
+	// Cluster is the copy in charge of the Cluster folder the share is, which
 	// each session sees through a view of its own (CopyInCharge.session):
 	// nil for a folder's share.
-	Synced  *CopyInCharge
+	Cluster *CopyInCharge
 	Callers []uuid.UUID
 }
 
@@ -72,7 +72,7 @@ type ServedShare struct {
 // the same folder, read only or not, or the same copy in charge, open
 // once. Their callers don't count.
 func sameServing(a, b ServedShare) bool {
-	return a.Folder == b.Folder && a.ReadOnly == b.ReadOnly && a.Synced == b.Synced
+	return a.Folder == b.Folder && a.ReadOnly == b.ReadOnly && a.Cluster == b.Cluster
 }
 
 // serving says what a session of sh serves, on a machine whose boot is
@@ -80,8 +80,8 @@ func sameServing(a, b ServedShare) bool {
 // on in another session that serves the same.
 func (sh ServedShare) serving(boot string) string {
 	what := fmt.Sprintf("folder %q", sh.Folder)
-	if sh.Synced != nil {
-		what = fmt.Sprintf("generation %d", sh.Synced.f.generation)
+	if sh.Cluster != nil {
+		what = fmt.Sprintf("generation %d", sh.Cluster.f.generation)
 	}
 	return fmt.Sprintf("%s, read only %t, boot %s", what, sh.ReadOnly, boot)
 }
@@ -194,7 +194,7 @@ func (s *ShareServer) end(sessions []*session) {
 // Open starts the caller's session of a share, as storage.proto states.
 // A folder is checked and opened outside the lock (openShareFolder), and
 // the view asked again once it is: a view set meanwhile may have taken the
-// share away. A Synced folder's session is a view of its copy in charge of
+// share away. A Cluster folder's session is a view of its copy in charge of
 // its own.
 func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest) (*pb.ShareServiceOpenResponse, error) {
 	node, err := caller(ctx)
@@ -246,18 +246,18 @@ func (s *ShareServer) Open(ctx context.Context, req *pb.ShareServiceOpenRequest)
 }
 
 // where names the folder sh serves, for a log: a folder by its path on
-// this node, a Synced folder by its path in its container.
+// this node, a Cluster folder by its path in its container.
 func (sh ServedShare) where() string {
-	if sh.Synced != nil {
-		return sh.Synced.f.path + " in " + sh.Synced.f.container
+	if sh.Cluster != nil {
+		return sh.Cluster.f.path + " in " + sh.Cluster.f.container
 	}
 	return sh.Folder
 }
 
 // open opens the files of a session of share id, served as sh says.
 func (s *ShareServer) open(id string, sh ServedShare) (fileServer, error) {
-	if sh.Synced != nil {
-		return sh.Synced.session(), nil
+	if sh.Cluster != nil {
+		return sh.Cluster.session(), nil
 	}
 	f, err := openShareFolder(sh.Folder, s.ownDirs, s.handles, sh.ReadOnly, s.log)
 	if err != nil {

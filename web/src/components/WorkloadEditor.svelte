@@ -12,7 +12,7 @@
   import { Code, type Client } from "@connectrpc/connect";
   import { onDestroy, onMount, untrack } from "svelte";
   import HELLO_WORLD from "../../../examples/hello.container?raw";
-  import type { SecretsService, Share, WorkloadProblem, WorkloadsService } from "../gen/homestead/v1/public_pb";
+  import type { SecretsService, NetworkFolder, WorkloadProblem, WorkloadsService } from "../gen/homestead/v1/public_pb";
   import { Call, staleOn } from "../lib/call.svelte";
   import { WorkloadDraft } from "../lib/draft.svelte";
   import { problemText } from "../lib/format";
@@ -20,7 +20,7 @@
   import { CREATE_WORKLOAD, errorText, UPDATE_WORKLOAD } from "../lib/outcomes";
   import { workloadHref } from "../lib/route";
   import type { HeldNode } from "../lib/state.svelte";
-  import { syncedCannot } from "../lib/workload";
+  import { clusterCannot } from "../lib/workload";
   import type { HeldWorkload } from "../lib/workloads.svelte";
   import DefinitionTabs from "./DefinitionTabs.svelte";
   import WorkloadForm from "./WorkloadForm.svelte";
@@ -29,7 +29,7 @@
     workloads,
     secrets,
     approved,
-    shares,
+    networkFolders,
     workload,
   }: {
     workloads: Client<typeof WorkloadsService>;
@@ -37,8 +37,8 @@
     secrets: Client<typeof SecretsService>;
     // The nodes a container may be limited to, by name.
     approved: readonly HeldNode[];
-    // The shares its folders may be kept on.
-    shares: readonly Share[];
+    // The network folders its folders may be kept on.
+    networkFolders: readonly NetworkFolder[];
     // The container to edit, as the view shows it now, and null for a new
     // container. The editor opens it as it is when the editor is made, and
     // each newer version a later view brings while the user has changed
@@ -86,7 +86,7 @@
   // The form's problems, as the server gives them, but the one the form
   // says under its folders.
   const formProblems = $derived.by(() => {
-    const said = syncedCannot(draft.form);
+    const said = clusterCannot(draft.form);
     return draft.formProblems.filter((p) => p.message !== said);
   });
 
@@ -309,7 +309,7 @@
           {approved}
           {removedNodes}
           fileOnly={draft.fileOnly}
-          {shares}
+          {networkFolders}
           disabled={draft.outOfDate || call.running}
           onedit={() => draft.formEdited()}
           onimage={workload === null ? () => void draft.imageEntered() : null}

@@ -17,34 +17,34 @@ import (
 )
 
 // The cluster's system folders (records.SystemFolders), the registry's, the
-// KV's and the logs', are Synced folders of its own, which no container has:
+// KV's and the logs', are Cluster folders of its own, which no container has:
 // each is fed, and its copy in charge picked and moved, as a container's
-// folders are (syncedHolders), but none is placed, and nothing mounts one.
-// The services in charge of the registry's folder serve the registry
+// folders are (clusterFoldersHolders), but none is placed, and nothing mounts
+// one. The services in charge of the registry's folder serve the registry
 // (registry.go), those in charge of the KV's, the KV (kv.go), and those in
 // charge of the logs', the kept logs (keptlogs.go): this node's calls of each
 // go where routeToCopyInCharge says, by the owner of each that the synced
 // records name (setSystemOwners).
 
-// syncedHolders returns ws, the containers, and the system folders after
+// clusterFoldersHolders returns ws, the containers, and the system folders after
 // them, each as the workload of no container that keeps it: under its
 // reserved name, with no callers, and with its fixed creation. They are
-// everything whose Synced folders the services keep, and whose copy in
+// everything whose Cluster folders the services keep, and whose copy in
 // charge the leader picks. ws is left as it is.
-func syncedHolders(ws []records.Workload) []records.Workload {
+func clusterFoldersHolders(ws []records.Workload) []records.Workload {
 	out := slices.Clip(ws)
 	for _, f := range records.SystemFolders {
-		out = append(out, records.Workload{Name: f.Name, Synced: []string{f.Folder}, Created: f.Created})
+		out = append(out, records.Workload{Name: f.Name, Cluster: []string{f.Folder}, Created: f.Created})
 	}
 	return out
 }
 
 // setSystemOwners keeps the node whose copy of each system folder is in
-// charge, as synced, the synced records this node takes in, name them: a
+// charge, as synced, the cluster-folders records this node takes in, name them: a
 // folder that none names has none.
-func (c *Core) setSystemOwners(synced []records.Synced) {
+func (c *Core) setSystemOwners(clusterFolders []records.ClusterFolders) {
 	owners := map[string]uuid.UUID{}
-	for _, r := range synced {
+	for _, r := range clusterFolders {
 		if _, ok := records.SystemFolderNamed(r.Name); ok {
 			owners[r.Name] = r.Owner
 		}
@@ -91,7 +91,7 @@ func (c *Core) ownServices() servicesRoute {
 }
 
 // routeToCopyInCharge returns where a call to the services in charge of
-// the system folder name goes from this node, by the synced records it
+// the system folder name goes from this node, by the cluster-folders records it
 // took in last (setSystemOwners): to its own services, if their copy of
 // the folder is in charge; or else, over the node client, to the node
 // whose copy is, under servicesPrefix, whose daemon sends it on to its

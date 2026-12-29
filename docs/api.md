@@ -130,7 +130,7 @@ with no reinstall:
   is tried again. Connections open stay; containers keep running. A pull
   under way as its port moves may fail, and is tried again.
 - A change of `services_port` replaces the services container of every node
-  that holds the store. Synced folders, the cluster's registry, secrets,
+  that holds the store. Cluster folders, the cluster's registry, secrets,
   recipes and kept logs can't be reached until it runs again. If another
   program holds the new port, they stay down on that node until it is freed
   or the port is changed.
@@ -176,13 +176,13 @@ No call returns a secret's value.
 | `SecretsService/Delete`      | write  | Deletes a secret that no container names.                |
 | `SecretsService/ListNames`   | read   | Lists the secrets' names.                                |
 
-### SharesService: folders shared with containers
+### NetworkFoldersService: folders shared with containers
 
-| Method                   | Access | Does                                                                      |
-| ------------------------ | ------ | ------------------------------------------------------------------------- |
-| `SharesService/Save`     | write  | Adds or changes a share: a folder on a node, for containers on any node.  |
-| `SharesService/Remove`   | write  | Removes a share that no container uses.                                   |
-| `SharesService/Browse`   | write  | Lists the folders in a folder on a node, to pick a share's folder.        |
+| Method                         | Access | Does                                                                              |
+| ------------------------------ | ------ | --------------------------------------------------------------------------------- |
+| `NetworkFoldersService/Save`   | write  | Adds or changes a network folder: a folder on a node, for containers on any node. |
+| `NetworkFoldersService/Remove` | write  | Removes a network folder that no container uses.                                  |
+| `NetworkFoldersService/Browse` | write  | Lists the folders in a folder on a node, to pick a network folder.                |
 
 ### ImagesService: the cluster's images
 
@@ -220,21 +220,21 @@ can't be reached; their message says why.
 
 ### WorkloadsService: containers
 
-| Method                            | Access | Does                                                                                      |
-| --------------------------------- | ------ | ----------------------------------------------------------------------------------------- |
-| `WorkloadsService/List`           | read   | Returns every container, and the shares.                                                  |
-| `WorkloadsService/Watch`          | read   | Streams the containers and the shares.                                                    |
-| `WorkloadsService/Logs`           | read   | Streams what a container prints, on one of its nodes or all of them, and its kept lines.  |
-| `WorkloadsService/Create`         | write  | Stores a new container and its secrets, for the leader to place. At most 1 MiB in all.    |
-| `WorkloadsService/Update`         | write  | Replaces a container's definition, and the values of its secrets. At most 1 MiB in all.   |
-| `WorkloadsService/Remove`         | write  | Removes a container, and its folders and secrets if asked.                                |
-| `WorkloadsService/Stop`           | write  | Stops every copy of a container until Start, through reboots and edits.                   |
-| `WorkloadsService/Start`          | write  | Starts a stopped container again.                                                         |
-| `WorkloadsService/Restart`        | write  | Restarts each copy of a container once. Refused while it is stopped.                      |
-| `WorkloadsService/Move`           | write  | Moves a container's copy off a disconnected node.                                         |
-| `WorkloadsService/FieldsFromFile` | read   | Reads the editor's fields out of a container file.                                        |
-| `WorkloadsService/FileFromFields` | read   | Writes the container file for the editor's fields.                                        |
-| `WorkloadsService/ImageFolders`   | write  | Lists the folders an image names as its volumes.                                          |
+| Method                            | Access | Does                                                                                     |
+| --------------------------------- | ------ | ---------------------------------------------------------------------------------------- |
+| `WorkloadsService/List`           | read   | Returns every container, and the network folders.                                        |
+| `WorkloadsService/Watch`          | read   | Streams the containers and the network folders.                                          |
+| `WorkloadsService/Logs`           | read   | Streams what a container prints, on one of its nodes or all of them, and its kept lines. |
+| `WorkloadsService/Create`         | write  | Stores a new container and its secrets, for the leader to place. At most 1 MiB in all.   |
+| `WorkloadsService/Update`         | write  | Replaces a container's definition, and the values of its secrets. At most 1 MiB in all.  |
+| `WorkloadsService/Remove`         | write  | Removes a container, and its folders and secrets if asked.                               |
+| `WorkloadsService/Stop`           | write  | Stops every copy of a container until Start, through reboots and edits.                  |
+| `WorkloadsService/Start`          | write  | Starts a stopped container again.                                                        |
+| `WorkloadsService/Restart`        | write  | Restarts each copy of a container once. Refused while it is stopped.                     |
+| `WorkloadsService/Move`           | write  | Moves a container's copy off a disconnected node.                                        |
+| `WorkloadsService/FieldsFromFile` | read   | Reads the editor's fields out of a container file.                                       |
+| `WorkloadsService/FileFromFields` | read   | Writes the container file for the editor's fields.                                       |
+| `WorkloadsService/ImageFolders`   | write  | Lists the folders an image names as its volumes.                                         |
 
 A container's environment variable can take its value from a secret: the
 file's line `Secret=mediaserver/CLAIM_TOKEN,type=env,target=CLAIM_TOKEN`.
@@ -260,5 +260,5 @@ A container can also get a secret as a read-only file: the file's line
   another (`uid=` and `gid=` are refused). A line without `mode=` means
   0400.
 - A path can't be a folder's, a mount's or another secret file's, above
-  any of them, or inside a Remote folder. Inside a Local or Synced folder,
+  any of them, or inside a Network folder. Inside a Local or Cluster folder,
   or inside a mount, is fine.

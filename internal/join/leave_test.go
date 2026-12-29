@@ -80,13 +80,13 @@ func TestLeaveOfARemovedNodeIsRefusedAsRemoved(t *testing.T) {
 }
 
 // refusingLeader is a leader that refuses each Leave without force, and
-// each MoveSyncedOff, as the caller's Synced containers didn't move, and
+// each MoveClusterFoldersOff, as the caller's Cluster containers didn't move, and
 // removes the caller with force.
 type refusingLeader struct {
 	pbconnect.UnimplementedPeerServiceHandler
 }
 
-func (refusingLeader) MoveSyncedOff(context.Context, *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
+func (refusingLeader) MoveClusterFoldersOff(context.Context, *pb.MoveClusterFoldersOffRequest) (*pb.MoveClusterFoldersOffResponse, error) {
 	return nil, (&join.NotMovedError{Words: "web didn't move"}).ConnectError()
 }
 
@@ -97,9 +97,9 @@ func (refusingLeader) Leave(_ context.Context, req *pb.LeaveRequest) (*pb.LeaveR
 	return nil, (&join.NotMovedError{Words: "web didn't move"}).ConnectError()
 }
 
-// The leader's refusal of a Leave, or a MoveSyncedOff, whose planned moves
-// didn't complete ends the call at once, with its few words: no other peer
-// is asked. With force, Leave asks the leader to remove the node anyway.
+// The leader's refusal of a Leave, or a MoveClusterFoldersOff, whose planned
+// moves didn't complete ends the call at once, with its few words: no other
+// peer is asked. With force, Leave asks the leader to remove the node anyway.
 func TestLeaveEndsOnTheLeadersRefusalToMoveFirst(t *testing.T) {
 	rpc := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(rpc, refusingLeader{})
@@ -120,63 +120,63 @@ func TestLeaveEndsOnTheLeadersRefusalToMoveFirst(t *testing.T) {
 		t.Errorf("Leave with force = %v, want the leader to remove the node", err)
 	}
 	asked = nil
-	err = join.MoveSyncedOff(t.Context(), peers, client)
+	err = join.MoveClusterFoldersOff(t.Context(), peers, client)
 	if nm, ok := errors.AsType[*join.NotMovedError](err); !ok || nm.Words != "web didn't move" {
-		t.Fatalf("MoveSyncedOff = %v, want a join.NotMovedError saying %q", err, "web didn't move")
+		t.Fatalf("MoveClusterFoldersOff = %v, want a join.NotMovedError saying %q", err, "web didn't move")
 	}
 	if want := []string{"hub1.local:7443"}; !reflect.DeepEqual(asked, want) {
-		t.Errorf("MoveSyncedOff asked %v, want %v alone", asked, want)
+		t.Errorf("MoveClusterFoldersOff asked %v, want %v alone", asked, want)
 	}
 }
 
-// failingLeader is a leader whose every MoveSyncedOff fails, as on a store
-// it can't read.
+// failingLeader is a leader whose every MoveClusterFoldersOff fails, as on a
+// store it can't read.
 type failingLeader struct {
 	pbconnect.UnimplementedPeerServiceHandler
 }
 
-func (failingLeader) MoveSyncedOff(context.Context, *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
-	return nil, connect.NewError(connect.CodeInternal, "join: MoveSyncedOff: the store can't be read")
+func (failingLeader) MoveClusterFoldersOff(context.Context, *pb.MoveClusterFoldersOffRequest) (*pb.MoveClusterFoldersOffResponse, error) {
+	return nil, connect.NewError(connect.CodeInternal, "join: MoveClusterFoldersOff: the store can't be read")
 }
 
-// The leader's refusal of a MoveSyncedOff of another kind is no failure
+// The leader's refusal of a MoveClusterFoldersOff of another kind is no failure
 // to reach a leader: the error carries it as a RefusedError, with its own
 // code and words. A member that doesn't lead, and knows of no leader,
 // refuses as no leader would.
-func TestMoveSyncedOffCarriesTheLeadersRefusal(t *testing.T) {
+func TestMoveClusterFoldersOffCarriesTheLeadersRefusal(t *testing.T) {
 	rpc := connect.NewServer()
 	pbconnect.RegisterPeerServiceHandler(rpc, failingLeader{})
 	client := func(string) pbconnect.PeerServiceClient {
 		return pbconnect.NewPeerServiceClient(connect.NewClient(connectinprocess.New(rpc)))
 	}
-	err := join.MoveSyncedOff(t.Context(), []membership.PeerAddr{{ID: uuid.New(), Addr: "hub1.local:7443"}}, client)
-	if r, ok := errors.AsType[*join.RefusedError](err); !ok || r.Err.Code() != connect.CodeInternal || r.Err.Message() != "join: MoveSyncedOff: the store can't be read" {
-		t.Fatalf("MoveSyncedOff = %v, want a join.RefusedError carrying the leader's Internal answer", err)
+	err := join.MoveClusterFoldersOff(t.Context(), []membership.PeerAddr{{ID: uuid.New(), Addr: "hub1.local:7443"}}, client)
+	if r, ok := errors.AsType[*join.RefusedError](err); !ok || r.Err.Code() != connect.CodeInternal || r.Err.Message() != "join: MoveClusterFoldersOff: the store can't be read" {
+		t.Fatalf("MoveClusterFoldersOff = %v, want a join.RefusedError carrying the leader's Internal answer", err)
 	}
 
 	r := newRenewing(t)
 	follower := r.follower(t, uuid.Nil, "", false)
 	var called calls
-	err = join.MoveSyncedOff(t.Context(), []membership.PeerAddr{follower}, called.client(t, r.asker))
+	err = join.MoveClusterFoldersOff(t.Context(), []membership.PeerAddr{follower}, called.client(t, r.asker))
 	if _, ok := errors.AsType[*join.RefusedError](err); err == nil || ok {
-		t.Fatalf("MoveSyncedOff with no leader known = %v, want an error that is no join.RefusedError", err)
+		t.Fatalf("MoveClusterFoldersOff with no leader known = %v, want an error that is no join.RefusedError", err)
 	}
 }
 
-// A member that does not lead refuses MoveSyncedOff, naming the leader,
-// and MoveSyncedOff asks the leader next, which moves what the calling node
-// owns, here nothing, and answers.
-func TestMoveSyncedOffAsksTheLeader(t *testing.T) {
+// A member that does not lead refuses MoveClusterFoldersOff, naming the leader,
+// and MoveClusterFoldersOff asks the leader next, which moves what the calling
+// node owns, here nothing, and answers.
+func TestMoveClusterFoldersOffAsksTheLeader(t *testing.T) {
 	r := newRenewing(t)
 	follower := r.follower(t, r.leader.ID, r.leaderAddr, true)
 	var called calls
-	if err := join.MoveSyncedOff(t.Context(), []membership.PeerAddr{follower}, called.client(t, r.asker)); err != nil {
+	if err := join.MoveClusterFoldersOff(t.Context(), []membership.PeerAddr{follower}, called.client(t, r.asker)); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{follower.Addr, r.leaderAddr}; !reflect.DeepEqual(called.called(), want) {
-		t.Errorf("MoveSyncedOff called %v, want %v", called.called(), want)
+		t.Errorf("MoveClusterFoldersOff called %v, want %v", called.called(), want)
 	}
 	if n, ok, err := records.Node(r.core.Store(), r.asker.ID); err != nil || !ok || n.GetState() != pb.NodeState_NODE_STATE_APPROVED {
-		t.Errorf("the leader records the node as %v (%v, %v) after MoveSyncedOff, want APPROVED still", n.GetState(), ok, err)
+		t.Errorf("the leader records the node as %v (%v, %v) after MoveClusterFoldersOff, want APPROVED still", n.GetState(), ok, err)
 	}
 }

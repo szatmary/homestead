@@ -8,7 +8,7 @@ import (
 
 // dirFiles is a Files over a folder of the test's own. Its Rename syncs the
 // folder it renames into, so the new name is durable when it returns, as a
-// Synced folder's is.
+// Cluster folder's is.
 type dirFiles string
 
 func (d dirFiles) path(name string) string {

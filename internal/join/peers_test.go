@@ -22,11 +22,11 @@ import (
 )
 
 // The node calls of join.Server, RenewCert, Members, SecretValue, Leave,
-// MoveSyncedOff and IssueSetupCode, are served here as on a node's port: over
-// real node connections, behind transport.RequireNode (nodetest). The
-// connections' certificates come from nodetest's cluster CA, and its member
-// list decides who passes the peer checks; the leader's store, a
-// daemon.Core's, decides the rest.
+// MoveClusterFoldersOff and IssueSetupCode, are served here as on a node's
+// port: over real node connections, behind transport.RequireNode (nodetest).
+// The connections' certificates come from nodetest's cluster CA, and its member
+// list decides who passes the peer checks; the leader's store, a daemon.Core's,
+// decides the rest.
 
 // peers is PeerService with join.Server's calls, and no other.
 type peers struct {
@@ -50,8 +50,8 @@ func (p peers) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveRespon
 	return p.joins.Leave(ctx, req)
 }
 
-func (p peers) MoveSyncedOff(ctx context.Context, req *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
-	return p.joins.MoveSyncedOff(ctx, req)
+func (p peers) MoveClusterFoldersOff(ctx context.Context, req *pb.MoveClusterFoldersOffRequest) (*pb.MoveClusterFoldersOffResponse, error) {
+	return p.joins.MoveClusterFoldersOff(ctx, req)
 }
 
 func (p peers) IssueSetupCode(ctx context.Context, req *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {

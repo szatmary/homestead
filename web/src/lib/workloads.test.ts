@@ -2,13 +2,13 @@ import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ShareSchema,
-  SyncedState,
+  NetworkFolderSchema,
+  ClusterCopyState,
   WorkloadFieldsSchema,
   WorkloadSchema,
   WorkloadsServiceWatchResponseSchema,
   WorkloadsViewSchema,
-  type Share,
+  type NetworkFolder,
   type Workload,
   type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
@@ -181,17 +181,17 @@ describe("the contract", () => {
       "hello has two rows for node id-1",
     ],
     [
-      "an UNSPECIFIED state of a copy of a Synced folder",
-      [hello({ synced: [{ nodeId: "id-1", nodeName: "node-1", folder: "/data" }] })],
+      "an UNSPECIFIED state of a copy of a Cluster folder",
+      [hello({ clusterCopies: [{ nodeId: "id-1", nodeName: "node-1", folder: "/data" }] })],
       "the state of hello's copy of /data on node id-1 is UNSPECIFIED",
     ],
     [
-      "two copies of one Synced folder on one node",
+      "two copies of one Cluster folder on one node",
       [
         hello({
-          synced: [
-            { nodeId: "id-1", nodeName: "node-1", folder: "/data", state: SyncedState.IN_SYNC },
-            { nodeId: "id-1", nodeName: "node-1", folder: "/data", state: SyncedState.BEHIND },
+          clusterCopies: [
+            { nodeId: "id-1", nodeName: "node-1", folder: "/data", state: ClusterCopyState.IN_SYNC },
+            { nodeId: "id-1", nodeName: "node-1", folder: "/data", state: ClusterCopyState.BEHIND },
           ],
         }),
       ],
@@ -252,29 +252,29 @@ describe("the contract", () => {
     });
   }
 
-  const share = (id: string, name: string) => create(ShareSchema, { id, name, nodeId: LEADER_ID, nodeName: "nuc-office", path: "/srv/media" });
-  const shareBreaks: [string, Share[], string][] = [
-    ["two shares of one ID", [share("s1", "Media"), share("s1", "Photos")], "Watch sent two shares with the ID s1"],
-    ["two shares of one name, in any case", [share("s1", "Media"), share("s2", "MEDIA")], "Watch sent two shares called MEDIA"],
+  const networkFolder = (id: string, name: string) => create(NetworkFolderSchema, { id, name, nodeId: LEADER_ID, nodeName: "nuc-office", path: "/srv/media" });
+  const networkFolderBreaks: [string, NetworkFolder[], string][] = [
+    ["two network folders of one ID", [networkFolder("s1", "Media"), networkFolder("s1", "Photos")], "Watch sent two network folders with the ID s1"],
+    ["two network folders of one name, in any case", [networkFolder("s1", "Media"), networkFolder("s2", "MEDIA")], "Watch sent two network folders called MEDIA"],
   ];
-  for (const [what, shares, why] of shareBreaks) {
+  for (const [what, networkFolders, why] of networkFolderBreaks) {
     it(`is broken by ${what}`, async () => {
       const h = started();
       await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
-      feed(h, 0).push(create(WorkloadsServiceWatchResponseSchema, { view: create(WorkloadsViewSchema, { shares }) }));
+      feed(h, 0).push(create(WorkloadsServiceWatchResponseSchema, { view: create(WorkloadsViewSchema, { networkFolders }) }));
       await vi.waitFor(() =>
         expect(h.store.error).toBe(`Live updates of containers stopped: The server broke the API's contract: ${why}.`),
       );
     });
   }
 
-  it("holds the shares", async () => {
+  it("holds the network folders", async () => {
     const h = started();
     await vi.waitFor(() => expect(h.feeds).toHaveLength(1));
-    const shares = [share("s1", "Media"), share("s2", "Photos")];
-    feed(h, 0).push(create(WorkloadsServiceWatchResponseSchema, { view: create(WorkloadsViewSchema, { shares }) }));
+    const networkFolders = [networkFolder("s1", "Media"), networkFolder("s2", "Photos")];
+    feed(h, 0).push(create(WorkloadsServiceWatchResponseSchema, { view: create(WorkloadsViewSchema, { networkFolders }) }));
     await vi.waitFor(() => expect(h.store.live).toBe(true));
-    expect(h.store.view?.shares.map((s) => s.name)).toEqual(["Media", "Photos"]);
+    expect(h.store.view?.networkFolders.map((s) => s.name)).toEqual(["Media", "Photos"]);
   });
 
   it("is kept by a container that sets a variable twice and publishes a host port twice", async () => {

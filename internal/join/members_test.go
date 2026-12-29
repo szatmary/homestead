@@ -609,7 +609,7 @@ func TestMemberListCarriesShares(t *testing.T) {
 func (l *listing) serveKV(t *testing.T) *servicestest.KV {
 	t.Helper()
 	kv := l.services.ServeKV(t)
-	r, err := records.NextSynced(records.KVName, records.Synced{}, false, l.core.ID(), false)
+	r, err := records.NextClusterFolders(records.KVName, records.ClusterFolders{}, false, l.core.ID(), false)
 	if err != nil {
 		t.Fatal(err)
 	}

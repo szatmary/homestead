@@ -13,18 +13,18 @@ import (
 )
 
 // A container's folders on a node, its Local folders (nodefiles.LocalDir)
-// or its copies of Synced folders (nodefiles.SyncedDir), with their logs
-// beside them (nodefiles.SyncedLogDir), are in one folder, marked with the
+// or its copies of Cluster folders (nodefiles.ClusterFoldersDir), with their logs
+// beside them (nodefiles.ClusterLogDir), are in one folder, marked with the
 // creation of the container they are of (creationMark): a container made
 // again under a name is a creation of its own. It takes the folders an
 // earlier one kept, as it was removed, unless they are marked for deletion,
 // as it was removed with its data: then it waits for them to go
-// (EraseFolders, EraseSyncedCopies), and gets new ones. A daemon claims
+// (EraseFolders, EraseClusterCopies), and gets new ones. A daemon claims
 // the Local folders as it mounts them; the services claim the copies they
 // keep.
 
 // creationMark is the file, in the folder of a container's Local folders
-// or of its copies of Synced folders, that names the creation they are of,
+// or of its copies of Cluster folders, that names the creation they are of,
 // as a time in RFC 3339 form. No folder in it has the name: an escaped path
 // never starts with a dot.
 const creationMark = ".created"
@@ -45,7 +45,7 @@ const (
 )
 
 // ClaimFolders makes dir, the folder of a container's Local folders, or of
-// its copies of Synced folders, ready to use as of its creation, created,
+// its copies of Cluster folders, ready to use as of its creation, created,
 // and returns how they stand. With no folder, it makes one, marked with the
 // creation (makeMarkedDir). The folders of an earlier creation are taken,
 // marked anew, unless erased, the creations of the container's name whose
@@ -69,14 +69,14 @@ func ClaimFolders(dir string, created time.Time, erased []time.Time) (Claim, err
 	return ClaimedKept, nil
 }
 
-// ClaimSyncedCopies makes the folder of a node's copies of the Synced
+// ClaimClusterCopies makes the folder of a node's copies of the Cluster
 // folders of the container name, in the data directory dataDir, ready to
 // use (ClaimFolders). A folder made anew first drops any log left beside
 // it: its positions are of no copy there.
-func ClaimSyncedCopies(dataDir, name string, created time.Time, erased []time.Time) (Claim, error) {
-	dir := nodefiles.SyncedDir(dataDir, name)
+func ClaimClusterCopies(dataDir, name string, created time.Time, erased []time.Time) (Claim, error) {
+	dir := nodefiles.ClusterFoldersDir(dataDir, name)
 	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		if err := os.RemoveAll(nodefiles.SyncedLogDir(dataDir, name)); err != nil {
+		if err := os.RemoveAll(nodefiles.ClusterLogDir(dataDir, name)); err != nil {
 			return 0, fmt.Errorf("storage: %w", err)
 		}
 	}
@@ -84,7 +84,7 @@ func ClaimSyncedCopies(dataDir, name string, created time.Time, erased []time.Ti
 }
 
 // EraseFolders deletes dir, the folder of a container's Local folders or
-// of its copies of Synced folders, and all in it, if it is marked with one
+// of its copies of Cluster folders, and all in it, if it is marked with one
 // of erased, the creations of the container's name removed with their
 // data, and reports whether it did. The caller keeps the folders from
 // being used, and claimed, meanwhile.
@@ -98,31 +98,31 @@ func EraseFolders(dir string, erased []time.Time) (bool, error) {
 	return true, nil
 }
 
-// SyncedCopiesErased reports whether a node's copies of the Synced folders
+// ClusterCopiesErased reports whether a node's copies of the Cluster folders
 // of the container name, in the data directory dataDir, are there, and of
 // one of erased, the creations of the name removed with their data:
-// EraseSyncedCopies would delete them.
-func SyncedCopiesErased(dataDir, name string, erased []time.Time) (bool, error) {
-	return markedErased(nodefiles.SyncedDir(dataDir, name), erased)
+// EraseClusterCopies would delete them.
+func ClusterCopiesErased(dataDir, name string, erased []time.Time) (bool, error) {
+	return markedErased(nodefiles.ClusterFoldersDir(dataDir, name), erased)
 }
 
-// EraseSyncedCopies deletes a node's copies of the Synced folders of the
+// EraseClusterCopies deletes a node's copies of the Cluster folders of the
 // container name, in the data directory dataDir, and their logs, if they
-// are of one of erased (SyncedCopiesErased, EraseFolders), and reports
+// are of one of erased (ClusterCopiesErased, EraseFolders), and reports
 // whether it did. The logs go first: copies whose deletion stopped midway
 // keep their mark, and the next call deletes them.
-func EraseSyncedCopies(dataDir, name string, erased []time.Time) (bool, error) {
-	if erase, err := SyncedCopiesErased(dataDir, name, erased); err != nil || !erase {
+func EraseClusterCopies(dataDir, name string, erased []time.Time) (bool, error) {
+	if erase, err := ClusterCopiesErased(dataDir, name, erased); err != nil || !erase {
 		return false, err
 	}
-	if err := os.RemoveAll(nodefiles.SyncedLogDir(dataDir, name)); err != nil {
-		return false, fmt.Errorf("storage: delete the logs of the Synced copies of a removed container: %w", err)
+	if err := os.RemoveAll(nodefiles.ClusterLogDir(dataDir, name)); err != nil {
+		return false, fmt.Errorf("storage: delete the logs of the Cluster copies of a removed container: %w", err)
 	}
-	return EraseFolders(nodefiles.SyncedDir(dataDir, name), erased)
+	return EraseFolders(nodefiles.ClusterFoldersDir(dataDir, name), erased)
 }
 
 // markedErased reports whether dir, the folder of a container's Local
-// folders or of its copies of Synced folders, is there, marked with one of
+// folders or of its copies of Cluster folders, is there, marked with one of
 // erased.
 func markedErased(dir string, erased []time.Time) (bool, error) {
 	created, ok, err := creationOf(dir)
@@ -173,7 +173,7 @@ func creationOf(dir string) (created time.Time, ok bool, err error) {
 }
 
 // makeMarkedDir makes dir, the folder of a container's Local folders or
-// Synced copies, marked with created, the container's creation. It is made
+// Cluster copies, marked with created, the container's creation. It is made
 // and marked under another name, then renamed: dir is never without its
 // mark.
 func makeMarkedDir(dir string, created time.Time) error {

@@ -529,7 +529,7 @@ func TestEditPlacement(t *testing.T) {
 }
 
 func TestFieldsLocalRoundTrip(t *testing.T) {
-	const file = "[Homestead]\nCopies=1\nLocal=/data\n# keep\n\n[Container]\nImage=r.io/x\n"
+	const file = "[Homestead]\nCopies=1\nLocalFolder=/data\n# keep\n\n[Container]\nImage=r.io/x\n"
 	f, _, err := FieldsFromFile([]byte(file))
 	if err != nil {
 		t.Fatal(err)
@@ -549,11 +549,11 @@ func TestFieldsLocalRoundTrip(t *testing.T) {
 	if got := edit([]string{"/data"}); got != file {
 		t.Errorf("no change: got %q", got)
 	}
-	want := "[Homestead]\nCopies=1\nLocal=/data\nLocal=/data/db\n# keep\n\n[Container]\nImage=r.io/x\n"
+	want := "[Homestead]\nCopies=1\nLocalFolder=/data\nLocalFolder=/data/db\n# keep\n\n[Container]\nImage=r.io/x\n"
 	if got := edit([]string{"/data", "/data/db"}); got != want {
 		t.Errorf("a path added: got %q; want %q", got, want)
 	}
-	if got := edit([]string{"/other"}); !strings.Contains(got, "Local=/other\n") || strings.Contains(got, "/data") {
+	if got := edit([]string{"/other"}); !strings.Contains(got, "LocalFolder=/other\n") || strings.Contains(got, "/data") {
 		t.Errorf("a path replaced: got %q", got)
 	}
 	if got := edit(nil); got != "[Homestead]\nCopies=1\n# keep\n\n[Container]\nImage=r.io/x\n" {
@@ -569,7 +569,7 @@ func TestFieldsLocalRoundTrip(t *testing.T) {
 	}
 	g.Local = []string{"/data"}
 	got, err := FileFromFields(g, []byte(plain))
-	if want := "[Homestead]\nCopies=1\nLocal=/data\n[Container]\nImage=r.io/x\n"; err != nil || string(got) != want {
+	if want := "[Homestead]\nCopies=1\nLocalFolder=/data\n[Container]\nImage=r.io/x\n"; err != nil || string(got) != want {
 		t.Errorf("key added: got %q, %v; want %q", got, err, want)
 	}
 	fresh, err := FileFromFields(g, nil)
@@ -645,22 +645,22 @@ func TestFieldsDevicesRoundTrip(t *testing.T) {
 	}
 }
 
-// Remote= lines are a field, as Local= lines are: read in order, edited a
-// line each, and written into a new file.
-func TestFieldsRemoteRoundTrip(t *testing.T) {
+// NetworkFolder= lines are a field, as LocalFolder= lines are: read in order,
+// edited a line each, and written into a new file.
+func TestFieldsNetworkRoundTrip(t *testing.T) {
 	const share = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
-	const file = "[Homestead]\nCopies=1\nRemote=" + share + ":/movies\n# keep\n\n[Container]\nImage=r.io/x\n"
+	const file = "[Homestead]\nCopies=1\nNetworkFolder=" + share + ":/movies\n# keep\n\n[Container]\nImage=r.io/x\n"
 	f, _, err := FieldsFromFile([]byte(file))
 	if err != nil {
 		t.Fatal(err)
 	}
-	movies := Remote{Share: share, Path: "/movies"}
-	if !reflect.DeepEqual(f.Remote, []Remote{movies}) {
-		t.Fatalf("fields = %+v; want the share's Remote folder at /movies", f)
+	movies := NetworkFolder{Share: share, Path: "/movies"}
+	if !reflect.DeepEqual(f.Network, []NetworkFolder{movies}) {
+		t.Fatalf("fields = %+v; want the share's Network folder at /movies", f)
 	}
-	edit := func(remote ...Remote) string {
+	edit := func(network ...NetworkFolder) string {
 		g := f
-		g.Remote = remote
+		g.Network = network
 		got, err := FileFromFields(g, []byte(file))
 		if err != nil {
 			t.Fatal(err)
@@ -670,12 +670,12 @@ func TestFieldsRemoteRoundTrip(t *testing.T) {
 	if got := edit(movies); got != file {
 		t.Errorf("no change: got %q", got)
 	}
-	whole := Remote{Share: share, Path: "/media"}
-	want := "[Homestead]\nCopies=1\nRemote=" + share + ":/movies\nRemote=" + share + ":/media\n# keep\n\n[Container]\nImage=r.io/x\n"
+	whole := NetworkFolder{Share: share, Path: "/media"}
+	want := "[Homestead]\nCopies=1\nNetworkFolder=" + share + ":/movies\nNetworkFolder=" + share + ":/media\n# keep\n\n[Container]\nImage=r.io/x\n"
 	if got := edit(movies, whole); got != want {
 		t.Errorf("a folder added: got %q; want %q", got, want)
 	}
-	readOnly := Remote{Share: share, Path: "/movies", ReadOnly: true}
+	readOnly := NetworkFolder{Share: share, Path: "/movies", ReadOnly: true}
 	if got := readOnly.String(); got != share+":/movies:ro" {
 		t.Errorf("String = %q; want %q", got, share+":/movies:ro")
 	}
@@ -683,21 +683,21 @@ func TestFieldsRemoteRoundTrip(t *testing.T) {
 	if got := edit(readOnly); got != want {
 		t.Errorf("made read-only: got %q; want %q", got, want)
 	}
-	if back, _, err := FieldsFromFile([]byte(want)); err != nil || !reflect.DeepEqual(back.Remote, []Remote{readOnly}) {
-		t.Errorf("FieldsFromFile(%q) = %+v, %v; want the read-only folder", want, back.Remote, err)
+	if back, _, err := FieldsFromFile([]byte(want)); err != nil || !reflect.DeepEqual(back.Network, []NetworkFolder{readOnly}) {
+		t.Errorf("FieldsFromFile(%q) = %+v, %v; want the read-only folder", want, back.Network, err)
 	}
 	if got := edit(); got != "[Homestead]\nCopies=1\n# keep\n\n[Container]\nImage=r.io/x\n" {
 		t.Errorf("no folders: got %q", got)
 	}
-	g := Fields{Image: "r.io/x", Copies: 1, Local: []string{"/config"}, Remote: []Remote{whole}}
+	g := Fields{Image: "r.io/x", Copies: 1, Local: []string{"/config"}, Network: []NetworkFolder{whole}}
 	fresh, err := FileFromFields(g, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if def, err := Check("x", fresh); err != nil || !reflect.DeepEqual(def.Remote, []Remote{whole}) || !reflect.DeepEqual(def.Local, []string{"/config"}) {
+	if def, err := Check("x", fresh); err != nil || !reflect.DeepEqual(def.Network, []NetworkFolder{whole}) || !reflect.DeepEqual(def.Local, []string{"/config"}) {
 		t.Errorf("new file %q: Check = %+v, %v", fresh, def, err)
 	}
-	for name, bad := range map[string][]Remote{
+	for name, bad := range map[string][]NetworkFolder{
 		"no share ID":                   {{Share: "media", Path: "/media"}},
 		"a path twice":                  {whole, {Share: share, Path: "/media"}},
 		"the path of Local":             {{Share: share, Path: "/config"}},
@@ -706,27 +706,28 @@ func TestFieldsRemoteRoundTrip(t *testing.T) {
 		"read-only, a space at the end": {{Share: share, Path: "/media ", ReadOnly: true}},
 		"a space inside":                {{Share: share, Path: "/my media"}},
 	} {
-		g.Remote = bad
+		g.Network = bad
 		if _, err := FileFromFields(g, nil); err == nil {
 			t.Errorf("%s: FileFromFields accepted %+v", name, bad)
 		}
 	}
 }
 
-// Synced= lines are a field, as Local= lines are: read in order, edited a
-// line each, and written into a new file, after the Remote= lines.
-func TestFieldsSyncedRoundTrip(t *testing.T) {
-	const file = "[Homestead]\nCopies=1\n" + twoNodes + "Synced=/config\n# keep\n\n[Container]\nImage=r.io/x\n"
+// ClusterFolder= lines are a field, as LocalFolder= lines are: read in order,
+// edited a line each, and written into a new file, after the NetworkFolder=
+// lines.
+func TestFieldsClusterRoundTrip(t *testing.T) {
+	const file = "[Homestead]\nCopies=1\n" + twoNodes + "ClusterFolder=/config\n# keep\n\n[Container]\nImage=r.io/x\n"
 	f, _, err := FieldsFromFile([]byte(file))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(f.Synced, []string{"/config"}) || f.Local != nil {
-		t.Fatalf("fields = %+v; want the Synced path /config, and no Local one", f)
+	if !reflect.DeepEqual(f.Cluster, []string{"/config"}) || f.Local != nil {
+		t.Fatalf("fields = %+v; want the Cluster path /config, and no Local one", f)
 	}
 	edit := func(paths ...string) string {
 		g := f
-		g.Synced = paths
+		g.Cluster = paths
 		got, err := FileFromFields(g, []byte(file))
 		if err != nil {
 			t.Fatal(err)
@@ -736,32 +737,32 @@ func TestFieldsSyncedRoundTrip(t *testing.T) {
 	if got := edit("/config"); got != file {
 		t.Errorf("no change: got %q", got)
 	}
-	want := "[Homestead]\nCopies=1\n" + twoNodes + "Synced=/config\nSynced=/data\n# keep\n\n[Container]\nImage=r.io/x\n"
+	want := "[Homestead]\nCopies=1\n" + twoNodes + "ClusterFolder=/config\nClusterFolder=/data\n# keep\n\n[Container]\nImage=r.io/x\n"
 	if got := edit("/config", "/data"); got != want {
 		t.Errorf("a path added: got %q; want %q", got, want)
 	}
 	g := f
-	g.Synced, g.Local = nil, []string{"/config"}
+	g.Cluster, g.Local = nil, []string{"/config"}
 	got, err := FileFromFields(g, []byte(file))
-	if want := "[Homestead]\nCopies=1\n" + twoNodes + "Local=/config\n# keep\n\n[Container]\nImage=r.io/x\n"; err != nil || string(got) != want {
-		t.Errorf("Synced made Local: got %q, %v; want %q", got, err, want)
+	if want := "[Homestead]\nCopies=1\n" + twoNodes + "LocalFolder=/config\n# keep\n\n[Container]\nImage=r.io/x\n"; err != nil || string(got) != want {
+		t.Errorf("Cluster made Local: got %q, %v; want %q", got, err, want)
 	}
 
-	share := Remote{Share: "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70", Path: "/media"}
-	g = Fields{Image: "r.io/x", Copies: 1, Nodes: f.Nodes, Local: []string{"/cache"}, Remote: []Remote{share}, Synced: []string{"/config"}}
+	share := NetworkFolder{Share: "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70", Path: "/media"}
+	g = Fields{Image: "r.io/x", Copies: 1, Nodes: f.Nodes, Local: []string{"/cache"}, Network: []NetworkFolder{share}, Cluster: []string{"/config"}}
 	fresh, err := FileFromFields(g, nil)
-	if want := "[Homestead]\nCopies=1\n" + twoNodes + "Local=/cache\nRemote=" + share.String() + "\nSynced=/config\n\n[Container]\nImage=r.io/x\n"; err != nil || string(fresh) != want {
+	if want := "[Homestead]\nCopies=1\n" + twoNodes + "LocalFolder=/cache\nNetworkFolder=" + share.String() + "\nClusterFolder=/config\n\n[Container]\nImage=r.io/x\n"; err != nil || string(fresh) != want {
 		t.Fatalf("new file: got %q, %v; want %q", fresh, err, want)
 	}
-	if def, err := Check("x", fresh); err != nil || !reflect.DeepEqual(def.Synced, []string{"/config"}) {
+	if def, err := Check("x", fresh); err != nil || !reflect.DeepEqual(def.Cluster, []string{"/config"}) {
 		t.Errorf("new file %q: Check = %+v, %v", fresh, def, err)
 	}
 }
 
-// Fields with a Synced folder are refused as a file with its line is: a
+// Fields with a Cluster folder are refused as a file with its line is: a
 // path that is no folder's, or one another folder has, and a placement that
 // runs more than one copy. One node is enough.
-func TestCheckFieldsSynced(t *testing.T) {
+func TestCheckFieldsCluster(t *testing.T) {
 	f, _, err := FieldsFromFile([]byte("[Homestead]\n" + twoNodes + "[Container]\nImage=r.io/x\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -770,11 +771,11 @@ func TestCheckFieldsSynced(t *testing.T) {
 		name, want string
 		edit       func(g *Fields)
 	}{
-		{"a relative path", "Synced=data is not an absolute path", func(g *Fields) { g.Synced = []string{"data"} }},
-		{"a Local folder's path", "/data is a folder twice", func(g *Fields) { g.Local, g.Synced = []string{"/data"}, []string{"/data"} }},
-		{"white space", "Synced=/data  has white space", func(g *Fields) { g.Synced = []string{"/data "} }},
-		{"two copies", "Synced needs one copy", func(g *Fields) { g.Synced, g.Copies = []string{"/data"}, 2 }},
-		{"every node", "Synced needs one copy", func(g *Fields) { g.Synced, g.Copies, g.AllNodes = []string{"/data"}, 0, true }},
+		{"a relative path", "ClusterFolder=data is not an absolute path", func(g *Fields) { g.Cluster = []string{"data"} }},
+		{"a Local folder's path", "/data is a folder twice", func(g *Fields) { g.Local, g.Cluster = []string{"/data"}, []string{"/data"} }},
+		{"white space", "ClusterFolder=/data  has white space", func(g *Fields) { g.Cluster = []string{"/data "} }},
+		{"two copies", "Cluster needs one copy", func(g *Fields) { g.Cluster, g.Copies = []string{"/data"}, 2 }},
+		{"every node", "Cluster needs one copy", func(g *Fields) { g.Cluster, g.Copies, g.AllNodes = []string{"/data"}, 0, true }},
 	} {
 		g := f
 		tc.edit(&g)
@@ -783,7 +784,7 @@ func TestCheckFieldsSynced(t *testing.T) {
 		}
 	}
 	g := f
-	g.Synced, g.Nodes = []string{"/data"}, g.Nodes[:1]
+	g.Cluster, g.Nodes = []string{"/data"}, g.Nodes[:1]
 	if _, err := FileFromFields(g, nil); err != nil {
 		t.Errorf("FileFromFields of one node = %v; want none", err)
 	}

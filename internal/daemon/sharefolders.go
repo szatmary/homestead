@@ -241,7 +241,7 @@ func (s *shareFolders) settleLocked() {
 			failing[f.share.ID] = fmt.Errorf("%s: %w", f.share.GetPath(), f.err)
 		}
 	}
-	s.failures.Settle(failing, "a share's folder can't be used as the share needs: its containers wait", "a share's folder can be used again")
+	s.failures.Settle(failing, "a network folder can't be used as its containers need: its containers wait", "a network folder can be used again")
 }
 
 // writable checks the folders of the writable shares on this node at

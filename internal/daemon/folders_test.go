@@ -54,11 +54,11 @@ func writeErase(t *testing.T, core *Core, name string, created time.Time) {
 type fakeStorageClient struct {
 	pbconnect.UnimplementedStorageClientServiceHandler
 
-	mu       sync.Mutex
-	statuses map[string]*pb.StorageMountStatus // by container
-	others   []*pb.StorageMountStatus
-	synced   [][]*pb.StorageMount // each Sync's mounts
-	old      bool
+	mu             sync.Mutex
+	statuses       map[string]*pb.StorageMountStatus // by container
+	others         []*pb.StorageMountStatus
+	clusterFolders [][]*pb.StorageMount // each Sync's mounts
+	old            bool
 }
 
 // revisionLocked is what f reports as its storage revision. f.mu is held.
@@ -78,7 +78,7 @@ func (f *fakeStorageClient) Status(context.Context, *pb.StorageClientServiceStat
 func (f *fakeStorageClient) Sync(_ context.Context, req *pb.StorageClientServiceSyncRequest) (*pb.StorageClientServiceSyncResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.synced = append(f.synced, req.GetMounts())
+	f.clusterFolders = append(f.clusterFolders, req.GetMounts())
 	resp := &pb.StorageClientServiceSyncResponse{Mounts: f.others, Revision: f.revisionLocked()}
 	for _, m := range req.GetMounts() {
 		st, ok := f.statuses[m.GetContainer()]
@@ -199,11 +199,11 @@ func TestFolderDetails(t *testing.T) {
 			t.Errorf("%s's folders are %+v, want %+v", name, g, w)
 		}
 	}
-	if len(f.synced) != 1 {
-		t.Fatalf("the storage-client was synced %d times, want once", len(f.synced))
+	if len(f.clusterFolders) != 1 {
+		t.Fatalf("the storage-client was synced %d times, want once", len(f.clusterFolders))
 	}
 	var names []string
-	for _, m := range f.synced[0] {
+	for _, m := range f.clusterFolders[0] {
 		names = append(names, m.GetContainer())
 		if !slices.Equal(m.GetLocal(), []string{"/data"}) {
 			t.Errorf("the mount of %s is %+v, want the Local folder /data", m.GetContainer(), m)
@@ -456,7 +456,7 @@ func TestWhenTheStorageClientIsRestarted(t *testing.T) {
 			engine.During("RestartStorageClient", func(context.Context) error {
 				f.mu.Lock()
 				defer f.mu.Unlock()
-				restarts = append(restarts, len(f.synced))
+				restarts = append(restarts, len(f.clusterFolders))
 				f.old = false
 				return nil
 			})
@@ -487,8 +487,8 @@ func TestStorageClientOfAnotherRevisionIsToldNothing(t *testing.T) {
 	if _, err := core.folders.Mount(t.Context(), []workload.Spec{folderSpec("web")}); !errors.Is(err, failed) {
 		t.Errorf("Mount = %v, want %v", err, failed)
 	}
-	if len(f.synced) != 0 {
-		t.Errorf("the storage-client was synced %d times, want none", len(f.synced))
+	if len(f.clusterFolders) != 0 {
+		t.Errorf("the storage-client was synced %d times, want none", len(f.clusterFolders))
 	}
 }
 
@@ -690,10 +690,10 @@ func TestContainerMadeAgainWaitsForItsOldDataToGo(t *testing.T) {
 		t.Errorf("the old data: %v; want it gone", err)
 	}
 	f.mu.Lock()
-	synced := f.synced[len(f.synced)-1]
+	clusterFolders := f.clusterFolders[len(f.clusterFolders)-1]
 	f.mu.Unlock()
-	if len(synced) != 1 || synced[0].GetContainer() != "db" {
-		t.Errorf("the last Sync asked for %v, want db's folders", synced)
+	if len(clusterFolders) != 1 || clusterFolders[0].GetContainer() != "db" {
+		t.Errorf("the last Sync asked for %v, want db's folders", clusterFolders)
 	}
 	if _, err = core.folders.Mount(t.Context(), []workload.Spec{again}); err != nil {
 		t.Fatal(err)
@@ -752,20 +752,20 @@ const (
 
 // remoteSpec is the container name, whose /media is the share of ID share.
 func remoteSpec(name, share string) workload.Spec {
-	return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Remote: []quadlet.Remote{{Share: share, Path: "/media"}}}
+	return workload.Spec{Name: name, Quadlet: []byte("[Container]\nImage=docker.io/library/busybox:1.37\n"), Network: []quadlet.NetworkFolder{{Share: share, Path: "/media"}}}
 }
 
 // onShare is the mount of the container name, whose /media is share.
 func onShare(name string, share *pb.StorageShare) *pb.StorageMount {
-	return &pb.StorageMount{Container: name, Remote: []*pb.StorageRemote{{Path: "/media", Share: share}}}
+	return &pb.StorageMount{Container: name, Network: []*pb.StorageFolder{{Path: "/media", Share: share}}}
 }
 
-// A Remote folder is mounted from its share's folder, if the share is on
+// A Network folder is mounted from its share's folder, if the share is on
 // this node, or else from its node, at the address known for it. A container
 // whose share has no record, or whose share's node has no address known,
 // waits, unmounted, saying why. The shares the storage-client can't use go
 // into this node's report, each once.
-func TestMountGivesRemoteFoldersWhereTheirShareIs(t *testing.T) {
+func TestMountGivesNetworkFoldersWhereTheirShareIs(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, dir := folderCore(t, fake)
 	worker, _ := newWorker(t, core, fake)
@@ -787,8 +787,8 @@ func TestMountGivesRemoteFoldersWhereTheirShareIs(t *testing.T) {
 		t.Errorf("states %+v, want films waiting for the worker, lost for its share", got)
 	}
 	media := onShare("media", &pb.StorageShare{Id: mediaID, Name: "Media", NodeId: core.ID().String(), NodeName: "first", At: &pb.StorageShare_Folder{Folder: "/srv/media"}})
-	if synced := f.synced[len(f.synced)-1]; len(synced) != 1 || !proto.Equal(synced[0], media) {
-		t.Errorf("synced %v, want %v alone", synced, media)
+	if clusterFolders := f.clusterFolders[len(f.clusterFolders)-1]; len(clusterFolders) != 1 || !proto.Equal(clusterFolders[0], media) {
+		t.Errorf("synced %v, want %v alone", clusterFolders, media)
 	}
 
 	if err := core.table.Hint(membership.PeerAddr{ID: worker.ID(), Addr: "worker.local:7443"}); err != nil {
@@ -801,8 +801,8 @@ func TestMountGivesRemoteFoldersWhereTheirShareIs(t *testing.T) {
 		t.Errorf("films is %+v, want it waiting as the storage-client says", got["films"])
 	}
 	films := onShare("films", &pb.StorageShare{Id: filmsID, Name: "Films", NodeId: worker.ID().String(), NodeName: "worker", At: &pb.StorageShare_Address{Address: "worker.local:7443"}})
-	if synced := f.synced[len(f.synced)-1]; len(synced) != 3 || !proto.Equal(synced[0], media) || !proto.Equal(synced[1], films) {
-		t.Errorf("synced %v, want %v, %v, and shows", synced, media, films)
+	if clusterFolders := f.clusterFolders[len(f.clusterFolders)-1]; len(clusterFolders) != 3 || !proto.Equal(clusterFolders[0], media) || !proto.Equal(clusterFolders[1], films) {
+		t.Errorf("synced %v, want %v, %v, and shows", clusterFolders, media, films)
 	}
 	if shares := core.SelfReport().Shares; !slices.Equal(shares, []membership.ShareProblem{{Share: filmsID, Problem: "lost the connection to worker"}}) {
 		t.Errorf("the report's shares %+v, want Films' problem once", shares)
@@ -823,7 +823,7 @@ func TestMountWaitsForAShareOnANodeRemoved(t *testing.T) {
 
 // remoteFile is a container whose /media is the share of ID share.
 func remoteFile(share string) []byte {
-	return []byte("[Homestead]\nRemote=" + share + ":/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")
+	return []byte("[Homestead]\nNetworkFolder=" + share + ":/media\n\n[Container]\nImage=docker.io/library/busybox:1.37\n")
 }
 
 // A worker takes the shares of its member list, read only or not: one on
@@ -860,7 +860,7 @@ func TestServedShares(t *testing.T) {
 		return records.Share{ID: id, ShareRecord: &pb.ShareRecord{NodeId: node.String(), Path: path, ReadOnly: path == "/srv/idle"}}
 	}
 	uses := func(name, share string) records.Workload {
-		return records.Workload{Name: name, Remote: []quadlet.Remote{{Share: share, Path: "/media"}}}
+		return records.Workload{Name: name, Network: []quadlet.NetworkFolder{{Share: share, Path: "/media"}}}
 	}
 	const idleID = "0b7e3c1d-5a2f-4e86-b1c4-9d0f6a3e2b57"
 	got := servedShares(self,
@@ -1019,7 +1019,7 @@ func TestBrowseShareFolderOnAnotherNode(t *testing.T) {
 // browsedRows is each folder resp lists: its name, why it can't be a
 // share's, if it can't, whether Homestead can't write in it, and whether
 // it is closed to the picker.
-func browsedRows(resp *pb.SharesServiceBrowseResponse) []string {
+func browsedRows(resp *pb.NetworkFoldersServiceBrowseResponse) []string {
 	var rows []string
 	for _, f := range resp.GetFolders() {
 		row := f.GetName()

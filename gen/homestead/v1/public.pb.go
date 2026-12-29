@@ -76,64 +76,64 @@ func (TokenScope) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{0}
 }
 
-// SyncedState is how a node's copy of a Synced folder stands against the
+// ClusterCopyState is how a node's copy of a Cluster folder stands against the
 // copy in charge, as its node last reported it, or, with no report of it,
 // against the furthest copy reported.
-type SyncedState int32
+type ClusterCopyState int32
 
 const (
-	SyncedState_SYNCED_STATE_UNSPECIFIED SyncedState = 0
-	SyncedState_SYNCED_STATE_IN_SYNC     SyncedState = 1 // the copy holds every call the copy in charge holds; the copy in charge is in sync unless NOT_SYNCED
-	SyncedState_SYNCED_STATE_BEHIND      SyncedState = 2 // the node is connected, and its copy holds fewer calls
-	SyncedState_SYNCED_STATE_CATCHING_UP SyncedState = 3 // the copy differs, is partly copied, or holds calls of a later generation than the synced record's: it catches up by comparison, or waits to
-	SyncedState_SYNCED_STATE_DOWN        SyncedState = 4 // the node is not connected, or its services haven't answered its daemon for membership.DownAfter: they serve nothing
-	SyncedState_SYNCED_STATE_NOT_SYNCED  SyncedState = 5 // the copy in charge, while no other copy is connected: a sync returns once that copy alone is synced
+	ClusterCopyState_CLUSTER_COPY_STATE_UNSPECIFIED ClusterCopyState = 0
+	ClusterCopyState_CLUSTER_COPY_STATE_IN_SYNC     ClusterCopyState = 1 // the copy holds every call the copy in charge holds; the copy in charge is in sync unless NOT_SYNCED
+	ClusterCopyState_CLUSTER_COPY_STATE_BEHIND      ClusterCopyState = 2 // the node is connected, and its copy holds fewer calls
+	ClusterCopyState_CLUSTER_COPY_STATE_CATCHING_UP ClusterCopyState = 3 // the copy differs, is partly copied, or holds calls of a later generation than the cluster-folders record's: it catches up by comparison, or waits to
+	ClusterCopyState_CLUSTER_COPY_STATE_DOWN        ClusterCopyState = 4 // the node is not connected, or its services haven't answered its daemon for membership.DownAfter: they serve nothing
+	ClusterCopyState_CLUSTER_COPY_STATE_NOT_SYNCED  ClusterCopyState = 5 // the copy in charge, while no other copy is connected: a sync returns once that copy alone is synced
 )
 
-// Enum value maps for SyncedState.
+// Enum value maps for ClusterCopyState.
 var (
-	SyncedState_name = map[int32]string{
-		0: "SYNCED_STATE_UNSPECIFIED",
-		1: "SYNCED_STATE_IN_SYNC",
-		2: "SYNCED_STATE_BEHIND",
-		3: "SYNCED_STATE_CATCHING_UP",
-		4: "SYNCED_STATE_DOWN",
-		5: "SYNCED_STATE_NOT_SYNCED",
+	ClusterCopyState_name = map[int32]string{
+		0: "CLUSTER_COPY_STATE_UNSPECIFIED",
+		1: "CLUSTER_COPY_STATE_IN_SYNC",
+		2: "CLUSTER_COPY_STATE_BEHIND",
+		3: "CLUSTER_COPY_STATE_CATCHING_UP",
+		4: "CLUSTER_COPY_STATE_DOWN",
+		5: "CLUSTER_COPY_STATE_NOT_SYNCED",
 	}
-	SyncedState_value = map[string]int32{
-		"SYNCED_STATE_UNSPECIFIED": 0,
-		"SYNCED_STATE_IN_SYNC":     1,
-		"SYNCED_STATE_BEHIND":      2,
-		"SYNCED_STATE_CATCHING_UP": 3,
-		"SYNCED_STATE_DOWN":        4,
-		"SYNCED_STATE_NOT_SYNCED":  5,
+	ClusterCopyState_value = map[string]int32{
+		"CLUSTER_COPY_STATE_UNSPECIFIED": 0,
+		"CLUSTER_COPY_STATE_IN_SYNC":     1,
+		"CLUSTER_COPY_STATE_BEHIND":      2,
+		"CLUSTER_COPY_STATE_CATCHING_UP": 3,
+		"CLUSTER_COPY_STATE_DOWN":        4,
+		"CLUSTER_COPY_STATE_NOT_SYNCED":  5,
 	}
 )
 
-func (x SyncedState) Enum() *SyncedState {
-	p := new(SyncedState)
+func (x ClusterCopyState) Enum() *ClusterCopyState {
+	p := new(ClusterCopyState)
 	*p = x
 	return p
 }
 
-func (x SyncedState) String() string {
+func (x ClusterCopyState) String() string {
 	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
 }
 
-func (SyncedState) Descriptor() protoreflect.EnumDescriptor {
+func (ClusterCopyState) Descriptor() protoreflect.EnumDescriptor {
 	return file_homestead_v1_public_proto_enumTypes[1].Descriptor()
 }
 
-func (SyncedState) Type() protoreflect.EnumType {
+func (ClusterCopyState) Type() protoreflect.EnumType {
 	return &file_homestead_v1_public_proto_enumTypes[1]
 }
 
-func (x SyncedState) Number() protoreflect.EnumNumber {
+func (x ClusterCopyState) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// Deprecated: Use SyncedState.Descriptor instead.
-func (SyncedState) EnumDescriptor() ([]byte, []int) {
+// Deprecated: Use ClusterCopyState.Descriptor instead.
+func (ClusterCopyState) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{1}
 }
 
@@ -3446,7 +3446,7 @@ func (*NodesServiceRejectResponse) Descriptor() ([]byte, []int) {
 
 // NotMoved is the detail of an Aborted removal whose planned moves didn't
 // complete (NodesService.Remove; LocalService.Leave; PeerService.Leave):
-// the charge of a Synced container whose copy in charge is the node's
+// the charge of a Cluster container whose copy in charge is the node's
 // didn't move off it first, or the new copy in charge didn't start in time.
 // The message says which in a few words, as "web didn't move". The node
 // isn't removed; force removes it anyway.
@@ -3489,7 +3489,7 @@ func (*NotMoved) Descriptor() ([]byte, []int) {
 type NodesServiceRemoveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`        // the APPROVED node's UUID, canonical text
-	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"` // remove the node at once: the charge of its Synced containers moves after it, as from a node gone, and what no other copy took is lost
+	Force         bool                   `protobuf:"varint,2,opt,name=force,proto3" json:"force,omitempty"` // remove the node at once: the charge of its Cluster containers moves after it, as from a node gone, and what no other copy took is lost
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4128,28 +4128,28 @@ func (x *SecretsServiceListNamesResponse) GetNames() []string {
 	return nil
 }
 
-type SharesServiceBrowseRequest struct {
+type NetworkFoldersServiceBrowseRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the node the folder is on, an approved member
-	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`                   // the folder on that node, as SharesServiceSaveRequest.path
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`                   // the folder on that node, as NetworkFoldersServiceSaveRequest.path
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SharesServiceBrowseRequest) Reset() {
-	*x = SharesServiceBrowseRequest{}
+func (x *NetworkFoldersServiceBrowseRequest) Reset() {
+	*x = NetworkFoldersServiceBrowseRequest{}
 	mi := &file_homestead_v1_public_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SharesServiceBrowseRequest) String() string {
+func (x *NetworkFoldersServiceBrowseRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SharesServiceBrowseRequest) ProtoMessage() {}
+func (*NetworkFoldersServiceBrowseRequest) ProtoMessage() {}
 
-func (x *SharesServiceBrowseRequest) ProtoReflect() protoreflect.Message {
+func (x *NetworkFoldersServiceBrowseRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -4161,33 +4161,33 @@ func (x *SharesServiceBrowseRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SharesServiceBrowseRequest.ProtoReflect.Descriptor instead.
-func (*SharesServiceBrowseRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use NetworkFoldersServiceBrowseRequest.ProtoReflect.Descriptor instead.
+func (*NetworkFoldersServiceBrowseRequest) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{72}
 }
 
-func (x *SharesServiceBrowseRequest) GetNodeId() string {
+func (x *NetworkFoldersServiceBrowseRequest) GetNodeId() string {
 	if x != nil {
 		return x.NodeId
 	}
 	return ""
 }
 
-func (x *SharesServiceBrowseRequest) GetPath() string {
+func (x *NetworkFoldersServiceBrowseRequest) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-type SharesServiceBrowseResponse struct {
+type NetworkFoldersServiceBrowseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Why the node can't list the folder, in a few words, as "no such folder
 	// on hub1"; empty when it lists it. A folder it can't list has no other
 	// field set.
 	Unlisted string `protobuf:"bytes,1,opt,name=unlisted,proto3" json:"unlisted,omitempty"`
-	Problem  string `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"` // why the folder can't be a share's, in a few words; empty if it can
-	// Why a writable share of the folder would wait, in a few words, as
+	Problem  string `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"` // why the folder can't be a network folder, in a few words; empty if it can
+	// Why a writable network folder there would wait, in a few words, as
 	// "needs sudo homestead fix on hub1": the node can list the folder, not
 	// write in it. Empty if it can write in it.
 	WriteProblem  string           `protobuf:"bytes,5,opt,name=write_problem,json=writeProblem,proto3" json:"write_problem,omitempty"`
@@ -4197,20 +4197,20 @@ type SharesServiceBrowseResponse struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SharesServiceBrowseResponse) Reset() {
-	*x = SharesServiceBrowseResponse{}
+func (x *NetworkFoldersServiceBrowseResponse) Reset() {
+	*x = NetworkFoldersServiceBrowseResponse{}
 	mi := &file_homestead_v1_public_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SharesServiceBrowseResponse) String() string {
+func (x *NetworkFoldersServiceBrowseResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SharesServiceBrowseResponse) ProtoMessage() {}
+func (*NetworkFoldersServiceBrowseResponse) ProtoMessage() {}
 
-func (x *SharesServiceBrowseResponse) ProtoReflect() protoreflect.Message {
+func (x *NetworkFoldersServiceBrowseResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -4222,52 +4222,52 @@ func (x *SharesServiceBrowseResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SharesServiceBrowseResponse.ProtoReflect.Descriptor instead.
-func (*SharesServiceBrowseResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use NetworkFoldersServiceBrowseResponse.ProtoReflect.Descriptor instead.
+func (*NetworkFoldersServiceBrowseResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{73}
 }
 
-func (x *SharesServiceBrowseResponse) GetUnlisted() string {
+func (x *NetworkFoldersServiceBrowseResponse) GetUnlisted() string {
 	if x != nil {
 		return x.Unlisted
 	}
 	return ""
 }
 
-func (x *SharesServiceBrowseResponse) GetProblem() string {
+func (x *NetworkFoldersServiceBrowseResponse) GetProblem() string {
 	if x != nil {
 		return x.Problem
 	}
 	return ""
 }
 
-func (x *SharesServiceBrowseResponse) GetWriteProblem() string {
+func (x *NetworkFoldersServiceBrowseResponse) GetWriteProblem() string {
 	if x != nil {
 		return x.WriteProblem
 	}
 	return ""
 }
 
-func (x *SharesServiceBrowseResponse) GetFolders() []*BrowsedFolder {
+func (x *NetworkFoldersServiceBrowseResponse) GetFolders() []*BrowsedFolder {
 	if x != nil {
 		return x.Folders
 	}
 	return nil
 }
 
-func (x *SharesServiceBrowseResponse) GetMore() bool {
+func (x *NetworkFoldersServiceBrowseResponse) GetMore() bool {
 	if x != nil {
 		return x.More
 	}
 	return false
 }
 
-// BrowsedFolder is a folder in a folder that SharesService.Browse lists.
+// BrowsedFolder is a folder in a folder that NetworkFoldersService.Browse lists.
 type BrowsedFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Problem       string                 `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`                       // why it can't be a share's, in a few words, as "Homestead's own folder"; empty if it can
-	CantWrite     bool                   `protobuf:"varint,4,opt,name=cant_write,json=cantWrite,proto3" json:"cant_write,omitempty"` // the node can list it, not write in it, as write_problem of SharesServiceBrowseResponse says
+	Problem       string                 `protobuf:"bytes,2,opt,name=problem,proto3" json:"problem,omitempty"`                       // why it can't be a network folder, in a few words, as "Homestead's own folder"; empty if it can
+	CantWrite     bool                   `protobuf:"varint,4,opt,name=cant_write,json=cantWrite,proto3" json:"cant_write,omitempty"` // the node can list it, not write in it, as write_problem of NetworkFoldersServiceBrowseResponse says
 	CanOpen       bool                   `protobuf:"varint,3,opt,name=can_open,json=canOpen,proto3" json:"can_open,omitempty"`       // the picker may go into it: the node can list it
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4331,9 +4331,9 @@ func (x *BrowsedFolder) GetCanOpen() bool {
 	return false
 }
 
-type SharesServiceSaveRequest struct {
+type NetworkFoldersServiceSaveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                              // the share to change; empty for a new one
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                              // the network folder to change; empty for a new one
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`                          // 1 to 64 bytes of UTF-8 with no control character, and no space at either end
 	NodeId        string                 `protobuf:"bytes,7,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`        // the node the folder is on, an approved member
 	Path          string                 `protobuf:"bytes,8,opt,name=path,proto3" json:"path,omitempty"`                          // the folder on that node: an absolute, clean path of at most 1024 bytes of UTF-8 with no control character, and no space at either end
@@ -4342,20 +4342,20 @@ type SharesServiceSaveRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SharesServiceSaveRequest) Reset() {
-	*x = SharesServiceSaveRequest{}
+func (x *NetworkFoldersServiceSaveRequest) Reset() {
+	*x = NetworkFoldersServiceSaveRequest{}
 	mi := &file_homestead_v1_public_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SharesServiceSaveRequest) String() string {
+func (x *NetworkFoldersServiceSaveRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SharesServiceSaveRequest) ProtoMessage() {}
+func (*NetworkFoldersServiceSaveRequest) ProtoMessage() {}
 
-func (x *SharesServiceSaveRequest) ProtoReflect() protoreflect.Message {
+func (x *NetworkFoldersServiceSaveRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -4367,67 +4367,67 @@ func (x *SharesServiceSaveRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SharesServiceSaveRequest.ProtoReflect.Descriptor instead.
-func (*SharesServiceSaveRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use NetworkFoldersServiceSaveRequest.ProtoReflect.Descriptor instead.
+func (*NetworkFoldersServiceSaveRequest) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{75}
 }
 
-func (x *SharesServiceSaveRequest) GetId() string {
+func (x *NetworkFoldersServiceSaveRequest) GetId() string {
 	if x != nil {
 		return x.Id
 	}
 	return ""
 }
 
-func (x *SharesServiceSaveRequest) GetName() string {
+func (x *NetworkFoldersServiceSaveRequest) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *SharesServiceSaveRequest) GetNodeId() string {
+func (x *NetworkFoldersServiceSaveRequest) GetNodeId() string {
 	if x != nil {
 		return x.NodeId
 	}
 	return ""
 }
 
-func (x *SharesServiceSaveRequest) GetPath() string {
+func (x *NetworkFoldersServiceSaveRequest) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-func (x *SharesServiceSaveRequest) GetReadOnly() bool {
+func (x *NetworkFoldersServiceSaveRequest) GetReadOnly() bool {
 	if x != nil {
 		return x.ReadOnly
 	}
 	return false
 }
 
-type SharesServiceSaveResponse struct {
+type NetworkFoldersServiceSaveResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // the share's ID
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // the network folder's ID
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SharesServiceSaveResponse) Reset() {
-	*x = SharesServiceSaveResponse{}
+func (x *NetworkFoldersServiceSaveResponse) Reset() {
+	*x = NetworkFoldersServiceSaveResponse{}
 	mi := &file_homestead_v1_public_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SharesServiceSaveResponse) String() string {
+func (x *NetworkFoldersServiceSaveResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SharesServiceSaveResponse) ProtoMessage() {}
+func (*NetworkFoldersServiceSaveResponse) ProtoMessage() {}
 
-func (x *SharesServiceSaveResponse) ProtoReflect() protoreflect.Message {
+func (x *NetworkFoldersServiceSaveResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -4439,39 +4439,39 @@ func (x *SharesServiceSaveResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SharesServiceSaveResponse.ProtoReflect.Descriptor instead.
-func (*SharesServiceSaveResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use NetworkFoldersServiceSaveResponse.ProtoReflect.Descriptor instead.
+func (*NetworkFoldersServiceSaveResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{76}
 }
 
-func (x *SharesServiceSaveResponse) GetId() string {
+func (x *NetworkFoldersServiceSaveResponse) GetId() string {
 	if x != nil {
 		return x.Id
 	}
 	return ""
 }
 
-type SharesServiceRemoveRequest struct {
+type NetworkFoldersServiceRemoveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SharesServiceRemoveRequest) Reset() {
-	*x = SharesServiceRemoveRequest{}
+func (x *NetworkFoldersServiceRemoveRequest) Reset() {
+	*x = NetworkFoldersServiceRemoveRequest{}
 	mi := &file_homestead_v1_public_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SharesServiceRemoveRequest) String() string {
+func (x *NetworkFoldersServiceRemoveRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SharesServiceRemoveRequest) ProtoMessage() {}
+func (*NetworkFoldersServiceRemoveRequest) ProtoMessage() {}
 
-func (x *SharesServiceRemoveRequest) ProtoReflect() protoreflect.Message {
+func (x *NetworkFoldersServiceRemoveRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -4483,38 +4483,38 @@ func (x *SharesServiceRemoveRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SharesServiceRemoveRequest.ProtoReflect.Descriptor instead.
-func (*SharesServiceRemoveRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use NetworkFoldersServiceRemoveRequest.ProtoReflect.Descriptor instead.
+func (*NetworkFoldersServiceRemoveRequest) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{77}
 }
 
-func (x *SharesServiceRemoveRequest) GetId() string {
+func (x *NetworkFoldersServiceRemoveRequest) GetId() string {
 	if x != nil {
 		return x.Id
 	}
 	return ""
 }
 
-type SharesServiceRemoveResponse struct {
+type NetworkFoldersServiceRemoveResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SharesServiceRemoveResponse) Reset() {
-	*x = SharesServiceRemoveResponse{}
+func (x *NetworkFoldersServiceRemoveResponse) Reset() {
+	*x = NetworkFoldersServiceRemoveResponse{}
 	mi := &file_homestead_v1_public_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SharesServiceRemoveResponse) String() string {
+func (x *NetworkFoldersServiceRemoveResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SharesServiceRemoveResponse) ProtoMessage() {}
+func (*NetworkFoldersServiceRemoveResponse) ProtoMessage() {}
 
-func (x *SharesServiceRemoveResponse) ProtoReflect() protoreflect.Message {
+func (x *NetworkFoldersServiceRemoveResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -4526,8 +4526,8 @@ func (x *SharesServiceRemoveResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SharesServiceRemoveResponse.ProtoReflect.Descriptor instead.
-func (*SharesServiceRemoveResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use NetworkFoldersServiceRemoveResponse.ProtoReflect.Descriptor instead.
+func (*NetworkFoldersServiceRemoveResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{78}
 }
 
@@ -4714,10 +4714,10 @@ type ImagesServiceListResponse struct {
 	Images      []*Image               `protobuf:"bytes,1,rep,name=images,proto3" json:"images,omitempty"`                              // sorted by repository, then the latest pushed first
 	TotalBytes  uint64                 `protobuf:"varint,2,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"`   // every configuration and layer that a tag names, each counted once
 	PushAddress string                 `protobuf:"bytes,3,opt,name=push_address,json=pushAddress,proto3" json:"push_address,omitempty"` // the node that answers: on a worker, the leader; as "<hostname>.local:<port>", which its web certificate names
-	// Each node's copy of the registry's Synced folder, as Workload.synced
+	// Each node's copy of the registry's Cluster folder, as Workload.cluster_copies
 	// gives a container's: the leader-eligible nodes, whose services keep
 	// the copies, ordered as nodes is.
-	Synced []*SyncedCopy `protobuf:"bytes,4,rep,name=synced,proto3" json:"synced,omitempty"`
+	ClusterCopies []*ClusterCopy `protobuf:"bytes,4,rep,name=cluster_copies,json=clusterCopies,proto3" json:"cluster_copies,omitempty"`
 	// The repositories that have a recipe (RecipesService), sorted: one may
 	// have no image yet.
 	Recipes       []string      `protobuf:"bytes,5,rep,name=recipes,proto3" json:"recipes,omitempty"`
@@ -4777,9 +4777,9 @@ func (x *ImagesServiceListResponse) GetPushAddress() string {
 	return ""
 }
 
-func (x *ImagesServiceListResponse) GetSynced() []*SyncedCopy {
+func (x *ImagesServiceListResponse) GetClusterCopies() []*ClusterCopy {
 	if x != nil {
-		return x.Synced
+		return x.ClusterCopies
 	}
 	return nil
 }
@@ -5432,11 +5432,11 @@ type WorkloadFields struct {
 	// used, and the file gets no Failover=, which Copies=all refuses. A
 	// response gives the file's Failover=, or MOVE where the file has none, as
 	// with all_nodes: the failover a number of copies would have.
-	Failover Failover        `protobuf:"varint,9,opt,name=failover,proto3,enum=homestead.v1.Failover" json:"failover,omitempty"`
-	Devices  []string        `protobuf:"bytes,12,rep,name=devices,proto3" json:"devices,omitempty"` // the shared devices it uses, by name, as its Device= lines give them
-	Local    []string        `protobuf:"bytes,13,rep,name=local,proto3" json:"local,omitempty"`     // the paths in the container of its Local folders: a folder on the node each copy runs on
-	Remote   []*RemoteFolder `protobuf:"bytes,14,rep,name=remote,proto3" json:"remote,omitempty"`   // its Remote folders: a whole share each, in the order of its Remote= lines
-	Synced   []string        `protobuf:"bytes,15,rep,name=synced,proto3" json:"synced,omitempty"`   // the paths in the container of its Synced folders: each kept the same on every leader-eligible node
+	Failover Failover            `protobuf:"varint,9,opt,name=failover,proto3,enum=homestead.v1.Failover" json:"failover,omitempty"`
+	Devices  []string            `protobuf:"bytes,12,rep,name=devices,proto3" json:"devices,omitempty"` // the shared devices it uses, by name, as its Device= lines give them
+	Local    []string            `protobuf:"bytes,13,rep,name=local,proto3" json:"local,omitempty"`     // the paths in the container of its Local folders: a folder on the node each copy runs on
+	Network  []*NetworkFolderUse `protobuf:"bytes,14,rep,name=network,proto3" json:"network,omitempty"` // its Network folders: a whole network folder each, in the order of its NetworkFolder= lines
+	Cluster  []string            `protobuf:"bytes,15,rep,name=cluster,proto3" json:"cluster,omitempty"` // the paths in the container of its Cluster folders: each kept the same on every leader-eligible node
 	// The secrets it gets as read-only files, in the order of their lines
 	// Secret=<secret>,type=mount,target=<path>,mode=<mode>.
 	SecretFiles []*WorkloadSecretFile `protobuf:"bytes,16,rep,name=secret_files,json=secretFiles,proto3" json:"secret_files,omitempty"`
@@ -5548,16 +5548,16 @@ func (x *WorkloadFields) GetLocal() []string {
 	return nil
 }
 
-func (x *WorkloadFields) GetRemote() []*RemoteFolder {
+func (x *WorkloadFields) GetNetwork() []*NetworkFolderUse {
 	if x != nil {
-		return x.Remote
+		return x.Network
 	}
 	return nil
 }
 
-func (x *WorkloadFields) GetSynced() []string {
+func (x *WorkloadFields) GetCluster() []string {
 	if x != nil {
-		return x.Synced
+		return x.Cluster
 	}
 	return nil
 }
@@ -5646,31 +5646,31 @@ func (x *WorkloadSecretFile) GetMode() uint32 {
 	return 0
 }
 
-// RemoteFolder is a whole share at a path in a container, as a Remote= line
-// gives it.
-type RemoteFolder struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	ShareId       string                 `protobuf:"bytes,1,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"`     // the share's ID
-	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`                          // the path in the container
-	ReadOnly      bool                   `protobuf:"varint,4,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // the container only reads the share: its line ends in :ro
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+// NetworkFolderUse is a whole network folder at a path in a container, as a
+// NetworkFolder= line gives it.
+type NetworkFolderUse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	NetworkFolderId string                 `protobuf:"bytes,1,opt,name=network_folder_id,json=networkFolderId,proto3" json:"network_folder_id,omitempty"`
+	Path            string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`                          // the path in the container
+	ReadOnly        bool                   `protobuf:"varint,4,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // the container only reads the folder: its line ends in :ro
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
-func (x *RemoteFolder) Reset() {
-	*x = RemoteFolder{}
+func (x *NetworkFolderUse) Reset() {
+	*x = NetworkFolderUse{}
 	mi := &file_homestead_v1_public_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RemoteFolder) String() string {
+func (x *NetworkFolderUse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RemoteFolder) ProtoMessage() {}
+func (*NetworkFolderUse) ProtoMessage() {}
 
-func (x *RemoteFolder) ProtoReflect() protoreflect.Message {
+func (x *NetworkFolderUse) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -5682,26 +5682,26 @@ func (x *RemoteFolder) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RemoteFolder.ProtoReflect.Descriptor instead.
-func (*RemoteFolder) Descriptor() ([]byte, []int) {
+// Deprecated: Use NetworkFolderUse.ProtoReflect.Descriptor instead.
+func (*NetworkFolderUse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{97}
 }
 
-func (x *RemoteFolder) GetShareId() string {
+func (x *NetworkFolderUse) GetNetworkFolderId() string {
 	if x != nil {
-		return x.ShareId
+		return x.NetworkFolderId
 	}
 	return ""
 }
 
-func (x *RemoteFolder) GetPath() string {
+func (x *NetworkFolderUse) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-func (x *RemoteFolder) GetReadOnly() bool {
+func (x *NetworkFolderUse) GetReadOnly() bool {
 	if x != nil {
 		return x.ReadOnly
 	}
@@ -6130,11 +6130,11 @@ type Workload struct {
 	// for a container on every node, while the image's platforms have not
 	// been read, and while the assignment predates the list.
 	Spares *WorkloadSpares `protobuf:"bytes,14,opt,name=spares,proto3" json:"spares,omitempty"`
-	// Each node's copy of each Synced folder: folder by folder, in the order
-	// of the Synced= lines, and for each, the leader-eligible nodes, whose
+	// Each node's copy of each Cluster folder: folder by folder, in the order
+	// of the ClusterFolder= lines, and for each, the leader-eligible nodes, whose
 	// services keep the copies, wherever the container runs, ordered as
-	// nodes is. None for a container without Synced folders.
-	Synced []*SyncedCopy `protobuf:"bytes,15,rep,name=synced,proto3" json:"synced,omitempty"`
+	// nodes is. None for a container without Cluster folders.
+	ClusterCopies []*ClusterCopy `protobuf:"bytes,15,rep,name=cluster_copies,json=clusterCopies,proto3" json:"cluster_copies,omitempty"`
 	// Stop was called, and Start not since: no copy is to run. A row still says
 	// RUNNING until its node has stopped the copy.
 	Stopped       bool `protobuf:"varint,16,opt,name=stopped,proto3" json:"stopped,omitempty"`
@@ -6263,9 +6263,9 @@ func (x *Workload) GetSpares() *WorkloadSpares {
 	return nil
 }
 
-func (x *Workload) GetSynced() []*SyncedCopy {
+func (x *Workload) GetClusterCopies() []*ClusterCopy {
 	if x != nil {
-		return x.Synced
+		return x.ClusterCopies
 	}
 	return nil
 }
@@ -6277,31 +6277,31 @@ func (x *Workload) GetStopped() bool {
 	return false
 }
 
-// SyncedCopy is one node's copy of one of a container's Synced folders.
-type SyncedCopy struct {
+// ClusterCopy is one node's copy of one of a container's Cluster folders.
+type ClusterCopy struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"` // the node's UUID, canonical text
 	NodeName      string                 `protobuf:"bytes,2,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
-	Folder        string                 `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`                              // the folder's path in the container
-	State         SyncedState            `protobuf:"varint,4,opt,name=state,proto3,enum=homestead.v1.SyncedState" json:"state,omitempty"` // never UNSPECIFIED
+	Folder        string                 `protobuf:"bytes,3,opt,name=folder,proto3" json:"folder,omitempty"`                                   // the folder's path in the container
+	State         ClusterCopyState       `protobuf:"varint,4,opt,name=state,proto3,enum=homestead.v1.ClusterCopyState" json:"state,omitempty"` // never UNSPECIFIED
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SyncedCopy) Reset() {
-	*x = SyncedCopy{}
+func (x *ClusterCopy) Reset() {
+	*x = ClusterCopy{}
 	mi := &file_homestead_v1_public_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SyncedCopy) String() string {
+func (x *ClusterCopy) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SyncedCopy) ProtoMessage() {}
+func (*ClusterCopy) ProtoMessage() {}
 
-func (x *SyncedCopy) ProtoReflect() protoreflect.Message {
+func (x *ClusterCopy) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -6313,37 +6313,37 @@ func (x *SyncedCopy) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SyncedCopy.ProtoReflect.Descriptor instead.
-func (*SyncedCopy) Descriptor() ([]byte, []int) {
+// Deprecated: Use ClusterCopy.ProtoReflect.Descriptor instead.
+func (*ClusterCopy) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{104}
 }
 
-func (x *SyncedCopy) GetNodeId() string {
+func (x *ClusterCopy) GetNodeId() string {
 	if x != nil {
 		return x.NodeId
 	}
 	return ""
 }
 
-func (x *SyncedCopy) GetNodeName() string {
+func (x *ClusterCopy) GetNodeName() string {
 	if x != nil {
 		return x.NodeName
 	}
 	return ""
 }
 
-func (x *SyncedCopy) GetFolder() string {
+func (x *ClusterCopy) GetFolder() string {
 	if x != nil {
 		return x.Folder
 	}
 	return ""
 }
 
-func (x *SyncedCopy) GetState() SyncedState {
+func (x *ClusterCopy) GetState() ClusterCopyState {
 	if x != nil {
 		return x.State
 	}
-	return SyncedState_SYNCED_STATE_UNSPECIFIED
+	return ClusterCopyState_CLUSTER_COPY_STATE_UNSPECIFIED
 }
 
 // WorkloadSpares is the APPROVED nodes a container's copy could move to.
@@ -6566,13 +6566,13 @@ func (x *WorkloadUnplaced) GetReason() string {
 	return ""
 }
 
-// WorkloadsView is every container, ordered by name, and every share.
+// WorkloadsView is every container, ordered by name, and every network folder.
 type WorkloadsView struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Workloads     []*Workload            `protobuf:"bytes,1,rep,name=workloads,proto3" json:"workloads,omitempty"`
-	Shares        []*Share               `protobuf:"bytes,3,rep,name=shares,proto3" json:"shares,omitempty"` // ordered by name
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Workloads      []*Workload            `protobuf:"bytes,1,rep,name=workloads,proto3" json:"workloads,omitempty"`
+	NetworkFolders []*NetworkFolder       `protobuf:"bytes,3,rep,name=network_folders,json=networkFolders,proto3" json:"network_folders,omitempty"` // ordered by name
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *WorkloadsView) Reset() {
@@ -6612,15 +6612,15 @@ func (x *WorkloadsView) GetWorkloads() []*Workload {
 	return nil
 }
 
-func (x *WorkloadsView) GetShares() []*Share {
+func (x *WorkloadsView) GetNetworkFolders() []*NetworkFolder {
 	if x != nil {
-		return x.Shares
+		return x.NetworkFolders
 	}
 	return nil
 }
 
-// Share is a share as SharesService keeps it: a folder on a node.
-type Share struct {
+// NetworkFolder is a folder on a node, as NetworkFoldersService keeps it.
+type NetworkFolder struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // a canonical UUID
 	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
@@ -6629,29 +6629,29 @@ type Share struct {
 	NodeRemoved bool                   `protobuf:"varint,11,opt,name=node_removed,json=nodeRemoved,proto3" json:"node_removed,omitempty"` // the node was removed: its containers wait
 	Path        string                 `protobuf:"bytes,10,opt,name=path,proto3" json:"path,omitempty"`                                   // the folder on that node
 	ReadOnly    bool                   `protobuf:"varint,12,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`          // containers only read the folder
-	UsedBy      []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`                  // the containers whose Remote folders use it, sorted
+	UsedBy      []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`                  // the containers whose Network folders use it, sorted
 	// The connected nodes that can't use it now, ordered by node name: those
 	// that use it, and its own node, when the folder can't be used as the
-	// share needs, as "needs sudo homestead fix on hub1".
-	Problems      []*ShareProblem `protobuf:"bytes,7,rep,name=problems,proto3" json:"problems,omitempty"`
+	// containers need, as "needs sudo homestead fix on hub1".
+	Problems      []*NetworkFolderProblem `protobuf:"bytes,7,rep,name=problems,proto3" json:"problems,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *Share) Reset() {
-	*x = Share{}
+func (x *NetworkFolder) Reset() {
+	*x = NetworkFolder{}
 	mi := &file_homestead_v1_public_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *Share) String() string {
+func (x *NetworkFolder) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*Share) ProtoMessage() {}
+func (*NetworkFolder) ProtoMessage() {}
 
-func (x *Share) ProtoReflect() protoreflect.Message {
+func (x *NetworkFolder) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -6663,76 +6663,76 @@ func (x *Share) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use Share.ProtoReflect.Descriptor instead.
-func (*Share) Descriptor() ([]byte, []int) {
+// Deprecated: Use NetworkFolder.ProtoReflect.Descriptor instead.
+func (*NetworkFolder) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{110}
 }
 
-func (x *Share) GetId() string {
+func (x *NetworkFolder) GetId() string {
 	if x != nil {
 		return x.Id
 	}
 	return ""
 }
 
-func (x *Share) GetName() string {
+func (x *NetworkFolder) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *Share) GetNodeId() string {
+func (x *NetworkFolder) GetNodeId() string {
 	if x != nil {
 		return x.NodeId
 	}
 	return ""
 }
 
-func (x *Share) GetNodeName() string {
+func (x *NetworkFolder) GetNodeName() string {
 	if x != nil {
 		return x.NodeName
 	}
 	return ""
 }
 
-func (x *Share) GetNodeRemoved() bool {
+func (x *NetworkFolder) GetNodeRemoved() bool {
 	if x != nil {
 		return x.NodeRemoved
 	}
 	return false
 }
 
-func (x *Share) GetPath() string {
+func (x *NetworkFolder) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-func (x *Share) GetReadOnly() bool {
+func (x *NetworkFolder) GetReadOnly() bool {
 	if x != nil {
 		return x.ReadOnly
 	}
 	return false
 }
 
-func (x *Share) GetUsedBy() []string {
+func (x *NetworkFolder) GetUsedBy() []string {
 	if x != nil {
 		return x.UsedBy
 	}
 	return nil
 }
 
-func (x *Share) GetProblems() []*ShareProblem {
+func (x *NetworkFolder) GetProblems() []*NetworkFolderProblem {
 	if x != nil {
 		return x.Problems
 	}
 	return nil
 }
 
-// ShareProblem is why a node can't use a share now.
-type ShareProblem struct {
+// NetworkFolderProblem is why a node can't use a network folder now.
+type NetworkFolderProblem struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	NodeName      string                 `protobuf:"bytes,2,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
@@ -6741,20 +6741,20 @@ type ShareProblem struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ShareProblem) Reset() {
-	*x = ShareProblem{}
+func (x *NetworkFolderProblem) Reset() {
+	*x = NetworkFolderProblem{}
 	mi := &file_homestead_v1_public_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ShareProblem) String() string {
+func (x *NetworkFolderProblem) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ShareProblem) ProtoMessage() {}
+func (*NetworkFolderProblem) ProtoMessage() {}
 
-func (x *ShareProblem) ProtoReflect() protoreflect.Message {
+func (x *NetworkFolderProblem) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_public_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -6766,26 +6766,26 @@ func (x *ShareProblem) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ShareProblem.ProtoReflect.Descriptor instead.
-func (*ShareProblem) Descriptor() ([]byte, []int) {
+// Deprecated: Use NetworkFolderProblem.ProtoReflect.Descriptor instead.
+func (*NetworkFolderProblem) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_public_proto_rawDescGZIP(), []int{111}
 }
 
-func (x *ShareProblem) GetNodeId() string {
+func (x *NetworkFolderProblem) GetNodeId() string {
 	if x != nil {
 		return x.NodeId
 	}
 	return ""
 }
 
-func (x *ShareProblem) GetNodeName() string {
+func (x *NetworkFolderProblem) GetNodeName() string {
 	if x != nil {
 		return x.NodeName
 	}
 	return ""
 }
 
-func (x *ShareProblem) GetProblem() string {
+func (x *NetworkFolderProblem) GetProblem() string {
 	if x != nil {
 		return x.Problem
 	}
@@ -7031,7 +7031,7 @@ func (x *WorkloadsServiceUpdateResponse) GetIgnored() []*WorkloadProblem {
 type WorkloadsServiceRemoveRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	DeleteData    bool                   `protobuf:"varint,2,opt,name=delete_data,json=deleteData,proto3" json:"delete_data,omitempty"` // also delete the container's Local folders and Synced copies on every node
+	DeleteData    bool                   `protobuf:"varint,2,opt,name=delete_data,json=deleteData,proto3" json:"delete_data,omitempty"` // also delete the container's Local folders and Cluster copies on every node
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7499,7 +7499,7 @@ type WorkloadsServiceFieldsFromFileResponse struct {
 	// and what became of it, such as "Volume=data:/config: moved to Folders".
 	// A section Homestead refuses goes whole, with one entry, at its header.
 	LeftOut []*WorkloadProblem `protobuf:"bytes,5,rep,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`
-	// The file without the lines left_out lists, with a Local= line in
+	// The file without the lines left_out lists, with a LocalFolder= line in
 	// [Homestead] for each named volume's path; set only when left_out is not
 	// empty. fields, file_only and ignored are this file's.
 	File          string `protobuf:"bytes,6,opt,name=file,proto3" json:"file,omitempty"`
@@ -9562,11 +9562,11 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x1cSecretsServiceDeleteResponse\" \n" +
 	"\x1eSecretsServiceListNamesRequest\"7\n" +
 	"\x1fSecretsServiceListNamesResponse\x12\x14\n" +
-	"\x05names\x18\x01 \x03(\tR\x05names\"I\n" +
-	"\x1aSharesServiceBrowseRequest\x12\x17\n" +
+	"\x05names\x18\x01 \x03(\tR\x05names\"Q\n" +
+	"\"NetworkFoldersServiceBrowseRequest\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
-	"\x04path\x18\x02 \x01(\tR\x04path\"\xc3\x01\n" +
-	"\x1bSharesServiceBrowseResponse\x12\x1a\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"\xcb\x01\n" +
+	"#NetworkFoldersServiceBrowseResponse\x12\x1a\n" +
 	"\bunlisted\x18\x01 \x01(\tR\bunlisted\x12\x18\n" +
 	"\aproblem\x18\x02 \x01(\tR\aproblem\x12#\n" +
 	"\rwrite_problem\x18\x05 \x01(\tR\fwriteProblem\x125\n" +
@@ -9577,18 +9577,18 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\aproblem\x18\x02 \x01(\tR\aproblem\x12\x1d\n" +
 	"\n" +
 	"cant_write\x18\x04 \x01(\bR\tcantWrite\x12\x19\n" +
-	"\bcan_open\x18\x03 \x01(\bR\acanOpen\"\xae\x01\n" +
-	"\x18SharesServiceSaveRequest\x12\x0e\n" +
+	"\bcan_open\x18\x03 \x01(\bR\acanOpen\"\xb6\x01\n" +
+	" NetworkFoldersServiceSaveRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
 	"\anode_id\x18\a \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04path\x18\b \x01(\tR\x04path\x12\x1b\n" +
-	"\tread_only\x18\t \x01(\bR\breadOnlyJ\x04\b\x03\x10\aR\amachineR\x05shareR\x04userR\bpassword\"+\n" +
-	"\x19SharesServiceSaveResponse\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\",\n" +
-	"\x1aSharesServiceRemoveRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"\x1d\n" +
-	"\x1bSharesServiceRemoveResponse\"\xc2\x01\n" +
+	"\tread_only\x18\t \x01(\bR\breadOnlyJ\x04\b\x03\x10\aR\amachineR\x05shareR\x04userR\bpassword\"3\n" +
+	"!NetworkFoldersServiceSaveResponse\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"4\n" +
+	"\"NetworkFoldersServiceRemoveRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"%\n" +
+	"#NetworkFoldersServiceRemoveResponse\"\xc2\x01\n" +
 	"\x05Image\x12\x1e\n" +
 	"\n" +
 	"repository\x18\x01 \x01(\tR\n" +
@@ -9603,13 +9603,13 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"OtherImage\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
 	"\aused_by\x18\x02 \x03(\tR\x06usedBy\"\x1a\n" +
-	"\x18ImagesServiceListRequest\"\x8a\x02\n" +
+	"\x18ImagesServiceListRequest\"\x9a\x02\n" +
 	"\x19ImagesServiceListResponse\x12+\n" +
 	"\x06images\x18\x01 \x03(\v2\x13.homestead.v1.ImageR\x06images\x12\x1f\n" +
 	"\vtotal_bytes\x18\x02 \x01(\x04R\n" +
 	"totalBytes\x12!\n" +
-	"\fpush_address\x18\x03 \x01(\tR\vpushAddress\x120\n" +
-	"\x06synced\x18\x04 \x03(\v2\x18.homestead.v1.SyncedCopyR\x06synced\x12\x18\n" +
+	"\fpush_address\x18\x03 \x01(\tR\vpushAddress\x12@\n" +
+	"\x0ecluster_copies\x18\x04 \x03(\v2\x19.homestead.v1.ClusterCopyR\rclusterCopies\x12\x18\n" +
 	"\arecipes\x18\x05 \x03(\tR\arecipes\x120\n" +
 	"\x06others\x18\x06 \x03(\v2\x18.homestead.v1.OtherImageR\x06others\"N\n" +
 	"\x1aImagesServiceRemoveRequest\x12\x1e\n" +
@@ -9649,7 +9649,7 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\vWorkloadEnv\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\x12\x16\n" +
-	"\x06secret\x18\x03 \x01(\tR\x06secret\"\xda\x04\n" +
+	"\x06secret\x18\x03 \x01(\tR\x06secret\"\xe2\x04\n" +
 	"\x0eWorkloadFields\x12\x14\n" +
 	"\x05image\x18\x01 \x01(\tR\x05image\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x120\n" +
@@ -9660,9 +9660,9 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x05nodes\x18\b \x03(\tR\x05nodes\x122\n" +
 	"\bfailover\x18\t \x01(\x0e2\x16.homestead.v1.FailoverR\bfailover\x12\x18\n" +
 	"\adevices\x18\f \x03(\tR\adevices\x12\x14\n" +
-	"\x05local\x18\r \x03(\tR\x05local\x122\n" +
-	"\x06remote\x18\x0e \x03(\v2\x1a.homestead.v1.RemoteFolderR\x06remote\x12\x16\n" +
-	"\x06synced\x18\x0f \x03(\tR\x06synced\x12C\n" +
+	"\x05local\x18\r \x03(\tR\x05local\x128\n" +
+	"\anetwork\x18\x0e \x03(\v2\x1e.homestead.v1.NetworkFolderUseR\anetwork\x12\x18\n" +
+	"\acluster\x18\x0f \x03(\tR\acluster\x12C\n" +
 	"\fsecret_files\x18\x10 \x03(\v2 .homestead.v1.WorkloadSecretFileR\vsecretFiles\x12\x1b\n" +
 	"\tkeep_logs\x18\x11 \x01(\bR\bkeepLogs\x12\x14\n" +
 	"\x05group\x18\x12 \x01(\tR\x05groupJ\x04\b\x05\x10\x06J\x04\b\n" +
@@ -9670,9 +9670,9 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x12WorkloadSecretFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x16\n" +
 	"\x06secret\x18\x02 \x01(\tR\x06secret\x12\x12\n" +
-	"\x04mode\x18\x03 \x01(\rR\x04mode\"k\n" +
-	"\fRemoteFolder\x12\x19\n" +
-	"\bshare_id\x18\x01 \x01(\tR\ashareId\x12\x12\n" +
+	"\x04mode\x18\x03 \x01(\rR\x04mode\"\x80\x01\n" +
+	"\x10NetworkFolderUse\x12*\n" +
+	"\x11network_folder_id\x18\x01 \x01(\tR\x0fnetworkFolderId\x12\x12\n" +
 	"\x04path\x18\x03 \x01(\tR\x04path\x12\x1b\n" +
 	"\tread_only\x18\x04 \x01(\bR\breadOnlyJ\x04\b\x02\x10\x03R\tsubfolder\"g\n" +
 	"\x0fWorkloadSetting\x12\x12\n" +
@@ -9700,7 +9700,7 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x05links\x18\t \x03(\v2\x1a.homestead.v1.WorkloadLinkR\x05links\"6\n" +
 	"\fWorkloadLink\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x14\n" +
-	"\x05label\x18\x02 \x01(\tR\x05label\"\xca\x05\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\"\xda\x05\n" +
 	"\bWorkload\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\tR\aversion\x12\x12\n" +
@@ -9715,16 +9715,15 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\bunplaced\x18\v \x03(\v2\x1e.homestead.v1.WorkloadUnplacedR\bunplaced\x12#\n" +
 	"\rremoved_nodes\x18\f \x03(\tR\fremovedNodes\x127\n" +
 	"\aignored\x18\r \x03(\v2\x1d.homestead.v1.WorkloadProblemR\aignored\x124\n" +
-	"\x06spares\x18\x0e \x01(\v2\x1c.homestead.v1.WorkloadSparesR\x06spares\x120\n" +
-	"\x06synced\x18\x0f \x03(\v2\x18.homestead.v1.SyncedCopyR\x06synced\x12\x18\n" +
+	"\x06spares\x18\x0e \x01(\v2\x1c.homestead.v1.WorkloadSparesR\x06spares\x12@\n" +
+	"\x0ecluster_copies\x18\x0f \x03(\v2\x19.homestead.v1.ClusterCopyR\rclusterCopies\x12\x18\n" +
 	"\astopped\x18\x10 \x01(\bR\astoppedJ\x04\b\x06\x10\aR\n" +
-	"open_ports\"\x8b\x01\n" +
-	"\n" +
-	"SyncedCopy\x12\x17\n" +
+	"open_ports\"\x91\x01\n" +
+	"\vClusterCopy\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12\x16\n" +
-	"\x06folder\x18\x03 \x01(\tR\x06folder\x12/\n" +
-	"\x05state\x18\x04 \x01(\x0e2\x19.homestead.v1.SyncedStateR\x05state\"C\n" +
+	"\x06folder\x18\x03 \x01(\tR\x06folder\x124\n" +
+	"\x05state\x18\x04 \x01(\x0e2\x1e.homestead.v1.ClusterCopyStateR\x05state\"C\n" +
 	"\x0eWorkloadSpares\x121\n" +
 	"\x05nodes\x18\x01 \x03(\v2\x1b.homestead.v1.WorkloadSpareR\x05nodes\"E\n" +
 	"\rWorkloadSpare\x12\x17\n" +
@@ -9737,11 +9736,11 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x10WorkloadUnplaced\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"~\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x97\x01\n" +
 	"\rWorkloadsView\x124\n" +
-	"\tworkloads\x18\x01 \x03(\v2\x16.homestead.v1.WorkloadR\tworkloads\x12+\n" +
-	"\x06shares\x18\x03 \x03(\v2\x13.homestead.v1.ShareR\x06sharesJ\x04\b\x02\x10\x03R\x04kept\"\xa2\x02\n" +
-	"\x05Share\x12\x0e\n" +
+	"\tworkloads\x18\x01 \x03(\v2\x16.homestead.v1.WorkloadR\tworkloads\x12D\n" +
+	"\x0fnetwork_folders\x18\x03 \x03(\v2\x1b.homestead.v1.NetworkFolderR\x0enetworkFoldersJ\x04\b\x02\x10\x03R\x04kept\"\xb2\x02\n" +
+	"\rNetworkFolder\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x17\n" +
 	"\anode_id\x18\b \x01(\tR\x06nodeId\x12\x1b\n" +
@@ -9750,9 +9749,9 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x04path\x18\n" +
 	" \x01(\tR\x04path\x12\x1b\n" +
 	"\tread_only\x18\f \x01(\bR\breadOnly\x12\x17\n" +
-	"\aused_by\x18\x06 \x03(\tR\x06usedBy\x126\n" +
-	"\bproblems\x18\a \x03(\v2\x1a.homestead.v1.ShareProblemR\bproblemsJ\x04\b\x03\x10\x06R\amachineR\x05shareR\x04user\"^\n" +
-	"\fShareProblem\x12\x17\n" +
+	"\aused_by\x18\x06 \x03(\tR\x06usedBy\x12>\n" +
+	"\bproblems\x18\a \x03(\v2\".homestead.v1.NetworkFolderProblemR\bproblemsJ\x04\b\x03\x10\x06R\amachineR\x05shareR\x04user\"f\n" +
+	"\x14NetworkFolderProblem\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1b\n" +
 	"\tnode_name\x18\x02 \x01(\tR\bnodeName\x12\x18\n" +
 	"\aproblem\x18\x03 \x01(\tR\aproblem\"\x8e\x02\n" +
@@ -9918,14 +9917,14 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x17TOKEN_SCOPE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10TOKEN_SCOPE_READ\x10\x01\x12\x15\n" +
 	"\x11TOKEN_SCOPE_WRITE\x10\x02\x12\x15\n" +
-	"\x11TOKEN_SCOPE_SHELL\x10\x03*\xb0\x01\n" +
-	"\vSyncedState\x12\x1c\n" +
-	"\x18SYNCED_STATE_UNSPECIFIED\x10\x00\x12\x18\n" +
-	"\x14SYNCED_STATE_IN_SYNC\x10\x01\x12\x17\n" +
-	"\x13SYNCED_STATE_BEHIND\x10\x02\x12\x1c\n" +
-	"\x18SYNCED_STATE_CATCHING_UP\x10\x03\x12\x15\n" +
-	"\x11SYNCED_STATE_DOWN\x10\x04\x12\x1b\n" +
-	"\x17SYNCED_STATE_NOT_SYNCED\x10\x052\xce\x01\n" +
+	"\x11TOKEN_SCOPE_SHELL\x10\x03*\xd9\x01\n" +
+	"\x10ClusterCopyState\x12\"\n" +
+	"\x1eCLUSTER_COPY_STATE_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aCLUSTER_COPY_STATE_IN_SYNC\x10\x01\x12\x1d\n" +
+	"\x19CLUSTER_COPY_STATE_BEHIND\x10\x02\x12\"\n" +
+	"\x1eCLUSTER_COPY_STATE_CATCHING_UP\x10\x03\x12\x1b\n" +
+	"\x17CLUSTER_COPY_STATE_DOWN\x10\x04\x12!\n" +
+	"\x1dCLUSTER_COPY_STATE_NOT_SYNCED\x10\x052\xce\x01\n" +
 	"\fSetupService\x12[\n" +
 	"\x06Status\x12'.homestead.v1.SetupServiceStatusRequest\x1a(.homestead.v1.SetupServiceStatusResponse\x12a\n" +
 	"\bComplete\x12).homestead.v1.SetupServiceCompleteRequest\x1a*.homestead.v1.SetupServiceCompleteResponse2\xb3\x02\n" +
@@ -9960,11 +9959,11 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x0eSecretsService\x12V\n" +
 	"\x03Set\x12&.homestead.v1.SecretsServiceSetRequest\x1a'.homestead.v1.SecretsServiceSetResponse\x12_\n" +
 	"\x06Delete\x12).homestead.v1.SecretsServiceDeleteRequest\x1a*.homestead.v1.SecretsServiceDeleteResponse\x12h\n" +
-	"\tListNames\x12,.homestead.v1.SecretsServiceListNamesRequest\x1a-.homestead.v1.SecretsServiceListNamesResponse2\xa6\x02\n" +
-	"\rSharesService\x12W\n" +
-	"\x04Save\x12&.homestead.v1.SharesServiceSaveRequest\x1a'.homestead.v1.SharesServiceSaveResponse\x12]\n" +
-	"\x06Remove\x12(.homestead.v1.SharesServiceRemoveRequest\x1a).homestead.v1.SharesServiceRemoveResponse\x12]\n" +
-	"\x06Browse\x12(.homestead.v1.SharesServiceBrowseRequest\x1a).homestead.v1.SharesServiceBrowseResponse2\x85\x04\n" +
+	"\tListNames\x12,.homestead.v1.SecretsServiceListNamesRequest\x1a-.homestead.v1.SecretsServiceListNamesResponse2\xde\x02\n" +
+	"\x15NetworkFoldersService\x12g\n" +
+	"\x04Save\x12..homestead.v1.NetworkFoldersServiceSaveRequest\x1a/.homestead.v1.NetworkFoldersServiceSaveResponse\x12m\n" +
+	"\x06Remove\x120.homestead.v1.NetworkFoldersServiceRemoveRequest\x1a1.homestead.v1.NetworkFoldersServiceRemoveResponse\x12m\n" +
+	"\x06Browse\x120.homestead.v1.NetworkFoldersServiceBrowseRequest\x1a1.homestead.v1.NetworkFoldersServiceBrowseResponse2\x85\x04\n" +
 	"\rImagesService\x12W\n" +
 	"\x04List\x12&.homestead.v1.ImagesServiceListRequest\x1a'.homestead.v1.ImagesServiceListResponse\x12]\n" +
 	"\x06Remove\x12(.homestead.v1.ImagesServiceRemoveRequest\x1a).homestead.v1.ImagesServiceRemoveResponse\x12`\n" +
@@ -10015,7 +10014,7 @@ var file_homestead_v1_public_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
 var file_homestead_v1_public_proto_msgTypes = make([]protoimpl.MessageInfo, 163)
 var file_homestead_v1_public_proto_goTypes = []any{
 	(TokenScope)(0),                                // 0: homestead.v1.TokenScope
-	(SyncedState)(0),                               // 1: homestead.v1.SyncedState
+	(ClusterCopyState)(0),                          // 1: homestead.v1.ClusterCopyState
 	(RecipeBuild_State)(0),                         // 2: homestead.v1.RecipeBuild.State
 	(*SetupServiceStatusRequest)(nil),              // 3: homestead.v1.SetupServiceStatusRequest
 	(*SetupServiceStatusResponse)(nil),             // 4: homestead.v1.SetupServiceStatusResponse
@@ -10089,13 +10088,13 @@ var file_homestead_v1_public_proto_goTypes = []any{
 	(*SecretsServiceDeleteResponse)(nil),           // 72: homestead.v1.SecretsServiceDeleteResponse
 	(*SecretsServiceListNamesRequest)(nil),         // 73: homestead.v1.SecretsServiceListNamesRequest
 	(*SecretsServiceListNamesResponse)(nil),        // 74: homestead.v1.SecretsServiceListNamesResponse
-	(*SharesServiceBrowseRequest)(nil),             // 75: homestead.v1.SharesServiceBrowseRequest
-	(*SharesServiceBrowseResponse)(nil),            // 76: homestead.v1.SharesServiceBrowseResponse
+	(*NetworkFoldersServiceBrowseRequest)(nil),     // 75: homestead.v1.NetworkFoldersServiceBrowseRequest
+	(*NetworkFoldersServiceBrowseResponse)(nil),    // 76: homestead.v1.NetworkFoldersServiceBrowseResponse
 	(*BrowsedFolder)(nil),                          // 77: homestead.v1.BrowsedFolder
-	(*SharesServiceSaveRequest)(nil),               // 78: homestead.v1.SharesServiceSaveRequest
-	(*SharesServiceSaveResponse)(nil),              // 79: homestead.v1.SharesServiceSaveResponse
-	(*SharesServiceRemoveRequest)(nil),             // 80: homestead.v1.SharesServiceRemoveRequest
-	(*SharesServiceRemoveResponse)(nil),            // 81: homestead.v1.SharesServiceRemoveResponse
+	(*NetworkFoldersServiceSaveRequest)(nil),       // 78: homestead.v1.NetworkFoldersServiceSaveRequest
+	(*NetworkFoldersServiceSaveResponse)(nil),      // 79: homestead.v1.NetworkFoldersServiceSaveResponse
+	(*NetworkFoldersServiceRemoveRequest)(nil),     // 80: homestead.v1.NetworkFoldersServiceRemoveRequest
+	(*NetworkFoldersServiceRemoveResponse)(nil),    // 81: homestead.v1.NetworkFoldersServiceRemoveResponse
 	(*Image)(nil),                                  // 82: homestead.v1.Image
 	(*OtherImage)(nil),                             // 83: homestead.v1.OtherImage
 	(*ImagesServiceListRequest)(nil),               // 84: homestead.v1.ImagesServiceListRequest
@@ -10114,21 +10113,21 @@ var file_homestead_v1_public_proto_goTypes = []any{
 	(*WorkloadEnv)(nil),                            // 97: homestead.v1.WorkloadEnv
 	(*WorkloadFields)(nil),                         // 98: homestead.v1.WorkloadFields
 	(*WorkloadSecretFile)(nil),                     // 99: homestead.v1.WorkloadSecretFile
-	(*RemoteFolder)(nil),                           // 100: homestead.v1.RemoteFolder
+	(*NetworkFolderUse)(nil),                       // 100: homestead.v1.NetworkFolderUse
 	(*WorkloadSetting)(nil),                        // 101: homestead.v1.WorkloadSetting
 	(*WorkloadProblem)(nil),                        // 102: homestead.v1.WorkloadProblem
 	(*WorkloadSource)(nil),                         // 103: homestead.v1.WorkloadSource
 	(*WorkloadOnNode)(nil),                         // 104: homestead.v1.WorkloadOnNode
 	(*WorkloadLink)(nil),                           // 105: homestead.v1.WorkloadLink
 	(*Workload)(nil),                               // 106: homestead.v1.Workload
-	(*SyncedCopy)(nil),                             // 107: homestead.v1.SyncedCopy
+	(*ClusterCopy)(nil),                            // 107: homestead.v1.ClusterCopy
 	(*WorkloadSpares)(nil),                         // 108: homestead.v1.WorkloadSpares
 	(*WorkloadSpare)(nil),                          // 109: homestead.v1.WorkloadSpare
 	(*WorkloadPlatform)(nil),                       // 110: homestead.v1.WorkloadPlatform
 	(*WorkloadUnplaced)(nil),                       // 111: homestead.v1.WorkloadUnplaced
 	(*WorkloadsView)(nil),                          // 112: homestead.v1.WorkloadsView
-	(*Share)(nil),                                  // 113: homestead.v1.Share
-	(*ShareProblem)(nil),                           // 114: homestead.v1.ShareProblem
+	(*NetworkFolder)(nil),                          // 113: homestead.v1.NetworkFolder
+	(*NetworkFolderProblem)(nil),                   // 114: homestead.v1.NetworkFolderProblem
 	(*WorkloadsServiceCreateRequest)(nil),          // 115: homestead.v1.WorkloadsServiceCreateRequest
 	(*WorkloadsServiceCreateResponse)(nil),         // 116: homestead.v1.WorkloadsServiceCreateResponse
 	(*WorkloadsServiceUpdateRequest)(nil),          // 117: homestead.v1.WorkloadsServiceUpdateRequest
@@ -10237,10 +10236,10 @@ var file_homestead_v1_public_proto_depIdxs = []int32{
 	38,  // 42: homestead.v1.NodesServiceHistoryResponse.samples:type_name -> homestead.v1.NodeUsage
 	169, // 43: homestead.v1.NodesServiceApproveRequest.priority:type_name -> homestead.v1.Priority
 	169, // 44: homestead.v1.NodesServiceUpdateRequest.priority:type_name -> homestead.v1.Priority
-	77,  // 45: homestead.v1.SharesServiceBrowseResponse.folders:type_name -> homestead.v1.BrowsedFolder
+	77,  // 45: homestead.v1.NetworkFoldersServiceBrowseResponse.folders:type_name -> homestead.v1.BrowsedFolder
 	166, // 46: homestead.v1.Image.pushed_at:type_name -> google.protobuf.Timestamp
 	82,  // 47: homestead.v1.ImagesServiceListResponse.images:type_name -> homestead.v1.Image
-	107, // 48: homestead.v1.ImagesServiceListResponse.synced:type_name -> homestead.v1.SyncedCopy
+	107, // 48: homestead.v1.ImagesServiceListResponse.cluster_copies:type_name -> homestead.v1.ClusterCopy
 	83,  // 49: homestead.v1.ImagesServiceListResponse.others:type_name -> homestead.v1.OtherImage
 	166, // 50: homestead.v1.OldImage.created_at:type_name -> google.protobuf.Timestamp
 	88,  // 51: homestead.v1.NodeOldImages.images:type_name -> homestead.v1.OldImage
@@ -10249,7 +10248,7 @@ var file_homestead_v1_public_proto_depIdxs = []int32{
 	96,  // 54: homestead.v1.WorkloadFields.ports:type_name -> homestead.v1.WorkloadPort
 	97,  // 55: homestead.v1.WorkloadFields.environment:type_name -> homestead.v1.WorkloadEnv
 	173, // 56: homestead.v1.WorkloadFields.failover:type_name -> homestead.v1.Failover
-	100, // 57: homestead.v1.WorkloadFields.remote:type_name -> homestead.v1.RemoteFolder
+	100, // 57: homestead.v1.WorkloadFields.network:type_name -> homestead.v1.NetworkFolderUse
 	99,  // 58: homestead.v1.WorkloadFields.secret_files:type_name -> homestead.v1.WorkloadSecretFile
 	98,  // 59: homestead.v1.WorkloadSource.fields:type_name -> homestead.v1.WorkloadFields
 	174, // 60: homestead.v1.WorkloadOnNode.state:type_name -> homestead.v1.WorkloadState
@@ -10264,12 +10263,12 @@ var file_homestead_v1_public_proto_depIdxs = []int32{
 	111, // 69: homestead.v1.Workload.unplaced:type_name -> homestead.v1.WorkloadUnplaced
 	102, // 70: homestead.v1.Workload.ignored:type_name -> homestead.v1.WorkloadProblem
 	108, // 71: homestead.v1.Workload.spares:type_name -> homestead.v1.WorkloadSpares
-	107, // 72: homestead.v1.Workload.synced:type_name -> homestead.v1.SyncedCopy
-	1,   // 73: homestead.v1.SyncedCopy.state:type_name -> homestead.v1.SyncedState
+	107, // 72: homestead.v1.Workload.cluster_copies:type_name -> homestead.v1.ClusterCopy
+	1,   // 73: homestead.v1.ClusterCopy.state:type_name -> homestead.v1.ClusterCopyState
 	109, // 74: homestead.v1.WorkloadSpares.nodes:type_name -> homestead.v1.WorkloadSpare
 	106, // 75: homestead.v1.WorkloadsView.workloads:type_name -> homestead.v1.Workload
-	113, // 76: homestead.v1.WorkloadsView.shares:type_name -> homestead.v1.Share
-	114, // 77: homestead.v1.Share.problems:type_name -> homestead.v1.ShareProblem
+	113, // 76: homestead.v1.WorkloadsView.network_folders:type_name -> homestead.v1.NetworkFolder
+	114, // 77: homestead.v1.NetworkFolder.problems:type_name -> homestead.v1.NetworkFolderProblem
 	103, // 78: homestead.v1.WorkloadsServiceCreateRequest.source:type_name -> homestead.v1.WorkloadSource
 	164, // 79: homestead.v1.WorkloadsServiceCreateRequest.secret_values:type_name -> homestead.v1.WorkloadsServiceCreateRequest.SecretValuesEntry
 	102, // 80: homestead.v1.WorkloadsServiceCreateResponse.ignored:type_name -> homestead.v1.WorkloadProblem
@@ -10324,9 +10323,9 @@ var file_homestead_v1_public_proto_depIdxs = []int32{
 	69,  // 129: homestead.v1.SecretsService.Set:input_type -> homestead.v1.SecretsServiceSetRequest
 	71,  // 130: homestead.v1.SecretsService.Delete:input_type -> homestead.v1.SecretsServiceDeleteRequest
 	73,  // 131: homestead.v1.SecretsService.ListNames:input_type -> homestead.v1.SecretsServiceListNamesRequest
-	78,  // 132: homestead.v1.SharesService.Save:input_type -> homestead.v1.SharesServiceSaveRequest
-	80,  // 133: homestead.v1.SharesService.Remove:input_type -> homestead.v1.SharesServiceRemoveRequest
-	75,  // 134: homestead.v1.SharesService.Browse:input_type -> homestead.v1.SharesServiceBrowseRequest
+	78,  // 132: homestead.v1.NetworkFoldersService.Save:input_type -> homestead.v1.NetworkFoldersServiceSaveRequest
+	80,  // 133: homestead.v1.NetworkFoldersService.Remove:input_type -> homestead.v1.NetworkFoldersServiceRemoveRequest
+	75,  // 134: homestead.v1.NetworkFoldersService.Browse:input_type -> homestead.v1.NetworkFoldersServiceBrowseRequest
 	84,  // 135: homestead.v1.ImagesService.List:input_type -> homestead.v1.ImagesServiceListRequest
 	86,  // 136: homestead.v1.ImagesService.Remove:input_type -> homestead.v1.ImagesServiceRemoveRequest
 	90,  // 137: homestead.v1.ImagesService.ListOld:input_type -> homestead.v1.ImagesServiceListOldRequest
@@ -10382,9 +10381,9 @@ var file_homestead_v1_public_proto_depIdxs = []int32{
 	70,  // 187: homestead.v1.SecretsService.Set:output_type -> homestead.v1.SecretsServiceSetResponse
 	72,  // 188: homestead.v1.SecretsService.Delete:output_type -> homestead.v1.SecretsServiceDeleteResponse
 	74,  // 189: homestead.v1.SecretsService.ListNames:output_type -> homestead.v1.SecretsServiceListNamesResponse
-	79,  // 190: homestead.v1.SharesService.Save:output_type -> homestead.v1.SharesServiceSaveResponse
-	81,  // 191: homestead.v1.SharesService.Remove:output_type -> homestead.v1.SharesServiceRemoveResponse
-	76,  // 192: homestead.v1.SharesService.Browse:output_type -> homestead.v1.SharesServiceBrowseResponse
+	79,  // 190: homestead.v1.NetworkFoldersService.Save:output_type -> homestead.v1.NetworkFoldersServiceSaveResponse
+	81,  // 191: homestead.v1.NetworkFoldersService.Remove:output_type -> homestead.v1.NetworkFoldersServiceRemoveResponse
+	76,  // 192: homestead.v1.NetworkFoldersService.Browse:output_type -> homestead.v1.NetworkFoldersServiceBrowseResponse
 	85,  // 193: homestead.v1.ImagesService.List:output_type -> homestead.v1.ImagesServiceListResponse
 	87,  // 194: homestead.v1.ImagesService.Remove:output_type -> homestead.v1.ImagesServiceRemoveResponse
 	91,  // 195: homestead.v1.ImagesService.ListOld:output_type -> homestead.v1.ImagesServiceListOldResponse

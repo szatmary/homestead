@@ -82,7 +82,7 @@ func TestLeftWords(t *testing.T) {
 	}
 }
 
-// treeOf makes a share's folder in a temporary folder of its own, beside a
+// treeOf makes a network folder in a temporary folder of its own, beside a
 // file outside it: in it, a file, a folder holding a file and a folder, a
 // symbolic link to the file outside, one that leads nowhere, a hard link
 // to the file outside, and a pipe. It returns the folder and the file
@@ -275,7 +275,7 @@ func testAccount(t *testing.T) Account {
 	return Account{UID: uint32(uid), Name: me.Username}
 }
 
-// The mount that holds a share's folder is found by its ID, as statx gives
+// The mount that holds a network folder is found by its ID, as statx gives
 // it; a ZFS dataset's name is its source.
 func TestMountByID(t *testing.T) {
 	const mountinfo = `22 1 179:2 / / rw,noatime shared:1 - ext4 /dev/mmcblk0p2 rw

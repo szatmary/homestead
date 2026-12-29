@@ -344,9 +344,9 @@ func TestServicesCallsReachTheNamedPeer(t *testing.T) {
 	}
 }
 
-// A peer's ShareService call of a Synced folder's share goes to this node's
+// A peer's ShareService call of a Cluster folder's share goes to this node's
 // services, naming the caller; every other share is this node's own.
-func TestSyncedShareCallsGoToTheServices(t *testing.T) {
+func TestClusterShareCallsGoToTheServices(t *testing.T) {
 	supervisor := servicestest.New()
 	local := &fakeServices{}
 	served := &fakeServices{}
@@ -356,16 +356,16 @@ func TestSyncedShareCallsGoToTheServices(t *testing.T) {
 	connecthttp.Mount(mux, rpc)
 	supervisor.Serve(t, mux)
 	router := newShareRouter(local, supervisor)
-	router.setSynced(syncedShareIDs([]records.Workload{{Name: "app1", Synced: []string{"/data"}}}))
+	router.setClusterFolders(clusterShareIDs([]records.Workload{{Name: "app1", Cluster: []string{"/data"}}}))
 
 	caller := uuid.New()
 	ctx := transport.WithCallingNode(t.Context(), caller)
-	resp, err := router.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID("app1", "/data").String()})
+	resp, err := router.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: records.ClusterShareID("app1", "/data").String()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if resp.GetSession() != "synced-session" {
-		t.Errorf("Open of the Synced share answered %q, want the services' session", resp.GetSession())
+		t.Errorf("Open of the Cluster share answered %q, want the services' session", resp.GetSession())
 	}
 	if heard := served.calls(); len(heard) != 1 || heard[0].Get(services.CallerNodeHeader) != caller.String() || heard[0].Get(services.TokenHeader) != supervisor.Token() {
 		t.Errorf("the services heard %v, want one call from %s, with their token", heard, caller)
@@ -392,12 +392,12 @@ func (r refusingShares) Call(context.Context, *pb.ShareServiceCallRequest) (*pb.
 	return nil, r.refusal
 }
 
-// The services' refusal of a Synced share's call reaches the caller as it
+// The services' refusal of a Cluster share's call reaches the caller as it
 // is, which resumes its session by it: NotFound once the services have
 // restarted. Services that can't be reached are Unavailable, and a CREATE
 // they never got, or refused as they stop, which didn't run, says so; one
 // cut off may have run.
-func TestSyncedShareCallsPassTheServicesRefusalsOn(t *testing.T) {
+func TestClusterShareCallsPassTheServicesRefusalsOn(t *testing.T) {
 	refusing := func(refusal error) func(t *testing.T, s *servicestest.Supervisor) {
 		return func(t *testing.T, s *servicestest.Supervisor) {
 			rpc := connect.NewServer()
@@ -424,7 +424,7 @@ func TestSyncedShareCallsPassTheServicesRefusalsOn(t *testing.T) {
 			supervisor := servicestest.New()
 			tc.serve(t, supervisor)
 			router := newShareRouter(&fakeServices{}, supervisor)
-			router.setSynced(syncedShareIDs([]records.Workload{{Name: "app1", Synced: []string{"/data"}}}))
+			router.setClusterFolders(clusterShareIDs([]records.Workload{{Name: "app1", Cluster: []string{"/data"}}}))
 			// The caller hears the router over the wire, as another node does.
 			rpc := connect.NewServer()
 			pbconnect.RegisterShareServiceHandler(rpc, router)
@@ -435,7 +435,7 @@ func TestSyncedShareCallsPassTheServicesRefusalsOn(t *testing.T) {
 			}))
 			defer port.Close()
 			client := pbconnect.NewShareServiceClient(connect.NewClient(connecthttp.NewTransport(port.Client(), port.URL)))
-			id := records.SyncedShareID("app1", "/data").String()
+			id := records.ClusterShareID("app1", "/data").String()
 			if _, err := client.Open(t.Context(), &pb.ShareServiceOpenRequest{ShareId: id}); connect.CodeOf(err) != tc.want {
 				t.Errorf("Open = %v, want %v", err, tc.want)
 			}
@@ -545,7 +545,7 @@ func TestServicesCallsFailingAreLoggedOnce(t *testing.T) {
 
 // Another server that holds the services' port in their place, with a
 // certificate of its own, hears none of the calls the daemon forwards to
-// its services, a peer's MirrorService call or a Synced share's session: it
+// its services, a peer's MirrorService call or a Cluster share's session: it
 // never gets the token. The caller is told, and the daemon's log says the
 // server is not its services.
 func TestNoOtherServerOnTheServicesPortHearsForwardedCalls(t *testing.T) {
@@ -566,9 +566,9 @@ func TestNoOtherServerOnTheServicesPortHearsForwardedCalls(t *testing.T) {
 		t.Errorf("a peer's Read with another server on the services' port = %v, want Unavailable", err)
 	}
 	router := newShareRouter(&fakeServices{}, servicesOf(member))
-	router.setSynced(syncedShareIDs([]records.Workload{{Name: "app1", Synced: []string{"/data"}}}))
-	if _, err := router.Open(transport.WithCallingNode(t.Context(), uuid.New()), &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID("app1", "/data").String()}); err == nil {
-		t.Error("a Synced share's Open with another server on the services' port = nil, want an error")
+	router.setClusterFolders(clusterShareIDs([]records.Workload{{Name: "app1", Cluster: []string{"/data"}}}))
+	if _, err := router.Open(transport.WithCallingNode(t.Context(), uuid.New()), &pb.ShareServiceOpenRequest{ShareId: records.ClusterShareID("app1", "/data").String()}); err == nil {
+		t.Error("a Cluster share's Open with another server on the services' port = nil, want an error")
 	}
 	if heard := other.calls(); len(heard) != 0 {
 		t.Errorf("the other server heard %d calls, the first with the token %q; want none", len(heard), heard[0].Get(services.TokenHeader))
@@ -582,7 +582,7 @@ func TestNoOtherServerOnTheServicesPortHearsForwardedCalls(t *testing.T) {
 
 // A worker runs no services, so its port takes no call to or from them:
 // a peer's MirrorService call under /services/ and a call with the
-// services' TLS server name are FailedPrecondition, a Synced folder's share
+// services' TLS server name are FailedPrecondition, a Cluster folder's share
 // session is the worker's own, which has none, and nothing reaches the
 // port where its services would listen.
 func TestWorkerTakesNoCallsForServices(t *testing.T) {
@@ -594,9 +594,9 @@ func TestWorkerTakesNoCallsForServices(t *testing.T) {
 		return known
 	})
 	squatter := serveFakeServices(t, worker)
-	writeWorkload(t, leader.member(t), "app1", containerFile(busybox, "Copies=1", "Synced=/data"))
-	share := records.SyncedShareID("app1", "/data").String()
-	worker.await(t, "the worker knows the Synced folder's share", func() bool {
+	writeWorkload(t, leader.member(t), "app1", containerFile(busybox, "Copies=1", "ClusterFolder=/data"))
+	share := records.ClusterShareID("app1", "/data").String()
+	worker.await(t, "the worker knows the Cluster folder's share", func() bool {
 		return worker.member(t).shareRouter.toServices(share)
 	})
 	ctx := transport.WithPeer(t.Context(), worker.member(t).ID())
@@ -607,7 +607,7 @@ func TestWorkerTakesNoCallsForServices(t *testing.T) {
 	}
 	shares := pbconnect.NewShareServiceClient(connect.NewClient(connecthttp.NewTransport(leader.member(t).h3.Client, "https://"+worker.cfg.ListenAddr)))
 	if _, err := shares.Open(ctx, &pb.ShareServiceOpenRequest{ShareId: share}); connect.CodeOf(err) != connect.CodeNotFound {
-		t.Errorf("a peer's Open of a Synced folder's share on a worker = %v, want NotFound", err)
+		t.Errorf("a peer's Open of a Cluster folder's share on a worker = %v, want NotFound", err)
 	}
 	fromServices := asServices(t, worker, map[string]string{
 		services.TokenHeader:      servicesOf(worker).Token(),

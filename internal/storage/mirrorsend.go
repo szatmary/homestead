@@ -20,9 +20,9 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// mirroredFolder is the backend of a Synced folder on its owner, the node
+// mirroredFolder is the backend of a Cluster folder on its owner, the node
 // whose copy is in charge (CopyInCharge): its copy in synced
-// (nodefiles.SyncedFolder), each changing call applied there and logged
+// (nodefiles.ClusterFolder), each changing call applied there and logged
 // (mirrorLog) under one lock, so the log holds them in the order the copy
 // took them, and streamed to each other node of the container's list by a
 // sender of its own (mirrorSender).
@@ -81,12 +81,12 @@ type mirroredFolder struct {
 
 var _ fileServer = (*mirroredFolder)(nil)
 
-// openMirroredFolder serves files, this node's copy of the Synced folder at
-// path in container, as synced, the copy in charge of it on this node, has
+// openMirroredFolder serves files, this node's copy of the Cluster folder at
+// path in container, as clusterFolder, the copy in charge of it on this node, has
 // it: its position, held, and its log, both in logDir, and its mirrors, to
 // which it streams through h until calls ends or it is closed. A copy that
 // holds no calls of this node's at the generation first takes, from the
-// previous owner synced names, what that node's copy has past it
+// previous owner clusterFolder names, what that node's copy has past it
 // (takeOver), or waits (waitError). A copy partly copied, as a comparison
 // left it, never opens: it waits for a takeover to complete it. The log is
 // continued if the position shows the copy as that log left it at a clean
@@ -96,15 +96,15 @@ var _ fileServer = (*mirroredFolder)(nil)
 // calls before. broke is called once a call can't be logged, which breaks
 // the folder (problem). A takeover and the senders keep time by clk. files
 // is closed with the folder, but not on an error.
-func openMirroredFolder(files *folder, logDir, container, path string, synced *pb.StorageSynced, h *http.Client, calls context.Context, clk clock.Clock, logger *slog.Logger, broke func()) (*mirroredFolder, error) {
+func openMirroredFolder(files *folder, logDir, container, path string, clusterFolder *pb.StorageClusterFolder, h *http.Client, calls context.Context, clk clock.Clock, logger *slog.Logger, broke func()) (*mirroredFolder, error) {
 	logger = logger.With("container", container, "folder", path)
-	owner, generation := uuid.MustParse(synced.GetOwnerId()), synced.GetGeneration()
+	owner, generation := uuid.MustParse(clusterFolder.GetOwnerId()), clusterFolder.GetGeneration()
 	place, pos, err := openPositionFile(logDir)
 	if err != nil {
 		return nil, err
 	}
-	if synced.GetPrevious() != nil && (pos.owner != owner || pos.generation != generation) {
-		if pos, err = takeOver(calls, h, files, place, pos, mirrorKey{container: container, folder: path}, synced, clk, logger); err != nil {
+	if clusterFolder.GetPrevious() != nil && (pos.owner != owner || pos.generation != generation) {
+		if pos, err = takeOver(calls, h, files, place, pos, mirrorKey{container: container, folder: path}, clusterFolder, clk, logger); err != nil {
 			return nil, errors.Join(err, place.close())
 		}
 	}
@@ -114,7 +114,7 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 	l, why := continuedLog(logDir, pos, owner, generation)
 	if l == nil {
 		if pos.held() {
-			logger.Warn("storage: a Synced folder's log begins anew: its mirrors wait for a catch-up", "why", why)
+			logger.Warn("storage: a Cluster folder's log begins anew: its mirrors wait for a catch-up", "why", why)
 		}
 		number := uint64(1)
 		if pos.owner == owner && pos.generation == generation {
@@ -138,7 +138,7 @@ func openMirroredFolder(files *folder, logDir, container, path string, synced *p
 		logged: map[uint64]bool{}, senders: map[uuid.UUID]*mirrorSender{}, changed: make(chan struct{}),
 	}
 	f.unheld = sync.NewCond(&f.mu)
-	f.setMirrors(synced.GetMirrors())
+	f.setMirrors(clusterFolder.GetMirrors())
 	return f, nil
 }
 
@@ -332,9 +332,9 @@ func (f *mirroredFolder) failLocked(err error) {
 	if f.problem() != nil {
 		return
 	}
-	broken := fmt.Errorf("storage: a call to the Synced folder %s of %s wasn't logged: %w", f.path, f.container, err)
+	broken := fmt.Errorf("storage: a call to the Cluster folder %s of %s wasn't logged: %w", f.path, f.container, err)
 	f.broken.Store(&broken)
-	f.logger.Error("storage: a Synced folder's call wasn't logged: its changing calls fail from now on", "err", err)
+	f.logger.Error("storage: a Cluster folder's call wasn't logged: its changing calls fail from now on", "err", err)
 	f.broke()
 }
 
@@ -419,14 +419,14 @@ func (f *mirroredFolder) acked(s *mirrorSender, applied uint64, connected bool) 
 // position is how far the folder's log has come, and whether a sync waits
 // for another node: not while none is live, nor once the folder broke,
 // when a sync fails.
-func (f *mirroredFolder) position() *pb.StorageSyncedPosition {
+func (f *mirroredFolder) position() *pb.StorageClusterFolderPosition {
 	f.state.Lock()
 	live := false
 	for _, s := range f.senders {
 		live = live || s.live()
 	}
 	f.state.Unlock()
-	return &pb.StorageSyncedPosition{Path: f.path, Generation: f.generation, LogNumber: f.log.number, Last: f.log.last(), NotSynced: !live || f.problem() != nil}
+	return &pb.StorageClusterFolderPosition{Path: f.path, Generation: f.generation, LogNumber: f.log.number, Last: f.log.last(), NotSynced: !live || f.problem() != nil}
 }
 
 // problem is why calls can't be logged, or nil while they can.
@@ -437,7 +437,7 @@ func (f *mirroredFolder) problem() error {
 	return nil
 }
 
-// maxDrain is the longest a Synced folder's close waits for the nodes
+// maxDrain is the longest a Cluster folder's close waits for the nodes
 // connected to apply its log's last call (drain).
 const maxDrain = 30 * time.Second
 
@@ -479,7 +479,7 @@ func (f *mirroredFolder) drain(limit time.Duration) {
 		select {
 		case <-changed:
 		case <-timer.C:
-			f.logger.Warn("storage: a Synced folder closes before every node connected to it applied its last call", "last", last, "waited", limit)
+			f.logger.Warn("storage: a Cluster folder closes before every node connected to it applied its last call", "last", last, "waited", limit)
 			return
 		}
 	}
@@ -492,7 +492,7 @@ func (f *mirroredFolder) saveClean() error {
 		return err
 	}
 	if err := syncFolder(f.folder); err != nil {
-		return fmt.Errorf("storage: sync the Synced folder %s of %s: %w", f.path, f.container, err)
+		return fmt.Errorf("storage: sync the Cluster folder %s of %s: %w", f.path, f.container, err)
 	}
 	return f.place.save(ownPosition(f.owner, f.generation, f.log, copyClean))
 }
@@ -509,7 +509,7 @@ const maxAckWait = 30 * time.Second
 // maxAckWait.
 var errNoAck = fmt.Errorf("storage: the node acknowledged no call for %v: it counts as down", maxAckWait)
 
-// mirrorSender streams a Synced folder's log to one other node of the
+// mirrorSender streams a Cluster folder's log to one other node of the
 // container's list, from the call after the last its copy applied, and
 // again after retryPause whenever the stream ends.
 type mirrorSender struct {
@@ -543,7 +543,7 @@ func (s *mirrorSender) run(ctx context.Context) {
 	for {
 		err := s.stream(ctx, func() {
 			if failing != "" {
-				s.f.logger.Info("storage: a Synced folder's mirror is connected again", "node", s.node)
+				s.f.logger.Info("storage: a Cluster folder's mirror is connected again", "node", s.node)
 				failing = ""
 			}
 		})
@@ -553,7 +553,7 @@ func (s *mirrorSender) run(ctx context.Context) {
 		}
 		if err.Error() != failing {
 			failing = err.Error()
-			s.f.logger.Warn("storage: a Synced folder's mirror isn't connected: a sync waits for another", "node", s.node, "err", err)
+			s.f.logger.Warn("storage: a Cluster folder's mirror isn't connected: a sync waits for another", "node", s.node, "err", err)
 		}
 		select {
 		case <-ctx.Done():

@@ -89,7 +89,7 @@ export const NEW_FILE_MODE = "0400";
 // accident, in the container called container: the name that an unsaved row
 // derives (secretOf, fileSecretOf) and another row names already, as a saved
 // row does whose path or key has changed. Rows that name one secret because
-// the user picked it share it.
+// the user picked it network folder it.
 function takenNames(form: FormFields, container: string): string[] {
   const variables = form.environment.filter((v) => v.secret);
   const rows = [...variables, ...form.secretFiles];
@@ -164,17 +164,17 @@ function givenTwice(name: string): string {
   return `${name} is given two different values`;
 }
 
-// Where a folder is kept, besides a share's ID: on the node each copy runs
+// Where a folder is kept, besides a network folder's ID: on the node each copy runs
 // on (a Local folder), or the same on every node of the container's list (a
-// Synced folder). A share's ID is a UUID, which neither is.
+// Cluster folder). A network folder's ID is a UUID, which neither is.
 export const LOCAL = "local";
-export const SYNCED = "synced";
-// The type of a folder kept on a share, as the form's type select names it;
-// keptOn holds the share's ID.
-export const REMOTE = "remote";
+export const CLUSTER = "cluster";
+// The type of a folder kept on a network folder, as the form's type select names it;
+// keptOn holds the network folder's ID.
+export const NETWORK = "network";
 
-// A folder: its path in the container, and where it is kept: LOCAL, SYNCED,
-// or the ID of the whole share that keeps it (a Remote folder), which the
+// A folder: its path in the container, and where it is kept: LOCAL, CLUSTER,
+// or the ID of the whole network folder that keeps it (a Network folder), which the
 // container may only read (readOnly, false for any other).
 export interface FormFolder {
   path: string;
@@ -182,14 +182,14 @@ export interface FormFolder {
   readOnly: boolean;
 }
 
-// The folder's type: LOCAL, SYNCED, or REMOTE when it is kept on a share.
+// The folder's type: LOCAL, CLUSTER, or NETWORK when it is kept on a network folder.
 export function folderType(folder: FormFolder): string {
-  return isRemote(folder) ? REMOTE : folder.keptOn;
+  return isNetwork(folder) ? NETWORK : folder.keptOn;
 }
 
-// Whether the folder is kept on a share.
-export function isRemote(folder: FormFolder): boolean {
-  return folder.keptOn !== LOCAL && folder.keptOn !== SYNCED;
+// Whether the folder is kept on a network folder.
+export function isNetwork(folder: FormFolder): boolean {
+  return folder.keptOn !== LOCAL && folder.keptOn !== CLUSTER;
 }
 
 // The form's fields, as its inputs hold them. A container runs on every
@@ -198,7 +198,7 @@ export function isRemote(folder: FormFolder): boolean {
 // node is chosen, for when the user chooses a number again, and sends
 // neither. A container read on every node holds the failover the server
 // gives it, MOVE where its file has no Failover=. Its folders are kept on
-// the node each copy runs on, on every node of its list, or on a share.
+// the node each copy runs on, on every node of its list, or on a network folder.
 export interface FormFields {
   image: string;
   command: string;
@@ -211,7 +211,7 @@ export interface FormFields {
   // The IDs of the nodes it may run on; none for any node.
   nodes: string[];
   failover: Failover;
-  // Its folders: the Local ones, the Remote ones, then the Synced ones, as
+  // Its folders: the Local ones, the Network ones, then the Cluster ones, as
   // the server gives them; then those the user adds.
   folders: FormFolder[];
   // The names of the shared devices it uses.
@@ -269,8 +269,8 @@ export function formOf(fields: WorkloadFields): FormFields {
     failover: fields.failover,
     folders: [
       ...fields.local.map((path) => ({ path, keptOn: LOCAL, readOnly: false })),
-      ...fields.remote.map((r) => ({ path: r.path, keptOn: r.shareId, readOnly: r.readOnly })),
-      ...fields.synced.map((path) => ({ path, keptOn: SYNCED, readOnly: false })),
+      ...fields.network.map((r) => ({ path: r.path, keptOn: r.networkFolderId, readOnly: r.readOnly })),
+      ...fields.cluster.map((path) => ({ path, keptOn: CLUSTER, readOnly: false })),
     ],
     devices: [...fields.devices],
     keepLogs: fields.keepLogs,
@@ -344,8 +344,8 @@ export function fieldsOf(form: FormFields, container: string): WorkloadFields | 
     // MOVE, as the server requires.
     failover: form.allNodes ? Failover.UNSPECIFIED : form.failover,
     local: form.folders.filter((f) => f.keptOn === LOCAL).map((f) => f.path),
-    remote: form.folders.filter(isRemote).map((f) => ({ shareId: f.keptOn, path: f.path, readOnly: f.readOnly })),
-    synced: form.folders.filter((f) => f.keptOn === SYNCED).map((f) => f.path),
+    network: form.folders.filter(isNetwork).map((f) => ({ networkFolderId: f.keptOn, path: f.path, readOnly: f.readOnly })),
+    cluster: form.folders.filter((f) => f.keptOn === CLUSTER).map((f) => f.path),
     devices: [...form.devices],
     keepLogs: form.keepLogs,
     group: form.group,

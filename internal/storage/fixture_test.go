@@ -77,7 +77,7 @@ func wantCode(t *testing.T, what string, err error, code connect.Code) {
 // copies in the data directory dir, and whose release does nothing.
 func claimIn(dir string) func(string, time.Time) (func(), error) {
 	return func(container string, _ time.Time) (func(), error) {
-		return func() {}, os.MkdirAll(nodefiles.SyncedDir(dir, container), 0o700)
+		return func() {}, os.MkdirAll(nodefiles.ClusterFoldersDir(dir, container), 0o700)
 	}
 }
 
@@ -92,24 +92,24 @@ func (failingDialer) DialContext(context.Context, string, string) (net.Conn, err
 // make no node of it.
 const hubID = "3e5f8a2c-9d14-4b6e-8f07-1a2b3c4d5e6f"
 
-// miniID is the ID of node mini, which owns the Synced folders of the tests
+// miniID is the ID of node mini, which owns the Cluster folders of the tests
 // that make no node of it.
 const miniID = "8c1d4e7f-2a5b-4c9d-a0e3-6f2b8d1c5a49"
 
-// remoteFolder is a Remote folder at path in the container: share Media,
+// remoteFolder is a Network folder at path in the container: share Media,
 // on node hub1, at hub1.local:7443.
-func remoteFolder(path string) *pb.StorageRemote {
-	return &pb.StorageRemote{Path: path, Share: &pb.StorageShare{
+func remoteFolder(path string) *pb.StorageFolder {
+	return &pb.StorageFolder{Path: path, Share: &pb.StorageShare{
 		Id: mediaID, Name: "Media", NodeId: hubID, NodeName: "hub1", At: &pb.StorageShare_Address{Address: "hub1.local:7443"},
 	}}
 }
 
-// syncedFolder is the Synced folder at path in container, as the
+// clusterFolder is the Cluster folder at path in container, as the
 // storage-client mounts it: a share of its own, of its copy in charge on
 // node mini, at mini.local:7443, of generation 1.
-func syncedFolder(container, path string) *pb.StorageRemote {
-	return &pb.StorageRemote{Path: path, Share: &pb.StorageShare{
-		Id: records.SyncedShareID(container, path).String(), Name: path, NodeId: miniID, NodeName: "mini",
+func clusterFolder(container, path string) *pb.StorageFolder {
+	return &pb.StorageFolder{Path: path, Share: &pb.StorageShare{
+		Id: records.ClusterShareID(container, path).String(), Name: path, NodeId: miniID, NodeName: "mini",
 		At: &pb.StorageShare_Address{Address: "mini.local:7443"}, Generation: 1,
 	}}
 }

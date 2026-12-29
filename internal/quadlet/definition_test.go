@@ -68,7 +68,7 @@ func TestCheckRefusesName(t *testing.T) {
 	}
 }
 
-// No container may be called registry, the name of the registry's Synced
+// No container may be called registry, the name of the registry's Cluster
 // folder; the records of that folder, which go by the name too, still pass
 // CheckName.
 func TestRegistryIsAReservedContainerName(t *testing.T) {
@@ -92,7 +92,7 @@ func TestRegistryIsAReservedContainerName(t *testing.T) {
 	}
 }
 
-// No container may take the name of one of the cluster's system Synced
+// No container may take the name of one of the cluster's system Cluster
 // folders, the registry's or the KV's; the records of the KV's folder,
 // which go by its name, still pass CheckName.
 func TestSystemFolderNamesAreReserved(t *testing.T) {
@@ -409,11 +409,11 @@ func TestCheckLocal(t *testing.T) {
 	// may be 255 bytes at most.
 	hexLimit, escapeLimit := "/"+strings.Repeat("a", 126), "/"+strings.Repeat("-", 63)
 	ok := map[string][]string{
-		"[Homestead]\nLocal=" + hexLimit + "\n":                         {hexLimit},
-		"[Homestead]\nLocal=" + escapeLimit + "\n":                      {escapeLimit},
-		"[Homestead]\nCopies=all\nLocal=/data\n":                        {"/data"},
-		"[Homestead]\nCopies=2\nLocal=/data\nLocal=/data/db\n":          {"/data", "/data/db"},
-		"[Homestead]\nLocal=/data\n[Container]\nVolume=/srv/x:/other\n": {"/data"},
+		"[Homestead]\nLocalFolder=" + hexLimit + "\n":                         {hexLimit},
+		"[Homestead]\nLocalFolder=" + escapeLimit + "\n":                      {escapeLimit},
+		"[Homestead]\nCopies=all\nLocalFolder=/data\n":                        {"/data"},
+		"[Homestead]\nCopies=2\nLocalFolder=/data\nLocalFolder=/data/db\n":    {"/data", "/data/db"},
+		"[Homestead]\nLocalFolder=/data\n[Container]\nVolume=/srv/x:/other\n": {"/data"},
 		"[Homestead]\n": nil,
 	}
 	for in, want := range ok {
@@ -432,27 +432,27 @@ func TestCheckLocal(t *testing.T) {
 		msg  string
 	}
 	for _, tc := range []refusal{
-		{"[Homestead]\nLocal=data\n", 2, "Local=data is not an absolute path"},
-		{"[Homestead]\nLocal=/data/\n", 2, "Local=/data/ is not a clean path: write Local=/data"},
-		{"[Homestead]\nLocal=/data/../x\n", 2, "Local=/data/../x is not a clean path: write Local=/x"},
-		{"[Homestead]\nLocal=/\n", 2, "Local=/: the path can't be /"},
-		{"[Homestead]\nLocal=/data:x\n", 2, "Local=/data:x has a colon in its path, which Volume= would split"},
-		{"[Homestead]\nLocal=/data:ro\n", 2, "Local=/data:ro: only a Remote folder can be read-only"},
-		{"[Homestead]\nLocal=/my data\n", 2, "Local=/my data has white space, a quote or a backslash in its path, which Volume= would split"},
-		{"[Homestead]\nLocal=/data\t2\n", 2, "Local=/data\t2 has white space, a quote or a backslash in its path, which Volume= would split"},
-		{"[Homestead]\nSynced=/it's\n", 2, "Synced=/it's has white space, a quote or a backslash in its path, which Volume= would split"},
-		{"[Homestead]\nLocal=/data\\x\n", 2, "Local=/data\\x has white space, a quote or a backslash in its path, which Volume= would split"},
-		{"[Homestead]\nLocal=/data/%h\n", 2, "Local=/data/%h has a % or $ in its path, which systemd would expand"},
-		{"[Homestead]\nLocal=/data/${HOME}\n", 2, "Local=/data/${HOME} has a % or $ in its path, which systemd would expand"},
-		{"[Homestead]\nLocal=" + hexLimit + "a\n", 2, "Local=" + hexLimit + "a has too long a path"},
-		{"[Homestead]\nLocal=" + escapeLimit + "-\n", 2, "Local=" + escapeLimit + "- has too long a path"},
-		{"[Homestead]\nLocal=/data\nLocal=/data\n", 3, "/data is a folder twice"},
-		{"[Homestead]\nLocal=/data\n[Container]\nVolume=/srv/x:/data\n", 2, "/data is a folder, and also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nVolume=/data\n", 2, "/data is a folder, and also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nMount=type=tmpfs,dst=/data\n", 2, "/data is a folder, and also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nMount=type=bind,source=/srv/x,target=/data\n", 2, "/data is a folder, and also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nMount=type=tmpfs,destination=/data\n", 2, "/data is a folder, and also mounted by line 4"},
-		{"[Homestead]\nLocal=/data\n[Container]\nTmpfs=/data:size=1m\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocalFolder=data\n", 2, "LocalFolder=data is not an absolute path"},
+		{"[Homestead]\nLocalFolder=/data/\n", 2, "LocalFolder=/data/ is not a clean path: write LocalFolder=/data"},
+		{"[Homestead]\nLocalFolder=/data/../x\n", 2, "LocalFolder=/data/../x is not a clean path: write LocalFolder=/x"},
+		{"[Homestead]\nLocalFolder=/\n", 2, "LocalFolder=/: the path can't be /"},
+		{"[Homestead]\nLocalFolder=/data:x\n", 2, "LocalFolder=/data:x has a colon in its path, which Volume= would split"},
+		{"[Homestead]\nLocalFolder=/data:ro\n", 2, "LocalFolder=/data:ro: only a Network folder can be read-only"},
+		{"[Homestead]\nLocalFolder=/my data\n", 2, "LocalFolder=/my data has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nLocalFolder=/data\t2\n", 2, "LocalFolder=/data\t2 has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nClusterFolder=/it's\n", 2, "ClusterFolder=/it's has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nLocalFolder=/data\\x\n", 2, "LocalFolder=/data\\x has white space, a quote or a backslash in its path, which Volume= would split"},
+		{"[Homestead]\nLocalFolder=/data/%h\n", 2, "LocalFolder=/data/%h has a % or $ in its path, which systemd would expand"},
+		{"[Homestead]\nLocalFolder=/data/${HOME}\n", 2, "LocalFolder=/data/${HOME} has a % or $ in its path, which systemd would expand"},
+		{"[Homestead]\nLocalFolder=" + hexLimit + "a\n", 2, "LocalFolder=" + hexLimit + "a has too long a path"},
+		{"[Homestead]\nLocalFolder=" + escapeLimit + "-\n", 2, "LocalFolder=" + escapeLimit + "- has too long a path"},
+		{"[Homestead]\nLocalFolder=/data\nLocalFolder=/data\n", 3, "/data is a folder twice"},
+		{"[Homestead]\nLocalFolder=/data\n[Container]\nVolume=/srv/x:/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocalFolder=/data\n[Container]\nVolume=/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocalFolder=/data\n[Container]\nMount=type=tmpfs,dst=/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocalFolder=/data\n[Container]\nMount=type=bind,source=/srv/x,target=/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocalFolder=/data\n[Container]\nMount=type=tmpfs,destination=/data\n", 2, "/data is a folder, and also mounted by line 4"},
+		{"[Homestead]\nLocalFolder=/data\n[Container]\nTmpfs=/data:size=1m\n", 2, "/data is a folder, and also mounted by line 4"},
 	} {
 		file := tc.in
 		if !strings.Contains(file, "[Container]") {
@@ -462,35 +462,35 @@ func TestCheckLocal(t *testing.T) {
 	}
 }
 
-// Remote= names a whole share at a path in the container, which no other
+// NetworkFolder= names a whole share at a path in the container, which no other
 // folder has, mounted read-only after :ro, its one option. A folder in a
 // share is no share: a person adds a share for it.
-func TestCheckRemote(t *testing.T) {
+func TestCheckNetwork(t *testing.T) {
 	const share = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
-	ok := map[string][]Remote{
-		"Remote=" + share + ":/media":                    {{Share: share, Path: "/media"}},
-		"Remote=" + share + ":/media:ro":                 {{Share: share, Path: "/media", ReadOnly: true}},
-		"Local=/config\nRemote=" + share + ":/config/tv": {{Share: share, Path: "/config/tv"}},
+	ok := map[string][]NetworkFolder{
+		"NetworkFolder=" + share + ":/media":                          {{Share: share, Path: "/media"}},
+		"NetworkFolder=" + share + ":/media:ro":                       {{Share: share, Path: "/media", ReadOnly: true}},
+		"LocalFolder=/config\nNetworkFolder=" + share + ":/config/tv": {{Share: share, Path: "/config/tv"}},
 	}
 	for in, want := range ok {
 		def, err := Check("x", container("[Homestead]\n"+in+"\n"))
-		if err != nil || !reflect.DeepEqual(def.Remote, want) {
-			t.Errorf("Check(%q) = %+v, %v; want Remote %+v", in, def.Remote, err, want)
+		if err != nil || !reflect.DeepEqual(def.Network, want) {
+			t.Errorf("Check(%q) = %+v, %v; want NetworkFolder %+v", in, def.Network, err, want)
 		}
 	}
 	for in, msg := range map[string]string{
-		"Remote=/media":       "Remote=/media: write <share ID>:<path>",
-		"Remote=media:/media": `Remote=media:/media: "media" is not a share ID`,
-		"Remote=" + strings.ToUpper(share) + ":/media": "is not a share ID",
-		"Remote=" + share + "/Movies:/movies":          `"` + share + `/Movies" is not a share ID`,
-		"Remote=" + share + ":media":                   "Remote=" + share + ":media is not an absolute path",
-		"Remote=" + share + ":/media/":                 "Remote=" + share + ":/media/ is not a clean path: write Remote=" + share + ":/media",
-		"Remote=" + share + ":/media/:ro":              "Remote=" + share + ":/media/:ro is not a clean path: write Remote=" + share + ":/media:ro",
-		"Remote=" + share + ":/media:rw":               "Remote=" + share + ":/media:rw: the only option is ro",
-		"Remote=" + share + ":/media:":                 "Remote=" + share + ":/media:: the only option is ro",
-		"Remote=" + share + ":/media:ro:ro":            "Remote=" + share + ":/media:ro:ro: the only option is ro",
-		"Remote=" + share + ":/media :ro":              "Remote=" + share + ":/media :ro has white space, a quote or a backslash in its path, which Volume= would split",
-		"Local=/media\nRemote=" + share + ":/media":    "/media is a folder twice",
+		"NetworkFolder=/media":                                   "NetworkFolder=/media: write <network folder ID>:<path>",
+		"NetworkFolder=media:/media":                             `NetworkFolder=media:/media: "media" is not a network folder ID`,
+		"NetworkFolder=" + strings.ToUpper(share) + ":/media":    "is not a network folder ID",
+		"NetworkFolder=" + share + "/Movies:/movies":             `"` + share + `/Movies" is not a network folder ID`,
+		"NetworkFolder=" + share + ":media":                      "NetworkFolder=" + share + ":media is not an absolute path",
+		"NetworkFolder=" + share + ":/media/":                    "NetworkFolder=" + share + ":/media/ is not a clean path: write NetworkFolder=" + share + ":/media",
+		"NetworkFolder=" + share + ":/media/:ro":                 "NetworkFolder=" + share + ":/media/:ro is not a clean path: write NetworkFolder=" + share + ":/media:ro",
+		"NetworkFolder=" + share + ":/media:rw":                  "NetworkFolder=" + share + ":/media:rw: the only option is ro",
+		"NetworkFolder=" + share + ":/media:":                    "NetworkFolder=" + share + ":/media:: the only option is ro",
+		"NetworkFolder=" + share + ":/media:ro:ro":               "NetworkFolder=" + share + ":/media:ro:ro: the only option is ro",
+		"NetworkFolder=" + share + ":/media :ro":                 "NetworkFolder=" + share + ":/media :ro has white space, a quote or a backslash in its path, which Volume= would split",
+		"LocalFolder=/media\nNetworkFolder=" + share + ":/media": "/media is a folder twice",
 	} {
 		file := container("[Homestead]\n" + in + "\n")
 		line := 2 + strings.Count(in, "\n")
@@ -499,32 +499,32 @@ func TestCheckRemote(t *testing.T) {
 }
 
 func TestUnknownHomesteadKeyListsAllKeys(t *testing.T) {
-	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, KeepLogs=, Group=, Device=, Local=, Remote=, Synced= and Web=")
+	problemAt(t, container("[Homestead]\nFoo=1\n"), 2, "its keys are Copies=, Nodes=, Failover=, KeepLogs=, Group=, Device=, LocalFolder=, NetworkFolder=, ClusterFolder= and Web=")
 }
 
-// twoNodes is a Nodes= line naming two nodes, as a Synced folder needs.
+// twoNodes is a Nodes= line naming two nodes, as a Cluster folder needs.
 const twoNodes = "Nodes=2f0e3b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b 3a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d\n"
 
-// Synced= is a folder the leader-eligible nodes keep copies of: a path in
-// the container, which no other folder has, as Local='s is.
-func TestCheckSynced(t *testing.T) {
-	def, err := Check("x", container("[Homestead]\n"+twoNodes+"Local=/cache\nSynced=/config\nSynced=/data\n"))
-	if err != nil || !slices.Equal(def.Synced, []string{"/config", "/data"}) || !slices.Equal(def.Local, []string{"/cache"}) {
-		t.Errorf("Check = %+v, %v; want Synced /config, /data and Local /cache", def, err)
+// ClusterFolder= is a folder the leader-eligible nodes keep copies of: a path in
+// the container, which no other folder has, as LocalFolder='s is.
+func TestCheckClusterFolders(t *testing.T) {
+	def, err := Check("x", container("[Homestead]\n"+twoNodes+"LocalFolder=/cache\nClusterFolder=/config\nClusterFolder=/data\n"))
+	if err != nil || !slices.Equal(def.Cluster, []string{"/config", "/data"}) || !slices.Equal(def.Local, []string{"/cache"}) {
+		t.Errorf("Check = %+v, %v; want Cluster /config, /data and Local /cache", def, err)
 	}
-	problemAt(t, container("[Homestead]\n"+twoNodes+"Synced=data\n"), 3, "Synced=data is not an absolute path")
-	problemAt(t, container("[Homestead]\n"+twoNodes+"Synced=/config:ro\n"), 3, "Synced=/config:ro: only a Remote folder can be read-only")
-	problemAt(t, container("[Homestead]\n"+twoNodes+"Local=/data\nSynced=/data\n"), 4, "/data is a folder twice")
+	problemAt(t, container("[Homestead]\n"+twoNodes+"ClusterFolder=data\n"), 3, "ClusterFolder=data is not an absolute path")
+	problemAt(t, container("[Homestead]\n"+twoNodes+"ClusterFolder=/config:ro\n"), 3, "ClusterFolder=/config:ro: only a Network folder can be read-only")
+	problemAt(t, container("[Homestead]\n"+twoNodes+"LocalFolder=/data\nClusterFolder=/data\n"), 4, "/data is a folder twice")
 }
 
-// A Synced folder's container runs one copy, on any node of its list, one
+// A Cluster folder's container runs one copy, on any node of its list, one
 // node or more, or any node: the leader-eligible nodes keep the folder's
 // copies, and the container reaches them over the network.
-func TestSyncedNeedsOneCopy(t *testing.T) {
-	problemAt(t, container("[Homestead]\nCopies=2\n"+twoNodes+"Synced=/data\n"), 2, "Synced needs one copy")
-	problemAt(t, container("[Homestead]\n"+twoNodes+"Synced=/data\nCopies=all\n"), 4, "Synced needs one copy")
+func TestClusterNeedsOneCopy(t *testing.T) {
+	problemAt(t, container("[Homestead]\nCopies=2\n"+twoNodes+"ClusterFolder=/data\n"), 2, "Cluster needs one copy")
+	problemAt(t, container("[Homestead]\n"+twoNodes+"ClusterFolder=/data\nCopies=all\n"), 4, "Cluster needs one copy")
 	for _, placement := range []string{"Copies=1\n" + twoNodes, "Nodes=2f0e3b4c-5d6e-4f70-8a9b-0c1d2e3f4a5b\n", ""} {
-		if _, err := Check("x", container("[Homestead]\n"+placement+"Synced=/data\n")); err != nil {
+		if _, err := Check("x", container("[Homestead]\n"+placement+"ClusterFolder=/data\n")); err != nil {
 			t.Errorf("Check of one copy, placed by %q = %v; want none", placement, err)
 		}
 	}
@@ -545,15 +545,15 @@ func TestDeviceKey(t *testing.T) {
 	problemAt(t, container("[Homestead]\nDevice=Bad_Name\n"), 2, `Device=Bad_Name: container name "Bad_Name" may hold only lowercase letters, digits and -`)
 }
 
-// A secret file goes inside a Local or Synced folder, inside what a line
+// A secret file goes inside a Local or Cluster folder, inside what a line
 // mounts, or anywhere else; not at a folder's path or one a line mounts, not
-// above either or above another secret file, not inside a Remote folder,
+// above either or above another secret file, not inside a Network folder,
 // and not at another secret file's path. Inside and above go by whole
 // parts of a path: /data2 is not inside /data.
 func TestCheckSecretFilePaths(t *testing.T) {
 	const share = "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70"
 	// Eight lines: the first Secret= line is line 9.
-	base := "[Homestead]\nLocal=/data\nSynced=/config\nRemote=" + share + ":/mnt/share\n[Container]\nImage=r.io/x\nVolume=app1-cache:/cache\nTmpfs=/run/app\n"
+	base := "[Homestead]\nLocalFolder=/data\nClusterFolder=/config\nNetworkFolder=" + share + ":/mnt/share\n[Container]\nImage=r.io/x\nVolume=app1-cache:/cache\nTmpfs=/run/app\n"
 	for _, target := range []string{"/data/app/key", "/config/app.json", "/cache/k", "/run/app/k", "/etc/app/key", "/data2/k", "/mnt/shared/k"} {
 		file := base + "Secret=app1/key,type=mount,target=" + target + "\n"
 		def, err := Check("app1", []byte(file))
@@ -572,7 +572,7 @@ func TestCheckSecretFilePaths(t *testing.T) {
 		{[]string{"Secret=a,type=mount,target=/cache"}, 9, "is mounted by line 7"},
 		{[]string{"Secret=a,type=mount,target=/run"}, 9, "above"},
 		{[]string{"Secret=a,type=mount,target=/mnt"}, 9, "above"},
-		{[]string{"Secret=a,type=mount,target=/mnt/share/k"}, 9, "inside a Remote folder"},
+		{[]string{"Secret=a,type=mount,target=/mnt/share/k"}, 9, "inside a Network folder"},
 		{[]string{"Secret=a,type=mount,target=/etc/app/key", "Secret=b,type=mount,target=/etc/app/key"}, 10, "twice"},
 		{[]string{"Secret=a,type=mount,target=/etc/app", "Secret=b,type=mount,target=/etc/app/key"}, 9, "above"},
 		{[]string{"Secret=b,type=mount,target=/etc/app/key", "Secret=a,type=mount,target=/etc/app"}, 10, "above"},

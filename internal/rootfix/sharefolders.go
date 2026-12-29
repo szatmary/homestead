@@ -15,7 +15,7 @@ import (
 	"github.com/szatmary/homestead/internal/hostfolder"
 )
 
-// The folders of a node's writable shares, which `homestead fix` gives the
+// A node's writable network folders, which `homestead fix` gives the
 // homestead account write access to with ACLs. The fix opens each folder
 // and checks it before it asks (OpenShareFolder): by the rule of a share's
 // folder, and never one of the system's own folders, one inside one, or
@@ -112,7 +112,7 @@ func groupName(gid uint32) (string, error) {
 	}
 }
 
-// ShareFolder is a share's folder the fix opened and checked, held by its
+// ShareFolder is a network folder the fix opened and checked, held by its
 // descriptor from the check to the grant.
 type ShareFolder struct {
 	path string   // with no symbolic links on it
@@ -121,7 +121,7 @@ type ShareFolder struct {
 }
 
 // OpenShareFolder opens the folder at path, through its symbolic links, and
-// checks it: by the rule of a share's folder, with ownDirs, the directories
+// checks it: by the rule of a network folder, with ownDirs, the directories
 // where Homestead keeps its own files, and against the system's own folders
 // (hostfolder.OpenOutside, listSystemFolders).
 func OpenShareFolder(path string, ownDirs []string) (*ShareFolder, error) {
@@ -216,7 +216,7 @@ type fileID struct{ dev, ino uint64 }
 
 func (e entry) id() fileID { return fileID{e.dev, e.ino} }
 
-// kept is what a revoke keeps of the account's access: the share folders
+// kept is what a revoke keeps of the account's access: the network folders
 // that still need it, which it leaves as they are, and all in them, each
 // with the paths of wanted that lead to it; and the folders above them,
 // which keep search alone, by which the account still reaches them. Each
@@ -313,7 +313,7 @@ func (f *ShareFolder) Within(wanted []string) (bool, error) {
 	return within, nil
 }
 
-// walker walks a share's folder from its descriptor (run), and visits each
+// walker walks a network folder from its descriptor (run), and visits each
 // folder in it, and each file with one link if files is set, through a
 // descriptor of its own, opened in the folder above it. With visitFiles
 // set, it visits the files by name instead: once it has walked a folder,
@@ -424,7 +424,7 @@ func (w *walker) child(parent int, name, path string) bool {
 	return false
 }
 
-// elsewhere reports whether e, in the share's folder, is of another
+// elsewhere reports whether e, in the network folder, is of another
 // filesystem or mount than the folder: a folder by its device and mount;
 // anything else by its mount alone, as on overlayfs whose layers are other
 // filesystems a file reports its layer's device, but one bound onto a file

@@ -27,13 +27,13 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// The Synced folder of the mirror tests: path /data of container app.
+// The Cluster folder of the mirror tests: path /data of container app.
 const (
 	mirroredContainer = "app"
 	mirroredPath      = "/data"
 )
 
-// mirrorTest is a Synced folder whose owner, node owner, keeps its copy in
+// mirrorTest is a Cluster folder whose owner, node owner, keeps its copy in
 // src, and logs each changing call it makes there, as the storage-client
 // does, to stream to node mirror, whose MirrorServer keeps the other copy.
 // The owner's log has the ID log and the number logNumber, begins on an
@@ -72,7 +72,7 @@ func newMirrorTest(t *testing.T, gen uint64) *mirrorTest {
 func (m *mirrorTest) startServer(t *testing.T) {
 	t.Helper()
 	claim := func(container string, _ time.Time) (func(), error) {
-		if err := os.MkdirAll(nodefiles.SyncedDir(m.mirror.dir, container), 0o700); err != nil {
+		if err := os.MkdirAll(nodefiles.ClusterFoldersDir(m.mirror.dir, container), 0o700); err != nil {
 			return nil, err
 		}
 		m.claims.Add(1)
@@ -97,7 +97,7 @@ func (m *mirrorTest) setOwner(owner *testNode) {
 
 // copyDir is the mirror's copy of the folder.
 func (m *mirrorTest) copyDir() string {
-	return nodefiles.SyncedFolder(m.mirror.dir, mirroredContainer, mirroredPath)
+	return nodefiles.ClusterFolder(m.mirror.dir, mirroredContainer, mirroredPath)
 }
 
 // do makes call in the owner's copy, and logs it, if it is logged, as the
@@ -441,7 +441,7 @@ func TestReceiverRefusesACopyThatDiffers(t *testing.T) {
 // positionPath is the file of the position of node dir's copy of the
 // folder.
 func positionPath(dir string) string {
-	return filepath.Join(nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath), copyPositionFile)
+	return filepath.Join(nodefiles.ClusterLog(dir, mirroredContainer, mirroredPath), copyPositionFile)
 }
 
 // snapshot keeps what the file at path holds now, and returns what writes
@@ -485,7 +485,7 @@ func (m *mirrorTest) wantPosition(t *testing.T, want CopyPosition) {
 func TestOldOwnerRefusesTheNewOwnersLog(t *testing.T) {
 	m := newMirrorTest(t, 2)
 	old, closeOld := ownedFolder(t, m.mirror, m.mirror.dir, slog.New(slog.DiscardHandler))
-	syncedFile(t, old)
+	clusterFile(t, old)
 	if err := closeOld(); err != nil {
 		t.Fatal(err)
 	}

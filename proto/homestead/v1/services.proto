@@ -18,7 +18,7 @@ import "homestead/v1/records.proto";
 // a call without it, or with another, is refused with Unauthenticated.
 //
 // The same port serves MirrorService and ShareService (peer.proto,
-// storage.proto) for the Synced folders the services keep: other nodes call
+// storage.proto) for the Cluster folders the services keep: other nodes call
 // them through their daemons and this node's, which names the calling node
 // in the header Homestead-Caller-Node, and the services answer as a daemon
 // answers a node whose peer checks passed. A call without that header is
@@ -28,16 +28,16 @@ import "homestead/v1/records.proto";
 // for in the header Homestead-Target-Node.
 service ServicesService {
   // Status says which build of the services answers, how much data they
-  // keep, and how far each copy of a Synced folder they keep has come.
+  // keep, and how far each copy of a Cluster folder they keep has come.
   rpc Status(ServicesStatusRequest) returns (ServicesStatusResponse);
 
-  // SetSynced tells the services every Synced folder of the cluster, which
-  // they keep a copy of if their node is among its copies: of each it is in
-  // charge of, logging each changing call and streaming it to the other
+  // SetClusterFolders tells the services every Cluster folder of the cluster,
+  // which they keep a copy of if their node is among its copies: of each it is
+  // in charge of, logging each changing call and streaming it to the other
   // copies, and serving share sessions of it to its callers; of each other,
-  // applying what the copy in charge streams. Each call replaces the last:
-  // a folder it no longer names is let go. The first names the node the
-  // services run for, and every later one must name the same.
+  // applying what the copy in charge streams. Each call replaces the last: a
+  // folder it no longer names is let go. The first names the node the services
+  // run for, and every later one must name the same.
   //
   // The copies of a container are in one folder, marked with the
   // container's creation: a container made again under a name takes the
@@ -48,7 +48,7 @@ service ServicesService {
   //   Refusal                                                Code
   //   a field breaks the rules below                         InvalidArgument
   //   self_node isn't the node an earlier call named         FailedPrecondition
-  rpc SetSynced(SetSyncedRequest) returns (SetSyncedResponse);
+  rpc SetClusterFolders(SetClusterFoldersRequest) returns (SetClusterFoldersResponse);
 }
 
 message ServicesStatusRequest {}
@@ -58,10 +58,10 @@ message ServicesStatusResponse {
   // the sha256 of the homestead binary inside it, which its daemon compares
   // with the binary it imports.
   string image_tag = 1;
-  // How far each copy of a Synced folder the services keep has come, in
+  // How far each copy of a Cluster folder the services keep has come, in
   // order of container and folder, as a heartbeat carries them: of the
   // copies in charge, open, their logs; of every other copy, its position.
-  // None before the first SetSynced.
+  // None before the first SetClusterFolders.
   repeated HeartbeatMirror positions = 2;
   // The services' build: Main.Version of their binary's build information,
   // as a node's heartbeat carries its own.
@@ -72,9 +72,9 @@ message ServicesStatusResponse {
   optional uint64 data_bytes = 4;
 }
 
-message SetSyncedRequest {
+message SetClusterFoldersRequest {
   string self_node = 1; // the node the services run for: canonical UUID text
-  repeated ServicesSynced folders = 2; // each (container, path) once
+  repeated ServicesClusterFolder folders = 2; // each (container, path) once
   repeated ServicesErased erased = 3; // each (container, created) once
 }
 
@@ -86,17 +86,17 @@ message ServicesErased {
   google.protobuf.Timestamp created = 2; // the creation removed: set
 }
 
-message SetSyncedResponse {}
+message SetClusterFoldersResponse {}
 
-// ServicesSynced is one Synced folder of a container, as the cluster's
+// ServicesClusterFolder is one Cluster folder of a container, as the cluster's
 // records hold it. The folders of one container agree on every field but
 // path and share_id.
-message ServicesSynced {
+message ServicesClusterFolder {
   string container = 1; // the container's name
   string path = 2; // in the container: absolute and clean, other than /
-  string share_id = 3; // records.SyncedShareID of container and path: canonical UUID text
+  string share_id = 3; // records.ClusterShareID of container and path: canonical UUID text
   string owner = 4; // the node whose copy is in charge: one of copies
-  uint64 generation = 5; // of the container's SyncedRecord: from 1
+  uint64 generation = 5; // of the container's ClusterFoldersRecord: from 1
   // previous is the node whose copy was in charge at the generation before,
   // whose calls the copy in charge takes as it starts (MirrorService.Log);
   // empty for none. It is never owner.
@@ -111,7 +111,7 @@ message ServicesSynced {
 }
 
 // KVService is the KV: the sealed values of the containers' secrets, each a
-// file named by its value's ID in the cluster's system Synced folder /values
+// file named by its value's ID in the cluster's system Cluster folder /values
 // of the reserved name kv, which the services in charge of it serve on the
 // same port, behind the same token. A value's ID is 32 lowercase hex digits.
 // The daemon calls the KVService of its own services when their copy of the
@@ -130,7 +130,7 @@ message ServicesSynced {
 service KVService {
   // Put makes the file of id hold sealed: written under another name,
   // synced, and renamed to id, whose folder is synced. It returns once the
-  // file is as durable as a Synced write is: kept by another copy too, if
+  // file is as durable as a Cluster write is: kept by another copy too, if
   // one is connected.
   rpc Put(KVPutRequest) returns (KVPutResponse);
   // Get returns what the file of id holds.
@@ -142,7 +142,7 @@ service KVService {
 }
 
 // LogService keeps the logs of the containers with Keep logs on, in the
-// cluster's system Synced folder /lines of the reserved name logs, which the
+// cluster's system Cluster folder /lines of the reserved name logs, which the
 // services in charge of it serve on the same port, behind the same token.
 // The daemon calls the LogService of its own services when their copy of
 // the folder is in charge; otherwise it calls, through its own port, the
@@ -157,7 +157,7 @@ service KVService {
 // first.
 service LogService {
   // Append keeps lines, of one node's run of an owner, after those kept
-  // already. It returns once they are as durable as a Synced write is. A
+  // already. It returns once they are as durable as a Cluster write is. A
   // caller that doesn't know whether an earlier call kept its lines sends
   // them again with again set, and lines after them if it has more.
   rpc Append(LogAppendRequest) returns (LogAppendResponse);
@@ -173,7 +173,7 @@ service LogService {
 }
 
 // RecipeService is the image recipes, git repositories in the cluster's
-// system Synced folder /repos of the reserved name recipes, which the
+// system Cluster folder /repos of the reserved name recipes, which the
 // services in charge of it serve on the same port, behind the same token.
 // The daemon calls the RecipeService of its own services when their copy of
 // the folder is in charge; otherwise the one of the node whose copy is,

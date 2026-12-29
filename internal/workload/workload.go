@@ -83,16 +83,16 @@ type Status struct {
 type Spec struct {
 	Name    string
 	Quadlet []byte
-	Ports   []quadlet.HostPort  // the host ports its file publishes
-	Devices []devices.Share     // the shares its file names in Device=
-	Local   []string            // the paths in the container of its Local folders, in file order
-	Remote  []quadlet.Remote    // its Remote folders, in file order
-	Synced  []string            // the paths in the container of its Synced folders, in file order
-	Secrets []SecretUse         // the secrets its file names in Secret=, in file order
-	Web     []quadlet.WebTarget // where to look for its web pages
-	Created time.Time           // when the container was created: its Local folders, and copies of its Synced ones, are this creation's
-	Stopped bool                // it isn't to run, though the node keeps its place, folders and logs
-	Group   string              // its group, whose members share a network; "" for none
+	Ports   []quadlet.HostPort      // the host ports its file publishes
+	Devices []devices.Share         // the shares its file names in Device=
+	Local   []string                // the paths in the container of its Local folders, in file order
+	Network []quadlet.NetworkFolder // its Network folders, in file order
+	Cluster []string                // the paths in the container of its Cluster folders, in file order
+	Secrets []SecretUse             // the secrets its file names in Secret=, in file order
+	Web     []quadlet.WebTarget     // where to look for its web pages
+	Created time.Time               // when the container was created: its Local folders, and copies of its Cluster ones, are this creation's
+	Stopped bool                    // it isn't to run, though the node keeps its place, folders and logs
+	Group   string                  // its group, whose members share a network; "" for none
 	// NetworkOf is the member of its group whose network it uses, or "" for
 	// none: it runs only while that one does.
 	NetworkOf string
@@ -192,13 +192,13 @@ type ValueLostError struct {
 func (e *ValueLostError) Error() string { return e.Words }
 
 // Folders returns the paths in the container of every folder s has, Local,
-// Remote, then Synced, which the storage-client mounts.
+// Network, then Cluster, which the storage-client mounts.
 func (s Spec) Folders() []string {
 	paths := slices.Clone(s.Local)
-	for _, r := range s.Remote {
+	for _, r := range s.Network {
 		paths = append(paths, r.Path)
 	}
-	return append(paths, s.Synced...)
+	return append(paths, s.Cluster...)
 }
 
 // StorageState is how a container's folders stand on this node.

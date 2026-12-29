@@ -39,8 +39,8 @@ import (
 // mounts each Local folder with FUSE at its mount point (mount.go), and each
 // share the containers use once, at the share's mount point (sharemount.go):
 // a container's file binds the mount point of each Local folder, and of
-// each share it uses. A Synced folder is a share of its own
-// (records.SyncedShareID): the copy of it in charge, in the services of its
+// each share it uses. A Cluster folder is a share of its own
+// (records.ClusterShareID): the copy of it in charge, in the services of its
 // node. Every file operation passes through the FUSE layer (fuse.go) to a
 // backend, its fileServer: for a Local folder, a folder in the data
 // directory (folder); for a share, its folder, if it is on this node, or
@@ -355,10 +355,10 @@ type wantedMount struct {
 }
 
 // wantedFolder is a folder of a mount: a Local folder; or, with remote set,
-// a Remote or Synced one, on its share.
+// a Network or Cluster one, on its share.
 type wantedFolder struct {
 	path   string // in the container
-	remote *pb.StorageRemote
+	remote *pb.StorageFolder
 }
 
 // sameFolder reports whether a and b are the same folder, the same share's
@@ -378,8 +378,8 @@ func sameMount(a, b wantedFolder) bool {
 }
 
 // checkMount returns m, checked: a container name, and its folders' paths in
-// the container, each once, each Remote folder's share by the rules of
-// shares (checkRemote), and each Synced folder's (checkSynced).
+// the container, each once, each Network folder's share by the rules of
+// shares (checkRemote), and each Cluster folder's (checkClusterFolders).
 func checkMount(m *pb.StorageMount) (wantedMount, error) {
 	invalid := func(format string, args ...any) (wantedMount, error) {
 		return wantedMount{}, connect.Errorf(connect.CodeInvalidArgument, "storage: "+format, args...)
@@ -391,15 +391,15 @@ func checkMount(m *pb.StorageMount) (wantedMount, error) {
 	for _, p := range m.GetLocal() {
 		folders = append(folders, wantedFolder{path: p})
 	}
-	for _, r := range m.GetRemote() {
+	for _, r := range m.GetNetwork() {
 		if err := checkRemote(r); err != nil {
-			return invalid("the Remote folder at %s: %v", r.GetPath(), err)
+			return invalid("the Network folder at %s: %v", r.GetPath(), err)
 		}
 		folders = append(folders, wantedFolder{path: r.GetPath(), remote: r})
 	}
-	for _, r := range m.GetSynced() {
-		if err := checkSynced(m.GetContainer(), r); err != nil {
-			return invalid("the Synced folder at %s: %v", r.GetPath(), err)
+	for _, r := range m.GetCluster() {
+		if err := checkClusterFolders(m.GetContainer(), r); err != nil {
+			return invalid("the Cluster folder at %s: %v", r.GetPath(), err)
 		}
 		folders = append(folders, wantedFolder{path: r.GetPath(), remote: r})
 	}
@@ -418,11 +418,11 @@ func checkMount(m *pb.StorageMount) (wantedMount, error) {
 	return wantedMount{container: m.GetContainer(), folders: folders}, nil
 }
 
-// checkRemote returns why r is no Remote folder, or nil: its share needs a
+// checkRemote returns why r is no Network folder, or nil: its share needs a
 // canonical ID, a name by the rules of shares, no generation, a node
 // (checkShareNode), and either its folder, by the rules of shares, or its
 // node's address (transport.ParseNodeAddr).
-func checkRemote(r *pb.StorageRemote) error {
+func checkRemote(r *pb.StorageFolder) error {
 	sh := r.GetShare()
 	if err := checkCanonical("the share's ID", sh.GetId()); err != nil {
 		return err
@@ -431,7 +431,7 @@ func checkRemote(r *pb.StorageRemote) error {
 		return err
 	}
 	if sh.GetGeneration() != 0 {
-		return errors.New("the share has a generation, as only a Synced folder's has")
+		return errors.New("the share has a generation, as only a Cluster folder's has")
 	}
 	if err := checkShareNode(sh); err != nil {
 		return err
@@ -451,15 +451,14 @@ func checkRemote(r *pb.StorageRemote) error {
 	return nil
 }
 
-// checkSynced returns why r is no Synced folder of container, or nil: its
-// share is the folder's own, of the ID records.SyncedShareID gives it,
-// named by its path, with a generation, from 1, on a node
-// (checkShareNode), at that node's address (transport.ParseNodeAddr):
-// the copy in charge is in its services, which no folder on this node
-// holds. It is never read only.
-func checkSynced(container string, r *pb.StorageRemote) error {
+// checkClusterFolders returns why r is no Cluster folder of container, or nil:
+// its share is the folder's own, of the ID records.ClusterShareID gives it,
+// named by its path, with a generation, from 1, on a node (checkShareNode), at
+// that node's address (transport.ParseNodeAddr): the copy in charge is in its
+// services, which no folder on this node holds. It is never read only.
+func checkClusterFolders(container string, r *pb.StorageFolder) error {
 	sh := r.GetShare()
-	if want := records.SyncedShareID(container, r.GetPath()).String(); sh.GetId() != want {
+	if want := records.ClusterShareID(container, r.GetPath()).String(); sh.GetId() != want {
 		return fmt.Errorf("its share's ID is %q, not %s, the folder's own", sh.GetId(), want)
 	}
 	if sh.GetName() != r.GetPath() {
@@ -469,7 +468,7 @@ func checkSynced(container string, r *pb.StorageRemote) error {
 		return errors.New("its generation is 0: generations count from 1")
 	}
 	if sh.GetReadOnly() {
-		return errors.New("it is read only, as no Synced folder is")
+		return errors.New("it is read only, as no Cluster folder is")
 	}
 	if err := checkShareNode(sh); err != nil {
 		return err

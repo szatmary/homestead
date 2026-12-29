@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
   NodesServiceWatchResponseSchema,
-  ShareSchema,
+  NetworkFolderSchema,
   WorkloadsViewSchema,
-  type SharesServiceRemoveRequest,
-  type SharesServiceSaveRequest,
+  type NetworkFoldersServiceRemoveRequest,
+  type NetworkFoldersServiceSaveRequest,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
@@ -23,14 +23,14 @@ import {
   type FixtureOverrides,
 } from "../testing/fixtures";
 
-const MEDIA = create(ShareSchema, {
+const MEDIA = create(NetworkFolderSchema, {
   id: "2b8f4d6a-9c1e-4a3b-8d5f-7e9a1c3b5d70",
   name: "Media",
   nodeId: LEADER_ID,
   nodeName: "nuc-office",
   path: "/srv/media",
 });
-const PHOTOS = create(ShareSchema, {
+const PHOTOS = create(NetworkFolderSchema, {
   id: "9e1c3a5b-7d2f-4b6e-a8c0-2d4f6a8b0c19",
   name: "Photos",
   nodeId: ELIGIBLE_ID,
@@ -38,7 +38,7 @@ const PHOTOS = create(ShareSchema, {
   path: "/srv/photos",
 });
 // Music is read only.
-const MUSIC = create(ShareSchema, {
+const MUSIC = create(NetworkFolderSchema, {
   id: "5d7f9b1c-3e5a-4c7e-8f0a-1b3d5f7a9c2e",
   name: "Music",
   nodeId: ELIGIBLE_ID,
@@ -47,16 +47,16 @@ const MUSIC = create(ShareSchema, {
   readOnly: true,
 });
 // Scans is on a node removed.
-const SCANS = create(ShareSchema, {
+const SCANS = create(NetworkFolderSchema, {
   id: "4c6e8a0b-2d4f-4a6c-9e8b-0a2c4e6f8b1d",
   name: "Scans",
   nodeId: REMOVED_ID,
   nodeRemoved: true,
   path: "/srv/scans",
 });
-// Films is a writable share on a folder Homestead can't write in yet, as
+// Films is a writable network folder on a folder Homestead can't write in yet, as
 // its node reports.
-const FILMS = create(ShareSchema, {
+const FILMS = create(NetworkFolderSchema, {
   id: "8a0c2e4f-6b8d-4a0c-b2e4-f6a8c0e2b4d6",
   name: "Films",
   nodeId: ELIGIBLE_ID,
@@ -65,7 +65,7 @@ const FILMS = create(ShareSchema, {
   problems: [{ nodeId: ELIGIBLE_ID, nodeName: "pi-garage", problem: "needs sudo homestead fix on pi-garage" }],
 });
 // Used is Media, used by two containers, one of whose nodes can't reach it.
-const USED = create(ShareSchema, {
+const USED = create(NetworkFolderSchema, {
   id: MEDIA.id,
   name: "Media",
   nodeId: LEADER_ID,
@@ -75,11 +75,11 @@ const USED = create(ShareSchema, {
   problems: [{ nodeId: ELIGIBLE_ID, nodeName: "pi-garage", problem: "nuc-office is offline" }],
 });
 
-function renderStorage(view: WorkloadsView, shares: FixtureOverrides["shares"] = {}) {
+function renderStorage(view: WorkloadsView, networkFolders: FixtureOverrides["networkFolders"] = {}) {
   location.hash = "#/storage";
   const transport = fixtureTransport(undefined, {
     workloads: { watch: (_req, ctx) => viewThenHold(view, ctx.signal) },
-    shares,
+    networkFolders,
   });
   render(App, { props: { clients: createClients(transport) } });
 }
@@ -113,7 +113,7 @@ function browseButton(): HTMLButtonElement {
   return within(dialog()).getByRole("button", { name: "Browse" }) as HTMLButtonElement;
 }
 
-// The folder picker, open over the share's dialog.
+// The folder picker, open over the network folder's dialog.
 function picker(): HTMLElement {
   return screen.getByRole("dialog", { name: /^Folders on / });
 }
@@ -123,7 +123,7 @@ function shownFolder(): string | null | undefined {
   return picker().querySelector(".path")?.textContent;
 }
 
-// The picker's rows: each one's name, why it can't be a share's folder or
+// The picker's rows: each one's name, why it can't be a network folder or
 // that Homestead can't write in it, and whether it can be gone into.
 function pickerRows(): [string, string, boolean][] {
   const buttons = within(picker()).getByRole("list", { name: "Folders" }).querySelectorAll("button");
@@ -138,18 +138,18 @@ function pickerButton(name: string | RegExp): HTMLButtonElement {
   return within(picker()).getByRole("button", { name }) as HTMLButtonElement;
 }
 
-// The share's dialog, under the picker when one is open.
-function shareDialog(): HTMLElement {
-  return screen.getByRole("dialog", { name: /^(Add a share|Edit )/ });
+// The network folder's dialog, under the picker when one is open.
+function networkFolderDialog(): HTMLElement {
+  return screen.getByRole("dialog", { name: /^(Add a network folder|Edit )/ });
 }
 
 function nodeBoxIn(d: HTMLElement): HTMLSelectElement {
   return within(d).getByLabelText("Node", { exact: true }) as HTMLSelectElement;
 }
 
-// Opens the picker for a new share on pi-garage, with the folder so far.
+// Opens the picker for a new network folder on pi-garage, with the folder so far.
 async function browseOnPiGarage(folder = ""): Promise<void> {
-  await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+  await fireEvent.click(await screen.findByRole("button", { name: "Add a network folder" }));
   await fireEvent.change(nodeBox(), { target: { value: ELIGIBLE_ID } });
   await fireEvent.input(box("Folder on that node"), { target: { value: folder } });
   await fireEvent.click(browseButton());
@@ -161,19 +161,19 @@ afterEach(() => {
 });
 
 describe("Storage", () => {
-  it("says when there are no shares", async () => {
+  it("says when there are no network folders", async () => {
     renderStorage(create(WorkloadsViewSchema, {}));
-    expect(await screen.findByText("No shares yet.")).toBeTruthy();
+    expect(await screen.findByText("No network folders yet.")).toBeTruthy();
   });
 
-  it("says what shares are for, in its own words, on the tab and in each dialog", async () => {
-    const unknown = create(ShareSchema, { id: "6f8a0c2e-4b6d-4f8a-a0c2-e4b6d8f0a2c4", name: "Old", nodeId: "x", path: "/srv/old" });
-    renderStorage(create(WorkloadsViewSchema, { shares: [USED, PHOTOS, SCANS, unknown] }));
+  it("says what network folders are for, in its own words, on the tab and in each dialog", async () => {
+    const unknown = create(NetworkFolderSchema, { id: "6f8a0c2e-4b6d-4f8a-a0c2-e4b6d8f0a2c4", name: "Old", nodeId: "x", path: "/srv/old" });
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [USED, PHOTOS, SCANS, unknown] }));
     expect(await screen.findByText("Folders on one node, for containers on any node")).toBeTruthy();
     expect(screen.getByText("Unknown node")).toBeTruthy();
     saysNoneOf();
-    await fireEvent.click(screen.getByRole("button", { name: "Add a share" }));
-    expect(within(dialog()).getByRole("heading", { name: "Add a share" })).toBeTruthy();
+    await fireEvent.click(screen.getByRole("button", { name: "Add a network folder" }));
+    expect(within(dialog()).getByRole("heading", { name: "Add a network folder" })).toBeTruthy();
     saysNoneOf();
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
     await fireEvent.click(screen.getByRole("button", { name: "Edit Scans" }));
@@ -186,14 +186,14 @@ describe("Storage", () => {
   });
 
   it("gives the column of buttons a header, which only a screen reader reads", async () => {
-    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }));
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [MEDIA] }));
     const headers = await screen.findAllByRole("columnheader");
     expect(headers.map((h) => h.textContent)).toEqual(["Name", "Node", "Folder", "Used by", "Actions"]);
     expect(headers[4]?.querySelector(".visually-hidden")?.textContent).toBe("Actions");
   });
 
-  it("lists each share with its node and folder", async () => {
-    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA, PHOTOS, SCANS] }));
+  it("lists each network folder with its node and folder", async () => {
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [MEDIA, PHOTOS, SCANS] }));
     const rows = (await screen.findAllByRole("row")).slice(1);
     expect(rows.map((r) => [...r.querySelectorAll("td")].slice(0, 3).map((c) => c.textContent))).toEqual([
       ["Media", "nuc-office", "/srv/media"],
@@ -202,8 +202,8 @@ describe("Storage", () => {
     ]);
   });
 
-  it("marks a read-only share", async () => {
-    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA, MUSIC] }));
+  it("marks a read-only network folder", async () => {
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [MEDIA, MUSIC] }));
     const rows = (await screen.findAllByRole("row")).slice(1);
     const folders = rows.map((r) => r.querySelectorAll("td")[2] as HTMLElement);
     expect(within(folders[1] as HTMLElement).getByText("read only")).toBeTruthy();
@@ -211,10 +211,10 @@ describe("Storage", () => {
     expect(within(folders[0] as HTMLElement).queryByText("read only")).toBeNull();
   });
 
-  it("adds a share on a member node, which the node checks as the cluster saves it", async () => {
-    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MEDIA.id }));
+  it("adds a network folder on a member node, which the node checks as the cluster saves it", async () => {
+    const save = vi.fn((_req: NetworkFoldersServiceSaveRequest) => ({ id: MEDIA.id }));
     renderStorage(create(WorkloadsViewSchema, {}), { save });
-    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a network folder" }));
     // No node is chosen until the user chooses one of the members, by name:
     // not the pending node.
     expect([...nodeBox().options].map((o) => [o.text, o.disabled])).toEqual([
@@ -240,10 +240,10 @@ describe("Storage", () => {
     });
   });
 
-  it("saves a share read only when its box is ticked, and edits one, which starts ticked", async () => {
-    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MUSIC.id }));
-    renderStorage(create(WorkloadsViewSchema, { shares: [MUSIC] }), { save });
-    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+  it("saves a network folder read only when its box is ticked, and edits one, which starts ticked", async () => {
+    const save = vi.fn((_req: NetworkFoldersServiceSaveRequest) => ({ id: MUSIC.id }));
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [MUSIC] }), { save });
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a network folder" }));
     expect(box("Read only").checked).toBe(false);
     await fireEvent.input(box("Name"), { target: { value: "Films" } });
     await fireEvent.change(nodeBox(), { target: { value: ELIGIBLE_ID } });
@@ -269,15 +269,15 @@ describe("Storage", () => {
         throw new ConnectError("no such folder on nuc-office", Code.FailedPrecondition);
       },
     });
-    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a network folder" }));
     await fireEvent.change(nodeBox(), { target: { value: LEADER_ID } });
     await fireEvent.click(saveButton());
     expect(await within(dialog()).findByText("no such folder on nuc-office")).toBeTruthy();
   });
 
-  it("edits a share", async () => {
-    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: MEDIA.id }));
-    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }), { save });
+  it("edits a network folder", async () => {
+    const save = vi.fn((_req: NetworkFoldersServiceSaveRequest) => ({ id: MEDIA.id }));
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [MEDIA] }), { save });
     await fireEvent.click(await screen.findByRole("button", { name: "Edit Media" }));
     expect(nodeBox().selectedOptions[0]?.text).toBe("nuc-office");
     expect(box("Folder on that node").value).toBe("/srv/media");
@@ -287,9 +287,9 @@ describe("Storage", () => {
     expect(save.mock.calls[0]?.[0]).toMatchObject({ id: MEDIA.id, name: "Media", nodeId: LEADER_ID, path: "/srv/films" });
   });
 
-  it("shows the node of a share it edits greyed, once the node is removed, and saves once a member is chosen", async () => {
-    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: SCANS.id }));
-    renderStorage(create(WorkloadsViewSchema, { shares: [SCANS] }), { save });
+  it("shows the node of a network folder it edits greyed, once the node is removed, and saves once a member is chosen", async () => {
+    const save = vi.fn((_req: NetworkFoldersServiceSaveRequest) => ({ id: SCANS.id }));
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [SCANS] }), { save });
     await fireEvent.click(await screen.findByRole("button", { name: "Edit Scans" }));
     const chosen = nodeBox().selectedOptions[0];
     expect(chosen?.text).toBe("Removed node");
@@ -301,8 +301,8 @@ describe("Storage", () => {
     expect(save.mock.calls[0]?.[0]).toMatchObject({ id: SCANS.id, nodeId: ELIGIBLE_ID });
   });
 
-  it("shows the containers that use a share, which can't be removed then, and each node's problem", async () => {
-    renderStorage(create(WorkloadsViewSchema, { shares: [USED] }));
+  it("shows the containers that use a network folder, which can't be removed then, and each node's problem", async () => {
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [USED] }));
     const rows = (await screen.findAllByRole("row")).slice(1);
     expect(rows[0]?.querySelectorAll("td")[3]?.textContent).toBe("mediaserver, sonarr");
     expect(rows[1]?.textContent).toBe("pi-garage: nuc-office is offline");
@@ -312,8 +312,8 @@ describe("Storage", () => {
     expect(screen.getByRole("button", { name: "Remove Media", description: "Used by mediaserver, sonarr" })).toBe(remove);
   });
 
-  it("shows the problem a share's own node reports in its own words, as one that needs the fix there", async () => {
-    renderStorage(create(WorkloadsViewSchema, { shares: [FILMS] }));
+  it("shows the problem a network folder's own node reports in its own words, as one that needs the fix there", async () => {
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [FILMS] }));
     const rows = (await screen.findAllByRole("row")).slice(1);
     expect(rows[1]?.textContent).toBe("needs sudo homestead fix on pi-garage");
     saysNoneOf();
@@ -321,7 +321,7 @@ describe("Storage", () => {
 
   it("greys Browse until a node is chosen, and while that node is offline, saying so", async () => {
     renderStorage(create(WorkloadsViewSchema, {}));
-    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a network folder" }));
     expect(browseButton().disabled).toBe(true);
     await fireEvent.change(nodeBox(), { target: { value: WORKER_ID } });
     expect(browseButton().disabled).toBe(true);
@@ -363,8 +363,8 @@ describe("Storage", () => {
     expect(box("Folder on that node").value).toBe("/srv/photos");
   });
 
-  it("chooses a folder Homestead can't write in, leaving Read only free, and says under the folder what the share needs", async () => {
-    const save = vi.fn((_req: SharesServiceSaveRequest) => ({ id: FILMS.id }));
+  it("chooses a folder Homestead can't write in, leaving Read only free, and says under the folder what the network folder needs", async () => {
+    const save = vi.fn((_req: NetworkFoldersServiceSaveRequest) => ({ id: FILMS.id }));
     renderStorage(create(WorkloadsViewSchema, {}), { save });
     await browseOnPiGarage("/srv/music");
     expect(shownFolder()).toBe("/srv/music");
@@ -419,7 +419,7 @@ describe("Storage", () => {
     expect(dialog().textContent).not.toContain(needs);
   });
 
-  it("greys a folder that can't be a share's, saying why, and Choose on one", async () => {
+  it("greys a folder that can't be a network folder's, saying why, and Choose on one", async () => {
     renderStorage(create(WorkloadsViewSchema, {}));
     await browseOnPiGarage("/var/lib");
     expect(shownFolder()).toBe("/var/lib");
@@ -435,7 +435,7 @@ describe("Storage", () => {
   });
 
   it("starts at the folder so far if the node lists it, and at / if not; Cancel leaves the folder as it was", async () => {
-    renderStorage(create(WorkloadsViewSchema, { shares: [PHOTOS] }));
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [PHOTOS] }));
     await fireEvent.click(await screen.findByRole("button", { name: "Edit Photos" }));
     await fireEvent.click(browseButton());
     await vi.waitFor(() => expect(shownFolder()).toBe("/srv/photos"));
@@ -467,7 +467,7 @@ describe("Storage", () => {
         });
       },
     });
-    await fireEvent.click(await screen.findByRole("button", { name: "Add a share" }));
+    await fireEvent.click(await screen.findByRole("button", { name: "Add a network folder" }));
     await fireEvent.change(nodeBox(), { target: { value: ELIGIBLE_ID } });
     await fireEvent.click(browseButton());
     expect(within(picker()).getByText("Loading…")).toBeTruthy();
@@ -506,7 +506,7 @@ describe("Storage", () => {
       workloads: { watch: (_req, ctx) => viewThenHold(create(WorkloadsViewSchema, {}), ctx.signal) },
       // As the API answers: once pi-garage is gone, its record keeps no
       // name.
-      shares: {
+      networkFolders: {
         browse: () => {
           if (gone) throw new ConnectError("that node left", Code.FailedPrecondition);
           return { folders: [{ name: "srv", canOpen: true }] };
@@ -528,7 +528,7 @@ describe("Storage", () => {
     await browseOnPiGarage();
     gone = true;
     leave();
-    await vi.waitFor(() => expect([...nodeBoxIn(shareDialog()).options].map((o) => o.text)).not.toContain("pi-garage"));
+    await vi.waitFor(() => expect([...nodeBoxIn(networkFolderDialog()).options].map((o) => o.text)).not.toContain("pi-garage"));
     expect(shownFolder()).toBe("/");
     await fireEvent.click(pickerButton(/^srv/));
     expect(await within(picker()).findByText("that node left")).toBeTruthy();
@@ -562,9 +562,9 @@ describe("Storage", () => {
     expect(within(picker()).getByText("First 1000 folders")).toBeTruthy();
   });
 
-  it("removes a share once asked", async () => {
-    const remove = vi.fn((_req: SharesServiceRemoveRequest) => ({}));
-    renderStorage(create(WorkloadsViewSchema, { shares: [MEDIA] }), { remove });
+  it("removes a network folder once asked", async () => {
+    const remove = vi.fn((_req: NetworkFoldersServiceRemoveRequest) => ({}));
+    renderStorage(create(WorkloadsViewSchema, { networkFolders: [MEDIA] }), { remove });
     await fireEvent.click(await screen.findByRole("button", { name: "Remove Media" }));
     expect(within(dialog()).getByText("Files in the folder stay")).toBeTruthy();
     await fireEvent.click(within(dialog()).getByRole("button", { name: "Remove" }));

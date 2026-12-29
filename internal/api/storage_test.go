@@ -34,7 +34,7 @@ func localFile(paths ...string) string {
 	var b strings.Builder
 	b.WriteString("[Homestead]\n")
 	for _, p := range paths {
-		b.WriteString("Local=" + p + "\n")
+		b.WriteString("LocalFolder=" + p + "\n")
 	}
 	b.WriteString("\n[Container]\nImage=docker.io/library/busybox:1.37\n")
 	return b.String()
@@ -116,7 +116,7 @@ func TestFieldsCarryLocal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := made.GetFile(); !strings.Contains(got, "Local=/data\nLocal=/data/db\n") {
+	if got := made.GetFile(); !strings.Contains(got, "LocalFolder=/data\nLocalFolder=/data/db\n") {
 		t.Errorf("FileFromFields = %q, want the Local lines", got)
 	}
 }

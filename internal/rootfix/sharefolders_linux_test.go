@@ -98,7 +98,7 @@ func mounted(t *testing.T, point string, args ...string) {
 	t.Cleanup(func() { asRoot(t, "", "umount", point) })
 }
 
-// The fix's grant on a share's folder that another account owns, mode
+// The fix's grant on a network folder that another account owns, mode
 // 0755, as a media folder an app's account writes, as root: the test's
 // account, which stands for Homestead's, can then write there, in the
 // files there already too; a file it makes stays the folder owner's to
@@ -133,7 +133,7 @@ func TestGrantGivesWriteAccess(t *testing.T) {
 		t.Errorf("the grant left %+v, want %+v", left, want)
 	}
 	if err := storage.FolderAccess("hub1", folder, nil, false); err != nil {
-		t.Errorf("FolderAccess after the grant = %v; want the share's folder usable", err)
+		t.Errorf("FolderAccess after the grant = %v; want the network folder usable", err)
 	}
 	for _, path := range []string{filepath.Join(folder, "films", "old"), filepath.Join(folder, "z-last")} {
 		if err := appendTo(path, "the account's\n"); err != nil {

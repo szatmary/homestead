@@ -59,11 +59,11 @@ type Policy struct {
 	// decide or to know, so only the leader can serve it: a node that does not lead
 	// forwards it (Forwarder).
 	Mutates bool
-	// MakesToken says the call issues an API token, or adds an SSH key, so it is refused while
-	// the cluster is open, not allowed as every other call is then: setting
-	// the first password revokes no token, so one made while anyone could
-	// make it would outlive the open time (controller's ruling). A session,
-	// the other credential, needs Login, and so a password.
+	// MakesToken says the call issues an API token, or adds an SSH key, so it is
+	// refused while the cluster is open, not allowed as every other call is then:
+	// setting the first password revokes no token, so one made while anyone could
+	// make it would outlive the open time (controller's ruling). A session, the
+	// other credential, needs Login, and so a password.
 	MakesToken bool
 }
 
@@ -106,9 +106,9 @@ var Policies = map[string]Policy{
 	pbconnect.SecretsServiceDeleteProcedure:    {Access: AccessWrite, Mutates: true},
 	pbconnect.SecretsServiceListNamesProcedure: {Access: AccessRead},
 
-	pbconnect.SharesServiceSaveProcedure:   {Access: AccessWrite, Mutates: true},
-	pbconnect.SharesServiceRemoveProcedure: {Access: AccessWrite, Mutates: true},
-	pbconnect.SharesServiceBrowseProcedure: {Access: AccessWrite},
+	pbconnect.NetworkFoldersServiceSaveProcedure:   {Access: AccessWrite, Mutates: true},
+	pbconnect.NetworkFoldersServiceRemoveProcedure: {Access: AccessWrite, Mutates: true},
+	pbconnect.NetworkFoldersServiceBrowseProcedure: {Access: AccessWrite},
 
 	// The registry's copy in charge takes an image's deletion from any node
 	// that holds the store: it changes the registry's folder, not the store.

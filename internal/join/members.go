@@ -26,11 +26,11 @@ import (
 // and keeps it in members.json. Peers' addresses are kept apart, in
 // peers.json, by every member.
 
-// Members streams the member list to the calling node: see peer.proto. Only
-// a node that holds a store serves it; it must be served behind
-// transport.RequireNode. It sends the list when the call begins and again
-// after every change to a node, workload, assignment, erase, share, synced or
-// secret record, and checks before each send that the caller is still an
+// Members streams the member list to the calling node: see peer.proto. Only a
+// node that holds a store serves it; it must be served behind
+// transport.RequireNode. It sends the list when the call begins and again after
+// every change to a node, workload, assignment, erase, share, cluster-folders
+// or secret record, and checks before each send that the caller is still an
 // approved member.
 func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbconnect.PeerServiceMembersServerStream) error {
 	caller, ok := transport.NodeFromContext(ctx)
@@ -56,7 +56,7 @@ func (s *Server) Members(ctx context.Context, _ *pb.MembersRequest, stream pbcon
 
 // listKinds holds the kinds of record whose change calls for the member list
 // again: a secret's, for the value IDs the list carries, and a setting's.
-var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true, store.KindShare: true, store.KindSynced: true, store.KindSecret: true, store.KindSetting: true}
+var listKinds = map[store.Kind]bool{store.KindNode: true, store.KindWorkload: true, store.KindAssignment: true, store.KindErase: true, store.KindShare: true, store.KindClusterFolders: true, store.KindSecret: true, store.KindSetting: true}
 
 // listChanged waits until stored announces a change to a record of
 // listKinds, and takes every other change announced by then: the next list
@@ -89,7 +89,7 @@ func listChanged(ctx context.Context, stored <-chan store.Record) error {
 
 // memberList returns the member list as caller is sent it: every APPROVED
 // and REMOVED node record in this node's store, and every live workload,
-// assignment, erase, share and synced record, with their stamps, and the
+// assignment, erase, share and cluster-folders record, with their stamps, and the
 // value IDs of the secrets caller's containers name (secretValueIDs). A
 // caller whose own record is not among them as APPROVED is refused with
 // PermissionDenied.
@@ -142,12 +142,12 @@ func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	for _, r := range shares {
 		list.Shares = append(list.Shares, replication.ToProto(r))
 	}
-	synced, err := s.d.Store().List(store.KindSynced)
+	clusterFolders, err := s.d.Store().List(store.KindClusterFolders)
 	if err != nil {
 		return nil, storeError(err)
 	}
-	for _, r := range synced {
-		list.Synced = append(list.Synced, replication.ToProto(r))
+	for _, r := range clusterFolders {
+		list.ClusterFolders = append(list.ClusterFolders, replication.ToProto(r))
 	}
 	if !approved {
 		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Sprintf(
@@ -212,15 +212,15 @@ type MemberList struct {
 	Erase []store.Record
 	// Shares are the live share records the list carried, with their
 	// stamps, in the order they were carried: the shares of the worker's
-	// containers' Remote folders, and of those it serves, and what a worker
+	// containers' Network folders, and of those it serves, and what a worker
 	// that becomes leader-eligible seeds its store with.
 	Shares []store.Record
-	// Synced are the live synced records the list carried, with their
-	// stamps, in the order they were carried: which node's copy is in
-	// charge of the Synced folders of each container, which the worker's
-	// containers mount them from, and what a worker that becomes
-	// leader-eligible seeds its store with.
-	Synced []store.Record
+	// ClusterFolders are the live cluster-folders records the list carried, with
+	// their stamps, in the order they were carried: which node's copy is in charge
+	// of the Cluster folders of each container, which the worker's containers
+	// mount them from, and what a worker that becomes leader-eligible seeds its
+	// store with.
+	ClusterFolders []store.Record
 	// SecretValueIDs are the value IDs of the secrets that the worker's own
 	// containers name, by name: which Podman secret each container's file
 	// names. The worker asks for a value when it needs one (SecretValue).
@@ -310,7 +310,7 @@ func applyLists(self uuid.UUID, stream pbconnect.PeerServiceMembersClientStream,
 
 // checkList checks msg, a member list sent to node self: it must hold live
 // node records that records.Check accepts, each APPROVED or REMOVED, and
-// self's as APPROVED, live workload, assignment, erase, share and synced
+// self's as APPROVED, live workload, assignment, erase, share and cluster-folders
 // records that records.Check accepts, and value IDs that
 // checkSecretValueIDs accepts.
 func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
@@ -342,7 +342,7 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 	if err != nil {
 		return MemberList{}, err
 	}
-	synced, err := checkListed(store.KindSynced, msg.GetSynced())
+	clusterFolders, err := checkListed(store.KindClusterFolders, msg.GetClusterFolders())
 	if err != nil {
 		return MemberList{}, err
 	}
@@ -363,7 +363,7 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 			return MemberList{}, fmt.Errorf("join: the member list's %s: %w", p.Name, err)
 		}
 	}
-	return MemberList{Settings: settings, Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, Synced: synced, SecretValueIDs: valueIDs}, nil
+	return MemberList{Settings: settings, Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, ClusterFolders: clusterFolders, SecretValueIDs: valueIDs}, nil
 }
 
 // checkSecretValueIDs returns the value IDs a member list carries, by

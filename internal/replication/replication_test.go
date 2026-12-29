@@ -142,7 +142,7 @@ func (peerService) Leave(context.Context, *pb.LeaveRequest) (*pb.LeaveResponse, 
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests serve no leaving")
 }
 
-func (peerService) MoveSyncedOff(context.Context, *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
+func (peerService) MoveClusterFoldersOff(context.Context, *pb.MoveClusterFoldersOffRequest) (*pb.MoveClusterFoldersOffResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests move no containers")
 }
 

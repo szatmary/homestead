@@ -1,59 +1,59 @@
-<!-- Adds a share, or edits one (public.proto, SharesService.Save): a name,
+<!-- Adds a network folder, or edits one (public.proto, NetworkFoldersService.Save): a name,
      a node, a folder on that node, which the node checks before the
-     cluster saves the share, and whether it is read only. A new share
-     starts with no node chosen, and an edit of a share whose node is no
+     cluster saves the network folder, and whether it is read only. A new network folder
+     starts with no node chosen, and an edit of a network folder whose node is no
      longer a member shows that node, greyed: either way Save waits for a
      member node. Browse picks the folder on the node chosen, once it is
      online (FolderPicker). A folder picked that Homestead can't write in
-     says, under the folder, what a writable share of it needs, while it
-     is the folder and the share isn't read only. -->
+     says, under the folder, what a writable network folder of it needs, while it
+     is the folder and the network folder isn't read only. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { untrack } from "svelte";
-  import type { Share, SharesService } from "../gen/homestead/v1/public_pb";
+  import type { NetworkFolder, NetworkFoldersService } from "../gen/homestead/v1/public_pb";
   import { Call } from "../lib/call.svelte";
-  import { SHARE_SAVE } from "../lib/outcomes";
-  import { shareNode } from "../lib/shares";
+  import { NETWORK_FOLDER_SAVE } from "../lib/outcomes";
+  import { networkFolderNode } from "../lib/networkfolders";
   import type { HeldNode } from "../lib/state.svelte";
   import CallDialog from "./CallDialog.svelte";
   import FolderPicker from "./FolderPicker.svelte";
 
   let {
-    share,
+    networkFolder,
     approved,
-    shares,
+    networkFolders,
     onclose,
   }: {
-    share: Share | null;
-    // The nodes a share's folder may be on, by name.
+    networkFolder: NetworkFolder | null;
+    // The nodes a network folder may be on, by name.
     approved: readonly HeldNode[];
-    shares: Client<typeof SharesService>;
+    networkFolders: Client<typeof NetworkFoldersService>;
     onclose: () => void;
   } = $props();
 
   const uid = $props.id();
-  const call = new Call(SHARE_SAVE);
+  const call = new Call(NETWORK_FOLDER_SAVE);
   let frame: ReturnType<typeof CallDialog>;
-  // The dialog opens on the share it edits, and the user changes the copy.
+  // The dialog opens on the network folder it edits, and the user changes the copy.
   let fields = $state(
     untrack(() => ({
-      name: share?.name ?? "",
-      nodeId: share?.nodeId ?? "",
-      path: share?.path ?? "",
-      readOnly: share?.readOnly ?? false,
+      name: networkFolder?.name ?? "",
+      nodeId: networkFolder?.nodeId ?? "",
+      path: networkFolder?.path ?? "",
+      readOnly: networkFolder?.readOnly ?? false,
     })),
   );
-  // The share the dialog edits, if its node is not a member.
-  const gone = $derived(share !== null && !approved.some((n) => n.id === share.nodeId) ? share : null);
+  // The network folder the dialog edits, if its node is not a member.
+  const gone = $derived(networkFolder !== null && !approved.some((n) => n.id === networkFolder.nodeId) ? networkFolder : null);
   // The member node chosen, if one is.
   const member = $derived(approved.find((n) => n.id === fields.nodeId));
   // The node the folder picker is open for, which stays its node until it
   // closes.
   let browsing = $state<HeldNode | null>(null);
   // The folder last picked, on its node, if Homestead can't write in it,
-  // with what a writable share of it needs, in a few words.
+  // with what a writable network folder of it needs, in a few words.
   let picked = $state<{ nodeId: string; path: string; needs: string } | null>(null);
-  // What the share needs, while it is writable, of a folder picked that
+  // What the network folder needs, while it is writable, of a folder picked that
   // Homestead can't write in, if it is the folder; "" otherwise.
   const needs = $derived(
     picked !== null && picked.nodeId === fields.nodeId && picked.path === fields.path && !fields.readOnly
@@ -62,7 +62,7 @@
   );
 
   // Takes path, the folder picked on node nodeId, with writeProblem, what a
-  // writable share of it needs, empty if Homestead can write in it.
+  // writable network folder of it needs, empty if Homestead can write in it.
   function pick(nodeId: string, path: string, writeProblem: string): void {
     fields.path = path;
     picked = writeProblem === "" ? null : { nodeId, path, needs: writeProblem };
@@ -71,7 +71,7 @@
   function submit(event: SubmitEvent): void {
     event.preventDefault();
     void call.run(
-      () => shares.save({ id: share?.id ?? "", ...fields }),
+      () => networkFolders.save({ id: networkFolder?.id ?? "", ...fields }),
       () => frame.close(),
     );
   }
@@ -79,7 +79,7 @@
 
 <CallDialog bind:this={frame} {call} {onclose}>
   {#snippet title()}
-    {#if share}Edit <bdi>{share.name}</bdi>{:else}Add a share{/if}
+    {#if networkFolder}Edit <bdi>{networkFolder.name}</bdi>{:else}Add a network folder{/if}
   {/snippet}
 
   <form id="{uid}-form" onsubmit={submit} novalidate>
@@ -87,9 +87,9 @@
     <input id="{uid}-name" bind:value={fields.name} placeholder="Media" disabled={call.running} />
     <label for="{uid}-node">Node</label>
     <select id="{uid}-node" bind:value={fields.nodeId} disabled={call.running}>
-      {#if share === null}<option value="" disabled>Choose a node</option>{/if}
+      {#if networkFolder === null}<option value="" disabled>Choose a node</option>{/if}
       {#each approved as n (n.id)}<option value={n.id}>{n.name}</option>{/each}
-      {#if gone}<option value={gone.nodeId} disabled>{shareNode(gone)}</option>{/if}
+      {#if gone}<option value={gone.nodeId} disabled>{networkFolderNode(gone)}</option>{/if}
     </select>
     <label for="{uid}-path">Folder on that node</label>
     <div class="folder">
@@ -127,7 +127,7 @@
     nodeId={node.id}
     nodeName={node.name}
     start={fields.path}
-    {shares}
+    {networkFolders}
     onchoose={(path, writeProblem) => pick(node.id, path, writeProblem)}
     onclose={() => (browsing = null)}
   />

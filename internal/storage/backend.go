@@ -22,7 +22,7 @@ import (
 // MaxCallBytes is the most bytes of data one call carries: a READ answers
 // at most this many, and a WRITE carries no more, as the kernel asks a FUSE
 // file system for at most 1 MiB at a time. A larger READ or WRITE is
-// refused with EINVAL: a Synced folder logs each WRITE whole, and its log
+// refused with EINVAL: a Cluster folder logs each WRITE whole, and its log
 // keeps no call over 4 MiB (maxMirrorRecordBytes), so a larger one would
 // break the folder rather than fail alone.
 const MaxCallBytes = 1 << 20
@@ -417,15 +417,15 @@ func (f *folder) keep(file *os.File, flags *pb.FileOpenFlags) (uint64, *openFile
 	return f.files.keep(kept), kept, nil
 }
 
-// fileMode is the os.FileMode of mode bits for a file, or a folder if dir,
-// but setuid, and setgid on a file, which a folder never gives: a file made
-// setuid or setgid in a share's folder would run as the homestead account,
-// or its group, for anyone on the node who can reach it. A folder keeps the
-// setgid asked for, which runs nothing: it gives what is made in it the
-// folder's group, and apps that share a folder among their accounts check
-// for it (a git server's repositories are 2770). Through a mount, which is nosuid,
-// a file's setuid or setgid does nothing. os.Root and os.File spell sticky
-// and setgid with bits of their own.
+// fileMode is the os.FileMode of mode bits for a file, or a folder if dir, but
+// setuid, and setgid on a file, which a folder never gives: a file made setuid
+// or setgid in a share's folder would run as the homestead account, or its
+// group, for anyone on the node who can reach it. A folder keeps the setgid
+// asked for, which runs nothing: it gives what is made in it the folder's
+// group, and apps that share a folder among their accounts check for it (a git
+// server's repositories are 2770). Through a mount, which is nosuid, a file's
+// setuid or setgid does nothing. os.Root and os.File spell sticky and setgid
+// with bits of their own.
 func fileMode(mode uint32, dir bool) os.FileMode {
 	m := os.FileMode(mode & 0o777)
 	if mode&syscall.S_ISVTX != 0 {

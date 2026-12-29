@@ -135,11 +135,11 @@ func TestResumeKeepsFlags(t *testing.T) {
 	s := newShareTest(t)
 	r, _ := s.openRemote(t)
 	appended := create(t, r, "log", &pb.FileOpenFlags{Write: true, Append: true, Truncate: true, Exclusive: true})
-	synced := create(t, r, "db", &pb.FileOpenFlags{Write: true, Sync: true, Truncate: true})
+	clusterFolders := create(t, r, "db", &pb.FileOpenFlags{Write: true, Sync: true, Truncate: true})
 	dsynced := create(t, r, "wal", &pb.FileOpenFlags{Write: true, Dsync: true})
 	read := mustCall(t, r, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_OPEN, Path: "db", Flags: &pb.FileOpenFlags{}}).GetHandle()
 	mustCall(t, r, writeAt(appended, 0, "one "))
-	mustCall(t, r, writeAt(synced, 0, "kept"))
+	mustCall(t, r, writeAt(clusterFolders, 0, "kept"))
 	s.restart(t, s.media())
 	mustCall(t, r, writeAt(appended, 0, "two"))
 	wantInFolder(t, s.folder, "log", "one two")
@@ -153,7 +153,7 @@ func TestResumeKeepsFlags(t *testing.T) {
 		want int
 	}{
 		"append": {appended, os.O_RDWR | os.O_APPEND},
-		"sync":   {synced, os.O_RDWR | os.O_SYNC},
+		"sync":   {clusterFolders, os.O_RDWR | os.O_SYNC},
 		"dsync":  {dsynced, os.O_RDWR | syscall.O_DSYNC},
 		"read":   {read, os.O_RDONLY},
 	} {
@@ -284,21 +284,21 @@ func TestResumeOtherFolderBreaks(t *testing.T) {
 	}
 }
 
-// A Synced folder's session is resumed with the copy in charge opened
+// A Cluster folder's session is resumed with the copy in charge opened
 // anew, at the same generation; one of another breaks the share.
-func TestResumeSyncedFolder(t *testing.T) {
+func TestResumeClusterFolder(t *testing.T) {
 	s := newShareTest(t)
 	open := func(generation uint64) (*CopyInCharge, ShareView) {
 		t.Helper()
-		if err := os.MkdirAll(nodefiles.SyncedDir(s.hub.dir, "app1"), 0o700); err != nil {
+		if err := os.MkdirAll(nodefiles.ClusterFoldersDir(s.hub.dir, "app1"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		c, err := OpenCopyInCharge(s.hub.dir, "app1", "/data", &pb.StorageSynced{Generation: generation, OwnerId: s.hub.id.String()},
+		c, err := OpenCopyInCharge(s.hub.dir, "app1", "/data", &pb.StorageClusterFolder{Generation: generation, OwnerId: s.hub.id.String()},
 			s.hub.h3Client(), context.Background(), clock.Real(), slog.New(slog.DiscardHandler), func() {})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return c, ShareView{mediaID: {Synced: c, Callers: []uuid.UUID{s.a.id}}}
+		return c, ShareView{mediaID: {Cluster: c, Callers: []uuid.UUID{s.a.id}}}
 	}
 	replace := func(old *CopyInCharge, generation uint64) *CopyInCharge {
 		t.Helper()
@@ -318,7 +318,7 @@ func TestResumeSyncedFolder(t *testing.T) {
 	mustCall(t, r, writeAt(fh, 0, "one "))
 	c = replace(c, 1)
 	mustCall(t, r, writeAt(fh, 0, "two"))
-	wantInFolder(t, nodefiles.SyncedFolder(s.hub.dir, "app1", "/data"), "log", "one two")
+	wantInFolder(t, nodefiles.ClusterFolder(s.hub.dir, "app1", "/data"), "log", "one two")
 	wantWorking(t, r, breaks)
 
 	c = replace(c, 2)
@@ -571,7 +571,7 @@ func TestResumeRefusedFolderBreaks(t *testing.T) {
 	wantBroken(t, r, breaks, "no such folder on hub1")
 }
 
-// A share no longer wanted, as one whose Synced folder moved to another
+// A share no longer wanted, as one whose Cluster folder moved to another
 // copy in charge, isn't resumed: its calls fail at once, whether its session
 // ended before or after, so that its containers stop.
 func TestShareLeftIsNotResumed(t *testing.T) {

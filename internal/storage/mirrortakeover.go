@@ -18,7 +18,7 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// A new owner's start: as a Synced folder's copy in charge opens on a node
+// A new owner's start: as a Cluster folder's copy in charge opens on a node
 // of its list other than the one that owned the folder at the generation
 // before, the new owner's copy first takes what the previous owner's copy
 // has that it lacks (takeOver): the calls of the previous owner's log after
@@ -28,7 +28,7 @@ import (
 // charge has let go of the copy: the new owner waits while it hasn't, as
 // while that copy closes and its senders drain.
 //
-// Only a previous owner the cluster counts gone (StorageSynced.
+// Only a previous owner the cluster counts gone (StorageClusterFolder.
 // previous_gone) is passed over: the copy starts as it is, and what that
 // node wrote past the copy's position is lost (the spec's split brain).
 // Any other failure, of that node or of this one, as a dial, a dropped
@@ -37,7 +37,7 @@ import (
 // where the next try begins. A copy that a comparison left partial never
 // starts.
 
-// waitError is an error of a Synced folder's start that the mount waits
+// waitError is an error of a Cluster folder's start that the mount waits
 // out, and tries again after: detail says what for, in a few words.
 type waitError struct {
 	detail string
@@ -52,16 +52,16 @@ func (e *waitError) Unwrap() error { return e.err }
 // opened before the copy's position: the copy is compared instead.
 var errNotApplied = errors.New("storage: the copy can't take the previous owner's call")
 
-// takeOver brings this node's copy of the Synced folder key, which files
+// takeOver brings this node's copy of the Cluster folder key, which files
 // serves, and whose position place holds as pos, up to the copy of the
-// previous owner synced names, through h, until ctx ends (see above),
+// previous owner clusterFolder names, through h, until ctx ends (see above),
 // keeping time by clk. It returns the copy's position then.
-func takeOver(ctx context.Context, h *http.Client, files *folder, place *positionFile, pos copyPosition, key mirrorKey, synced *pb.StorageSynced, clk clock.Clock, logger *slog.Logger) (copyPosition, error) {
-	previous := synced.GetPrevious()
+func takeOver(ctx context.Context, h *http.Client, files *folder, place *positionFile, pos copyPosition, key mirrorKey, clusterFolder *pb.StorageClusterFolder, clk clock.Clock, logger *slog.Logger) (copyPosition, error) {
+	previous := clusterFolder.GetPrevious()
 	node, name := uuid.MustParse(previous.GetNodeId()), previous.GetNodeName()
-	if synced.GetPreviousGone() {
+	if clusterFolder.GetPreviousGone() {
 		if pos.state != copyPartial {
-			logger.Warn("storage: a Synced folder starts on this node's copy: the cluster counts its previous owner gone, and what it wrote past the copy's position is lost",
+			logger.Warn("storage: a Cluster folder starts on this node's copy: the cluster counts its previous owner gone, and what it wrote past the copy's position is lost",
 				"node", node, "applied", pos.seq, "differs", pos.state.differs())
 		}
 		return pos, nil
@@ -72,17 +72,17 @@ func takeOver(ctx context.Context, h *http.Client, files *folder, place *positio
 	from := newMirrorClient(h, "https://"+previous.GetAddress())
 	ctx = transport.WithPeer(ctx, node)
 	if pos.held() && pos.state == copyClean {
-		next, err := takeLog(ctx, from, files, place, pos, key, synced.GetGeneration())
+		next, err := takeLog(ctx, from, files, place, pos, key, clusterFolder.GetGeneration())
 		if err == nil {
 			return next, nil
 		}
 		if code, answered := answer(err); !errors.Is(err, errNotApplied) && (!answered || code != connect.CodeFailedPrecondition) {
 			return next, previousFailed(node, name, err)
 		}
-		logger.Info("storage: a Synced folder's copy compares itself with its previous owner's, whose log can't bring it up to date", "node", node, "why", err)
+		logger.Info("storage: a Cluster folder's copy compares itself with its previous owner's, whose log can't bring it up to date", "node", node, "why", err)
 		pos = next
 	}
-	next, err := compareWith(ctx, from, files, place, pos, key, synced.GetGeneration(), clk, logger)
+	next, err := compareWith(ctx, from, files, place, pos, key, clusterFolder.GetGeneration(), clk, logger)
 	if err != nil {
 		return next, previousFailed(node, name, err)
 	}
@@ -191,7 +191,7 @@ func compareWith(ctx context.Context, from pbconnect.MirrorServiceClient, files 
 	return next, place.save(next)
 }
 
-// Log streams the calls of this node's log of a Synced folder, as
+// Log streams the calls of this node's log of a Cluster folder, as
 // peer.proto states. The copy's position file is held, shared, as the log
 // is read: no copy in charge opens the copy meanwhile.
 func (s *MirrorServer) Log(ctx context.Context, req *pb.MirrorServiceLogRequest, stream pbconnect.MirrorServiceLogServerStream) error {
@@ -206,7 +206,7 @@ func (s *MirrorServer) Log(ctx context.Context, req *pb.MirrorServiceLogRequest,
 	refuse := func(format string, args ...any) error {
 		return connect.Errorf(connect.CodeFailedPrecondition, "storage: this node's copy of %s in %s "+format, append([]any{key.folder, key.container}, args...)...)
 	}
-	dir := nodefiles.SyncedLog(s.cfg.Dir, key.container, key.folder)
+	dir := nodefiles.ClusterLog(s.cfg.Dir, key.container, key.folder)
 	err = withPosition(dir, func(pos copyPosition) error {
 		switch {
 		case pos.owner != s.cfg.Self:

@@ -23,7 +23,7 @@ func TestLogSweep(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := bootstrapped(t, fake)
 	logs := serveLogs(t, core)
-	writeSynced(t, core, records.Synced{Name: records.LogsName, Owner: core.ID(), Generation: 1})
+	writeClusterFolders(t, core, records.ClusterFolders{Name: records.LogsName, Owner: core.ID(), Generation: 1})
 	writeWorkload(t, core, "app1", []byte("[Container]\nImage=r.io/x\n")) // its switch is off: its lines stay
 	live := ownerOf(t, core, "app1")
 	earlier := logOwner("app1", live.GetCreated().AsTime().Add(-time.Nanosecond))

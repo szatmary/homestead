@@ -30,12 +30,12 @@ var logStart = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 // app1 is the owner of the logs of a test's container.
 var app1 = &pb.LogOwner{Container: "app1", Created: timestamppb.New(logStart.Add(-time.Hour))}
 
-// logFolder is the logs' Synced folder, as SetSynced names it, as kvFolder
-// names the KV's.
-func logFolder(owner uuid.UUID, generation uint64, copies ...uuid.UUID) *pb.ServicesSynced {
-	return &pb.ServicesSynced{
+// logFolder is the logs' Cluster folder, as SetClusterFolders names it, as
+// kvFolder names the KV's.
+func logFolder(owner uuid.UUID, generation uint64, copies ...uuid.UUID) *pb.ServicesClusterFolder {
+	return &pb.ServicesClusterFolder{
 		Container: records.LogsName, Path: records.LogsFolder,
-		ShareId: records.SyncedShareID(records.LogsName, records.LogsFolder).String(),
+		ShareId: records.ClusterShareID(records.LogsName, records.LogsFolder).String(),
 		Owner:   owner.String(), Generation: generation, Copies: ids(copies),
 		Created: timestamppb.New(records.LogsCreated),
 	}
@@ -51,7 +51,7 @@ func (n *testNode) logService() pbconnect.LogServiceClient {
 func startLogs(t *testing.T) (*testNode, pbconnect.LogServiceClient) {
 	t.Helper()
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
-	a.setSynced(t, logFolder(a.id, 1, a.id))
+	a.setClusterFolders(t, logFolder(a.id, 1, a.id))
 	logs := a.logService()
 	eventually(t, "the logs are served", func() bool {
 		_, err := logs.List(t.Context(), &pb.LogListRequest{})
@@ -99,7 +99,7 @@ func texts(lines []*pb.LogLine) []string {
 
 // logDir is where a's copy keeps owner's lines.
 func (n *testNode) logDir(owner *pb.LogOwner) string {
-	return filepath.Join(nodefiles.SyncedFolder(n.dir, records.LogsName, records.LogsFolder),
+	return filepath.Join(nodefiles.ClusterFolder(n.dir, records.LogsName, records.LogsFolder),
 		owner.GetContainer(), strconv.FormatInt(owner.GetCreated().AsTime().UnixNano(), 10))
 }
 
@@ -549,7 +549,7 @@ func TestLogBadRequests(t *testing.T) {
 func TestLogNotInCharge(t *testing.T) {
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
 	other := uuid.New()
-	a.setSynced(t, logFolder(other, 1, a.id, other))
+	a.setClusterFolders(t, logFolder(other, 1, a.id, other))
 	logs := a.logService()
 	errs := map[string]error{}
 	_, errs["Append"] = logs.Append(t.Context(), &pb.LogAppendRequest{Owner: app1, NodeId: a.id.String(), Lines: []*pb.LogLine{logLine(1, "x")}})

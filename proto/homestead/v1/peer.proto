@@ -60,7 +60,7 @@ service PeerService {
   // so it learns its own priority. Any leader-eligible node serves it, from
   // its own store, to any approved member. The first message carries the list
   // as the responder holds it, and each later one the whole list again, after
-  // a node, workload, assignment, erase, share, synced or secret record
+  // a node, workload, assignment, erase, share, cluster-folders or secret record
   // changes. The list carries the value ID of each secret that the
   // containers assigned to the caller name, as its record holds it, and no
   // value: the caller asks for a value when it needs one (SecretValue).
@@ -97,13 +97,13 @@ service PeerService {
   // identity, from its certificate, is what it asks about: any other node
   // refuses it with FailedPrecondition and a NotLeader detail. A caller
   // already removed is refused as removed. Unless force is set, the leader
-  // first moves the charge of each Synced container whose copy in charge is
+  // first moves the charge of each Cluster container whose copy in charge is
   // the caller's to another copy, as Remove does: one whose charge doesn't
   // move is Aborted, with a NotMoved detail, naming it, and the caller
   // stays.
   rpc Leave(LeaveRequest) returns (LeaveResponse);
 
-  // MoveSyncedOff asks the leader to move the charge of each Synced
+  // MoveClusterFoldersOff asks the leader to move the charge of each Cluster
   // container whose copy in charge is the caller's to another copy, as
   // Leave does first, and answers once each new copy in charge has started
   // in charge. A node that leaves asks it before Leave, as a member still,
@@ -111,7 +111,7 @@ service PeerService {
   // copies in charge (spec §12, "Leaving and removal"). One whose charge
   // doesn't move is Aborted, with a NotMoved detail, naming it; what moved
   // stays where it went. Only the leader answers, as with Leave.
-  rpc MoveSyncedOff(MoveSyncedOffRequest) returns (MoveSyncedOffResponse);
+  rpc MoveClusterFoldersOff(MoveClusterFoldersOffRequest) returns (MoveClusterFoldersOffResponse);
 
   // IssueSetupCode issues a new setup code, replacing any earlier one, with
   // which the admin sets a new password at the web page's setup form (spec
@@ -188,14 +188,14 @@ service PeerService {
   rpc RecipePushed(RecipePushedRequest) returns (RecipePushedResponse);
 }
 
-// MirrorService is how the owner of a Synced folder, the node whose copy is
+// MirrorService is how the owner of a Cluster folder, the node whose copy is
 // in charge, keeps the copies of the other nodes of its list the same as its
-// own (StorageSynced). The services serve it, and call it, through their
+// own (StorageClusterFolder). The services serve it, and call it, through their
 // daemon: like PeerService, it is called by cluster nodes only, behind
 // transport.RequireNode, over QUIC (HTTP/3). Its streams are compressed with
 // zstd, which both ends register as connect compression "zstd".
 service MirrorService {
-  // Apply streams the changing calls of one Synced folder's log, in order,
+  // Apply streams the changing calls of one Cluster folder's log, in order,
   // from the caller, its owner, to the responder's copy, which applies each
   // through the same backend as the owner's. Every request names the same
   // container and folder; the first, which may carry no call, names the
@@ -219,7 +219,7 @@ service MirrorService {
   //     call that is no changing call; the first request
   //     names no log, or no log number
   //   the caller is not the container's owner                PermissionDenied
-  //   this node keeps no copy of that Synced folder          NotFound
+  //   this node keeps no copy of that Cluster folder          NotFound
   //   the copy differs from the owner's; a call's            FailedPrecondition
   //     generation isn't the current one, or a call
   //     doesn't follow the copy's position
@@ -236,7 +236,7 @@ service MirrorService {
   // owner's stream from the call after.
   rpc Apply(stream MirrorServiceApplyRequest) returns (stream MirrorServiceApplyResponse);
 
-  // Listing streams every entry of the responder's copy of one Synced
+  // Listing streams every entry of the responder's copy of one Cluster
   // folder (MirrorEntry): the folder itself first, then each folder before
   // what it holds. The copy is the responder's own, as the folder's owner,
   // or one it keeps for the owner, which a new owner takes over from. It is
@@ -252,7 +252,7 @@ service MirrorService {
   //
   //   Refusal                                                Code
   //   the caller is no node of the container's list          PermissionDenied
-  //   this node keeps no copy of that Synced folder, or a    NotFound
+  //   this node keeps no copy of that Cluster folder, or a    NotFound
   //     file is no longer there
   //   a path isn't a clean path in the folder, or a block    InvalidArgument
   //     is past what a file can hold
@@ -276,7 +276,7 @@ service MirrorService {
   // Hold answers with its position, holds nothing, and ends.
   rpc Hold(MirrorServiceHoldRequest) returns (stream MirrorServiceHoldResponse);
 
-  // Log streams the calls of the responder's log of one Synced folder after
+  // Log streams the calls of the responder's log of one Cluster folder after
   // `after`, the position of the caller's copy, which holds that log's
   // calls up to there: as a new owner takes them from the folder's owner
   // before it, the responder, before it starts. The log is the responder's
@@ -285,7 +285,7 @@ service MirrorService {
   //
   //   Refusal                                                Code
   //   the caller is no node of the container's list          PermissionDenied
-  //   this node keeps no copy of that Synced folder          NotFound
+  //   this node keeps no copy of that Cluster folder          NotFound
   //   the copy holds no log of this node's, or another log   FailedPrecondition
   //     than `after` names, or wasn't saved clean; the log
   //     no longer keeps the call after `after`: the caller
@@ -301,7 +301,7 @@ message MirrorServiceApplyRequest {
   string folder = 2; // the folder's path in the container
   repeated MirrorOp ops = 3; // in order of sequence
   // The first request's alone:
-  uint64 generation = 4; // the folder's generation (SyncedRecord), as the caller owns it
+  uint64 generation = 4; // the folder's generation (ClusterFoldersRecord), as the caller owns it
   bytes log_id = 5; // the ID of the caller's log, 16 bytes: a new log, as one begun after its owner stopped unsynced, has a new ID
   bool from_empty = 6; // the log began on an empty copy: an empty copy that takes it from its first call is the owner's
   uint64 log_number = 7; // the number of the caller's log: 1 for its first of the generation, and one more for each it begins after
@@ -374,9 +374,9 @@ message LeaveRequest {
 
 message LeaveResponse {}
 
-message MoveSyncedOffRequest {}
+message MoveClusterFoldersOffRequest {}
 
-message MoveSyncedOffResponse {}
+message MoveClusterFoldersOffResponse {}
 
 message IssueSetupCodeRequest {}
 
@@ -412,7 +412,7 @@ message MembersResponse {
   repeated Record erase = 5; // live erase records
   reserved 6;
   repeated Record shares = 7; // live share records
-  repeated Record synced = 8; // live synced records
+  repeated Record cluster_folders = 8; // live cluster-folders records
   reserved 9;
   reserved "secret_values";
   repeated SecretValueID secret_value_ids = 10; // the value ID of each secret the caller's containers name that a record has, ordered by name, each once
@@ -554,7 +554,7 @@ message Heartbeat {
   // field.
   repeated Device devices = 16;
   repeated HeartbeatShare shares = 17; // the shares the sender's containers use that it can't use now, and those on it whose folders can't be used as the shares need; empty from a daemon built before this field
-  repeated HeartbeatMirror mirrors = 18; // the copies of Synced folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
+  repeated HeartbeatMirror mirrors = 18; // the copies of Cluster folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
   // How long the sender's services haven't answered its daemon: since their
   // last answer, or since it began asking them, if they haven't since.
   // Unset on a node that asks none, a worker, and from a daemon built
@@ -562,7 +562,7 @@ message Heartbeat {
   google.protobuf.Duration services_silent_for = 19;
 }
 
-// HeartbeatMirror is how far the sender's copy of a Synced folder has come:
+// HeartbeatMirror is how far the sender's copy of a Cluster folder has come:
 // the copy in charge's, the folder's log; any other's, the calls it has
 // applied. Copies order by generation, then log number, then
 // applied, with a copy that holds no call below every copy that holds any,

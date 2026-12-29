@@ -29,7 +29,7 @@ import (
 	"github.com/szatmary/homestead/internal/workload"
 )
 
-// The KV (daemon/kv.go), which the services in charge of its Synced folder
+// The KV (daemon/kv.go), which the services in charge of its Cluster folder
 // serve (services/kv.go), as the daemons reach it: a node's own services,
 // on their port, with their token; or, over the node client, under the
 // services' prefix, the services of the node whose copy is in charge,
@@ -79,7 +79,7 @@ func (c *Cluster) kvFrom(t *testing.T, from, n *Node) pbconnect.KVServiceClient 
 	return pbconnect.NewKVServiceClient(connect.NewClient(connecthttp.NewTransport(client, "https://"+n.addr+"/services")))
 }
 
-// The KV's Synced folder gets a copy in charge on a leader-eligible node as
+// The KV's Cluster folder gets a copy in charge on a leader-eligible node as
 // the cluster starts (kvCluster), which the services of each
 // leader-eligible node keep a copy of, as of the KV's fixed creation; no
 // node can open a session of it, as no container uses it, and no node runs
@@ -93,7 +93,7 @@ func TestTheKVFolderGetsACopyInCharge(t *testing.T) {
 					return p.Container == records.KVName && p.Folder == records.KVFolder
 				})
 			}, n.Name+"'s services keep no copy of the KV's folder")
-			mark, err := os.ReadFile(filepath.Join(nodefiles.SyncedDir(n.services.volume(), records.KVName), ".created"))
+			mark, err := os.ReadFile(filepath.Join(nodefiles.ClusterFoldersDir(n.services.volume(), records.KVName), ".created"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,7 +102,7 @@ func TestTheKVFolderGetsACopyInCharge(t *testing.T) {
 			}
 		}
 		share := storage.NewShareClient(c.h3Client(t, w, a).Client, "https://"+a.addr)
-		_, err := share.Open(transport.WithPeer(t.Context(), a.Core.ID()), &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(records.KVName, records.KVFolder).String()})
+		_, err := share.Open(transport.WithPeer(t.Context(), a.Core.ID()), &pb.ShareServiceOpenRequest{ShareId: records.ClusterShareID(records.KVName, records.KVFolder).String()})
 		if connect.CodeOf(err) != connect.CodeNotFound {
 			t.Errorf("%s's session of the KV's folder = %v, want NotFound: no node mounts it", w.Name, err)
 		}
@@ -165,8 +165,8 @@ func TestAPlannedRemoveMovesTheKVsCharge(t *testing.T) {
 		if err := c.stoppedOnItsOwn(a); !errors.Is(err, daemon.ErrNodeRemoved) {
 			t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
 		}
-		if r, _ := syncedRecord(t, b, records.KVName); r.Owner != b.Core.ID() || r.Previous != a.Core.ID() {
-			t.Fatalf("the KV's synced record is %+v, want its charge moved to %s, off %s", r, b.Name, a.Name)
+		if r, _ := clusterFoldersRecord(t, b, records.KVName); r.Owner != b.Core.ID() || r.Previous != a.Core.ID() {
+			t.Fatalf("the KV's cluster-folders record is %+v, want its charge moved to %s, off %s", r, b.Name, a.Name)
 		}
 		var got *pb.KVGetResponse
 		c.Eventually(func() bool {

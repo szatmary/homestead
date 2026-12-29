@@ -18,12 +18,12 @@ import (
 
 // The image recipes (RecipeService), which the services serve on their
 // port, to calls that carry the token: git repositories (package repos) in
-// the folder repos of their Synced folder, which they read and write in
-// their copy in charge of it (syncedfiles.go, folderfs.go). Only the
+// the folder repos of their Cluster folder, which they read and write in
+// their copy in charge of it (clusterfiles.go, folderfs.go). Only the
 // services in charge of the folder serve them; the others answer
 // Unavailable.
 
-// recipesKey is the recipes' Synced folder.
+// recipesKey is the recipes' Cluster folder.
 var recipesKey = folderKey{container: records.RecipesName, path: records.RecipesFolder}
 
 // repositoriesDir is where the repositories are in it.
@@ -33,9 +33,9 @@ const repositoriesDir = "repos"
 const gitChunk = 64 << 10
 
 // recipeService is RecipeService, served from this node's copy in charge of
-// the recipes' folder, which synced keeps.
+// the recipes' folder, which clusterFolders keeps.
 type recipeService struct {
-	synced *synced
+	clusterFolders *clusterFolders
 
 	mu    sync.Mutex
 	copy  *storage.CopyInCharge // the copy repos serves
@@ -51,7 +51,7 @@ var _ pbconnect.RecipeServiceHandler = (*recipeService)(nil)
 func (s *recipeService) repositories() (*repos.Repos, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	f, err := folderInCharge(s.synced, recipesKey, "recipes")
+	f, err := folderInCharge(s.clusterFolders, recipesKey, "recipes")
 	if err != nil {
 		return nil, err
 	}

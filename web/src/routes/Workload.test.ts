@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
   NodesServiceWatchResponseSchema,
-  SyncedState,
+  ClusterCopyState,
   WorkloadFieldsSchema,
   WorkloadSettingSchema,
   WorkloadsServiceLogsResponseSchema,
@@ -256,26 +256,26 @@ describe("Workload", () => {
     expect(screen.getByText(/^running /).textContent).toBe("running 1 of 2 copies");
   });
 
-  describe("its Synced folders", () => {
-    const { IN_SYNC, BEHIND, CATCHING_UP, DOWN, NOT_SYNCED } = SyncedState;
+  describe("its Cluster folders", () => {
+    const { IN_SYNC, BEHIND, CATCHING_UP, DOWN, NOT_SYNCED } = ClusterCopyState;
     const HUB1 = "1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
     const HUB2 = "2e3d4c5b-6f7a-4b8c-9d0e-1f2a3b4c5d6e";
     const GARAGE = "3f4e5d6c-7a8b-4c9d-8e0f-2a3b4c5d6e7f";
 
-    // The database db, running on the worker pi-garage, with its Synced
+    // The database db, running on the worker pi-garage, with its Cluster
     // folders' copies on the store nodes hub1 and hub2 in the states given,
     // folder by folder.
-    function db(states: Record<string, [SyncedState, SyncedState]>): Workload {
+    function db(states: Record<string, [ClusterCopyState, ClusterCopyState]>): Workload {
       return container("db", IMAGE, [], {
         fields: create(WorkloadFieldsSchema, {
           image: IMAGE,
           copies: 1,
           failover: Failover.MOVE,
           nodes: [GARAGE],
-          synced: Object.keys(states),
+          cluster: Object.keys(states),
         }),
         nodes: [onNode(1, RUNNING, { nodeId: GARAGE, nodeName: "pi-garage" })],
-        synced: Object.entries(states).flatMap(([folder, [hub1, hub2]]) => [
+        clusterCopies: Object.entries(states).flatMap(([folder, [hub1, hub2]]) => [
           { nodeId: HUB1, nodeName: "hub1", folder, state: hub1 },
           { nodeId: HUB2, nodeName: "hub2", folder, state: hub2 },
         ]),
@@ -303,7 +303,7 @@ describe("Workload", () => {
       expect(copies("/config")).toEqual(["hub1 not synced", "hub2 down"]);
     });
 
-    it("says nothing of copies for a container without Synced folders", async () => {
+    it("says nothing of copies for a container without Cluster folders", async () => {
       renderPage(viewOf(container("whoami", IMAGE, [RUNNING])));
       await screen.findByRole("table");
       expect(screen.queryByRole("list", { name: /on each node$/ })).toBeNull();
@@ -631,7 +631,7 @@ describe("Workload", () => {
   });
 
   // The words are the daemon's (internal/daemon/folders.go, storageShare).
-  it.each(["hub1 is offline", "its share's node was removed"])(
+  it.each(["hub1 is offline", "its network folder's node was removed"])(
     "says a copy waits while the node of a share it uses is down: %s",
     async (words) => {
       const w = container("whoami", "traefik/whoami", [], { nodes: [onNode(1, BLOCKED, { detail: words })] });

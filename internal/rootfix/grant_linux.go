@@ -12,7 +12,7 @@ import (
 const RecordDir = "/var/lib/homestead-fix"
 
 // errNoMountID is the failure of a kernel that gives no mount ID, by which
-// the grant tells a bind mount in a share's folder: Linux 5.8 or later
+// the grant tells a bind mount in a network folder: Linux 5.8 or later
 // gives it.
 var errNoMountID = errors.New("the kernel gives no mount ID: Linux 5.8 or later does")
 
@@ -91,7 +91,7 @@ func (f *ShareFolder) Describe(account Account) ([]string, error) {
 // in each one's access ACL, through descriptors alone (walker): run, too,
 // on a file one may run already, and search on a folder. Each folder gets
 // default entries, which what is made there takes as its ACL, whatever the
-// umask of what makes it: the account's, and the share folder's owner's
+// umask of what makes it: the account's, and the network folder's owner's
 // and group's, so each keeps write access to what the others make. Each
 // ACL is merged into what is there: the other entries are kept, and the
 // mask lets the new ones have all they name. It returns what it left as it
@@ -124,7 +124,7 @@ func grantACLs(fd int, e entry, account, owner, group uint32) error {
 // DescribeRevoke is what Revoke does for account, in lines.
 func (f *ShareFolder) DescribeRevoke(account Account) []string {
 	return []string{
-		"remove the ACL entries of " + account.Name + " from " + f.path + " and all in it, but the share folders in it, and search on the folders down to them",
+		"remove the ACL entries of " + account.Name + " from " + f.path + " and all in it, but the network folders in it, and search on the folders down to them",
 		"remove the grant's default entries from its folders, and a default ACL left with no named entry",
 	}
 }
@@ -132,10 +132,10 @@ func (f *ShareFolder) DescribeRevoke(account Account) []string {
 // Revoke takes the entries for account, access and default, out of the
 // ACLs of the folder and all in it, and the other default entries Grant
 // adds (dropDefaults), as Grant walks, through descriptors alone: but for
-// the folders of wanted, the share folders that still need access, and
+// the folders of wanted, the network folders that still need access, and
 // all in them, which keep theirs, and the folders on the way down to
 // them, whose access entry keeps search alone (kept). Every other entry
-// stays. The search stays after those share folders go: no record says
+// stays. The search stays after those network folders go: no record says
 // which folders above them have it. It returns what it left as it was,
 // and the folders of wanted it met in the folder, by their paths in
 // wanted, which keep the access the grant gave them.
@@ -172,7 +172,7 @@ func revokeACLs(fd int, e entry, account, owner, group uint32, above bool) error
 }
 
 // dropDefaults takes the default entries a grant adds, for account, and
-// for owner and group, the share folder's, out of the default ACL of the
+// for owner and group, the network folder's, out of the default ACL of the
 // folder open as fd, if it has the account's; and the default ACL itself,
 // if that leaves it no named entry, so that what is made there gets its
 // mode from the umask again, as before the grant. The cost: an entry for

@@ -16,7 +16,7 @@ import (
 // ones that cannot reach beyond what an unprivileged account may do (spec
 // §7.1). AddCapability and AddDevice are not: each allows one value only
 // (vpnValues), as with CAP_SYS_ADMIN a container could remount a read-only
-// Remote folder writable. Secret= is, as Check reads it
+// Network folder writable. Secret= is, as Check reads it
 // (parseSecret): a secret of the cluster's as a variable or a read-only
 // file, and nothing else.
 var containerKeys = setOf(
@@ -327,7 +327,7 @@ const devSource = "a source under /dev: use Device="
 
 // namedVolume is why a source that is no path, the name of a volume, is
 // refused: a Local folder keeps a container's data instead.
-const namedVolume = "a named volume is not supported: use Local="
+const namedVolume = "a named volume is not supported: use LocalFolder="
 
 // refuseSource returns why src may not be the source of a volume or a bind
 // mount, or "".

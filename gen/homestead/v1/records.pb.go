@@ -910,7 +910,7 @@ func (x *PodmanCheck) GetFix() string {
 
 // SecretRecord is a secret. One of the cluster's own, under "system/", holds
 // its value in sealed; a container's holds value_id, which names the file of
-// its value, sealed, in the KV (the secret store's Synced folder).
+// its value, sealed, in the KV (the secret store's Cluster folder).
 type SecretRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -2016,7 +2016,7 @@ func (x *EraseRecord) GetCreated() *timestamppb.Timestamp {
 	return nil
 }
 
-// ShareRecord is a share that containers' Remote folders name: a folder on
+// ShareRecord is a share that containers' Network folders name: a folder on
 // a node, which that node serves to the containers on any node. It is
 // stored under its ID, a canonical UUID: renaming it changes no container.
 type ShareRecord struct {
@@ -2087,16 +2087,16 @@ func (x *ShareRecord) GetReadOnly() bool {
 	return false
 }
 
-// SyncedRecord is which node writes the Synced folders of a container: its
-// owner, the leader-eligible node whose copy is in charge, from which every
-// other node of its list takes each change to its own copy. It is stored
-// under the container's name, and only the leader writes it, as it puts
-// another node's copy in charge: the generation goes up by one, and previous
-// becomes the old owner. With no record yet, the first owner's generation
-// is 1. A copy applies only the changes of the current generation, sent by
-// the current owner. It stays when its container is removed, so a container
-// made again under the name goes on from the generations its copies know.
-type SyncedRecord struct {
+// ClusterFoldersRecord is which node writes the Cluster folders of a container:
+// its owner, the leader-eligible node whose copy is in charge, from which every
+// other node of its list takes each change to its own copy. It is stored under
+// the container's name, and only the leader writes it, as it puts another
+// node's copy in charge: the generation goes up by one, and previous becomes
+// the old owner. With no record yet, the first owner's generation is 1. A copy
+// applies only the changes of the current generation, sent by the current
+// owner. It stays when its container is removed, so a container made again
+// under the name goes on from the generations its copies know.
+type ClusterFoldersRecord struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Owner         string                 `protobuf:"bytes,1,opt,name=owner,proto3" json:"owner,omitempty"`            // the owner's node ID, canonical UUID text
 	Generation    uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"` // from 1
@@ -2105,20 +2105,20 @@ type SyncedRecord struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SyncedRecord) Reset() {
-	*x = SyncedRecord{}
+func (x *ClusterFoldersRecord) Reset() {
+	*x = ClusterFoldersRecord{}
 	mi := &file_homestead_v1_records_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SyncedRecord) String() string {
+func (x *ClusterFoldersRecord) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SyncedRecord) ProtoMessage() {}
+func (*ClusterFoldersRecord) ProtoMessage() {}
 
-func (x *SyncedRecord) ProtoReflect() protoreflect.Message {
+func (x *ClusterFoldersRecord) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_records_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2130,26 +2130,26 @@ func (x *SyncedRecord) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SyncedRecord.ProtoReflect.Descriptor instead.
-func (*SyncedRecord) Descriptor() ([]byte, []int) {
+// Deprecated: Use ClusterFoldersRecord.ProtoReflect.Descriptor instead.
+func (*ClusterFoldersRecord) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{20}
 }
 
-func (x *SyncedRecord) GetOwner() string {
+func (x *ClusterFoldersRecord) GetOwner() string {
 	if x != nil {
 		return x.Owner
 	}
 	return ""
 }
 
-func (x *SyncedRecord) GetGeneration() uint64 {
+func (x *ClusterFoldersRecord) GetGeneration() uint64 {
 	if x != nil {
 		return x.Generation
 	}
 	return 0
 }
 
-func (x *SyncedRecord) GetPrevious() string {
+func (x *ClusterFoldersRecord) GetPrevious() string {
 	if x != nil {
 		return x.Previous
 	}
@@ -2545,8 +2545,8 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
 	"\anode_id\x18\a \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04path\x18\b \x01(\tR\x04path\x12\x1b\n" +
-	"\tread_only\x18\t \x01(\bR\breadOnlyJ\x04\b\x02\x10\aR\amachineR\x05shareR\x04userR\bpasswordR\vdata_key_id\"`\n" +
-	"\fSyncedRecord\x12\x14\n" +
+	"\tread_only\x18\t \x01(\bR\breadOnlyJ\x04\b\x02\x10\aR\amachineR\x05shareR\x04userR\bpasswordR\vdata_key_id\"h\n" +
+	"\x14ClusterFoldersRecord\x12\x14\n" +
 	"\x05owner\x18\x01 \x01(\tR\x05owner\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\x04R\n" +
@@ -2670,7 +2670,7 @@ var file_homestead_v1_records_proto_goTypes = []any{
 	(*DeviceRecord)(nil),          // 25: homestead.v1.DeviceRecord
 	(*EraseRecord)(nil),           // 26: homestead.v1.EraseRecord
 	(*ShareRecord)(nil),           // 27: homestead.v1.ShareRecord
-	(*SyncedRecord)(nil),          // 28: homestead.v1.SyncedRecord
+	(*ClusterFoldersRecord)(nil),  // 28: homestead.v1.ClusterFoldersRecord
 	(*Platform)(nil),              // 29: homestead.v1.Platform
 	(*Unplaced)(nil),              // 30: homestead.v1.Unplaced
 	(*LogLine)(nil),               // 31: homestead.v1.LogLine

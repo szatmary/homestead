@@ -27,12 +27,12 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 )
 
-// recipesFolder is the recipes' Synced folder, as SetSynced names it, in
+// recipesFolder is the recipes' Cluster folder, as SetClusterFolders names it, in
 // charge on owner at generation.
-func recipesFolder(owner uuid.UUID, generation uint64) *pb.ServicesSynced {
-	return &pb.ServicesSynced{
+func recipesFolder(owner uuid.UUID, generation uint64) *pb.ServicesClusterFolder {
+	return &pb.ServicesClusterFolder{
 		Container: records.RecipesName, Path: records.RecipesFolder,
-		ShareId: records.SyncedShareID(records.RecipesName, records.RecipesFolder).String(),
+		ShareId: records.ClusterShareID(records.RecipesName, records.RecipesFolder).String(),
 		Owner:   owner.String(), Generation: generation, Copies: ids([]uuid.UUID{owner}),
 		Created: timestamppb.New(records.RecipesCreated),
 	}
@@ -96,13 +96,13 @@ func serveRecipes(t *testing.T, n *testNode) string {
 	})
 }
 
-// The repositories are in the recipes' Synced folder, which git's writes
+// The repositories are in the recipes' Cluster folder, which git's writes
 // keep whole: a push, a clone and a deletion, through the services.
-func TestRecipesOverSyncedFolder(t *testing.T) {
+func TestRecipesOverClusterFolder(t *testing.T) {
 	g := gittest.New(t)
 	g.UseSSH("")
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
-	a.setSynced(t, recipesFolder(a.id, 1))
+	a.setClusterFolders(t, recipesFolder(a.id, 1))
 	url := "ssh://git@" + serveRecipes(t, a) + "/team/app"
 	eventually(t, "the recipes are served", func() bool {
 		out, err := g.Run(t.TempDir(), "ls-remote", url)
@@ -135,7 +135,7 @@ func TestRecipesOverSyncedFolder(t *testing.T) {
 	if got := g.Must(clone, "ls-remote", "origin"); strings.Contains(got, "other") || strings.Contains(got, "v1") {
 		t.Errorf("the deleted refs are still advertised:\n%s", got)
 	}
-	dir := filepath.Join(nodefiles.SyncedDir(a.dir, records.RecipesName), records.RecipesFolder, repositoriesDir, "team+app")
+	dir := filepath.Join(nodefiles.ClusterFoldersDir(a.dir, records.RecipesName), records.RecipesFolder, repositoriesDir, "team+app")
 	if _, err := os.Stat(filepath.Join(dir, "HEAD")); err != nil {
 		t.Errorf("the repository isn't in the folder's copy: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestAPushAsTheCopyMoves(t *testing.T) {
 	g := gittest.New(t)
 	g.UseSSH("")
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
-	a.setSynced(t, recipesFolder(a.id, 1))
+	a.setClusterFolders(t, recipesFolder(a.id, 1))
 	url := "ssh://git@" + serveRecipes(t, a) + "/app"
 	eventually(t, "the recipes are served", func() bool {
 		out, err := g.Run(t.TempDir(), "ls-remote", url)
@@ -175,7 +175,7 @@ func TestAPushAsTheCopyMoves(t *testing.T) {
 		case err = <-pushed:
 			running = false
 		default:
-			a.setSynced(t, recipesFolder(a.id, generation))
+			a.setClusterFolders(t, recipesFolder(a.id, generation))
 		}
 	}
 	if err == nil {
@@ -203,13 +203,13 @@ func TestAPushAsTheCopyMoves(t *testing.T) {
 }
 
 // The recipes' list, source, files and history, and their deletion, over the
-// Synced folder: a recipe from elsewhere is fetched into it, takes no push,
+// Cluster folder: a recipe from elsewhere is fetched into it, takes no push,
 // and a fetch that fails says nothing of its secret.
 func TestRecipesCatalog(t *testing.T) {
 	g := gittest.New(t)
 	g.UseSSH("")
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
-	a.setSynced(t, recipesFolder(a.id, 1))
+	a.setClusterFolders(t, recipesFolder(a.id, 1))
 	url := "ssh://git@" + serveRecipes(t, a) + "/team/app"
 	eventually(t, "the recipes are served", func() bool {
 		out, err := g.Run(t.TempDir(), "ls-remote", url)
@@ -273,7 +273,7 @@ func TestFetchErrorHasNoSecret(t *testing.T) {
 // The list of recipes reads no build's log.
 func TestRecipesListReadsNoLog(t *testing.T) {
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
-	a.setSynced(t, recipesFolder(a.id, 1))
+	a.setClusterFolders(t, recipesFolder(a.id, 1))
 	client := pbconnect.NewRecipeServiceClient(connect.NewClient(connecthttp.NewTransport(testPortClient(), a.addr)))
 	eventually(t, "the recipes are served", func() bool {
 		_, err := client.SetSource(t.Context(), &pb.RecipesServiceSetSourceRequest{Name: "app"})
@@ -283,7 +283,7 @@ func TestRecipesListReadsNoLog(t *testing.T) {
 	if _, err := client.PutBuild(t.Context(), &pb.RecipeServicePutBuildRequest{Name: "app", Build: build, Log: []byte("STEP 1/1\n")}); err != nil {
 		t.Fatal(err)
 	}
-	log := filepath.Join(nodefiles.SyncedDir(a.dir, records.RecipesName), records.RecipesFolder, metaDir, "app", "log")
+	log := filepath.Join(nodefiles.ClusterFoldersDir(a.dir, records.RecipesName), records.RecipesFolder, metaDir, "app", "log")
 	if err := os.Remove(log); err != nil {
 		t.Fatal(err)
 	}

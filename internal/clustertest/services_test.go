@@ -38,7 +38,7 @@ func TestStoreHolderRunsTheServicesContainer(t *testing.T) {
 }
 
 // A daemon's restart leaves the services container running: a run of the
-// node's tasks that ends neither removes nor stops it, so no Synced folder
+// node's tasks that ends neither removes nor stops it, so no Cluster folder
 // stalls for the restart.
 func TestRunEndingLeavesTheServicesContainer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

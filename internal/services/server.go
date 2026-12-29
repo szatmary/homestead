@@ -11,19 +11,19 @@
 //   - datasize.go: how much data the services keep, as Status says;
 //   - nodes.go: how the services and other nodes reach each other, through
 //     their daemons;
-//   - synced.go: the Synced folders the services keep, and their
+//   - synced.go: the Cluster folders the services keep, and their
 //     MirrorService and ShareService;
 //   - incharge.go: the runner of each copy in charge they keep;
-//   - syncedcheck.go: the checks of what SetSynced names;
+//   - clustercheck.go: the checks of what SetClusterFolders names;
 //   - registry.go: the cluster's registry, which they serve from their copy
-//     in charge of its Synced folder;
+//     in charge of its Cluster folder;
 //   - kv.go: the KV, the containers' secret values, which they serve from
-//     their copy in charge of its Synced folder;
+//     their copy in charge of its Cluster folder;
 //   - logstore.go: the kept logs, the containers' log lines, which they
-//     serve from their copy in charge of their Synced folder;
+//     serve from their copy in charge of their Cluster folder;
 //   - recipes.go: the image recipes, git repositories they serve from their
-//     copy in charge of their Synced folder, through folderfs.go;
-//   - syncedfiles.go: a system Synced folder, the registry's, the KV's,
+//     copy in charge of their Cluster folder, through folderfs.go;
+//   - clusterfiles.go: a system Cluster folder, the registry's, the KV's,
 //     the logs' or the recipes', as the services read and write it.
 package services
 
@@ -175,16 +175,16 @@ func prepare(cfg Config, d transport.Dialer) (link, error) {
 	return link{cert: cert, daemonAddr: daemonAddr, toDaemon: daemon.Transport}, nil
 }
 
-// serve serves the services on ln, over TLS with l's certificate, HTTP/2
-// alone, until ctx ends, and closes ln: behind the token check,
-// ServicesService, KVService, LogService, RecipeService, the cluster's registry at /v2/,
-// and for the nodes the daemon names as callers (requireCaller),
-// MirrorService and ShareService, whose streams may be compressed with zstd
-// (transport.NodeCompression). Their calls to other nodes go through l's
-// client of their daemon (throughDaemon), at its host:port. cfg is checked.
+// serve serves the services on ln, over TLS with l's certificate, HTTP/2 alone,
+// until ctx ends, and closes ln: behind the token check, ServicesService,
+// KVService, LogService, RecipeService, the cluster's registry at /v2/, and for
+// the nodes the daemon names as callers (requireCaller), MirrorService and
+// ShareService, whose streams may be compressed with zstd
+// (transport.NodeCompression). Their calls to other nodes go through l's client
+// of their daemon (throughDaemon), at its host:port. cfg is checked.
 func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
-	synced := newSynced(cfg.DataDir, l.daemonAddr, &http.Client{Transport: throughDaemon{token: cfg.Token, next: l.toDaemon}}, cfg.Log)
-	registry := newClusterRegistry(synced, cfg.Log)
+	clusterFolders := newClusterFolders(cfg.DataDir, l.daemonAddr, &http.Client{Transport: throughDaemon{token: cfg.Token, next: l.toDaemon}}, cfg.Log)
+	registry := newClusterRegistry(clusterFolders, cfg.Log)
 	sweeping, stopSweeping := context.WithCancel(ctx)
 	swept := make(chan struct{})
 	go func() {
@@ -198,7 +198,7 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 	closeCopies := func() {
 		stopSweeping()
 		<-swept
-		synced.close()
+		clusterFolders.close()
 	}
 	size := newDataSize(cfg.DataDir, cfg.Log)
 	measuring, stopMeasuring := context.WithCancel(ctx)
@@ -212,13 +212,13 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 		<-measured
 	}()
 	api := connect.NewServer(requireToken(cfg.Token))
-	pbconnect.RegisterServicesServiceHandler(api, server{tag: cfg.ImageTag, version: cfg.Version, size: size, synced: synced})
-	pbconnect.RegisterKVServiceHandler(api, kvService{synced: synced})
-	pbconnect.RegisterRecipeServiceHandler(api, &recipeService{synced: synced})
-	pbconnect.RegisterLogServiceHandler(api, newLogService(synced))
+	pbconnect.RegisterServicesServiceHandler(api, server{tag: cfg.ImageTag, version: cfg.Version, size: size, clusterFolders: clusterFolders})
+	pbconnect.RegisterKVServiceHandler(api, kvService{clusterFolders: clusterFolders})
+	pbconnect.RegisterRecipeServiceHandler(api, &recipeService{clusterFolders: clusterFolders})
+	pbconnect.RegisterLogServiceHandler(api, newLogService(clusterFolders))
 	nodes := connect.NewServer(requireToken(cfg.Token), requireCaller())
-	pbconnect.RegisterMirrorServiceHandler(nodes, mirrorService{s: synced})
-	pbconnect.RegisterShareServiceHandler(nodes, syncedShares{ShareServer: synced.shares})
+	pbconnect.RegisterMirrorServiceHandler(nodes, mirrorService{s: clusterFolders})
+	pbconnect.RegisterShareServiceHandler(nodes, clusterShares{ShareServer: clusterFolders.shares})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, api)
 	connecthttp.Mount(mux, nodes, transport.NodeCompression())
@@ -247,7 +247,7 @@ func serve(ctx context.Context, ln net.Listener, cfg Config, l link) error {
 		// copy closed (storage.MirrorServer.Apply), not cut short; the
 		// calls get stopGrace to end before the connections close.
 		finish, finished := context.WithTimeout(context.Background(), shareCallsLimit)
-		synced.shares.Stop(finish)
+		clusterFolders.shares.Stop(finish)
 		finished()
 		closeCopies()
 		calls.endReading()
@@ -353,20 +353,20 @@ func (c *callsUnderWay) endReading() {
 
 // server is ServicesService.
 type server struct {
-	tag, version string
-	size         *dataSize
-	synced       *synced
+	tag, version   string
+	size           *dataSize
+	clusterFolders *clusterFolders
 }
 
 var _ pbconnect.ServicesServiceHandler = server{}
 
 func (s server) Status(context.Context, *pb.ServicesStatusRequest) (*pb.ServicesStatusResponse, error) {
-	return &pb.ServicesStatusResponse{ImageTag: s.tag, Version: s.version, DataBytes: s.size.get(), Positions: s.synced.positions()}, nil
+	return &pb.ServicesStatusResponse{ImageTag: s.tag, Version: s.version, DataBytes: s.size.get(), Positions: s.clusterFolders.positions()}, nil
 }
 
-func (s server) SetSynced(_ context.Context, req *pb.SetSyncedRequest) (*pb.SetSyncedResponse, error) {
-	if err := s.synced.set(req); err != nil {
+func (s server) SetClusterFolders(_ context.Context, req *pb.SetClusterFoldersRequest) (*pb.SetClusterFoldersResponse, error) {
+	if err := s.clusterFolders.set(req); err != nil {
 		return nil, err
 	}
-	return &pb.SetSyncedResponse{}, nil
+	return &pb.SetClusterFoldersResponse{}, nil
 }

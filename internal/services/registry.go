@@ -18,12 +18,12 @@ import (
 
 // The cluster's registry (ociregistry), which the services serve at /v2/ on
 // their port, to calls that carry the token: from their copy in charge of
-// its Synced folder (syncedfiles.go), through the calls a FUSE mount of
+// its Cluster folder (clusterfiles.go), through the calls a FUSE mount of
 // the folder would make, so the copy logs every change and streams it to
 // the other copies. Only the services in charge of the folder serve it, and
 // sweep it; the others answer that it is elsewhere.
 
-// registryKey is the registry's Synced folder.
+// registryKey is the registry's Cluster folder.
 var registryKey = folderKey{container: records.RegistryName, path: records.RegistryFolder}
 
 // sweepInterval is how often the services in charge sweep the registry
@@ -31,19 +31,19 @@ var registryKey = folderKey{container: records.RegistryName, path: records.Regis
 const sweepInterval = 10 * time.Minute
 
 // clusterRegistry is the registry, as these services serve it from their
-// copy in charge of its folder, which synced keeps.
+// copy in charge of its folder, which clusterFolders keeps.
 type clusterRegistry struct {
-	synced *synced
-	log    *slog.Logger
-	sweeps *failurelog.Log[struct{}]
+	clusterFolders *clusterFolders
+	log            *slog.Logger
+	sweeps         *failurelog.Log[struct{}]
 
 	mu     sync.Mutex
 	copy   *storage.CopyInCharge // the copy server serves
 	server *ociregistry.Server
 }
 
-func newClusterRegistry(s *synced, log *slog.Logger) *clusterRegistry {
-	return &clusterRegistry{synced: s, log: log, sweeps: failurelog.New[struct{}](log, slog.LevelWarn, "")}
+func newClusterRegistry(s *clusterFolders, log *slog.Logger) *clusterRegistry {
+	return &clusterRegistry{clusterFolders: s, log: log, sweeps: failurelog.New[struct{}](log, slog.LevelWarn, "")}
 }
 
 // current returns the registry served from this node's copy in charge of
@@ -56,12 +56,12 @@ func newClusterRegistry(s *synced, log *slog.Logger) *clusterRegistry {
 func (c *clusterRegistry) current() *ociregistry.Server {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	open := c.synced.copyInCharge(registryKey)
+	open := c.clusterFolders.copyInCharge(registryKey)
 	if open == nil {
 		return nil
 	}
 	if open != c.copy {
-		c.copy, c.server = open, ociregistry.New(syncedFiles{key: registryKey, copy: open, synced: c.synced}, c.synced.clock, c.log)
+		c.copy, c.server = open, ociregistry.New(clusterFiles{key: registryKey, copy: open, clusterFolders: c.clusterFolders}, c.clusterFolders.clock, c.log)
 	}
 	return c.server
 }

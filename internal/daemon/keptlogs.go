@@ -20,7 +20,7 @@ import (
 )
 
 // The kept logs (services/logstore.go): the lines of the containers with
-// Keep logs on, which the services in charge of the logs' Synced folder
+// Keep logs on, which the services in charge of the logs' Cluster folder
 // keep (LogService). Each node sends its containers' lines to the leader
 // (logkeeper.go), which checks that they are the node's to keep and passes
 // them on (keepLog), and sweeps those of the containers that are gone

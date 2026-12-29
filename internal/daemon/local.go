@@ -135,7 +135,7 @@ func (l localService) SecretValue(ctx context.Context, req *pb.LocalServiceSecre
 // localError gives err its Connect code, as local.proto's tables say: the
 // error of a call the daemon's state does not allow, of each refusal of
 // Leave and ResetPassword, and of a Join that finds no cluster to join. A
-// Leave refused as this node's Synced containers didn't move off it first
+// Leave refused as this node's Cluster containers didn't move off it first
 // is answered as join.NotMovedError says, with its few words alone. Any
 // other error keeps the code of the Connect error it wraps, if any: Unknown
 // otherwise.

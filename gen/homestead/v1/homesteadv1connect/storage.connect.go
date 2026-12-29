@@ -518,8 +518,8 @@ type StorageClientServiceClient interface {
 	// old mount has ended; one that failed is tried again a second later. A
 	// share's new name or address is used as it is next mounted.
 	//
-	// A Synced folder is mounted as a share is, from its copy in charge
-	// (StorageMount.synced): a new copy in charge, or generation, mounts it
+	// A Cluster folder is mounted as a share is, from its copy in charge
+	// (StorageMount.cluster): a new copy in charge, or generation, mounts it
 	// afresh.
 	//
 	//   Refusal                                                Code
@@ -564,8 +564,8 @@ type StorageClientServiceHandler interface {
 	// old mount has ended; one that failed is tried again a second later. A
 	// share's new name or address is used as it is next mounted.
 	//
-	// A Synced folder is mounted as a share is, from its copy in charge
-	// (StorageMount.synced): a new copy in charge, or generation, mounts it
+	// A Cluster folder is mounted as a share is, from its copy in charge
+	// (StorageMount.cluster): a new copy in charge, or generation, mounts it
 	// afresh.
 	//
 	//   Refusal                                                Code

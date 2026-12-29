@@ -38,7 +38,7 @@ var (
 	// ErrHandoffTimeout means a leader that demotes or removes itself brought
 	// no leader-eligible peer up to date within HandoffTimeout: the change
 	// isn't written, though a removal's planned moves may have been
-	// (moveSyncedOff), and the node still leads.
+	// (moveClusterFoldersOff), and the node still leads.
 	ErrHandoffTimeout = errors.New("daemon: no leader-eligible peer was brought up to date within the hand-off's time, so the change isn't made")
 	// ErrHandoffUnconfirmed means a leader that demotes or removes itself
 	// wrote the change, but the peer it handed off to did not confirm that it
@@ -169,9 +169,9 @@ func (c *Core) UpdateMember(id uuid.UUID, change MemberChange) error {
 // the store holds no record of; and a PENDING one, which is not a member:
 // its join is rejected instead (join.Server.Reject).
 //
-// Unless force is set, the charge of each Synced container whose copy in
+// Unless force is set, the charge of each Cluster container whose copy in
 // charge is a connected node's first moves to another copy, as a planned
-// move (moveSyncedOff), which may fail the removal with join.ErrNotMoved;
+// move (moveClusterFoldersOff), which may fail the removal with join.ErrNotMoved;
 // with force, the node is removed at once, and the charge moves after as
 // from a node gone.
 func (c *Core) RemoveNode(id uuid.UUID, force bool) error {
@@ -204,21 +204,21 @@ func (c *Core) removeNode(ctx context.Context, id uuid.UUID, force bool) error {
 		if _, _, err := c.changeDue(id, removal); err != nil {
 			return err
 		}
-		if err := c.moveSyncedOff(ctx, id); err != nil {
+		if err := c.moveClusterFoldersOff(ctx, id); err != nil {
 			return err
 		}
 	}
 	return c.endEligibility(ctx, id, removal)
 }
 
-// MoveSyncedOff moves the charge of each Synced container whose copy in
+// MoveClusterFoldersOff moves the charge of each Cluster container whose copy in
 // charge is node id's to another copy, as planned moves, and returns once
 // each new copy in charge has started in charge, or a *join.NotMovedError
-// (moveSyncedOff): as a removal does first, for a node that leaves, and
+// (moveClusterFoldersOff): as a removal does first, for a node that leaves, and
 // asks it before it departs (Leave). It is join.Server's.
-func (c *Core) MoveSyncedOff(ctx context.Context, id uuid.UUID) error {
-	c.requireMember("MoveSyncedOff")
-	return c.moveSyncedOff(ctx, id)
+func (c *Core) MoveClusterFoldersOff(ctx context.Context, id uuid.UUID) error {
+	c.requireMember("MoveClusterFoldersOff")
+	return c.moveClusterFoldersOff(ctx, id)
 }
 
 // trimOldRemoved trims each REMOVED record of s written before removal
@@ -471,10 +471,10 @@ func (c *Core) withTimeout(ctx context.Context, d time.Duration) (context.Contex
 // ErrHandoffUnconfirmed again, as its removal is still written and not
 // confirmed (removalWritten).
 //
-// Without force, the charge of each Synced container whose copy in charge
+// Without force, the charge of each Cluster container whose copy in charge
 // is this node's first moves to another copy, which takes the calls this
 // node's copy holds before it starts in charge. A leader moves it itself
-// (removeNode). Any other node asks the leader to (join.MoveSyncedOff)
+// (removeNode). Any other node asks the leader to (join.MoveClusterFoldersOff)
 // before it asks to leave, as a member still: it departs only once the
 // leader answers that the charge moved, so until then it follows the
 // store, which moves it, and its services serve its copies to the new
@@ -531,7 +531,7 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 		}
 	} else {
 		if !force && !c.removalWritten() {
-			if err := join.MoveSyncedOff(ctx, c.leaderFirst(), c.peerClient); err != nil && !errors.Is(err, transport.ErrRemoved) {
+			if err := join.MoveClusterFoldersOff(ctx, c.leaderFirst(), c.peerClient); err != nil && !errors.Is(err, transport.ErrRemoved) {
 				return false, movesOffError(ctx, err)
 			}
 		}
@@ -557,7 +557,7 @@ func (c *Core) Leave(ctx context.Context, force, destroyCluster bool) (forced bo
 }
 
 // movesOffError is the error of a leave whose ask for the charge of its
-// Synced containers to move (join.MoveSyncedOff) failed with err, other
+// Cluster containers to move (join.MoveClusterFoldersOff) failed with err, other
 // than as the node is removed, by its own cause; the node is still a
 // member. The leader's refusal as it didn't move (join.NotMovedError) is
 // as it is;
@@ -574,7 +574,7 @@ func movesOffError(ctx context.Context, err error) error {
 	if refused, ok := errors.AsType[*join.RefusedError](err); ok {
 		return fmt.Errorf("daemon: leave: this node is still a member: %w", refused)
 	}
-	return fmt.Errorf("%w: no leader answered to move this node's Synced containers off it first, so it is still a member (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
+	return fmt.Errorf("%w: no leader answered to move this node's Cluster containers off it first, so it is still a member (force deletes its files anyway): %w", ErrNoLeaderAnswered, err)
 }
 
 // removalWritten reports whether the store this node holds records the

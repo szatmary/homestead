@@ -233,9 +233,9 @@ func imagesFixture(t *testing.T, reg *http.Client) imagesService {
 	return imagesService{node: n, registry: reg, port: "7443", recipes: recipesOver(t, &recipeServicesStub{})}
 }
 
-// List lists each tag, by repository, the latest pushed first, with the digest of its
-// manifest or index, and its image's size: its configuration and layers, or
-// for an index, its images'. The total counts a layer that two tags share
+// List lists each tag, by repository, the latest pushed first, with the digest
+// of its manifest or index, and its image's size: its configuration and layers,
+// or for an index, its images'. The total counts a layer that two tags share
 // once. Remove deletes a tag alone: the layer its image shares stays counted.
 func TestImagesListAndRemove(t *testing.T) {
 	reg := newRegistryFake()
@@ -367,7 +367,7 @@ func TestImagesListLeavesOutAnIndexsMissingImage(t *testing.T) {
 }
 
 // List says how each node's copy of the registry's folder stands, as a
-// container's view says of its Synced folders: a push the copy in charge
+// container's view says of its Cluster folders: a push the copy in charge
 // alone holds, while no other copy is connected, is not synced.
 func TestImagesListSaysHowTheRegistrysCopiesStand(t *testing.T) {
 	s := imagesFixture(t, newRegistryFake().client())
@@ -378,28 +378,28 @@ func TestImagesListSaysHowTheRegistrysCopiesStand(t *testing.T) {
 	position := membership.MirrorPosition{Container: records.RegistryName, Folder: records.RegistryFolder, Owner: n.id, Generation: 1, LogNumber: 1, Applied: 7}
 	n.setReport(membership.Report{Mirrors: []membership.MirrorPosition{position}})
 	n.hear(hub, membership.Report{Mirrors: []membership.MirrorPosition{position}})
-	copies := func(what string, want ...syncedRow) {
+	copies := func(what string, want ...clusterCopyRow) {
 		t.Helper()
 		resp, err := s.List(t.Context(), &pb.ImagesServiceListRequest{})
 		if err != nil {
 			t.Fatalf("List %s: %v", what, err)
 		}
-		var got []syncedRow
-		for _, c := range resp.GetSynced() {
-			got = append(got, syncedRow{c.GetNodeName(), c.GetFolder(), c.GetState()})
+		var got []clusterCopyRow
+		for _, c := range resp.GetClusterCopies() {
+			got = append(got, clusterCopyRow{c.GetNodeName(), c.GetFolder(), c.GetState()})
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("List %s gives the copies %v, want %v", what, got, want)
 		}
 	}
 	copies("with both copies up",
-		syncedRow{"hub1", records.RegistryFolder, pb.SyncedState_SYNCED_STATE_IN_SYNC},
-		syncedRow{"self", records.RegistryFolder, pb.SyncedState_SYNCED_STATE_IN_SYNC})
+		clusterCopyRow{"hub1", records.RegistryFolder, pb.ClusterCopyState_CLUSTER_COPY_STATE_IN_SYNC},
+		clusterCopyRow{"self", records.RegistryFolder, pb.ClusterCopyState_CLUSTER_COPY_STATE_IN_SYNC})
 
 	n.clk.Advance(membership.DownAfter + time.Second)
 	position.NotSynced = true
 	n.setReport(membership.Report{Mirrors: []membership.MirrorPosition{position}})
 	copies("with the other copy down",
-		syncedRow{"hub1", records.RegistryFolder, pb.SyncedState_SYNCED_STATE_DOWN},
-		syncedRow{"self", records.RegistryFolder, pb.SyncedState_SYNCED_STATE_NOT_SYNCED})
+		clusterCopyRow{"hub1", records.RegistryFolder, pb.ClusterCopyState_CLUSTER_COPY_STATE_DOWN},
+		clusterCopyRow{"self", records.RegistryFolder, pb.ClusterCopyState_CLUSTER_COPY_STATE_NOT_SYNCED})
 }

@@ -101,10 +101,10 @@ func TestRenderKeepsCRLF(t *testing.T) {
 	}
 }
 
-// Each Local folder is bound from its own mount point, each Remote folder
+// Each Local folder is bound from its own mount point, each Network folder
 // from its share's one mount point, read-only for a read-only folder, and
-// each Synced folder from the mount point of its share
-// (records.SyncedShareID), as the storage-client mounts it from its copy
+// each Cluster folder from the mount point of its share
+// (records.ClusterShareID), as the storage-client mounts it from its copy
 // in charge. The container's unit is bound to the storage-client's: a client
 // that stops stops the container first, and one that starts is started
 // before it.
@@ -112,9 +112,9 @@ func TestRenderFolders(t *testing.T) {
 	const share = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a"
 	got := render(workload.Spec{
 		Name: "web", Quadlet: []byte("[Container]\nImage=x\nVolume=/srv/cache:/cache\n"),
-		Local:  []string{"/data", "/var/lib/my-app"},
-		Remote: []quadlet.Remote{{Share: share, Path: "/movies"}, {Share: share, Path: "/media", ReadOnly: true}},
-		Synced: []string{"/config"},
+		Local:   []string{"/data", "/var/lib/my-app"},
+		Network: []quadlet.NetworkFolder{{Share: share, Path: "/movies"}, {Share: share, Path: "/media", ReadOnly: true}},
+		Cluster: []string{"/config"},
 	}, testBinary, testDataDir, testRunDir, nil, 0)
 	for _, line := range []string{
 		"Volume=/srv/cache:/cache",
@@ -122,7 +122,7 @@ func TestRenderFolders(t *testing.T) {
 		"Volume=/run/user/990/homestead/mounts/web/2f7661722f6c69622f6d792d617070:/var/lib/my-app",
 		"Volume=/run/user/990/homestead/shares/" + share + ":/movies",
 		"Volume=/run/user/990/homestead/shares/" + share + ":/media:ro",
-		"Volume=/run/user/990/homestead/shares/" + records.SyncedShareID("web", "/config").String() + ":/config",
+		"Volume=/run/user/990/homestead/shares/" + records.ClusterShareID("web", "/config").String() + ":/config",
 		"BindsTo=homestead_storage.service",
 		"After=homestead_storage.service",
 	} {

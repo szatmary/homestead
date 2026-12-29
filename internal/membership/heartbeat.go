@@ -95,7 +95,7 @@ type Report struct {
 	// now, and those on the node whose folders can't be used as the shares
 	// need, and why, in order of ID. Like Checks, they are no table change.
 	Shares []ShareProblem
-	// Mirrors are how far the node's copies of Synced folders have come, in
+	// Mirrors are how far the node's copies of Cluster folders have come, in
 	// order of container, then folder. Like Checks, they are no table
 	// change.
 	Mirrors []MirrorPosition
@@ -112,7 +112,7 @@ type ShareProblem struct {
 	Problem string // in a few words
 }
 
-// MirrorPosition is how far a node's copy of a Synced folder has come: on
+// MirrorPosition is how far a node's copy of a Cluster folder has come: on
 // its owner, the node whose copy is in charge, the folder's log; on any
 // other node of the container's list, the calls its copy has applied.
 type MirrorPosition struct {
@@ -138,7 +138,7 @@ type MirrorPosition struct {
 	CatchingUp bool
 }
 
-// Compare orders p and q, two copies of one Synced folder, by what each
+// Compare orders p and q, two copies of one Cluster folder, by what each
 // holds: a copy that holds no call, of no log, below every copy that holds
 // any; then by generation, then by log number, then by applied, as a new
 // log's sequence begins again at 1. A copy that differs, which still holds

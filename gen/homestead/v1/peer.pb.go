@@ -29,7 +29,7 @@ type MirrorServiceApplyRequest struct {
 	Folder    string                 `protobuf:"bytes,2,opt,name=folder,proto3" json:"folder,omitempty"` // the folder's path in the container
 	Ops       []*MirrorOp            `protobuf:"bytes,3,rep,name=ops,proto3" json:"ops,omitempty"`       // in order of sequence
 	// The first request's alone:
-	Generation    uint64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`                // the folder's generation (SyncedRecord), as the caller owns it
+	Generation    uint64 `protobuf:"varint,4,opt,name=generation,proto3" json:"generation,omitempty"`                // the folder's generation (ClusterFoldersRecord), as the caller owns it
 	LogId         []byte `protobuf:"bytes,5,opt,name=log_id,json=logId,proto3" json:"log_id,omitempty"`              // the ID of the caller's log, 16 bytes: a new log, as one begun after its owner stopped unsynced, has a new ID
 	FromEmpty     bool   `protobuf:"varint,6,opt,name=from_empty,json=fromEmpty,proto3" json:"from_empty,omitempty"` // the log began on an empty copy: an empty copy that takes it from its first call is the owner's
 	LogNumber     uint64 `protobuf:"varint,7,opt,name=log_number,json=logNumber,proto3" json:"log_number,omitempty"` // the number of the caller's log: 1 for its first of the generation, and one more for each it begins after
@@ -795,26 +795,26 @@ func (*LeaveResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{13}
 }
 
-type MoveSyncedOffRequest struct {
+type MoveClusterFoldersOffRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *MoveSyncedOffRequest) Reset() {
-	*x = MoveSyncedOffRequest{}
+func (x *MoveClusterFoldersOffRequest) Reset() {
+	*x = MoveClusterFoldersOffRequest{}
 	mi := &file_homestead_v1_peer_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *MoveSyncedOffRequest) String() string {
+func (x *MoveClusterFoldersOffRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*MoveSyncedOffRequest) ProtoMessage() {}
+func (*MoveClusterFoldersOffRequest) ProtoMessage() {}
 
-func (x *MoveSyncedOffRequest) ProtoReflect() protoreflect.Message {
+func (x *MoveClusterFoldersOffRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_peer_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -826,31 +826,31 @@ func (x *MoveSyncedOffRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use MoveSyncedOffRequest.ProtoReflect.Descriptor instead.
-func (*MoveSyncedOffRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use MoveClusterFoldersOffRequest.ProtoReflect.Descriptor instead.
+func (*MoveClusterFoldersOffRequest) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{14}
 }
 
-type MoveSyncedOffResponse struct {
+type MoveClusterFoldersOffResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *MoveSyncedOffResponse) Reset() {
-	*x = MoveSyncedOffResponse{}
+func (x *MoveClusterFoldersOffResponse) Reset() {
+	*x = MoveClusterFoldersOffResponse{}
 	mi := &file_homestead_v1_peer_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *MoveSyncedOffResponse) String() string {
+func (x *MoveClusterFoldersOffResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*MoveSyncedOffResponse) ProtoMessage() {}
+func (*MoveClusterFoldersOffResponse) ProtoMessage() {}
 
-func (x *MoveSyncedOffResponse) ProtoReflect() protoreflect.Message {
+func (x *MoveClusterFoldersOffResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_peer_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -862,8 +862,8 @@ func (x *MoveSyncedOffResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use MoveSyncedOffResponse.ProtoReflect.Descriptor instead.
-func (*MoveSyncedOffResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use MoveClusterFoldersOffResponse.ProtoReflect.Descriptor instead.
+func (*MoveClusterFoldersOffResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{15}
 }
 
@@ -1141,7 +1141,7 @@ type MembersResponse struct {
 	Assignments    []*Record              `protobuf:"bytes,3,rep,name=assignments,proto3" json:"assignments,omitempty"`                                // live assignment records
 	Erase          []*Record              `protobuf:"bytes,5,rep,name=erase,proto3" json:"erase,omitempty"`                                            // live erase records
 	Shares         []*Record              `protobuf:"bytes,7,rep,name=shares,proto3" json:"shares,omitempty"`                                          // live share records
-	Synced         []*Record              `protobuf:"bytes,8,rep,name=synced,proto3" json:"synced,omitempty"`                                          // live synced records
+	ClusterFolders []*Record              `protobuf:"bytes,8,rep,name=cluster_folders,json=clusterFolders,proto3" json:"cluster_folders,omitempty"`    // live cluster-folders records
 	SecretValueIds []*SecretValueID       `protobuf:"bytes,10,rep,name=secret_value_ids,json=secretValueIds,proto3" json:"secret_value_ids,omitempty"` // the value ID of each secret the caller's containers name that a record has, ordered by name, each once
 	Settings       *ClusterSettings       `protobuf:"bytes,11,opt,name=settings,proto3" json:"settings,omitempty"`                                     // every setting, as it applies
 	unknownFields  protoimpl.UnknownFields
@@ -1213,9 +1213,9 @@ func (x *MembersResponse) GetShares() []*Record {
 	return nil
 }
 
-func (x *MembersResponse) GetSynced() []*Record {
+func (x *MembersResponse) GetClusterFolders() []*Record {
 	if x != nil {
-		return x.Synced
+		return x.ClusterFolders
 	}
 	return nil
 }
@@ -2338,7 +2338,7 @@ type Heartbeat struct {
 	// field.
 	Devices []*Device          `protobuf:"bytes,16,rep,name=devices,proto3" json:"devices,omitempty"`
 	Shares  []*HeartbeatShare  `protobuf:"bytes,17,rep,name=shares,proto3" json:"shares,omitempty"`   // the shares the sender's containers use that it can't use now, and those on it whose folders can't be used as the shares need; empty from a daemon built before this field
-	Mirrors []*HeartbeatMirror `protobuf:"bytes,18,rep,name=mirrors,proto3" json:"mirrors,omitempty"` // the copies of Synced folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
+	Mirrors []*HeartbeatMirror `protobuf:"bytes,18,rep,name=mirrors,proto3" json:"mirrors,omitempty"` // the copies of Cluster folders the sender's services keep, as they last said; empty on a worker, and from a daemon built before this field
 	// How long the sender's services haven't answered its daemon: since their
 	// last answer, or since it began asking them, if they haven't since.
 	// Unset on a node that asks none, a worker, and from a daemon built
@@ -2511,7 +2511,7 @@ func (x *Heartbeat) GetServicesSilentFor() *durationpb.Duration {
 	return nil
 }
 
-// HeartbeatMirror is how far the sender's copy of a Synced folder has come:
+// HeartbeatMirror is how far the sender's copy of a Cluster folder has come:
 // the copy in charge's, the folder's log; any other's, the calls it has
 // applied. Copies order by generation, then log number, then
 // applied, with a copy that holds no call below every copy that holds any,
@@ -3655,9 +3655,9 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\aapplied\x18\x01 \x01(\x04R\aapplied\"$\n" +
 	"\fLeaveRequest\x12\x14\n" +
 	"\x05force\x18\x01 \x01(\bR\x05force\"\x0f\n" +
-	"\rLeaveResponse\"\x16\n" +
-	"\x14MoveSyncedOffRequest\"\x17\n" +
-	"\x15MoveSyncedOffResponse\"\x17\n" +
+	"\rLeaveResponse\"\x1e\n" +
+	"\x1cMoveClusterFoldersOffRequest\"\x1f\n" +
+	"\x1dMoveClusterFoldersOffResponse\"\x17\n" +
 	"\x15IssueSetupCodeRequest\"7\n" +
 	"\x16IssueSetupCodeResponse\x12\x1d\n" +
 	"\n" +
@@ -3672,14 +3672,14 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\tleader_id\x18\x01 \x01(\tR\bleaderId\x12\x1f\n" +
 	"\vleader_addr\x18\x02 \x01(\tR\n" +
 	"leaderAddr\"\x10\n" +
-	"\x0eMembersRequest\"\xe0\x03\n" +
+	"\x0eMembersRequest\"\xf1\x03\n" +
 	"\x0fMembersResponse\x12.\n" +
 	"\amembers\x18\x01 \x03(\v2\x14.homestead.v1.RecordR\amembers\x122\n" +
 	"\tworkloads\x18\x02 \x03(\v2\x14.homestead.v1.RecordR\tworkloads\x126\n" +
 	"\vassignments\x18\x03 \x03(\v2\x14.homestead.v1.RecordR\vassignments\x12*\n" +
 	"\x05erase\x18\x05 \x03(\v2\x14.homestead.v1.RecordR\x05erase\x12,\n" +
-	"\x06shares\x18\a \x03(\v2\x14.homestead.v1.RecordR\x06shares\x12,\n" +
-	"\x06synced\x18\b \x03(\v2\x14.homestead.v1.RecordR\x06synced\x12E\n" +
+	"\x06shares\x18\a \x03(\v2\x14.homestead.v1.RecordR\x06shares\x12=\n" +
+	"\x0fcluster_folders\x18\b \x03(\v2\x14.homestead.v1.RecordR\x0eclusterFolders\x12E\n" +
 	"\x10secret_value_ids\x18\n" +
 	" \x03(\v2\x1b.homestead.v1.SecretValueIDR\x0esecretValueIds\x129\n" +
 	"\bsettings\x18\v \x01(\v2\x1d.homestead.v1.ClusterSettingsR\bsettingsJ\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\t\x10\n" +
@@ -3845,7 +3845,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x12BuildImageResponse\x12\x18\n" +
 	"\x06output\x18\x01 \x01(\fH\x00R\x06output\x12\x18\n" +
 	"\x06digest\x18\x02 \x01(\tH\x00R\x06digestB\x06\n" +
-	"\x04part2\xd7\n" +
+	"\x04part2\xef\n" +
 	"\n" +
 	"\vPeerService\x12L\n" +
 	"\tHeartbeat\x12\x1e.homestead.v1.HeartbeatRequest\x1a\x1f.homestead.v1.HeartbeatResponse\x12@\n" +
@@ -3855,8 +3855,8 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\tRenewCert\x12\x1e.homestead.v1.RenewCertRequest\x1a\x1f.homestead.v1.RenewCertResponse\x12H\n" +
 	"\aMembers\x12\x1c.homestead.v1.MembersRequest\x1a\x1d.homestead.v1.MembersResponse0\x01\x12R\n" +
 	"\vSecretValue\x12 .homestead.v1.SecretValueRequest\x1a!.homestead.v1.SecretValueResponse\x12@\n" +
-	"\x05Leave\x12\x1a.homestead.v1.LeaveRequest\x1a\x1b.homestead.v1.LeaveResponse\x12X\n" +
-	"\rMoveSyncedOff\x12\".homestead.v1.MoveSyncedOffRequest\x1a#.homestead.v1.MoveSyncedOffResponse\x12[\n" +
+	"\x05Leave\x12\x1a.homestead.v1.LeaveRequest\x1a\x1b.homestead.v1.LeaveResponse\x12p\n" +
+	"\x15MoveClusterFoldersOff\x12*.homestead.v1.MoveClusterFoldersOffRequest\x1a+.homestead.v1.MoveClusterFoldersOffResponse\x12[\n" +
 	"\x0eIssueSetupCode\x12#.homestead.v1.IssueSetupCodeRequest\x1a$.homestead.v1.IssueSetupCodeResponse\x12D\n" +
 	"\x03Log\x12\x1c.homestead.v1.PeerLogRequest\x1a\x1d.homestead.v1.PeerLogResponse0\x01\x12F\n" +
 	"\aKeepLog\x12\x1c.homestead.v1.KeepLogRequest\x1a\x1d.homestead.v1.KeepLogResponse\x12S\n" +
@@ -3889,81 +3889,81 @@ func file_homestead_v1_peer_proto_rawDescGZIP() []byte {
 
 var file_homestead_v1_peer_proto_msgTypes = make([]protoimpl.MessageInfo, 62)
 var file_homestead_v1_peer_proto_goTypes = []any{
-	(*MirrorServiceApplyRequest)(nil),    // 0: homestead.v1.MirrorServiceApplyRequest
-	(*MirrorServiceListingRequest)(nil),  // 1: homestead.v1.MirrorServiceListingRequest
-	(*MirrorServiceListingResponse)(nil), // 2: homestead.v1.MirrorServiceListingResponse
-	(*MirrorServiceBlocksRequest)(nil),   // 3: homestead.v1.MirrorServiceBlocksRequest
-	(*MirrorServiceBlocksResponse)(nil),  // 4: homestead.v1.MirrorServiceBlocksResponse
-	(*MirrorServiceReadRequest)(nil),     // 5: homestead.v1.MirrorServiceReadRequest
-	(*MirrorServiceReadResponse)(nil),    // 6: homestead.v1.MirrorServiceReadResponse
-	(*MirrorServiceHoldRequest)(nil),     // 7: homestead.v1.MirrorServiceHoldRequest
-	(*MirrorServiceHoldResponse)(nil),    // 8: homestead.v1.MirrorServiceHoldResponse
-	(*MirrorServiceLogRequest)(nil),      // 9: homestead.v1.MirrorServiceLogRequest
-	(*MirrorServiceLogResponse)(nil),     // 10: homestead.v1.MirrorServiceLogResponse
-	(*MirrorServiceApplyResponse)(nil),   // 11: homestead.v1.MirrorServiceApplyResponse
-	(*LeaveRequest)(nil),                 // 12: homestead.v1.LeaveRequest
-	(*LeaveResponse)(nil),                // 13: homestead.v1.LeaveResponse
-	(*MoveSyncedOffRequest)(nil),         // 14: homestead.v1.MoveSyncedOffRequest
-	(*MoveSyncedOffResponse)(nil),        // 15: homestead.v1.MoveSyncedOffResponse
-	(*IssueSetupCodeRequest)(nil),        // 16: homestead.v1.IssueSetupCodeRequest
-	(*IssueSetupCodeResponse)(nil),       // 17: homestead.v1.IssueSetupCodeResponse
-	(*RenewCertRequest)(nil),             // 18: homestead.v1.RenewCertRequest
-	(*RenewCertResponse)(nil),            // 19: homestead.v1.RenewCertResponse
-	(*NotLeader)(nil),                    // 20: homestead.v1.NotLeader
-	(*MembersRequest)(nil),               // 21: homestead.v1.MembersRequest
-	(*MembersResponse)(nil),              // 22: homestead.v1.MembersResponse
-	(*SecretValueID)(nil),                // 23: homestead.v1.SecretValueID
-	(*SecretValueRequest)(nil),           // 24: homestead.v1.SecretValueRequest
-	(*SecretValueResponse)(nil),          // 25: homestead.v1.SecretValueResponse
-	(*SecretValueLost)(nil),              // 26: homestead.v1.SecretValueLost
-	(*OldImagesRequest)(nil),             // 27: homestead.v1.OldImagesRequest
-	(*OldImagesResponse)(nil),            // 28: homestead.v1.OldImagesResponse
-	(*RemoveOldImagesRequest)(nil),       // 29: homestead.v1.RemoveOldImagesRequest
-	(*RemoveOldImagesResponse)(nil),      // 30: homestead.v1.RemoveOldImagesResponse
-	(*PeerLogRequest)(nil),               // 31: homestead.v1.PeerLogRequest
-	(*PeerLogResponse)(nil),              // 32: homestead.v1.PeerLogResponse
-	(*KeepLogRequest)(nil),               // 33: homestead.v1.KeepLogRequest
-	(*KeepLogResponse)(nil),              // 34: homestead.v1.KeepLogResponse
-	(*MergeRequest)(nil),                 // 35: homestead.v1.MergeRequest
-	(*MergeResponse)(nil),                // 36: homestead.v1.MergeResponse
-	(*PushRecordsRequest)(nil),           // 37: homestead.v1.PushRecordsRequest
-	(*PushRecordsResponse)(nil),          // 38: homestead.v1.PushRecordsResponse
-	(*ReplicateRequest)(nil),             // 39: homestead.v1.ReplicateRequest
-	(*ReplicateResponse)(nil),            // 40: homestead.v1.ReplicateResponse
-	(*Record)(nil),                       // 41: homestead.v1.Record
-	(*DigestEntry)(nil),                  // 42: homestead.v1.DigestEntry
-	(*HeartbeatRequest)(nil),             // 43: homestead.v1.HeartbeatRequest
-	(*HeartbeatResponse)(nil),            // 44: homestead.v1.HeartbeatResponse
-	(*Heartbeat)(nil),                    // 45: homestead.v1.Heartbeat
-	(*HeartbeatMirror)(nil),              // 46: homestead.v1.HeartbeatMirror
-	(*HeartbeatShare)(nil),               // 47: homestead.v1.HeartbeatShare
-	(*HeartbeatCheck)(nil),               // 48: homestead.v1.HeartbeatCheck
-	(*HeartbeatWorkload)(nil),            // 49: homestead.v1.HeartbeatWorkload
-	(*HeartbeatWeb)(nil),                 // 50: homestead.v1.HeartbeatWeb
-	(*PeerAddr)(nil),                     // 51: homestead.v1.PeerAddr
-	(*Usage)(nil),                        // 52: homestead.v1.Usage
-	(*DiskUsage)(nil),                    // 53: homestead.v1.DiskUsage
-	(*GPUUsage)(nil),                     // 54: homestead.v1.GPUUsage
-	(*GitSSHRequest)(nil),                // 55: homestead.v1.GitSSHRequest
-	(*GitSSHResponse)(nil),               // 56: homestead.v1.GitSSHResponse
-	(*RecipePushedRequest)(nil),          // 57: homestead.v1.RecipePushedRequest
-	(*RecipePushedResponse)(nil),         // 58: homestead.v1.RecipePushedResponse
-	(*ImageBuild)(nil),                   // 59: homestead.v1.ImageBuild
-	(*BuildImageRequest)(nil),            // 60: homestead.v1.BuildImageRequest
-	(*BuildImageResponse)(nil),           // 61: homestead.v1.BuildImageResponse
-	(*MirrorOp)(nil),                     // 62: homestead.v1.MirrorOp
-	(*MirrorEntry)(nil),                  // 63: homestead.v1.MirrorEntry
-	(*MirrorHold)(nil),                   // 64: homestead.v1.MirrorHold
-	(*ClusterSettings)(nil),              // 65: homestead.v1.ClusterSettings
-	(*OldImage)(nil),                     // 66: homestead.v1.OldImage
-	(*LogLine)(nil),                      // 67: homestead.v1.LogLine
-	(*LogOwner)(nil),                     // 68: homestead.v1.LogOwner
-	(*Stamp)(nil),                        // 69: homestead.v1.Stamp
-	(*timestamppb.Timestamp)(nil),        // 70: google.protobuf.Timestamp
-	(DiskEncryption)(0),                  // 71: homestead.v1.DiskEncryption
-	(*Device)(nil),                       // 72: homestead.v1.Device
-	(*durationpb.Duration)(nil),          // 73: google.protobuf.Duration
-	(WorkloadState)(0),                   // 74: homestead.v1.WorkloadState
+	(*MirrorServiceApplyRequest)(nil),     // 0: homestead.v1.MirrorServiceApplyRequest
+	(*MirrorServiceListingRequest)(nil),   // 1: homestead.v1.MirrorServiceListingRequest
+	(*MirrorServiceListingResponse)(nil),  // 2: homestead.v1.MirrorServiceListingResponse
+	(*MirrorServiceBlocksRequest)(nil),    // 3: homestead.v1.MirrorServiceBlocksRequest
+	(*MirrorServiceBlocksResponse)(nil),   // 4: homestead.v1.MirrorServiceBlocksResponse
+	(*MirrorServiceReadRequest)(nil),      // 5: homestead.v1.MirrorServiceReadRequest
+	(*MirrorServiceReadResponse)(nil),     // 6: homestead.v1.MirrorServiceReadResponse
+	(*MirrorServiceHoldRequest)(nil),      // 7: homestead.v1.MirrorServiceHoldRequest
+	(*MirrorServiceHoldResponse)(nil),     // 8: homestead.v1.MirrorServiceHoldResponse
+	(*MirrorServiceLogRequest)(nil),       // 9: homestead.v1.MirrorServiceLogRequest
+	(*MirrorServiceLogResponse)(nil),      // 10: homestead.v1.MirrorServiceLogResponse
+	(*MirrorServiceApplyResponse)(nil),    // 11: homestead.v1.MirrorServiceApplyResponse
+	(*LeaveRequest)(nil),                  // 12: homestead.v1.LeaveRequest
+	(*LeaveResponse)(nil),                 // 13: homestead.v1.LeaveResponse
+	(*MoveClusterFoldersOffRequest)(nil),  // 14: homestead.v1.MoveClusterFoldersOffRequest
+	(*MoveClusterFoldersOffResponse)(nil), // 15: homestead.v1.MoveClusterFoldersOffResponse
+	(*IssueSetupCodeRequest)(nil),         // 16: homestead.v1.IssueSetupCodeRequest
+	(*IssueSetupCodeResponse)(nil),        // 17: homestead.v1.IssueSetupCodeResponse
+	(*RenewCertRequest)(nil),              // 18: homestead.v1.RenewCertRequest
+	(*RenewCertResponse)(nil),             // 19: homestead.v1.RenewCertResponse
+	(*NotLeader)(nil),                     // 20: homestead.v1.NotLeader
+	(*MembersRequest)(nil),                // 21: homestead.v1.MembersRequest
+	(*MembersResponse)(nil),               // 22: homestead.v1.MembersResponse
+	(*SecretValueID)(nil),                 // 23: homestead.v1.SecretValueID
+	(*SecretValueRequest)(nil),            // 24: homestead.v1.SecretValueRequest
+	(*SecretValueResponse)(nil),           // 25: homestead.v1.SecretValueResponse
+	(*SecretValueLost)(nil),               // 26: homestead.v1.SecretValueLost
+	(*OldImagesRequest)(nil),              // 27: homestead.v1.OldImagesRequest
+	(*OldImagesResponse)(nil),             // 28: homestead.v1.OldImagesResponse
+	(*RemoveOldImagesRequest)(nil),        // 29: homestead.v1.RemoveOldImagesRequest
+	(*RemoveOldImagesResponse)(nil),       // 30: homestead.v1.RemoveOldImagesResponse
+	(*PeerLogRequest)(nil),                // 31: homestead.v1.PeerLogRequest
+	(*PeerLogResponse)(nil),               // 32: homestead.v1.PeerLogResponse
+	(*KeepLogRequest)(nil),                // 33: homestead.v1.KeepLogRequest
+	(*KeepLogResponse)(nil),               // 34: homestead.v1.KeepLogResponse
+	(*MergeRequest)(nil),                  // 35: homestead.v1.MergeRequest
+	(*MergeResponse)(nil),                 // 36: homestead.v1.MergeResponse
+	(*PushRecordsRequest)(nil),            // 37: homestead.v1.PushRecordsRequest
+	(*PushRecordsResponse)(nil),           // 38: homestead.v1.PushRecordsResponse
+	(*ReplicateRequest)(nil),              // 39: homestead.v1.ReplicateRequest
+	(*ReplicateResponse)(nil),             // 40: homestead.v1.ReplicateResponse
+	(*Record)(nil),                        // 41: homestead.v1.Record
+	(*DigestEntry)(nil),                   // 42: homestead.v1.DigestEntry
+	(*HeartbeatRequest)(nil),              // 43: homestead.v1.HeartbeatRequest
+	(*HeartbeatResponse)(nil),             // 44: homestead.v1.HeartbeatResponse
+	(*Heartbeat)(nil),                     // 45: homestead.v1.Heartbeat
+	(*HeartbeatMirror)(nil),               // 46: homestead.v1.HeartbeatMirror
+	(*HeartbeatShare)(nil),                // 47: homestead.v1.HeartbeatShare
+	(*HeartbeatCheck)(nil),                // 48: homestead.v1.HeartbeatCheck
+	(*HeartbeatWorkload)(nil),             // 49: homestead.v1.HeartbeatWorkload
+	(*HeartbeatWeb)(nil),                  // 50: homestead.v1.HeartbeatWeb
+	(*PeerAddr)(nil),                      // 51: homestead.v1.PeerAddr
+	(*Usage)(nil),                         // 52: homestead.v1.Usage
+	(*DiskUsage)(nil),                     // 53: homestead.v1.DiskUsage
+	(*GPUUsage)(nil),                      // 54: homestead.v1.GPUUsage
+	(*GitSSHRequest)(nil),                 // 55: homestead.v1.GitSSHRequest
+	(*GitSSHResponse)(nil),                // 56: homestead.v1.GitSSHResponse
+	(*RecipePushedRequest)(nil),           // 57: homestead.v1.RecipePushedRequest
+	(*RecipePushedResponse)(nil),          // 58: homestead.v1.RecipePushedResponse
+	(*ImageBuild)(nil),                    // 59: homestead.v1.ImageBuild
+	(*BuildImageRequest)(nil),             // 60: homestead.v1.BuildImageRequest
+	(*BuildImageResponse)(nil),            // 61: homestead.v1.BuildImageResponse
+	(*MirrorOp)(nil),                      // 62: homestead.v1.MirrorOp
+	(*MirrorEntry)(nil),                   // 63: homestead.v1.MirrorEntry
+	(*MirrorHold)(nil),                    // 64: homestead.v1.MirrorHold
+	(*ClusterSettings)(nil),               // 65: homestead.v1.ClusterSettings
+	(*OldImage)(nil),                      // 66: homestead.v1.OldImage
+	(*LogLine)(nil),                       // 67: homestead.v1.LogLine
+	(*LogOwner)(nil),                      // 68: homestead.v1.LogOwner
+	(*Stamp)(nil),                         // 69: homestead.v1.Stamp
+	(*timestamppb.Timestamp)(nil),         // 70: google.protobuf.Timestamp
+	(DiskEncryption)(0),                   // 71: homestead.v1.DiskEncryption
+	(*Device)(nil),                        // 72: homestead.v1.Device
+	(*durationpb.Duration)(nil),           // 73: google.protobuf.Duration
+	(WorkloadState)(0),                    // 74: homestead.v1.WorkloadState
 }
 var file_homestead_v1_peer_proto_depIdxs = []int32{
 	62, // 0: homestead.v1.MirrorServiceApplyRequest.ops:type_name -> homestead.v1.MirrorOp
@@ -3976,7 +3976,7 @@ var file_homestead_v1_peer_proto_depIdxs = []int32{
 	41, // 7: homestead.v1.MembersResponse.assignments:type_name -> homestead.v1.Record
 	41, // 8: homestead.v1.MembersResponse.erase:type_name -> homestead.v1.Record
 	41, // 9: homestead.v1.MembersResponse.shares:type_name -> homestead.v1.Record
-	41, // 10: homestead.v1.MembersResponse.synced:type_name -> homestead.v1.Record
+	41, // 10: homestead.v1.MembersResponse.cluster_folders:type_name -> homestead.v1.Record
 	23, // 11: homestead.v1.MembersResponse.secret_value_ids:type_name -> homestead.v1.SecretValueID
 	65, // 12: homestead.v1.MembersResponse.settings:type_name -> homestead.v1.ClusterSettings
 	66, // 13: homestead.v1.OldImagesResponse.images:type_name -> homestead.v1.OldImage
@@ -4019,7 +4019,7 @@ var file_homestead_v1_peer_proto_depIdxs = []int32{
 	21, // 50: homestead.v1.PeerService.Members:input_type -> homestead.v1.MembersRequest
 	24, // 51: homestead.v1.PeerService.SecretValue:input_type -> homestead.v1.SecretValueRequest
 	12, // 52: homestead.v1.PeerService.Leave:input_type -> homestead.v1.LeaveRequest
-	14, // 53: homestead.v1.PeerService.MoveSyncedOff:input_type -> homestead.v1.MoveSyncedOffRequest
+	14, // 53: homestead.v1.PeerService.MoveClusterFoldersOff:input_type -> homestead.v1.MoveClusterFoldersOffRequest
 	16, // 54: homestead.v1.PeerService.IssueSetupCode:input_type -> homestead.v1.IssueSetupCodeRequest
 	31, // 55: homestead.v1.PeerService.Log:input_type -> homestead.v1.PeerLogRequest
 	33, // 56: homestead.v1.PeerService.KeepLog:input_type -> homestead.v1.KeepLogRequest
@@ -4042,7 +4042,7 @@ var file_homestead_v1_peer_proto_depIdxs = []int32{
 	22, // 73: homestead.v1.PeerService.Members:output_type -> homestead.v1.MembersResponse
 	25, // 74: homestead.v1.PeerService.SecretValue:output_type -> homestead.v1.SecretValueResponse
 	13, // 75: homestead.v1.PeerService.Leave:output_type -> homestead.v1.LeaveResponse
-	15, // 76: homestead.v1.PeerService.MoveSyncedOff:output_type -> homestead.v1.MoveSyncedOffResponse
+	15, // 76: homestead.v1.PeerService.MoveClusterFoldersOff:output_type -> homestead.v1.MoveClusterFoldersOffResponse
 	17, // 77: homestead.v1.PeerService.IssueSetupCode:output_type -> homestead.v1.IssueSetupCodeResponse
 	32, // 78: homestead.v1.PeerService.Log:output_type -> homestead.v1.PeerLogResponse
 	34, // 79: homestead.v1.PeerService.KeepLog:output_type -> homestead.v1.KeepLogResponse

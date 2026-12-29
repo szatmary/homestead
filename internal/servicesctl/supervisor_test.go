@@ -506,7 +506,7 @@ func changesOf(calls []podmanCall) []string {
 }
 
 // A daemon that starts again with the same binary finds its services
-// running, and leaves them so: no Synced folder stalls for a daemon's
+// running, and leaves them so: no Cluster folder stalls for a daemon's
 // restart.
 func TestEnsureLeavesARunningContainerOfThisTag(t *testing.T) {
 	s := newSupervised(t)
@@ -649,9 +649,9 @@ func TestCheckSaysTheVersionAndDataSize(t *testing.T) {
 	}
 }
 
-// SetSynced fails: the supervisor never calls it.
-func (fakeServices) SetSynced(context.Context, *pb.SetSyncedRequest) (*pb.SetSyncedResponse, error) {
-	return nil, errors.New("fakeServices: the supervisor called SetSynced")
+// SetClusterFolders fails: the supervisor never calls it.
+func (fakeServices) SetClusterFolders(context.Context, *pb.SetClusterFoldersRequest) (*pb.SetClusterFoldersResponse, error) {
+	return nil, errors.New("fakeServices: the supervisor called SetClusterFolders")
 }
 
 // The Doctor's Services row says why the services don't serve, in a few

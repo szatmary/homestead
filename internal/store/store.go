@@ -33,24 +33,24 @@ const (
 	// runs on, stored under its name and written only by the leader.
 	KindAssignment Kind = "assignment"
 	// KindErase is the kind of the mark that has a removed container's
-	// Local folders, and copies of its Synced folders, deleted, stored
+	// Local folders, and copies of its Cluster folders, deleted, stored
 	// under the container's name.
 	KindErase Kind = "erase"
 	// KindDevice is the kind of a shared device, stored under the name
 	// containers give it in Device= and written only by the leader.
 	KindDevice Kind = "device"
 	// KindShare is the kind of a share, a folder on a node, that containers'
-	// Remote folders use, stored under its ID.
+	// Network folders use, stored under its ID.
 	KindShare Kind = "share"
-	// KindSynced is the kind of the owner of a container's Synced folders,
+	// KindClusterFolders is the kind of the owner of a container's Cluster folders,
 	// stored under the container's name and written only by the leader.
-	KindSynced Kind = "synced"
+	KindClusterFolders Kind = "synced"
 	// KindSSHKey is the kind of a public key that may push and fetch the
 	// image recipes, stored under the hex SHA-256 of the key.
 	KindSSHKey Kind = "sshkey"
 )
 
-var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindErase, KindDevice, KindShare, KindSynced, KindSSHKey}
+var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindErase, KindDevice, KindShare, KindClusterFolders, KindSSHKey}
 
 // errSuperseded is returned by Put, Delete and WriteBatch when the stored
 // record wins against the new one, because it is sticky or carries a later

@@ -1272,15 +1272,15 @@ func (c *Cluster) awaitLeave(t *testing.T, n *Node, left <-chan leaveOutcome) le
 	return leaveOutcome{}
 }
 
-// moveChargeOff has leader move the charge of each Synced folder in n's
-// charge off n, as planned moves (daemon.Core.MoveSyncedOff), and returns
+// moveChargeOff has leader move the charge of each Cluster folder in n's
+// charge off n, as planned moves (daemon.Core.MoveClusterFoldersOff), and returns
 // once each new copy in charge has started, as the cluster's clock moves
 // on. The registry's folder is in the first node's charge from the start:
 // a test of what comes after a removal's moves moves it off first, so the
 // removal has no move to wait for.
 func (c *Cluster) moveChargeOff(t *testing.T, leader, n *Node) {
 	t.Helper()
-	done := c.inBackground(func() error { return leader.Core.MoveSyncedOff(t.Context(), n.Core.ID()) })
+	done := c.inBackground(func() error { return leader.Core.MoveClusterFoldersOff(t.Context(), n.Core.ID()) })
 	for waited := time.Duration(0); waited <= daemon.RemovalMoveTimeout+time.Minute; waited += time.Second {
 		select {
 		case err := <-done:
@@ -1303,11 +1303,11 @@ func (c *Cluster) leaveWaiting(t *testing.T, n *Node) (forced bool, err error) {
 	return o.forced, o.err
 }
 
-// syncedCharge is a cluster of a leader, two more leader-eligible nodes,
-// hub and spare, and a worker that runs db, a container with the Synced
+// clusterCharge is a cluster of a leader, two more leader-eligible nodes,
+// hub and spare, and a worker that runs db, a container with the Cluster
 // folder /data, whose copy in charge is hub's (putInCharge). The worker
 // has written the file note in the folder, and every copy holds it.
-func syncedCharge(t *testing.T) (c *Cluster, leader, hub, spare, worker *Node) {
+func clusterCharge(t *testing.T) (c *Cluster, leader, hub, spare, worker *Node) {
 	t.Helper()
 	c = New(t)
 	leader = c.Init()
@@ -1317,30 +1317,30 @@ func syncedCharge(t *testing.T) (c *Cluster, leader, hub, spare, worker *Node) {
 	c.Advance(oneRound)
 	c.Eventually(leads(leader, leader, hub, spare, worker), "the first node does not lead")
 	putInCharge(t, leader, "db", hub)
-	writeWorkload(t, leader, "db", syncedFile(worker))
+	writeWorkload(t, leader, "db", clusterFile(worker))
 	c.Eventually(runs(worker, "db"), worker.Name+" does not run db")
-	c.openSynced(t, worker, leader, "db", "/data").write("note", []byte("written before"))
+	c.openClusterFolders(t, worker, leader, "db", "/data").write("note", []byte("written before"))
 	c.waitLevel(t, leader, "db", "/data", leader, hub, spare)
 	return c, leader, hub, spare, worker
 }
 
-// chargeOn returns a condition: that leader's synced record of the
+// chargeOn returns a condition: that leader's cluster-folders record of the
 // container name puts n's copy in charge.
 func chargeOn(t *testing.T, leader *Node, name string, n *Node) func() bool {
 	return func() bool {
-		r, ok := syncedRecord(t, leader, name)
+		r, ok := clusterFoldersRecord(t, leader, name)
 		return ok && r.Owner == n.Core.ID()
 	}
 }
 
-// A leader-eligible node in charge of a Synced folder leaves on the first
+// A leader-eligible node in charge of a Cluster folder leaves on the first
 // try: it stays a member, following the store and running its services,
 // as the leader moves the charge to another copy, which takes what it
 // lacks from the node's before it opens. Only then is the node removed.
 // The container, which ran on, reads what it wrote before.
 func TestNodeLeavesOnceItsChargeMoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, hub, spare, worker := syncedCharge(t)
+		c, leader, hub, spare, worker := clusterCharge(t)
 		if forced, err := c.leaveWaiting(t, hub); err != nil || forced {
 			t.Fatalf("leaving = forced %v, %v; want the cluster to record the removal, and no error", forced, err)
 		}
@@ -1350,23 +1350,23 @@ func TestNodeLeavesOnceItsChargeMoved(t *testing.T) {
 		if s := recordOf(t, leader, hub.Core.ID()).GetState(); s != pb.NodeState_NODE_STATE_REMOVED {
 			t.Errorf("the leader records the node that left as %v, want REMOVED", s)
 		}
-		r, _ := syncedRecord(t, leader, "db")
+		r, _ := clusterFoldersRecord(t, leader, "db")
 		if r.Owner == hub.Core.ID() || r.Previous != hub.Core.ID() {
-			t.Fatalf("db's synced record is %+v, want its charge moved off the node that left", r)
+			t.Fatalf("db's cluster-folders record is %+v, want its charge moved off the node that left", r)
 		}
-		if got := c.openSynced(t, worker, spare, "db", "/data").read("note"); string(got) != "written before" {
+		if got := c.openClusterFolders(t, worker, spare, "db", "/data").read("note"); string(got) != "written before" {
 			t.Errorf("after the node in charge left, db reads %q, want what it wrote before", got)
 		}
 	})
 }
 
-// A node whose charge of a Synced folder no other copy can take, as the
+// A node whose charge of a Cluster folder no other copy can take, as the
 // leader's Podman doesn't work and the other copy's node is off, isn't
 // removed, and stays a member, in charge; with force, it leaves all the
 // same, and the leader records its removal.
 func TestNodeLeaveWaitsForItsChargeUnlessForced(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, hub, spare, _ := syncedCharge(t)
+		c, leader, hub, spare, _ := clusterCharge(t)
 		c.block(t, leader, leader)
 		c.Stop(spare)
 		c.Advance(11 * time.Second)
@@ -1394,13 +1394,13 @@ func TestNodeLeaveWaitsForItsChargeUnlessForced(t *testing.T) {
 	})
 }
 
-// A node whose charge of a Synced folder moves to another copy, which
+// A node whose charge of a Cluster folder moves to another copy, which
 // doesn't start in charge in time, as it can't reach the node to take
 // what it lacks, isn't removed: the leave says so at once, and doesn't go
 // on to ask for its removal. The node stays a member.
 func TestNodeLeaveFailsWhileItsNewCopyInChargeDoesntStart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, hub, spare, _ := syncedCharge(t)
+		c, leader, hub, spare, _ := clusterCharge(t)
 		c.block(t, leader, leader)
 		c.Cut(hub, spare)
 		_, err := c.leaveWaiting(t, hub)
@@ -1416,20 +1416,20 @@ func TestNodeLeaveFailsWhileItsNewCopyInChargeDoesntStart(t *testing.T) {
 	})
 }
 
-// A Synced folder put in a node's charge while the leader moves its others
+// A Cluster folder put in a node's charge while the leader moves its others
 // off it, one no other copy can take, as the other copies' nodes are
 // blocked, keeps it a member: the node departs once its moves are done,
 // but its removal, which the leader then refuses, naming the container,
 // doesn't come. The node stays, and follows its cluster again.
 func TestNodeStaysWhenItsRemovalIsRefusedAfterItsMoves(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, hub, spare, worker := syncedCharge(t)
+		c, leader, hub, spare, worker := clusterCharge(t)
 		c.block(t, leader, leader)
 		c.Cut(hub, spare)
 		left := startLeave(t.Context(), hub)
 		c.Eventually(chargeOn(t, leader, "db", spare), "db's charge does not move off the node that leaves")
 		putInCharge(t, leader, "cache", hub)
-		writeWorkload(t, leader, "cache", syncedFile(worker))
+		writeWorkload(t, leader, "cache", clusterFile(worker))
 		c.Eventually(runs(worker, "cache"), worker.Name+" does not run cache")
 		c.block(t, leader, spare)
 		c.Heal(hub, spare)
@@ -1449,12 +1449,12 @@ func TestNodeStaysWhenItsRemovalIsRefusedAfterItsMoves(t *testing.T) {
 	})
 }
 
-// A node's leave that ends as the charge of its Synced folders moves off
+// A node's leave that ends as the charge of its Cluster folders moves off
 // it, as when its caller goes away, says so: no leader failed to answer.
 // The node stays a member.
 func TestNodeLeaveCancelledAsItsChargeMoves(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, leader, hub, spare, _ := syncedCharge(t)
+		c, leader, hub, spare, _ := clusterCharge(t)
 		c.block(t, leader, leader)
 		c.Cut(hub, spare)
 		ctx, cancel := context.WithCancel(t.Context())

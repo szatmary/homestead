@@ -142,82 +142,82 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 		"path /data/":    func(m *pb.StorageMount) { m.Local = []string{"/data/"} },
 		"no path":        func(m *pb.StorageMount) { m.Local = nil },
 		"a path twice":   func(m *pb.StorageMount) { m.Local = []string{"/data", "/data"} },
-		"a path Local and Remote": func(m *pb.StorageMount) {
-			m.Remote = []*pb.StorageRemote{remoteFolder("/data")}
+		"a path Local and Network": func(m *pb.StorageMount) {
+			m.Network = []*pb.StorageFolder{remoteFolder("/data")}
 		},
-		"a path Local and Synced": func(m *pb.StorageMount) {
-			m.Synced = []*pb.StorageRemote{syncedFolder("db", "/data")}
+		"a path Local and Cluster": func(m *pb.StorageMount) {
+			m.Cluster = []*pb.StorageFolder{clusterFolder("db", "/data")}
 		},
-		"a Synced folder of another share": func(m *pb.StorageMount) {
-			r := syncedFolder("db", "/config")
+		"a Cluster folder of another share": func(m *pb.StorageMount) {
+			r := clusterFolder("db", "/config")
 			r.Share.Id = mediaID
-			m.Synced = []*pb.StorageRemote{r}
+			m.Cluster = []*pb.StorageFolder{r}
 		},
-		"a Synced folder of another container's share": func(m *pb.StorageMount) {
-			m.Synced = []*pb.StorageRemote{syncedFolder("web", "/config")}
+		"a Cluster folder of another container's share": func(m *pb.StorageMount) {
+			m.Cluster = []*pb.StorageFolder{clusterFolder("web", "/config")}
 		},
-		"a Synced folder named otherwise": func(m *pb.StorageMount) {
-			r := syncedFolder("db", "/config")
+		"a Cluster folder named otherwise": func(m *pb.StorageMount) {
+			r := clusterFolder("db", "/config")
 			r.Share.Name = "Config"
-			m.Synced = []*pb.StorageRemote{r}
+			m.Cluster = []*pb.StorageFolder{r}
 		},
-		"a Synced folder of generation 0": func(m *pb.StorageMount) {
-			r := syncedFolder("db", "/config")
+		"a Cluster folder of generation 0": func(m *pb.StorageMount) {
+			r := clusterFolder("db", "/config")
 			r.Share.Generation = 0
-			m.Synced = []*pb.StorageRemote{r}
+			m.Cluster = []*pb.StorageFolder{r}
 		},
-		"a Synced folder read only": func(m *pb.StorageMount) {
-			r := syncedFolder("db", "/config")
+		"a Cluster folder read only": func(m *pb.StorageMount) {
+			r := clusterFolder("db", "/config")
 			r.Share.ReadOnly = true
-			m.Synced = []*pb.StorageRemote{r}
+			m.Cluster = []*pb.StorageFolder{r}
 		},
-		"a Synced folder in a folder on this node": func(m *pb.StorageMount) {
-			r := syncedFolder("db", "/config")
+		"a Cluster folder in a folder on this node": func(m *pb.StorageMount) {
+			r := clusterFolder("db", "/config")
 			r.Share.At = &pb.StorageShare_Folder{Folder: "/srv/config"}
-			m.Synced = []*pb.StorageRemote{r}
+			m.Cluster = []*pb.StorageFolder{r}
 		},
-		"a Synced folder with no node": func(m *pb.StorageMount) {
-			r := syncedFolder("db", "/config")
+		"a Cluster folder with no node": func(m *pb.StorageMount) {
+			r := clusterFolder("db", "/config")
 			r.Share.NodeId = ""
-			m.Synced = []*pb.StorageRemote{r}
+			m.Cluster = []*pb.StorageFolder{r}
 		},
-		"a Remote folder with a generation": func(m *pb.StorageMount) {
+		"a Network folder with a generation": func(m *pb.StorageMount) {
 			r := remoteFolder("/media")
 			r.Share.Generation = 1
-			m.Remote = []*pb.StorageRemote{r}
+			m.Network = []*pb.StorageFolder{r}
 		},
-		"a Remote path media/": func(m *pb.StorageMount) {
-			m.Remote = []*pb.StorageRemote{remoteFolder("/media/")}
+		"a Network path media/": func(m *pb.StorageMount) {
+			m.Network = []*pb.StorageFolder{remoteFolder("/media/")}
 		},
 		"a share with no ID": func(m *pb.StorageMount) {
 			r := remoteFolder("/media")
 			r.Share.Id = ""
-			m.Remote = []*pb.StorageRemote{r}
+			m.Network = []*pb.StorageFolder{r}
 		},
 		"a share with no node": func(m *pb.StorageMount) {
 			r := remoteFolder("/media")
 			r.Share.NodeId = ""
-			m.Remote = []*pb.StorageRemote{r}
+			m.Network = []*pb.StorageFolder{r}
 		},
 		"a share whose node has no name": func(m *pb.StorageMount) {
 			r := remoteFolder("/media")
 			r.Share.NodeName = ""
-			m.Remote = []*pb.StorageRemote{r}
+			m.Network = []*pb.StorageFolder{r}
 		},
 		"a share nowhere": func(m *pb.StorageMount) {
 			r := remoteFolder("/media")
 			r.Share.At = nil
-			m.Remote = []*pb.StorageRemote{r}
+			m.Network = []*pb.StorageFolder{r}
 		},
 		"a share at hub1": func(m *pb.StorageMount) {
 			r := remoteFolder("/media")
 			r.Share.At = &pb.StorageShare_Address{Address: "hub1"}
-			m.Remote = []*pb.StorageRemote{r}
+			m.Network = []*pb.StorageFolder{r}
 		},
 		"a share in folder srv/media": func(m *pb.StorageMount) {
 			r := remoteFolder("/media")
 			r.Share.At = &pb.StorageShare_Folder{Folder: "srv/media"}
-			m.Remote = []*pb.StorageRemote{r}
+			m.Network = []*pb.StorageFolder{r}
 		},
 	} {
 		m := localMount("/data")
@@ -230,8 +230,8 @@ func TestSyncRefusesBadMounts(t *testing.T) {
 	renamed := remoteFolder("/media")
 	renamed.Share.Name = "Films"
 	_, err = client.Sync(t.Context(), &pb.StorageClientServiceSyncRequest{Mounts: []*pb.StorageMount{
-		{Container: "web", Remote: []*pb.StorageRemote{remoteFolder("/media")}},
-		{Container: "tv", Remote: []*pb.StorageRemote{renamed}},
+		{Container: "web", Network: []*pb.StorageFolder{remoteFolder("/media")}},
+		{Container: "tv", Network: []*pb.StorageFolder{renamed}},
 	}})
 	wantCode(t, "Sync of a share given two ways", err, connect.CodeInvalidArgument)
 	if got := syncMounts(t, client); len(got) != 0 {
@@ -264,11 +264,11 @@ func TestReadyKeepsReadySinceUnlessMountedAnew(t *testing.T) {
 	}
 }
 
-// A Remote folder whose share's node doesn't answer keeps its mount FAILED,
+// A Network folder whose share's node doesn't answer keeps its mount FAILED,
 // saying so, with the share's problem.
-func TestRemoteFolderWaitsForItsShare(t *testing.T) {
+func TestNetworkFolderWaitsForItsShare(t *testing.T) {
 	client := runClient(t, shortDir(t), failingDialer{})
-	m := &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{remoteFolder("/media")}}
+	m := &pb.StorageMount{Container: "media", Network: []*pb.StorageFolder{remoteFolder("/media")}}
 	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, m)
 	if got.GetDetail() != "hub1 is offline" {
 		t.Errorf("detail %q, want \"hub1 is offline\"", got.GetDetail())
@@ -290,7 +290,7 @@ func TestShareOnThisNodeNeverReachesItsOwnFiles(t *testing.T) {
 	client := runClient(t, dir, failingDialer{})
 	r := remoteFolder("/media")
 	r.Share.At = &pb.StorageShare_Folder{Folder: folder}
-	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{r}})
+	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, &pb.StorageMount{Container: "media", Network: []*pb.StorageFolder{r}})
 	if got.GetDetail() != "Homestead's own folder" {
 		t.Errorf("detail %q, want \"Homestead's own folder\"", got.GetDetail())
 	}
@@ -307,7 +307,7 @@ func TestStatusAnswersWithoutASync(t *testing.T) {
 	client := runClient(t, dir, failingDialer{})
 	r := remoteFolder("/media")
 	r.Share.At = &pb.StorageShare_Folder{Folder: folder}
-	syncMounts(t, client, &pb.StorageMount{Container: "media", Remote: []*pb.StorageRemote{r}})
+	syncMounts(t, client, &pb.StorageMount{Container: "media", Network: []*pb.StorageFolder{r}})
 	var got *pb.StorageMountStatus
 	eventually(t, "Status says the mount failed", func() bool {
 		resp, err := client.Status(t.Context(), &pb.StorageClientServiceStatusRequest{})
@@ -358,9 +358,9 @@ func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
 	moved.NodeId = uuid.NewString()
 	readOnly := remoteFolder("/media").GetShare()
 	readOnly.ReadOnly = true
-	readdressed := syncedFolder("db", "/config").GetShare()
+	readdressed := clusterFolder("db", "/config").GetShare()
 	readdressed.At = &pb.StorageShare_Address{Address: "mini.local:7444"}
-	nextGeneration := syncedFolder("db", "/config").GetShare()
+	nextGeneration := clusterFolder("db", "/config").GetShare()
 	nextGeneration.Generation++
 	for _, tc := range []struct {
 		what     string
@@ -373,8 +373,8 @@ func TestShareMountWantsItsShareWhereItIs(t *testing.T) {
 		{"the share come to this node", remoteFolder("/media").GetShare(), local("/srv/media"), false},
 		{"the share turned read only", remoteFolder("/media").GetShare(), readOnly, false},
 		{"the share turned writable", readOnly, remoteFolder("/media").GetShare(), false},
-		{"a Synced folder at a new address", syncedFolder("db", "/config").GetShare(), readdressed, true},
-		{"a Synced folder's next generation", syncedFolder("db", "/config").GetShare(), nextGeneration, false},
+		{"a Cluster folder at a new address", clusterFolder("db", "/config").GetShare(), readdressed, true},
+		{"a Cluster folder's next generation", clusterFolder("db", "/config").GetShare(), nextGeneration, false},
 	} {
 		if got := c.newShareMount(tc.from).want(tc.to); got != tc.want {
 			t.Errorf("want of %s = %v, want %v", tc.what, got, tc.want)

@@ -727,14 +727,14 @@ export const NodeRoleSchema: GenEnum<NodeRole> = /*@__PURE__*/
  */
 export const LocalService: GenService<{
   /**
-   * Init creates a new cluster with this node as its first member and
-   * leader. The cluster has no admin password: its web page is open until
-   * one is set there (spec §15, "Setup and login"). The daemon names the node after
-   * the machine's hostname, as Join does; the user can rename it later with
-   * NodesService.Update. Refused unless the daemon is UNINITIALIZED; and,
-   * as the first node is leader-eligible, which needs Podman, with
-   * FailedPrecondition, "needs Podman", unless the Doctor's Podman check
-   * passes on this machine.
+   * Init creates a new cluster with this node as its first member and leader.
+   * The cluster has no admin password: its web page is open until one is set
+   * there (spec §15, "Setup and login"). The daemon names the node after the
+   * machine's hostname, as Join does; the user can rename it later with
+   * NodesService.Update. Refused unless the daemon is UNINITIALIZED; and, as
+   * the first node is leader-eligible, which needs Podman, with
+   * FailedPrecondition, "needs Podman", unless the Doctor's Podman check passes
+   * on this machine.
    *
    * @generated from rpc homestead.v1.LocalService.Init
    */
@@ -779,7 +779,7 @@ export const LocalService: GenService<{
    * Leave takes this node out of its cluster (spec §12, "Leaving and
    * removal"): it asks the leader to mark the node REMOVED, deletes its
    * certificates, store and identity, and returns the daemon to
-   * UNINITIALIZED. Without force, the charge of each Synced container whose
+   * UNINITIALIZED. Without force, the charge of each Cluster container whose
    * copy in charge is this node's first moves to another copy, which starts
    * in charge while this node is a member still. If this node leads, it
    * hands off first (spec §12, "Role changes").
@@ -795,7 +795,7 @@ export const LocalService: GenService<{
    *   the leader cannot be reached (without force)           Unavailable
    *   the hand-off timed out: still a member; may retry      Aborted
    *     (without force)
-   *   a Synced container's charge didn't move off this node  Aborted, NotMoved
+   *   a Cluster container's charge didn't move off this node  Aborted, NotMoved
    *     first: still a member; the message names it, as
    *     "web didn't move" (without force)
    *   the last leader-eligible node, without destroy_cluster PermissionDenied

@@ -70,7 +70,7 @@ func (s *slowMirror) recordEncoding(next http.Handler) http.Handler {
 	})
 }
 
-// mirroredTest is the owner's Synced folder, mirrored to the nodes mirrors
+// mirroredTest is the owner's Cluster folder, mirrored to the nodes mirrors
 // lists.
 func mirroredTest(t *testing.T, owner *testNode, mirrors ...*pb.StorageMirror) *mirroredFolder {
 	t.Helper()
@@ -78,12 +78,12 @@ func mirroredTest(t *testing.T, owner *testNode, mirrors ...*pb.StorageMirror) *
 	return f
 }
 
-// ownedFolder opens node owner's copy of the Synced folder, of generation 1,
+// ownedFolder opens node owner's copy of the Cluster folder, of generation 1,
 // in its data directory dir, mirrored to mirrors, as its mount does, logging
 // to log. It is closed as the test ends, unless close closed it first.
 func ownedFolder(t *testing.T, owner *testNode, dir string, log *slog.Logger, mirrors ...*pb.StorageMirror) (f *mirroredFolder, close func() error) {
 	t.Helper()
-	f, err := openOwned(owner, dir, log, &pb.StorageSynced{Generation: 1, Mirrors: mirrors}, clock.Real())
+	f, err := openOwned(owner, dir, log, &pb.StorageClusterFolder{Generation: 1, Mirrors: mirrors}, clock.Real())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,12 +96,12 @@ func ownedFolder(t *testing.T, owner *testNode, dir string, log *slog.Logger, mi
 	return f, close
 }
 
-// openOwned opens node owner's copy of the Synced folder at mirroredPath of
+// openOwned opens node owner's copy of the Cluster folder at mirroredPath of
 // mirroredContainer, in its data directory dir, as its mount does with
 // synced, which names neither owner nor path: owner owns it. It keeps time
 // by clk.
-func openOwned(owner *testNode, dir string, log *slog.Logger, synced *pb.StorageSynced, clk clock.Clock) (*mirroredFolder, error) {
-	at := nodefiles.SyncedFolder(dir, mirroredContainer, mirroredPath)
+func openOwned(owner *testNode, dir string, log *slog.Logger, clusterFolder *pb.StorageClusterFolder, clk clock.Clock) (*mirroredFolder, error) {
+	at := nodefiles.ClusterFolder(dir, mirroredContainer, mirroredPath)
 	if err := os.MkdirAll(at, 0o700); err != nil {
 		return nil, err
 	}
@@ -109,9 +109,9 @@ func openOwned(owner *testNode, dir string, log *slog.Logger, synced *pb.Storage
 	if err != nil {
 		return nil, err
 	}
-	synced = proto.CloneOf(synced)
-	synced.Paths, synced.OwnerId = []string{mirroredPath}, owner.id.String()
-	f, err := openMirroredFolder(files, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath), mirroredContainer, mirroredPath, synced,
+	clusterFolder = proto.CloneOf(clusterFolder)
+	clusterFolder.Paths, clusterFolder.OwnerId = []string{mirroredPath}, owner.id.String()
+	f, err := openMirroredFolder(files, nodefiles.ClusterLog(dir, mirroredContainer, mirroredPath), mirroredContainer, mirroredPath, clusterFolder,
 		owner.h3Client(), context.Background(), clk, log, func() {})
 	if err != nil {
 		return nil, errors.Join(err, files.close())
@@ -119,8 +119,8 @@ func openOwned(owner *testNode, dir string, log *slog.Logger, synced *pb.Storage
 	return f, nil
 }
 
-// syncedFile creates a file in f and writes to it, and returns its handle.
-func syncedFile(t *testing.T, f *mirroredFolder) uint64 {
+// clusterFile creates a file in f and writes to it, and returns its handle.
+func clusterFile(t *testing.T, f *mirroredFolder) uint64 {
 	t.Helper()
 	resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600})
 	if resp.GetErrno() != 0 {
@@ -139,7 +139,7 @@ func TestSyncWaitsForASlowMirror(t *testing.T) {
 	port := c.serveServices(t, "127.0.0.1:0", mirror, func(rpc *connect.Server) { pbconnect.RegisterMirrorServiceHandler(rpc, slow) }, slow.recordEncoding)
 	f := mirroredTest(t, owner, &pb.StorageMirror{NodeId: mirror.id.String(), Address: port.addr})
 	eventually(t, "the mirror is connected", func() bool { return !f.position().GetNotSynced() })
-	fh := syncedFile(t, f)
+	fh := clusterFile(t, f)
 	began := time.Now()
 	if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh}); resp.GetErrno() != 0 {
 		t.Fatalf("FSYNC: %v", syscall.Errno(resp.GetErrno()))
@@ -159,7 +159,7 @@ func TestSyncReturnsAloneWithEveryMirrorDown(t *testing.T) {
 	f := mirroredTest(t, owner,
 		&pb.StorageMirror{NodeId: uuid.NewString(), Address: "127.0.0.1:9"},
 		&pb.StorageMirror{NodeId: uuid.NewString()})
-	fh := syncedFile(t, f)
+	fh := clusterFile(t, f)
 	began := time.Now()
 	if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh}); resp.GetErrno() != 0 {
 		t.Fatalf("FSYNC: %v", syscall.Errno(resp.GetErrno()))
@@ -193,7 +193,7 @@ func TestMirroredFolderKeepsTheMirrorsCopySame(t *testing.T) {
 	m := newMirrorTest(t, 1)
 	f := mirroredTest(t, m.owner, &pb.StorageMirror{NodeId: m.mirror.id.String(), Address: m.port.addr})
 	eventually(t, "the mirror is connected", func() bool { return !f.position().GetNotSynced() })
-	fh := syncedFile(t, f)
+	fh := clusterFile(t, f)
 	if resp := f.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "dir", Mode: 0o750}); resp.GetErrno() != 0 {
 		t.Fatalf("MKDIR: %v", syscall.Errno(resp.GetErrno()))
 	}
@@ -291,7 +291,7 @@ func TestOwnerOpensAfterAPowerCutDuringATrim(t *testing.T) {
 	if err := f.log.trim(f.log.last() - 1); err != nil {
 		t.Fatal(err)
 	}
-	logDir := nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath)
+	logDir := nodefiles.ClusterLog(dir, mirroredContainer, mirroredPath)
 	tear := func(l *mirrorLog) {
 		t.Helper()
 		s := l.segments[len(l.segments)-1]
@@ -408,13 +408,13 @@ func TestSyncDoesntWaitForAMirrorThatReplays(t *testing.T) {
 	f.setMirrors([]*pb.StorageMirror{{NodeId: mirror.id.String(), Address: port.addr}})
 	eventually(t, "the mirror took the stream", func() bool { return gated.hellos.Load() == 1 })
 
-	synced := make(chan struct{})
+	clusterFolder := make(chan struct{})
 	go func() {
-		defer close(synced)
+		defer close(clusterFolder)
 		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
 	}()
 	select {
-	case <-synced:
+	case <-clusterFolder:
 	case <-time.After(patience):
 		close(gated.open)
 		t.Fatal("a sync waits for a mirror that replays the log")
@@ -485,7 +485,7 @@ func TestHungMirrorStopsHoldingSyncs(t *testing.T) {
 	hung := &hungMirror{hang: make(chan struct{}), unhang: make(chan struct{})}
 	port := c.serveServices(t, "127.0.0.1:0", mirror, func(rpc *connect.Server) { pbconnect.RegisterMirrorServiceHandler(rpc, hung) }, identityWrap)
 	fake := clock.NewFake(time.Now())
-	f, err := openOwned(owner, t.TempDir(), slog.New(slog.DiscardHandler), &pb.StorageSynced{Generation: 1, Mirrors: []*pb.StorageMirror{{NodeId: mirror.id.String(), Address: port.addr}}}, fake)
+	f, err := openOwned(owner, t.TempDir(), slog.New(slog.DiscardHandler), &pb.StorageClusterFolder{Generation: 1, Mirrors: []*pb.StorageMirror{{NodeId: mirror.id.String(), Address: port.addr}}}, fake)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,26 +496,26 @@ func TestHungMirrorStopsHoldingSyncs(t *testing.T) {
 		}
 	})
 	eventually(t, "the mirror is live", func() bool { return !f.position().GetNotSynced() })
-	fh := syncedFile(t, f)
+	fh := clusterFile(t, f)
 	eventually(t, "the mirror acknowledged the calls", func() bool { return hung.acked.Load() == f.log.last() })
 
 	close(hung.hang)
 	before := f.log.last()
-	synced := make(chan struct{})
+	clusterFolder := make(chan struct{})
 	go func() {
-		defer close(synced)
+		defer close(clusterFolder)
 		mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
 	}()
 	eventually(t, "the mirror was sent the sync", func() bool { return hung.sent.Load() > before })
 	fake.Advance(maxAckWait - time.Second)
 	select {
-	case <-synced:
+	case <-clusterFolder:
 		t.Fatalf("a sync returned before the mirror had left it unacknowledged for %v", maxAckWait)
 	case <-time.After(100 * time.Millisecond):
 	}
 	fake.Advance(time.Second)
 	select {
-	case <-synced:
+	case <-clusterFolder:
 	case <-time.After(patience):
 		t.Fatalf("a sync still waits for a mirror that acknowledged nothing for %v", maxAckWait)
 	}
@@ -569,15 +569,15 @@ func TestOversizedWriteFailsAlone(t *testing.T) {
 	}
 }
 
-// TestBrokenSyncedFolderIsNotSynced has a call that can't be logged break
+// TestBrokenClusterFolderIsNotSynced has a call that can't be logged break
 // the folder: its changing calls fail, it has a problem, and it doesn't
 // read synced, though its mirror is connected.
-func TestBrokenSyncedFolderIsNotSynced(t *testing.T) {
+func TestBrokenClusterFolderIsNotSynced(t *testing.T) {
 	m := newMirrorTest(t, 1)
 	dir := t.TempDir()
 	f, _ := ownedFolder(t, m.owner, dir, slog.New(slog.DiscardHandler), mirrorOf(m))
 	eventually(t, "the mirror is connected", func() bool { return !f.position().GetNotSynced() })
-	breakLog(t, nodefiles.SyncedLog(dir, mirroredContainer, mirroredPath))
+	breakLog(t, nodefiles.ClusterLog(dir, mirroredContainer, mirroredPath))
 	fh := mustCall(t, f, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_CREATE, Path: "file", Flags: writable, Mode: 0o600}).GetHandle()
 	data := make([]byte, MaxCallBytes)
 	var failed syscall.Errno

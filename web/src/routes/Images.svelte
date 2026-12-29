@@ -13,7 +13,7 @@
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
   import {
-    SyncedState,
+    ClusterCopyState,
     type Image,
     type ImagesService,
     type ImagesServiceListResponse,
@@ -27,7 +27,7 @@
   const uid = $props.id();
   let listed = $state.raw<ImagesServiceListResponse | null>(null);
   let listError = $state<string | null>(null);
-  const notSynced = $derived(listed !== null && listed.synced.some((c) => c.state !== SyncedState.IN_SYNC));
+  const notSynced = $derived(listed !== null && listed.clusterCopies.some((c) => c.state !== ClusterCopyState.IN_SYNC));
 
   interface Row {
     key: string; // a repository may be called what an image from elsewhere is

@@ -64,10 +64,10 @@ type ServicesStatusResponse struct {
 	// the sha256 of the homestead binary inside it, which its daemon compares
 	// with the binary it imports.
 	ImageTag string `protobuf:"bytes,1,opt,name=image_tag,json=imageTag,proto3" json:"image_tag,omitempty"`
-	// How far each copy of a Synced folder the services keep has come, in
+	// How far each copy of a Cluster folder the services keep has come, in
 	// order of container and folder, as a heartbeat carries them: of the
 	// copies in charge, open, their logs; of every other copy, its position.
-	// None before the first SetSynced.
+	// None before the first SetClusterFolders.
 	Positions []*HeartbeatMirror `protobuf:"bytes,2,rep,name=positions,proto3" json:"positions,omitempty"`
 	// The services' build: Main.Version of their binary's build information,
 	// as a node's heartbeat carries its own.
@@ -138,29 +138,29 @@ func (x *ServicesStatusResponse) GetDataBytes() uint64 {
 	return 0
 }
 
-type SetSyncedRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SelfNode      string                 `protobuf:"bytes,1,opt,name=self_node,json=selfNode,proto3" json:"self_node,omitempty"` // the node the services run for: canonical UUID text
-	Folders       []*ServicesSynced      `protobuf:"bytes,2,rep,name=folders,proto3" json:"folders,omitempty"`                   // each (container, path) once
-	Erased        []*ServicesErased      `protobuf:"bytes,3,rep,name=erased,proto3" json:"erased,omitempty"`                     // each (container, created) once
+type SetClusterFoldersRequest struct {
+	state         protoimpl.MessageState   `protogen:"open.v1"`
+	SelfNode      string                   `protobuf:"bytes,1,opt,name=self_node,json=selfNode,proto3" json:"self_node,omitempty"` // the node the services run for: canonical UUID text
+	Folders       []*ServicesClusterFolder `protobuf:"bytes,2,rep,name=folders,proto3" json:"folders,omitempty"`                   // each (container, path) once
+	Erased        []*ServicesErased        `protobuf:"bytes,3,rep,name=erased,proto3" json:"erased,omitempty"`                     // each (container, created) once
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SetSyncedRequest) Reset() {
-	*x = SetSyncedRequest{}
+func (x *SetClusterFoldersRequest) Reset() {
+	*x = SetClusterFoldersRequest{}
 	mi := &file_homestead_v1_services_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SetSyncedRequest) String() string {
+func (x *SetClusterFoldersRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SetSyncedRequest) ProtoMessage() {}
+func (*SetClusterFoldersRequest) ProtoMessage() {}
 
-func (x *SetSyncedRequest) ProtoReflect() protoreflect.Message {
+func (x *SetClusterFoldersRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_services_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -172,26 +172,26 @@ func (x *SetSyncedRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SetSyncedRequest.ProtoReflect.Descriptor instead.
-func (*SetSyncedRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use SetClusterFoldersRequest.ProtoReflect.Descriptor instead.
+func (*SetClusterFoldersRequest) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_services_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *SetSyncedRequest) GetSelfNode() string {
+func (x *SetClusterFoldersRequest) GetSelfNode() string {
 	if x != nil {
 		return x.SelfNode
 	}
 	return ""
 }
 
-func (x *SetSyncedRequest) GetFolders() []*ServicesSynced {
+func (x *SetClusterFoldersRequest) GetFolders() []*ServicesClusterFolder {
 	if x != nil {
 		return x.Folders
 	}
 	return nil
 }
 
-func (x *SetSyncedRequest) GetErased() []*ServicesErased {
+func (x *SetClusterFoldersRequest) GetErased() []*ServicesErased {
 	if x != nil {
 		return x.Erased
 	}
@@ -253,26 +253,26 @@ func (x *ServicesErased) GetCreated() *timestamppb.Timestamp {
 	return nil
 }
 
-type SetSyncedResponse struct {
+type SetClusterFoldersResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SetSyncedResponse) Reset() {
-	*x = SetSyncedResponse{}
+func (x *SetClusterFoldersResponse) Reset() {
+	*x = SetClusterFoldersResponse{}
 	mi := &file_homestead_v1_services_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SetSyncedResponse) String() string {
+func (x *SetClusterFoldersResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SetSyncedResponse) ProtoMessage() {}
+func (*SetClusterFoldersResponse) ProtoMessage() {}
 
-func (x *SetSyncedResponse) ProtoReflect() protoreflect.Message {
+func (x *SetClusterFoldersResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_services_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -284,21 +284,21 @@ func (x *SetSyncedResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SetSyncedResponse.ProtoReflect.Descriptor instead.
-func (*SetSyncedResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use SetClusterFoldersResponse.ProtoReflect.Descriptor instead.
+func (*SetClusterFoldersResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_services_proto_rawDescGZIP(), []int{4}
 }
 
-// ServicesSynced is one Synced folder of a container, as the cluster's
+// ServicesClusterFolder is one Cluster folder of a container, as the cluster's
 // records hold it. The folders of one container agree on every field but
 // path and share_id.
-type ServicesSynced struct {
+type ServicesClusterFolder struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Container  string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`            // the container's name
 	Path       string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`                      // in the container: absolute and clean, other than /
-	ShareId    string                 `protobuf:"bytes,3,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"` // records.SyncedShareID of container and path: canonical UUID text
+	ShareId    string                 `protobuf:"bytes,3,opt,name=share_id,json=shareId,proto3" json:"share_id,omitempty"` // records.ClusterShareID of container and path: canonical UUID text
 	Owner      string                 `protobuf:"bytes,4,opt,name=owner,proto3" json:"owner,omitempty"`                    // the node whose copy is in charge: one of copies
-	Generation uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`         // of the container's SyncedRecord: from 1
+	Generation uint64                 `protobuf:"varint,5,opt,name=generation,proto3" json:"generation,omitempty"`         // of the container's ClusterFoldersRecord: from 1
 	// previous is the node whose copy was in charge at the generation before,
 	// whose calls the copy in charge takes as it starts (MirrorService.Log);
 	// empty for none. It is never owner.
@@ -314,20 +314,20 @@ type ServicesSynced struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ServicesSynced) Reset() {
-	*x = ServicesSynced{}
+func (x *ServicesClusterFolder) Reset() {
+	*x = ServicesClusterFolder{}
 	mi := &file_homestead_v1_services_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ServicesSynced) String() string {
+func (x *ServicesClusterFolder) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ServicesSynced) ProtoMessage() {}
+func (*ServicesClusterFolder) ProtoMessage() {}
 
-func (x *ServicesSynced) ProtoReflect() protoreflect.Message {
+func (x *ServicesClusterFolder) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_services_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -339,75 +339,75 @@ func (x *ServicesSynced) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ServicesSynced.ProtoReflect.Descriptor instead.
-func (*ServicesSynced) Descriptor() ([]byte, []int) {
+// Deprecated: Use ServicesClusterFolder.ProtoReflect.Descriptor instead.
+func (*ServicesClusterFolder) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_services_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *ServicesSynced) GetContainer() string {
+func (x *ServicesClusterFolder) GetContainer() string {
 	if x != nil {
 		return x.Container
 	}
 	return ""
 }
 
-func (x *ServicesSynced) GetPath() string {
+func (x *ServicesClusterFolder) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-func (x *ServicesSynced) GetShareId() string {
+func (x *ServicesClusterFolder) GetShareId() string {
 	if x != nil {
 		return x.ShareId
 	}
 	return ""
 }
 
-func (x *ServicesSynced) GetOwner() string {
+func (x *ServicesClusterFolder) GetOwner() string {
 	if x != nil {
 		return x.Owner
 	}
 	return ""
 }
 
-func (x *ServicesSynced) GetGeneration() uint64 {
+func (x *ServicesClusterFolder) GetGeneration() uint64 {
 	if x != nil {
 		return x.Generation
 	}
 	return 0
 }
 
-func (x *ServicesSynced) GetPrevious() string {
+func (x *ServicesClusterFolder) GetPrevious() string {
 	if x != nil {
 		return x.Previous
 	}
 	return ""
 }
 
-func (x *ServicesSynced) GetPreviousGone() bool {
+func (x *ServicesClusterFolder) GetPreviousGone() bool {
 	if x != nil {
 		return x.PreviousGone
 	}
 	return false
 }
 
-func (x *ServicesSynced) GetCopies() []string {
+func (x *ServicesClusterFolder) GetCopies() []string {
 	if x != nil {
 		return x.Copies
 	}
 	return nil
 }
 
-func (x *ServicesSynced) GetCallers() []string {
+func (x *ServicesClusterFolder) GetCallers() []string {
 	if x != nil {
 		return x.Callers
 	}
 	return nil
 }
 
-func (x *ServicesSynced) GetCreated() *timestamppb.Timestamp {
+func (x *ServicesClusterFolder) GetCreated() *timestamppb.Timestamp {
 	if x != nil {
 		return x.Created
 	}
@@ -2244,16 +2244,16 @@ const file_homestead_v1_services_proto_rawDesc = "" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\"\n" +
 	"\n" +
 	"data_bytes\x18\x04 \x01(\x04H\x00R\tdataBytes\x88\x01\x01B\r\n" +
-	"\v_data_bytes\"\x9d\x01\n" +
-	"\x10SetSyncedRequest\x12\x1b\n" +
-	"\tself_node\x18\x01 \x01(\tR\bselfNode\x126\n" +
-	"\afolders\x18\x02 \x03(\v2\x1c.homestead.v1.ServicesSyncedR\afolders\x124\n" +
+	"\v_data_bytes\"\xac\x01\n" +
+	"\x18SetClusterFoldersRequest\x12\x1b\n" +
+	"\tself_node\x18\x01 \x01(\tR\bselfNode\x12=\n" +
+	"\afolders\x18\x02 \x03(\v2#.homestead.v1.ServicesClusterFolderR\afolders\x124\n" +
 	"\x06erased\x18\x03 \x03(\v2\x1c.homestead.v1.ServicesErasedR\x06erased\"d\n" +
 	"\x0eServicesErased\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x124\n" +
-	"\acreated\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\x13\n" +
-	"\x11SetSyncedResponse\"\xbc\x02\n" +
-	"\x0eServicesSynced\x12\x1c\n" +
+	"\acreated\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\"\x1b\n" +
+	"\x19SetClusterFoldersResponse\"\xc3\x02\n" +
+	"\x15ServicesClusterFolder\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x19\n" +
 	"\bshare_id\x18\x03 \x01(\tR\ashareId\x12\x14\n" +
@@ -2360,10 +2360,10 @@ const file_homestead_v1_services_proto_rawDesc = "" +
 	"\x06owners\x18\x01 \x03(\v2\x16.homestead.v1.LogOwnerR\x06owners\"@\n" +
 	"\x10LogDeleteRequest\x12,\n" +
 	"\x05owner\x18\x01 \x01(\v2\x16.homestead.v1.LogOwnerR\x05owner\"\x13\n" +
-	"\x11LogDeleteResponse2\xb4\x01\n" +
+	"\x11LogDeleteResponse2\xcc\x01\n" +
 	"\x0fServicesService\x12S\n" +
-	"\x06Status\x12#.homestead.v1.ServicesStatusRequest\x1a$.homestead.v1.ServicesStatusResponse\x12L\n" +
-	"\tSetSynced\x12\x1e.homestead.v1.SetSyncedRequest\x1a\x1f.homestead.v1.SetSyncedResponse2\x97\x02\n" +
+	"\x06Status\x12#.homestead.v1.ServicesStatusRequest\x1a$.homestead.v1.ServicesStatusResponse\x12d\n" +
+	"\x11SetClusterFolders\x12&.homestead.v1.SetClusterFoldersRequest\x1a'.homestead.v1.SetClusterFoldersResponse2\x97\x02\n" +
 	"\tKVService\x12>\n" +
 	"\x03Put\x12\x1a.homestead.v1.KVPutRequest\x1a\x1b.homestead.v1.KVPutResponse\x12>\n" +
 	"\x03Get\x12\x1a.homestead.v1.KVGetRequest\x1a\x1b.homestead.v1.KVGetResponse\x12G\n" +
@@ -2407,10 +2407,10 @@ var file_homestead_v1_services_proto_msgTypes = make([]protoimpl.MessageInfo, 43
 var file_homestead_v1_services_proto_goTypes = []any{
 	(*ServicesStatusRequest)(nil),           // 0: homestead.v1.ServicesStatusRequest
 	(*ServicesStatusResponse)(nil),          // 1: homestead.v1.ServicesStatusResponse
-	(*SetSyncedRequest)(nil),                // 2: homestead.v1.SetSyncedRequest
+	(*SetClusterFoldersRequest)(nil),        // 2: homestead.v1.SetClusterFoldersRequest
 	(*ServicesErased)(nil),                  // 3: homestead.v1.ServicesErased
-	(*SetSyncedResponse)(nil),               // 4: homestead.v1.SetSyncedResponse
-	(*ServicesSynced)(nil),                  // 5: homestead.v1.ServicesSynced
+	(*SetClusterFoldersResponse)(nil),       // 4: homestead.v1.SetClusterFoldersResponse
+	(*ServicesClusterFolder)(nil),           // 5: homestead.v1.ServicesClusterFolder
 	(*RecipeSource)(nil),                    // 6: homestead.v1.RecipeSource
 	(*RecipeState)(nil),                     // 7: homestead.v1.RecipeState
 	(*RecipeServiceListRequest)(nil),        // 8: homestead.v1.RecipeServiceListRequest
@@ -2466,10 +2466,10 @@ var file_homestead_v1_services_proto_goTypes = []any{
 }
 var file_homestead_v1_services_proto_depIdxs = []int32{
 	43, // 0: homestead.v1.ServicesStatusResponse.positions:type_name -> homestead.v1.HeartbeatMirror
-	5,  // 1: homestead.v1.SetSyncedRequest.folders:type_name -> homestead.v1.ServicesSynced
-	3,  // 2: homestead.v1.SetSyncedRequest.erased:type_name -> homestead.v1.ServicesErased
+	5,  // 1: homestead.v1.SetClusterFoldersRequest.folders:type_name -> homestead.v1.ServicesClusterFolder
+	3,  // 2: homestead.v1.SetClusterFoldersRequest.erased:type_name -> homestead.v1.ServicesErased
 	44, // 3: homestead.v1.ServicesErased.created:type_name -> google.protobuf.Timestamp
-	44, // 4: homestead.v1.ServicesSynced.created:type_name -> google.protobuf.Timestamp
+	44, // 4: homestead.v1.ServicesClusterFolder.created:type_name -> google.protobuf.Timestamp
 	6,  // 5: homestead.v1.RecipeState.source:type_name -> homestead.v1.RecipeSource
 	45, // 6: homestead.v1.RecipeState.last_build:type_name -> homestead.v1.RecipeBuild
 	7,  // 7: homestead.v1.RecipeServiceListResponse.recipes:type_name -> homestead.v1.RecipeState
@@ -2487,7 +2487,7 @@ var file_homestead_v1_services_proto_depIdxs = []int32{
 	46, // 19: homestead.v1.LogListResponse.owners:type_name -> homestead.v1.LogOwner
 	46, // 20: homestead.v1.LogDeleteRequest.owner:type_name -> homestead.v1.LogOwner
 	0,  // 21: homestead.v1.ServicesService.Status:input_type -> homestead.v1.ServicesStatusRequest
-	2,  // 22: homestead.v1.ServicesService.SetSynced:input_type -> homestead.v1.SetSyncedRequest
+	2,  // 22: homestead.v1.ServicesService.SetClusterFolders:input_type -> homestead.v1.SetClusterFoldersRequest
 	27, // 23: homestead.v1.KVService.Put:input_type -> homestead.v1.KVPutRequest
 	29, // 24: homestead.v1.KVService.Get:input_type -> homestead.v1.KVGetRequest
 	31, // 25: homestead.v1.KVService.Delete:input_type -> homestead.v1.KVDeleteRequest
@@ -2510,7 +2510,7 @@ var file_homestead_v1_services_proto_depIdxs = []int32{
 	51, // 42: homestead.v1.RecipeService.Commits:input_type -> homestead.v1.RecipesServiceCommitsRequest
 	52, // 43: homestead.v1.RecipeService.Delete:input_type -> homestead.v1.RecipesServiceDeleteRequest
 	1,  // 44: homestead.v1.ServicesService.Status:output_type -> homestead.v1.ServicesStatusResponse
-	4,  // 45: homestead.v1.ServicesService.SetSynced:output_type -> homestead.v1.SetSyncedResponse
+	4,  // 45: homestead.v1.ServicesService.SetClusterFolders:output_type -> homestead.v1.SetClusterFoldersResponse
 	28, // 46: homestead.v1.KVService.Put:output_type -> homestead.v1.KVPutResponse
 	30, // 47: homestead.v1.KVService.Get:output_type -> homestead.v1.KVGetResponse
 	32, // 48: homestead.v1.KVService.Delete:output_type -> homestead.v1.KVDeleteResponse

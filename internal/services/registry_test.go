@@ -35,13 +35,13 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// registryFolder is the registry's Synced folder, as SetSynced names it: in
-// charge on owner at generation, kept on copies, with no callers, as no
+// registryFolder is the registry's Cluster folder, as SetClusterFolders names
+// it: in charge on owner at generation, kept on copies, with no callers, as no
 // container uses it.
-func registryFolder(owner uuid.UUID, generation uint64, copies ...uuid.UUID) *pb.ServicesSynced {
-	return &pb.ServicesSynced{
+func registryFolder(owner uuid.UUID, generation uint64, copies ...uuid.UUID) *pb.ServicesClusterFolder {
+	return &pb.ServicesClusterFolder{
 		Container: records.RegistryName, Path: records.RegistryFolder,
-		ShareId: records.SyncedShareID(records.RegistryName, records.RegistryFolder).String(),
+		ShareId: records.ClusterShareID(records.RegistryName, records.RegistryFolder).String(),
 		Owner:   owner.String(), Generation: generation, Copies: ids(copies),
 		Created: timestamppb.New(records.RegistryCreated),
 	}
@@ -203,27 +203,27 @@ func randomBytes(n int) []byte {
 	return b
 }
 
-// localRegistry is the registry of services that run in the test's own
-// process, whose synced folders and registry the test reaches: SetSynced has
+// localRegistry is the registry of services that run in the test's own process,
+// whose Cluster folders and registry the test reaches: SetClusterFolders has
 // made this node the owner of the registry's folder, with no other copy, and
-// the registry is served as the port serves it, its calls kept (calls),
-// behind the token, over TLS and HTTP/2, once its copy in charge is open.
+// the registry is served as the port serves it, its calls kept (calls), behind
+// the token, over TLS and HTTP/2, once its copy in charge is open.
 type localRegistry struct {
 	registryClient
-	self   uuid.UUID
-	synced *synced
-	reg    *clusterRegistry
-	calls  *callsUnderWay
+	self           uuid.UUID
+	clusterFolders *clusterFolders
+	reg            *clusterRegistry
+	calls          *callsUnderWay
 }
 
-// newLocalRegistry runs the registry of services whose synced folders keep
+// newLocalRegistry runs the registry of services whose Cluster folders keep
 // time by clk, and log to log, until the test ends.
 func newLocalRegistry(t *testing.T, clk clock.Clock, log *slog.Logger) *localRegistry {
 	t.Helper()
-	s := newSynced(t.TempDir(), testDaemonAddr, &http.Client{Transport: noDaemon{}}, log)
+	s := newClusterFolders(t.TempDir(), testDaemonAddr, &http.Client{Transport: noDaemon{}}, log)
 	s.clock = clk
 	t.Cleanup(s.close)
-	l := &localRegistry{self: uuid.New(), synced: s, reg: newClusterRegistry(s, log), calls: &callsUnderWay{reading: map[*readEnd]struct{}{}}}
+	l := &localRegistry{self: uuid.New(), clusterFolders: s, reg: newClusterRegistry(s, log), calls: &callsUnderWay{reading: map[*readEnd]struct{}{}}}
 	srv := httptest.NewUnstartedServer(l.calls.track(requireRegistryToken(testToken, l.reg)))
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
@@ -236,9 +236,9 @@ func newLocalRegistry(t *testing.T, clk clock.Clock, log *slog.Logger) *localReg
 }
 
 // set tells the services the registry's folder, as folder names it.
-func (l *localRegistry) set(folder *pb.ServicesSynced) {
+func (l *localRegistry) set(folder *pb.ServicesClusterFolder) {
 	l.t.Helper()
-	if err := l.synced.set(&pb.SetSyncedRequest{SelfNode: l.self.String(), Folders: []*pb.ServicesSynced{folder}}); err != nil {
+	if err := l.clusterFolders.set(&pb.SetClusterFoldersRequest{SelfNode: l.self.String(), Folders: []*pb.ServicesClusterFolder{folder}}); err != nil {
 		l.t.Fatal(err)
 	}
 }
@@ -250,7 +250,7 @@ func (l *localRegistry) set(folder *pb.ServicesSynced) {
 // nothing, as every call to the port without it.
 func TestTheRegistryServesFromTheCopyInCharge(t *testing.T) {
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
-	a.setSynced(t, registryFolder(a.id, 1, a.id))
+	a.setClusterFolders(t, registryFolder(a.id, 1, a.id))
 	r := a.registry(t)
 	r.waitServed()
 	config, layer := []byte(`{"architecture":"arm64","os":"linux"}`), []byte("the bytes of a layer")
@@ -262,7 +262,7 @@ func TestTheRegistryServesFromTheCopyInCharge(t *testing.T) {
 	r.wantRead("/v2/team/app/manifests/1.0", m)
 	r.wantRead("/v2/team/app/blobs/"+digestOf(config), config)
 	r.wantRead("/v2/team/app/blobs/"+digestOf(layer), layer)
-	copied := filepath.Join(nodefiles.SyncedFolder(a.dir, records.RegistryName, records.RegistryFolder), "blobs", "sha256", strings.TrimPrefix(digestOf(layer), "sha256:"))
+	copied := filepath.Join(nodefiles.ClusterFolder(a.dir, records.RegistryName, records.RegistryFolder), "blobs", "sha256", strings.TrimPrefix(digestOf(layer), "sha256:"))
 	if got, err := os.ReadFile(copied); err != nil || !bytes.Equal(got, layer) {
 		t.Errorf("the copy holds %q, %v in %s, want the layer", got, err, copied)
 	}
@@ -294,7 +294,7 @@ func TestTheRegistryServesFromTheCopyInCharge(t *testing.T) {
 func TestTheRegistryIsElsewhereWhenTheCopyIsntInCharge(t *testing.T) {
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
 	other := uuid.New()
-	a.setSynced(t, registryFolder(other, 1, a.id, other))
+	a.setClusterFolders(t, registryFolder(other, 1, a.id, other))
 	resp, body := a.registry(t).call(http.MethodGet, "/v2/_catalog", nil)
 	const says = "the registry's copy in charge is on another node"
 	if msg := wantError(t, resp, body, http.StatusServiceUnavailable, ociregistry.CodeUnavailable); msg != says {
@@ -302,13 +302,13 @@ func TestTheRegistryIsElsewhereWhenTheCopyIsntInCharge(t *testing.T) {
 	}
 }
 
-// A layer much larger than a Synced folder's log keeps in one call, pushed in
+// A layer much larger than a Cluster folder's log keeps in one call, pushed in
 // one PATCH, and the largest manifest the registry takes, which it writes in
 // one Write, go through the copy in charge in calls the log keeps: they read
 // back whole, and the copy never breaks.
 func TestABigLayerDoesntBreakTheFolder(t *testing.T) {
 	l := newLocalRegistry(t, clock.Real(), slog.New(slog.DiscardHandler))
-	open := l.synced.copyInCharge(registryKey)
+	open := l.clusterFolders.copyInCharge(registryKey)
 
 	layer := randomBytes(10 << 20)
 	loc := l.startUpload("team/app")
@@ -326,7 +326,7 @@ func TestABigLayerDoesntBreakTheFolder(t *testing.T) {
 	if err := open.Problem(); err != nil {
 		t.Errorf("the copy in charge broke: %v", err)
 	}
-	if l.synced.copyInCharge(registryKey) != open {
+	if l.clusterFolders.copyInCharge(registryKey) != open {
 		t.Error("the copy in charge was opened anew")
 	}
 }
@@ -338,7 +338,7 @@ func TestABigLayerDoesntBreakTheFolder(t *testing.T) {
 func TestAPushFailsCleanlyWhenTheCopyMoves(t *testing.T) {
 	a := newTestNodes().start(t, uuid.New(), t.TempDir())
 	other := uuid.New()
-	a.setSynced(t, registryFolder(a.id, 1, a.id))
+	a.setClusterFolders(t, registryFolder(a.id, 1, a.id))
 	r := a.registry(t)
 	r.waitServed()
 	layer := []byte("a layer pushed in two chunks")
@@ -348,13 +348,13 @@ func TestAPushFailsCleanlyWhenTheCopyMoves(t *testing.T) {
 
 	moved := registryFolder(other, 2, a.id, other)
 	moved.Previous = a.id.String()
-	a.setSynced(t, moved)
+	a.setClusterFolders(t, moved)
 	resp, body = r.patch(loc, 10, layer[10:])
 	wantError(t, resp, body, http.StatusServiceUnavailable, ociregistry.CodeUnavailable)
 
 	back := registryFolder(a.id, 3, a.id)
 	back.Previous, back.PreviousGone = other.String(), true
-	a.setSynced(t, back)
+	a.setClusterFolders(t, back)
 	r.waitServed()
 	resp, body = r.call(http.MethodGet, loc, nil)
 	wantStatus(t, resp, body, http.StatusNoContent)
@@ -402,7 +402,7 @@ func (l *localRegistry) patchUnderWay() (send *io.PipeWriter, answered <-chan pa
 	if _, err := send.Write(randomBytes(1 << 20)); err != nil {
 		t.Fatal(err)
 	}
-	uploaded := filepath.Join(nodefiles.SyncedFolder(l.synced.dir, records.RegistryName, records.RegistryFolder), "uploads", path.Base(loc))
+	uploaded := filepath.Join(nodefiles.ClusterFolder(l.clusterFolders.dir, records.RegistryName, records.RegistryFolder), "uploads", path.Base(loc))
 	eventually(t, "the first MiB is in the copy", func() bool {
 		info, err := os.Stat(uploaded)
 		return err == nil && info.Size() == 1<<20
@@ -432,7 +432,7 @@ func wantUnavailable(t *testing.T, a patchAnswer, lines []string) {
 func TestAPushUnderWayAsItsCopyClosesIsUnavailable(t *testing.T) {
 	lines := &logtest.Lines{}
 	l := newLocalRegistry(t, clock.Real(), slog.New(lines))
-	open := l.synced.copyInCharge(registryKey)
+	open := l.clusterFolders.copyInCharge(registryKey)
 	send, answered := l.patchUnderWay()
 
 	other := uuid.New()
@@ -517,7 +517,7 @@ func TestTheCopyInChargeSweepsTheRegistry(t *testing.T) {
 // with ENOSPC, and deletes the upload (ociregistry's noSpace).
 func TestARegistryFileErrorKeepsItsErrno(t *testing.T) {
 	write := &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE}
-	err := syncedFiles{}.failed(fileError(write, &pb.FileCallResponse{Errno: uint32(syscall.ENOSPC)}, "uploads/an-upload"))
+	err := clusterFiles{}.failed(fileError(write, &pb.FileCallResponse{Errno: uint32(syscall.ENOSPC)}, "uploads/an-upload"))
 	if !errors.Is(err, syscall.ENOSPC) {
 		t.Errorf("a WRITE that failed with ENOSPC is %v, which isn't ENOSPC", err)
 	}

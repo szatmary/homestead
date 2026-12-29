@@ -6,7 +6,7 @@ import HELLO_WORLD from "../../../examples/hello.container?raw";
 import App from "../App.svelte";
 import {
   NodeDeviceSchema,
-  ShareSchema,
+  NetworkFolderSchema,
   WorkloadFieldsSchema,
   WorkloadSettingSchema,
   WorkloadsServiceWatchResponseSchema,
@@ -1130,7 +1130,7 @@ describe("WorkloadEditor", () => {
       return deviceBoxes().map((b) => b.labels?.[0]?.textContent?.replace(/\s+/g, " ").trim());
     }
 
-    it("offers each name a node shares, sorted, each with the nodes that have it plugged in", async () => {
+    it("offers each name a node network folders, sorted, each with the nodes that have it plugged in", async () => {
       await editing("traefik/whoami", []);
       expect(chips()).toEqual(["gpu nuc-office, pi-garage", "tuner", "zigbee pi-attic"]);
       expect(deviceGroup().getByRole("checkbox", { name: "gpu" })).toBeTruthy();
@@ -1139,7 +1139,7 @@ describe("WorkloadEditor", () => {
       expect(screen.queryByText(EMPTY)).toBeNull();
     });
 
-    it("checks the names the container uses, even one no node shares, and writes the ticked ones", async () => {
+    it("checks the names the container uses, even one no node network folders, and writes the ticked ones", async () => {
       const fileFromFields = await editing("traefik/whoami", ["gone"]);
       expect(chips()).toEqual(["gone", "gpu nuc-office, pi-garage", "tuner", "zigbee pi-attic"]);
       expect(deviceBoxes().map((b) => b.checked)).toEqual([true, false, false, false]);
@@ -1186,9 +1186,9 @@ describe("WorkloadEditor", () => {
 
   describe("folders", () => {
     const IMAGE = "docker.io/traefik/whoami:v1.10";
-    const HINT = "Local: on this node only";
+    const HINT = "Local: each node has its own";
     const MEDIA_ID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a";
-    const MEDIA = create(ShareSchema, { id: MEDIA_ID, name: "Media", nodeId: LEADER_ID, nodeName: "nuc-office", path: "/srv/media" });
+    const MEDIA = create(NetworkFolderSchema, { id: MEDIA_ID, name: "Media", nodeId: LEADER_ID, nodeName: "nuc-office", path: "/srv/media" });
 
     function folderBox(n: number): HTMLInputElement {
       return screen.getByLabelText(`Folder ${n} in the container`) as HTMLInputElement;
@@ -1213,57 +1213,57 @@ describe("WorkloadEditor", () => {
       expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ local: ["/data"] });
     });
 
-    it("waits for the view, whose shares a folder may be kept on, before the new container's editor", async () => {
+    it("waits for the view, whose network folders a folder may be kept on, before the new container's editor", async () => {
       const feed = renderEditor("#/containers/new", undefined);
       expect(await screen.findByText("Loading…")).toBeTruthy();
       expect(screen.queryByLabelText("Image")).toBeNull();
       const view = viewOf();
-      view.shares = [MEDIA];
+      view.networkFolders = [MEDIA];
       feed.push(watchMessage(view));
       await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       expect([...where.options].map((o) => [o.text, o.disabled])).toEqual([
         ["Local", false],
-        ["Remote", false],
-        ["Synced", false],
+        ["Network", false],
+        ["Cluster", false],
       ]);
-      expect(screen.queryByLabelText("Folder 1 share")).toBeNull();
+      expect(screen.queryByLabelText("Folder 1 network folder")).toBeNull();
     });
 
-    it("offers Remote greyed, with a way to add a share, while there is none", async () => {
+    it("offers Network greyed, with a way to add a network folder, while there is none", async () => {
       renderEditor("#/containers/new", viewOf());
       await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       expect([...where.options].map((o) => [o.text, o.disabled])).toEqual([
         ["Local", false],
-        ["Remote", true],
-        ["Synced", false],
+        ["Network", true],
+        ["Cluster", false],
       ]);
-      expect(screen.getByRole("link", { name: "Add a share in Storage" }).getAttribute("href")).toBe("#/storage");
+      expect(screen.getByRole("link", { name: "Add a network folder in Storage" }).getAttribute("href")).toBe("#/storage");
     });
 
-    it("keeps a folder on a share, which the next file carries", async () => {
+    it("keeps a folder on a network folder, which the next file carries", async () => {
       const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
       const view = viewOf();
-      view.shares = [MEDIA];
+      view.networkFolders = [MEDIA];
       renderEditor("#/containers/new", view, { fileFromFields });
       await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
       await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
-      expect(screen.queryByRole("link", { name: "Add a share in Storage" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Add a network folder in Storage" })).toBeNull();
       await fireEvent.input(folderBox(1), { target: { value: "/media" } });
-      await fireEvent.change(screen.getByLabelText("Folder 1 kept on"), { target: { value: "remote" } });
-      expect((screen.getByLabelText("Folder 1 share") as HTMLSelectElement).value).toBe(MEDIA_ID);
+      await fireEvent.change(screen.getByLabelText("Folder 1 kept on"), { target: { value: "network" } });
+      expect((screen.getByLabelText("Folder 1 network folder") as HTMLSelectElement).value).toBe(MEDIA_ID);
       await fireEvent.click(tab("File"));
       await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
       expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({
         local: [],
-        remote: [{ shareId: MEDIA_ID, path: "/media" }],
+        network: [{ networkFolderId: MEDIA_ID, path: "/media" }],
       });
     });
 
     describe("Read-only", () => {
       const PHOTOS_ID = "3c9e1f7a-5b2d-4e8f-a1c6-9d0b2e4f6a81";
-      const PHOTOS = create(ShareSchema, {
+      const PHOTOS = create(NetworkFolderSchema, {
         id: PHOTOS_ID,
         name: "Photos",
         nodeId: LEADER_ID,
@@ -1272,7 +1272,7 @@ describe("WorkloadEditor", () => {
         readOnly: true,
       });
       const MUSIC_ID = "8d2a6c4e-1f3b-4a5d-9e7c-0b1d3f5a7c92";
-      const MUSIC = create(ShareSchema, {
+      const MUSIC = create(NetworkFolderSchema, {
         id: MUSIC_ID,
         name: "Music",
         nodeId: LEADER_ID,
@@ -1284,17 +1284,17 @@ describe("WorkloadEditor", () => {
         return screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
       }
 
-      // Keeps folder 1 on the share (the type Remote, then the share), or
+      // Keeps folder 1 on the network folder (the type Network, then the network folder), or
       // Local.
       async function keepOn(id: string): Promise<void> {
         if (id === "local") {
           await fireEvent.change(where(), { target: { value: "local" } });
           return;
         }
-        if (where().value !== "remote") {
-          await fireEvent.change(where(), { target: { value: "remote" } });
+        if (where().value !== "network") {
+          await fireEvent.change(where(), { target: { value: "network" } });
         }
-        await fireEvent.change(screen.getByLabelText("Folder 1 share"), { target: { value: id } });
+        await fireEvent.change(screen.getByLabelText("Folder 1 network folder"), { target: { value: id } });
       }
 
       function readOnlyBox(): HTMLInputElement | null {
@@ -1306,7 +1306,7 @@ describe("WorkloadEditor", () => {
       async function oneFolder() {
         const fileFromFields = vi.fn((_req: WorkloadsServiceFileFromFieldsRequest) => ({ file: "made" }));
         const view = viewOf();
-        view.shares = [MEDIA, PHOTOS, MUSIC];
+        view.networkFolders = [MEDIA, PHOTOS, MUSIC];
         renderEditor("#/containers/new", view, { fileFromFields });
         await fireEvent.input(await screen.findByLabelText("Image"), { target: { value: "nginx" } });
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
@@ -1314,7 +1314,7 @@ describe("WorkloadEditor", () => {
         return fileFromFields;
       }
 
-      it("is a box on a Remote folder only", async () => {
+      it("is a box on a Network folder only", async () => {
         await oneFolder();
         expect(readOnlyBox()).toBeNull();
         await keepOn(MEDIA_ID);
@@ -1324,33 +1324,33 @@ describe("WorkloadEditor", () => {
         expect(readOnlyBox()).toBeNull();
       });
 
-      it("shows a Remote folder's type apart from its share", async () => {
+      it("shows a Network folder's type apart from its network folder", async () => {
         await oneFolder();
         await keepOn(MUSIC_ID);
-        expect(where().selectedOptions[0]?.text).toBe("Remote");
-        const share = screen.getByLabelText("Folder 1 share") as HTMLSelectElement;
-        expect(share.selectedOptions[0]?.text).toBe("Music");
-        expect([...share.options].map((o) => o.text)).toEqual(["Media", "Photos", "Music"]);
+        expect(where().selectedOptions[0]?.text).toBe("Network");
+        const networkFolder = screen.getByLabelText("Folder 1 network folder") as HTMLSelectElement;
+        expect(networkFolder.selectedOptions[0]?.text).toBe("Music");
+        expect([...networkFolder.options].map((o) => o.text)).toEqual(["Media", "Photos", "Music"]);
       });
 
-      it("hides the share and clears read-only when the folder goes Local", async () => {
+      it("hides the network folder and clears read-only when the folder goes Local", async () => {
         await oneFolder();
         await keepOn(MEDIA_ID);
         await fireEvent.click(readOnlyBox() as HTMLInputElement);
         await keepOn("local");
-        expect(screen.queryByLabelText("Folder 1 share")).toBeNull();
+        expect(screen.queryByLabelText("Folder 1 network folder")).toBeNull();
         expect(readOnlyBox()).toBeNull();
         await keepOn(MEDIA_ID);
         expect(readOnlyBox()?.checked).toBe(false);
       });
 
-      it("picks the first share when the folder goes Remote, and ticks a read-only one", async () => {
+      it("picks the first network folder when the folder goes Network, and ticks a read-only one", async () => {
         const view = viewOf();
-        view.shares = [PHOTOS, MEDIA];
+        view.networkFolders = [PHOTOS, MEDIA];
         renderEditor("#/containers/new", view);
         await fireEvent.click(await screen.findByRole("button", { name: "Add a folder" }));
-        await fireEvent.change(where(), { target: { value: "remote" } });
-        expect((screen.getByLabelText("Folder 1 share") as HTMLSelectElement).value).toBe(PHOTOS_ID);
+        await fireEvent.change(where(), { target: { value: "network" } });
+        expect((screen.getByLabelText("Folder 1 network folder") as HTMLSelectElement).value).toBe(PHOTOS_ID);
         expect(readOnlyBox()?.checked).toBe(true);
         expect(readOnlyBox()?.disabled).toBe(true);
       });
@@ -1361,12 +1361,12 @@ describe("WorkloadEditor", () => {
         await fireEvent.click(readOnlyBox() as HTMLInputElement);
         await fireEvent.click(tab("File"));
         await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
-        expect(fileFromFields.mock.calls[0]?.[0].fields?.remote).toMatchObject([
-          { shareId: MEDIA_ID, path: "/media", readOnly: true },
+        expect(fileFromFields.mock.calls[0]?.[0].fields?.network).toMatchObject([
+          { networkFolderId: MEDIA_ID, path: "/media", readOnly: true },
         ]);
       });
 
-      it("stays ticked from one writable share to another, and clears off the shares", async () => {
+      it("stays ticked from one writable network folder to another, and clears off the network folders", async () => {
         await oneFolder();
         await keepOn(MEDIA_ID);
         await fireEvent.click(readOnlyBox() as HTMLInputElement);
@@ -1377,7 +1377,7 @@ describe("WorkloadEditor", () => {
         expect(readOnlyBox()?.checked).toBe(false);
       });
 
-      it("is checked and greyed on a read-only share, which adds nothing to the line", async () => {
+      it("is checked and greyed on a read-only network folder, which adds nothing to the line", async () => {
         const fileFromFields = await oneFolder();
         await keepOn(MEDIA_ID);
         await fireEvent.click(readOnlyBox() as HTMLInputElement);
@@ -1386,14 +1386,14 @@ describe("WorkloadEditor", () => {
         expect(readOnlyBox()?.disabled).toBe(true);
         await fireEvent.click(tab("File"));
         await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
-        expect(fileFromFields.mock.calls[0]?.[0].fields?.remote).toMatchObject([
-          { shareId: PHOTOS_ID, path: "/media", readOnly: false },
+        expect(fileFromFields.mock.calls[0]?.[0].fields?.network).toMatchObject([
+          { networkFolderId: PHOTOS_ID, path: "/media", readOnly: false },
         ]);
       });
     });
 
-    describe("Synced", () => {
-      const ONE_COPY = "Synced needs one copy";
+    describe("Cluster", () => {
+      const ONE_COPY = "Cluster needs one copy";
 
       function where(n: number): HTMLSelectElement {
         return screen.getByLabelText(`Folder ${n} kept on`) as HTMLSelectElement;
@@ -1406,8 +1406,8 @@ describe("WorkloadEditor", () => {
 
       // The editor of whoami, of copies copies on the nodes listed, with
       // fields' folders, whose FileFromFields the returned mock answers as
-      // the server does: with Check's problem for Synced folders of a
-      // container of more than one copy (TestCheckFieldsSynced). pi-garage
+      // the server does: with Check's problem for Cluster folders of a
+      // container of more than one copy (TestCheckFieldsCluster). pi-garage
       // is a Mac.
       async function editing(listed: string[], folders: MessageInitShape<typeof WorkloadFieldsSchema> = {}, copies = 1) {
         const snapshot = fixtureSnapshot();
@@ -1416,7 +1416,7 @@ describe("WorkloadEditor", () => {
         }
         const fileFromFields = vi.fn((req: WorkloadsServiceFileFromFieldsRequest) => {
           const fields = req.fields;
-          if (fields !== undefined && fields.synced.length > 0 && (fields.allNodes || fields.copies !== 1)) {
+          if (fields !== undefined && fields.cluster.length > 0 && (fields.allNodes || fields.copies !== 1)) {
             return { problems: [{ message: ONE_COPY }] };
           }
           return { file: "made" };
@@ -1432,35 +1432,35 @@ describe("WorkloadEditor", () => {
         return fileFromFields;
       }
 
-      it("is a third choice beside Local and Remote, which the next file carries", async () => {
+      it("is a third choice beside Local and Network, which the next file carries", async () => {
         const fileFromFields = await editing([LEADER_ID, WORKER_ID]);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
         expect([...where(1).options].map((o) => [o.text, o.disabled])).toEqual([
           ["Local", false],
-          ["Remote", true],
-          ["Synced", false],
+          ["Network", true],
+          ["Cluster", false],
         ]);
-        expect(screen.getByText("Synced: kept on store nodes")).toBeTruthy();
+        expect(screen.getByText("Cluster: one folder, kept by the cluster")).toBeTruthy();
         await fireEvent.input(folderBox(1), { target: { value: "/config" } });
-        await fireEvent.change(where(1), { target: { value: "synced" } });
-        expect(screen.queryByLabelText("Folder 1 in the share")).toBeNull();
+        await fireEvent.change(where(1), { target: { value: "cluster" } });
+        expect(screen.queryByLabelText("Folder 1 in the network folder")).toBeNull();
         await fireEvent.click(tab("File"));
         await vi.waitFor(() => expect(fileFromFields).toHaveBeenCalledTimes(1));
-        expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ local: [], remote: [], synced: ["/config"] });
+        expect(fileFromFields.mock.calls[0]?.[0].fields).toMatchObject({ local: [], network: [], cluster: ["/config"] });
       });
 
       it("is open with one node listed", async () => {
         await editing([WORKER_ID]);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
         expect(where(1).options[2]?.disabled).toBe(false);
-        expect(screen.getByText("Synced: kept on store nodes")).toBeTruthy();
+        expect(screen.getByText("Cluster: one folder, kept by the cluster")).toBeTruthy();
       });
 
       it("is open with a non-Linux node checked", async () => {
         await editing([LEADER_ID, WORKER_ID, ELIGIBLE_ID]);
         await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
         expect(where(1).options[2]?.disabled).toBe(false);
-        expect(screen.getByText("Synced: kept on store nodes")).toBeTruthy();
+        expect(screen.getByText("Cluster: one folder, kept by the cluster")).toBeTruthy();
       });
 
       it("is greyed, saying why, for more than one copy", async () => {
@@ -1473,12 +1473,12 @@ describe("WorkloadEditor", () => {
         expect(screen.queryByText(ONE_COPY)).toBeNull();
       });
 
-      it("chosen, then with more than one copy, says Synced needs one copy, once, and can't be saved", async () => {
-        const fileFromFields = await editing([LEADER_ID, WORKER_ID], { synced: ["/config"] });
-        expect(where(1).value).toBe("synced");
+      it("chosen, then with more than one copy, says Cluster needs one copy, once, and can't be saved", async () => {
+        const fileFromFields = await editing([LEADER_ID, WORKER_ID], { cluster: ["/config"] });
+        expect(where(1).value).toBe("cluster");
         expect(screen.queryByText(ONE_COPY)).toBeNull();
         await fireEvent.input(copiesBox(), { target: { value: "2" } });
-        expect(where(1).value).toBe("synced");
+        expect(where(1).value).toBe("cluster");
         expect(screen.getByText(ONE_COPY).classList.contains("cannot")).toBe(true);
         // The server's answer gives the same problem: the page says it under
         // the folders alone, and Save waits for a fix.
@@ -1488,7 +1488,7 @@ describe("WorkloadEditor", () => {
       });
 
       it("leaves a non-Linux node greyed, saying it needs Linux", async () => {
-        await editing([LEADER_ID, WORKER_ID], { synced: ["/config"] });
+        await editing([LEADER_ID, WORKER_ID], { cluster: ["/config"] });
         expect(nodeBox("pi-garage").disabled).toBe(true);
         expect(nodeBox("pi-garage").labels?.[0]?.textContent?.replace(/\s+/g, " ").trim()).toBe(
           "pi-garage darwin/arm64 needs Linux",
@@ -1496,20 +1496,20 @@ describe("WorkloadEditor", () => {
       });
     });
 
-    it("shows a share no share has as unknown", async () => {
+    it("shows a network folder no network folder has as unknown", async () => {
       const fields = create(WorkloadFieldsSchema, {
         image: IMAGE,
         copies: 1,
         failover: Failover.MOVE,
-        remote: [{ shareId: MEDIA_ID, path: "/media" }],
+        network: [{ networkFolderId: MEDIA_ID, path: "/media" }],
       });
       renderEditor("#/containers/whoami", viewOf(container("whoami", IMAGE, [RUNNING], { fields })));
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
       const where = screen.getByLabelText("Folder 1 kept on") as HTMLSelectElement;
-      expect(where.selectedOptions[0]?.text).toBe("Remote");
+      expect(where.selectedOptions[0]?.text).toBe("Network");
       expect(where.options[1]?.disabled).toBe(false);
-      const share = screen.getByLabelText("Folder 1 share") as HTMLSelectElement;
-      expect(share.selectedOptions[0]?.text).toBe("Unknown share");
+      const networkFolder = screen.getByLabelText("Folder 1 network folder") as HTMLSelectElement;
+      expect(networkFolder.selectedOptions[0]?.text).toBe("Unknown network folder");
     });
 
     it("shows an existing container's folders", async () => {
@@ -1581,21 +1581,21 @@ describe("WorkloadEditor", () => {
 
     it("lists the server's refusal of a folder", async () => {
       renderEditor("#/containers/whoami", viewOf(container("whoami", IMAGE, [RUNNING])), {
-        fileFromFields: () => ({ problems: [{ line: 0, message: "Local=data is not an absolute path" }] }),
+        fileFromFields: () => ({ problems: [{ line: 0, message: "LocalFolder=data is not an absolute path" }] }),
       });
       await vi.waitFor(() => expect(imageBox().value).toBe(IMAGE));
       await fireEvent.click(screen.getByRole("button", { name: "Add a folder" }));
       await fireEvent.input(folderBox(1), { target: { value: "data" } });
       await fireEvent.click(tab("File"));
       await fireEvent.click(tab("Form"));
-      expect(await screen.findByText("Local=data is not an absolute path")).toBeTruthy();
+      expect(await screen.findByText("LocalFolder=data is not an absolute path")).toBeTruthy();
     });
   });
 
   describe("a file with lines Homestead refuses", () => {
     const IMAGE = "docker.io/example/mediaserver:latest";
     const RAW = `[Container]\nImage=${IMAGE}\nVolume=mediaserver-config:/config\nAddDevice=/dev/dri/renderD128\n`;
-    const LEFT = `[Container]\nImage=${IMAGE}\n\n[Homestead]\nLocal=/config\n`;
+    const LEFT = `[Container]\nImage=${IMAGE}\n\n[Homestead]\nLocalFolder=/config\n`;
     const MOVED = "Volume=mediaserver-config:/config: moved to Folders";
     const PICK = "AddDevice=/dev/dri/renderD128: pick it under Devices";
     const answer = (): FieldsAnswer => ({

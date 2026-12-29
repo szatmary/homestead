@@ -109,12 +109,12 @@ Each machine has a **Store CA** box, on the Nodes page and on its own page.
     controls the cluster. Encrypting the store doesn't change that for a
     disk that isn't encrypted: the key that opens the store is on it too.
     That is why the page warns about such a machine.
-  - They also keep a copy of every Synced folder, the cluster's images
+  - They also keep a copy of every Cluster folder, the cluster's images
     included, in their services' Podman volume. On a Mac, that is inside
     Podman's Linux VM disk.
 - **Machines with Store CA off** keep no store and no data key, and can't
   lead. Turning the box off deletes the machine's copies of both. It keeps
-  the machine's copies of the Synced folders, so that they catch up if the
+  the machine's copies of the Cluster folders, so that they catch up if the
   box is turned on again: removing the machine deletes them.
 - **The box's default comes from the disk.** As each machine starts,
   Homestead checks whether its data directory is on an encrypted disk:
@@ -180,7 +180,7 @@ it has Store CA on, encrypt its disk, or turn Store CA off.
 A container gets a secret's value, through a `Secret=` line, as an
 environment variable or as a read-only file.
 
-- **The value is sealed in a Synced folder**, `kv`, which the services
+- **The value is sealed in a Cluster folder**, `kv`, which the services
   keep on each machine with Store CA on: one file per value, named by a
   random ID, and sealed with a key derived from the data key. The secret's
   record in the store keeps the ID, not the value. The services hold only
@@ -220,7 +220,7 @@ environment variable or as a read-only file.
 
 - **If it is online:** it stops its containers, and deletes its keys, its
   certificates, its copy of the store, and its services' volume with its
-  copies of the Synced folders.
+  copies of the Cluster folders.
 - **If it is offline:** it does the same when it comes back and the
   cluster refuses it.
 - **The cluster forgets the machine, but not its keys.** It keeps only the
@@ -259,27 +259,27 @@ environment variable or as a read-only file.
   anyone who can save a container can run software on every machine as the
   account, and use the machine's network. Give the admin password, or a
   read-write token, only to people you trust with that.
-- **A share exposes everything in its folder.** A share is a folder on one
-  machine. Every container that uses it, on any machine, can read and
-  write whatever the `homestead` account can reach in that folder, as that
-  account. A read-only share is enforced by the machine that serves it,
-  which refuses every change, not only by the mount. A container can also
-  mount a writable share read-only (`Remote=<share ID>:<path>:ro`): only
-  that mount enforces it, and it holds because Homestead refuses the
-  settings that would let the container remount it, such as
-  `AddCapability=`. Homestead refuses a share's folder that is, holds, or
-  lies inside the folder where it keeps its own files, or /dev. It
-  compares folders by what they are on disk, so no other path to one gets
-  round this: a symbolic link, another case of the name, or a Mac's
-  firmlink. It checks a share's folder when the share is saved and each
-  time a session opens, and the session serves the folder it checked. It
-  never makes a file in a share setuid or setgid.
-  Browse, beside a share's folder, shows anyone who can save a share the
-  names of the folders, and links to folders, in any folder the
-  `homestead` account can read on that machine, and whether it can read
-  and write each; it reads no file.
-- **The sizes of a Synced folder's changes show through the encryption.**
-  The changes a container makes in a Synced folder go to the other
+- **A network folder exposes everything in its folder.** A network folder is
+  a folder on one machine. Every container that uses it, on any machine, can
+  read and write whatever the `homestead` account can reach in that folder,
+  as that account. A read-only network folder is enforced by the machine
+  that serves it, which refuses every change, not only by the mount. A
+  container can also mount a writable network folder read-only
+  (`NetworkFolder=<network folder ID>:<path>:ro`): only that mount enforces
+  it, and it holds because Homestead refuses the settings that would let the
+  container remount it, such as `AddCapability=`. Homestead refuses a
+  network folder that is, holds, or lies inside the folder where it keeps
+  its own files, or /dev. It compares folders by what they are on disk, so
+  no other path to one gets round this: a symbolic link, another case of the
+  name, or a Mac's firmlink. It checks a network folder when the network
+  folder is saved and each time a session opens, and the session serves the
+  folder it checked. It never makes a file in a network folder setuid or
+  setgid. Browse, beside a network folder, shows anyone who can save a
+  network folder the names of the folders, and links to folders, in any
+  folder the `homestead` account can read on that machine, and whether it
+  can read and write each; it reads no file.
+- **The sizes of a Cluster folder's changes show through the encryption.**
+  The changes a container makes in a Cluster folder go to the other
   machines compressed, inside the cluster's TLS, and compression makes
   their sizes depend on what they hold. Someone who can both write chosen
   data into that folder and watch the network could learn some of the
@@ -321,9 +321,9 @@ environment variable or as a read-only file.
       - NVIDIA's CDI spec in `/etc/cdi`;
       - turning on SELinux's container device booleans, which hold for
         every container on the machine;
-    - write access to the folders of the machine's writable shares;
+    - write access to the folders of the machine's writable network folders;
     - on ZFS, setting the dataset's `acltype` to POSIX ACLs. This holds for
-      the whole dataset, not just the share's folder.
+      the whole dataset, not just the network folder.
   - **How it starts:** it builds every command in its own code. It takes no
     arguments.
     - It replaces its environment before it does anything.
@@ -346,14 +346,14 @@ environment variable or as a read-only file.
   - **A grant can widen another account's access.** On Linux, granting
     raises a file's ACL mask. Another account's named entry that the mask
     held back then gets its full rights.
-  - **So** anyone who can save a share can have any other folder on a
+  - **So** anyone who can save a network folder can have any other folder on a
     machine opened to the `homestead` account, users' home folders
     included.
   - **It takes back what nothing needs any more.**
-    - **Share access:** when a share is deleted, made read-only or moved,
-      its folder loses the `homestead` account's ACL entries, through the
-      same safe walk. Other accounts' access to the files there neither
-      grows nor shrinks.
+    - **Network folder access:** when a network folder is deleted, made
+      read-only or moved, its folder loses the `homestead` account's ACL
+      entries, through the same safe walk. Other accounts' access to the
+      files there neither grows nor shrinks.
       - On Linux, the revoke also removes the default entries the grant
         gave the folder's owner and group, including any set the same by
         hand. When no other account's or group's default entry is left,
@@ -371,9 +371,9 @@ environment variable or as a read-only file.
         it no longer exists.
     - **What stays:**
       - installed packages, and a ZFS dataset's `acltype`;
-      - on the folders above a share still in use inside a removed one,
-        the account's right to pass through;
-      - inside a removed share's folder, the account's entries on files
+      - on the folders above a network folder still in use inside a removed
+        one, the account's right to pass through;
+      - inside a removed network folder, the account's entries on files
         with more than one link and in mounts inside the folder, which
         the walk leaves alone both ways.
   - **By hand:** `sudo homestead fix` runs the same jobs, showing each

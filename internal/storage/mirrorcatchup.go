@@ -26,7 +26,7 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// Catching up by comparison: a copy of a Synced folder that differs from its
+// Catching up by comparison: a copy of a Cluster folder that differs from its
 // owner's, or that lacks calls the owner's log no longer keeps, is made the
 // same as the owner's copy, and then takes the owner's stream from the
 // position it then holds. So is a new owner's copy that its previous
@@ -201,7 +201,7 @@ func readBlock(f *os.File, block uint64) ([]byte, error) {
 	return buf[:n], nil
 }
 
-// comparison compares the copy in root with the copy of the Synced folder
+// comparison compares the copy in root with the copy of the Cluster folder
 // key that from serves, as of generation, which the node that catches up
 // holds as current, and copies what differs, keeping time by clock. begin
 // is called once, before its first change to the copy: a comparison that
@@ -259,7 +259,7 @@ func (c *comparison) catchUp() (*pb.MirrorHold, map[uint64]string, error) {
 		if ranOut < finalPassTries {
 			continue
 		}
-		c.log.Info("storage: a Synced folder's catch-up rests: its final pass ran out of time, holding the owner's calls, several times in a row",
+		c.log.Info("storage: a Cluster folder's catch-up rests: its final pass ran out of time, holding the owner's calls, several times in a row",
 			"passes", ranOut, "rest", finalPassRest)
 		select {
 		case <-c.ctx.Done():
@@ -796,14 +796,14 @@ func (s *MirrorServer) source(ctx context.Context, container, folder string, gen
 // openRead opens this node's copy key, to read: one not made yet is
 // NotFound.
 func (s *MirrorServer) openRead(key mirrorKey) (*os.Root, error) {
-	root, err := os.OpenRoot(nodefiles.SyncedFolder(s.cfg.Dir, key.container, key.folder))
+	root, err := os.OpenRoot(nodefiles.ClusterFolder(s.cfg.Dir, key.container, key.folder))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, connect.Errorf(connect.CodeNotFound, "storage: this node holds no copy of %s in %s yet", key.folder, key.container)
 	}
 	return root, err
 }
 
-// Listing streams every entry of this node's copy of a Synced folder, as
+// Listing streams every entry of this node's copy of a Cluster folder, as
 // peer.proto states.
 func (s *MirrorServer) Listing(ctx context.Context, req *pb.MirrorServiceListingRequest, stream pbconnect.MirrorServiceListingServerStream) error {
 	key, _, _, err := s.source(ctx, req.GetContainer(), req.GetFolder(), req.GetGeneration())
@@ -821,7 +821,7 @@ func (s *MirrorServer) Listing(ctx context.Context, req *pb.MirrorServiceListing
 }
 
 // Blocks streams the SHA-256 of each block of a file of this node's copy
-// of a Synced folder, as peer.proto states.
+// of a Cluster folder, as peer.proto states.
 func (s *MirrorServer) Blocks(ctx context.Context, req *pb.MirrorServiceBlocksRequest, stream pbconnect.MirrorServiceBlocksServerStream) error {
 	f, err := s.openFile(ctx, req.GetContainer(), req.GetFolder(), req.GetPath())
 	if err != nil {
@@ -833,7 +833,7 @@ func (s *MirrorServer) Blocks(ctx context.Context, req *pb.MirrorServiceBlocksRe
 	})
 }
 
-// Read returns a block of a file of this node's copy of a Synced folder, as
+// Read returns a block of a file of this node's copy of a Cluster folder, as
 // peer.proto states.
 func (s *MirrorServer) Read(ctx context.Context, req *pb.MirrorServiceReadRequest) (*pb.MirrorServiceReadResponse, error) {
 	f, err := s.openFile(ctx, req.GetContainer(), req.GetFolder(), req.GetPath())
@@ -863,7 +863,7 @@ func (s *MirrorServer) openFile(ctx context.Context, container, folder, p string
 	return openCopyFile(root, p)
 }
 
-// Hold holds the changing calls of this node's copy of a Synced folder, as
+// Hold holds the changing calls of this node's copy of a Cluster folder, as
 // peer.proto states: of one this node owns, through its config's Hold; of
 // one it keeps for another, it answers with its position alone.
 func (s *MirrorServer) Hold(ctx context.Context, req *pb.MirrorServiceHoldRequest, stream pbconnect.MirrorServiceHoldServerStream) error {
@@ -905,7 +905,7 @@ func (s *MirrorServer) keptPosition(key mirrorKey) (copyPosition, error) {
 	if c != nil {
 		return c.position(), nil
 	}
-	pos, err := readPosition(nodefiles.SyncedLog(s.cfg.Dir, key.container, key.folder))
+	pos, err := readPosition(nodefiles.ClusterLog(s.cfg.Dir, key.container, key.folder))
 	if errors.Is(err, errCopyInUse) {
 		return copyPosition{}, connect.Errorf(connect.CodeUnavailable, "storage: the copy of %s in %s is still in use on this node", key.folder, key.container)
 	}
@@ -965,7 +965,7 @@ func (s *MirrorServer) startCatchUp(c *mirrorCopy) {
 // runCatchUp catches the copy up from from, its owner's MirrorService
 // (catchUp), and logs how it went.
 func (c *mirrorCopy) runCatchUp(ctx context.Context, from pbconnect.MirrorServiceClient) {
-	c.log.Info("storage: a Synced folder's copy catches up from its owner", "owner", c.owner)
+	c.log.Info("storage: a Cluster folder's copy catches up from its owner", "owner", c.owner)
 	err := c.catchUp(ctx, from)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -974,7 +974,7 @@ func (c *mirrorCopy) runCatchUp(ctx context.Context, from pbconnect.MirrorServic
 	switch {
 	case err == nil:
 		c.failed = ""
-		c.log.Info("storage: a Synced folder's copy caught up with its owner's", "seq", c.pos.seq)
+		c.log.Info("storage: a Cluster folder's copy caught up with its owner's", "seq", c.pos.seq)
 	case c.ctx.Err() == nil:
 		c.catchUpFailed(err)
 	}
@@ -985,7 +985,7 @@ func (c *mirrorCopy) runCatchUp(ctx context.Context, from pbconnect.MirrorServic
 func (c *mirrorCopy) catchUpFailed(err error) {
 	if err.Error() != c.failed {
 		c.failed = err.Error()
-		c.log.Warn("storage: a Synced folder's copy couldn't catch up: it tries again as its owner calls", "err", err)
+		c.log.Warn("storage: a Cluster folder's copy couldn't catch up: it tries again as its owner calls", "err", err)
 	}
 }
 
@@ -1055,6 +1055,6 @@ func (c *mirrorCopy) setPartial() error {
 	c.pos.state = copyPartial
 	shown := c.pos
 	c.shown.Store(&shown)
-	c.log.Info("storage: a Synced folder's copy is incomplete until its catch-up is done")
+	c.log.Info("storage: a Cluster folder's copy is incomplete until its catch-up is done")
 	return c.place.save(c.pos)
 }

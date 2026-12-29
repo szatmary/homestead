@@ -13,12 +13,12 @@ import "homestead/v1/records.proto";
 // messages, which a node reports as it reads them, from records.proto, so
 // that replication can change without changing this API.
 //
-// Access. While no admin password is set, the cluster is open: every call
-// is allowed with no credential, and the web page says so, and offers to set
-// one (SetupService.Complete, with no code). The one exception is
-// TokenService.Create and SSHKeyService.Add, which are refused then: setting the first password
-// revokes no token, so a token made while the cluster is open would outlive
-// it. Once a password is set, each call says what it needs:
+// Access. While no admin password is set, the cluster is open: every call is
+// allowed with no credential, and the web page says so, and offers to set one
+// (SetupService.Complete, with no code). The one exception is
+// TokenService.Create and SSHKeyService.Add, which are refused then: setting
+// the first password revokes no token, so a token made while the cluster is
+// open would outlive it. Once a password is set, each call says what it needs:
 //   - none: anyone may call it.
 //   - session: the browser session cookie that AuthService.Login sets. An API
 //     token does not allow it.
@@ -329,7 +329,7 @@ service NodesService {
   // node has the id.
   rpc Reject(NodesServiceRejectRequest) returns (NodesServiceRejectResponse);
   // Remove takes an APPROVED node out of the cluster for good. A PENDING node
-  // is rejected, not removed. Unless force is set, the charge of each Synced
+  // is rejected, not removed. Unless force is set, the charge of each Cluster
   // container whose copy in charge is a connected node's first moves to
   // another copy, which starts in charge within two minutes: nothing it took
   // is lost. Removing the leader then hands off. Access: write.
@@ -338,7 +338,7 @@ service NodesService {
   //   removed                                               OK, confirmed true
   //   the leader's removal is written, not yet confirmed    OK, confirmed false
   //   the hand-off timed out: not removed; may retry        Aborted
-  //   a Synced container's charge didn't move off the node  Aborted, NotMoved
+  //   a Cluster container's charge didn't move off the node  Aborted, NotMoved
   //     first: not removed; the message names it, as "web
   //     didn't move"; force removes anyway
   //   the node is the last leader-eligible node             FailedPrecondition
@@ -349,8 +349,9 @@ service NodesService {
   //   the token's scope does not allow the call             PermissionDenied
   rpc Remove(NodesServiceRemoveRequest) returns (NodesServiceRemoveResponse);
   // Update changes an APPROVED node's display name, its priority, whether it
-  // builds images, or several of these, in one write. A priority change can change the node's role, and demoting the
-  // leader hands off first. Access: write.
+  // builds images, or several of these, in one write. A priority change can
+  // change the node's role, and demoting the leader hands off first. Access:
+  // write.
   //
   //   Outcome                                               Code
   //   changed                                               OK, confirmed true
@@ -684,7 +685,7 @@ message NodesServiceRejectResponse {}
 
 // NotMoved is the detail of an Aborted removal whose planned moves didn't
 // complete (NodesService.Remove; LocalService.Leave; PeerService.Leave):
-// the charge of a Synced container whose copy in charge is the node's
+// the charge of a Cluster container whose copy in charge is the node's
 // didn't move off it first, or the new copy in charge didn't start in time.
 // The message says which in a few words, as "web didn't move". The node
 // isn't removed; force removes it anyway.
@@ -692,7 +693,7 @@ message NotMoved {}
 
 message NodesServiceRemoveRequest {
   string id = 1; // the APPROVED node's UUID, canonical text
-  bool force = 2; // remove the node at once: the charge of its Synced containers moves after it, as from a node gone, and what no other copy took is lost
+  bool force = 2; // remove the node at once: the charge of its Cluster containers moves after it, as from a node gone, and what no other copy took is lost
 }
 
 message NodesServiceRemoveResponse {
@@ -778,30 +779,30 @@ message SecretsServiceListNamesResponse {
   repeated string names = 1; // every secret's name, sorted, the system secrets left out; empty when there are none
 }
 
-// SharesService keeps the shares that containers' Remote folders use: each
+// NetworkFoldersService keeps the network folders that containers use: each
 // a folder on a node, which that node serves to the containers on any node.
-// The shares are in WorkloadsView.
-service SharesService {
-  // Save adds a share, or changes one, once the share's node has checked
+// They are in WorkloadsView.
+service NetworkFoldersService {
+  // Save adds a network folder, or changes one, once its node has checked
   // its folder: it is a folder, not one where Homestead keeps its own files
-  // nor /dev, and the homestead account can list it. A writable share of a
+  // nor /dev, and the homestead account can list it. A writable one whose
   // folder the account can't write in is saved all the same: its node then
   // reports the problem "needs sudo homestead fix on hub1" with it, and its
   // containers wait, until the command has run there. A folder macOS keeps
   // from the account is saved too, with "needs Full Disk Access on hub1". An
   // edit that keeps the node and the folder isn't checked again. Access:
   // write. InvalidArgument for a field that breaks its rule; AlreadyExists
-  // for a name another share has, in any case; NotFound for an ID no share
+  // for a name another has, in any case; NotFound for an ID none
   // has; FailedPrecondition, with the reason in a few words, for a node that
   // isn't an approved member, as "no such node", "hub1 isn't approved" or
   // "that node left", or when the check fails, as "hub1 is offline" or "no
   // such folder on hub1".
-  rpc Save(SharesServiceSaveRequest) returns (SharesServiceSaveResponse);
-  // Remove removes a share. Access: write. NotFound for an ID no share has;
+  rpc Save(NetworkFoldersServiceSaveRequest) returns (NetworkFoldersServiceSaveResponse);
+  // Remove removes a network folder. Access: write. NotFound for an ID none has;
   // FailedPrecondition, naming them, while containers use it.
-  rpc Remove(SharesServiceRemoveRequest) returns (SharesServiceRemoveResponse);
+  rpc Remove(NetworkFoldersServiceRemoveRequest) returns (NetworkFoldersServiceRemoveResponse);
   // Browse lists the folders in a folder on a node, for the folder picker
-  // of a share, each with why it can't be a share's folder, by Save's
+  // of a network folder, each with why it can't be a network folder, by Save's
   // check, if it can't, whether the node can write in it, and whether the
   // picker may go into it. The node
   // reads the names in the folder, never what is in a file; a folder whose
@@ -811,21 +812,21 @@ service SharesService {
   // one; FailedPrecondition, with the reason in a few words, for a node that
   // isn't an approved member, as Save says it, or when the node doesn't
   // answer, as "hub1 is offline".
-  rpc Browse(SharesServiceBrowseRequest) returns (SharesServiceBrowseResponse);
+  rpc Browse(NetworkFoldersServiceBrowseRequest) returns (NetworkFoldersServiceBrowseResponse);
 }
 
-message SharesServiceBrowseRequest {
+message NetworkFoldersServiceBrowseRequest {
   string node_id = 1; // the node the folder is on, an approved member
-  string path = 2; // the folder on that node, as SharesServiceSaveRequest.path
+  string path = 2; // the folder on that node, as NetworkFoldersServiceSaveRequest.path
 }
 
-message SharesServiceBrowseResponse {
+message NetworkFoldersServiceBrowseResponse {
   // Why the node can't list the folder, in a few words, as "no such folder
   // on hub1"; empty when it lists it. A folder it can't list has no other
   // field set.
   string unlisted = 1;
-  string problem = 2; // why the folder can't be a share's, in a few words; empty if it can
-  // Why a writable share of the folder would wait, in a few words, as
+  string problem = 2; // why the folder can't be a network folder, in a few words; empty if it can
+  // Why a writable network folder there would wait, in a few words, as
   // "needs sudo homestead fix on hub1": the node can list the folder, not
   // write in it. Empty if it can write in it.
   string write_problem = 5;
@@ -833,40 +834,41 @@ message SharesServiceBrowseResponse {
   bool more = 4; // it holds more folders than those listed
 }
 
-// BrowsedFolder is a folder in a folder that SharesService.Browse lists.
+// BrowsedFolder is a folder in a folder that NetworkFoldersService.Browse lists.
 message BrowsedFolder {
   string name = 1;
-  string problem = 2; // why it can't be a share's, in a few words, as "Homestead's own folder"; empty if it can
-  bool cant_write = 4; // the node can list it, not write in it, as write_problem of SharesServiceBrowseResponse says
+  string problem = 2; // why it can't be a network folder, in a few words, as "Homestead's own folder"; empty if it can
+  bool cant_write = 4; // the node can list it, not write in it, as write_problem of NetworkFoldersServiceBrowseResponse says
   bool can_open = 3; // the picker may go into it: the node can list it
 }
 
-message SharesServiceSaveRequest {
+message NetworkFoldersServiceSaveRequest {
   reserved 3 to 6;
   reserved "machine", "share", "user", "password";
-  string id = 1; // the share to change; empty for a new one
+  string id = 1; // the network folder to change; empty for a new one
   string name = 2; // 1 to 64 bytes of UTF-8 with no control character, and no space at either end
   string node_id = 7; // the node the folder is on, an approved member
   string path = 8; // the folder on that node: an absolute, clean path of at most 1024 bytes of UTF-8 with no control character, and no space at either end
   bool read_only = 9; // containers only read the folder: its node refuses every change
 }
 
-message SharesServiceSaveResponse {
-  string id = 1; // the share's ID
+message NetworkFoldersServiceSaveResponse {
+  string id = 1; // the network folder's ID
 }
 
-message SharesServiceRemoveRequest {
+message NetworkFoldersServiceRemoveRequest {
   string id = 1;
 }
 
-message SharesServiceRemoveResponse {}
+message NetworkFoldersServiceRemoveResponse {}
 
-// ImagesService lists and deletes the images in the cluster's own
-// registry: those pushed to any node's port at /v2/, or built from a recipe
-// (RecipesService), which a container file names as registry.homestead.internal/<repository>:<tag>.
-// The answering node reads them from the registry's copy in charge. List and
-// Remove are Unavailable while that copy doesn't answer, as while its charge
-// moves, their message saying why: try again.
+// ImagesService lists and deletes the images in the cluster's own registry:
+// those pushed to any node's port at /v2/, or built from a recipe
+// (RecipesService), which a container file names as
+// registry.homestead.internal/<repository>:<tag>. The answering node reads them
+// from the registry's copy in charge. List and Remove are Unavailable while
+// that copy doesn't answer, as while its charge moves, their message saying
+// why: try again.
 service ImagesService {
   // List lists every tag of every repository, sorted by repository, then the
   // latest pushed first: the first of a repository is its latest image. It
@@ -932,10 +934,10 @@ message ImagesServiceListResponse {
   repeated Image images = 1; // sorted by repository, then the latest pushed first
   uint64 total_bytes = 2; // every configuration and layer that a tag names, each counted once
   string push_address = 3; // the node that answers: on a worker, the leader; as "<hostname>.local:<port>", which its web certificate names
-  // Each node's copy of the registry's Synced folder, as Workload.synced
+  // Each node's copy of the registry's Cluster folder, as Workload.cluster_copies
   // gives a container's: the leader-eligible nodes, whose services keep
   // the copies, ordered as nodes is.
-  repeated SyncedCopy synced = 4;
+  repeated ClusterCopy cluster_copies = 4;
   // The repositories that have a recipe (RecipesService), sorted: one may
   // have no image yet.
   repeated string recipes = 5;
@@ -1031,7 +1033,7 @@ service WorkloadsService {
   // Remove removes a container: each node that runs a copy of it stops and
   // removes the copy, and the leader deletes its assignment. Access: write.
   // NotFound when no container has the name. With delete_data, its Local
-  // folders and its copies of Synced folders are deleted on every node, as
+  // folders and its copies of Cluster folders are deleted on every node, as
   // each can, and a container made again with the name never finds them;
   // the secrets it names that no other container names are deleted with it,
   // in the same write; Aborted if one is made as it is removed. Without,
@@ -1079,11 +1081,12 @@ service WorkloadsService {
   rpc ImageFolders(WorkloadsServiceImageFoldersRequest) returns (WorkloadsServiceImageFoldersResponse);
   // List returns every container, ordered by name. Access: read.
   rpc List(WorkloadsServiceListRequest) returns (WorkloadsServiceListResponse);
-  // Watch streams the containers and the shares: the first message is the whole
-  // view, and each later one the whole view again, sent only when it differs
-  // from the last one sent. It is checked every few seconds and as a container,
-  // a node, a token or a session is stored. Access: read. Like NodesService's,
-  // the stream may end at any time, and the caller calls Watch again.
+  // Watch streams the containers and the network folders: the first message is
+  // the whole view, and each later one the whole view again, sent only when it
+  // differs from the last one sent. It is checked every few seconds and as a
+  // container, a node, a token or a session is stored. Access: read. Like
+  // NodesService's, the stream may end at any time, and the caller calls Watch
+  // again.
   rpc Watch(WorkloadsServiceWatchRequest) returns (stream WorkloadsServiceWatchResponse);
   // Logs streams what a container prints, and what Podman says as it runs it,
   // from one of the nodes it is assigned to, or from all of them. First come
@@ -1162,8 +1165,8 @@ message WorkloadFields {
   reserved "paired_paths", "paired_node";
   repeated string devices = 12; // the shared devices it uses, by name, as its Device= lines give them
   repeated string local = 13; // the paths in the container of its Local folders: a folder on the node each copy runs on
-  repeated RemoteFolder remote = 14; // its Remote folders: a whole share each, in the order of its Remote= lines
-  repeated string synced = 15; // the paths in the container of its Synced folders: each kept the same on every leader-eligible node
+  repeated NetworkFolderUse network = 14; // its Network folders: a whole network folder each, in the order of its NetworkFolder= lines
+  repeated string cluster = 15; // the paths in the container of its Cluster folders: each kept the same on every leader-eligible node
   // The secrets it gets as read-only files, in the order of their lines
   // Secret=<secret>,type=mount,target=<path>,mode=<mode>.
   repeated WorkloadSecretFile secret_files = 16;
@@ -1182,14 +1185,14 @@ message WorkloadSecretFile {
   uint32 mode = 3; // 0 to 0777
 }
 
-// RemoteFolder is a whole share at a path in a container, as a Remote= line
-// gives it.
-message RemoteFolder {
+// NetworkFolderUse is a whole network folder at a path in a container, as a
+// NetworkFolder= line gives it.
+message NetworkFolderUse {
   reserved 2;
   reserved "subfolder";
-  string share_id = 1; // the share's ID
+  string network_folder_id = 1;
   string path = 3; // the path in the container
-  bool read_only = 4; // the container only reads the share: its line ends in :ro
+  bool read_only = 4; // the container only reads the folder: its line ends in :ro
 }
 
 // WorkloadSetting is a line of a file that no field shows, so that the form
@@ -1289,34 +1292,34 @@ message Workload {
   // for a container on every node, while the image's platforms have not
   // been read, and while the assignment predates the list.
   WorkloadSpares spares = 14;
-  // Each node's copy of each Synced folder: folder by folder, in the order
-  // of the Synced= lines, and for each, the leader-eligible nodes, whose
+  // Each node's copy of each Cluster folder: folder by folder, in the order
+  // of the ClusterFolder= lines, and for each, the leader-eligible nodes, whose
   // services keep the copies, wherever the container runs, ordered as
-  // nodes is. None for a container without Synced folders.
-  repeated SyncedCopy synced = 15;
+  // nodes is. None for a container without Cluster folders.
+  repeated ClusterCopy cluster_copies = 15;
   // Stop was called, and Start not since: no copy is to run. A row still says
   // RUNNING until its node has stopped the copy.
   bool stopped = 16;
 }
 
-// SyncedCopy is one node's copy of one of a container's Synced folders.
-message SyncedCopy {
+// ClusterCopy is one node's copy of one of a container's Cluster folders.
+message ClusterCopy {
   string node_id = 1; // the node's UUID, canonical text
   string node_name = 2;
   string folder = 3; // the folder's path in the container
-  SyncedState state = 4; // never UNSPECIFIED
+  ClusterCopyState state = 4; // never UNSPECIFIED
 }
 
-// SyncedState is how a node's copy of a Synced folder stands against the
+// ClusterCopyState is how a node's copy of a Cluster folder stands against the
 // copy in charge, as its node last reported it, or, with no report of it,
 // against the furthest copy reported.
-enum SyncedState {
-  SYNCED_STATE_UNSPECIFIED = 0;
-  SYNCED_STATE_IN_SYNC = 1; // the copy holds every call the copy in charge holds; the copy in charge is in sync unless NOT_SYNCED
-  SYNCED_STATE_BEHIND = 2; // the node is connected, and its copy holds fewer calls
-  SYNCED_STATE_CATCHING_UP = 3; // the copy differs, is partly copied, or holds calls of a later generation than the synced record's: it catches up by comparison, or waits to
-  SYNCED_STATE_DOWN = 4; // the node is not connected, or its services haven't answered its daemon for membership.DownAfter: they serve nothing
-  SYNCED_STATE_NOT_SYNCED = 5; // the copy in charge, while no other copy is connected: a sync returns once that copy alone is synced
+enum ClusterCopyState {
+  CLUSTER_COPY_STATE_UNSPECIFIED = 0;
+  CLUSTER_COPY_STATE_IN_SYNC = 1; // the copy holds every call the copy in charge holds; the copy in charge is in sync unless NOT_SYNCED
+  CLUSTER_COPY_STATE_BEHIND = 2; // the node is connected, and its copy holds fewer calls
+  CLUSTER_COPY_STATE_CATCHING_UP = 3; // the copy differs, is partly copied, or holds calls of a later generation than the cluster-folders record's: it catches up by comparison, or waits to
+  CLUSTER_COPY_STATE_DOWN = 4; // the node is not connected, or its services haven't answered its daemon for membership.DownAfter: they serve nothing
+  CLUSTER_COPY_STATE_NOT_SYNCED = 5; // the copy in charge, while no other copy is connected: a sync returns once that copy alone is synced
 }
 
 // WorkloadSpares is the APPROVED nodes a container's copy could move to.
@@ -1344,16 +1347,16 @@ message WorkloadUnplaced {
   string reason = 3; // in words for the page, never empty
 }
 
-// WorkloadsView is every container, ordered by name, and every share.
+// WorkloadsView is every container, ordered by name, and every network folder.
 message WorkloadsView {
   reserved 2;
   reserved "kept";
   repeated Workload workloads = 1;
-  repeated Share shares = 3; // ordered by name
+  repeated NetworkFolder network_folders = 3; // ordered by name
 }
 
-// Share is a share as SharesService keeps it: a folder on a node.
-message Share {
+// NetworkFolder is a folder on a node, as NetworkFoldersService keeps it.
+message NetworkFolder {
   reserved 3 to 5;
   reserved "machine", "share", "user";
   string id = 1; // a canonical UUID
@@ -1363,15 +1366,15 @@ message Share {
   bool node_removed = 11; // the node was removed: its containers wait
   string path = 10; // the folder on that node
   bool read_only = 12; // containers only read the folder
-  repeated string used_by = 6; // the containers whose Remote folders use it, sorted
+  repeated string used_by = 6; // the containers whose Network folders use it, sorted
   // The connected nodes that can't use it now, ordered by node name: those
   // that use it, and its own node, when the folder can't be used as the
-  // share needs, as "needs sudo homestead fix on hub1".
-  repeated ShareProblem problems = 7;
+  // containers need, as "needs sudo homestead fix on hub1".
+  repeated NetworkFolderProblem problems = 7;
 }
 
-// ShareProblem is why a node can't use a share now.
-message ShareProblem {
+// NetworkFolderProblem is why a node can't use a network folder now.
+message NetworkFolderProblem {
   string node_id = 1;
   string node_name = 2;
   string problem = 3; // in a few words, such as "hub1 is offline"
@@ -1406,7 +1409,7 @@ message WorkloadsServiceUpdateResponse {
 
 message WorkloadsServiceRemoveRequest {
   string name = 1;
-  bool delete_data = 2; // also delete the container's Local folders and Synced copies on every node
+  bool delete_data = 2; // also delete the container's Local folders and Cluster copies on every node
 }
 
 message WorkloadsServiceRemoveResponse {}
@@ -1450,7 +1453,7 @@ message WorkloadsServiceFieldsFromFileResponse {
   // and what became of it, such as "Volume=data:/config: moved to Folders".
   // A section Homestead refuses goes whole, with one entry, at its header.
   repeated WorkloadProblem left_out = 5;
-  // The file without the lines left_out lists, with a Local= line in
+  // The file without the lines left_out lists, with a LocalFolder= line in
   // [Homestead] for each named volume's path; set only when left_out is not
   // empty. fields, file_only and ignored are this file's.
   string file = 6;

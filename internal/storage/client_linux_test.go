@@ -193,7 +193,7 @@ func TestSyncReleasesAfterUnmount(t *testing.T) {
 // onMedia is container's mount of Media, at /media, as node a mounts it
 // from hub1.
 func (s *shareTest) onMedia(container string) *pb.StorageMount {
-	return &pb.StorageMount{Container: container, Remote: []*pb.StorageRemote{{Path: "/media", Share: s.remoteMedia()}}}
+	return &pb.StorageMount{Container: container, Network: []*pb.StorageFolder{{Path: "/media", Share: s.remoteMedia()}}}
 }
 
 // waitAll syncs mounts until client reports every one of them in state, and
@@ -225,7 +225,7 @@ func TestContainersShareTheMountOfAShare(t *testing.T) {
 	}
 	wantInFolder(t, s.folder, "file", "kept")
 	if _, err := os.Lstat(nodefiles.MountPoint(testRunDir(s.a.dir), "web", "/media")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a container's own mount point of a Remote folder is %v; want none", err)
+		t.Errorf("a container's own mount point of a Network folder is %v; want none", err)
 	}
 
 	eventually(t, "the mounts are let go", func() bool { return len(syncMounts(t, client)) == 0 })
@@ -383,7 +383,7 @@ func TestShareOnThisNodeIsItsFolder(t *testing.T) {
 	client := runClient(t, dir, failingDialer{})
 	r := remoteFolder("/media")
 	r.Share.At = &pb.StorageShare_Folder{Folder: folder}
-	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, &pb.StorageMount{Container: "web", Remote: []*pb.StorageRemote{r}})
+	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, &pb.StorageMount{Container: "web", Network: []*pb.StorageFolder{r}})
 	if err := os.WriteFile(filepath.Join(nodefiles.ShareMountPoint(testRunDir(dir), mediaID), "file"), []byte("kept"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func TestReadOnlyShareIsMountedReadOnly(t *testing.T) {
 	}
 	s.server.SetView(ShareView{mediaID: {Folder: s.folder, Callers: []uuid.UUID{s.a.id}, ReadOnly: true}})
 	fromHub := s.onMedia("web")
-	fromHub.Remote[0].Share.ReadOnly = true
+	fromHub.Network[0].Share.ReadOnly = true
 	onItsNode := remoteFolder("/media")
 	onItsNode.Share.At, onItsNode.Share.ReadOnly = &pb.StorageShare_Folder{Folder: s.folder}, true
 	for what, tc := range map[string]struct {
@@ -409,7 +409,7 @@ func TestReadOnlyShareIsMountedReadOnly(t *testing.T) {
 		mount *pb.StorageMount
 	}{
 		"from another node": {s.a.dir, &net.Dialer{}, fromHub},
-		"on its own node":   {shortDir(t), failingDialer{}, &pb.StorageMount{Container: "web", Remote: []*pb.StorageRemote{onItsNode}}},
+		"on its own node":   {shortDir(t), failingDialer{}, &pb.StorageMount{Container: "web", Network: []*pb.StorageFolder{onItsNode}}},
 	} {
 		t.Run(what, func(t *testing.T) {
 			client := runClient(t, tc.dir, tc.dial)

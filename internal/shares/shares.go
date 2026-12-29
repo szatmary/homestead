@@ -1,6 +1,8 @@
-// Package shares holds the rules of the shares that containers' Remote
-// folders use: each a folder on a node of the cluster, which that node
-// serves to the containers on any node.
+// Package shares holds the rules of the network folders that containers use:
+// each a folder on a node of the cluster, which that node serves to the
+// containers on any node. The code below the API calls a folder that a node
+// serves to others a share: a network folder, or the copy in charge of a
+// Cluster folder.
 package shares
 
 import (

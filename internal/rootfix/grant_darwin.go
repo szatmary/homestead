@@ -9,7 +9,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// RecordDir is the folder of root's Record, where a Mac keeps a system program's state.
+// RecordDir is the folder of root's Record, where a Mac keeps a system
+// program's state.
 const RecordDir = "/var/db/homestead-fix"
 
 // pcExtendedSecurity is _PC_EXTENDED_SECURITY_NP, the pathconf name of
@@ -93,7 +94,7 @@ func grantEntry(account Account) string { return account.Name + " allow " + macR
 
 // DescribeRevoke is what Revoke does for account, in lines.
 func (f *ShareFolder) DescribeRevoke(account Account) []string {
-	return []string{"remove the ACL entry " + grantEntry(account) + " from " + f.path + " and all in it, but the share folders in it, and search on the folders down to them"}
+	return []string{"remove the ACL entry " + grantEntry(account) + " from " + f.path + " and all in it, but the network folders in it, and search on the folders down to them"}
 }
 
 // Revoke takes the account's entry, its grant's or one inherited from it,
@@ -102,10 +103,10 @@ func (f *ShareFolder) DescribeRevoke(account Account) []string {
 // (walker), as Grant does. A file chmod reaches by its name in that
 // folder, and does not follow if it is a link (-h): a name swapped for
 // something else since the walker looked at it can only lose the
-// account's entry. The folders of wanted, the share folders that still
+// account's entry. The folders of wanted, the network folders that still
 // need access, and all in them, keep theirs, and each folder on the way
 // down to them that had the entry, which chmod -a says, gets one for
-// search alone (kept), which stays after those share folders go: no
+// search alone (kept), which stays after those network folders go: no
 // record says which folders above them have it. The process returns to
 // its own folder afterwards. It returns what it left as it was, and the
 // folders of wanted it met in the folder, by their paths in wanted, which

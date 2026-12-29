@@ -689,9 +689,9 @@ func TestFileFromFields(t *testing.T) {
 	}
 }
 
-// The rows are the assigned nodes'. A node's state is its own report for this node; OFFLINE for a node not
-// connected; NO_REPORT for a connected one that says nothing of the
-// container; and what its heartbeat says otherwise.
+// The rows are the assigned nodes'. A node's state is its own report for this
+// node; OFFLINE for a node not connected; NO_REPORT for a connected one that
+// says nothing of the container; and what its heartbeat says otherwise.
 func TestViewNodeStates(t *testing.T) {
 	n := newFakeNode(t)
 	s := n.service(t)
@@ -1085,7 +1085,7 @@ func TestNodeChecks(t *testing.T) {
 		{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"},
 		{Name: "Linux", OK: true, Found: "macOS", Note: true},
 		{Name: "Low ports", Found: "ports below 1024: web 80", Fix: "sudo homestead fix", Containers: []string{"web"}},
-		{Name: "Share folders", Found: "Homestead can't write /srv/media", Fix: "sudo homestead fix", Contained: true},
+		{Name: "Network folders", Found: "Homestead can't write /srv/media", Fix: "sudo homestead fix", Contained: true},
 	}
 	n.setReport(membership.Report{Checks: own})
 	n.hear(heard, membership.Report{Checks: peers})
@@ -1105,7 +1105,7 @@ func TestNodeChecks(t *testing.T) {
 			{Name: "Podman", Found: "not installed", Fix: "sudo apt install podman"},
 			{Name: "Linux", Ok: true, Found: "macOS", Note: true},
 			{Name: "Low ports", Found: "ports below 1024: web 80", Fix: "sudo homestead fix", Containers: []string{"web"}},
-			{Name: "Share folders", Found: "Homestead can't write /srv/media", Fix: "sudo homestead fix", Contained: true},
+			{Name: "Network folders", Found: "Homestead can't write /srv/media", Fix: "sudo homestead fix", Contained: true},
 		},
 		"silent": nil,
 	}
@@ -1342,10 +1342,10 @@ func TestSaveRefusesUnknownNode(t *testing.T) {
 	wantCode(t, "Update with Nodes= naming a removed node", err, connect.CodeInvalidArgument, "no approved node has the ID "+removed.String())
 }
 
-// A Synced folder's container may run on any node, a Mac too: the
+// A Cluster folder's container may run on any node, a Mac too: the
 // leader-eligible nodes keep its copies, and it reaches them over the
 // network.
-func TestSaveTakesSyncedOnAnyNode(t *testing.T) {
+func TestSaveTakesClusterOnAnyNode(t *testing.T) {
 	n := newFakeNode(t)
 	s := n.service(t)
 	hub1, mini := uuid.New(), uuid.New()
@@ -1354,7 +1354,7 @@ func TestSaveTakesSyncedOnAnyNode(t *testing.T) {
 		rec.Facts = &pb.Facts{Os: os, Arch: "arm64"}
 		n.putNode(t, rec)
 	}
-	create(t, s, "db", "[Homestead]\nNodes="+hub1.String()+" "+mini.String()+"\nSynced=/data\n[Container]\nImage=r.io/x\n")
+	create(t, s, "db", "[Homestead]\nNodes="+hub1.String()+" "+mini.String()+"\nClusterFolder=/data\n[Container]\nImage=r.io/x\n")
 }
 
 func TestFieldsRoundTrip(t *testing.T) {
@@ -1363,7 +1363,7 @@ func TestFieldsRoundTrip(t *testing.T) {
 		"two copies, staying": {Image: "r.io/x", Copies: 2, Failover: pb.Failover_FAILOVER_STAY},
 		"all nodes":           {Image: "r.io/x", AllNodes: true, Failover: pb.Failover_FAILOVER_MOVE},
 		"pinned":              {Image: "r.io/x", Copies: 1, Nodes: []string{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, Failover: pb.Failover_FAILOVER_MOVE},
-		"synced":              {Image: "r.io/x", Copies: 1, Nodes: []string{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, Failover: pb.Failover_FAILOVER_MOVE, Local: []string{"/cache"}, Synced: []string{"/config"}},
+		"synced":              {Image: "r.io/x", Copies: 1, Nodes: []string{"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}, Failover: pb.Failover_FAILOVER_MOVE, Local: []string{"/cache"}, Cluster: []string{"/config"}},
 		"logs kept":           {Image: "r.io/x", AllNodes: true, Failover: pb.Failover_FAILOVER_MOVE, KeepLogs: true},
 		"grouped":             {Image: "r.io/x", Copies: 1, Failover: pb.Failover_FAILOVER_MOVE, Group: "apps"},
 	} {
@@ -1603,7 +1603,7 @@ func TestFieldsFromFileLeavesOutRefusedLines(t *testing.T) {
 		t.Errorf("left out = %q, want %q", leftOut, want)
 	}
 	file := resp.GetFile()
-	if strings.Contains(file, "AddDevice") || strings.Contains(file, "mediaserver-c") || !strings.Contains(file, "\n[Homestead]\nLocal=/config\nLocal=/cache\n") {
+	if strings.Contains(file, "AddDevice") || strings.Contains(file, "mediaserver-c") || !strings.Contains(file, "\n[Homestead]\nLocalFolder=/config\nLocalFolder=/cache\n") {
 		t.Errorf("file = %q, want it without the lines left out, keeping /config and /cache", file)
 	}
 	if err := quadlet.Allow([]byte(file), s.dataDirs...); err != nil {

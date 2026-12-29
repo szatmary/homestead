@@ -17,7 +17,7 @@ const ZstdName = "zstd"
 
 // zstdWindow is the window of Zstd's frames, and the most its reader takes:
 // a message is compressed on its own, and a window past about 1 MiB, the
-// size of the messages a Synced folder's streams send, gains nothing, while
+// size of the messages a Cluster folder's streams send, gains nothing, while
 // it costs memory on both ends.
 const zstdWindow = 1 << 20
 

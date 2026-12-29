@@ -1,5 +1,5 @@
 // How each call's outcome reads to the user: what its error codes mean, from
-// its table in public.proto, and the words several screens share. Each piece
+// its table in public.proto, and the words several screens network folder. Each piece
 // of wording lives here once.
 
 import { Code, ConnectError } from "@connectrpc/connect";
@@ -26,7 +26,7 @@ function noAnswerWithin(ms: number): string {
 // The words the page shows for a failed call: what the code means for the
 // call, when its table says, then the server's own message in parentheses,
 // unless that message already contains the meaning: then the meaning alone,
-// so that a sentence the server and the page share shows once.
+// so that a sentence the server and the page network folder shows once.
 export function errorText(err: unknown, meanings: Meanings = {}): string {
   const e = ConnectError.from(err);
   const said = meanings[e.code] ?? EVERY_CALL[e.code];
@@ -68,12 +68,12 @@ export const TOKEN_CREATE: Meanings = {
   [Code.InvalidArgument]: "The cluster refused the token's name or scope.",
 };
 
-export const SHARE_SAVE: Meanings = {
-  [Code.NotFound]: "This share was removed.",
+export const NETWORK_FOLDER_SAVE: Meanings = {
+  [Code.NotFound]: "This network folder was removed.",
 };
 
-export const SHARE_REMOVE: Meanings = {
-  [Code.NotFound]: "This share was removed already.",
+export const NETWORK_FOLDER_REMOVE: Meanings = {
+  [Code.NotFound]: "This network folder was removed already.",
 };
 
 // ImagesService.List. Its Unavailable is the registry's or the recipes' copy
@@ -117,14 +117,14 @@ export const APPROVE_OR_REJECT: Meanings = {
 const HAND_OFF_TIMED_OUT = "The leader's hand-off timed out, so nothing changed. You can try again.";
 const NOT_APPROVED = "This node is no longer an approved member.";
 
-// Whether err refuses a removal as a Synced container didn't move off the
+// Whether err refuses a removal as a Cluster container didn't move off the
 // node first: Aborted, with a NotMoved detail (public.proto), whose message
 // says which in a few words. Removing the node with force goes past it.
 export function notMoved(err: ConnectError): boolean {
   return err.code === Code.Aborted && err.findDetails(NotMovedSchema).length > 0;
 }
 
-// NodesService.Remove. Its Aborted is a Synced container that didn't move
+// NodesService.Remove. Its Aborted is a Cluster container that didn't move
 // off the node first (notMoved), or a leader's hand-off that timed out.
 // Neither is "nothing changed": other containers may have moved first.
 export const REMOVE: Meanings = {

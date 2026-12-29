@@ -13,7 +13,7 @@
 //   - interceptor.go: authenticating callers, and the codes of errors;
 //   - forward.go: forwarding to the leader, and the caller's address;
 //   - setup.go, authsvc.go, tokens.go, sshkeys.go, settings.go, cluster.go, nodes.go, secrets.go,
-//     shares.go, images.go, recipes.go, workloads.go: one service each;
+//     networkfolders.go, images.go, recipes.go, workloads.go: one service each;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
 //   - watch.go: NodesService.Watch, and the events between two views;
 //     and how every Watch waits for its next look at its view;
@@ -105,7 +105,7 @@ type Node interface {
 	// member, Errors.NotApproved.
 	UpdateMember(id uuid.UUID, name *string, priority *pb.Priority, builds *bool) error
 	// RemoveNode records an APPROVED member as REMOVED. Any other node is
-	// Errors.NotApproved. Unless force is set, the Synced containers a
+	// Errors.NotApproved. Unless force is set, the Cluster containers a
 	// connected node owns move off it first, or the removal is a
 	// *join.NotMovedError.
 	RemoveNode(id uuid.UUID, force bool) error
@@ -157,13 +157,13 @@ type Config struct {
 	// names.
 	Port string
 	// CheckShareFolder has node check that path, a folder there, can be a
-	// share's, read only or not, and says why not in a few words:
-	// SharesService.Save's check.
+	// network folder, read only or not, and says why not in a few words:
+	// NetworkFoldersService.Save's check.
 	CheckShareFolder func(ctx context.Context, node uuid.UUID, path string) error
 	// BrowseShareFolder has node list the folders in path, a folder there,
-	// for a share's folder picker, and says why it didn't in a few words:
-	// SharesService.Browse's answer.
-	BrowseShareFolder func(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error)
+	// for the folder picker, and says why it didn't in a few words:
+	// NetworkFoldersService.Browse's answer.
+	BrowseShareFolder func(ctx context.Context, node uuid.UUID, path string) (*pb.NetworkFoldersServiceBrowseResponse, error)
 	// ImageFolders reads the folders an image's configuration names from its
 	// registry, as registry.Client.Folders does: WorkloadsService.ImageFolders.
 	ImageFolders func(ctx context.Context, image string) ([]string, error)
@@ -228,7 +228,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node})
-	pbconnect.RegisterSharesServiceHandler(rpc, sharesService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
+	pbconnect.RegisterNetworkFoldersServiceHandler(rpc, networkFoldersService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
 	images := imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port, recipes: cfg.Recipes, oldImages: cfg.OldImages, removeOldImages: cfg.RemoveOldImages}
 	workloads := workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log}
 	pbconnect.RegisterImagesServiceHandler(rpc, images)

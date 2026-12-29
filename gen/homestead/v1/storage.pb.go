@@ -380,7 +380,7 @@ func (x *FileCallRequest) GetSetattr() *FileSetattr {
 	return nil
 }
 
-// MirrorOp is one changing call in a Synced folder, as its owner, the node
+// MirrorOp is one changing call in a Cluster folder, as its owner, the node
 // whose copy is in charge, logs it and sends it to the other nodes of its
 // list: SETATTR, OPEN to write or truncate, CREATE, WRITE, FSYNC, FSYNCDIR,
 // RELEASE of a handle whose OPEN or CREATE was logged, MKDIR, REMOVE,
@@ -391,7 +391,7 @@ func (x *FileCallRequest) GetSetattr() *FileSetattr {
 // carries the part written.
 type MirrorOp struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Generation    uint64                 `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"` // the folder's generation (SyncedRecord) when its owner made the call
+	Generation    uint64                 `protobuf:"varint,1,opt,name=generation,proto3" json:"generation,omitempty"` // the folder's generation (ClusterFoldersRecord) when its owner made the call
 	Seq           uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`               // its place in the folder's log: one more than the call before, from 1
 	Call          *FileCallRequest       `protobuf:"bytes,3,opt,name=call,proto3" json:"call,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1083,7 +1083,7 @@ type ShareServiceOpenResponse struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Session string                 `protobuf:"bytes,1,opt,name=session,proto3" json:"session,omitempty"`
 	// What the session serves, for the caller to compare alone: the folder, or
-	// the Synced folder's generation, whether it is read only, and the serving
+	// the Cluster folder's generation, whether it is read only, and the serving
 	// machine's boot. A session goes on from an earlier one only if both serve
 	// the same: writes not synced before a reboot may be gone.
 	Serving       string `protobuf:"bytes,2,opt,name=serving,proto3" json:"serving,omitempty"`
@@ -1812,7 +1812,7 @@ func (x *ShareBrowseFolder) GetCanOpen() bool {
 }
 
 // StorageShare is a share as a node mounts it: a folder on the share's node.
-// A Synced folder is mounted as a share too: the copy of it in charge, in
+// A Cluster folder is mounted as a share too: the copy of it in charge, in
 // the services of its node, which its daemon serves them through.
 type StorageShare struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -1829,7 +1829,7 @@ type StorageShare struct {
 	//	*StorageShare_Address
 	At       isStorageShare_At `protobuf_oneof:"at"`
 	ReadOnly bool              `protobuf:"varint,7,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"` // mounted read only, and its node refuses every change
-	// A Synced folder's: the generation of its SyncedRecord, whose copy in
+	// A Cluster folder's: the generation of its ClusterFoldersRecord, whose copy in
 	// charge is node_id's; 0 for a share. A new one mounts it afresh.
 	Generation    uint64 `protobuf:"varint,8,opt,name=generation,proto3" json:"generation,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1949,7 +1949,7 @@ func (*StorageShare_Folder) isStorageShare_At() {}
 
 func (*StorageShare_Address) isStorageShare_At() {}
 
-// MirrorHold is a copy of a Synced folder as a hold of its changing calls
+// MirrorHold is a copy of a Cluster folder as a hold of its changing calls
 // finds it: whose calls it holds, and how far it has come; and, of the
 // owner's copy, the files its container has open to write, which the calls
 // after go on writing through.
@@ -2100,7 +2100,7 @@ func (x *MirrorHandle) GetAppend() bool {
 }
 
 // MirrorEntry is the folder, or a file, folder or symbolic link in it, of a
-// copy of a Synced folder, as MirrorService.Listing gives it.
+// copy of a Cluster folder, as MirrorService.Listing gives it.
 type MirrorEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`                                           // in the folder, with / between names; "." for the folder itself
@@ -2377,12 +2377,12 @@ func (x *StorageClientServiceSyncResponse) GetRevision() uint32 {
 type StorageMount struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	Container string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
-	Local     []string               `protobuf:"bytes,2,rep,name=local,proto3" json:"local,omitempty"`   // the paths in the container of its Local folders
-	Remote    []*StorageRemote       `protobuf:"bytes,3,rep,name=remote,proto3" json:"remote,omitempty"` // its Remote folders
-	// Its Synced folders: each a share of the copy of it in charge, of the
-	// ID records.SyncedShareID gives it, named by its path, with the
-	// generation of its SyncedRecord.
-	Synced        []*StorageRemote `protobuf:"bytes,5,rep,name=synced,proto3" json:"synced,omitempty"`
+	Local     []string               `protobuf:"bytes,2,rep,name=local,proto3" json:"local,omitempty"`     // the paths in the container of its Local folders
+	Network   []*StorageFolder       `protobuf:"bytes,3,rep,name=network,proto3" json:"network,omitempty"` // its Network folders
+	// Its Cluster folders: each a share of the copy of it in charge, of the
+	// ID records.ClusterShareID gives it, named by its path, with the
+	// generation of its ClusterFoldersRecord.
+	Cluster       []*StorageFolder `protobuf:"bytes,5,rep,name=cluster,proto3" json:"cluster,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2431,32 +2431,32 @@ func (x *StorageMount) GetLocal() []string {
 	return nil
 }
 
-func (x *StorageMount) GetRemote() []*StorageRemote {
+func (x *StorageMount) GetNetwork() []*StorageFolder {
 	if x != nil {
-		return x.Remote
+		return x.Network
 	}
 	return nil
 }
 
-func (x *StorageMount) GetSynced() []*StorageRemote {
+func (x *StorageMount) GetCluster() []*StorageFolder {
 	if x != nil {
-		return x.Synced
+		return x.Cluster
 	}
 	return nil
 }
 
-// StorageSynced is a Synced folder of a container as the services open the
-// copy of it in charge (storage.OpenCopyInCharge): each changing call is
-// applied to this node's copy, logged in its log, and sent to every other
-// copy. A sync returns once this node's copy is synced and one other copy
-// has applied everything up to it, or, while none is connected, once this
-// node's copy alone is synced.
-type StorageSynced struct {
+// StorageClusterFolder is a Cluster folder of a container as the services open
+// the copy of it in charge (storage.OpenCopyInCharge): each changing call is
+// applied to this node's copy, logged in its log, and sent to every other copy.
+// A sync returns once this node's copy is synced and one other copy has applied
+// everything up to it, or, while none is connected, once this node's copy alone
+// is synced.
+type StorageClusterFolder struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	Paths      []string               `protobuf:"bytes,1,rep,name=paths,proto3" json:"paths,omitempty"`                    // in the container
-	Generation uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`         // as the container's SyncedRecord holds it
+	Generation uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`         // as the container's ClusterFoldersRecord holds it
 	Mirrors    []*StorageMirror       `protobuf:"bytes,3,rep,name=mirrors,proto3" json:"mirrors,omitempty"`                // the other copies
-	OwnerId    string                 `protobuf:"bytes,4,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"` // this node, whose copy is in charge, as the SyncedRecord names it: canonical UUID text
+	OwnerId    string                 `protobuf:"bytes,4,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"` // this node, whose copy is in charge, as the ClusterFoldersRecord names it: canonical UUID text
 	// previous is the node whose copy was in charge at the generation
 	// before, whose calls this node's copy takes as it goes in charge
 	// (MirrorService.Log); unset for none, or when it is this node.
@@ -2471,20 +2471,20 @@ type StorageSynced struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageSynced) Reset() {
-	*x = StorageSynced{}
+func (x *StorageClusterFolder) Reset() {
+	*x = StorageClusterFolder{}
 	mi := &file_homestead_v1_storage_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageSynced) String() string {
+func (x *StorageClusterFolder) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageSynced) ProtoMessage() {}
+func (*StorageClusterFolder) ProtoMessage() {}
 
-func (x *StorageSynced) ProtoReflect() protoreflect.Message {
+func (x *StorageClusterFolder) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_storage_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2496,54 +2496,54 @@ func (x *StorageSynced) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageSynced.ProtoReflect.Descriptor instead.
-func (*StorageSynced) Descriptor() ([]byte, []int) {
+// Deprecated: Use StorageClusterFolder.ProtoReflect.Descriptor instead.
+func (*StorageClusterFolder) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{33}
 }
 
-func (x *StorageSynced) GetPaths() []string {
+func (x *StorageClusterFolder) GetPaths() []string {
 	if x != nil {
 		return x.Paths
 	}
 	return nil
 }
 
-func (x *StorageSynced) GetGeneration() uint64 {
+func (x *StorageClusterFolder) GetGeneration() uint64 {
 	if x != nil {
 		return x.Generation
 	}
 	return 0
 }
 
-func (x *StorageSynced) GetMirrors() []*StorageMirror {
+func (x *StorageClusterFolder) GetMirrors() []*StorageMirror {
 	if x != nil {
 		return x.Mirrors
 	}
 	return nil
 }
 
-func (x *StorageSynced) GetOwnerId() string {
+func (x *StorageClusterFolder) GetOwnerId() string {
 	if x != nil {
 		return x.OwnerId
 	}
 	return ""
 }
 
-func (x *StorageSynced) GetPrevious() *StorageMirror {
+func (x *StorageClusterFolder) GetPrevious() *StorageMirror {
 	if x != nil {
 		return x.Previous
 	}
 	return nil
 }
 
-func (x *StorageSynced) GetPreviousGone() bool {
+func (x *StorageClusterFolder) GetPreviousGone() bool {
 	if x != nil {
 		return x.PreviousGone
 	}
 	return false
 }
 
-// StorageMirror is a node that keeps a copy of a container's Synced folders,
+// StorageMirror is a node that keeps a copy of a container's Cluster folders,
 // as the copy in charge calls it: as a node, at its address, where the
 // certificate that answers must name node_id.
 type StorageMirror struct {
@@ -2606,9 +2606,9 @@ func (x *StorageMirror) GetNodeName() string {
 	return ""
 }
 
-// StorageSyncedPosition is how far the log of a copy in charge of a Synced
-// folder has come.
-type StorageSyncedPosition struct {
+// StorageClusterFolderPosition is how far the log of a copy in charge of a
+// Cluster folder has come.
+type StorageClusterFolderPosition struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // in the container
 	Generation    uint64                 `protobuf:"varint,2,opt,name=generation,proto3" json:"generation,omitempty"`
@@ -2619,20 +2619,20 @@ type StorageSyncedPosition struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageSyncedPosition) Reset() {
-	*x = StorageSyncedPosition{}
+func (x *StorageClusterFolderPosition) Reset() {
+	*x = StorageClusterFolderPosition{}
 	mi := &file_homestead_v1_storage_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageSyncedPosition) String() string {
+func (x *StorageClusterFolderPosition) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageSyncedPosition) ProtoMessage() {}
+func (*StorageClusterFolderPosition) ProtoMessage() {}
 
-func (x *StorageSyncedPosition) ProtoReflect() protoreflect.Message {
+func (x *StorageClusterFolderPosition) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_storage_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2644,49 +2644,49 @@ func (x *StorageSyncedPosition) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageSyncedPosition.ProtoReflect.Descriptor instead.
-func (*StorageSyncedPosition) Descriptor() ([]byte, []int) {
+// Deprecated: Use StorageClusterFolderPosition.ProtoReflect.Descriptor instead.
+func (*StorageClusterFolderPosition) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{35}
 }
 
-func (x *StorageSyncedPosition) GetPath() string {
+func (x *StorageClusterFolderPosition) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-func (x *StorageSyncedPosition) GetGeneration() uint64 {
+func (x *StorageClusterFolderPosition) GetGeneration() uint64 {
 	if x != nil {
 		return x.Generation
 	}
 	return 0
 }
 
-func (x *StorageSyncedPosition) GetLast() uint64 {
+func (x *StorageClusterFolderPosition) GetLast() uint64 {
 	if x != nil {
 		return x.Last
 	}
 	return 0
 }
 
-func (x *StorageSyncedPosition) GetNotSynced() bool {
+func (x *StorageClusterFolderPosition) GetNotSynced() bool {
 	if x != nil {
 		return x.NotSynced
 	}
 	return false
 }
 
-func (x *StorageSyncedPosition) GetLogNumber() uint64 {
+func (x *StorageClusterFolderPosition) GetLogNumber() uint64 {
 	if x != nil {
 		return x.LogNumber
 	}
 	return 0
 }
 
-// StorageRemote is a Remote folder: a whole share at a path in the
-// container.
-type StorageRemote struct {
+// StorageFolder is a Network or Cluster folder: a whole share at a path in
+// the container.
+type StorageFolder struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"` // in the container
 	Share         *StorageShare          `protobuf:"bytes,4,opt,name=share,proto3" json:"share,omitempty"`
@@ -2694,20 +2694,20 @@ type StorageRemote struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *StorageRemote) Reset() {
-	*x = StorageRemote{}
+func (x *StorageFolder) Reset() {
+	*x = StorageFolder{}
 	mi := &file_homestead_v1_storage_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StorageRemote) String() string {
+func (x *StorageFolder) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StorageRemote) ProtoMessage() {}
+func (*StorageFolder) ProtoMessage() {}
 
-func (x *StorageRemote) ProtoReflect() protoreflect.Message {
+func (x *StorageFolder) ProtoReflect() protoreflect.Message {
 	mi := &file_homestead_v1_storage_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2719,19 +2719,19 @@ func (x *StorageRemote) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StorageRemote.ProtoReflect.Descriptor instead.
-func (*StorageRemote) Descriptor() ([]byte, []int) {
+// Deprecated: Use StorageFolder.ProtoReflect.Descriptor instead.
+func (*StorageFolder) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_storage_proto_rawDescGZIP(), []int{36}
 }
 
-func (x *StorageRemote) GetPath() string {
+func (x *StorageFolder) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-func (x *StorageRemote) GetShare() *StorageShare {
+func (x *StorageFolder) GetShare() *StorageShare {
 	if x != nil {
 		return x.Share
 	}
@@ -3030,13 +3030,13 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\x06mounts\x18\x01 \x03(\v2\x1a.homestead.v1.StorageMountR\x06mounts\"x\n" +
 	" StorageClientServiceSyncResponse\x128\n" +
 	"\x06mounts\x18\x01 \x03(\v2 .homestead.v1.StorageMountStatusR\x06mounts\x12\x1a\n" +
-	"\brevision\x18\x02 \x01(\rR\brevision\"\xb2\x01\n" +
+	"\brevision\x18\x02 \x01(\rR\brevision\"\xb6\x01\n" +
 	"\fStorageMount\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
-	"\x05local\x18\x02 \x03(\tR\x05local\x123\n" +
-	"\x06remote\x18\x03 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06remote\x123\n" +
-	"\x06synced\x18\x05 \x03(\v2\x1b.homestead.v1.StorageRemoteR\x06syncedJ\x04\b\x04\x10\x05\"\xf5\x01\n" +
-	"\rStorageSynced\x12\x14\n" +
+	"\x05local\x18\x02 \x03(\tR\x05local\x125\n" +
+	"\anetwork\x18\x03 \x03(\v2\x1b.homestead.v1.StorageFolderR\anetwork\x125\n" +
+	"\acluster\x18\x05 \x03(\v2\x1b.homestead.v1.StorageFolderR\aclusterJ\x04\b\x04\x10\x05\"\xfc\x01\n" +
+	"\x14StorageClusterFolder\x12\x14\n" +
 	"\x05paths\x18\x01 \x03(\tR\x05paths\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\x04R\n" +
@@ -3048,8 +3048,8 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"\rStorageMirror\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12\x1b\n" +
-	"\tnode_name\x18\x03 \x01(\tR\bnodeName\"\x9d\x01\n" +
-	"\x15StorageSyncedPosition\x12\x12\n" +
+	"\tnode_name\x18\x03 \x01(\tR\bnodeName\"\xa4\x01\n" +
+	"\x1cStorageClusterFolderPosition\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x02 \x01(\x04R\n" +
@@ -3059,7 +3059,7 @@ const file_homestead_v1_storage_proto_rawDesc = "" +
 	"not_synced\x18\x04 \x01(\bR\tnotSynced\x12\x1d\n" +
 	"\n" +
 	"log_number\x18\x05 \x01(\x04R\tlogNumber\"l\n" +
-	"\rStorageRemote\x12\x12\n" +
+	"\rStorageFolder\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x120\n" +
 	"\x05share\x18\x04 \x01(\v2\x1a.homestead.v1.StorageShareR\x05shareJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\tsubfolder\"J\n" +
 	"\x13StorageShareProblem\x12\x19\n" +
@@ -3171,10 +3171,10 @@ var file_homestead_v1_storage_proto_goTypes = []any{
 	(*StorageClientServiceSyncRequest)(nil),    // 33: homestead.v1.StorageClientServiceSyncRequest
 	(*StorageClientServiceSyncResponse)(nil),   // 34: homestead.v1.StorageClientServiceSyncResponse
 	(*StorageMount)(nil),                       // 35: homestead.v1.StorageMount
-	(*StorageSynced)(nil),                      // 36: homestead.v1.StorageSynced
+	(*StorageClusterFolder)(nil),               // 36: homestead.v1.StorageClusterFolder
 	(*StorageMirror)(nil),                      // 37: homestead.v1.StorageMirror
-	(*StorageSyncedPosition)(nil),              // 38: homestead.v1.StorageSyncedPosition
-	(*StorageRemote)(nil),                      // 39: homestead.v1.StorageRemote
+	(*StorageClusterFolderPosition)(nil),       // 38: homestead.v1.StorageClusterFolderPosition
+	(*StorageFolder)(nil),                      // 39: homestead.v1.StorageFolder
 	(*StorageShareProblem)(nil),                // 40: homestead.v1.StorageShareProblem
 	(*StorageMountStatus)(nil),                 // 41: homestead.v1.StorageMountStatus
 	(*timestamppb.Timestamp)(nil),              // 42: google.protobuf.Timestamp
@@ -3201,11 +3201,11 @@ var file_homestead_v1_storage_proto_depIdxs = []int32{
 	41, // 18: homestead.v1.StorageClientServiceStatusResponse.mounts:type_name -> homestead.v1.StorageMountStatus
 	35, // 19: homestead.v1.StorageClientServiceSyncRequest.mounts:type_name -> homestead.v1.StorageMount
 	41, // 20: homestead.v1.StorageClientServiceSyncResponse.mounts:type_name -> homestead.v1.StorageMountStatus
-	39, // 21: homestead.v1.StorageMount.remote:type_name -> homestead.v1.StorageRemote
-	39, // 22: homestead.v1.StorageMount.synced:type_name -> homestead.v1.StorageRemote
-	37, // 23: homestead.v1.StorageSynced.mirrors:type_name -> homestead.v1.StorageMirror
-	37, // 24: homestead.v1.StorageSynced.previous:type_name -> homestead.v1.StorageMirror
-	27, // 25: homestead.v1.StorageRemote.share:type_name -> homestead.v1.StorageShare
+	39, // 21: homestead.v1.StorageMount.network:type_name -> homestead.v1.StorageFolder
+	39, // 22: homestead.v1.StorageMount.cluster:type_name -> homestead.v1.StorageFolder
+	37, // 23: homestead.v1.StorageClusterFolder.mirrors:type_name -> homestead.v1.StorageMirror
+	37, // 24: homestead.v1.StorageClusterFolder.previous:type_name -> homestead.v1.StorageMirror
+	27, // 25: homestead.v1.StorageFolder.share:type_name -> homestead.v1.StorageShare
 	2,  // 26: homestead.v1.StorageMountStatus.state:type_name -> homestead.v1.StorageMountState
 	42, // 27: homestead.v1.StorageMountStatus.ready_since:type_name -> google.protobuf.Timestamp
 	40, // 28: homestead.v1.StorageMountStatus.shares:type_name -> homestead.v1.StorageShareProblem

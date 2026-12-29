@@ -3,7 +3,7 @@
 //   /preview.html                the Frame, logged in (then #/nodes,
 //                                #/nodes/<id>, #/containers/db, #/settings),
 //                                with three containers: db, whose folders
-//                                are Synced, whose password is a secret,
+//                                are Cluster, whose password is a secret,
 //                                and whose logs are kept; web, on two
 //                                nodes with web pages; and one no node takes
 //   /preview.html?screen=open    the Frame of a cluster with no password
@@ -14,7 +14,7 @@ import { create } from "@bufbuild/protobuf";
 import { mount } from "svelte";
 import App from "./App.svelte";
 import {
-  SyncedState,
+  ClusterCopyState,
   WorkloadFieldsSchema,
   WorkloadsServiceLogsResponseSchema,
   type WorkloadsServiceLogsRequest,
@@ -42,7 +42,7 @@ function start(screen: string | null): FixtureStart {
   }
 }
 
-// db runs on nuc-office and keeps /config and /data Synced on pi-attic too,
+// db runs on nuc-office and keeps /config and /data in the cluster, on pi-attic too,
 // which has all of /config and is still copying /data. Its password is the
 // secret db/POSTGRES_PASSWORD.
 const db = container("db", "docker.io/library/postgres:17", [], {
@@ -51,7 +51,7 @@ const db = container("db", "docker.io/library/postgres:17", [], {
     copies: 1,
     failover: Failover.MOVE,
     nodes: [LEADER_ID, WORKER_ID],
-    synced: ["/config", "/data"],
+    cluster: ["/config", "/data"],
     keepLogs: true,
     environment: [
       { key: "TZ", value: "Europe/London" },
@@ -59,11 +59,11 @@ const db = container("db", "docker.io/library/postgres:17", [], {
     ],
   }),
   nodes: [onNode(1, WorkloadState.RUNNING, { nodeId: LEADER_ID, nodeName: "nuc-office", hostname: "nuc-office" })],
-  synced: [
-    { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/config", state: SyncedState.IN_SYNC },
-    { nodeId: WORKER_ID, nodeName: "pi-attic", folder: "/config", state: SyncedState.IN_SYNC },
-    { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/data", state: SyncedState.IN_SYNC },
-    { nodeId: WORKER_ID, nodeName: "pi-attic", folder: "/data", state: SyncedState.CATCHING_UP },
+  clusterCopies: [
+    { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/config", state: ClusterCopyState.IN_SYNC },
+    { nodeId: WORKER_ID, nodeName: "pi-attic", folder: "/config", state: ClusterCopyState.IN_SYNC },
+    { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/data", state: ClusterCopyState.IN_SYNC },
+    { nodeId: WORKER_ID, nodeName: "pi-attic", folder: "/data", state: ClusterCopyState.CATCHING_UP },
   ],
 });
 

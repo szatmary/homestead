@@ -34,7 +34,7 @@ func serveLogs(t *testing.T, core *Core) *servicestest.Logs {
 	t.Helper()
 	logs := &servicestest.Logs{}
 	rpc := connect.NewServer()
-	pbconnect.RegisterServicesServiceHandler(rpc, &syncedServices{})
+	pbconnect.RegisterServicesServiceHandler(rpc, &clusterFoldersServices{})
 	pbconnect.RegisterKVServiceHandler(rpc, servicestest.NewKV())
 	pbconnect.RegisterLogServiceHandler(rpc, logs)
 	mux := http.NewServeMux()
@@ -61,7 +61,7 @@ func newKeeping(t *testing.T, homestead, container string) *keeping {
 	core, _ := bootstrapped(t, clk)
 	x := &keeping{t: t, core: core, clk: clk, engine: engineOf(core), logs: serveLogs(t, core)}
 	for _, name := range []string{records.KVName, records.LogsName} {
-		writeSynced(t, core, records.Synced{Name: name, Owner: core.ID(), Generation: 1})
+		writeClusterFolders(t, core, records.ClusterFolders{Name: name, Owner: core.ID(), Generation: 1})
 	}
 	if container != "" {
 		writeSecret(t, core, "app1/TOKEN", "hunter2-hunter2")

@@ -501,8 +501,8 @@ func Check(r store.Record) error {
 		_, err = CheckedDevice(r)
 	case store.KindShare:
 		_, err = CheckedShare(r)
-	case store.KindSynced:
-		_, err = CheckedSynced(r)
+	case store.KindClusterFolders:
+		_, err = CheckedClusterFolders(r)
 	case store.KindSSHKey:
 		_, err = checkedSSHKey(r)
 	default:
@@ -757,7 +757,8 @@ func Version(s hlc.Stamp) string {
 // SecretKey is the store key of the secret called name.
 func SecretKey(name string) store.Key { return store.Key{Kind: store.KindSecret, ID: name} }
 
-// Secret returns the live secret record called name; ok is false if there is none.
+// Secret returns the live secret record called name; ok is false if there is
+// none.
 func Secret(s *store.Store, name string) (*pb.SecretRecord, bool, error) {
 	r, ok, err := s.Get(SecretKey(name))
 	if err != nil || !ok {

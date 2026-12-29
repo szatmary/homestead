@@ -8,7 +8,7 @@ import {
   NodeDiskUsageSchema,
   NodeFactsSchema,
   NodeSchema,
-  SyncedState,
+  ClusterCopyState,
   TokenScope,
   WorkloadPlatformSchema,
   WorkloadProblemSchema,
@@ -41,7 +41,7 @@ import {
   role,
   scopeName,
   secondsUntil,
-  syncedStateName,
+  clusterCopyStateName,
   unknownNode,
   upFor,
   version,
@@ -349,20 +349,20 @@ describe("workloadStateName", () => {
   });
 });
 
-describe("syncedStateName", () => {
+describe("clusterCopyStateName", () => {
   it("names each state of a copy in a few words", () => {
     const states = [
-      SyncedState.IN_SYNC,
-      SyncedState.BEHIND,
-      SyncedState.CATCHING_UP,
-      SyncedState.DOWN,
-      SyncedState.NOT_SYNCED,
+      ClusterCopyState.IN_SYNC,
+      ClusterCopyState.BEHIND,
+      ClusterCopyState.CATCHING_UP,
+      ClusterCopyState.DOWN,
+      ClusterCopyState.NOT_SYNCED,
     ];
-    expect(states.map(syncedStateName)).toEqual(["in sync", "behind", "catching up", "down", "not synced"]);
+    expect(states.map(clusterCopyStateName)).toEqual(["in sync", "behind", "catching up", "down", "not synced"]);
   });
 
   it("refuses UNSPECIFIED, which the API never sends", () => {
-    expect(() => syncedStateName(SyncedState.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
+    expect(() => clusterCopyStateName(ClusterCopyState.UNSPECIFIED)).toThrow(/UNSPECIFIED/);
   });
 });
 

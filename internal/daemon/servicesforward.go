@@ -28,7 +28,7 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// The services keep the copies of the Synced folders (spec §5.5), and they
+// The services keep the copies of the Cluster folders (spec §5.5), and they
 // and other nodes reach each other through their daemons alone
 // (services.proto):
 //   - the services' calls to other nodes come to this node's port with the
@@ -39,13 +39,13 @@ import (
 //     checks, goes to this node's services, naming the caller, and so does
 //     its KVService or LogService call, from a node that holds the store
 //     alone (intoServices);
-//   - a node's ShareService call of a Synced folder's share goes to this
+//   - a node's ShareService call of a Cluster folder's share goes to this
 //     node's services too (shareRouter); every other share is this node's
 //     own.
 
 // servicesPrefix is the path under which a node's port serves its services'
-// MirrorService, KVService, LogService and RecipeService to other nodes: the path of each
-// call is the procedure's after it.
+// MirrorService, KVService, LogService and RecipeService to other nodes: the
+// path of each call is the procedure's after it.
 const servicesPrefix = "/services"
 
 // mirrorService describes MirrorService, whose calls alone the services
@@ -124,14 +124,14 @@ func (c *Core) fromServices() http.Handler {
 
 // intoServices serves another node's MirrorService call to this node's
 // services, under servicesPrefix, and its KVService, LogService or
-// RecipeService call, if the calling node holds the store: a worker's certificate can't read the
-// containers' secret values, nor their kept logs. It must be served behind
-// the peer checks (transport.RequireNode), which name the caller. The call
-// goes to the services through their port's client, which sends the token,
-// naming the caller in services.CallerNodeHeader. A KVService or LogService
-// call from a node that holds no store, which no node's daemon makes, is
-// PermissionDenied, and logged at Warn, naming the node; a call of any other
-// service is PermissionDenied; one the services can't be reached for,
+// RecipeService call, if the calling node holds the store: a worker's
+// certificate can't read the containers' secret values, nor their kept logs. It
+// must be served behind the peer checks (transport.RequireNode), which name the
+// caller. The call goes to the services through their port's client, which
+// sends the token, naming the caller in services.CallerNodeHeader. A KVService
+// or LogService call from a node that holds no store, which no node's daemon
+// makes, is PermissionDenied, and logged at Warn, naming the node; a call of
+// any other service is PermissionDenied; one the services can't be reached for,
 // Unavailable, and logged once until its error changes, and again once a call
 // is answered.
 func (c *Core) intoServices() http.Handler {
@@ -241,7 +241,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err *connect.Error) {
 }
 
 // shareRouter is ShareService as this node serves it to other nodes: a
-// session of a Synced folder's share goes to this node's services, which
+// session of a Cluster folder's share goes to this node's services, which
 // keep the copy in charge of it (spec §5.5), naming the caller in
 // services.CallerNodeHeader; every other share is local's, this node's
 // own, as are Check and Browse.
@@ -249,15 +249,15 @@ type shareRouter struct {
 	local    pbconnect.ShareServiceHandler
 	services pbconnect.ShareServiceClient
 
-	mu     sync.Mutex
-	synced map[string]bool // the share IDs of the Synced folders, as canonical UUID text
+	mu             sync.Mutex
+	clusterFolders map[string]bool // the share IDs of the Cluster folders, as canonical UUID text
 }
 
 var _ pbconnect.ShareServiceHandler = (*shareRouter)(nil)
 
 // newShareRouter returns the ShareService of a node whose own shares local
 // serves, and whose services supervisor keeps, which routes no share to
-// the services until setSynced.
+// the services until setClusterFolders.
 func newShareRouter(local pbconnect.ShareServiceHandler, supervisor ServicesSupervisor) *shareRouter {
 	asCaller := func(next connect.ClientFunc) connect.ClientFunc {
 		return func(ctx context.Context, spec connect.Spec) (connect.ClientStream, error) {
@@ -274,23 +274,23 @@ func newShareRouter(local pbconnect.ShareServiceHandler, supervisor ServicesSupe
 		}
 	}
 	client := connect.NewClient(connecthttp.NewTransport(supervisor.HTTP(), supervisor.URL()), asCaller)
-	return &shareRouter{local: local, services: pbconnect.NewShareServiceClient(client), synced: map[string]bool{}}
+	return &shareRouter{local: local, services: pbconnect.NewShareServiceClient(client), clusterFolders: map[string]bool{}}
 }
 
-// setSynced sets the share IDs of the Synced folders, each of which goes
+// setClusterFolders sets the share IDs of the Cluster folders, each of which goes
 // to the services.
-func (s *shareRouter) setSynced(ids map[string]bool) {
+func (s *shareRouter) setClusterFolders(ids map[string]bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.synced = ids
+	s.clusterFolders = ids
 }
 
-// toServices reports whether id is a Synced folder's share, which the
+// toServices reports whether id is a Cluster folder's share, which the
 // services serve.
 func (s *shareRouter) toServices(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.synced[id]
+	return s.clusterFolders[id]
 }
 
 // answerOf returns the answer of another server that err, of a call this
@@ -366,13 +366,13 @@ func (s *shareRouter) Browse(ctx context.Context, req *pb.ShareServiceBrowseRequ
 	return s.local.Browse(ctx, req)
 }
 
-// syncedShareIDs returns the share IDs of the Synced folders of ws
-// (records.SyncedShareID), as canonical UUID text.
-func syncedShareIDs(ws []records.Workload) map[string]bool {
+// clusterShareIDs returns the share IDs of the Cluster folders of ws
+// (records.ClusterShareID), as canonical UUID text.
+func clusterShareIDs(ws []records.Workload) map[string]bool {
 	ids := map[string]bool{}
 	for _, w := range ws {
-		for _, p := range w.Synced {
-			ids[records.SyncedShareID(w.Name, p).String()] = true
+		for _, p := range w.Cluster {
+			ids[records.ClusterShareID(w.Name, p).String()] = true
 		}
 	}
 	return ids

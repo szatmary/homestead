@@ -30,7 +30,7 @@ import (
 // the user removes it on the web page as it leaves, has left all the same:
 // RemoveNode refuses it as REMOVED already (ErrRemovedAlready), and Leave
 // answers OK, as for a removal it makes. Without the request's force, a
-// caller whose Synced containers didn't move off it first isn't removed:
+// caller whose Cluster containers didn't move off it first isn't removed:
 // NotMovedError's answer.
 func (s *Server) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResponse, error) {
 	caller, ok := transport.NodeFromContext(ctx)
@@ -51,26 +51,26 @@ func (s *Server) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.LeaveResp
 	}
 }
 
-// MoveSyncedOff moves the charge of each Synced container whose copy in
-// charge is the calling node's to another copy (Deps.MoveSyncedOff): see
+// MoveClusterFoldersOff moves the charge of each Cluster container whose copy in
+// charge is the calling node's to another copy (Deps.MoveClusterFoldersOff): see
 // peer.proto. Only the leader answers; any other node refuses with
 // notLeader. It must be served behind transport.RequireNode. A charge that
 // doesn't move is NotMovedError's answer.
-func (s *Server) MoveSyncedOff(ctx context.Context, _ *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
+func (s *Server) MoveClusterFoldersOff(ctx context.Context, _ *pb.MoveClusterFoldersOffRequest) (*pb.MoveClusterFoldersOffResponse, error) {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
-		return nil, connect.NewError(connect.CodeInternal, "join: MoveSyncedOff names no calling node: it must be served behind transport.RequireNode")
+		return nil, connect.NewError(connect.CodeInternal, "join: MoveClusterFoldersOff names no calling node: it must be served behind transport.RequireNode")
 	}
 	if !s.d.IsLeader() {
-		return nil, s.notLeader("MoveSyncedOff")
+		return nil, s.notLeader("MoveClusterFoldersOff")
 	}
-	if err := s.d.MoveSyncedOff(ctx, caller); err != nil {
+	if err := s.d.MoveClusterFoldersOff(ctx, caller); err != nil {
 		if nm, ok := errors.AsType[*NotMovedError](err); ok {
 			return nil, nm.ConnectError()
 		}
-		return nil, s.updateError("MoveSyncedOff", err)
+		return nil, s.updateError("MoveClusterFoldersOff", err)
 	}
-	return &pb.MoveSyncedOffResponse{}, nil
+	return &pb.MoveClusterFoldersOffResponse{}, nil
 }
 
 // ErrRemovedAlready means Deps.RemoveNode named a node whose record is
@@ -81,7 +81,7 @@ var ErrRemovedAlready = errors.New("join: the node is REMOVED already")
 var ErrNotMoved = errors.New("not removed")
 
 // NotMovedError is a removal refused as its planned moves didn't complete:
-// the charge of a Synced container whose copy in charge is the node's
+// the charge of a Cluster container whose copy in charge is the node's
 // can't move to another copy, or the new copy in charge didn't start in
 // charge in time. The node isn't removed, though what moved stays where it
 // went; a removal by force removes it anyway. Words are the refusal's few
@@ -127,11 +127,12 @@ func AsNotMoved(err error) (*NotMovedError, bool) {
 // Leave asks the leader to remove node self from its cluster, with Leave,
 // asking peers in turn, and the leader any of them names, as Renew does
 // (askLeader); client returns the PeerService client of the member at addr,
-// over the node's node client. It returns nil once the leader has recorded
-// self as REMOVED. A peer refusing self as removed means it is removed
-// already: the error then satisfies errors.Is(err, transport.ErrRemoved).
-// The leader refusing it as its Synced containers didn't move off it first
-// ends the asking: the error then wraps a *NotMovedError. With force, the leader removes self without moving them first.
+// over the node's node client. It returns nil once the leader has recorded self
+// as REMOVED. A peer refusing self as removed means it is removed already: the
+// error then satisfies errors.Is(err, transport.ErrRemoved). The leader
+// refusing it as its Cluster containers didn't move off it first ends the
+// asking: the error then wraps a *NotMovedError. With force, the leader removes
+// self without moving them first.
 func Leave(ctx context.Context, self uuid.UUID, force bool, peers []membership.PeerAddr, client func(addr string) pbconnect.PeerServiceClient) error {
 	err := askLeader(ctx, peers, func(ctx context.Context, p membership.PeerAddr) error {
 		_, err := client(p.Addr).Leave(ctx, &pb.LeaveRequest{Force: force})
@@ -146,18 +147,18 @@ func Leave(ctx context.Context, self uuid.UUID, force bool, peers []membership.P
 	return nil
 }
 
-// MoveSyncedOff asks the leader to move the charge of each Synced
+// MoveClusterFoldersOff asks the leader to move the charge of each Cluster
 // container whose copy in charge is this node's to another copy, with
-// MoveSyncedOff, asking peers in turn, as Leave does. It returns nil once
+// MoveClusterFoldersOff, asking peers in turn, as Leave does. It returns nil once
 // each new copy in charge has started in charge. A charge that doesn't
 // move ends the asking: the error then wraps a *NotMovedError. A
 // peer refusing this node as removed ends it too: the error then satisfies
 // errors.Is(err, transport.ErrRemoved). The leader's refusal of another
 // kind doesn't end it, as a peer may name a newer leader; if none answers,
 // the error then wraps a *RefusedError, the refusal.
-func MoveSyncedOff(ctx context.Context, peers []membership.PeerAddr, client func(addr string) pbconnect.PeerServiceClient) error {
+func MoveClusterFoldersOff(ctx context.Context, peers []membership.PeerAddr, client func(addr string) pbconnect.PeerServiceClient) error {
 	err := askLeader(ctx, peers, func(ctx context.Context, p membership.PeerAddr) error {
-		_, err := client(p.Addr).MoveSyncedOff(ctx, &pb.MoveSyncedOffRequest{})
+		_, err := client(p.Addr).MoveClusterFoldersOff(ctx, &pb.MoveClusterFoldersOffRequest{})
 		if nm, ok := AsNotMoved(err); ok {
 			return nm
 		}
@@ -169,13 +170,13 @@ func MoveSyncedOff(ctx context.Context, peers []membership.PeerAddr, client func
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("join: move the Synced containers off this node: %w", err)
+		return fmt.Errorf("join: move the Cluster containers off this node: %w", err)
 	}
 	return nil
 }
 
-// RefusedError is the leader's refusal of MoveSyncedOff, other than as its
-// moves didn't complete (NotMovedError): Err, its answer, as one that
+// RefusedError is the leader's refusal of MoveClusterFoldersOff, other than as
+// its moves didn't complete (NotMovedError): Err, its answer, as one that
 // failed to move them, or stopped leading. Only the leader answers past its
 // refusal as not leading (NotLeaderError); RequireNode's refusals of the
 // calling node fail before any answer.

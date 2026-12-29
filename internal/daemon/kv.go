@@ -14,7 +14,7 @@ import (
 )
 
 // The KV (services/kv.go): the sealed values of the containers' secrets,
-// each a file named by its value's ID in the KV's Synced folder, which the
+// each a file named by its value's ID in the KV's Cluster folder, which the
 // services in charge of it serve (KVService). A node that holds the store
 // reaches them where routeToCopyInCharge says: its own services, if their
 // copy of the folder is in charge; or else, over the node client, the
@@ -56,7 +56,7 @@ func (k kvClient) service() (pbconnect.KVServiceClient, error) {
 }
 
 // Put makes the KV's file id hold sealed, and returns once it is as
-// durable as a Synced write is.
+// durable as a Cluster write is.
 func (k kvClient) Put(ctx context.Context, id string, sealed []byte) error {
 	kv, err := k.service()
 	if err != nil {

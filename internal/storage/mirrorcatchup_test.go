@@ -26,7 +26,7 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// catchUpTest is a Synced folder whose copy in charge is node owner's: its
+// catchUpTest is a Cluster folder whose copy in charge is node owner's: its
 // services open the copy in their data directory (ownedFolder), and their
 // MirrorServer serves it to the other node of the list, node behind, which
 // keeps a copy in copyDir that catches up from it.
@@ -289,7 +289,7 @@ func (m *catchUpTest) holdOwner(t *testing.T) (*pb.MirrorHold, context.CancelFun
 // file the container has open to write.
 func TestFinalPassHoldsChangingCallsBriefly(t *testing.T) {
 	m := newCatchUpTest(t)
-	fh := syncedFile(t, m.folder)
+	fh := clusterFile(t, m.folder)
 	info, err := os.Stat(filepath.Join(m.ownerDir(), "file"))
 	if err != nil {
 		t.Fatal(err)
@@ -362,7 +362,7 @@ func (s *slowFirstListing) Listing(ctx context.Context, req *pb.MirrorServiceLis
 // copy moved on, and is taken again.
 func TestFinalPassRepeatsOnceItsHoldRunsOut(t *testing.T) {
 	m := newCatchUpTest(t)
-	fh := syncedFile(t, m.folder)
+	fh := clusterFile(t, m.folder)
 	from, ctx := m.from(t)
 	slow := &slowFirstListing{MirrorServiceClient: from, write: func() <-chan struct{} {
 		done := make(chan struct{})
@@ -392,7 +392,7 @@ func (m *catchUpTest) keepCopy(t *testing.T) (*MirrorServer, string) {
 	t.Helper()
 	s := m.behindServer(t, clock.Real())
 	m.stream(t, s)
-	return s, nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath)
+	return s, nodefiles.ClusterFolder(m.behind.dir, mirroredContainer, mirroredPath)
 }
 
 // behindServer starts node behind's MirrorServer, which keeps a copy of
@@ -433,8 +433,8 @@ func (m *catchUpTest) stream(t *testing.T, s *MirrorServer) *testPort {
 // the owner's container had open to write.
 func TestCopyThatDiffersCatchesUpAsItsOwnerStreams(t *testing.T) {
 	m := newCatchUpTest(t)
-	fh := syncedFile(t, m.folder)
-	copied := nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath)
+	fh := clusterFile(t, m.folder)
+	copied := nodefiles.ClusterFolder(m.behind.dir, mirroredContainer, mirroredPath)
 	writeFile(t, filepath.Join(copied, "stray"), []byte("never the owner's"), 0o600)
 	s, _ := m.keepCopy(t)
 	eventually(t, "the copy caught up", func() bool {
@@ -504,14 +504,14 @@ func TestInterruptedCatchUpStaysIncomplete(t *testing.T) {
 	data := make([]byte, 3*catchUpBlockBytes)
 	_, _ = rand.NewChaCha8([32]byte{3}).Read(data)
 	writeFile(t, filepath.Join(m.ownerDir(), "db"), data, 0o600)
-	writeFile(t, filepath.Join(nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath), "stray"), []byte("never the owner's"), 0o600)
+	writeFile(t, filepath.Join(nodefiles.ClusterFolder(m.behind.dir, mirroredContainer, mirroredPath), "stray"), []byte("never the owner's"), 0o600)
 	m.calls.setOnRead(func(context.Context, *pb.MirrorServiceReadRequest) error {
 		return connect.NewError(connect.CodeInternal, "storage tests: a read fails")
 	})
 	s, _ := m.keepCopy(t)
 	eventually(t, "the catch-up reads a block", func() bool { return m.calls.reads.Load() > 0 })
 	s.Close()
-	if pos, err := readPosition(nodefiles.SyncedLog(m.behind.dir, mirroredContainer, mirroredPath)); err != nil || pos.state != copyPartial {
+	if pos, err := readPosition(nodefiles.ClusterLog(m.behind.dir, mirroredContainer, mirroredPath)); err != nil || pos.state != copyPartial {
 		t.Fatalf("the copy is at %+v (%v) after its catch-up failed midway, want it partial", pos, err)
 	}
 
@@ -533,7 +533,7 @@ func TestInterruptedCatchUpStaysIncomplete(t *testing.T) {
 		ps := again.Positions()
 		return len(ps) == 1 && !ps[0].Differs && !ps[0].CatchingUp && ps[0].Applied == m.folder.log.last()
 	})
-	wantSameTree(t, m.ownerDir(), nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath))
+	wantSameTree(t, m.ownerDir(), nodefiles.ClusterFolder(m.behind.dir, mirroredContainer, mirroredPath))
 }
 
 // A file the owner wrote within a second of its listing keeps the copy's
@@ -604,7 +604,7 @@ func TestSetViewDoesntWaitForACatchUp(t *testing.T) {
 	data := make([]byte, 2*catchUpBlockBytes)
 	_, _ = rand.NewChaCha8([32]byte{4}).Read(data)
 	writeFile(t, filepath.Join(m.ownerDir(), "db"), data, 0o600)
-	writeFile(t, filepath.Join(nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath), "stray"), []byte("never the owner's"), 0o600)
+	writeFile(t, filepath.Join(nodefiles.ClusterFolder(m.behind.dir, mirroredContainer, mirroredPath), "stray"), []byte("never the owner's"), 0o600)
 	h3 := m.behind.h3Client()
 	reads := stuckReads{next: h3.Transport, stuck: make(chan struct{}), release: make(chan struct{}), once: &sync.Once{}}
 	h3.Transport = reads
@@ -629,7 +629,7 @@ func TestSetViewDoesntWaitForACatchUp(t *testing.T) {
 	close(reads.release)
 	<-set
 	s.closing.Wait()
-	if _, err := readPosition(nodefiles.SyncedLog(m.behind.dir, mirroredContainer, mirroredPath)); err != nil {
+	if _, err := readPosition(nodefiles.ClusterLog(m.behind.dir, mirroredContainer, mirroredPath)); err != nil {
 		t.Errorf("the copy's position once its catch-up returned: %v", err)
 	}
 }
@@ -693,7 +693,7 @@ func TestFinalPassRestsAfterRunningOutOfTime(t *testing.T) {
 		}})
 	}
 	m.calls.onHold.Store(&moving)
-	writeFile(t, filepath.Join(nodefiles.SyncedFolder(m.behind.dir, mirroredContainer, mirroredPath), "stray"), []byte("never the owner's"), 0o600)
+	writeFile(t, filepath.Join(nodefiles.ClusterFolder(m.behind.dir, mirroredContainer, mirroredPath), "stray"), []byte("never the owner's"), 0o600)
 	fake := clock.NewFake(time.Now())
 	s := m.behindServer(t, fake)
 	m.stream(t, s)

@@ -99,12 +99,12 @@ func (c *invocation) rejectNode(args []string) error {
 }
 
 // removeNode is `homestead node remove ID [--force]`: it takes a node out of
-// the cluster for good; with --force, without first moving its Synced
+// the cluster for good; with --force, without first moving its Cluster
 // containers off it.
 func (c *invocation) removeNode(args []string) error {
 	var force bool
 	id, err := c.parse("node remove", args, nodeOperand, func(flags *flag.FlagSet) {
-		flags.BoolVar(&force, "force", false, "remove the node without first moving its Synced containers off it")
+		flags.BoolVar(&force, "force", false, "remove the node without first moving its Cluster containers off it")
 	})
 	if err != nil {
 		return err
@@ -193,7 +193,7 @@ func (r *remoteCluster) handoffError(err error) error {
 }
 
 // removeError is the error of a Remove that the cluster refused, as the user
-// is told it: Aborted, the node isn't removed, either as a Synced container
+// is told it: Aborted, the node isn't removed, either as a Cluster container
 // didn't move off it first (notMoved), which --force goes past, or as the
 // hand-off of a leader timed out; either may be retried (public.proto).
 // Neither is "nothing changed": other containers may have moved first.
@@ -203,7 +203,7 @@ func (r *remoteCluster) removeError(err error) error {
 	case !ok || a.Code() != connect.CodeAborted:
 		return r.fail(err)
 	case notMoved(a):
-		return fmt.Errorf("not removed: %s. You may retry; homestead node remove --force removes the node without moving its Synced containers off it first, and loses what they wrote that no other copy took", a.Message())
+		return fmt.Errorf("not removed: %s. You may retry; homestead node remove --force removes the node without moving its Cluster containers off it first, and loses what they wrote that no other copy took", a.Message())
 	}
 	return fmt.Errorf("the node led the cluster, and its hand-off to another leader-eligible node timed out, so it isn't removed: you may retry (%s)", a.Message())
 }

@@ -21,7 +21,7 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// The cluster's registry is served by the services in charge of its Synced
+// The cluster's registry is served by the services in charge of its Cluster
 // folder (services/registry.go), and reached through any node:
 //   - its port takes pushes and pulls at /v2/, from anyone, which need the
 //     admin password once one is set, in a Basic login under any user

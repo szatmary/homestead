@@ -23,11 +23,11 @@ import (
 )
 
 // registryServices is a node's services as a test serves them: they answer
-// the feed of the Synced folders (syncedServices), and their registry
+// the feed of the Cluster folders (clusterFoldersServices), and their registry
 // answers every call status, 202 at first, naming their node, and keeps
 // it.
 type registryServices struct {
-	syncedServices
+	clusterFoldersServices
 	node string
 
 	mu     sync.Mutex
@@ -49,7 +49,7 @@ func serveRegistryServices(t *testing.T, r *running, node string) *registryServi
 	t.Helper()
 	f := &registryServices{node: node, status: http.StatusAccepted}
 	rpc := connect.NewServer()
-	pbconnect.RegisterServicesServiceHandler(rpc, &f.syncedServices)
+	pbconnect.RegisterServicesServiceHandler(rpc, &f.clusterFoldersServices)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
 	mux.Handle("/v2/", f)

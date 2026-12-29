@@ -18,16 +18,16 @@ import (
 // broke, is opened again.
 const retryPause = time.Second
 
-// inCharge runs this node's copy in charge of one Synced folder, at one
+// inCharge runs this node's copy in charge of one Cluster folder, at one
 // generation of one creation of its container: it claims the folder of the
 // container's copies (synced.claim) and opens it, waiting while an earlier
 // creation's copies, removed with their data, are there, the copy is still
 // in use on this node, or its takeover waits for the previous copy in
-// charge; keeps its mirrors as SetSynced lists the folder's copies; opens
+// charge; keeps its mirrors as SetClusterFolders lists the folder's copies; opens
 // it anew once it broke, as a call couldn't be logged; and closes it once
 // it is stopped.
 type inCharge struct {
-	s          *synced
+	s          *clusterFolders
 	key        folderKey
 	generation uint64
 	created    time.Time // the container's
@@ -46,7 +46,7 @@ type inCharge struct {
 	wake   chan struct{} // a step is due
 
 	// Under s.mu:
-	want     syncedFolder
+	want     clusterFolder
 	copy     *storage.CopyInCharge // open; nil while it isn't
 	release  func()                // lets go of the claim copy holds (synced.claim), once it has closed
 	stopping bool
@@ -54,7 +54,7 @@ type inCharge struct {
 
 // startInCharge starts the runner of this node's copy in charge of f.
 // s.mu is held.
-func (s *synced) startInCharge(f syncedFolder) *inCharge {
+func (s *clusterFolders) startInCharge(f clusterFolder) *inCharge {
 	ctx, cancel := context.WithCancel(context.Background())
 	copyLog := s.log.With("generation", f.generation)
 	log := copyLog.With("container", f.key.container, "folder", f.key.path)
@@ -69,9 +69,9 @@ func (s *synced) startInCharge(f syncedFolder) *inCharge {
 	return r
 }
 
-// set takes f, the folder as SetSynced names it now, at the runner's
+// set takes f, the folder as SetClusterFolders names it now, at the runner's
 // generation and creation. s.mu is held.
-func (r *inCharge) set(f syncedFolder) {
+func (r *inCharge) set(f clusterFolder) {
 	r.want = f
 	r.poke()
 }
@@ -108,7 +108,7 @@ func (r *inCharge) run() {
 		case open == nil:
 			again = !r.open(want)
 		case open.Problem() != nil:
-			r.log.Warn("services: a Synced folder's copy in charge can't log its calls: it opens anew, and its log begins anew", "err", open.Problem())
+			r.log.Warn("services: a Cluster folder's copy in charge can't log its calls: it opens anew, and its log begins anew", "err", open.Problem())
 			r.letGo()
 			again = true
 		default:
@@ -129,11 +129,11 @@ func (r *inCharge) run() {
 // charge of want, and reports whether it did, or the runner stops. An open
 // that waits is logged at Info, and one that fails at Warn, each once until
 // its error changes.
-func (r *inCharge) open(want syncedFolder) bool {
+func (r *inCharge) open(want clusterFolder) bool {
 	var opened *storage.CopyInCharge
 	release, err := r.s.claim(r.key.container, r.created)
 	if err == nil {
-		opened, err = storage.OpenCopyInCharge(r.s.dir, r.key.container, r.key.path, r.s.storageSynced(want), r.s.nodes, r.ctx, r.s.clock, r.copyLog, r.poke)
+		opened, err = storage.OpenCopyInCharge(r.s.dir, r.key.container, r.key.path, r.s.storageClusterFolder(want), r.s.nodes, r.ctx, r.s.clock, r.copyLog, r.poke)
 		if err != nil {
 			release()
 		}
@@ -142,14 +142,14 @@ func (r *inCharge) open(want syncedFolder) bool {
 	case err != nil && r.ctx.Err() != nil:
 		return true
 	case err != nil && (errors.Is(err, errOldCopiesErased) || storage.Waiting(err)):
-		r.waits.Failed(struct{}{}, "services: a Synced folder's copy in charge waits to open", err)
+		r.waits.Failed(struct{}{}, "services: a Cluster folder's copy in charge waits to open", err)
 		return false
 	case err != nil:
-		r.failures.Failed(struct{}{}, "services: a Synced folder's copy in charge can't open: it is tried again", err)
+		r.failures.Failed(struct{}{}, "services: a Cluster folder's copy in charge can't open: it is tried again", err)
 		return false
 	}
-	r.waits.Recovered(struct{}{}, "services: a Synced folder's copy in charge opened")
-	r.failures.Recovered(struct{}{}, "services: a Synced folder's copy in charge opened")
+	r.waits.Recovered(struct{}{}, "services: a Cluster folder's copy in charge opened")
+	r.failures.Recovered(struct{}{}, "services: a Cluster folder's copy in charge opened")
 	r.s.mu.Lock()
 	r.copy, r.release = opened, release
 	r.s.mu.Unlock()
@@ -169,7 +169,7 @@ func (r *inCharge) letGo() {
 	}
 	r.s.publishShares()
 	if err := open.Close(); err != nil {
-		r.log.Warn("services: a Synced folder's copy in charge didn't close cleanly", "err", err)
+		r.log.Warn("services: a Cluster folder's copy in charge didn't close cleanly", "err", err)
 	}
 	release()
 }

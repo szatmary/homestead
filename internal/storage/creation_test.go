@@ -63,42 +63,42 @@ func TestClaimFoldersNamesAMarkItCantRead(t *testing.T) {
 	}
 }
 
-// The copies of a container's Synced folders made anew drop the log left
+// The copies of a container's Cluster folders made anew drop the log left
 // beside them, of an earlier creation's copies: its positions are of no
 // copy there.
-func TestClaimSyncedCopiesDropsALogLeftBehind(t *testing.T) {
+func TestClaimClusterCopiesDropsALogLeftBehind(t *testing.T) {
 	data := t.TempDir()
-	stale := filepath.Join(nodefiles.SyncedLogDir(data, "app1"), "stale")
+	stale := filepath.Join(nodefiles.ClusterLogDir(data, "app1"), "stale")
 	if err := os.MkdirAll(stale, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := ClaimSyncedCopies(data, "app1", later, nil); err != nil || got != Claimed {
-		t.Fatalf("ClaimSyncedCopies = %v, %v; want Claimed", got, err)
+	if got, err := ClaimClusterCopies(data, "app1", later, nil); err != nil || got != Claimed {
+		t.Fatalf("ClaimClusterCopies = %v, %v; want Claimed", got, err)
 	}
 	if _, err := os.Lstat(stale); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the log left behind is still there (%v)", err)
 	}
-	wantMark(t, nodefiles.SyncedDir(data, "app1"), later)
+	wantMark(t, nodefiles.ClusterFoldersDir(data, "app1"), later)
 }
 
-// A node's copies of a container's Synced folders, and their logs, are
+// A node's copies of a container's Cluster folders, and their logs, are
 // deleted if they are of a creation erased, a read-only folder in them
-// included, as SyncedCopiesErased tells beforehand; those of another
+// included, as ClusterCopiesErased tells beforehand; those of another
 // creation stay.
-func TestEraseSyncedCopies(t *testing.T) {
+func TestEraseClusterCopies(t *testing.T) {
 	data := t.TempDir()
 	wantErased := func(erased []time.Time, want bool) {
 		t.Helper()
-		if got, err := SyncedCopiesErased(data, "app1", erased); err != nil || got != want {
-			t.Fatalf("SyncedCopiesErased(%v) = %v, %v; want %v", erased, got, err, want)
+		if got, err := ClusterCopiesErased(data, "app1", erased); err != nil || got != want {
+			t.Fatalf("ClusterCopiesErased(%v) = %v, %v; want %v", erased, got, err, want)
 		}
 	}
 	wantErased([]time.Time{earlier}, false) // none there yet
-	if _, err := ClaimSyncedCopies(data, "app1", earlier, nil); err != nil {
+	if _, err := ClaimClusterCopies(data, "app1", earlier, nil); err != nil {
 		t.Fatal(err)
 	}
-	readOnly := filepath.Join(nodefiles.SyncedFolder(data, "app1", "/data"), "kept")
-	logs := filepath.Join(nodefiles.SyncedLogDir(data, "app1"), "data")
+	readOnly := filepath.Join(nodefiles.ClusterFolder(data, "app1", "/data"), "kept")
+	logs := filepath.Join(nodefiles.ClusterLogDir(data, "app1"), "data")
 	for _, dir := range []string{readOnly, logs} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -109,7 +109,7 @@ func TestEraseSyncedCopies(t *testing.T) {
 	}
 
 	wantErased([]time.Time{later}, false)
-	if deleted, err := EraseSyncedCopies(data, "app1", []time.Time{later}); err != nil || deleted {
+	if deleted, err := EraseClusterCopies(data, "app1", []time.Time{later}); err != nil || deleted {
 		t.Fatalf("erasing another creation = %v, %v; want nothing deleted", deleted, err)
 	}
 	for _, dir := range []string{readOnly, logs} {
@@ -118,10 +118,10 @@ func TestEraseSyncedCopies(t *testing.T) {
 		}
 	}
 	wantErased([]time.Time{later, earlier}, true)
-	if deleted, err := EraseSyncedCopies(data, "app1", []time.Time{later, earlier}); err != nil || !deleted {
+	if deleted, err := EraseClusterCopies(data, "app1", []time.Time{later, earlier}); err != nil || !deleted {
 		t.Fatalf("erasing the copies' creation = %v, %v; want them deleted", deleted, err)
 	}
-	for _, dir := range []string{nodefiles.SyncedDir(data, "app1"), nodefiles.SyncedLogDir(data, "app1")} {
+	for _, dir := range []string{nodefiles.ClusterFoldersDir(data, "app1"), nodefiles.ClusterLogDir(data, "app1")} {
 		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s, of the creation erased, is still there (%v)", dir, err)
 		}

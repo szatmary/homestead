@@ -15,7 +15,7 @@ import (
 	"github.com/szatmary/homestead/internal/storage"
 )
 
-// The shares that containers' Remote folders use: each is a folder on a
+// The shares that containers' Network folders use: each is a folder on a
 // node, which that node's ShareService serves to the nodes assigned a
 // container that uses it (servedShares), over its port, and which the
 // storage-client of each such node mounts (folderStorage.mountOf). A node
@@ -28,7 +28,7 @@ const shareCheckTimeout = 10 * time.Second
 
 // servedShares returns what node self serves of shares: each share on self,
 // its folder, whether it is read only, and the nodes that as assigns a
-// container of ws whose Remote folders use it.
+// container of ws whose Network folders use it.
 func servedShares(self uuid.UUID, ws []records.Workload, as []records.Assignment, shares []records.Share) storage.ShareView {
 	view := storage.ShareView{}
 	for _, sh := range shares {
@@ -37,7 +37,7 @@ func servedShares(self uuid.UUID, ws []records.Workload, as []records.Assignment
 		}
 		var callers []uuid.UUID
 		for _, w := range ws {
-			if !slices.ContainsFunc(w.Remote, func(r quadlet.Remote) bool { return r.Share == sh.ID }) {
+			if !slices.ContainsFunc(w.Network, func(r quadlet.NetworkFolder) bool { return r.Share == sh.ID }) {
 				continue
 			}
 			for _, a := range as {
@@ -104,7 +104,7 @@ func askNode[T any](ctx context.Context, c *Core, node uuid.UUID, local func(ctx
 // folders in path, a folder there, over its port unless it is this node
 // (storage.BrowseFolder, storage.BrowseRemoteFolder). Each failure is a
 // few words for the page, which may name the node; its cause is logged.
-func (c *Core) browseShareFolder(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error) {
+func (c *Core) browseShareFolder(ctx context.Context, node uuid.UUID, path string) (*pb.NetworkFoldersServiceBrowseResponse, error) {
 	resp, err := c.folderBrowse(ctx, node, path)
 	if err != nil {
 		c.cfg.Log.Warn("daemon: a node didn't list a folder for a share", "node", node, "folder", path, "err", err)
@@ -113,12 +113,12 @@ func (c *Core) browseShareFolder(ctx context.Context, node uuid.UUID, path strin
 }
 
 // folderBrowse is browseShareFolder, unlogged.
-func (c *Core) folderBrowse(ctx context.Context, node uuid.UUID, path string) (*pb.SharesServiceBrowseResponse, error) {
+func (c *Core) folderBrowse(ctx context.Context, node uuid.UUID, path string) (*pb.NetworkFoldersServiceBrowseResponse, error) {
 	return askNode(ctx, c, node,
-		func(ctx context.Context, name string) (*pb.SharesServiceBrowseResponse, error) {
+		func(ctx context.Context, name string) (*pb.NetworkFoldersServiceBrowseResponse, error) {
 			return storage.BrowseFolder(ctx, name, path, nodefiles.OwnDirs(c.cfg.DataDir), c.cfg.Log)
 		},
-		func(ctx context.Context, name, addr string) (*pb.SharesServiceBrowseResponse, error) {
+		func(ctx context.Context, name, addr string) (*pb.NetworkFoldersServiceBrowseResponse, error) {
 			return storage.BrowseRemoteFolder(ctx, c.h3.Client, node, name, addr, path)
 		})
 }

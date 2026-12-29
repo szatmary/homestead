@@ -136,16 +136,16 @@ describe("Doctor, a fix to type at the node", () => {
     expect(writeText).toHaveBeenLastCalledWith("sudo homestead install");
   });
 
-  it("shows a node's Share folders check with the fix to type there, or, for Full Disk Access, where to give it", async () => {
+  it("shows a node's Network folders check with the fix to type there, or, for Full Disk Access, where to give it", async () => {
     const folders = create(DoctorCheckSchema, {
-      name: "Share folders",
+      name: "Network folders",
       ok: false,
       found: "Homestead can't write /srv/media",
       fix: "sudo homestead fix",
       contained: true,
     });
     const privacy = create(DoctorCheckSchema, {
-      name: "Share folders",
+      name: "Network folders",
       ok: false,
       found: "macOS keeps Homestead from /Volumes/Media",
       fix: "System Settings › Privacy & Security › Full Disk Access: add homestead",
@@ -155,7 +155,7 @@ describe("Doctor, a fix to type at the node", () => {
     await screen.findByRole("heading", { name: "Doctor" });
     expect(within(garage()).getByText("Homestead can't write /srv/media")).toBeTruthy();
     expect(within(garage()).getByText("sudo homestead fix").tagName).toBe("CODE");
-    expect(within(garage()).getByRole("button", { name: "Copy the Share folders fix for pi-garage" })).toBeTruthy();
+    expect(within(garage()).getByRole("button", { name: "Copy the Network folders fix for pi-garage" })).toBeTruthy();
     const leader = screen.getByRole("region", { name: "nuc-office" });
     expect(within(leader).getByText("System Settings › Privacy & Security › Full Disk Access: add homestead").closest("code")).toBeNull();
     expect(within(leader).queryByRole("button")).toBeNull();

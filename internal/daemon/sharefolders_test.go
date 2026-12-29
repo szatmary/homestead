@@ -20,7 +20,7 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 )
 
-// shareFoldersOf returns the Share folders check among checks, and whether
+// shareFoldersOf returns the Network folders check among checks, and whether
 // there is one.
 func shareFoldersOf(checks []doctor.Check) (doctor.Check, bool) {
 	i := slices.IndexFunc(checks, func(c doctor.Check) bool { return c.Name == doctor.ShareFoldersCheck })
@@ -32,7 +32,7 @@ func shareFoldersOf(checks []doctor.Check) (doctor.Check, bool) {
 
 // A writable share is saved on a folder Homestead can only read. Its node
 // then reports the share's problem, "needs sudo homestead fix on" it,
-// and the Doctor's Share folders check fails, with that command, holding
+// and the Doctor's Network folders check fails, with that command, holding
 // back no other container. Once Homestead can write there, the next check
 // clears both. A read-only share of the folder has no problem.
 func TestShareFoldersWaitForTheFix(t *testing.T) {
@@ -58,7 +58,7 @@ func TestShareFoldersWaitForTheFix(t *testing.T) {
 	}
 	want := doctor.Check{Name: doctor.ShareFoldersCheck, Found: "Homestead can't write " + locked, Fix: doctor.FixCommand, Contained: true}
 	if got, ok := shareFoldersOf(report.Checks); !ok || !got.Equal(want) {
-		t.Errorf("the Share folders check = %+v, %v; want %+v", got, ok, want)
+		t.Errorf("the Network folders check = %+v, %v; want %+v", got, ok, want)
 	}
 	if b, blocked := doctor.Blocking(report.Checks); blocked {
 		t.Errorf("Blocking = %+v; want the node to run its other containers", b)
@@ -74,14 +74,14 @@ func TestShareFoldersWaitForTheFix(t *testing.T) {
 	}
 	want = doctor.Check{Name: doctor.ShareFoldersCheck, OK: true, Found: "1 folder", Contained: true}
 	if got, ok := shareFoldersOf(report.Checks); !ok || !got.Equal(want) {
-		t.Errorf("the Share folders check once Homestead can write there = %+v, %v; want %+v", got, ok, want)
+		t.Errorf("the Network folders check once Homestead can write there = %+v, %v; want %+v", got, ok, want)
 	}
 }
 
 // homestead fix opens up the folders of the writable shares on this node
 // alone, each once, checked at the call: not a read-only share's, nor one
 // on another node. The check is taken in as the latest. A node with no
-// share shows no Share folders check.
+// share shows no Network folders check.
 func TestShareFoldersListsWritableSharesHere(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root reads and writes any folder: the test needs an account a folder shuts out")
@@ -89,7 +89,7 @@ func TestShareFoldersListsWritableSharesHere(t *testing.T) {
 	fake := clock.NewFake(start)
 	core, _ := folderCore(t, fake)
 	if _, shown := shareFoldersOf(core.SelfReport().Checks); shown {
-		t.Error("a node with no share shows a Share folders check")
+		t.Error("a node with no share shows a Network folders check")
 	}
 	worker, _ := newWorker(t, core, fake)
 	dir := t.TempDir()
@@ -119,7 +119,7 @@ func TestShareFoldersListsWritableSharesHere(t *testing.T) {
 		t.Errorf("writable() = %v, %v; want %v", got, err, want)
 	}
 	if check, ok := shareFoldersOf(core.SelfReport().Checks); !ok || check.OK {
-		t.Errorf("the Share folders check after writable() = %+v, %v; want it failed, as the check found", check, ok)
+		t.Errorf("the Network folders check after writable() = %+v, %v; want it failed, as the check found", check, ok)
 	}
 }
 

@@ -175,10 +175,10 @@ func secretPathProblem(p string) string {
 // paths where type=mount Secret= lines put files, in line order, that can't
 // be bound where it is, once every line is read: at the path of a folder of
 // folders or of what a line of mounts mounts, above either or above another
-// secret file, inside a Remote folder, or at the path of a secret file
-// before it. A file can't be bound where a folder must be, and a Remote
+// secret file, inside a Network folder, or at the path of a secret file
+// before it. A file can't be bound where a folder must be, and a NetworkFolder
 // folder is a share other containers and machines use, which a read-only
-// one can't take a mount point in. Inside a Local or Synced folder, or
+// one can't take a mount point in. Inside a Local or Cluster folder, or
 // inside what a line mounts, a file can go. Inside and above go by whole
 // parts of a path. A problem does not repeat the path, as parseSecret's do
 // not.
@@ -203,8 +203,8 @@ func secretFilePlaceProblem(p string, before, after []mount, folders []folderLin
 			return fmt.Sprintf("Secret= target= is a folder's path: line %d's", f.line)
 		case inside(f.path, p):
 			return fmt.Sprintf("Secret= target= is above the folder of line %d", f.line)
-		case f.remote != nil && inside(p, f.path):
-			return fmt.Sprintf("Secret= target= is inside a Remote folder: line %d's", f.line)
+		case f.network != nil && inside(p, f.path):
+			return fmt.Sprintf("Secret= target= is inside a Network folder: line %d's", f.line)
 		}
 	}
 	for _, m := range mounts {

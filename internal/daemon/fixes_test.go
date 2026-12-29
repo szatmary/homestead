@@ -158,14 +158,14 @@ func TestFixesFailedRunSaysWhy(t *testing.T) {
 	f := newTestFixes(h)
 	shares := []records.Share{mediaShare}
 	started(f, fixStateOf([]doctor.Check{systemdOK}, shares, nil, nil))
-	h.fails("Share folders: Homestead can't write /srv/media\n  ACL entries for homestead on /srv/media\nhomestead-fix: Share folders: /srv/media: 1 failed\n")
+	h.fails("Network folders: Homestead can't write /srv/media\n  ACL entries for homestead on /srv/media\nhomestead-fix: Network folders: /srv/media: 1 failed\n")
 	failing := fixStateOf([]doctor.Check{systemdOK, cantWriteMedia}, shares, nil, nil)
 	if !started(f, failing) {
 		t.Fatal("the failure started no run")
 	}
 	got := f.annotate([]doctor.Check{systemdOK, cantWriteMedia, noPodman, byHand})
 	want := []doctor.Check{systemdOK, cantWriteMedia, noPodman, byHand}
-	want[1].Found += ": Share folders: /srv/media: 1 failed"
+	want[1].Found += ": Network folders: /srv/media: 1 failed"
 	if !slices.EqualFunc(got, want, doctor.Check.Equal) {
 		t.Errorf("the checks after a failed run = %+v, want %+v", got, want)
 	}
@@ -196,8 +196,8 @@ func TestFixesFailedRunWithNoRowShowsOne(t *testing.T) {
 		want string
 	}{
 		{"a revoke that failed", func(h *fakeHelper) {
-			h.fails("Share folders: Homestead no longer needs /srv/media\nhomestead-fix: Share folders: /srv/media: 1 failed\n")
-		}, "Share folders: /srv/media: 1 failed"},
+			h.fails("Network folders: Homestead no longer needs /srv/media\nhomestead-fix: Network folders: /srv/media: 1 failed\n")
+		}, "Network folders: /srv/media: 1 failed"},
 		{"a helper missing", func(h *fakeHelper) {
 			h.mu.Lock()
 			h.out, h.err = "", errHelperMissing

@@ -21,7 +21,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 )
 
-// moveTest is a Synced folder whose copy in charge moves between the two
+// moveTest is a Cluster folder whose copy in charge moves between the two
 // nodes of its list, a and b. Each runs the services' MirrorServer, which
 // keeps the node's copy for the other node and serves it, and holds the
 // copy in charge while the node's is (holdOf).
@@ -118,13 +118,13 @@ const (
 	otherUnlisted                      // the other node, which the list no longer names: no mirror
 )
 
-// synced is the Synced folder as n's mount has it once n owns it at
+// synced is the Cluster folder as n's mount has it once n owns it at
 // generation: with the other node as its mirror, unless the list no longer
 // names it, and its previous owner as previous says.
-func (m *moveTest) synced(n *moveNode, generation uint64, previous previousOwner) *pb.StorageSynced {
+func (m *moveTest) clusterFolder(n *moveNode, generation uint64, previous previousOwner) *pb.StorageClusterFolder {
 	o := m.other(n)
 	mirror := &pb.StorageMirror{NodeId: o.id.String(), Address: o.addr, NodeName: o.name}
-	s := &pb.StorageSynced{Paths: []string{mirroredPath}, Generation: generation, OwnerId: n.id.String(), Mirrors: []*pb.StorageMirror{mirror}}
+	s := &pb.StorageClusterFolder{Paths: []string{mirroredPath}, Generation: generation, OwnerId: n.id.String(), Mirrors: []*pb.StorageMirror{mirror}}
 	switch previous {
 	case otherPrevious:
 		s.Previous = mirror
@@ -141,7 +141,7 @@ func (m *moveTest) synced(n *moveNode, generation uint64, previous previousOwner
 // test ends, unless close closed it first.
 func (m *moveTest) open(t *testing.T, n *moveNode, generation uint64, previous previousOwner) (f *mirroredFolder, close func() error, err error) {
 	t.Helper()
-	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), m.synced(n, generation, previous), clock.Real()); err != nil {
+	if f, err = openOwned(n.testNode, n.dir, slog.New(slog.DiscardHandler), m.clusterFolder(n, generation, previous), clock.Real()); err != nil {
 		return nil, nil, err
 	}
 	n.held.Store(f)
@@ -173,7 +173,7 @@ func (m *moveTest) mustOpen(t *testing.T, n *moveNode, generation uint64, previo
 // is for an open that waits: a copy that opens fails the test.
 func (m *moveTest) tryOpen(t *testing.T, n *moveNode, generation uint64, previous previousOwner, calls context.Context) error {
 	t.Helper()
-	c, err := OpenCopyInCharge(n.dir, mirroredContainer, mirroredPath, m.synced(n, generation, previous), n.h3Client(), calls, clock.Real(), slog.New(slog.DiscardHandler), func() {})
+	c, err := OpenCopyInCharge(n.dir, mirroredContainer, mirroredPath, m.clusterFolder(n, generation, previous), n.h3Client(), calls, clock.Real(), slog.New(slog.DiscardHandler), func() {})
 	if err == nil {
 		t.Fatalf("node %s's copy in charge opened, want it to wait (close: %v)", n.name, c.Close())
 	}
@@ -192,7 +192,7 @@ func wantWaiting(t *testing.T, err error, detail string) {
 // positionOn returns n's copy's position, as its file holds it.
 func (m *moveTest) positionOn(t *testing.T, n *moveNode) copyPosition {
 	t.Helper()
-	pos, err := readPosition(nodefiles.SyncedLog(n.dir, mirroredContainer, mirroredPath))
+	pos, err := readPosition(nodefiles.ClusterLog(n.dir, mirroredContainer, mirroredPath))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func (m *moveTest) positionOn(t *testing.T, n *moveNode) copyPosition {
 
 // copyDir is n's copy of the folder.
 func (n *moveNode) copyDir() string {
-	return nodefiles.SyncedFolder(n.dir, mirroredContainer, mirroredPath)
+	return nodefiles.ClusterFolder(n.dir, mirroredContainer, mirroredPath)
 }
 
 // start has a own the folder at generation 1, mirrored to b, and makes a
@@ -213,7 +213,7 @@ func (m *moveTest) start(t *testing.T) (*mirroredFolder, uint64, func() error) {
 	m.view(m.b, m.a, 1)
 	fa, closeA := m.mustOpen(t, m.a, 1, noPrevious)
 	eventually(t, "b's copy takes a's stream", func() bool { return !fa.position().GetNotSynced() })
-	fh := syncedFile(t, fa)
+	fh := clusterFile(t, fa)
 	mustCall(t, fa, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNC, Handle: fh})
 	return fa, fh, closeA
 }
@@ -522,7 +522,7 @@ func TestReturningOwnerCatchesUpByComparison(t *testing.T) {
 	mustCall(t, fb, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_MKDIR, Path: "b's, after", Mode: 0o750})
 	mustCall(t, fb, &pb.FileCallRequest{Op: pb.FileOp_FILE_OP_FSYNCDIR, Path: "."})
 	wantSameTree(t, m.b.copyDir(), m.a.copyDir())
-	logDir := nodefiles.SyncedLog(m.a.dir, mirroredContainer, mirroredPath)
+	logDir := nodefiles.ClusterLog(m.a.dir, mirroredContainer, mirroredPath)
 	if _, err := os.Stat(filepath.Join(logDir, mirrorLogFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a's log as owner is still there: %v", err)
 	}

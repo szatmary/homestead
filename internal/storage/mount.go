@@ -18,7 +18,7 @@ import (
 )
 
 // mount is the folders of one container on this node: the FUSE mount of
-// each Local folder, and the shares of its Remote and Synced folders, which
+// each Local folder, and the shares of its Network and Cluster folders, which
 // their own mounts serve (shareMount). Its run does the mounting and
 // unmounting, and keeps its status, which its container starts by.
 type mount struct {
@@ -33,8 +33,8 @@ type mount struct {
 	st      *pb.StorageMountStatus
 
 	mounted map[string]*mountedPath // the Local folders, by path; only run uses it
-	// shareGens holds, by path, the share mount (shareState.gen) each Remote
-	// or Synced folder was last found on. Only run uses it.
+	// shareGens holds, by path, the share mount (shareState.gen) each Network
+	// or Cluster folder was last found on. Only run uses it.
 	shareGens map[string]uint64
 	// mountedAnew is whether a folder has been mounted since the mount was
 	// last READY. Only run uses it.
@@ -167,7 +167,7 @@ func (m *mount) ready(gen uint64) {
 }
 
 // run mounts and unmounts as the mount is wanted, until it has been left
-// out and let go: every Local folder's server has ended. A Remote or Synced
+// out and let go: every Local folder's server has ended. A Network or Cluster
 // folder whose share's session breaks makes the mount FAILED until the
 // share is mounted afresh, once its containers have let go of it.
 func (m *mount) run() {
@@ -245,9 +245,9 @@ func (m *mount) step() (done, again bool) {
 	return false, again
 }
 
-// shareReady reports whether the Remote or Synced folder w is ready: its
-// share is mounted. If it isn't, f says why, or is nil while the share is still to
-// be mounted.
+// shareReady reports whether the Network or Cluster folder w is ready: its share
+// is mounted. If it isn't, f says why, or is nil while the share is still to be
+// mounted.
 func (m *mount) shareReady(w wantedFolder) (ready bool, f *failure) {
 	s := m.c.shareMount(w.remote.GetShare().GetId())
 	if s == nil {

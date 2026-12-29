@@ -173,7 +173,7 @@ func (b slowBody) Read(p []byte) (int, error) {
 	return b.ReadCloser.Read(p)
 }
 
-// The Synced folder these tests keep: /data in the container app1,
+// The Cluster folder these tests keep: /data in the container app1,
 // created at testCreated.
 const (
 	testContainer = "app1"
@@ -184,9 +184,9 @@ var testCreated = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
 // testFolder is /data in app1, created at testCreated, in charge on owner
 // at generation, kept on copies, used by callers.
-func testFolder(owner uuid.UUID, generation uint64, copies, callers []uuid.UUID) *pb.ServicesSynced {
-	return &pb.ServicesSynced{
-		Container: testContainer, Path: testPath, ShareId: records.SyncedShareID(testContainer, testPath).String(),
+func testFolder(owner uuid.UUID, generation uint64, copies, callers []uuid.UUID) *pb.ServicesClusterFolder {
+	return &pb.ServicesClusterFolder{
+		Container: testContainer, Path: testPath, ShareId: records.ClusterShareID(testContainer, testPath).String(),
 		Owner: owner.String(), Generation: generation, Copies: ids(copies), Callers: ids(callers),
 		Created: timestamppb.New(testCreated),
 	}
@@ -200,10 +200,10 @@ func ids(nodes []uuid.UUID) []string {
 	return out
 }
 
-// setSynced tells n's services the Synced folders, which must be taken.
-func (n *testNode) setSynced(t *testing.T, folders ...*pb.ServicesSynced) {
+// setClusterFolders tells n's services the Cluster folders, which must be taken.
+func (n *testNode) setClusterFolders(t *testing.T, folders ...*pb.ServicesClusterFolder) {
 	t.Helper()
-	if _, err := n.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: n.id.String(), Folders: folders}); err != nil {
+	if _, err := n.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: n.id.String(), Folders: folders}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -214,7 +214,7 @@ func (n *testNode) position(t *testing.T) *pb.HeartbeatMirror {
 	return n.positionOf(t, testContainer, testPath)
 }
 
-// positionOf returns n's services' position of the copy of the Synced
+// positionOf returns n's services' position of the copy of the Cluster
 // folder path of container, or nil if they report none.
 func (n *testNode) positionOf(t *testing.T, container, path string) *pb.HeartbeatMirror {
 	t.Helper()
@@ -234,7 +234,7 @@ func (n *testNode) positionOf(t *testing.T, container, path string) *pb.Heartbea
 // holds no such file.
 func (n *testNode) file(t *testing.T, name string) string {
 	t.Helper()
-	b, err := os.ReadFile(filepath.Join(nodefiles.SyncedFolder(n.dir, testContainer, testPath), name))
+	b, err := os.ReadFile(filepath.Join(nodefiles.ClusterFolder(n.dir, testContainer, testPath), name))
 	if errors.Is(err, os.ErrNotExist) {
 		return ""
 	}
@@ -282,7 +282,7 @@ func (n *testNode) openShare(t *testing.T, caller uuid.UUID) *shareSession {
 	t.Helper()
 	s := &shareSession{t: t, client: n.shareClient(caller)}
 	eventually(t, "the copy in charge opens a session", func() bool {
-		resp, err := s.client.Open(t.Context(), &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(testContainer, testPath).String()})
+		resp, err := s.client.Open(t.Context(), &pb.ShareServiceOpenRequest{ShareId: records.ClusterShareID(testContainer, testPath).String()})
 		if connect.CodeOf(err) == connect.CodeNotFound {
 			return false
 		}
@@ -294,7 +294,7 @@ func (n *testNode) openShare(t *testing.T, caller uuid.UUID) *shareSession {
 	})
 	go func() {
 		// Not t.Context(): the services stop as the test cleans up, after it.
-		_, _ = s.client.AwaitStop(context.Background(), &pb.ShareServiceAwaitStopRequest{ShareId: records.SyncedShareID(testContainer, testPath).String(), Session: s.session})
+		_, _ = s.client.AwaitStop(context.Background(), &pb.ShareServiceAwaitStopRequest{ShareId: records.ClusterShareID(testContainer, testPath).String(), Session: s.session})
 	}()
 	return s
 }
@@ -304,7 +304,7 @@ func (s *shareSession) call(req *pb.FileCallRequest) *pb.FileCallResponse {
 	s.t.Helper()
 	s.number++
 	resp, err := s.client.Call(s.t.Context(), &pb.ShareServiceCallRequest{
-		ShareId: records.SyncedShareID(testContainer, testPath).String(), Session: s.session, Call: req, Number: s.number,
+		ShareId: records.ClusterShareID(testContainer, testPath).String(), Session: s.session, Call: req, Number: s.number,
 	})
 	if err != nil {
 		s.t.Fatal(err)
@@ -343,7 +343,7 @@ func (n *testNode) holds(t *testing.T, name, data string) {
 	eventually(t, fmt.Sprintf("node %s's copy holds %s", n.id, name), func() bool { return n.file(t, name) == data })
 }
 
-// A Synced folder's copies live in the services of every leader-eligible
+// A Cluster folder's copies live in the services of every leader-eligible
 // node of its list: a write through the copy in charge reaches the other
 // two.
 func TestEveryLeaderEligibleNodeKeepsACopy(t *testing.T) {
@@ -352,7 +352,7 @@ func TestEveryLeaderEligibleNodeKeepsACopy(t *testing.T) {
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id, c.id}, []uuid.UUID{worker})
 	for _, n := range []*testNode{a, b, c} {
-		n.setSynced(t, folder)
+		n.setClusterFolders(t, folder)
 	}
 	a.openShare(t, worker).writeFile("notes.txt", "kept on three nodes")
 	a.holds(t, "notes.txt", "kept on three nodes")
@@ -369,7 +369,7 @@ func TestFsyncWaitsForOneOtherCopy(t *testing.T) {
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id, c.id}, []uuid.UUID{worker})
 	for _, n := range []*testNode{a, b, c} {
-		n.setSynced(t, folder)
+		n.setClusterFolders(t, folder)
 	}
 	s := a.openShare(t, worker)
 	eventually(t, "the copy in charge reaches another copy", func() bool {
@@ -382,13 +382,13 @@ func TestFsyncWaitsForOneOtherCopy(t *testing.T) {
 	if took := time.Since(began); took < nodes.slowApply {
 		t.Errorf("FSYNC returned after %v, before another copy could apply it, after %v", took, nodes.slowApply)
 	}
-	synced := a.position(t)
-	if synced.GetNotSynced() {
-		t.Fatalf("the copy in charge's position is %v, want it synced with another copy", synced)
+	clusterFolders := a.position(t)
+	if clusterFolders.GetNotSynced() {
+		t.Fatalf("the copy in charge's position is %v, want it synced with another copy", clusterFolders)
 	}
 	applied := max(b.position(t).GetApplied(), c.position(t).GetApplied())
-	if applied < synced.GetApplied() {
-		t.Errorf("as FSYNC returned, the other copies had applied call %d at most, want call %d, the FSYNC", applied, synced.GetApplied())
+	if applied < clusterFolders.GetApplied() {
+		t.Errorf("as FSYNC returned, the other copies had applied call %d at most, want call %d, the FSYNC", applied, clusterFolders.GetApplied())
 	}
 }
 
@@ -401,7 +401,7 @@ func TestNewCopyInChargeTakesOverFromTheLog(t *testing.T) {
 	copies := []uuid.UUID{a.id, b.id, c.id}
 	folder := testFolder(a.id, 1, copies, []uuid.UUID{worker})
 	for _, n := range []*testNode{a, b, c} {
-		n.setSynced(t, folder)
+		n.setClusterFolders(t, folder)
 	}
 	s := a.openShare(t, worker)
 	s.writeFile("before.txt", "before")
@@ -414,7 +414,7 @@ func TestNewCopyInChargeTakesOverFromTheLog(t *testing.T) {
 	moved := testFolder(b.id, 2, copies, []uuid.UUID{worker})
 	moved.Previous = a.id.String()
 	for _, n := range []*testNode{a, b, c} {
-		n.setSynced(t, moved)
+		n.setClusterFolders(t, moved)
 	}
 	if got := b.openShare(t, worker).read("away.txt"); got != "while b was away" {
 		t.Errorf("the new copy in charge holds %q in away.txt, want %q", got, "while b was away")
@@ -437,8 +437,8 @@ func TestBrokenCopyInChargeOpensAnew(t *testing.T) {
 	b := nodes.start(t, uuid.New(), t.TempDir())
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
-	a.setSynced(t, folder)
-	b.setSynced(t, folder)
+	a.setClusterFolders(t, folder)
+	b.setClusterFolders(t, folder)
 	s := a.openShare(t, worker)
 	s.writeFile("before.txt", "before")
 	b.holds(t, "before.txt", "before")
@@ -446,7 +446,7 @@ func TestBrokenCopyInChargeOpensAnew(t *testing.T) {
 
 	// The log can't start a segment: its folder is moved, and a file takes
 	// its name. Writes fill the segment it has until one can't be logged.
-	logDir := nodefiles.SyncedLog(a.dir, testContainer, testPath)
+	logDir := nodefiles.ClusterLog(a.dir, testContainer, testPath)
 	if err := os.Rename(logDir, logDir+".moved"); err != nil {
 		t.Fatal(err)
 	}
@@ -464,14 +464,14 @@ func TestBrokenCopyInChargeOpensAnew(t *testing.T) {
 			return slices.ContainsFunc(seen, func(l string) bool { return strings.HasPrefix(l, prefix) })
 		}
 	}
-	broke := logged("ERROR storage: a Synced folder's call wasn't logged")
+	broke := logged("ERROR storage: a Cluster folder's call wasn't logged")
 	for i := 0; !broke(); i++ {
 		if i == 64 {
 			t.Fatal("64 MiB of writes, and none broke the copy in charge")
 		}
 		s.call(&pb.FileCallRequest{Op: pb.FileOp_FILE_OP_WRITE, Handle: fh, Offset: int64(i * len(data)), Data: data})
 	}
-	eventually(t, "the copy in charge lets go of the broken copy", logged("WARN services: a Synced folder's copy in charge can't log its calls"))
+	eventually(t, "the copy in charge lets go of the broken copy", logged("WARN services: a Cluster folder's copy in charge can't log its calls"))
 	if err := errors.Join(os.Remove(logDir), os.Rename(logDir+".moved", logDir)); err != nil {
 		t.Fatal(err)
 	}
@@ -490,22 +490,22 @@ func TestReturningCopyCatchesUp(t *testing.T) {
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id, c.id}, []uuid.UUID{worker})
 	for _, n := range []*testNode{a, b, c} {
-		n.setSynced(t, folder)
+		n.setClusterFolders(t, folder)
 	}
 	s := a.openShare(t, worker)
 	s.writeFile("before.txt", "before")
 	c.holds(t, "before.txt", "before")
 
 	withoutC := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
-	a.setSynced(t, withoutC)
-	b.setSynced(t, withoutC)
+	a.setClusterFolders(t, withoutC)
+	b.setClusterFolders(t, withoutC)
 	c.stop()
 	s.writeFile("away.txt", "while c was a worker")
 	b.holds(t, "away.txt", "while c was a worker")
 
 	c = nodes.start(t, c.id, c.dir)
 	for _, n := range []*testNode{a, b, c} {
-		n.setSynced(t, folder)
+		n.setClusterFolders(t, folder)
 	}
 	c.holds(t, "away.txt", "while c was a worker")
 	if got := c.file(t, "before.txt"); got != "before" {
@@ -517,14 +517,14 @@ func TestReturningCopyCatchesUp(t *testing.T) {
 }
 
 // Only the nodes the container is assigned to may open sessions of its
-// Synced folder; a call that names no calling node is refused too.
+// Cluster folder; a call that names no calling node is refused too.
 func TestCallsFromNodesNotRunningTheContainerAreRefused(t *testing.T) {
 	nodes := newTestNodes()
 	a := nodes.start(t, uuid.New(), t.TempDir())
 	worker := uuid.New()
-	a.setSynced(t, testFolder(a.id, 1, []uuid.UUID{a.id}, []uuid.UUID{worker}))
+	a.setClusterFolders(t, testFolder(a.id, 1, []uuid.UUID{a.id}, []uuid.UUID{worker}))
 	a.openShare(t, worker)
-	open := &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(testContainer, testPath).String()}
+	open := &pb.ShareServiceOpenRequest{ShareId: records.ClusterShareID(testContainer, testPath).String()}
 	if _, err := a.shareClient(uuid.New()).Open(t.Context(), open); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Errorf("Open from a node not running the container = %v, want PermissionDenied", err)
 	}
@@ -533,49 +533,51 @@ func TestCallsFromNodesNotRunningTheContainerAreRefused(t *testing.T) {
 	}
 }
 
-// SetSynced refuses folders that break the rules, and a node other than the
-// one the services run for.
-func TestSetSyncedChecksWhatItIsTold(t *testing.T) {
+// SetClusterFolders refuses folders that break the rules, and a node other than
+// the one the services run for.
+func TestSetClusterFoldersChecksWhatItIsTold(t *testing.T) {
 	nodes := newTestNodes()
 	a := nodes.start(t, uuid.New(), t.TempDir())
 	other := uuid.New()
-	valid := func() *pb.ServicesSynced { return testFolder(a.id, 1, []uuid.UUID{a.id, other}, nil) }
+	valid := func() *pb.ServicesClusterFolder { return testFolder(a.id, 1, []uuid.UUID{a.id, other}, nil) }
 	for _, tc := range []struct {
 		name   string
-		folder func(*pb.ServicesSynced)
+		folder func(*pb.ServicesClusterFolder)
 	}{
-		{"a container name with a slash", func(f *pb.ServicesSynced) { f.Container = "../app1" }},
-		{"a relative path", func(f *pb.ServicesSynced) { f.Path = "data" }},
-		{"the root", func(f *pb.ServicesSynced) { f.Path = "/" }},
-		{"another folder's share ID", func(f *pb.ServicesSynced) { f.ShareId = records.SyncedShareID(testContainer, "/other").String() }},
-		{"an owner not among the copies", func(f *pb.ServicesSynced) { f.Owner = uuid.NewString() }},
-		{"generation 0", func(f *pb.ServicesSynced) { f.Generation = 0 }},
-		{"the owner as its own previous", func(f *pb.ServicesSynced) { f.Previous = f.Owner }},
-		{"a previous gone with none named", func(f *pb.ServicesSynced) { f.PreviousGone = true }},
-		{"a copy twice", func(f *pb.ServicesSynced) { f.Copies = append(f.Copies, f.Owner) }},
-		{"a caller not in canonical form", func(f *pb.ServicesSynced) { f.Callers = []string{strings.ToUpper(other.String())} }},
-		{"no owner", func(f *pb.ServicesSynced) {
+		{"a container name with a slash", func(f *pb.ServicesClusterFolder) { f.Container = "../app1" }},
+		{"a relative path", func(f *pb.ServicesClusterFolder) { f.Path = "data" }},
+		{"the root", func(f *pb.ServicesClusterFolder) { f.Path = "/" }},
+		{"another folder's share ID", func(f *pb.ServicesClusterFolder) {
+			f.ShareId = records.ClusterShareID(testContainer, "/other").String()
+		}},
+		{"an owner not among the copies", func(f *pb.ServicesClusterFolder) { f.Owner = uuid.NewString() }},
+		{"generation 0", func(f *pb.ServicesClusterFolder) { f.Generation = 0 }},
+		{"the owner as its own previous", func(f *pb.ServicesClusterFolder) { f.Previous = f.Owner }},
+		{"a previous gone with none named", func(f *pb.ServicesClusterFolder) { f.PreviousGone = true }},
+		{"a copy twice", func(f *pb.ServicesClusterFolder) { f.Copies = append(f.Copies, f.Owner) }},
+		{"a caller not in canonical form", func(f *pb.ServicesClusterFolder) { f.Callers = []string{strings.ToUpper(other.String())} }},
+		{"no owner", func(f *pb.ServicesClusterFolder) {
 			f.Owner = uuid.Nil.String()
 			f.Copies = append(f.Copies, uuid.Nil.String())
 		}},
-		{"no previous", func(f *pb.ServicesSynced) { f.Previous = uuid.Nil.String() }},
-		{"no node as a copy", func(f *pb.ServicesSynced) { f.Copies = append(f.Copies, uuid.Nil.String()) }},
-		{"no node as a caller", func(f *pb.ServicesSynced) { f.Callers = []string{uuid.Nil.String()} }},
-		{"no creation", func(f *pb.ServicesSynced) { f.Created = nil }},
+		{"no previous", func(f *pb.ServicesClusterFolder) { f.Previous = uuid.Nil.String() }},
+		{"no node as a copy", func(f *pb.ServicesClusterFolder) { f.Copies = append(f.Copies, uuid.Nil.String()) }},
+		{"no node as a caller", func(f *pb.ServicesClusterFolder) { f.Callers = []string{uuid.Nil.String()} }},
+		{"no creation", func(f *pb.ServicesClusterFolder) { f.Created = nil }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := valid()
 			tc.folder(f)
-			_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{f}})
+			_, err := a.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesClusterFolder{f}})
 			if connect.CodeOf(err) != connect.CodeInvalidArgument {
-				t.Errorf("SetSynced = %v, want InvalidArgument", err)
+				t.Errorf("SetClusterFolders = %v, want InvalidArgument", err)
 			}
 		})
 	}
 	t.Run("no node as self", func(t *testing.T) {
-		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: uuid.Nil.String(), Folders: []*pb.ServicesSynced{valid()}})
+		_, err := a.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: uuid.Nil.String(), Folders: []*pb.ServicesClusterFolder{valid()}})
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
-			t.Errorf("SetSynced = %v, want InvalidArgument", err)
+			t.Errorf("SetClusterFolders = %v, want InvalidArgument", err)
 		}
 	})
 	for _, tc := range []struct {
@@ -587,39 +589,39 @@ func TestSetSyncedChecksWhatItIsTold(t *testing.T) {
 		{"an erased creation twice", []*pb.ServicesErased{{Container: "app2", Created: timestamppb.New(testCreated)}, {Container: "app2", Created: timestamppb.New(testCreated)}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{valid()}, Erased: tc.erased})
+			_, err := a.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesClusterFolder{valid()}, Erased: tc.erased})
 			if connect.CodeOf(err) != connect.CodeInvalidArgument {
-				t.Errorf("SetSynced = %v, want InvalidArgument", err)
+				t.Errorf("SetClusterFolders = %v, want InvalidArgument", err)
 			}
 		})
 	}
 	t.Run("folders of a container made at different times", func(t *testing.T) {
 		second := valid()
-		second.Path, second.ShareId = "/config", records.SyncedShareID(testContainer, "/config").String()
+		second.Path, second.ShareId = "/config", records.ClusterShareID(testContainer, "/config").String()
 		second.Created = timestamppb.New(testCreated.Add(time.Hour))
-		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{valid(), second}})
+		_, err := a.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesClusterFolder{valid(), second}})
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
-			t.Errorf("SetSynced = %v, want InvalidArgument", err)
+			t.Errorf("SetClusterFolders = %v, want InvalidArgument", err)
 		}
 	})
 	t.Run("a folder twice", func(t *testing.T) {
-		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{valid(), valid()}})
+		_, err := a.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesClusterFolder{valid(), valid()}})
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
-			t.Errorf("SetSynced = %v, want InvalidArgument", err)
+			t.Errorf("SetClusterFolders = %v, want InvalidArgument", err)
 		}
 	})
 	t.Run("folders of a container that disagree", func(t *testing.T) {
 		second := valid()
-		second.Path, second.ShareId, second.Generation = "/config", records.SyncedShareID(testContainer, "/config").String(), 2
-		_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesSynced{valid(), second}})
+		second.Path, second.ShareId, second.Generation = "/config", records.ClusterShareID(testContainer, "/config").String(), 2
+		_, err := a.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: a.id.String(), Folders: []*pb.ServicesClusterFolder{valid(), second}})
 		if connect.CodeOf(err) != connect.CodeInvalidArgument {
-			t.Errorf("SetSynced = %v, want InvalidArgument", err)
+			t.Errorf("SetClusterFolders = %v, want InvalidArgument", err)
 		}
 	})
-	a.setSynced(t, valid())
-	_, err := a.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: other.String()})
+	a.setClusterFolders(t, valid())
+	_, err := a.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: other.String()})
 	if connect.CodeOf(err) != connect.CodeFailedPrecondition {
-		t.Errorf("SetSynced naming another node = %v, want FailedPrecondition", err)
+		t.Errorf("SetClusterFolders naming another node = %v, want FailedPrecondition", err)
 	}
 }
 
@@ -632,7 +634,7 @@ func TestCopyBackFromDownCatchesUp(t *testing.T) {
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id, c.id}, []uuid.UUID{worker})
 	for _, n := range []*testNode{a, b, c} {
-		n.setSynced(t, folder)
+		n.setClusterFolders(t, folder)
 	}
 	s := a.openShare(t, worker)
 	s.writeFile("before.txt", "before")
@@ -642,7 +644,7 @@ func TestCopyBackFromDownCatchesUp(t *testing.T) {
 	c.holds(t, "away.txt", "while b was down")
 
 	b = nodes.start(t, b.id, b.dir)
-	b.setSynced(t, folder)
+	b.setClusterFolders(t, folder)
 	b.holds(t, "away.txt", "while b was down")
 	if got := b.file(t, "before.txt"); got != "before" {
 		t.Errorf("the copy back from down holds %q in before.txt, want %q", got, "before")
@@ -654,15 +656,15 @@ func TestCopyBackFromDownCatchesUp(t *testing.T) {
 
 // The services stop only once each copy in charge they let go of has
 // closed cleanly, its log drained to the copies connected: even one a
-// SetSynced let go of just before.
+// SetClusterFolders let go of just before.
 func TestStopWaitsForTheCopiesLetGo(t *testing.T) {
 	nodes := newTestNodes()
 	nodes.slowApply = 100 * time.Millisecond
 	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
-	a.setSynced(t, folder)
-	b.setSynced(t, folder)
+	a.setClusterFolders(t, folder)
+	b.setClusterFolders(t, folder)
 	s := a.openShare(t, worker)
 	eventually(t, "the copy in charge reaches the other copy", func() bool {
 		p := a.position(t)
@@ -671,7 +673,7 @@ func TestStopWaitsForTheCopiesLetGo(t *testing.T) {
 	for i := range 5 {
 		s.writeFile(fmt.Sprintf("file%d.txt", i), "written")
 	}
-	a.setSynced(t)
+	a.setClusterFolders(t)
 	a.stop()
 	if got := b.file(t, "file4.txt"); got != "written" {
 		t.Errorf("as the services stopped, the other copy held %q in file4.txt, want %q: the copy let go of hadn't drained its log", got, "written")
@@ -680,26 +682,26 @@ func TestStopWaitsForTheCopiesLetGo(t *testing.T) {
 
 // madeAgain is folder as the container made again under its name, at
 // created, names it.
-func madeAgain(folder *pb.ServicesSynced, created time.Time) *pb.ServicesSynced {
-	again := proto.Clone(folder).(*pb.ServicesSynced)
+func madeAgain(folder *pb.ServicesClusterFolder, created time.Time) *pb.ServicesClusterFolder {
+	again := proto.Clone(folder).(*pb.ServicesClusterFolder)
 	again.Created = timestamppb.New(created)
 	return again
 }
 
-// setSyncedErased tells n's services the Synced folders, and the creations
-// of containers removed with their data, which must be taken.
-func (n *testNode) setSyncedErased(t *testing.T, erased []*pb.ServicesErased, folders ...*pb.ServicesSynced) {
+// setClusterFoldersErased tells n's services the Cluster folders, and the
+// creations of containers removed with their data, which must be taken.
+func (n *testNode) setClusterFoldersErased(t *testing.T, erased []*pb.ServicesErased, folders ...*pb.ServicesClusterFolder) {
 	t.Helper()
-	if _, err := n.client.SetSynced(t.Context(), &pb.SetSyncedRequest{SelfNode: n.id.String(), Folders: folders, Erased: erased}); err != nil {
+	if _, err := n.client.SetClusterFolders(t.Context(), &pb.SetClusterFoldersRequest{SelfNode: n.id.String(), Folders: folders, Erased: erased}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// wantMarked fails the test unless n's copies of app1's Synced folders are
+// wantMarked fails the test unless n's copies of app1's Cluster folders are
 // there, marked with created: a claim as of it finds them its own.
 func (n *testNode) wantMarked(t *testing.T, created time.Time) {
 	t.Helper()
-	dir := nodefiles.SyncedDir(n.dir, testContainer)
+	dir := nodefiles.ClusterFoldersDir(n.dir, testContainer)
 	if _, err := os.Lstat(dir); err != nil {
 		t.Fatalf("node %s's copies of app1: %v", n.id, err)
 	}
@@ -709,10 +711,10 @@ func (n *testNode) wantMarked(t *testing.T, created time.Time) {
 	}
 }
 
-// copiesGone reports whether n's copies of app1's Synced folders, and
+// copiesGone reports whether n's copies of app1's Cluster folders, and
 // their logs, are gone.
 func (n *testNode) copiesGone() bool {
-	for _, dir := range []string{nodefiles.SyncedDir(n.dir, testContainer), nodefiles.SyncedLogDir(n.dir, testContainer)} {
+	for _, dir := range []string{nodefiles.ClusterFoldersDir(n.dir, testContainer), nodefiles.ClusterLogDir(n.dir, testContainer)} {
 		if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
 			return false
 		}
@@ -720,25 +722,25 @@ func (n *testNode) copiesGone() bool {
 	return true
 }
 
-// The services delete their copies of the Synced folders of a container
-// removed with its data, and their logs, as SetSynced names its creation
+// The services delete their copies of the Cluster folders of a container
+// removed with its data, and their logs, as SetClusterFolders names its creation
 // erased, once they have let them go: on every node that keeps them. A
-// folder SetSynced no longer names, as before the daemon has its records,
+// folder SetClusterFolders no longer names, as before the daemon has its records,
 // or one of another creation, stays.
 func TestErasedContainersCopiesAreDeleted(t *testing.T) {
 	nodes := newTestNodes()
 	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
-	a.setSynced(t, folder)
-	b.setSynced(t, folder)
+	a.setClusterFolders(t, folder)
+	b.setClusterFolders(t, folder)
 	a.openShare(t, worker).writeFile("old.txt", "the removed container's")
 	b.holds(t, "old.txt", "the removed container's")
 
 	other := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated.Add(-time.Hour))}}
 	for _, n := range []*testNode{a, b} {
-		n.setSynced(t)
-		n.setSyncedErased(t, other)
+		n.setClusterFolders(t)
+		n.setClusterFoldersErased(t, other)
 	}
 	time.Sleep(retryPause) // a deletion would have come by now
 	for _, n := range []*testNode{a, b} {
@@ -749,7 +751,7 @@ func TestErasedContainersCopiesAreDeleted(t *testing.T) {
 
 	erased := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated)}}
 	for _, n := range []*testNode{a, b} {
-		n.setSyncedErased(t, erased)
+		n.setClusterFoldersErased(t, erased)
 	}
 	for _, n := range []*testNode{a, b} {
 		eventually(t, fmt.Sprintf("node %s deletes its copies of the erased container", n.id), n.copiesGone)
@@ -757,7 +759,7 @@ func TestErasedContainersCopiesAreDeleted(t *testing.T) {
 }
 
 // A container made again under its name, after the earlier one was
-// removed with its data, gets fresh copies of its Synced folders: none of
+// removed with its data, gets fresh copies of its Cluster folders: none of
 // the earlier one's files. Its copies wait while the earlier one's are
 // still there, as their deletion fails, and never take them.
 func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
@@ -770,8 +772,8 @@ func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
 	b := nodes.start(t, uuid.New(), t.TempDir())
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
-	a.setSynced(t, folder)
-	b.setSynced(t, folder)
+	a.setClusterFolders(t, folder)
+	b.setClusterFolders(t, folder)
 	a.openShare(t, worker).writeFile("old.txt", "the earlier container's")
 	b.holds(t, "old.txt", "the earlier container's")
 
@@ -779,7 +781,7 @@ func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
 	again := madeAgain(folder, later)
 	again.Generation = 2
 	erased := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated)}}
-	stuck := filepath.Join(nodefiles.SyncedLogDir(a.dir, testContainer), "stuck")
+	stuck := filepath.Join(nodefiles.ClusterLogDir(a.dir, testContainer), "stuck")
 	if err := os.Mkdir(stuck, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -790,17 +792,17 @@ func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(stuck, 0o700) })
-	a.setSyncedErased(t, erased, again)
-	b.setSyncedErased(t, erased, again)
+	a.setClusterFoldersErased(t, erased, again)
+	b.setClusterFoldersErased(t, erased, again)
 	var failed, waits bool
 	eventually(t, "a's deletion fails, and its copy in charge waits for it", func() bool {
 		for _, l := range lines.Take() {
-			failed = failed || strings.HasPrefix(l, "WARN services: deleting the Synced copies of a container removed with its data failed")
+			failed = failed || strings.HasPrefix(l, "WARN services: deleting the Cluster copies of a container removed with its data failed")
 			waits = waits || strings.HasPrefix(l, "INFO ") && strings.Contains(l, errOldCopiesErased.Error())
 		}
 		return failed && waits
 	})
-	open := &pb.ShareServiceOpenRequest{ShareId: records.SyncedShareID(testContainer, testPath).String()}
+	open := &pb.ShareServiceOpenRequest{ShareId: records.ClusterShareID(testContainer, testPath).String()}
 	if _, err := a.shareClient(worker).Open(t.Context(), open); connect.CodeOf(err) != connect.CodeNotFound {
 		t.Errorf("Open while the earlier container's copies are there = %v, want NotFound: no copy in charge", err)
 	}
@@ -812,7 +814,7 @@ func TestContainerMadeAgainGetsFreshCopies(t *testing.T) {
 	if err := os.Chmod(stuck, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	a.setSyncedErased(t, erased, again) // the deletion tried again works
+	a.setClusterFoldersErased(t, erased, again) // the deletion tried again works
 	s := a.openShare(t, worker)
 	s.writeFile("new.txt", "the container made again")
 	b.holds(t, "new.txt", "the container made again")
@@ -832,16 +834,16 @@ func TestContainerMadeAgainTakesTheCopiesKept(t *testing.T) {
 	a, b := nodes.start(t, uuid.New(), t.TempDir()), nodes.start(t, uuid.New(), t.TempDir())
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
-	a.setSynced(t, folder)
-	b.setSynced(t, folder)
+	a.setClusterFolders(t, folder)
+	b.setClusterFolders(t, folder)
 	a.openShare(t, worker).writeFile("kept.txt", "kept")
 	b.holds(t, "kept.txt", "kept")
 
 	later := testCreated.Add(24 * time.Hour)
 	again := madeAgain(folder, later)
 	again.Generation = 2
-	a.setSynced(t, again)
-	b.setSynced(t, again)
+	a.setClusterFolders(t, again)
+	b.setClusterFolders(t, again)
 	s := a.openShare(t, worker)
 	if got := s.read("kept.txt"); got != "kept" {
 		t.Errorf("the container made again reads %q in kept.txt, want the copy kept", got)
@@ -862,8 +864,8 @@ func TestStoppingServicesEndTheirStreams(t *testing.T) {
 	b := nodes.start(t, uuid.New(), t.TempDir())
 	worker := uuid.New()
 	folder := testFolder(a.id, 1, []uuid.UUID{a.id, b.id}, []uuid.UUID{worker})
-	a.setSynced(t, folder)
-	b.setSynced(t, folder)
+	a.setClusterFolders(t, folder)
+	b.setClusterFolders(t, folder)
 	a.openShare(t, worker).writeFile("notes.txt", "kept on two nodes")
 	b.holds(t, "notes.txt", "kept on two nodes")
 	lines.Take()
@@ -871,7 +873,7 @@ func TestStoppingServicesEndTheirStreams(t *testing.T) {
 	var gone string
 	eventually(t, "the copy in charge hears the other copy is gone", func() bool {
 		for _, l := range lines.Take() {
-			if strings.HasPrefix(l, "WARN storage: a Synced folder's mirror isn't connected") {
+			if strings.HasPrefix(l, "WARN storage: a Cluster folder's mirror isn't connected") {
 				gone = l
 			}
 		}
@@ -882,29 +884,29 @@ func TestStoppingServicesEndTheirStreams(t *testing.T) {
 	}
 }
 
-// The services look for the copies of a container removed with its data
-// as SetSynced names its creations erased anew, not at every SetSynced,
-// as the daemon calls it every round: a folder of an erased creation that
-// turns up while the creations named stay the same is left for the next
-// change. (No copies are made so: those of an erased creation are made
+// The services look for the copies of a container removed with its data as
+// SetClusterFolders names its creations erased anew, not at every
+// SetClusterFolders, as the daemon calls it every round: a folder of an erased
+// creation that turns up while the creations named stay the same is left for
+// the next change. (No copies are made so: those of an erased creation are made
 // only by a copy open as of it, and they are looked for as it closes. The
 // folder put there by hand stands for every look saved.)
 func TestErasedCopiesAreLookedForOncePerChange(t *testing.T) {
 	nodes := newTestNodes()
 	a := nodes.start(t, uuid.New(), t.TempDir())
 	erased := []*pb.ServicesErased{{Container: testContainer, Created: timestamppb.New(testCreated)}}
-	a.setSyncedErased(t, erased)
-	if _, err := storage.ClaimSyncedCopies(a.dir, testContainer, testCreated, nil); err != nil {
+	a.setClusterFoldersErased(t, erased)
+	if _, err := storage.ClaimClusterCopies(a.dir, testContainer, testCreated, nil); err != nil {
 		t.Fatal(err)
 	}
-	a.setSyncedErased(t, erased)
+	a.setClusterFoldersErased(t, erased)
 	if a.copiesGone() {
-		t.Fatal("a SetSynced naming the same erased creations looked for their copies again")
+		t.Fatal("a SetClusterFolders naming the same erased creations looked for their copies again")
 	}
 
 	again := append(erased, &pb.ServicesErased{Container: testContainer, Created: timestamppb.New(testCreated.Add(time.Hour))})
-	a.setSyncedErased(t, again)
+	a.setClusterFoldersErased(t, again)
 	if !a.copiesGone() {
-		t.Error("a SetSynced naming another erased creation left the copies")
+		t.Error("a SetClusterFolders naming another erased creation left the copies")
 	}
 }

@@ -11,13 +11,13 @@ import RemoveWorkloadDialog from "./RemoveWorkloadDialog.svelte";
 
 const BOX = "Also delete its folders and secrets";
 
-function held(withFolders: boolean, synced: string[] = [], secret = ""): HeldWorkload {
+function held(withFolders: boolean, cluster: string[] = [], secret = ""): HeldWorkload {
   const fields = create(WorkloadFieldsSchema, {
     image: "nginx",
     copies: 1,
     failover: Failover.MOVE,
     local: withFolders ? ["/data"] : [],
-    synced,
+    cluster,
     environment: [
       { key: "TZ", value: "Europe/London" },
       ...(secret === "" ? [] : [{ key: "CLAIM_TOKEN", secret }]),
@@ -56,7 +56,7 @@ describe("RemoveWorkloadDialog", () => {
     expect(p.remove.mock.calls[0]?.[0]).toMatchObject({ name: "web", deleteData: true });
   });
 
-  it("offers the box for a container with Synced folders only, whose copies it deletes", async () => {
+  it("offers the box for a container with Cluster folders only, whose copies it deletes", async () => {
     const p = props(held(false, ["/config"]));
     render(RemoveWorkloadDialog, { props: p });
     await fireEvent.click(screen.getByRole("checkbox", { name: BOX }));

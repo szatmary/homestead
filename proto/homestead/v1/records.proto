@@ -109,7 +109,7 @@ message PodmanCheck {
 
 // SecretRecord is a secret. One of the cluster's own, under "system/", holds
 // its value in sealed; a container's holds value_id, which names the file of
-// its value, sealed, in the KV (the secret store's Synced folder).
+// its value, sealed, in the KV (the secret store's Cluster folder).
 message SecretRecord {
   string name = 1;
   bytes sealed = 2; // the cluster's own: the value, sealed under the data key
@@ -294,7 +294,7 @@ message EraseRecord {
   google.protobuf.Timestamp created = 1; // when the container removed was created
 }
 
-// ShareRecord is a share that containers' Remote folders name: a folder on
+// ShareRecord is a share that containers' Network folders name: a folder on
 // a node, which that node serves to the containers on any node. It is
 // stored under its ID, a canonical UUID: renaming it changes no container.
 message ShareRecord {
@@ -306,16 +306,16 @@ message ShareRecord {
   bool read_only = 9; // containers only read the folder: its node refuses every change
 }
 
-// SyncedRecord is which node writes the Synced folders of a container: its
-// owner, the leader-eligible node whose copy is in charge, from which every
-// other node of its list takes each change to its own copy. It is stored
-// under the container's name, and only the leader writes it, as it puts
-// another node's copy in charge: the generation goes up by one, and previous
-// becomes the old owner. With no record yet, the first owner's generation
-// is 1. A copy applies only the changes of the current generation, sent by
-// the current owner. It stays when its container is removed, so a container
-// made again under the name goes on from the generations its copies know.
-message SyncedRecord {
+// ClusterFoldersRecord is which node writes the Cluster folders of a container:
+// its owner, the leader-eligible node whose copy is in charge, from which every
+// other node of its list takes each change to its own copy. It is stored under
+// the container's name, and only the leader writes it, as it puts another
+// node's copy in charge: the generation goes up by one, and previous becomes
+// the old owner. With no record yet, the first owner's generation is 1. A copy
+// applies only the changes of the current generation, sent by the current
+// owner. It stays when its container is removed, so a container made again
+// under the name goes on from the generations its copies know.
+message ClusterFoldersRecord {
   string owner = 1; // the owner's node ID, canonical UUID text
   uint64 generation = 2; // from 1
   string previous = 3; // the owner before, as a node ID; empty for none

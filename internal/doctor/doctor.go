@@ -19,7 +19,7 @@ const (
 // ShareFoldersCheck is the name of the check of the folders of the shares
 // on a node, whose fix is FixCommand: each node runs it itself, and homestead
 // fix's lines for it start with it.
-const ShareFoldersCheck = "Share folders"
+const ShareFoldersCheck = "Network folders"
 
 // PodmanCheck is the name of the check of the node's Podman, on Linux and on
 // a Mac. A leader-eligible node runs the services container with it, so a
@@ -30,7 +30,7 @@ const PodmanCheck = "Podman"
 // node that holds a store runs.
 const ServicesCheck = "Services"
 
-// FullDiskAccess is the fix of a share's folder that macOS keeps from
+// FullDiskAccess is the fix of a network folder that macOS keeps from
 // Homestead, which no command gives: a person grants it in the Mac's
 // settings.
 const FullDiskAccess = "System Settings › Privacy & Security › Full Disk Access: add homestead"
@@ -46,7 +46,7 @@ type Check struct {
 	// only those: the node runs the rest.
 	Containers []string
 	// Contained says a failure affects only the containers it names, even
-	// when it names none, as the Share folders check's, whose containers
+	// when it names none, as the Network folders check's, whose containers
 	// wait on their shares: the node runs the rest.
 	Contained bool
 }

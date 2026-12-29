@@ -6,7 +6,7 @@ import "slices"
 // can read a file from elsewhere, and leftOut, a Problem for each line it
 // takes out, in line order: the line's text, then what became of it. A named
 // volume, Volume=<name>:<path>, becomes a Local folder: its path goes into
-// [Homestead] as Local=<path>, unless the file keeps the path already, and
+// [Homestead] as LocalFolder=<path>, unless the file keeps the path already, and
 // its options go. A device, given by AddDevice= or by a source
 // under /dev, is chosen under the form's Devices instead. Any other line
 // goes with Allow's reason. A section Allow refuses goes whole, with one
@@ -37,7 +37,7 @@ func LeaveOut(file []byte, dataDirs ...string) (out []byte, leftOut Problems, er
 // Allow refuses in it, and a Problem for each, as LeaveOut says.
 func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 	header, last := -1, -1 // the indexes of the first [Homestead] header, and of its last assignment
-	var kept []string      // the paths with folders: the file's Local=, Remote= and Synced=, then those added
+	var kept []string      // the paths with folders: the file's LocalFolder=, NetworkFolder= and ClusterFolder=, then those added
 	for i, l := range lines {
 		switch {
 		case l.section != homesteadSection:
@@ -46,10 +46,10 @@ func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 		case l.kind == kindAssignment:
 			last = i
 			switch l.key {
-			case "Local", "Synced":
+			case "LocalFolder", "ClusterFolder":
 				kept = append(kept, l.value)
-			case "Remote":
-				if r, message := parseRemote(l.value); message == "" {
+			case "NetworkFolder":
+				if r, message := parseNetworkFolder(l.value); message == "" {
 					kept = append(kept, r.Path)
 				}
 			}

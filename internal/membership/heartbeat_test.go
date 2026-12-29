@@ -33,7 +33,7 @@ func doctored() Report {
 		{Name: "systemd", Found: "not running", Fix: "start systemd"},
 		{Name: "Linux", Found: "darwin", Note: true},
 		{Name: "Low ports", Found: "ports below 1024: dns 53, web 80 443", Fix: "sudo homestead fix", Containers: []string{"dns", "web"}},
-		{Name: "Share folders", Found: "Homestead can't write /srv/media", Fix: "sudo homestead fix", Contained: true},
+		{Name: "Network folders", Found: "Homestead can't write /srv/media", Fix: "sudo homestead fix", Contained: true},
 	}
 	r.Workloads = []workload.Status{
 		{Name: "web", State: workload.StateRunning, RunningSince: start.Add(-time.Hour), Restarts: 2, Web: []workload.WebPage{{Port: 8443, HTTPS: true, Path: "/admin"}}},
@@ -180,7 +180,7 @@ func TestHeartbeatCarriesShares(t *testing.T) {
 	}
 }
 
-// A heartbeat carries how far the sender's copies of Synced folders have
+// A heartbeat carries how far the sender's copies of Cluster folders have
 // come, which the table hands out as copies of its own; one that names no
 // container or no folder is refused.
 func TestHeartbeatCarriesMirrors(t *testing.T) {
@@ -248,7 +248,7 @@ func TestHeartbeatCarriesServicesSilence(t *testing.T) {
 	}
 }
 
-// TestMirrorPositionsOrderCopies orders copies of one Synced folder by
+// TestMirrorPositionsOrderCopies orders copies of one Cluster folder by
 // generation, then log number, then applied, with a copy that holds no call
 // below every copy that holds any, and a copy that differs below one that
 // doesn't only at the same three. A copy is level with its owner's when the

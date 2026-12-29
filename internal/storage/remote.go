@@ -350,7 +350,7 @@ func (r *remoteShare) outcome(c numberedCall) (resp *pb.FileCallResponse, mayHav
 // with err, in a few words.
 func openProblem(node string, err error) error {
 	if refused := refusedFolder(err); refused != nil {
-		return folderProblem(node, refused, "refused the share")
+		return folderProblem(node, refused, "refused the folder")
 	}
 	if !nodeRefused(err) {
 		return unreached(node, err)
@@ -360,7 +360,7 @@ func openProblem(node string, err error) error {
 		// placed here.
 		return &shareProblem{words: "waiting for " + node, cause: err}
 	}
-	return &shareProblem{words: node + " refused the share", cause: err}
+	return &shareProblem{words: node + " refused the folder", cause: err}
 }
 
 // notServed reports whether an Open that failed with err reached its node,
@@ -591,7 +591,7 @@ var errLeft = errors.New("storage: its session ended, and no container is to use
 // leave tells the share that its containers are to stop, or have: its calls
 // go on in its session, but a session that has ended isn't resumed. A call
 // that waited for that would hold up its container's stop, and in vain once
-// a Synced folder is in another node's charge.
+// a Cluster folder is in another node's charge.
 func (r *remoteShare) leave() {
 	r.mu.Lock()
 	defer r.mu.Unlock()

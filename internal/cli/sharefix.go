@@ -19,8 +19,8 @@ import (
 	"github.com/szatmary/homestead/internal/shares"
 )
 
-// homestead fix's step for share folders (fixShareFolders). The daemon
-// lists the folders of the writable shares on this node, each checked as
+// homestead fix's step for network folders (fixShareFolders). The daemon
+// lists the writable network folders on this node, each checked as
 // the homestead account; the fix gives the account write access to each it
 // can't write in, with ACLs (rootfix), once it has opened the folder and
 // checked it itself, before it asks: its path by Save's rule, then the
@@ -34,7 +34,7 @@ import (
 // carry to the page.
 //
 // The fix also takes access back from each folder in root's record of the
-// folders it gave access to (Env.ReadRecord) that no writable share has
+// folders it gave access to (Env.ReadRecord) that no writable network folder has
 // any more: a share deleted, made read-only, or moved. It opens and checks
 // each the same way, and revokes through it, keeping the folders still
 // wanted, and all in them, and search on the folders down to them. A
@@ -56,7 +56,7 @@ import (
 // reads on Linux to find a folder's ZFS dataset.
 const mountinfoPath = "/proc/self/mountinfo"
 
-// folderGrant is a share's folder that the fix gives the homestead account
+// folderGrant is a network folder that the fix gives the homestead account
 // write access to, opened and checked.
 type folderGrant struct {
 	path    string      // the folder, as its share has it
@@ -65,7 +65,7 @@ type folderGrant struct {
 	lines   []string    // what the grant does
 }
 
-// folderRevoke is a folder in the record that no writable share has any
+// folderRevoke is a folder in the record that no writable network folder has any
 // more, whose access the fix takes back, opened and checked.
 type folderRevoke struct {
 	path   string      // the folder, as the record has it
@@ -74,7 +74,7 @@ type folderRevoke struct {
 	gone   bool        // whether the folder is gone, which the record drops
 }
 
-// fixShareFolders is the fix of the share folders that the homestead
+// fixShareFolders is the fix of the network folders that the homestead
 // account can't write in, and of those in the record that no writable
 // share has any more: it shows each grant and revoke, and runs them once
 // the user agrees, or at once with --yes, then records the folders it has
@@ -86,12 +86,12 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 	folders, err := c.shareFolders(d)
 	if err != nil {
 		why := daemonError(err)
-		fmt.Fprintf(c.out, "This machine's daemon didn't list its share folders (%s), so none are fixed.\n", why)
-		return true, Reported(fmt.Errorf("the daemon didn't list its share folders (%s)", why))
+		fmt.Fprintf(c.out, "This machine's daemon didn't list its network folders (%s), so none are fixed.\n", why)
+		return true, Reported(fmt.Errorf("the daemon didn't list its network folders (%s)", why))
 	}
 	recorded, err := c.env.ReadRecord()
 	if err != nil {
-		return true, fmt.Errorf("read the record of the share folders given access: %w", err)
+		return true, fmt.Errorf("read the record of the network folders given access: %w", err)
 	}
 	var wanted, cantWrite []string
 	for _, f := range folders {
@@ -104,7 +104,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 			said = true
 		}
 	}
-	var unwanted []string // the folders recorded that no writable share has
+	var unwanted []string // the folders recorded that no writable network folder has
 	for _, path := range recorded {
 		if !slices.Contains(wanted, path) {
 			unwanted = append(unwanted, path)
@@ -236,7 +236,7 @@ func (c *invocation) fixShareFolders(d *daemonClient, yes bool) (said bool, err 
 	return true, errors.Join(failed...)
 }
 
-// record adds the folders of add to root's record of the share folders
+// record adds the folders of add to root's record of the network folders
 // given access, and drops those of drop, as it is now; it leaves it alone
 // if there are none.
 func (c *invocation) record(add, drop []string) error {
@@ -244,18 +244,18 @@ func (c *invocation) record(add, drop []string) error {
 		return nil
 	}
 	if err := c.env.UpdateRecord(add, drop); err != nil {
-		return fmt.Errorf("record the share folders given access: %w", err)
+		return fmt.Errorf("record the network folders given access: %w", err)
 	}
 	return nil
 }
 
-// folderFailed is what failed for the share folder at path, in words, which
+// folderFailed is what failed for the network folder at path, in words, which
 // the fix has said: a Reported error.
 func folderFailed(path, words string) error {
 	return Reported(fmt.Errorf("%s: %s: %s", doctor.ShareFoldersCheck, path, words))
 }
 
-// shareFolders returns the folders of the writable shares on this node, as
+// shareFolders returns the writable network folders on this node, as
 // the daemon lists them, each checked at the call. A path that breaks
 // Save's rule is said, by its error, which never holds a control
 // character, and left out.
@@ -275,7 +275,7 @@ func (c *invocation) shareFolders(d *daemonClient) ([]*pb.LocalShareFolder, erro
 	return out, nil
 }
 
-// grantFor opens path, a share's folder, and checks it, and returns the
+// grantFor opens path, a network folder, and checks it, and returns the
 // grant of write access to account, the daemon's, through it, or why the
 // fix leaves it as it is, in a few words: the rule refuses it, it leads to
 // a path that breaks Save's rule, or its filesystem keeps no POSIX ACLs. A
@@ -334,13 +334,13 @@ func (c *invocation) grantFor(d *daemonClient, path string, account rootfix.Acco
 	return g, "", nil
 }
 
-// revokeFor opens path, a folder in the record that no writable share has
-// any more, and checks it, by the rule grantFor opens a share's folder by,
-// and returns the revoke of the account's access through it; or why the
-// fix leaves it as it is, in a few words: the rule refuses it. A folder
-// that is gone, that is one of wanted or lies in one, or whose filesystem
-// keeps no ACLs, has nothing to take back: the revoke returned has no
-// folder, and says whether the folder is gone.
+// revokeFor opens path, a folder in the record that no writable network folder
+// has any more, and checks it, by the rule grantFor opens a network folder by,
+// and returns the revoke of the account's access through it; or why the fix
+// leaves it as it is, in a few words: the rule refuses it. A folder that is
+// gone, that is one of wanted or lies in one, or whose filesystem keeps no
+// ACLs, has nothing to take back: the revoke returned has no folder, and says
+// whether the folder is gone.
 func (c *invocation) revokeFor(d *daemonClient, path string, wanted []string) (r folderRevoke, why string, err error) {
 	f, err := c.env.OpenShareFolder(path, nodefiles.OwnDirs(d.dir))
 	switch {
@@ -357,7 +357,7 @@ func (c *invocation) revokeFor(d *daemonClient, path string, wanted []string) (r
 	}()
 	within, err := f.Within(wanted)
 	if err != nil {
-		return folderRevoke{}, "", fmt.Errorf("find whether %s lies in a share folder: %w", f.Path(), err)
+		return folderRevoke{}, "", fmt.Errorf("find whether %s lies in a network folder: %w", f.Path(), err)
 	}
 	if within {
 		return folderRevoke{}, "", nil
@@ -384,7 +384,7 @@ func (c *invocation) zfsACLType(dataset string) (string, error) {
 	return strings.TrimSpace(out.String()), nil
 }
 
-// ruleWords is err, the refusal of a share's folder as the fix opens it, in
+// ruleWords is err, the refusal of a network folder as the fix opens it, in
 // a few words.
 func ruleWords(err error) string {
 	switch {
@@ -411,12 +411,12 @@ func (c *invocation) checkAgain(d *daemonClient, grants []folderGrant) error {
 	after, err := c.shareFolders(d)
 	if err != nil {
 		why := daemonError(err)
-		fmt.Fprintf(c.out, "This machine's daemon didn't check its share folders again (%s).\n", why)
-		return Reported(fmt.Errorf("the daemon didn't check its share folders again (%s)", why))
+		fmt.Fprintf(c.out, "This machine's daemon didn't check its network folders again (%s).\n", why)
+		return Reported(fmt.Errorf("the daemon didn't check its network folders again (%s)", why))
 	}
 	var still []error
 	for _, g := range grants {
-		words, ok := "no longer a writable share's here", true
+		words, ok := "no longer a writable network folder here", true
 		for _, f := range after {
 			if f.GetPath() != g.path {
 				continue

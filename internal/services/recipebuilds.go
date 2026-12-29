@@ -19,7 +19,7 @@ import (
 )
 
 // What a build of a recipe reads of its repository, and the record of its
-// last build, which is in the folder meta of the recipes' Synced folder,
+// last build, which is in the folder meta of the recipes' Cluster folder,
 // beside the repositories: meta/<name, "+" for each "/">/build and log,
 // and the source of one from elsewhere (recipecatalog.go).
 
@@ -85,7 +85,7 @@ func (s *recipeService) records(name string) (billy.Filesystem, error) {
 	if err := ociregistry.CheckName(name); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "services: "+err.Error()).WithCause(err)
 	}
-	f, err := folderInCharge(s.synced, recipesKey, "recipes")
+	f, err := folderInCharge(s.clusterFolders, recipesKey, "recipes")
 	if err != nil {
 		return nil, err
 	}

@@ -14,7 +14,7 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 )
 
-// folderFS is a folder of a system Synced folder as go-git takes a file
+// folderFS is a folder of a system Cluster folder as go-git takes a file
 // system (billy.Filesystem). It has no links, and no file is opened to both
 // read and write to update it in place (no ReadAndWriteCapability), so go-git
 // writes refs without locks. A file written is synced as it closes, which
@@ -23,7 +23,7 @@ import (
 // a crash leaves is in no folder whose files are read as they are listed, as
 // those of a repository's refs/ are.
 type folderFS struct {
-	files syncedFiles
+	files clusterFiles
 	root  string // in the folder; "" for the folder itself
 }
 
@@ -32,7 +32,7 @@ var (
 	_ billy.Capable    = folderFS{}
 )
 
-// path is name, a path in f, as the Synced folder names it: it can't leave
+// path is name, a path in f, as the Cluster folder names it: it can't leave
 // f's root.
 func (f folderFS) path(name string) string {
 	p := path.Join(f.root, path.Clean("/" + name)[1:])
@@ -152,7 +152,7 @@ func (f folderFS) OpenFile(name string, flag int, _ fs.FileMode) (billy.File, er
 type folderFile struct {
 	open     *openFile
 	name     string // as its caller named it
-	path     string // in the Synced folder, as it was opened
+	path     string // in the Cluster folder, as it was opened
 	writes   bool
 	offset   int64  // of the next Read or Write
 	renameTo string // the path it gets as it closes; empty for none

@@ -550,12 +550,12 @@ func TestResetPasswordGivesANewCode(t *testing.T) {
 func (r *running) systemFoldersInCharge(t *testing.T) {
 	t.Helper()
 	r.await(t, "the leader puts the system folders in charge", func() bool {
-		all, err := records.SyncedAll(r.member(t).Store())
+		all, err := records.ClusterFoldersAll(r.member(t).Store())
 		if err != nil {
 			t.Fatal(err)
 		}
 		return !slices.ContainsFunc(records.SystemFolders, func(f records.SystemFolder) bool {
-			return !slices.ContainsFunc(all, func(s records.Synced) bool { return s.Name == f.Name })
+			return !slices.ContainsFunc(all, func(s records.ClusterFolders) bool { return s.Name == f.Name })
 		})
 	})
 }
@@ -1191,7 +1191,7 @@ func TestFreeAddrIsFreeOnTCPAndUDP(t *testing.T) {
 	}
 }
 
-// A leave refused as this node's Synced containers didn't move off it first
+// A leave refused as this node's Cluster containers didn't move off it first
 // reaches the CLI as its few words alone, Aborted, with a NotMoved detail,
 // however deep the leave's error wraps the leader's refusal.
 func TestLocalErrorOfALeaveRefusedAsNotMoved(t *testing.T) {
@@ -1209,14 +1209,14 @@ func TestLocalErrorOfALeaveRefusedAsNotMoved(t *testing.T) {
 	}
 }
 
-// A leave whose ask for its Synced containers' moves fails says why, by
+// A leave whose ask for its Cluster containers' moves fails says why, by
 // its own cause, as the local API answers it: the leader's refusal as not
 // moved; the leave cancelled; the leader's refusal of another kind, with
 // its code; and only otherwise no leader answering.
 func TestLeaveSaysWhyItsMovesFailed(t *testing.T) {
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
-	refusal := &join.RefusedError{Err: connect.NewError(connect.CodeInternal, "join: MoveSyncedOff: the store can't be read")}
+	refusal := &join.RefusedError{Err: connect.NewError(connect.CodeInternal, "join: MoveClusterFoldersOff: the store can't be read")}
 	for _, tc := range []struct {
 		name     string
 		ctx      context.Context
@@ -1224,10 +1224,10 @@ func TestLeaveSaysWhyItsMovesFailed(t *testing.T) {
 		code     connect.Code
 		noLeader bool // the error satisfies errors.Is(err, ErrNoLeaderAnswered)
 	}{
-		{"not moved", t.Context(), fmt.Errorf("join: move the Synced containers off this node: at node hub1: %w", &join.NotMovedError{Words: "db didn't move"}), connect.CodeAborted, false},
-		{"cancelled", cancelled, fmt.Errorf("join: move the Synced containers off this node: at node hub1: %w", connect.NewError(connect.CodeCanceled, context.Canceled.Error()).WithCause(context.Canceled)), connect.CodeCanceled, false},
-		{"refused", t.Context(), fmt.Errorf("join: move the Synced containers off this node: %w", errors.Join(fmt.Errorf("node hub1: %w", refusal), errors.New("node nuc-office: unavailable"))), connect.CodeInternal, false},
-		{"no leader", t.Context(), fmt.Errorf("join: move the Synced containers off this node: %w", errors.New("node hub1: unavailable")), connect.CodeUnavailable, true},
+		{"not moved", t.Context(), fmt.Errorf("join: move the Cluster containers off this node: at node hub1: %w", &join.NotMovedError{Words: "db didn't move"}), connect.CodeAborted, false},
+		{"cancelled", cancelled, fmt.Errorf("join: move the Cluster containers off this node: at node hub1: %w", connect.NewError(connect.CodeCanceled, context.Canceled.Error()).WithCause(context.Canceled)), connect.CodeCanceled, false},
+		{"refused", t.Context(), fmt.Errorf("join: move the Cluster containers off this node: %w", errors.Join(fmt.Errorf("node hub1: %w", refusal), errors.New("node nuc-office: unavailable"))), connect.CodeInternal, false},
+		{"no leader", t.Context(), fmt.Errorf("join: move the Cluster containers off this node: %w", errors.New("node hub1: unavailable")), connect.CodeUnavailable, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := movesOffError(tc.ctx, tc.err)

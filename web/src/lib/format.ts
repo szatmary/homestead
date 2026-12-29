@@ -5,7 +5,7 @@
 
 import { timestampDate, type Timestamp } from "@bufbuild/protobuf/wkt";
 import {
-  SyncedState,
+  ClusterCopyState,
   TokenScope,
   type DiskMeasurement,
   type GpuUsage,
@@ -191,21 +191,21 @@ export function logMarkName(mark: LogMark): string {
   }
 }
 
-// How a node's copy of a Synced folder stands, in plain words.
-export function syncedStateName(state: SyncedState): string {
+// How a node's copy of a Cluster folder stands, in plain words.
+export function clusterCopyStateName(state: ClusterCopyState): string {
   switch (state) {
-    case SyncedState.IN_SYNC:
+    case ClusterCopyState.IN_SYNC:
       return "in sync";
-    case SyncedState.BEHIND:
+    case ClusterCopyState.BEHIND:
       return "behind";
-    case SyncedState.CATCHING_UP:
+    case ClusterCopyState.CATCHING_UP:
       return "catching up";
-    case SyncedState.DOWN:
+    case ClusterCopyState.DOWN:
       return "down";
-    case SyncedState.NOT_SYNCED:
+    case ClusterCopyState.NOT_SYNCED:
       return "not synced";
-    case SyncedState.UNSPECIFIED:
-      throw new Error("syncedStateName: UNSPECIFIED; the API always sets a state");
+    case ClusterCopyState.UNSPECIFIED:
+      throw new Error("clusterCopyStateName: UNSPECIFIED; the API always sets a state");
   }
 }
 

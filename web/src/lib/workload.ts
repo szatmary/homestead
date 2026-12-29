@@ -2,9 +2,9 @@
 // Containers list, a container's page and its editor (spec §5.10), and which
 // nodes can run it.
 
-import type { Node, SyncedCopy, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
+import type { Node, ClusterCopy, Workload, WorkloadFields, WorkloadOnNode } from "../gen/homestead/v1/public_pb";
 import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
-import { SYNCED, type FormFields } from "./draft.svelte";
+import { CLUSTER, type FormFields } from "./draft.svelte";
 import { removedNode, unknownNode, workloadStateName } from "./format";
 import type { HeldNode } from "./state.svelte";
 import type { HeldWorkload } from "./workloads.svelte";
@@ -91,33 +91,33 @@ export function whyCannotRun(node: Pick<HeldNode, "facts" | "devices">, devices:
   return missing.length === 0 ? "" : lacking(missing);
 }
 
-// Why a container can't keep a folder Synced as its fields stand, in the
+// Why a container can't keep a folder Cluster as its fields stand, in the
 // page's few words, as the server words it; empty when it can: it runs one
 // copy. The folder's copies are kept on the store nodes, wherever the
 // container runs.
 export function whyNotSynced(fields: Pick<FormFields, "allNodes" | "copies">): string {
-  return fields.allNodes || fields.copies !== 1 ? "Synced needs one copy" : "";
+  return fields.allNodes || fields.copies !== 1 ? "Cluster needs one copy" : "";
 }
 
-// What the form says under its folders while one is Synced and can't be
+// What the form says under its folders while one is Cluster and can't be
 // kept as the fields stand (whyNotSynced); empty otherwise. The server's
 // answer gives the same words as a problem of the fields, which the editor
 // leaves to the form, so as not to say it twice.
-export function syncedCannot(fields: Pick<FormFields, "allNodes" | "copies" | "folders">): string {
-  return fields.folders.some((f) => f.keptOn === SYNCED) ? whyNotSynced(fields) : "";
+export function clusterCannot(fields: Pick<FormFields, "allNodes" | "copies" | "folders">): string {
+  return fields.folders.some((f) => f.keptOn === CLUSTER) ? whyNotSynced(fields) : "";
 }
 
-// One Synced folder of a container, and each node's copy of it.
-interface SyncedFolder {
+// One Cluster folder of a container, and each node's copy of it.
+interface ClusterFolder {
   folder: string;
-  copies: SyncedCopy[];
+  copies: ClusterCopy[];
 }
 
-// A container's Synced folders, each with its copies, in the order the view
+// A container's Cluster folders, each with its copies, in the order the view
 // gives them: folder by folder, and for each, node by node.
-export function syncedFolders(w: Workload): SyncedFolder[] {
-  const groups = new Map<string, SyncedCopy[]>();
-  for (const c of w.synced) {
+export function clusterFolders(w: Workload): ClusterFolder[] {
+  const groups = new Map<string, ClusterCopy[]>();
+  for (const c of w.clusterCopies) {
     const copies = groups.get(c.folder);
     if (copies === undefined) groups.set(c.folder, [c]);
     else copies.push(c);

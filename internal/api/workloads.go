@@ -242,13 +242,13 @@ func namesSecret(uses []quadlet.SecretUse, name string) bool {
 }
 
 // save writes the record of the container name, whose definition is def, with
-// values, the records of the new values of its secrets, in one write under
-// the node's write lock, so that no other write comes between its checks and
-// the write: it writes only if next, which checks the record at the
-// container's key, returns no error, and def names no share and no secret
-// that is missing (sharesExist, secretsExist). next returns the record's new
-// value, and the secrets that the definition def replaces names, none for a
-// new container: each that def does not name, and no other container names, is
+// values, the records of the new values of its secrets, in one write under the
+// node's write lock, so that no other write comes between its checks and the
+// write: it writes only if next, which checks the record at the container's
+// key, returns no error, and def names no network folder and no secret that is
+// missing (networkFoldersExist, secretsExist). next returns the record's new
+// value, and the secrets that the definition def replaces names, none for a new
+// container: each that def does not name, and no other container names, is
 // deleted in the same write (unusedSecrets). It returns the stamp of the
 // container's record: its version.
 func (s workloadsService) save(name string, def quadlet.Definition, values []store.Record, next func(st *store.Store) (value []byte, was []quadlet.SecretUse, err error)) (hlc.Stamp, error) {
@@ -257,7 +257,7 @@ func (s workloadsService) save(name string, def quadlet.Definition, values []sto
 		if err != nil {
 			return nil, err
 		}
-		if err := sharesExist(st, def.Remote); err != nil {
+		if err := networkFoldersExist(st, def.Network); err != nil {
 			return nil, err
 		}
 		if err := secretsExist(st, def.Secrets, values); err != nil {
@@ -278,18 +278,18 @@ func (s workloadsService) save(name string, def quadlet.Definition, values []sto
 	return stamps[len(values)], nil
 }
 
-// sharesExist returns InvalidArgument if a folder of remote names no share
-// in st. It is checked with the write, under the node's write lock, as a
-// share's Remove checks that no container uses it: no container is saved
-// naming a share removed meanwhile.
-func sharesExist(st *store.Store, remote []quadlet.Remote) error {
-	for _, r := range remote {
+// networkFoldersExist returns InvalidArgument if a folder of network names no
+// network folder in st. It is checked with the write, under the node's write
+// lock, as a folder's Remove checks that no container uses it: no container is
+// saved naming a network folder removed meanwhile.
+func networkFoldersExist(st *store.Store, network []quadlet.NetworkFolder) error {
+	for _, r := range network {
 		_, ok, err := st.Get(records.ShareKey(r.Share))
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return connect.Errorf(connect.CodeInvalidArgument, "Remote=%s: no share has the ID %s", r, r.Share)
+			return connect.Errorf(connect.CodeInvalidArgument, "NetworkFolder=%s: no network folder has the ID %s", r, r.Share)
 		}
 	}
 	return nil
@@ -593,24 +593,24 @@ func (s workloadsService) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatch
 }
 
 // workloadWakes holds the kinds of record whose change wakes WorkloadsService
-// Watch: the containers, where they are assigned, which node owns their
-// Synced folders, the nodes it lists them on, the shares, and the tokens and
+// Watch: the containers, where they are assigned, which node owns their Cluster
+// folders, the nodes it lists them on, the network folders, and the tokens and
 // sessions that its caller's credential names.
 var workloadWakes = map[store.Kind]bool{
-	store.KindWorkload:   true,
-	store.KindAssignment: true,
-	store.KindSynced:     true,
-	store.KindNode:       true,
-	store.KindShare:      true,
-	store.KindToken:      true,
-	store.KindSession:    true,
+	store.KindWorkload:       true,
+	store.KindAssignment:     true,
+	store.KindClusterFolders: true,
+	store.KindNode:           true,
+	store.KindShare:          true,
+	store.KindToken:          true,
+	store.KindSession:        true,
 }
 
 // view returns every container, as this node sees them now: the definitions
 // and the leader's assignments from its store, and the state of each copy on
 // its assigned nodes from this node's own report and the latest heartbeats of
-// the others, and of each node's copy of its Synced folders (copiesOf); and
-// every share, with the problems the same reports give.
+// the others, and of each node's copy of its Cluster folders (copiesOf); and
+// every network folder, with the problems the same reports give.
 func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	st, table := s.node.Store(), s.node.Table()
 	nodeList, err := records.Nodes(st)
@@ -623,7 +623,7 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 	}
 	self := s.node.SelfReport()
 	reports := nodeReports{self: s.node.ID(), reported: map[uuid.UUID][]workload.Status{s.node.ID(): self.Workloads}}
-	problems := shareProblems{}
+	problems := networkFolderProblems{}
 	problems.add(nodes, s.node.ID(), self.Shares)
 	for _, p := range table.Connected() {
 		reports.reported[p.From] = p.Workloads
@@ -654,10 +654,10 @@ func (s workloadsService) view() (*pb.WorkloadsView, error) {
 				return nil, err
 			}
 		}
-		out.Synced = copies.copiesOf(w.Name, out.GetFields().GetSynced(), nodeList)
+		out.ClusterCopies = copies.copiesOf(w.Name, out.GetFields().GetCluster(), nodeList)
 		view.Workloads = append(view.Workloads, out)
 	}
-	if view.Shares, err = sharesView(st, ws, nodes, problems); err != nil {
+	if view.NetworkFolders, err = networkFoldersView(st, ws, nodes, problems); err != nil {
 		return nil, err
 	}
 	return view, nil
@@ -902,12 +902,12 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 		Nodes:    f.GetNodes(),
 		Devices:  f.GetDevices(),
 		Local:    f.GetLocal(),
-		Synced:   f.GetSynced(),
+		Cluster:  f.GetCluster(),
 		KeepLogs: f.GetKeepLogs(),
 		Group:    f.GetGroup(),
 	}
-	for _, r := range f.GetRemote() {
-		fields.Remote = append(fields.Remote, quadlet.Remote{Share: r.GetShareId(), Path: r.GetPath(), ReadOnly: r.GetReadOnly()})
+	for _, r := range f.GetNetwork() {
+		fields.Network = append(fields.Network, quadlet.NetworkFolder{Share: r.GetNetworkFolderId(), Path: r.GetPath(), ReadOnly: r.GetReadOnly()})
 	}
 	if !f.GetAllNodes() {
 		switch f.GetFailover() {
@@ -949,12 +949,12 @@ func fileFromFields(f *pb.WorkloadFields, current []byte) ([]byte, error) {
 // fieldsMessage returns f, fields quadlet read from a file, as the API
 // reports them.
 func fieldsMessage(f quadlet.Fields) *pb.WorkloadFields {
-	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, Local: f.Local, Synced: f.Synced, KeepLogs: f.KeepLogs, Group: f.Group}
+	out := &pb.WorkloadFields{Image: f.Image, Command: f.Command, Copies: f.Copies, AllNodes: f.AllNodes, Nodes: f.Nodes, Failover: pb.Failover_FAILOVER_MOVE, Devices: f.Devices, Local: f.Local, Cluster: f.Cluster, KeepLogs: f.KeepLogs, Group: f.Group}
 	if f.Failover == quadlet.FailoverStay {
 		out.Failover = pb.Failover_FAILOVER_STAY
 	}
-	for _, r := range f.Remote {
-		out.Remote = append(out.Remote, &pb.RemoteFolder{ShareId: r.Share, Path: r.Path, ReadOnly: r.ReadOnly})
+	for _, r := range f.Network {
+		out.Network = append(out.Network, &pb.NetworkFolderUse{NetworkFolderId: r.Share, Path: r.Path, ReadOnly: r.ReadOnly})
 	}
 	for _, p := range f.Ports {
 		out.Ports = append(out.Ports, &pb.WorkloadPort{Host: uint32(p.Host), Container: uint32(p.Container), Protocol: p.Protocol})

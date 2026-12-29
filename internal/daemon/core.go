@@ -52,9 +52,9 @@
 //     and sweeping expired sessions;
 //   - placer.go: the leader's placer, which assigns each container's copies
 //     to nodes, and Move, which takes a waiting copy off its node;
-//   - synced.go: the Synced folders of containers: what this node tells
+//   - synced.go: the Cluster folders of containers: what this node tells
 //     its services of them, and the leader's pick of each copy in charge;
-//   - plannedmove.go: the moves of the charge of a leaving node's Synced
+//   - plannedmove.go: the moves of the charge of a leaving node's Cluster
 //     folders, before the leader removes it;
 //   - platforms.go: the leader's reads of the platforms of the containers'
 //     images, which the placer places them by;
@@ -480,7 +480,7 @@ type Core struct {
 	// outlast a role change.
 	shares *storage.ShareServer
 	// shareRouter is ShareService as the port serves it: shares, or, for a
-	// Synced folder's share, this node's services, which keep the copy in
+	// Cluster folder's share, this node's services, which keep the copy in
 	// charge of it.
 	shareRouter *shareRouter
 	// servicesURL is the services' port, Config.Services.URL, through
@@ -489,17 +489,17 @@ type Core struct {
 	// (routeToCopyInCharge).
 	servicesURL *url.URL
 	// systemOwners is the node whose copy of each system folder is in
-	// charge, by name, as the synced records this node took in last name
+	// charge, by name, as the cluster-folders records this node took in last name
 	// them (setSystemOwners): nil before the first.
 	systemOwners atomic.Pointer[map[string]uuid.UUID]
-	// synced is what this node's services last said of the copies of the
-	// Synced folders they keep (synced.go); syncedFeedDue wakes the feed
+	// clusterFeed is what this node's services last said of the copies of the
+	// Cluster folders they keep (synced.go); clusterFoldersFeedDue wakes the feed
 	// that tells them the folders, as a store change may change them
-	// (wakeSyncedFeed).
-	synced        *syncedFeed
-	syncedFeedDue chan struct{}
+	// (wakeClusterFoldersFeed).
+	clusterFeed           *clusterFoldersFeed
+	clusterFoldersFeedDue chan struct{}
 	// ownAddr is the address this node's storage-client reaches its port
-	// at, for a Synced folder whose copy in charge is here: set as the
+	// at, for a Cluster folder whose copy in charge is here: set as the
 	// port first listens (setPortAddr).
 	ownAddr atomic.Pointer[string]
 	// shareFolders checks the folders of the shares on this node once a
@@ -552,30 +552,30 @@ func NewCore(cfg Config) (*Core, error) {
 			Battery:  cfg.Facts.GetBattery(),
 			Wired:    cfg.Facts.GetWired(),
 		}),
-		viewChanged:       make(chan struct{}, 1),
-		roleDue:           make(chan struct{}, 1),
-		refusals:          make(chan uuid.UUID, 1),
-		leaving:           make(chan error, 1),
-		housekeepingDue:   make(chan struct{}, 1),
-		placerDue:         make(chan struct{}, 1),
-		platformReaderDue: make(chan struct{}, 1),
-		sealDue:           make(chan struct{}, 1),
-		syncedFeedDue:     make(chan struct{}, 1),
-		gitPort:           newPortSetting(),
-		pullsPort:         newPortSetting(),
-		servicesDue:       make(chan struct{}, 1),
-		gitSlots:          make(chan struct{}, maxGitConnections),
-		listening:         newEvent(),
-		sampled:           newEvent(),
-		devicesRead:       newEvent(),
-		samples:           failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
-		unreadable:        newUnreadableLog(cfg.Log),
-		keyFailures:       failurelog.New[string](cfg.Log, slog.LevelError, "data_key"),
-		ownRecord:         failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
-		promotions:        failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
-		renewals:          failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
-		placements:        failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
-		deviceReads:       failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
+		viewChanged:           make(chan struct{}, 1),
+		roleDue:               make(chan struct{}, 1),
+		refusals:              make(chan uuid.UUID, 1),
+		leaving:               make(chan error, 1),
+		housekeepingDue:       make(chan struct{}, 1),
+		placerDue:             make(chan struct{}, 1),
+		platformReaderDue:     make(chan struct{}, 1),
+		sealDue:               make(chan struct{}, 1),
+		clusterFoldersFeedDue: make(chan struct{}, 1),
+		gitPort:               newPortSetting(),
+		pullsPort:             newPortSetting(),
+		servicesDue:           make(chan struct{}, 1),
+		gitSlots:              make(chan struct{}, maxGitConnections),
+		listening:             newEvent(),
+		sampled:               newEvent(),
+		devicesRead:           newEvent(),
+		samples:               failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
+		unreadable:            newUnreadableLog(cfg.Log),
+		keyFailures:           failurelog.New[string](cfg.Log, slog.LevelError, "data_key"),
+		ownRecord:             failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		promotions:            failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		renewals:              failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
+		placements:            failurelog.New[struct{}](cfg.Log, slog.LevelError, ""),
+		deviceReads:           failurelog.New[struct{}](cfg.Log, slog.LevelWarn, ""),
 	}
 	c.folders = newFolderStorage(c)
 	// Only a node that may lead has a folder checked, as a share is saved.
@@ -584,7 +584,7 @@ func NewCore(cfg Config) (*Core, error) {
 	if c.servicesURL, err = url.Parse(cfg.Services.URL()); err != nil {
 		return nil, fmt.Errorf("daemon: the services' URL, %q: %w", cfg.Services.URL(), err)
 	}
-	c.synced = newSyncedFeed(c)
+	c.clusterFeed = newClusterFoldersFeed(c)
 	c.shareFolders = newShareFolders(c)
 	c.secretValues = newSecretValues(c, cfg.Log)
 	c.reconciler = workload.NewReconciler(cfg.Engine, c.folders, c.secretValues, cfg.Clock, cfg.Log)

@@ -166,11 +166,11 @@ func logRecordPath(logDir, name string) string { return filepath.Join(logDir, na
 //
 // The storage-client mounts the container's folders, in runDir: each Local
 // folder is bound from its own mount point (nodefiles.MountPoint), and each
-// Remote folder from its share's mount point (nodefiles.ShareMountPoint),
+// Network folder from its share's mount point (nodefiles.ShareMountPoint),
 // which every container on the node that uses the share binds, read-only for
 // a read-only folder: no container may add the capability to remount it
-// writable (quadlet.Allow). Each Synced folder is a share of its own
-// (records.SyncedShareID), which the client mounts from its copy in charge.
+// writable (quadlet.Allow). Each Cluster folder is a share of its own
+// (records.ClusterShareID), which the client mounts from its copy in charge.
 // A container with folders is bound to the storage-client's unit, and starts
 // after it: a client that stops stops the container first. A restart job of
 // the client's unit would restart the container too, so the engine stops and
@@ -215,15 +215,15 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 	for _, p := range s.Local {
 		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.MountPoint(runDir, name, p)+":"+p)
 	}
-	for _, r := range s.Remote {
+	for _, r := range s.Network {
 		volume := nodefiles.ShareMountPoint(runDir, r.Share) + ":" + r.Path
 		if r.ReadOnly {
 			volume += ":ro"
 		}
 		file = quadlet.WithLine(file, "Container", "Volume", volume)
 	}
-	for _, p := range s.Synced {
-		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.ShareMountPoint(runDir, records.SyncedShareID(name, p).String())+":"+p)
+	for _, p := range s.Cluster {
+		file = quadlet.WithLine(file, "Container", "Volume", nodefiles.ShareMountPoint(runDir, records.ClusterShareID(name, p).String())+":"+p)
 	}
 	if len(s.Folders()) > 0 {
 		file = quadlet.WithLine(file, "Unit", "BindsTo", storageUnitName)
@@ -302,13 +302,13 @@ func deviceUserNS(h uint32) string {
 	return fmt.Sprintf("auto:size=%d,gidmapping=%d:%d:1", containerIDs, devices.G, h)
 }
 
-// fileNeeds says what the file of the container name in dir needs that
-// only the node's list gives, and whose network it uses: folders, if it binds the container to the
-// storage-client's unit, as render does for one with folders, and secrets,
-// if it names any, or has secret files, whose folder render has systemd
-// make: secret-file asks the daemon, which answers only once it has the
-// list. A missing file needs nothing; one Homestead did not
-// write is a foreignFileError, and not read.
+// fileNeeds says what the file of the container name in dir needs that only the
+// node's list gives, and whose network it uses: folders, if it binds the
+// container to the storage-client's unit, as render does for one with folders,
+// and secrets, if it names any, or has secret files, whose folder render has
+// systemd make: secret-file asks the daemon, which answers only once it has the
+// list. A missing file needs nothing; one Homestead did not write is a
+// foreignFileError, and not read.
 func fileNeeds(dir, name string) (workload.Needs, error) {
 	file, err := readOwnFile(dir, name)
 	if err != nil {

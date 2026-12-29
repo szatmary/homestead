@@ -21,16 +21,16 @@ import (
 
 // recipeFiles returns the recipes' folder of a node in charge of it, as the
 // services open it: a real copy, with no other to reach.
-func recipeFiles(t *testing.T) syncedFiles {
+func recipeFiles(t *testing.T) clusterFiles {
 	t.Helper()
-	s := newSynced(t.TempDir(), "127.0.0.1:0", http.DefaultClient, slog.New(slog.DiscardHandler))
+	s := newClusterFolders(t.TempDir(), "127.0.0.1:0", http.DefaultClient, slog.New(slog.DiscardHandler))
 	t.Cleanup(s.close)
 	self := uuid.New()
-	req := &pb.SetSyncedRequest{SelfNode: self.String(), Folders: []*pb.ServicesSynced{recipesFolder(self, 1)}}
+	req := &pb.SetClusterFoldersRequest{SelfNode: self.String(), Folders: []*pb.ServicesClusterFolder{recipesFolder(self, 1)}}
 	if err := s.set(req); err != nil {
 		t.Fatal(err)
 	}
-	var files syncedFiles
+	var files clusterFiles
 	eventually(t, "the recipes' folder is open", func() (open bool) {
 		var err error
 		files, err = folderInCharge(s, recipesKey, "recipes")

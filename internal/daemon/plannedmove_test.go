@@ -16,7 +16,7 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 )
 
-// leavingOwner is db, with the Synced folder /data, whose copy in charge is
+// leavingOwner is db, with the Cluster folder /data, whose copy in charge is
 // owner's, a connected leader-eligible node's, which started in charge at
 // generation 1; others are the other leader-eligible nodes, connected,
 // whose copies hold owner's log. The leader's services report no copy: it
@@ -38,10 +38,10 @@ func newLeavingOwner(t *testing.T, names ...string) *leavingOwner {
 		nodes = append(nodes, addLeaderEligible(t, m.core, name))
 	}
 	m.owner, m.others = nodes[0], nodes[1:]
-	writeWorkload(t, m.core, "db", containerFile(busybox, "Copies=1", "Synced=/data"))
-	writeSynced(t, m.core, records.Synced{Name: "db", Owner: m.owner, Generation: 1})
+	writeWorkload(t, m.core, "db", containerFile(busybox, "Copies=1", "ClusterFolder=/data"))
+	writeClusterFolders(t, m.core, records.ClusterFolders{Name: "db", Owner: m.owner, Generation: 1})
 	for _, f := range records.SystemFolders {
-		writeSynced(t, m.core, records.Synced{Name: f.Name, Owner: m.core.ID(), Generation: 1})
+		writeClusterFolders(t, m.core, records.ClusterFolders{Name: f.Name, Owner: m.core.ID(), Generation: 1})
 	}
 	for _, id := range nodes {
 		hearCopies(m.core, m.fake, id, m.inCharge(m.owner, 1))
@@ -63,13 +63,13 @@ func (m *leavingOwner) remove(id uuid.UUID, force bool) <-chan error {
 	return done
 }
 
-// moveOff has core move the charge of the Synced folders whose copy in
+// moveOff has core move the charge of the Cluster folders whose copy in
 // charge is node id's off it, as a node that leaves asks first
-// (MoveSyncedOff), in the background: the answer comes on the channel
+// (MoveClusterFoldersOff), in the background: the answer comes on the channel
 // returned.
 func (m *leavingOwner) moveOff(id uuid.UUID) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- m.core.MoveSyncedOff(context.Background(), id) }()
+	go func() { done <- m.core.MoveClusterFoldersOff(context.Background(), id) }()
 	return done
 }
 
@@ -112,7 +112,7 @@ func (m *leavingOwner) stateOf(t *testing.T, id uuid.UUID) pb.NodeState {
 	return n.GetState()
 }
 
-// Removing a connected node moves the charge of the Synced folders whose
+// Removing a connected node moves the charge of the Cluster folders whose
 // copy in charge is its own first: the new copy in charge takes the
 // leaving node's last calls from it, as the node isn't removed until the
 // new copy in charge has started.
@@ -121,7 +121,7 @@ func TestRemovingAConnectedNodeMovesItsChargeFirst(t *testing.T) {
 	to := m.others[0]
 	done := m.remove(m.owner, false)
 	moved := time.After(patience)
-	for syncedOf(t, m.core, "db").Owner != to {
+	for clusterFoldersOf(t, m.core, "db").Owner != to {
 		select {
 		case err := <-done:
 			t.Fatalf("the removal returned %v before db's charge moved", err)
@@ -130,8 +130,8 @@ func TestRemovingAConnectedNodeMovesItsChargeFirst(t *testing.T) {
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
-	if r, want := syncedOf(t, m.core, "db"), (records.Synced{Name: "db", Owner: to, Generation: 2, Previous: m.owner}); r != want {
-		t.Fatalf("the synced record is %+v, want %+v", r, want)
+	if r, want := clusterFoldersOf(t, m.core, "db"), (records.ClusterFolders{Name: "db", Owner: to, Generation: 2, Previous: m.owner}); r != want {
+		t.Fatalf("the cluster-folders record is %+v, want %+v", r, want)
 	}
 	if f := toldFolder(t, m.core, "db"); f.GetPrevious() != m.owner.String() || f.GetPreviousGone() {
 		t.Fatalf("the services are told %v, want the new copy in charge to take the leaving node's calls", f)
@@ -232,8 +232,8 @@ func TestARetryWaitsForAMoveThatDidntFinishInTime(t *testing.T) {
 			if want := "db didn't start on " + m.core.nodeLabel(to); !errors.Is(err, join.ErrNotMoved) || !strings.Contains(err.Error(), want) {
 				t.Fatalf("the first try = %v, want join.ErrNotMoved, saying %q", err, want)
 			}
-			if r, want := syncedOf(t, m.core, "db"), (records.Synced{Name: "db", Owner: to, Generation: 2, Previous: m.owner}); r != want {
-				t.Fatalf("the synced record is %+v after the first try, want %+v", r, want)
+			if r, want := clusterFoldersOf(t, m.core, "db"), (records.ClusterFolders{Name: "db", Owner: to, Generation: 2, Previous: m.owner}); r != want {
+				t.Fatalf("the cluster-folders record is %+v after the first try, want %+v", r, want)
 			}
 			hear(m.core, m.fake, m.owner)
 			done := tc.retry(m)
@@ -267,7 +267,7 @@ func TestARetryWaitsForAMoveThatDidntFinishInTime(t *testing.T) {
 func TestRemovalDoesntWaitForAMoveThatStarted(t *testing.T) {
 	m := newLeavingOwner(t, "hub1", "nuc-office")
 	to := m.others[0]
-	writeSynced(t, m.core, records.Synced{Name: "db", Owner: to, Generation: 2, Previous: m.owner})
+	writeClusterFolders(t, m.core, records.ClusterFolders{Name: "db", Owner: to, Generation: 2, Previous: m.owner})
 	hearCopies(m.core, m.fake, to, m.inCharge(to, 2))
 	select {
 	case err := <-m.remove(m.owner, false):
@@ -283,7 +283,7 @@ func TestRemovalDoesntWaitForAMoveThatStarted(t *testing.T) {
 }
 
 // A node that isn't connected is removed at once: the charge of its
-// Synced folders moves after, as from any node gone, to a copy that holds
+// Cluster folders moves after, as from any node gone, to a copy that holds
 // its log, which names it as the copy in charge before.
 func TestRemovingADisconnectedNodeDoesntWait(t *testing.T) {
 	m := newLeavingOwner(t, "hub1", "nuc-office")
@@ -302,11 +302,11 @@ func TestRemovingADisconnectedNodeDoesntWait(t *testing.T) {
 	if got := m.stateOf(t, m.owner); got != pb.NodeState_NODE_STATE_REMOVED {
 		t.Errorf("the node is %v, want REMOVED", got)
 	}
-	if got := syncedOf(t, m.core, "db").Owner; got != m.owner {
+	if got := clusterFoldersOf(t, m.core, "db").Owner; got != m.owner {
 		t.Errorf("db's copy in charge is %v after the removal, want it left to the next pass", got)
 	}
 	placeNow(t, m.core)
-	if r, want := syncedOf(t, m.core, "db"), (records.Synced{Name: "db", Owner: m.others[0], Generation: 2, Previous: m.owner}); r != want {
-		t.Errorf("after the next pass, the synced record is %+v, want %+v", r, want)
+	if r, want := clusterFoldersOf(t, m.core, "db"), (records.ClusterFolders{Name: "db", Owner: m.others[0], Generation: 2, Previous: m.owner}); r != want {
+		t.Errorf("after the next pass, the cluster-folders record is %+v, want %+v", r, want)
 	}
 }

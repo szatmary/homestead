@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/storage.proto.
  */
 export const file_homestead_v1_storage: GenFile = /*@__PURE__*/
-  fileDesc("Chpob21lc3RlYWQvdjEvc3RvcmFnZS5wcm90bxIMaG9tZXN0ZWFkLnYxIpQCCg9GaWxlQ2FsbFJlcXVlc3QSIAoCb3AYASABKA4yFC5ob21lc3RlYWQudjEuRmlsZU9wEgwKBHBhdGgYAiABKAkSEAoIbmV3X3BhdGgYAyABKAkSDgoGdGFyZ2V0GAQgASgJEg4KBmhhbmRsZRgFIAEoBBIqCgVmbGFncxgGIAEoCzIbLmhvbWVzdGVhZC52MS5GaWxlT3BlbkZsYWdzEgwKBG1vZGUYByABKA0SDQoFdW1hc2sYDCABKA0SDgoGb2Zmc2V0GAggASgDEgwKBHNpemUYCSABKA0SDAoEZGF0YRgKIAEoDBIqCgdzZXRhdHRyGAsgASgLMhkuaG9tZXN0ZWFkLnYxLkZpbGVTZXRhdHRyIlgKCE1pcnJvck9wEhIKCmdlbmVyYXRpb24YASABKAQSCwoDc2VxGAIgASgEEisKBGNhbGwYAyABKAsyHS5ob21lc3RlYWQudjEuRmlsZUNhbGxSZXF1ZXN0InAKDUZpbGVPcGVuRmxhZ3MSDQoFd3JpdGUYASABKAgSEAoIdHJ1bmNhdGUYAiABKAgSEQoJZXhjbHVzaXZlGAMgASgIEgwKBHN5bmMYBCABKAgSDQoFZHN5bmMYBSABKAgSDgoGYXBwZW5kGAYgASgIIqkBCgtGaWxlU2V0YXR0chIRCgRtb2RlGAEgASgNSACIAQESEQoEc2l6ZRgCIAEoBEgBiAEBEhwKD2F0aW1lX3VuaXhfbmFubxgDIAEoA0gCiAEBEhwKD210aW1lX3VuaXhfbmFubxgEIAEoA0gDiAEBQgcKBV9tb2RlQgcKBV9zaXplQhIKEF9hdGltZV91bml4X25hbm9CEgoQX210aW1lX3VuaXhfbmFubyLuAQoQRmlsZUNhbGxSZXNwb25zZRINCgVlcnJubxgBIAEoDRIkCgRhdHRyGAIgASgLMhYuaG9tZXN0ZWFkLnYxLkZpbGVBdHRyEg4KBmhhbmRsZRgDIAEoBBIPCgd3cml0dGVuGAQgASgNEgwKBGRhdGEYBSABKAwSKwoHZW50cmllcxgGIAMoCzIaLmhvbWVzdGVhZC52MS5GaWxlRGlyRW50cnkSDgoGdGFyZ2V0GAcgASgJEigKBnN0YXRmcxgIIAEoCzIYLmhvbWVzdGVhZC52MS5GaWxlU3RhdGZzEg8KB2ZpbGVfaWQYCSABKAwinQEKCEZpbGVBdHRyEgsKA2lubxgBIAEoBBIMCgRzaXplGAIgASgEEg4KBmJsb2NrcxgDIAEoBBIMCgRtb2RlGAQgASgNEg0KBW5saW5rGAUgASgNEhcKD2F0aW1lX3VuaXhfbmFubxgGIAEoAxIXCg9tdGltZV91bml4X25hbm8YByABKAMSFwoPY3RpbWVfdW5peF9uYW5vGAggASgDIl0KDEZpbGVEaXJFbnRyeRIMCgRuYW1lGAEgASgJEiQKBGF0dHIYAyABKAsyFi5ob21lc3RlYWQudjEuRmlsZUF0dHISDQoFZXJybm8YBCABKA1KBAgCEANSBG1vZGUiigEKCkZpbGVTdGF0ZnMSDgoGYmxvY2tzGAEgASgEEg0KBWJmcmVlGAIgASgEEg4KBmJhdmFpbBgDIAEoBBINCgVmaWxlcxgEIAEoBBINCgVmZnJlZRgFIAEoBBINCgVic2l6ZRgGIAEoDRIQCghuYW1lX2xlbhgHIAEoDRIOCgZmcnNpemUYCCABKA0iRwoSU2hhcmVGb2xkZXJSZWZ1c2FsEjEKB3Byb2JsZW0YASABKA4yIC5ob21lc3RlYWQudjEuU2hhcmVGb2xkZXJQcm9ibGVtIisKF1NoYXJlU2VydmljZU9wZW5SZXF1ZXN0EhAKCHNoYXJlX2lkGAEgASgJIjwKGFNoYXJlU2VydmljZU9wZW5SZXNwb25zZRIPCgdzZXNzaW9uGAEgASgJEg8KB3NlcnZpbmcYAiABKAkioQEKF1NoYXJlU2VydmljZUNhbGxSZXF1ZXN0EhAKCHNoYXJlX2lkGAEgASgJEg8KB3Nlc3Npb24YAiABKAkSKwoEY2FsbBgDIAEoCzIdLmhvbWVzdGVhZC52MS5GaWxlQ2FsbFJlcXVlc3QSDgoGbnVtYmVyGAQgASgEEhAKCGF3YWl0aW5nGAYgAygESgQIBRAGUg5hbnN3ZXJlZF9iZWxvdyJKChhTaGFyZVNlcnZpY2VDYWxsUmVzcG9uc2USLgoGcmVzdWx0GAEgASgLMh4uaG9tZXN0ZWFkLnYxLkZpbGVDYWxsUmVzcG9uc2UiEgoQU2hhcmVDYWxsTm90U2VudCJBChxTaGFyZVNlcnZpY2VBd2FpdFN0b3BSZXF1ZXN0EhAKCHNoYXJlX2lkGAEgASgJEg8KB3Nlc3Npb24YAiABKAkiYwodU2hhcmVTZXJ2aWNlQXdhaXRTdG9wUmVzcG9uc2USMQoHYW5zd2VycxgBIAMoCzIgLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VBbnN3ZXISDwoHcnVubmluZxgCIAMoBCJUChJTaGFyZVNlcnZpY2VBbnN3ZXISDgoGbnVtYmVyGAEgASgEEi4KBnJlc3VsdBgCIAEoCzIeLmhvbWVzdGVhZC52MS5GaWxlQ2FsbFJlc3BvbnNlIj0KGFNoYXJlU2VydmljZUNsb3NlUmVxdWVzdBIQCghzaGFyZV9pZBgBIAEoCRIPCgdzZXNzaW9uGAIgASgJIhsKGVNoYXJlU2VydmljZUNsb3NlUmVzcG9uc2UiOQoYU2hhcmVTZXJ2aWNlQ2hlY2tSZXF1ZXN0EgwKBHBhdGgYASABKAlKBAgCEANSCXJlYWRfb25seSIbChlTaGFyZVNlcnZpY2VDaGVja1Jlc3BvbnNlIikKGVNoYXJlU2VydmljZUJyb3dzZVJlcXVlc3QSDAoEcGF0aBgBIAEoCSLXAQoaU2hhcmVTZXJ2aWNlQnJvd3NlUmVzcG9uc2USMgoIdW5saXN0ZWQYASABKA4yIC5ob21lc3RlYWQudjEuU2hhcmVGb2xkZXJQcm9ibGVtEjEKB3Byb2JsZW0YAiABKA4yIC5ob21lc3RlYWQudjEuU2hhcmVGb2xkZXJQcm9ibGVtEhIKCmNhbnRfd3JpdGUYBSABKAgSMAoHZm9sZGVycxgDIAMoCzIfLmhvbWVzdGVhZC52MS5TaGFyZUJyb3dzZUZvbGRlchIMCgRtb3JlGAQgASgIInoKEVNoYXJlQnJvd3NlRm9sZGVyEgwKBG5hbWUYASABKAkSMQoHcHJvYmxlbRgCIAEoDjIgLmhvbWVzdGVhZC52MS5TaGFyZUZvbGRlclByb2JsZW0SEgoKY2FudF93cml0ZRgEIAEoCBIQCghjYW5fb3BlbhgDIAEoCCKeAQoMU3RvcmFnZVNoYXJlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHbm9kZV9pZBgDIAEoCRIRCglub2RlX25hbWUYBCABKAkSEAoGZm9sZGVyGAUgASgJSAASEQoHYWRkcmVzcxgGIAEoCUgAEhEKCXJlYWRfb25seRgHIAEoCBISCgpnZW5lcmF0aW9uGAggASgEQgQKAmF0IpABCgpNaXJyb3JIb2xkEhAKCG93bmVyX2lkGAEgASgJEhIKCmdlbmVyYXRpb24YAiABKAQSDgoGbG9nX2lkGAMgASgMEhIKCmxvZ19udW1iZXIYBCABKAQSCwoDc2VxGAUgASgEEisKB2hhbmRsZXMYBiADKAsyGi5ob21lc3RlYWQudjEuTWlycm9ySGFuZGxlIjsKDE1pcnJvckhhbmRsZRIOCgZoYW5kbGUYASABKAQSCwoDaW5vGAIgASgEEg4KBmFwcGVuZBgDIAEoCCJtCgtNaXJyb3JFbnRyeRIMCgRwYXRoGAEgASgJEgwKBG1vZGUYAiABKA0SDAoEc2l6ZRgDIAEoBBIXCg9tdGltZV91bml4X25hbm8YBCABKAMSDgoGdGFyZ2V0GAUgASgJEgsKA2lubxgGIAEoBCIjCiFTdG9yYWdlQ2xpZW50U2VydmljZVN0YXR1c1JlcXVlc3QiaAoiU3RvcmFnZUNsaWVudFNlcnZpY2VTdGF0dXNSZXNwb25zZRIwCgZtb3VudHMYASADKAsyIC5ob21lc3RlYWQudjEuU3RvcmFnZU1vdW50U3RhdHVzEhAKCHJldmlzaW9uGAIgASgNIk0KH1N0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1JlcXVlc3QSKgoGbW91bnRzGAEgAygLMhouaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudCJmCiBTdG9yYWdlQ2xpZW50U2VydmljZVN5bmNSZXNwb25zZRIwCgZtb3VudHMYASADKAsyIC5ob21lc3RlYWQudjEuU3RvcmFnZU1vdW50U3RhdHVzEhAKCHJldmlzaW9uGAIgASgNIpABCgxTdG9yYWdlTW91bnQSEQoJY29udGFpbmVyGAEgASgJEg0KBWxvY2FsGAIgAygJEisKBnJlbW90ZRgDIAMoCzIbLmhvbWVzdGVhZC52MS5TdG9yYWdlUmVtb3RlEisKBnN5bmNlZBgFIAMoCzIbLmhvbWVzdGVhZC52MS5TdG9yYWdlUmVtb3RlSgQIBBAFIrgBCg1TdG9yYWdlU3luY2VkEg0KBXBhdGhzGAEgAygJEhIKCmdlbmVyYXRpb24YAiABKAQSLAoHbWlycm9ycxgDIAMoCzIbLmhvbWVzdGVhZC52MS5TdG9yYWdlTWlycm9yEhAKCG93bmVyX2lkGAQgASgJEi0KCHByZXZpb3VzGAUgASgLMhsuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNaXJyb3ISFQoNcHJldmlvdXNfZ29uZRgGIAEoCCJECg1TdG9yYWdlTWlycm9yEg8KB25vZGVfaWQYASABKAkSDwoHYWRkcmVzcxgCIAEoCRIRCglub2RlX25hbWUYAyABKAkibwoVU3RvcmFnZVN5bmNlZFBvc2l0aW9uEgwKBHBhdGgYASABKAkSEgoKZ2VuZXJhdGlvbhgCIAEoBBIMCgRsYXN0GAMgASgEEhIKCm5vdF9zeW5jZWQYBCABKAgSEgoKbG9nX251bWJlchgFIAEoBCJfCg1TdG9yYWdlUmVtb3RlEgwKBHBhdGgYASABKAkSKQoFc2hhcmUYBCABKAsyGi5ob21lc3RlYWQudjEuU3RvcmFnZVNoYXJlSgQIAhADSgQIAxAEUglzdWJmb2xkZXIiOAoTU3RvcmFnZVNoYXJlUHJvYmxlbRIQCghzaGFyZV9pZBgBIAEoCRIPCgdwcm9ibGVtGAIgASgJItkBChJTdG9yYWdlTW91bnRTdGF0dXMSEQoJY29udGFpbmVyGAEgASgJEi4KBXN0YXRlGAIgASgOMh8uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudFN0YXRlEg4KBmRldGFpbBgDIAEoCRIvCgtyZWFkeV9zaW5jZRgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMQoGc2hhcmVzGAUgAygLMiEuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTaGFyZVByb2JsZW1KBAgGEAdSBnN5bmNlZCqGAwoGRmlsZU9wEhcKE0ZJTEVfT1BfVU5TUEVDSUZJRUQQABIRCg1GSUxFX09QX0xTVEFUEAESEQoNRklMRV9PUF9GU1RBVBACEhMKD0ZJTEVfT1BfU0VUQVRUUhADEhMKD0ZJTEVfT1BfUkVBRERJUhAEEhAKDEZJTEVfT1BfT1BFThAFEhIKDkZJTEVfT1BfQ1JFQVRFEAYSEAoMRklMRV9PUF9SRUFEEAcSEQoNRklMRV9PUF9XUklURRAIEhEKDUZJTEVfT1BfRlNZTkMQCRIUChBGSUxFX09QX0ZTWU5DRElSEAoSEwoPRklMRV9PUF9SRUxFQVNFEAsSEQoNRklMRV9PUF9NS0RJUhAMEhIKDkZJTEVfT1BfUkVNT1ZFEA0SEgoORklMRV9PUF9SRU5BTUUQDhIQCgxGSUxFX09QX0xJTksQDxITCg9GSUxFX09QX1NZTUxJTksQEBIUChBGSUxFX09QX1JFQURMSU5LEBESEgoORklMRV9PUF9TVEFURlMQEiq9AgoSU2hhcmVGb2xkZXJQcm9ibGVtEiQKIFNIQVJFX0ZPTERFUl9QUk9CTEVNX1VOU1BFQ0lGSUVEEAASIAocU0hBUkVfRk9MREVSX1BST0JMRU1fTUlTU0lORxABEiUKIVNIQVJFX0ZPTERFUl9QUk9CTEVNX05PVF9BX0ZPTERFUhACEiIKHlNIQVJFX0ZPTERFUl9QUk9CTEVNX0NBTlRfUkVBRBADEiMKH1NIQVJFX0ZPTERFUl9QUk9CTEVNX0NBTlRfV1JJVEUQBBIiCh5TSEFSRV9GT0xERVJfUFJPQkxFTV9IT01FU1RFQUQQBRIgChxTSEFSRV9GT0xERVJfUFJPQkxFTV9ERVZJQ0VTEAYSKQolU0hBUkVfRk9MREVSX1BST0JMRU1fRlVMTF9ESVNLX0FDQ0VTUxAHKrsBChFTdG9yYWdlTW91bnRTdGF0ZRIjCh9TVE9SQUdFX01PVU5UX1NUQVRFX1VOU1BFQ0lGSUVEEAASHQoZU1RPUkFHRV9NT1VOVF9TVEFURV9SRUFEWRABEh8KG1NUT1JBR0VfTU9VTlRfU1RBVEVfUEVORElORxACEh4KGlNUT1JBR0VfTU9VTlRfU1RBVEVfRkFJTEVEEAMSIQodU1RPUkFHRV9NT1VOVF9TVEFURV9SRUxFQVNJTkcQBDKzBAoMU2hhcmVTZXJ2aWNlElUKBE9wZW4SJS5ob21lc3RlYWQudjEuU2hhcmVTZXJ2aWNlT3BlblJlcXVlc3QaJi5ob21lc3RlYWQudjEuU2hhcmVTZXJ2aWNlT3BlblJlc3BvbnNlElUKBENhbGwSJS5ob21lc3RlYWQudjEuU2hhcmVTZXJ2aWNlQ2FsbFJlcXVlc3QaJi5ob21lc3RlYWQudjEuU2hhcmVTZXJ2aWNlQ2FsbFJlc3BvbnNlEmQKCUF3YWl0U3RvcBIqLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VBd2FpdFN0b3BSZXF1ZXN0GisuaG9tZXN0ZWFkLnYxLlNoYXJlU2VydmljZUF3YWl0U3RvcFJlc3BvbnNlElgKBUNoZWNrEiYuaG9tZXN0ZWFkLnYxLlNoYXJlU2VydmljZUNoZWNrUmVxdWVzdBonLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VDaGVja1Jlc3BvbnNlElsKBkJyb3dzZRInLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VCcm93c2VSZXF1ZXN0GiguaG9tZXN0ZWFkLnYxLlNoYXJlU2VydmljZUJyb3dzZVJlc3BvbnNlElgKBUNsb3NlEiYuaG9tZXN0ZWFkLnYxLlNoYXJlU2VydmljZUNsb3NlUmVxdWVzdBonLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VDbG9zZVJlc3BvbnNlMuoBChRTdG9yYWdlQ2xpZW50U2VydmljZRJlCgRTeW5jEi0uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1JlcXVlc3QaLi5ob21lc3RlYWQudjEuU3RvcmFnZUNsaWVudFNlcnZpY2VTeW5jUmVzcG9uc2USawoGU3RhdHVzEi8uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VDbGllbnRTZXJ2aWNlU3RhdHVzUmVxdWVzdBowLmhvbWVzdGVhZC52MS5TdG9yYWdlQ2xpZW50U2VydmljZVN0YXR1c1Jlc3BvbnNlQq0BChBjb20uaG9tZXN0ZWFkLnYxQgxTdG9yYWdlUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_timestamp]);
+  fileDesc("Chpob21lc3RlYWQvdjEvc3RvcmFnZS5wcm90bxIMaG9tZXN0ZWFkLnYxIpQCCg9GaWxlQ2FsbFJlcXVlc3QSIAoCb3AYASABKA4yFC5ob21lc3RlYWQudjEuRmlsZU9wEgwKBHBhdGgYAiABKAkSEAoIbmV3X3BhdGgYAyABKAkSDgoGdGFyZ2V0GAQgASgJEg4KBmhhbmRsZRgFIAEoBBIqCgVmbGFncxgGIAEoCzIbLmhvbWVzdGVhZC52MS5GaWxlT3BlbkZsYWdzEgwKBG1vZGUYByABKA0SDQoFdW1hc2sYDCABKA0SDgoGb2Zmc2V0GAggASgDEgwKBHNpemUYCSABKA0SDAoEZGF0YRgKIAEoDBIqCgdzZXRhdHRyGAsgASgLMhkuaG9tZXN0ZWFkLnYxLkZpbGVTZXRhdHRyIlgKCE1pcnJvck9wEhIKCmdlbmVyYXRpb24YASABKAQSCwoDc2VxGAIgASgEEisKBGNhbGwYAyABKAsyHS5ob21lc3RlYWQudjEuRmlsZUNhbGxSZXF1ZXN0InAKDUZpbGVPcGVuRmxhZ3MSDQoFd3JpdGUYASABKAgSEAoIdHJ1bmNhdGUYAiABKAgSEQoJZXhjbHVzaXZlGAMgASgIEgwKBHN5bmMYBCABKAgSDQoFZHN5bmMYBSABKAgSDgoGYXBwZW5kGAYgASgIIqkBCgtGaWxlU2V0YXR0chIRCgRtb2RlGAEgASgNSACIAQESEQoEc2l6ZRgCIAEoBEgBiAEBEhwKD2F0aW1lX3VuaXhfbmFubxgDIAEoA0gCiAEBEhwKD210aW1lX3VuaXhfbmFubxgEIAEoA0gDiAEBQgcKBV9tb2RlQgcKBV9zaXplQhIKEF9hdGltZV91bml4X25hbm9CEgoQX210aW1lX3VuaXhfbmFubyLuAQoQRmlsZUNhbGxSZXNwb25zZRINCgVlcnJubxgBIAEoDRIkCgRhdHRyGAIgASgLMhYuaG9tZXN0ZWFkLnYxLkZpbGVBdHRyEg4KBmhhbmRsZRgDIAEoBBIPCgd3cml0dGVuGAQgASgNEgwKBGRhdGEYBSABKAwSKwoHZW50cmllcxgGIAMoCzIaLmhvbWVzdGVhZC52MS5GaWxlRGlyRW50cnkSDgoGdGFyZ2V0GAcgASgJEigKBnN0YXRmcxgIIAEoCzIYLmhvbWVzdGVhZC52MS5GaWxlU3RhdGZzEg8KB2ZpbGVfaWQYCSABKAwinQEKCEZpbGVBdHRyEgsKA2lubxgBIAEoBBIMCgRzaXplGAIgASgEEg4KBmJsb2NrcxgDIAEoBBIMCgRtb2RlGAQgASgNEg0KBW5saW5rGAUgASgNEhcKD2F0aW1lX3VuaXhfbmFubxgGIAEoAxIXCg9tdGltZV91bml4X25hbm8YByABKAMSFwoPY3RpbWVfdW5peF9uYW5vGAggASgDIl0KDEZpbGVEaXJFbnRyeRIMCgRuYW1lGAEgASgJEiQKBGF0dHIYAyABKAsyFi5ob21lc3RlYWQudjEuRmlsZUF0dHISDQoFZXJybm8YBCABKA1KBAgCEANSBG1vZGUiigEKCkZpbGVTdGF0ZnMSDgoGYmxvY2tzGAEgASgEEg0KBWJmcmVlGAIgASgEEg4KBmJhdmFpbBgDIAEoBBINCgVmaWxlcxgEIAEoBBINCgVmZnJlZRgFIAEoBBINCgVic2l6ZRgGIAEoDRIQCghuYW1lX2xlbhgHIAEoDRIOCgZmcnNpemUYCCABKA0iRwoSU2hhcmVGb2xkZXJSZWZ1c2FsEjEKB3Byb2JsZW0YASABKA4yIC5ob21lc3RlYWQudjEuU2hhcmVGb2xkZXJQcm9ibGVtIisKF1NoYXJlU2VydmljZU9wZW5SZXF1ZXN0EhAKCHNoYXJlX2lkGAEgASgJIjwKGFNoYXJlU2VydmljZU9wZW5SZXNwb25zZRIPCgdzZXNzaW9uGAEgASgJEg8KB3NlcnZpbmcYAiABKAkioQEKF1NoYXJlU2VydmljZUNhbGxSZXF1ZXN0EhAKCHNoYXJlX2lkGAEgASgJEg8KB3Nlc3Npb24YAiABKAkSKwoEY2FsbBgDIAEoCzIdLmhvbWVzdGVhZC52MS5GaWxlQ2FsbFJlcXVlc3QSDgoGbnVtYmVyGAQgASgEEhAKCGF3YWl0aW5nGAYgAygESgQIBRAGUg5hbnN3ZXJlZF9iZWxvdyJKChhTaGFyZVNlcnZpY2VDYWxsUmVzcG9uc2USLgoGcmVzdWx0GAEgASgLMh4uaG9tZXN0ZWFkLnYxLkZpbGVDYWxsUmVzcG9uc2UiEgoQU2hhcmVDYWxsTm90U2VudCJBChxTaGFyZVNlcnZpY2VBd2FpdFN0b3BSZXF1ZXN0EhAKCHNoYXJlX2lkGAEgASgJEg8KB3Nlc3Npb24YAiABKAkiYwodU2hhcmVTZXJ2aWNlQXdhaXRTdG9wUmVzcG9uc2USMQoHYW5zd2VycxgBIAMoCzIgLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VBbnN3ZXISDwoHcnVubmluZxgCIAMoBCJUChJTaGFyZVNlcnZpY2VBbnN3ZXISDgoGbnVtYmVyGAEgASgEEi4KBnJlc3VsdBgCIAEoCzIeLmhvbWVzdGVhZC52MS5GaWxlQ2FsbFJlc3BvbnNlIj0KGFNoYXJlU2VydmljZUNsb3NlUmVxdWVzdBIQCghzaGFyZV9pZBgBIAEoCRIPCgdzZXNzaW9uGAIgASgJIhsKGVNoYXJlU2VydmljZUNsb3NlUmVzcG9uc2UiOQoYU2hhcmVTZXJ2aWNlQ2hlY2tSZXF1ZXN0EgwKBHBhdGgYASABKAlKBAgCEANSCXJlYWRfb25seSIbChlTaGFyZVNlcnZpY2VDaGVja1Jlc3BvbnNlIikKGVNoYXJlU2VydmljZUJyb3dzZVJlcXVlc3QSDAoEcGF0aBgBIAEoCSLXAQoaU2hhcmVTZXJ2aWNlQnJvd3NlUmVzcG9uc2USMgoIdW5saXN0ZWQYASABKA4yIC5ob21lc3RlYWQudjEuU2hhcmVGb2xkZXJQcm9ibGVtEjEKB3Byb2JsZW0YAiABKA4yIC5ob21lc3RlYWQudjEuU2hhcmVGb2xkZXJQcm9ibGVtEhIKCmNhbnRfd3JpdGUYBSABKAgSMAoHZm9sZGVycxgDIAMoCzIfLmhvbWVzdGVhZC52MS5TaGFyZUJyb3dzZUZvbGRlchIMCgRtb3JlGAQgASgIInoKEVNoYXJlQnJvd3NlRm9sZGVyEgwKBG5hbWUYASABKAkSMQoHcHJvYmxlbRgCIAEoDjIgLmhvbWVzdGVhZC52MS5TaGFyZUZvbGRlclByb2JsZW0SEgoKY2FudF93cml0ZRgEIAEoCBIQCghjYW5fb3BlbhgDIAEoCCKeAQoMU3RvcmFnZVNoYXJlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHbm9kZV9pZBgDIAEoCRIRCglub2RlX25hbWUYBCABKAkSEAoGZm9sZGVyGAUgASgJSAASEQoHYWRkcmVzcxgGIAEoCUgAEhEKCXJlYWRfb25seRgHIAEoCBISCgpnZW5lcmF0aW9uGAggASgEQgQKAmF0IpABCgpNaXJyb3JIb2xkEhAKCG93bmVyX2lkGAEgASgJEhIKCmdlbmVyYXRpb24YAiABKAQSDgoGbG9nX2lkGAMgASgMEhIKCmxvZ19udW1iZXIYBCABKAQSCwoDc2VxGAUgASgEEisKB2hhbmRsZXMYBiADKAsyGi5ob21lc3RlYWQudjEuTWlycm9ySGFuZGxlIjsKDE1pcnJvckhhbmRsZRIOCgZoYW5kbGUYASABKAQSCwoDaW5vGAIgASgEEg4KBmFwcGVuZBgDIAEoCCJtCgtNaXJyb3JFbnRyeRIMCgRwYXRoGAEgASgJEgwKBG1vZGUYAiABKA0SDAoEc2l6ZRgDIAEoBBIXCg9tdGltZV91bml4X25hbm8YBCABKAMSDgoGdGFyZ2V0GAUgASgJEgsKA2lubxgGIAEoBCIjCiFTdG9yYWdlQ2xpZW50U2VydmljZVN0YXR1c1JlcXVlc3QiaAoiU3RvcmFnZUNsaWVudFNlcnZpY2VTdGF0dXNSZXNwb25zZRIwCgZtb3VudHMYASADKAsyIC5ob21lc3RlYWQudjEuU3RvcmFnZU1vdW50U3RhdHVzEhAKCHJldmlzaW9uGAIgASgNIk0KH1N0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1JlcXVlc3QSKgoGbW91bnRzGAEgAygLMhouaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNb3VudCJmCiBTdG9yYWdlQ2xpZW50U2VydmljZVN5bmNSZXNwb25zZRIwCgZtb3VudHMYASADKAsyIC5ob21lc3RlYWQudjEuU3RvcmFnZU1vdW50U3RhdHVzEhAKCHJldmlzaW9uGAIgASgNIpIBCgxTdG9yYWdlTW91bnQSEQoJY29udGFpbmVyGAEgASgJEg0KBWxvY2FsGAIgAygJEiwKB25ldHdvcmsYAyADKAsyGy5ob21lc3RlYWQudjEuU3RvcmFnZUZvbGRlchIsCgdjbHVzdGVyGAUgAygLMhsuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VGb2xkZXJKBAgEEAUivwEKFFN0b3JhZ2VDbHVzdGVyRm9sZGVyEg0KBXBhdGhzGAEgAygJEhIKCmdlbmVyYXRpb24YAiABKAQSLAoHbWlycm9ycxgDIAMoCzIbLmhvbWVzdGVhZC52MS5TdG9yYWdlTWlycm9yEhAKCG93bmVyX2lkGAQgASgJEi0KCHByZXZpb3VzGAUgASgLMhsuaG9tZXN0ZWFkLnYxLlN0b3JhZ2VNaXJyb3ISFQoNcHJldmlvdXNfZ29uZRgGIAEoCCJECg1TdG9yYWdlTWlycm9yEg8KB25vZGVfaWQYASABKAkSDwoHYWRkcmVzcxgCIAEoCRIRCglub2RlX25hbWUYAyABKAkidgocU3RvcmFnZUNsdXN0ZXJGb2xkZXJQb3NpdGlvbhIMCgRwYXRoGAEgASgJEhIKCmdlbmVyYXRpb24YAiABKAQSDAoEbGFzdBgDIAEoBBISCgpub3Rfc3luY2VkGAQgASgIEhIKCmxvZ19udW1iZXIYBSABKAQiXwoNU3RvcmFnZUZvbGRlchIMCgRwYXRoGAEgASgJEikKBXNoYXJlGAQgASgLMhouaG9tZXN0ZWFkLnYxLlN0b3JhZ2VTaGFyZUoECAIQA0oECAMQBFIJc3ViZm9sZGVyIjgKE1N0b3JhZ2VTaGFyZVByb2JsZW0SEAoIc2hhcmVfaWQYASABKAkSDwoHcHJvYmxlbRgCIAEoCSLZAQoSU3RvcmFnZU1vdW50U3RhdHVzEhEKCWNvbnRhaW5lchgBIAEoCRIuCgVzdGF0ZRgCIAEoDjIfLmhvbWVzdGVhZC52MS5TdG9yYWdlTW91bnRTdGF0ZRIOCgZkZXRhaWwYAyABKAkSLwoLcmVhZHlfc2luY2UYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjEKBnNoYXJlcxgFIAMoCzIhLmhvbWVzdGVhZC52MS5TdG9yYWdlU2hhcmVQcm9ibGVtSgQIBhAHUgZzeW5jZWQqhgMKBkZpbGVPcBIXChNGSUxFX09QX1VOU1BFQ0lGSUVEEAASEQoNRklMRV9PUF9MU1RBVBABEhEKDUZJTEVfT1BfRlNUQVQQAhITCg9GSUxFX09QX1NFVEFUVFIQAxITCg9GSUxFX09QX1JFQURESVIQBBIQCgxGSUxFX09QX09QRU4QBRISCg5GSUxFX09QX0NSRUFURRAGEhAKDEZJTEVfT1BfUkVBRBAHEhEKDUZJTEVfT1BfV1JJVEUQCBIRCg1GSUxFX09QX0ZTWU5DEAkSFAoQRklMRV9PUF9GU1lOQ0RJUhAKEhMKD0ZJTEVfT1BfUkVMRUFTRRALEhEKDUZJTEVfT1BfTUtESVIQDBISCg5GSUxFX09QX1JFTU9WRRANEhIKDkZJTEVfT1BfUkVOQU1FEA4SEAoMRklMRV9PUF9MSU5LEA8SEwoPRklMRV9PUF9TWU1MSU5LEBASFAoQRklMRV9PUF9SRUFETElOSxAREhIKDkZJTEVfT1BfU1RBVEZTEBIqvQIKElNoYXJlRm9sZGVyUHJvYmxlbRIkCiBTSEFSRV9GT0xERVJfUFJPQkxFTV9VTlNQRUNJRklFRBAAEiAKHFNIQVJFX0ZPTERFUl9QUk9CTEVNX01JU1NJTkcQARIlCiFTSEFSRV9GT0xERVJfUFJPQkxFTV9OT1RfQV9GT0xERVIQAhIiCh5TSEFSRV9GT0xERVJfUFJPQkxFTV9DQU5UX1JFQUQQAxIjCh9TSEFSRV9GT0xERVJfUFJPQkxFTV9DQU5UX1dSSVRFEAQSIgoeU0hBUkVfRk9MREVSX1BST0JMRU1fSE9NRVNURUFEEAUSIAocU0hBUkVfRk9MREVSX1BST0JMRU1fREVWSUNFUxAGEikKJVNIQVJFX0ZPTERFUl9QUk9CTEVNX0ZVTExfRElTS19BQ0NFU1MQByq7AQoRU3RvcmFnZU1vdW50U3RhdGUSIwofU1RPUkFHRV9NT1VOVF9TVEFURV9VTlNQRUNJRklFRBAAEh0KGVNUT1JBR0VfTU9VTlRfU1RBVEVfUkVBRFkQARIfChtTVE9SQUdFX01PVU5UX1NUQVRFX1BFTkRJTkcQAhIeChpTVE9SQUdFX01PVU5UX1NUQVRFX0ZBSUxFRBADEiEKHVNUT1JBR0VfTU9VTlRfU1RBVEVfUkVMRUFTSU5HEAQyswQKDFNoYXJlU2VydmljZRJVCgRPcGVuEiUuaG9tZXN0ZWFkLnYxLlNoYXJlU2VydmljZU9wZW5SZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLlNoYXJlU2VydmljZU9wZW5SZXNwb25zZRJVCgRDYWxsEiUuaG9tZXN0ZWFkLnYxLlNoYXJlU2VydmljZUNhbGxSZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLlNoYXJlU2VydmljZUNhbGxSZXNwb25zZRJkCglBd2FpdFN0b3ASKi5ob21lc3RlYWQudjEuU2hhcmVTZXJ2aWNlQXdhaXRTdG9wUmVxdWVzdBorLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VBd2FpdFN0b3BSZXNwb25zZRJYCgVDaGVjaxImLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VDaGVja1JlcXVlc3QaJy5ob21lc3RlYWQudjEuU2hhcmVTZXJ2aWNlQ2hlY2tSZXNwb25zZRJbCgZCcm93c2USJy5ob21lc3RlYWQudjEuU2hhcmVTZXJ2aWNlQnJvd3NlUmVxdWVzdBooLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VCcm93c2VSZXNwb25zZRJYCgVDbG9zZRImLmhvbWVzdGVhZC52MS5TaGFyZVNlcnZpY2VDbG9zZVJlcXVlc3QaJy5ob21lc3RlYWQudjEuU2hhcmVTZXJ2aWNlQ2xvc2VSZXNwb25zZTLqAQoUU3RvcmFnZUNsaWVudFNlcnZpY2USZQoEU3luYxItLmhvbWVzdGVhZC52MS5TdG9yYWdlQ2xpZW50U2VydmljZVN5bmNSZXF1ZXN0Gi4uaG9tZXN0ZWFkLnYxLlN0b3JhZ2VDbGllbnRTZXJ2aWNlU3luY1Jlc3BvbnNlEmsKBlN0YXR1cxIvLmhvbWVzdGVhZC52MS5TdG9yYWdlQ2xpZW50U2VydmljZVN0YXR1c1JlcXVlc3QaMC5ob21lc3RlYWQudjEuU3RvcmFnZUNsaWVudFNlcnZpY2VTdGF0dXNSZXNwb25zZUKtAQoQY29tLmhvbWVzdGVhZC52MUIMU3RvcmFnZVByb3RvUAFaOmdpdGh1Yi5jb20vc3phdG1hcnkvaG9tZXN0ZWFkL2dlbi9ob21lc3RlYWQvdjE7aG9tZXN0ZWFkdjGiAgNIWFiqAgxIb21lc3RlYWQuVjHKAgxIb21lc3RlYWRcVjHiAhhIb21lc3RlYWRcVjFcR1BCTWV0YWRhdGHqAg1Ib21lc3RlYWQ6OlYxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * FileCallRequest is one file operation in a folder.
@@ -106,7 +106,7 @@ export const FileCallRequestSchema: GenMessage<FileCallRequest> = /*@__PURE__*/
   messageDesc(file_homestead_v1_storage, 0);
 
 /**
- * MirrorOp is one changing call in a Synced folder, as its owner, the node
+ * MirrorOp is one changing call in a Cluster folder, as its owner, the node
  * whose copy is in charge, logs it and sends it to the other nodes of its
  * list: SETATTR, OPEN to write or truncate, CREATE, WRITE, FSYNC, FSYNCDIR,
  * RELEASE of a handle whose OPEN or CREATE was logged, MKDIR, REMOVE,
@@ -120,7 +120,7 @@ export const FileCallRequestSchema: GenMessage<FileCallRequest> = /*@__PURE__*/
  */
 export type MirrorOp = Message<"homestead.v1.MirrorOp"> & {
   /**
-   * the folder's generation (SyncedRecord) when its owner made the call
+   * the folder's generation (ClusterFoldersRecord) when its owner made the call
    *
    * @generated from field: uint64 generation = 1;
    */
@@ -507,7 +507,7 @@ export type ShareServiceOpenResponse = Message<"homestead.v1.ShareServiceOpenRes
 
   /**
    * What the session serves, for the caller to compare alone: the folder, or
-   * the Synced folder's generation, whether it is read only, and the serving
+   * the Cluster folder's generation, whether it is read only, and the serving
    * machine's boot. A session goes on from an earlier one only if both serve
    * the same: writes not synced before a reboot may be gone.
    *
@@ -859,7 +859,7 @@ export const ShareBrowseFolderSchema: GenMessage<ShareBrowseFolder> = /*@__PURE_
 
 /**
  * StorageShare is a share as a node mounts it: a folder on the share's node.
- * A Synced folder is mounted as a share too: the copy of it in charge, in
+ * A Cluster folder is mounted as a share too: the copy of it in charge, in
  * the services of its node, which its daemon serves them through.
  *
  * @generated from message homestead.v1.StorageShare
@@ -925,7 +925,7 @@ export type StorageShare = Message<"homestead.v1.StorageShare"> & {
   readOnly: boolean;
 
   /**
-   * A Synced folder's: the generation of its SyncedRecord, whose copy in
+   * A Cluster folder's: the generation of its ClusterFoldersRecord, whose copy in
    * charge is node_id's; 0 for a share. A new one mounts it afresh.
    *
    * @generated from field: uint64 generation = 8;
@@ -941,7 +941,7 @@ export const StorageShareSchema: GenMessage<StorageShare> = /*@__PURE__*/
   messageDesc(file_homestead_v1_storage, 24);
 
 /**
- * MirrorHold is a copy of a Synced folder as a hold of its changing calls
+ * MirrorHold is a copy of a Cluster folder as a hold of its changing calls
  * finds it: whose calls it holds, and how far it has come; and, of the
  * owner's copy, the files its container has open to write, which the calls
  * after go on writing through.
@@ -1037,7 +1037,7 @@ export const MirrorHandleSchema: GenMessage<MirrorHandle> = /*@__PURE__*/
 
 /**
  * MirrorEntry is the folder, or a file, folder or symbolic link in it, of a
- * copy of a Synced folder, as MirrorService.Listing gives it.
+ * copy of a Cluster folder, as MirrorService.Listing gives it.
  *
  * @generated from message homestead.v1.MirrorEntry
  */
@@ -1191,20 +1191,20 @@ export type StorageMount = Message<"homestead.v1.StorageMount"> & {
   local: string[];
 
   /**
-   * its Remote folders
+   * its Network folders
    *
-   * @generated from field: repeated homestead.v1.StorageRemote remote = 3;
+   * @generated from field: repeated homestead.v1.StorageFolder network = 3;
    */
-  remote: StorageRemote[];
+  network: StorageFolder[];
 
   /**
-   * Its Synced folders: each a share of the copy of it in charge, of the
-   * ID records.SyncedShareID gives it, named by its path, with the
-   * generation of its SyncedRecord.
+   * Its Cluster folders: each a share of the copy of it in charge, of the
+   * ID records.ClusterShareID gives it, named by its path, with the
+   * generation of its ClusterFoldersRecord.
    *
-   * @generated from field: repeated homestead.v1.StorageRemote synced = 5;
+   * @generated from field: repeated homestead.v1.StorageFolder cluster = 5;
    */
-  synced: StorageRemote[];
+  cluster: StorageFolder[];
 };
 
 /**
@@ -1215,16 +1215,16 @@ export const StorageMountSchema: GenMessage<StorageMount> = /*@__PURE__*/
   messageDesc(file_homestead_v1_storage, 32);
 
 /**
- * StorageSynced is a Synced folder of a container as the services open the
- * copy of it in charge (storage.OpenCopyInCharge): each changing call is
- * applied to this node's copy, logged in its log, and sent to every other
- * copy. A sync returns once this node's copy is synced and one other copy
- * has applied everything up to it, or, while none is connected, once this
- * node's copy alone is synced.
+ * StorageClusterFolder is a Cluster folder of a container as the services open
+ * the copy of it in charge (storage.OpenCopyInCharge): each changing call is
+ * applied to this node's copy, logged in its log, and sent to every other copy.
+ * A sync returns once this node's copy is synced and one other copy has applied
+ * everything up to it, or, while none is connected, once this node's copy alone
+ * is synced.
  *
- * @generated from message homestead.v1.StorageSynced
+ * @generated from message homestead.v1.StorageClusterFolder
  */
-export type StorageSynced = Message<"homestead.v1.StorageSynced"> & {
+export type StorageClusterFolder = Message<"homestead.v1.StorageClusterFolder"> & {
   /**
    * in the container
    *
@@ -1233,7 +1233,7 @@ export type StorageSynced = Message<"homestead.v1.StorageSynced"> & {
   paths: string[];
 
   /**
-   * as the container's SyncedRecord holds it
+   * as the container's ClusterFoldersRecord holds it
    *
    * @generated from field: uint64 generation = 2;
    */
@@ -1247,7 +1247,7 @@ export type StorageSynced = Message<"homestead.v1.StorageSynced"> & {
   mirrors: StorageMirror[];
 
   /**
-   * this node, whose copy is in charge, as the SyncedRecord names it: canonical UUID text
+   * this node, whose copy is in charge, as the ClusterFoldersRecord names it: canonical UUID text
    *
    * @generated from field: string owner_id = 4;
    */
@@ -1275,14 +1275,14 @@ export type StorageSynced = Message<"homestead.v1.StorageSynced"> & {
 };
 
 /**
- * Describes the message homestead.v1.StorageSynced.
- * Use `create(StorageSyncedSchema)` to create a new message.
+ * Describes the message homestead.v1.StorageClusterFolder.
+ * Use `create(StorageClusterFolderSchema)` to create a new message.
  */
-export const StorageSyncedSchema: GenMessage<StorageSynced> = /*@__PURE__*/
+export const StorageClusterFolderSchema: GenMessage<StorageClusterFolder> = /*@__PURE__*/
   messageDesc(file_homestead_v1_storage, 33);
 
 /**
- * StorageMirror is a node that keeps a copy of a container's Synced folders,
+ * StorageMirror is a node that keeps a copy of a container's Cluster folders,
  * as the copy in charge calls it: as a node, at its address, where the
  * certificate that answers must name node_id.
  *
@@ -1319,12 +1319,12 @@ export const StorageMirrorSchema: GenMessage<StorageMirror> = /*@__PURE__*/
   messageDesc(file_homestead_v1_storage, 34);
 
 /**
- * StorageSyncedPosition is how far the log of a copy in charge of a Synced
- * folder has come.
+ * StorageClusterFolderPosition is how far the log of a copy in charge of a
+ * Cluster folder has come.
  *
- * @generated from message homestead.v1.StorageSyncedPosition
+ * @generated from message homestead.v1.StorageClusterFolderPosition
  */
-export type StorageSyncedPosition = Message<"homestead.v1.StorageSyncedPosition"> & {
+export type StorageClusterFolderPosition = Message<"homestead.v1.StorageClusterFolderPosition"> & {
   /**
    * in the container
    *
@@ -1360,19 +1360,19 @@ export type StorageSyncedPosition = Message<"homestead.v1.StorageSyncedPosition"
 };
 
 /**
- * Describes the message homestead.v1.StorageSyncedPosition.
- * Use `create(StorageSyncedPositionSchema)` to create a new message.
+ * Describes the message homestead.v1.StorageClusterFolderPosition.
+ * Use `create(StorageClusterFolderPositionSchema)` to create a new message.
  */
-export const StorageSyncedPositionSchema: GenMessage<StorageSyncedPosition> = /*@__PURE__*/
+export const StorageClusterFolderPositionSchema: GenMessage<StorageClusterFolderPosition> = /*@__PURE__*/
   messageDesc(file_homestead_v1_storage, 35);
 
 /**
- * StorageRemote is a Remote folder: a whole share at a path in the
- * container.
+ * StorageFolder is a Network or Cluster folder: a whole share at a path in
+ * the container.
  *
- * @generated from message homestead.v1.StorageRemote
+ * @generated from message homestead.v1.StorageFolder
  */
-export type StorageRemote = Message<"homestead.v1.StorageRemote"> & {
+export type StorageFolder = Message<"homestead.v1.StorageFolder"> & {
   /**
    * in the container
    *
@@ -1387,10 +1387,10 @@ export type StorageRemote = Message<"homestead.v1.StorageRemote"> & {
 };
 
 /**
- * Describes the message homestead.v1.StorageRemote.
- * Use `create(StorageRemoteSchema)` to create a new message.
+ * Describes the message homestead.v1.StorageFolder.
+ * Use `create(StorageFolderSchema)` to create a new message.
  */
-export const StorageRemoteSchema: GenMessage<StorageRemote> = /*@__PURE__*/
+export const StorageFolderSchema: GenMessage<StorageFolder> = /*@__PURE__*/
   messageDesc(file_homestead_v1_storage, 36);
 
 /**
@@ -1722,7 +1722,7 @@ export const StorageMountStateSchema: GenEnum<StorageMountState> = /*@__PURE__*/
 
 /**
  * ShareService serves the shares a node keeps: each a folder on the node,
- * which the Remote folders of containers on other nodes use. It is served
+ * which the Network folders of containers on other nodes use. It is served
  * behind transport.RequireNode, and names the calling node from its
  * certificate; a node mounting a share calls it over QUIC (HTTP/3).
  *
@@ -1932,8 +1932,8 @@ export const StorageClientService: GenService<{
    * old mount has ended; one that failed is tried again a second later. A
    * share's new name or address is used as it is next mounted.
    *
-   * A Synced folder is mounted as a share is, from its copy in charge
-   * (StorageMount.synced): a new copy in charge, or generation, mounts it
+   * A Cluster folder is mounted as a share is, from its copy in charge
+   * (StorageMount.cluster): a new copy in charge, or generation, mounts it
    * afresh.
    *
    *   Refusal                                                Code

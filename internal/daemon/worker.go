@@ -198,7 +198,7 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 // they name, become the reconciler's list, which a worker has none of until
 // its first member list since it started (spec §6.4, step 1); its erase
 // records the folders it deletes, and its share records where the shares of
-// their Remote folders are, and which it serves (setWorkloads). A list that
+// their Network folders are, and which it serves (setWorkloads). A list that
 // ranks this node calls for its promotion to leader-eligible (spec §12, "Role
 // changes"): takeMembers makes ready the files of a node that holds a store
 // (promote), and returns the *roleChange that ends the run, which Run
@@ -252,7 +252,7 @@ func sameMember(a, b nodefiles.Member) bool {
 }
 
 // workerPeerService is PeerService as a worker serves it: it answers
-// heartbeats, and refuses RenewCert, Leave, MoveSyncedOff and
+// heartbeats, and refuses RenewCert, Leave, MoveClusterFoldersOff and
 // IssueSetupCode, as a node that does not lead, naming the leader
 // (join.Server), and KeepLog; and sends the logs of its containers
 // (peerLogs). It holds no store, so it refuses the calls that carry store
@@ -313,8 +313,8 @@ func (w workerPeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb
 	return w.joins.Leave(ctx, req)
 }
 
-func (w workerPeerService) MoveSyncedOff(ctx context.Context, req *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
-	return w.joins.MoveSyncedOff(ctx, req)
+func (w workerPeerService) MoveClusterFoldersOff(ctx context.Context, req *pb.MoveClusterFoldersOffRequest) (*pb.MoveClusterFoldersOffResponse, error) {
+	return w.joins.MoveClusterFoldersOff(ctx, req)
 }
 
 func (w workerPeerService) IssueSetupCode(ctx context.Context, req *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {

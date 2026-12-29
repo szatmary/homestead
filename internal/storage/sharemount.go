@@ -15,7 +15,7 @@ import (
 // at its mount point (nodefiles.ShareMountPoint), which each container that
 // uses the share binds. A share on this node is its folder; one on another
 // node is one session of it there (remoteShare), so locks hold among this
-// node's containers. A Synced folder is a session of its copy in charge, at
+// node's containers. A Cluster folder is a session of its copy in charge, at
 // its node, this node too. The share is mounted as the
 // first container wants it, and unmounted once none does. A session whose
 // server restarts is resumed under the mount; one that breaks is unmounted
@@ -84,7 +84,7 @@ func (s *shareMount) poke() {
 
 // want reports whether the mount serves sh, its share as it is now: it
 // isn't leaving, and sh is on the same node, in the same folder if that is
-// this one, read only or not as before, and, for a Synced folder, of the
+// this one, read only or not as before, and, for a Cluster folder, of the
 // same generation: a new copy in charge, or a new generation of the same,
 // mounts it afresh. If it does, its next mount is of sh, with its name and
 // address: a folder that changes on another node ends the session there,

@@ -8,7 +8,7 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 )
 
-// copyOf is a copy of the Synced folder path of db that holds the calls of
+// copyOf is a copy of the Cluster folder path of db that holds the calls of
 // owner's first log of generation, up to applied.
 func copyOf(path string, owner byte, generation, applied uint64) membership.MirrorPosition {
 	return membership.MirrorPosition{Container: "db", Folder: path, Owner: id(owner), Generation: generation, LogNumber: 1, Applied: applied}
@@ -22,7 +22,7 @@ func partlyCopied(path string, owner byte, generation, applied uint64) membershi
 	return p
 }
 
-// chargeAway is db's Synced folders at paths, whose copy in charge is on
+// chargeAway is db's Cluster folders at paths, whose copy in charge is on
 // node 1, of the copies on nodes 1 to 4, which has been disconnected for
 // MoveAfter: charge moves.
 func chargeAway(paths []string, positions map[uuid.UUID][]membership.MirrorPosition) ([]Node, Charge) {
@@ -48,7 +48,7 @@ func wantNoCharge(t *testing.T, copies []Node, c Charge) {
 
 // With no copy in charge yet, a new container's copies all hold no call:
 // the lowest ID takes charge.
-func TestNewSyncedFoldersGoInChargeOnTheLowestID(t *testing.T) {
+func TestNewClusterFoldersGoInChargeOnTheLowestID(t *testing.T) {
 	c := Charge{Folders: []string{"/data"}, Positions: map[uuid.UUID][]membership.MirrorPosition{
 		id(2): {{Container: "db", Folder: "/data"}},
 		id(3): {{Container: "db", Folder: "/data"}},
@@ -137,9 +137,9 @@ func TestCopiesOfTwoOwnersInOneGenerationAreLevel(t *testing.T) {
 	wantCharge(t, copies, c, 2)
 }
 
-// A container's Synced folders order its copies in order of path: the first
+// A container's Cluster folders order its copies in order of path: the first
 // folder where one node's copy is further than another's decides.
-func TestSyncedFoldersOrderCopiesByPath(t *testing.T) {
+func TestClusterFoldersOrderCopiesByPath(t *testing.T) {
 	copies, c := chargeAway([]string{"/media", "/config"}, map[uuid.UUID][]membership.MirrorPosition{
 		id(2): {copyOf("/config", 1, 3, 10), copyOf("/media", 1, 3, 50)},
 		id(3): {copyOf("/config", 1, 3, 11), copyOf("/media", 1, 3, 40)},

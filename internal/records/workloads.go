@@ -33,13 +33,13 @@ type Workload struct {
 	Stamp     hlc.Stamp
 	Image     string // Image= of its file
 	Placement quadlet.Placement
-	Ports     []quadlet.HostPort  // the host ports its file takes
-	Local     []string            // the paths in the container of its Local folders, in file order
-	Remote    []quadlet.Remote    // its Remote folders, in file order
-	Synced    []string            // the paths in the container of its Synced folders, in file order
-	Devices   []string            // the shares its file names in Device=
-	Web       []quadlet.WebTarget // where its node looks for web pages
-	Secrets   []quadlet.SecretUse // the secrets its file names in Secret=, in file order
+	Ports     []quadlet.HostPort      // the host ports its file takes
+	Local     []string                // the paths in the container of its Local folders, in file order
+	Network   []quadlet.NetworkFolder // its Network folders, in file order
+	Cluster   []string                // the paths in the container of its Cluster folders, in file order
+	Devices   []string                // the shares its file names in Device=
+	Web       []quadlet.WebTarget     // where its node looks for web pages
+	Secrets   []quadlet.SecretUse     // the secrets its file names in Secret=, in file order
 	Created   time.Time
 	Restarted hlc.Stamp // when Restart was last called; zero if it never was
 	NetworkOf string    // the container whose network its file has it use, or ""
@@ -81,7 +81,7 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 			return Workload{}, fmt.Errorf("records: workload record %q: its last restart: %w", r.Key.ID, err)
 		}
 	}
-	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Remote: def.Remote, Synced: def.Synced, Devices: def.Devices, Web: def.Web, Secrets: def.Secrets, Created: w.GetCreated().AsTime(), Restarted: restarted, NetworkOf: def.NetworkOf}, nil
+	return Workload{Name: r.Key.ID, Rec: w, Stamp: r.Stamp, Image: def.Image, Placement: def.Placement, Ports: def.Ports, Local: def.Local, Network: def.Network, Cluster: def.Cluster, Devices: def.Devices, Web: def.Web, Secrets: def.Secrets, Created: w.GetCreated().AsTime(), Restarted: restarted, NetworkOf: def.NetworkOf}, nil
 }
 
 // Version is the version of w's definition, as the API gives it: Stop, Start

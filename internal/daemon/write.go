@@ -320,7 +320,7 @@ func put(s *store.Store, stamps *hlc.Clock, recs ...store.Record) ([]store.Recor
 // or the setting that names the current data key, the probation period for
 // its setting, the reconciler's list, the folders marked for deletion, and
 // the shares mounted and served for a workload, assignment, erase, share or
-// synced record, and the reconciler's list for a secret record, whose
+// cluster-folders record, and the reconciler's list for a secret record, whose
 // value ID names the Podman secret in the files of the containers that
 // name it. Records of any other kind change nothing here. It is safe to
 // call more than once for the same record.
@@ -330,7 +330,7 @@ func (c *Core) applied(r store.Record) error {
 		return c.reloadMembers()
 	case store.KindKeyWrap:
 		return c.refreshKeyring()
-	case store.KindWorkload, store.KindAssignment, store.KindErase, store.KindShare, store.KindSynced, store.KindSecret:
+	case store.KindWorkload, store.KindAssignment, store.KindErase, store.KindShare, store.KindClusterFolders, store.KindSecret:
 		return c.reloadWorkloads()
 	case store.KindSetting:
 		switch r.Key.ID {

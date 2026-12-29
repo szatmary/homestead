@@ -256,8 +256,8 @@ func (clientFunc) Leave(context.Context, *pb.LeaveRequest) (*pb.LeaveResponse, e
 	panic("membership test: a Runner sends only heartbeats, but it called Leave")
 }
 
-func (clientFunc) MoveSyncedOff(context.Context, *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
-	panic("membership test: a Runner sends only heartbeats, but it called MoveSyncedOff")
+func (clientFunc) MoveClusterFoldersOff(context.Context, *pb.MoveClusterFoldersOffRequest) (*pb.MoveClusterFoldersOffResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called MoveClusterFoldersOff")
 }
 
 func (clientFunc) IssueSetupCode(context.Context, *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {

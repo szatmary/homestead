@@ -7,11 +7,11 @@ import App from "../App.svelte";
 import {
   ImagesServiceListResponseSchema,
   OtherImageSchema,
-  SyncedCopySchema,
-  SyncedState,
+  ClusterCopySchema,
+  ClusterCopyState,
   type ImagesServiceListResponse,
   type ImagesServiceRemoveRequest,
-  type SyncedCopy,
+  type ClusterCopy,
 } from "../gen/homestead/v1/public_pb";
 import { createClients } from "../lib/api";
 import { dateTime } from "../lib/format";
@@ -19,10 +19,10 @@ import { fixtureTransport, type FixtureOverrides } from "../testing/fixtures";
 
 // Two nodes' copies of the registry's folder: node-a's in the state a,
 // node-b's in the state b.
-function copies(a: SyncedState, b: SyncedState): SyncedCopy[] {
+function copies(a: ClusterCopyState, b: ClusterCopyState): ClusterCopy[] {
   return [
-    create(SyncedCopySchema, { nodeId: "id-a", nodeName: "node-a", folder: "/images", state: a }),
-    create(SyncedCopySchema, { nodeId: "id-b", nodeName: "node-b", folder: "/images", state: b }),
+    create(ClusterCopySchema, { nodeId: "id-a", nodeName: "node-a", folder: "/images", state: a }),
+    create(ClusterCopySchema, { nodeId: "id-b", nodeName: "node-b", folder: "/images", state: b }),
   ];
 }
 
@@ -38,7 +38,7 @@ const LISTED = create(ImagesServiceListResponseSchema, {
   ],
   totalBytes: 12_000_000n,
   pushAddress: "node-a.local:7443",
-  synced: copies(SyncedState.IN_SYNC, SyncedState.IN_SYNC),
+  clusterCopies: copies(ClusterCopyState.IN_SYNC, ClusterCopyState.IN_SYNC),
 });
 
 function renderImages(images: FixtureOverrides["images"], hash = "#/images") {
@@ -72,10 +72,10 @@ describe("Images", () => {
   });
 
   it.each([
-    ["the copy in charge alone holds the pushes", SyncedState.NOT_SYNCED, SyncedState.DOWN],
-    ["a copy is behind", SyncedState.IN_SYNC, SyncedState.BEHIND],
+    ["the copy in charge alone holds the pushes", ClusterCopyState.NOT_SYNCED, ClusterCopyState.DOWN],
+    ["a copy is behind", ClusterCopyState.IN_SYNC, ClusterCopyState.BEHIND],
   ])("says the registry is not synced while %s", async (_, a, b) => {
-    renderImages({ list: () => create(ImagesServiceListResponseSchema, { ...LISTED, synced: copies(a, b) }) });
+    renderImages({ list: () => create(ImagesServiceListResponseSchema, { ...LISTED, clusterCopies: copies(a, b) }) });
     const total = await screen.findByText(/in the registry/);
     expect(total.textContent?.replace(/\s+/g, " ").trim()).toBe("12M in the registry, not synced");
     expect(within(total).getByText("not synced").classList.contains("warn")).toBe(true);

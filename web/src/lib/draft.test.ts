@@ -21,7 +21,7 @@ import {
   formOf,
   LOCAL,
   NEW_VALUE,
-  SYNCED,
+  CLUSTER,
   WorkloadDraft,
   type FormFields,
   type FormSecretFile,
@@ -299,7 +299,7 @@ describe("WorkloadDraft", () => {
 
   describe("a file with lines Homestead refuses", () => {
     const RAW = "[Container]\nImage=nginx\nVolume=data:/data\nAddDevice=/dev/dri/renderD128\n\n[Install]\nWantedBy=default.target\n";
-    const LEFT = "[Container]\nImage=nginx\n\n[Install]\nWantedBy=default.target\n\n[Homestead]\nLocal=/data\n";
+    const LEFT = "[Container]\nImage=nginx\n\n[Install]\nWantedBy=default.target\n\n[Homestead]\nLocalFolder=/data\n";
     const MOVED = "Volume=data:/data: moved to Folders";
     const PICK = "AddDevice=/dev/dri/renderD128: pick it under Devices";
     const LEFT_OUT = [MOVED, PICK];
@@ -586,7 +586,7 @@ describe("a draft's secrets", () => {
 });
 
 describe("the form's fields", () => {
-  const SHARE_ID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a";
+  const NETWORK_FOLDER_ID = "7d0c35f4-1b1e-4a8e-9a43-6f6f3c1d2b5a";
 
   it("go to the wire and back unchanged", () => {
     const fields = create(WorkloadFieldsSchema, {
@@ -677,25 +677,25 @@ describe("the form's fields", () => {
     expect(fieldsOf(form, "web")).toEqual(fields);
   });
 
-  it("round-trip its Local, Remote and Synced folders, a Remote one read-only or not", () => {
+  it("round-trip its Local, Network and Cluster folders, a Network one read-only or not", () => {
     const fields = create(WorkloadFieldsSchema, {
       image: "nginx",
       copies: 1,
       failover: Failover.MOVE,
       local: ["/data", "/data/db"],
-      remote: [
-        { shareId: SHARE_ID, path: "/media" },
-        { shareId: SHARE_ID, path: "/photos", readOnly: true },
+      network: [
+        { networkFolderId: NETWORK_FOLDER_ID, path: "/media" },
+        { networkFolderId: NETWORK_FOLDER_ID, path: "/photos", readOnly: true },
       ],
-      synced: ["/config"],
+      cluster: ["/config"],
     });
     const form = formOf(fields);
     expect(form.folders).toEqual([
       { path: "/data", keptOn: LOCAL, readOnly: false },
       { path: "/data/db", keptOn: LOCAL, readOnly: false },
-      { path: "/media", keptOn: SHARE_ID, readOnly: false },
-      { path: "/photos", keptOn: SHARE_ID, readOnly: true },
-      { path: "/config", keptOn: SYNCED, readOnly: false },
+      { path: "/media", keptOn: NETWORK_FOLDER_ID, readOnly: false },
+      { path: "/photos", keptOn: NETWORK_FOLDER_ID, readOnly: true },
+      { path: "/config", keptOn: CLUSTER, readOnly: false },
     ]);
     expect(fieldsOf(form, "web")).toEqual(fields);
   });
@@ -887,7 +887,7 @@ describe("a draft's secret files", () => {
     expect(() => h.draft.secretValues()).toThrow("app1/TOKEN is in use");
   });
 
-  it("lets rows that picked a secret share it", () => {
+  it("lets rows that picked a secret network folder it", () => {
     const h = harness("app1");
     h.draft.form.environment.push({ key: "TOKEN", value: "", secret: true, secretName: KEY });
     h.draft.form.secretFiles.push(row({ secretName: KEY }));

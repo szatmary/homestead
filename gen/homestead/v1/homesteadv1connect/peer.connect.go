@@ -42,8 +42,9 @@ const (
 	PeerServiceSecretValueProcedure = "/homestead.v1.PeerService/SecretValue"
 	// PeerServiceLeaveProcedure is the procedure name of the PeerService's Leave RPC.
 	PeerServiceLeaveProcedure = "/homestead.v1.PeerService/Leave"
-	// PeerServiceMoveSyncedOffProcedure is the procedure name of the PeerService's MoveSyncedOff RPC.
-	PeerServiceMoveSyncedOffProcedure = "/homestead.v1.PeerService/MoveSyncedOff"
+	// PeerServiceMoveClusterFoldersOffProcedure is the procedure name of the PeerService's
+	// MoveClusterFoldersOff RPC.
+	PeerServiceMoveClusterFoldersOffProcedure = "/homestead.v1.PeerService/MoveClusterFoldersOff"
 	// PeerServiceIssueSetupCodeProcedure is the procedure name of the PeerService's IssueSetupCode RPC.
 	PeerServiceIssueSetupCodeProcedure = "/homestead.v1.PeerService/IssueSetupCode"
 	// PeerServiceLogProcedure is the procedure name of the PeerService's Log RPC.
@@ -132,11 +133,11 @@ var (
 			Procedure:  PeerServiceLeaveProcedure,
 		}
 	})
-	peerServiceMoveSyncedOffSpec = sync.OnceValue(func() connect.Spec {
+	peerServiceMoveClusterFoldersOffSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("MoveSyncedOff"),
-			Procedure:  PeerServiceMoveSyncedOffProcedure,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("MoveClusterFoldersOff"),
+			Procedure:  PeerServiceMoveClusterFoldersOffProcedure,
 		}
 	})
 	peerServiceIssueSetupCodeSpec = sync.OnceValue(func() connect.Spec {
@@ -236,7 +237,7 @@ type PeerServiceClient interface {
 	// so it learns its own priority. Any leader-eligible node serves it, from
 	// its own store, to any approved member. The first message carries the list
 	// as the responder holds it, and each later one the whole list again, after
-	// a node, workload, assignment, erase, share, synced or secret record
+	// a node, workload, assignment, erase, share, cluster-folders or secret record
 	// changes. The list carries the value ID of each secret that the
 	// containers assigned to the caller name, as its record holds it, and no
 	// value: the caller asks for a value when it needs one (SecretValue).
@@ -271,12 +272,12 @@ type PeerServiceClient interface {
 	// identity, from its certificate, is what it asks about: any other node
 	// refuses it with FailedPrecondition and a NotLeader detail. A caller
 	// already removed is refused as removed. Unless force is set, the leader
-	// first moves the charge of each Synced container whose copy in charge is
+	// first moves the charge of each Cluster container whose copy in charge is
 	// the caller's to another copy, as Remove does: one whose charge doesn't
 	// move is Aborted, with a NotMoved detail, naming it, and the caller
 	// stays.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
-	// MoveSyncedOff asks the leader to move the charge of each Synced
+	// MoveClusterFoldersOff asks the leader to move the charge of each Cluster
 	// container whose copy in charge is the caller's to another copy, as
 	// Leave does first, and answers once each new copy in charge has started
 	// in charge. A node that leaves asks it before Leave, as a member still,
@@ -284,7 +285,7 @@ type PeerServiceClient interface {
 	// copies in charge (spec §12, "Leaving and removal"). One whose charge
 	// doesn't move is Aborted, with a NotMoved detail, naming it; what moved
 	// stays where it went. Only the leader answers, as with Leave.
-	MoveSyncedOff(context.Context, *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error)
+	MoveClusterFoldersOff(context.Context, *v1.MoveClusterFoldersOffRequest) (*v1.MoveClusterFoldersOffResponse, error)
 	// IssueSetupCode issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec
 	// §15, "Setup and login"): `homestead reset-password` on a leader-eligible
@@ -531,7 +532,7 @@ type PeerServiceHandler interface {
 	// so it learns its own priority. Any leader-eligible node serves it, from
 	// its own store, to any approved member. The first message carries the list
 	// as the responder holds it, and each later one the whole list again, after
-	// a node, workload, assignment, erase, share, synced or secret record
+	// a node, workload, assignment, erase, share, cluster-folders or secret record
 	// changes. The list carries the value ID of each secret that the
 	// containers assigned to the caller name, as its record holds it, and no
 	// value: the caller asks for a value when it needs one (SecretValue).
@@ -566,12 +567,12 @@ type PeerServiceHandler interface {
 	// identity, from its certificate, is what it asks about: any other node
 	// refuses it with FailedPrecondition and a NotLeader detail. A caller
 	// already removed is refused as removed. Unless force is set, the leader
-	// first moves the charge of each Synced container whose copy in charge is
+	// first moves the charge of each Cluster container whose copy in charge is
 	// the caller's to another copy, as Remove does: one whose charge doesn't
 	// move is Aborted, with a NotMoved detail, naming it, and the caller
 	// stays.
 	Leave(context.Context, *v1.LeaveRequest) (*v1.LeaveResponse, error)
-	// MoveSyncedOff asks the leader to move the charge of each Synced
+	// MoveClusterFoldersOff asks the leader to move the charge of each Cluster
 	// container whose copy in charge is the caller's to another copy, as
 	// Leave does first, and answers once each new copy in charge has started
 	// in charge. A node that leaves asks it before Leave, as a member still,
@@ -579,7 +580,7 @@ type PeerServiceHandler interface {
 	// copies in charge (spec §12, "Leaving and removal"). One whose charge
 	// doesn't move is Aborted, with a NotMoved detail, naming it; what moved
 	// stays where it went. Only the leader answers, as with Leave.
-	MoveSyncedOff(context.Context, *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error)
+	MoveClusterFoldersOff(context.Context, *v1.MoveClusterFoldersOffRequest) (*v1.MoveClusterFoldersOffResponse, error)
 	// IssueSetupCode issues a new setup code, replacing any earlier one, with
 	// which the admin sets a new password at the web page's setup form (spec
 	// §15, "Setup and login"): `homestead reset-password` on a leader-eligible
@@ -662,7 +663,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceMembersSpec(), Handler: adapter.members},
 		connect.Method{Spec: peerServiceSecretValueSpec(), Handler: adapter.secretValue},
 		connect.Method{Spec: peerServiceLeaveSpec(), Handler: adapter.leave},
-		connect.Method{Spec: peerServiceMoveSyncedOffSpec(), Handler: adapter.moveSyncedOff},
+		connect.Method{Spec: peerServiceMoveClusterFoldersOffSpec(), Handler: adapter.moveClusterFoldersOff},
 		connect.Method{Spec: peerServiceIssueSetupCodeSpec(), Handler: adapter.issueSetupCode},
 		connect.Method{Spec: peerServiceLogSpec(), Handler: adapter.log},
 		connect.Method{Spec: peerServiceKeepLogSpec(), Handler: adapter.keepLog},
@@ -802,8 +803,8 @@ func (UnimplementedPeerServiceHandler) Leave(context.Context, *v1.LeaveRequest) 
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.Leave is not implemented")
 }
 
-func (UnimplementedPeerServiceHandler) MoveSyncedOff(context.Context, *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.MoveSyncedOff is not implemented")
+func (UnimplementedPeerServiceHandler) MoveClusterFoldersOff(context.Context, *v1.MoveClusterFoldersOffRequest) (*v1.MoveClusterFoldersOffResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.MoveClusterFoldersOff is not implemented")
 }
 
 func (UnimplementedPeerServiceHandler) IssueSetupCode(context.Context, *v1.IssueSetupCodeRequest) (*v1.IssueSetupCodeResponse, error) {
@@ -906,9 +907,9 @@ func (c *peerServiceClient) Leave(ctx context.Context, req *v1.LeaveRequest) (*v
 	return &res, nil
 }
 
-func (c *peerServiceClient) MoveSyncedOff(ctx context.Context, req *v1.MoveSyncedOffRequest) (*v1.MoveSyncedOffResponse, error) {
-	var res v1.MoveSyncedOffResponse
-	if err := c.client.CallUnary(ctx, peerServiceMoveSyncedOffSpec(), req, &res); err != nil {
+func (c *peerServiceClient) MoveClusterFoldersOff(ctx context.Context, req *v1.MoveClusterFoldersOffRequest) (*v1.MoveClusterFoldersOffResponse, error) {
+	var res v1.MoveClusterFoldersOffResponse
+	if err := c.client.CallUnary(ctx, peerServiceMoveClusterFoldersOffSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1068,12 +1069,12 @@ func (h peerServiceHandler) leave(ctx context.Context, _ connect.Spec, stream co
 	return stream.Send(res)
 }
 
-func (h peerServiceHandler) moveSyncedOff(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.MoveSyncedOffRequest
+func (h peerServiceHandler) moveClusterFoldersOff(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.MoveClusterFoldersOffRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
-	res, err := h.svc.MoveSyncedOff(ctx, &req)
+	res, err := h.svc.MoveClusterFoldersOff(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1203,7 +1204,7 @@ var (
 
 // MirrorServiceClient is a client for the homestead.v1.MirrorService service.
 type MirrorServiceClient interface {
-	// Apply streams the changing calls of one Synced folder's log, in order,
+	// Apply streams the changing calls of one Cluster folder's log, in order,
 	// from the caller, its owner, to the responder's copy, which applies each
 	// through the same backend as the owner's. Every request names the same
 	// container and folder; the first, which may carry no call, names the
@@ -1227,7 +1228,7 @@ type MirrorServiceClient interface {
 	//     call that is no changing call; the first request
 	//     names no log, or no log number
 	//   the caller is not the container's owner                PermissionDenied
-	//   this node keeps no copy of that Synced folder          NotFound
+	//   this node keeps no copy of that Cluster folder          NotFound
 	//   the copy differs from the owner's; a call's            FailedPrecondition
 	//     generation isn't the current one, or a call
 	//     doesn't follow the copy's position
@@ -1243,7 +1244,7 @@ type MirrorServiceClient interface {
 	// what the owner's copy held at the Hold's position, it takes the
 	// owner's stream from the call after.
 	Apply(context.Context) (MirrorServiceApplyClientStream, error)
-	// Listing streams every entry of the responder's copy of one Synced
+	// Listing streams every entry of the responder's copy of one Cluster
 	// folder (MirrorEntry): the folder itself first, then each folder before
 	// what it holds. The copy is the responder's own, as the folder's owner,
 	// or one it keeps for the owner, which a new owner takes over from. It is
@@ -1259,7 +1260,7 @@ type MirrorServiceClient interface {
 	//
 	//   Refusal                                                Code
 	//   the caller is no node of the container's list          PermissionDenied
-	//   this node keeps no copy of that Synced folder, or a    NotFound
+	//   this node keeps no copy of that Cluster folder, or a    NotFound
 	//     file is no longer there
 	//   a path isn't a clean path in the folder, or a block    InvalidArgument
 	//     is past what a file can hold
@@ -1282,7 +1283,7 @@ type MirrorServiceClient interface {
 	// responder keeps for another node changes only by that node's stream:
 	// Hold answers with its position, holds nothing, and ends.
 	Hold(context.Context, *v1.MirrorServiceHoldRequest) (MirrorServiceHoldClientStream, error)
-	// Log streams the calls of the responder's log of one Synced folder after
+	// Log streams the calls of the responder's log of one Cluster folder after
 	// `after`, the position of the caller's copy, which holds that log's
 	// calls up to there: as a new owner takes them from the folder's owner
 	// before it, the responder, before it starts. The log is the responder's
@@ -1291,7 +1292,7 @@ type MirrorServiceClient interface {
 	//
 	//   Refusal                                                Code
 	//   the caller is no node of the container's list          PermissionDenied
-	//   this node keeps no copy of that Synced folder          NotFound
+	//   this node keeps no copy of that Cluster folder          NotFound
 	//   the copy holds no log of this node's, or another log   FailedPrecondition
 	//     than `after` names, or wasn't saved clean; the log
 	//     no longer keeps the call after `after`: the caller
@@ -1426,7 +1427,7 @@ func (s MirrorServiceLogClientStream) Close() error {
 
 // MirrorServiceHandler is an implementation of the homestead.v1.MirrorService service.
 type MirrorServiceHandler interface {
-	// Apply streams the changing calls of one Synced folder's log, in order,
+	// Apply streams the changing calls of one Cluster folder's log, in order,
 	// from the caller, its owner, to the responder's copy, which applies each
 	// through the same backend as the owner's. Every request names the same
 	// container and folder; the first, which may carry no call, names the
@@ -1450,7 +1451,7 @@ type MirrorServiceHandler interface {
 	//     call that is no changing call; the first request
 	//     names no log, or no log number
 	//   the caller is not the container's owner                PermissionDenied
-	//   this node keeps no copy of that Synced folder          NotFound
+	//   this node keeps no copy of that Cluster folder          NotFound
 	//   the copy differs from the owner's; a call's            FailedPrecondition
 	//     generation isn't the current one, or a call
 	//     doesn't follow the copy's position
@@ -1466,7 +1467,7 @@ type MirrorServiceHandler interface {
 	// what the owner's copy held at the Hold's position, it takes the
 	// owner's stream from the call after.
 	Apply(context.Context, MirrorServiceApplyServerStream) error
-	// Listing streams every entry of the responder's copy of one Synced
+	// Listing streams every entry of the responder's copy of one Cluster
 	// folder (MirrorEntry): the folder itself first, then each folder before
 	// what it holds. The copy is the responder's own, as the folder's owner,
 	// or one it keeps for the owner, which a new owner takes over from. It is
@@ -1482,7 +1483,7 @@ type MirrorServiceHandler interface {
 	//
 	//   Refusal                                                Code
 	//   the caller is no node of the container's list          PermissionDenied
-	//   this node keeps no copy of that Synced folder, or a    NotFound
+	//   this node keeps no copy of that Cluster folder, or a    NotFound
 	//     file is no longer there
 	//   a path isn't a clean path in the folder, or a block    InvalidArgument
 	//     is past what a file can hold
@@ -1505,7 +1506,7 @@ type MirrorServiceHandler interface {
 	// responder keeps for another node changes only by that node's stream:
 	// Hold answers with its position, holds nothing, and ends.
 	Hold(context.Context, *v1.MirrorServiceHoldRequest, MirrorServiceHoldServerStream) error
-	// Log streams the calls of the responder's log of one Synced folder after
+	// Log streams the calls of the responder's log of one Cluster folder after
 	// `after`, the position of the caller's copy, which holds that log's
 	// calls up to there: as a new owner takes them from the folder's owner
 	// before it, the responder, before it starts. The log is the responder's
@@ -1514,7 +1515,7 @@ type MirrorServiceHandler interface {
 	//
 	//   Refusal                                                Code
 	//   the caller is no node of the container's list          PermissionDenied
-	//   this node keeps no copy of that Synced folder          NotFound
+	//   this node keeps no copy of that Cluster folder          NotFound
 	//   the copy holds no log of this node's, or another log   FailedPrecondition
 	//     than `after` names, or wasn't saved clean; the log
 	//     no longer keeps the call after `after`: the caller

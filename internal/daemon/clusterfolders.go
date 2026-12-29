@@ -24,22 +24,22 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// The Synced folders of containers (spec §5.5): every leader-eligible node
+// The Cluster folders of containers (spec §5.5): every leader-eligible node
 // keeps a copy of each in its services, and one copy, which the leader
 // picks among them, is in charge of it (pickCopyInCharge): it logs each
 // changing call and streams it to the others. A container on any node
-// mounts each of its Synced folders as a share of its own, from the copy in
+// mounts each of its Cluster folders as a share of its own, from the copy in
 // charge, through that node's daemon (folderStorage.mountOf, shareRouter).
 //
-// The daemon of each leader-eligible node tells its services every Synced
+// The daemon of each leader-eligible node tells its services every Cluster
 // folder of the cluster, from its store's records, and asks them how far
 // their copies have come, which its heartbeats carry, and the leader picks
 // the copy in charge by (feedServices). The cluster's system folders are
 // among them (systemfolders.go).
 
-// syncedFeed is what the daemon last heard from its services of the
+// clusterFoldersFeed is what the daemon last heard from its services of the
 // copies they keep, and when.
-type syncedFeed struct {
+type clusterFoldersFeed struct {
 	client pbconnect.ServicesServiceClient
 	clock  clock.Clock
 	// starting logs the rounds that fail before the services first
@@ -57,8 +57,8 @@ type syncedFeed struct {
 	answered time.Duration
 }
 
-func newSyncedFeed(c *Core) *syncedFeed {
-	return &syncedFeed{
+func newClusterFoldersFeed(c *Core) *clusterFoldersFeed {
+	return &clusterFoldersFeed{
 		client:   pbconnect.NewServicesServiceClient(connect.NewClient(connecthttp.NewTransport(c.cfg.Services.HTTP(), c.cfg.Services.URL()))),
 		clock:    c.cfg.Clock,
 		starting: failurelog.New[struct{}](c.cfg.Log, slog.LevelInfo, ""),
@@ -66,23 +66,23 @@ func newSyncedFeed(c *Core) *syncedFeed {
 	}
 }
 
-// runSyncedFeed tells this node's services the Synced folders, and asks
+// runClusterFoldersFeed tells this node's services the Cluster folders, and asks
 // how far their copies have come (feedServices), at once, after each store
-// change that may change them (wakeSyncedFeed), and every
+// change that may change them (wakeClusterFoldersFeed), and every
 // membership.Interval, until ctx ends. A round that fails is logged, once
-// until one works again (syncedFeed's starting and failures); the
+// until one works again (clusterFoldersFeed's starting and failures); the
 // heartbeats carry the last positions heard meanwhile, and how long the
 // services have been silent (servicesSilentFor). As it ends, they carry
 // neither.
-func (c *Core) runSyncedFeed(ctx context.Context) error {
-	c.synced.markAnswered() // the silence counts from the feed's start
-	defer c.synced.stop()
+func (c *Core) runClusterFoldersFeed(ctx context.Context) error {
+	c.clusterFeed.markAnswered() // the silence counts from the feed's start
+	defer c.clusterFeed.stop()
 	tick := c.cfg.Clock.NewTicker(membership.Interval)
 	defer tick.Stop()
 	answered := false // a round worked
 	for {
 		select {
-		case <-c.syncedFeedDue:
+		case <-c.clusterFoldersFeedDue:
 		default:
 		}
 		err := c.feedServices(ctx)
@@ -90,39 +90,39 @@ func (c *Core) runSyncedFeed(ctx context.Context) error {
 		case ctx.Err() != nil:
 			return nil
 		case err != nil && !answered:
-			c.synced.starting.Failed(struct{}{}, "the services don't answer yet: they are told the Synced folders once they do", err)
+			c.clusterFeed.starting.Failed(struct{}{}, "the services don't answer yet: they are told the Cluster folders once they do", err)
 		case err != nil:
-			c.synced.failures.Failed(struct{}{}, "telling the services the Synced folders failed: they keep what they were told last", err)
+			c.clusterFeed.failures.Failed(struct{}{}, "telling the services the Cluster folders failed: they keep what they were told last", err)
 		default:
 			answered = true
-			c.synced.markAnswered()
-			c.synced.failures.Recovered(struct{}{}, "telling the services the Synced folders works again")
+			c.clusterFeed.markAnswered()
+			c.clusterFeed.failures.Recovered(struct{}{}, "telling the services the Cluster folders works again")
 		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-c.syncedFeedDue:
+		case <-c.clusterFoldersFeedDue:
 		case <-tick.C():
 		}
 	}
 }
 
-// wakeSyncedFeed tells the feed that a store change calls for a round,
+// wakeClusterFoldersFeed tells the feed that a store change calls for a round,
 // unless one is called for already.
-func (c *Core) wakeSyncedFeed() { wake(c.syncedFeedDue) }
+func (c *Core) wakeClusterFoldersFeed() { wake(c.clusterFoldersFeedDue) }
 
-// feedServices tells this node's services the Synced folders, as its store
-// holds them now (syncedFolders), and keeps how far their copies have
+// feedServices tells this node's services the Cluster folders, as its store
+// holds them now (clusterFolders), and keeps how far their copies have
 // come, as their Status answers.
 func (c *Core) feedServices(ctx context.Context) error {
-	req, err := c.syncedFolders(c.Store())
+	req, err := c.clusterFolders(c.Store())
 	if err != nil {
 		return err
 	}
-	if _, err := c.synced.client.SetSynced(ctx, req); err != nil {
-		return fmt.Errorf("daemon: tell the services the Synced folders: %w", err)
+	if _, err := c.clusterFeed.client.SetClusterFolders(ctx, req); err != nil {
+		return fmt.Errorf("daemon: tell the services the Cluster folders: %w", err)
 	}
-	st, err := c.synced.client.Status(ctx, &pb.ServicesStatusRequest{})
+	st, err := c.clusterFeed.client.Status(ctx, &pb.ServicesStatusRequest{})
 	if err != nil {
 		return fmt.Errorf("daemon: ask the services how far their copies have come: %w", err)
 	}
@@ -130,21 +130,21 @@ func (c *Core) feedServices(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("daemon: the services' positions: %w", err)
 	}
-	c.synced.setPositions(positions)
+	c.clusterFeed.setPositions(positions)
 	return nil
 }
 
-// syncedFolders returns the SetSynced that tells this node's services the
-// Synced folders of the records in s (services.proto): the folders of each
-// container, and the system folders (syncedHolders), whose synced record
-// names a copy in charge, each copied on every leader-eligible node, and
-// served to the nodes the container is assigned to, with the copy in
-// charge before, and whether it is gone (previousGone); and the creations
-// of the containers removed with their data, whose copies the services
-// delete. A folder whose copy in charge keeps no copy, as on a node made a
-// worker since, is left out: the leader moves its charge
+// clusterFolders returns the SetClusterFolders that tells this node's services
+// the Cluster folders of the records in s (services.proto): the folders of each
+// container, and the system folders (clusterFoldersHolders), whose
+// cluster-folders record names a copy in charge, each copied on every
+// leader-eligible node, and served to the nodes the container is assigned to,
+// with the copy in charge before, and whether it is gone (previousGone); and
+// the creations of the containers removed with their data, whose copies the
+// services delete. A folder whose copy in charge keeps no copy, as on a node
+// made a worker since, is left out: the leader moves its charge
 // (pickCopyInCharge), and the services would refuse it.
-func (c *Core) syncedFolders(s *store.Store) (*pb.SetSyncedRequest, error) {
+func (c *Core) clusterFolders(s *store.Store) (*pb.SetClusterFoldersRequest, error) {
 	ws, err := records.Workloads(s)
 	if err != nil {
 		return nil, fmt.Errorf("daemon: load the workload records: %w", err)
@@ -153,9 +153,9 @@ func (c *Core) syncedFolders(s *store.Store) (*pb.SetSyncedRequest, error) {
 	if err != nil {
 		return nil, fmt.Errorf("daemon: load the assignment records: %w", err)
 	}
-	all, err := records.SyncedAll(s)
+	all, err := records.ClusterFoldersAll(s)
 	if err != nil {
-		return nil, fmt.Errorf("daemon: load the synced records: %w", err)
+		return nil, fmt.Errorf("daemon: load the cluster-folders records: %w", err)
 	}
 	erased, err := records.Erased(s)
 	if err != nil {
@@ -169,10 +169,10 @@ func (c *Core) syncedFolders(s *store.Store) (*pb.SetSyncedRequest, error) {
 	for i, id := range copies {
 		copyIDs[i] = id.String()
 	}
-	req := &pb.SetSyncedRequest{SelfNode: c.id.ID.String()}
-	for _, w := range syncedHolders(ws) {
-		i := slices.IndexFunc(all, func(r records.Synced) bool { return r.Name == w.Name })
-		if len(w.Synced) == 0 || i < 0 || !slices.Contains(copies, all[i].Owner) {
+	req := &pb.SetClusterFoldersRequest{SelfNode: c.id.ID.String()}
+	for _, w := range clusterFoldersHolders(ws) {
+		i := slices.IndexFunc(all, func(r records.ClusterFolders) bool { return r.Name == w.Name })
+		if len(w.Cluster) == 0 || i < 0 || !slices.Contains(copies, all[i].Owner) {
 			continue
 		}
 		r := all[i]
@@ -182,9 +182,9 @@ func (c *Core) syncedFolders(s *store.Store) (*pb.SetSyncedRequest, error) {
 				callers = append(callers, id.String())
 			}
 		}
-		for _, path := range slices.Sorted(slices.Values(w.Synced)) {
-			f := &pb.ServicesSynced{
-				Container: w.Name, Path: path, ShareId: records.SyncedShareID(w.Name, path).String(), Owner: r.Owner.String(),
+		for _, path := range slices.Sorted(slices.Values(w.Cluster)) {
+			f := &pb.ServicesClusterFolder{
+				Container: w.Name, Path: path, ShareId: records.ClusterShareID(w.Name, path).String(), Owner: r.Owner.String(),
 				Generation: r.Generation, Copies: copyIDs, Callers: callers, Created: timestamppb.New(w.Created),
 			}
 			if r.Previous != uuid.Nil {
@@ -200,7 +200,7 @@ func (c *Core) syncedFolders(s *store.Store) (*pb.SetSyncedRequest, error) {
 }
 
 // leaderEligible returns the leader-eligible nodes of the node records in s
-// (records.Replicators), in order of ID: each keeps a copy of every Synced
+// (records.Replicators), in order of ID: each keeps a copy of every Cluster
 // folder in its services.
 func leaderEligible(s *store.Store) ([]uuid.UUID, error) {
 	recs, err := records.Replicators(s)
@@ -216,7 +216,7 @@ func leaderEligible(s *store.Store) ([]uuid.UUID, error) {
 }
 
 // previousGone reports whether previous, the copy in charge before the
-// current one, as a synced record names it, is gone, and the current one
+// current one, as a cluster-folders record names it, is gone, and the current one
 // starts without its calls: none is named, the cluster counts it gone
 // (gone), or it isn't among copies, the leader-eligible nodes, as a
 // worker's services are removed.
@@ -224,25 +224,25 @@ func (c *Core) previousGone(previous uuid.UUID, copies []uuid.UUID) bool {
 	return previous == uuid.Nil || c.gone(previous) || !slices.Contains(copies, previous)
 }
 
-// pickCopyInCharge picks the copy in charge of the Synced folders of w, if it
+// pickCopyInCharge picks the copy in charge of the Cluster folders of w, if it
 // has some, among the leader-eligible nodes of in, wherever w runs, with
 // off, if set, left out (placement.CopyInCharge), and returns its node:
 // uuid.Nil for none. A copy in charge that moves, or the first, has w's
-// synced record written, naming it: with the copy in charge before as
+// cluster-folders record written, naming it: with the copy in charge before as
 // previous if that one started in charge, by the nodes' positions
 // (startedInCharge), and the previous one the record names otherwise
-// (records.NextSynced). With no copy that can take charge, the record
+// (records.NextClusterFolders). With no copy that can take charge, the record
 // stays as it is, and the folders wait.
 func (c *Core) pickCopyInCharge(w records.Workload, in placementInput, off uuid.UUID) (uuid.UUID, error) {
-	if len(w.Synced) == 0 {
+	if len(w.Cluster) == 0 {
 		return uuid.Nil, nil
 	}
-	current, ok := in.synced[w.Name]
+	current, ok := in.clusterFolders[w.Name]
 	copies := make([]uuid.UUID, len(in.copies))
 	for i, n := range in.copies {
 		copies[i] = n.ID
 	}
-	charge := placement.Charge{Folders: w.Synced, Exclude: off, Positions: positionsOfContainer(w.Name, in.positions)}
+	charge := placement.Charge{Folders: w.Cluster, Exclude: off, Positions: positionsOfContainer(w.Name, in.positions)}
 	if ok {
 		charge.Current, charge.PreviousGone = current.Owner, c.previousGone(current.Previous, copies)
 	}
@@ -255,25 +255,25 @@ func (c *Core) pickCopyInCharge(w records.Workload, in placementInput, off uuid.
 	case ok && inCharge == current.Owner:
 		return inCharge, nil
 	}
-	r, err := records.NextSynced(w.Name, current, ok, inCharge, ok && startedInCharge(current, in.positions))
+	r, err := records.NextClusterFolders(w.Name, current, ok, inCharge, ok && startedInCharge(current, in.positions))
 	if err != nil {
 		return uuid.Nil, err
 	}
 	if err := c.Write(r.Key, r.Value); err != nil {
-		return uuid.Nil, fmt.Errorf("daemon: write the synced record of %s: %w", w.Name, err)
+		return uuid.Nil, fmt.Errorf("daemon: write the cluster-folders record of %s: %w", w.Name, err)
 	}
 	return inCharge, nil
 }
 
 // startedInCharge reports whether the copy in charge r names started in
-// charge of its Synced folders, at r's generation, by positions, the
+// charge of its Cluster folders, at r's generation, by positions, the
 // latest each node reported, connected or not: some node's copy holds the
 // log of that copy in charge of that generation, its own or another's,
 // which takes that log only once the copy in charge opens. A removed
 // node's reports are gone, as are those of one unheard since this node
 // began leading, but the other copies' still say. One whose takeover
 // waits, or was cut off, has no log of its own: it never opened as r's.
-func startedInCharge(r records.Synced, positions map[uuid.UUID][]membership.MirrorPosition) bool {
+func startedInCharge(r records.ClusterFolders, positions map[uuid.UUID][]membership.MirrorPosition) bool {
 	for _, ps := range positions {
 		if slices.ContainsFunc(ps, func(p membership.MirrorPosition) bool {
 			return p.Container == r.Name && p.Owner == r.Owner && p.Generation == r.Generation && p.LogNumber != 0
@@ -284,7 +284,7 @@ func startedInCharge(r records.Synced, positions map[uuid.UUID][]membership.Mirr
 	return false
 }
 
-// copyPositions returns how far the copies of Synced folders on nodes, the
+// copyPositions returns how far the copies of Cluster folders on nodes, the
 // leader-eligible ones, have come, by node: this node's as its services
 // last said (servicesPositions), and a peer's as its latest heartbeat
 // reports them, whether it is still connected or not. A peer never heard
@@ -302,7 +302,7 @@ func (c *Core) copyPositions(nodes []uuid.UUID) map[uuid.UUID][]membership.Mirro
 }
 
 // positionsOfContainer returns the positions, by node, of the copies of
-// the Synced folders of the container name, of all in positions.
+// the Cluster folders of the container name, of all in positions.
 func positionsOfContainer(name string, positions map[uuid.UUID][]membership.MirrorPosition) map[uuid.UUID][]membership.MirrorPosition {
 	out := map[uuid.UUID][]membership.MirrorPosition{}
 	for node, ps := range positions {
@@ -316,7 +316,7 @@ func positionsOfContainer(name string, positions map[uuid.UUID][]membership.Mirr
 }
 
 // setPositions keeps positions, how far the services' copies have come.
-func (f *syncedFeed) setPositions(positions []membership.MirrorPosition) {
+func (f *clusterFoldersFeed) setPositions(positions []membership.MirrorPosition) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.positions = positions
@@ -324,31 +324,31 @@ func (f *syncedFeed) setPositions(positions []membership.MirrorPosition) {
 
 // markAnswered notes that the feed asks the services, and that they
 // answer now.
-func (f *syncedFeed) markAnswered() {
+func (f *clusterFoldersFeed) markAnswered() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asking, f.answered = true, f.clock.Elapsed()
 }
 
 // stop forgets the positions and the last answer, as the feed ends.
-func (f *syncedFeed) stop() {
+func (f *clusterFoldersFeed) stop() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.positions, f.asking, f.answered = nil, false, 0
 }
 
-// servicesSilentFor returns how long this node's services haven't
-// answered its feed (syncedFeed's answered), in elapsed time, which a jump
-// of the wall clock doesn't move, as its heartbeats carry it: 0 while the
-// feed doesn't run. The clock is read under the lock, after any answer
-// noted before, so the time is never negative.
+// servicesSilentFor returns how long this node's services haven't answered its
+// feed (clusterFoldersFeed's answered), in elapsed time, which a jump of the
+// wall clock doesn't move, as its heartbeats carry it: 0 while the feed doesn't
+// run. The clock is read under the lock, after any answer noted before, so the
+// time is never negative.
 func (c *Core) servicesSilentFor() time.Duration {
-	c.synced.mu.Lock()
-	defer c.synced.mu.Unlock()
-	if !c.synced.asking {
+	c.clusterFeed.mu.Lock()
+	defer c.clusterFeed.mu.Unlock()
+	if !c.clusterFeed.asking {
 		return 0
 	}
-	return c.synced.clock.Elapsed() - c.synced.answered
+	return c.clusterFeed.clock.Elapsed() - c.clusterFeed.answered
 }
 
 // servicesSilent returns how long node id's services have gone without
@@ -373,9 +373,9 @@ func (c *Core) servicesSilent(id uuid.UUID, now time.Time) time.Duration {
 // have come, as they last said, in order of container and folder, as its
 // heartbeats carry them: none on a node that runs no services.
 func (c *Core) servicesPositions() []membership.MirrorPosition {
-	c.synced.mu.Lock()
-	defer c.synced.mu.Unlock()
-	return slices.Clone(c.synced.positions)
+	c.clusterFeed.mu.Lock()
+	defer c.clusterFeed.mu.Unlock()
+	return slices.Clone(c.clusterFeed.positions)
 }
 
 // gone reports whether the cluster counts node id gone, as placement counts

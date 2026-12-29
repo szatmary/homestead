@@ -18,13 +18,13 @@ import (
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 )
 
-// serveKVServices has the services s answer the feed of the Synced folders
-// (syncedServices), and serve a new KV in memory, which it returns.
+// serveKVServices has the services s answer the feed of the Cluster folders
+// (clusterFoldersServices), and serve a new KV in memory, which it returns.
 func serveKVServices(t *testing.T, s *servicestest.Supervisor) *servicestest.KV {
 	t.Helper()
 	kv := servicestest.NewKV()
 	rpc := connect.NewServer()
-	pbconnect.RegisterServicesServiceHandler(rpc, &syncedServices{})
+	pbconnect.RegisterServicesServiceHandler(rpc, &clusterFoldersServices{})
 	pbconnect.RegisterKVServiceHandler(rpc, kv)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
@@ -37,16 +37,16 @@ func serveKVServices(t *testing.T, s *servicestest.Supervisor) *servicestest.KV 
 func serveKV(t *testing.T, core *Core) *servicestest.KV {
 	t.Helper()
 	kv := serveKVServices(t, core.cfg.Services.(*servicestest.Supervisor))
-	writeSynced(t, core, records.Synced{Name: records.KVName, Owner: core.ID(), Generation: 1})
+	writeClusterFolders(t, core, records.ClusterFolders{Name: records.KVName, Owner: core.ID(), Generation: 1})
 	return kv
 }
 
-// The daemon's KV client reaches the services in charge of the KV's folder
-// from any node that holds the store, as its synced record names them: its
-// own, with their token, or another node's, through that node's daemon,
-// which names it as the caller. A value put through either node is got,
-// listed and deleted through the other; a value that is gone is
-// errKVNoFile; and services that answer Unavailable are errKVUnavailable.
+// The daemon's KV client reaches the services in charge of the KV's folder from
+// any node that holds the store, as its cluster-folders record names them: its
+// own, with their token, or another node's, through that node's daemon, which
+// names it as the caller. A value put through either node is got, listed and
+// deleted through the other; a value that is gone is errKVNoFile; and services
+// that answer Unavailable are errKVUnavailable.
 func TestTheDaemonsKVCallsReachTheCopyInCharge(t *testing.T) {
 	leader, member := settledMembers(t, slog.New(slog.DiscardHandler), slog.New(slog.DiscardHandler))
 	nodes := map[uuid.UUID]*running{leader.member(t).ID(): leader, member.member(t).ID(): member}

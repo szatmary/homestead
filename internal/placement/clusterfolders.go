@@ -10,17 +10,17 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 )
 
-// The copy in charge of a container's Synced folders (spec §5.5): every
+// The copy in charge of a container's Cluster folders (spec §5.5): every
 // leader-eligible node keeps a copy of them in its services, and one, which
 // the leader picks, is in charge, wherever the container runs. A container
 // places as any other: its folders are reached over the network.
 
 // Charge is what the leader picks the copy in charge of a container's
-// Synced folders by (CopyInCharge).
+// Cluster folders by (CopyInCharge).
 type Charge struct {
-	Folders []string // the paths of the container's Synced folders
+	Folders []string // the paths of the container's Cluster folders
 	// Current is the node whose copy is in charge now, as the container's
-	// synced record names it; uuid.Nil while it has none.
+	// cluster-folders record names it; uuid.Nil while it has none.
 	Current uuid.UUID
 	// Exclude is a node the copy in charge is to leave, as a removal of it
 	// takes it off; uuid.Nil for none.
@@ -36,7 +36,7 @@ type Charge struct {
 	PreviousGone bool
 }
 
-// CopyInCharge returns the node whose copy of the Synced folders c
+// CopyInCharge returns the node whose copy of the Cluster folders c
 // describes is to be in charge, of copies, the leader-eligible nodes, each
 // of which keeps one; false if none can be.
 //
@@ -104,7 +104,7 @@ func ownPositions(id uuid.UUID, c Charge) map[string]membership.MirrorPosition {
 	return own
 }
 
-// anyCopyHolds reports whether any node's copy of c's Synced folder holds a
+// anyCopyHolds reports whether any node's copy of c's Cluster folder holds a
 // call.
 func anyCopyHolds(c Charge, folder string) bool {
 	for _, ps := range c.Positions {
@@ -115,11 +115,11 @@ func anyCopyHolds(c Charge, folder string) bool {
 	return false
 }
 
-// copyOrder orders the nodes that keep copies of a container's Synced
+// copyOrder orders the nodes that keep copies of a container's Cluster
 // folders by how far their copies have come: charge goes to the node
-// whose copies are furthest along (the spec's "Synced: mirror mode").
+// whose copies are furthest along (the spec's "Cluster: mirror mode").
 type copyOrder struct {
-	folders   []string                                           // the container's Synced folders, in order of path
+	folders   []string                                           // the container's Cluster folders, in order of path
 	positions map[uuid.UUID]map[string]membership.MirrorPosition // by node, then folder
 	// twoOwners holds, by folder, each generation whose calls the copies
 	// of two owners hold, as two leaders writing at once could leave

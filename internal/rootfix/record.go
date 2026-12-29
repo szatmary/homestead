@@ -18,7 +18,7 @@ const (
 	lockName   = "share-folders.lock"
 )
 
-// Record is root's record of the share folders that the fix gave the
+// Record is root's record of the network folders that the fix gave the
 // homestead account access to: a later fix takes the access back from
 // each that no share needs any more. It is a list of paths, in a file of
 // Dir's, which only Owner, root, may open, so a daemon taken over can't

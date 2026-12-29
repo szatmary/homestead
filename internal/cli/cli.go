@@ -14,7 +14,7 @@
 //     local socket: init, join, leave, status, reset-password, fix, and
 //     secret-value, which Podman runs, and secret-file, which systemd runs;
 //   - fix.go: homestead fix, which runs the commands that need root;
-//   - sharefix.go: its step for share folders;
+//   - sharefix.go: its step for network folders;
 //   - status.go: how status shows the node;
 //   - login.go: homestead login, which trusts a cluster by its CA's
 //     fingerprint and saves a token for it;
@@ -82,7 +82,7 @@ Local commands call this machine's daemon, with sudo. Each takes
                                        password at the web page's setup form
   homestead fix [--yes]                show the commands this node needs root for
                                        (packages, low ports, devices, write access to
-                                       share folders); run them once you agree, or at
+                                       network folders); run them once you agree, or at
                                        once with --yes
 
 Remote commands call the cluster's API with the token that login saves.
@@ -97,7 +97,7 @@ Remote commands call the cluster's API with the token that login saves.
                                        machine suggests
   homestead node reject ID             refuse a pending node
   homestead node remove ID [--force]   take a node out of the cluster for good, once
-                                       its Synced containers move off it; --force
+                                       its Cluster containers move off it; --force
                                        doesn't wait for them
   homestead node set ID [--name NAME] [--priority PRIORITY] [--builds yes|no]
                                        rename a node, change its priority, or set whether
@@ -164,7 +164,7 @@ type Env struct {
 	// secret's value is then read from it with echo off.
 	IsTerminal bool
 	// Linux says that this machine runs Linux; otherwise it is a Mac, on
-	// which homestead fix fixes Podman and share folders alone.
+	// which homestead fix fixes Podman and network folders alone.
 	Linux bool
 	// Root says that the tool runs as root, which homestead fix needs.
 	Root bool
@@ -180,18 +180,18 @@ type Env struct {
 	FS       fs.FS
 	ACL      func(path string) ([]byte, error)
 	LookPath func(program string) (string, error)
-	// OpenShareFolder opens a share's folder and checks it, refusing the
+	// OpenShareFolder opens a network folder and checks it, refusing the
 	// system's own folders (rootfix.OpenShareFolder), and Account finds the
 	// account that owns a file (rootfix.AccountOf): homestead fix opens
-	// each share folder it gives write access to, and checks it, before it
+	// each network folder it gives write access to, and checks it, before it
 	// asks, and grants the account the daemon runs as, by its socket's
 	// owner, through the folder it opened.
 	OpenShareFolder func(path string, ownDirs []string) (ShareFolder, error)
 	Account         func(path string) (rootfix.Account, error)
-	// ReadRecord reads root's record of the share folders the fix gave the
+	// ReadRecord reads root's record of the network folders the fix gave the
 	// account access to (rootfix.Record), and UpdateRecord adds folders to
 	// it and drops folders from it, as it is then (rootfix.Record.Update):
-	// a later fix takes the access back from each that no writable share
+	// a later fix takes the access back from each that no writable network folder
 	// has.
 	ReadRecord   func() ([]string, error)
 	UpdateRecord func(add, drop []string) error
@@ -240,7 +240,7 @@ func Exit(err error, stderr io.Writer) int {
 	return 1
 }
 
-// ShareFolder is a share's folder that homestead fix opened and checked,
+// ShareFolder is a network folder that homestead fix opened and checked,
 // held open until it has given the homestead account write access to it,
 // or taken the access back (rootfix.ShareFolder).
 type ShareFolder interface {

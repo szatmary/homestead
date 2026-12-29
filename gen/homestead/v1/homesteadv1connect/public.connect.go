@@ -28,8 +28,8 @@ const (
 	NodesServiceName = "homestead.v1.NodesService"
 	// SecretsServiceName is the fully-qualified name of the SecretsService service.
 	SecretsServiceName = "homestead.v1.SecretsService"
-	// SharesServiceName is the fully-qualified name of the SharesService service.
-	SharesServiceName = "homestead.v1.SharesService"
+	// NetworkFoldersServiceName is the fully-qualified name of the NetworkFoldersService service.
+	NetworkFoldersServiceName = "homestead.v1.NetworkFoldersService"
 	// ImagesServiceName is the fully-qualified name of the ImagesService service.
 	ImagesServiceName = "homestead.v1.ImagesService"
 	// WorkloadsServiceName is the fully-qualified name of the WorkloadsService service.
@@ -100,12 +100,14 @@ const (
 	SecretsServiceDeleteProcedure = "/homestead.v1.SecretsService/Delete"
 	// SecretsServiceListNamesProcedure is the procedure name of the SecretsService's ListNames RPC.
 	SecretsServiceListNamesProcedure = "/homestead.v1.SecretsService/ListNames"
-	// SharesServiceSaveProcedure is the procedure name of the SharesService's Save RPC.
-	SharesServiceSaveProcedure = "/homestead.v1.SharesService/Save"
-	// SharesServiceRemoveProcedure is the procedure name of the SharesService's Remove RPC.
-	SharesServiceRemoveProcedure = "/homestead.v1.SharesService/Remove"
-	// SharesServiceBrowseProcedure is the procedure name of the SharesService's Browse RPC.
-	SharesServiceBrowseProcedure = "/homestead.v1.SharesService/Browse"
+	// NetworkFoldersServiceSaveProcedure is the procedure name of the NetworkFoldersService's Save RPC.
+	NetworkFoldersServiceSaveProcedure = "/homestead.v1.NetworkFoldersService/Save"
+	// NetworkFoldersServiceRemoveProcedure is the procedure name of the NetworkFoldersService's Remove
+	// RPC.
+	NetworkFoldersServiceRemoveProcedure = "/homestead.v1.NetworkFoldersService/Remove"
+	// NetworkFoldersServiceBrowseProcedure is the procedure name of the NetworkFoldersService's Browse
+	// RPC.
+	NetworkFoldersServiceBrowseProcedure = "/homestead.v1.NetworkFoldersService/Browse"
 	// ImagesServiceListProcedure is the procedure name of the ImagesService's List RPC.
 	ImagesServiceListProcedure = "/homestead.v1.ImagesService/List"
 	// ImagesServiceRemoveProcedure is the procedure name of the ImagesService's Remove RPC.
@@ -1060,7 +1062,7 @@ type NodesServiceClient interface {
 	// node has the id.
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
 	// Remove takes an APPROVED node out of the cluster for good. A PENDING node
-	// is rejected, not removed. Unless force is set, the charge of each Synced
+	// is rejected, not removed. Unless force is set, the charge of each Cluster
 	// container whose copy in charge is a connected node's first moves to
 	// another copy, which starts in charge within two minutes: nothing it took
 	// is lost. Removing the leader then hands off. Access: write.
@@ -1069,7 +1071,7 @@ type NodesServiceClient interface {
 	//   removed                                               OK, confirmed true
 	//   the leader's removal is written, not yet confirmed    OK, confirmed false
 	//   the hand-off timed out: not removed; may retry        Aborted
-	//   a Synced container's charge didn't move off the node  Aborted, NotMoved
+	//   a Cluster container's charge didn't move off the node  Aborted, NotMoved
 	//     first: not removed; the message names it, as "web
 	//     didn't move"; force removes anyway
 	//   the node is the last leader-eligible node             FailedPrecondition
@@ -1080,8 +1082,9 @@ type NodesServiceClient interface {
 	//   the token's scope does not allow the call             PermissionDenied
 	Remove(context.Context, *v1.NodesServiceRemoveRequest) (*v1.NodesServiceRemoveResponse, error)
 	// Update changes an APPROVED node's display name, its priority, whether it
-	// builds images, or several of these, in one write. A priority change can change the node's role, and demoting the
-	// leader hands off first. Access: write.
+	// builds images, or several of these, in one write. A priority change can
+	// change the node's role, and demoting the leader hands off first. Access:
+	// write.
 	//
 	//   Outcome                                               Code
 	//   changed                                               OK, confirmed true
@@ -1210,7 +1213,7 @@ type NodesServiceHandler interface {
 	// node has the id.
 	Reject(context.Context, *v1.NodesServiceRejectRequest) (*v1.NodesServiceRejectResponse, error)
 	// Remove takes an APPROVED node out of the cluster for good. A PENDING node
-	// is rejected, not removed. Unless force is set, the charge of each Synced
+	// is rejected, not removed. Unless force is set, the charge of each Cluster
 	// container whose copy in charge is a connected node's first moves to
 	// another copy, which starts in charge within two minutes: nothing it took
 	// is lost. Removing the leader then hands off. Access: write.
@@ -1219,7 +1222,7 @@ type NodesServiceHandler interface {
 	//   removed                                               OK, confirmed true
 	//   the leader's removal is written, not yet confirmed    OK, confirmed false
 	//   the hand-off timed out: not removed; may retry        Aborted
-	//   a Synced container's charge didn't move off the node  Aborted, NotMoved
+	//   a Cluster container's charge didn't move off the node  Aborted, NotMoved
 	//     first: not removed; the message names it, as "web
 	//     didn't move"; force removes anyway
 	//   the node is the last leader-eligible node             FailedPrecondition
@@ -1230,8 +1233,9 @@ type NodesServiceHandler interface {
 	//   the token's scope does not allow the call             PermissionDenied
 	Remove(context.Context, *v1.NodesServiceRemoveRequest) (*v1.NodesServiceRemoveResponse, error)
 	// Update changes an APPROVED node's display name, its priority, whether it
-	// builds images, or several of these, in one write. A priority change can change the node's role, and demoting the
-	// leader hands off first. Access: write.
+	// builds images, or several of these, in one write. A priority change can
+	// change the node's role, and demoting the leader hands off first. Access:
+	// write.
 	//
 	//   Outcome                                               Code
 	//   changed                                               OK, confirmed true
@@ -1720,51 +1724,51 @@ func (h secretsServiceHandler) listNames(ctx context.Context, _ connect.Spec, st
 }
 
 var (
-	sharesServiceSaveSpec = sync.OnceValue(func() connect.Spec {
+	networkFoldersServiceSaveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SharesService").Methods().ByName("Save"),
-			Procedure:  SharesServiceSaveProcedure,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NetworkFoldersService").Methods().ByName("Save"),
+			Procedure:  NetworkFoldersServiceSaveProcedure,
 		}
 	})
-	sharesServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
+	networkFoldersServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SharesService").Methods().ByName("Remove"),
-			Procedure:  SharesServiceRemoveProcedure,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NetworkFoldersService").Methods().ByName("Remove"),
+			Procedure:  NetworkFoldersServiceRemoveProcedure,
 		}
 	})
-	sharesServiceBrowseSpec = sync.OnceValue(func() connect.Spec {
+	networkFoldersServiceBrowseSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
-			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("SharesService").Methods().ByName("Browse"),
-			Procedure:  SharesServiceBrowseProcedure,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NetworkFoldersService").Methods().ByName("Browse"),
+			Procedure:  NetworkFoldersServiceBrowseProcedure,
 		}
 	})
 )
 
-// SharesServiceClient is a client for the homestead.v1.SharesService service.
-type SharesServiceClient interface {
-	// Save adds a share, or changes one, once the share's node has checked
+// NetworkFoldersServiceClient is a client for the homestead.v1.NetworkFoldersService service.
+type NetworkFoldersServiceClient interface {
+	// Save adds a network folder, or changes one, once its node has checked
 	// its folder: it is a folder, not one where Homestead keeps its own files
-	// nor /dev, and the homestead account can list it. A writable share of a
+	// nor /dev, and the homestead account can list it. A writable one whose
 	// folder the account can't write in is saved all the same: its node then
 	// reports the problem "needs sudo homestead fix on hub1" with it, and its
 	// containers wait, until the command has run there. A folder macOS keeps
 	// from the account is saved too, with "needs Full Disk Access on hub1". An
 	// edit that keeps the node and the folder isn't checked again. Access:
 	// write. InvalidArgument for a field that breaks its rule; AlreadyExists
-	// for a name another share has, in any case; NotFound for an ID no share
+	// for a name another has, in any case; NotFound for an ID none
 	// has; FailedPrecondition, with the reason in a few words, for a node that
 	// isn't an approved member, as "no such node", "hub1 isn't approved" or
 	// "that node left", or when the check fails, as "hub1 is offline" or "no
 	// such folder on hub1".
-	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
-	// Remove removes a share. Access: write. NotFound for an ID no share has;
+	Save(context.Context, *v1.NetworkFoldersServiceSaveRequest) (*v1.NetworkFoldersServiceSaveResponse, error)
+	// Remove removes a network folder. Access: write. NotFound for an ID none has;
 	// FailedPrecondition, naming them, while containers use it.
-	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
+	Remove(context.Context, *v1.NetworkFoldersServiceRemoveRequest) (*v1.NetworkFoldersServiceRemoveResponse, error)
 	// Browse lists the folders in a folder on a node, for the folder picker
-	// of a share, each with why it can't be a share's folder, by Save's
+	// of a network folder, each with why it can't be a network folder, by Save's
 	// check, if it can't, whether the node can write in it, and whether the
 	// picker may go into it. The node
 	// reads the names in the folder, never what is in a file; a folder whose
@@ -1774,37 +1778,38 @@ type SharesServiceClient interface {
 	// one; FailedPrecondition, with the reason in a few words, for a node that
 	// isn't an approved member, as Save says it, or when the node doesn't
 	// answer, as "hub1 is offline".
-	Browse(context.Context, *v1.SharesServiceBrowseRequest) (*v1.SharesServiceBrowseResponse, error)
+	Browse(context.Context, *v1.NetworkFoldersServiceBrowseRequest) (*v1.NetworkFoldersServiceBrowseResponse, error)
 }
 
-// NewSharesServiceClient constructs a client for the homestead.v1.SharesService service. Multiple
-// service clients may share a single connect.Client.
-func NewSharesServiceClient(client *connect.Client) SharesServiceClient {
-	return &sharesServiceClient{client: client}
+// NewNetworkFoldersServiceClient constructs a client for the homestead.v1.NetworkFoldersService
+// service. Multiple service clients may share a single connect.Client.
+func NewNetworkFoldersServiceClient(client *connect.Client) NetworkFoldersServiceClient {
+	return &networkFoldersServiceClient{client: client}
 }
 
-// SharesServiceHandler is an implementation of the homestead.v1.SharesService service.
-type SharesServiceHandler interface {
-	// Save adds a share, or changes one, once the share's node has checked
+// NetworkFoldersServiceHandler is an implementation of the homestead.v1.NetworkFoldersService
+// service.
+type NetworkFoldersServiceHandler interface {
+	// Save adds a network folder, or changes one, once its node has checked
 	// its folder: it is a folder, not one where Homestead keeps its own files
-	// nor /dev, and the homestead account can list it. A writable share of a
+	// nor /dev, and the homestead account can list it. A writable one whose
 	// folder the account can't write in is saved all the same: its node then
 	// reports the problem "needs sudo homestead fix on hub1" with it, and its
 	// containers wait, until the command has run there. A folder macOS keeps
 	// from the account is saved too, with "needs Full Disk Access on hub1". An
 	// edit that keeps the node and the folder isn't checked again. Access:
 	// write. InvalidArgument for a field that breaks its rule; AlreadyExists
-	// for a name another share has, in any case; NotFound for an ID no share
+	// for a name another has, in any case; NotFound for an ID none
 	// has; FailedPrecondition, with the reason in a few words, for a node that
 	// isn't an approved member, as "no such node", "hub1 isn't approved" or
 	// "that node left", or when the check fails, as "hub1 is offline" or "no
 	// such folder on hub1".
-	Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error)
-	// Remove removes a share. Access: write. NotFound for an ID no share has;
+	Save(context.Context, *v1.NetworkFoldersServiceSaveRequest) (*v1.NetworkFoldersServiceSaveResponse, error)
+	// Remove removes a network folder. Access: write. NotFound for an ID none has;
 	// FailedPrecondition, naming them, while containers use it.
-	Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error)
+	Remove(context.Context, *v1.NetworkFoldersServiceRemoveRequest) (*v1.NetworkFoldersServiceRemoveResponse, error)
 	// Browse lists the folders in a folder on a node, for the folder picker
-	// of a share, each with why it can't be a share's folder, by Save's
+	// of a network folder, each with why it can't be a network folder, by Save's
 	// check, if it can't, whether the node can write in it, and whether the
 	// picker may go into it. The node
 	// reads the names in the folder, never what is in a file; a folder whose
@@ -1814,67 +1819,67 @@ type SharesServiceHandler interface {
 	// one; FailedPrecondition, with the reason in a few words, for a node that
 	// isn't an approved member, as Save says it, or when the node doesn't
 	// answer, as "hub1 is offline".
-	Browse(context.Context, *v1.SharesServiceBrowseRequest) (*v1.SharesServiceBrowseResponse, error)
+	Browse(context.Context, *v1.NetworkFoldersServiceBrowseRequest) (*v1.NetworkFoldersServiceBrowseResponse, error)
 }
 
-// RegisterSharesServiceHandler registers svc as the homestead.v1.SharesService implementation on
-// server.
-func RegisterSharesServiceHandler(server *connect.Server, svc SharesServiceHandler) {
-	adapter := sharesServiceHandler{svc: svc}
+// RegisterNetworkFoldersServiceHandler registers svc as the homestead.v1.NetworkFoldersService
+// implementation on server.
+func RegisterNetworkFoldersServiceHandler(server *connect.Server, svc NetworkFoldersServiceHandler) {
+	adapter := networkFoldersServiceHandler{svc: svc}
 	server.Register(
-		connect.Method{Spec: sharesServiceSaveSpec(), Handler: adapter.save},
-		connect.Method{Spec: sharesServiceRemoveSpec(), Handler: adapter.remove},
-		connect.Method{Spec: sharesServiceBrowseSpec(), Handler: adapter.browse},
+		connect.Method{Spec: networkFoldersServiceSaveSpec(), Handler: adapter.save},
+		connect.Method{Spec: networkFoldersServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: networkFoldersServiceBrowseSpec(), Handler: adapter.browse},
 	)
 }
 
-// UnimplementedSharesServiceHandler returns CodeUnimplemented from all methods.
-type UnimplementedSharesServiceHandler struct{}
+// UnimplementedNetworkFoldersServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedNetworkFoldersServiceHandler struct{}
 
-func (UnimplementedSharesServiceHandler) Save(context.Context, *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SharesService.Save is not implemented")
+func (UnimplementedNetworkFoldersServiceHandler) Save(context.Context, *v1.NetworkFoldersServiceSaveRequest) (*v1.NetworkFoldersServiceSaveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NetworkFoldersService.Save is not implemented")
 }
 
-func (UnimplementedSharesServiceHandler) Remove(context.Context, *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SharesService.Remove is not implemented")
+func (UnimplementedNetworkFoldersServiceHandler) Remove(context.Context, *v1.NetworkFoldersServiceRemoveRequest) (*v1.NetworkFoldersServiceRemoveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NetworkFoldersService.Remove is not implemented")
 }
 
-func (UnimplementedSharesServiceHandler) Browse(context.Context, *v1.SharesServiceBrowseRequest) (*v1.SharesServiceBrowseResponse, error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.SharesService.Browse is not implemented")
+func (UnimplementedNetworkFoldersServiceHandler) Browse(context.Context, *v1.NetworkFoldersServiceBrowseRequest) (*v1.NetworkFoldersServiceBrowseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NetworkFoldersService.Browse is not implemented")
 }
 
-type sharesServiceClient struct {
+type networkFoldersServiceClient struct {
 	client *connect.Client
 }
 
-func (c *sharesServiceClient) Save(ctx context.Context, req *v1.SharesServiceSaveRequest) (*v1.SharesServiceSaveResponse, error) {
-	var res v1.SharesServiceSaveResponse
-	if err := c.client.CallUnary(ctx, sharesServiceSaveSpec(), req, &res); err != nil {
+func (c *networkFoldersServiceClient) Save(ctx context.Context, req *v1.NetworkFoldersServiceSaveRequest) (*v1.NetworkFoldersServiceSaveResponse, error) {
+	var res v1.NetworkFoldersServiceSaveResponse
+	if err := c.client.CallUnary(ctx, networkFoldersServiceSaveSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *sharesServiceClient) Remove(ctx context.Context, req *v1.SharesServiceRemoveRequest) (*v1.SharesServiceRemoveResponse, error) {
-	var res v1.SharesServiceRemoveResponse
-	if err := c.client.CallUnary(ctx, sharesServiceRemoveSpec(), req, &res); err != nil {
+func (c *networkFoldersServiceClient) Remove(ctx context.Context, req *v1.NetworkFoldersServiceRemoveRequest) (*v1.NetworkFoldersServiceRemoveResponse, error) {
+	var res v1.NetworkFoldersServiceRemoveResponse
+	if err := c.client.CallUnary(ctx, networkFoldersServiceRemoveSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-func (c *sharesServiceClient) Browse(ctx context.Context, req *v1.SharesServiceBrowseRequest) (*v1.SharesServiceBrowseResponse, error) {
-	var res v1.SharesServiceBrowseResponse
-	if err := c.client.CallUnary(ctx, sharesServiceBrowseSpec(), req, &res); err != nil {
+func (c *networkFoldersServiceClient) Browse(ctx context.Context, req *v1.NetworkFoldersServiceBrowseRequest) (*v1.NetworkFoldersServiceBrowseResponse, error) {
+	var res v1.NetworkFoldersServiceBrowseResponse
+	if err := c.client.CallUnary(ctx, networkFoldersServiceBrowseSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
 }
 
-type sharesServiceHandler struct{ svc SharesServiceHandler }
+type networkFoldersServiceHandler struct{ svc NetworkFoldersServiceHandler }
 
-func (h sharesServiceHandler) save(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SharesServiceSaveRequest
+func (h networkFoldersServiceHandler) save(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.NetworkFoldersServiceSaveRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
@@ -1885,8 +1890,8 @@ func (h sharesServiceHandler) save(ctx context.Context, _ connect.Spec, stream c
 	return stream.Send(res)
 }
 
-func (h sharesServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SharesServiceRemoveRequest
+func (h networkFoldersServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.NetworkFoldersServiceRemoveRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
@@ -1897,8 +1902,8 @@ func (h sharesServiceHandler) remove(ctx context.Context, _ connect.Spec, stream
 	return stream.Send(res)
 }
 
-func (h sharesServiceHandler) browse(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
-	var req v1.SharesServiceBrowseRequest
+func (h networkFoldersServiceHandler) browse(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.NetworkFoldersServiceBrowseRequest
 	if err := stream.Receive(&req); err != nil {
 		return err
 	}
@@ -2295,7 +2300,7 @@ type WorkloadsServiceClient interface {
 	// Remove removes a container: each node that runs a copy of it stops and
 	// removes the copy, and the leader deletes its assignment. Access: write.
 	// NotFound when no container has the name. With delete_data, its Local
-	// folders and its copies of Synced folders are deleted on every node, as
+	// folders and its copies of Cluster folders are deleted on every node, as
 	// each can, and a container made again with the name never finds them;
 	// the secrets it names that no other container names are deleted with it,
 	// in the same write; Aborted if one is made as it is removed. Without,
@@ -2343,11 +2348,12 @@ type WorkloadsServiceClient interface {
 	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
 	// List returns every container, ordered by name. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
-	// Watch streams the containers and the shares: the first message is the whole
-	// view, and each later one the whole view again, sent only when it differs
-	// from the last one sent. It is checked every few seconds and as a container,
-	// a node, a token or a session is stored. Access: read. Like NodesService's,
-	// the stream may end at any time, and the caller calls Watch again.
+	// Watch streams the containers and the network folders: the first message is
+	// the whole view, and each later one the whole view again, sent only when it
+	// differs from the last one sent. It is checked every few seconds and as a
+	// container, a node, a token or a session is stored. Access: read. Like
+	// NodesService's, the stream may end at any time, and the caller calls Watch
+	// again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest) (WorkloadsServiceWatchClientStream, error)
 	// Logs streams what a container prints, and what Podman says as it runs it,
 	// from one of the nodes it is assigned to, or from all of them. First come
@@ -2456,7 +2462,7 @@ type WorkloadsServiceHandler interface {
 	// Remove removes a container: each node that runs a copy of it stops and
 	// removes the copy, and the leader deletes its assignment. Access: write.
 	// NotFound when no container has the name. With delete_data, its Local
-	// folders and its copies of Synced folders are deleted on every node, as
+	// folders and its copies of Cluster folders are deleted on every node, as
 	// each can, and a container made again with the name never finds them;
 	// the secrets it names that no other container names are deleted with it,
 	// in the same write; Aborted if one is made as it is removed. Without,
@@ -2504,11 +2510,12 @@ type WorkloadsServiceHandler interface {
 	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
 	// List returns every container, ordered by name. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
-	// Watch streams the containers and the shares: the first message is the whole
-	// view, and each later one the whole view again, sent only when it differs
-	// from the last one sent. It is checked every few seconds and as a container,
-	// a node, a token or a session is stored. Access: read. Like NodesService's,
-	// the stream may end at any time, and the caller calls Watch again.
+	// Watch streams the containers and the network folders: the first message is
+	// the whole view, and each later one the whole view again, sent only when it
+	// differs from the last one sent. It is checked every few seconds and as a
+	// container, a node, a token or a session is stored. Access: read. Like
+	// NodesService's, the stream may end at any time, and the caller calls Watch
+	// again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest, WorkloadsServiceWatchServerStream) error
 	// Logs streams what a container prints, and what Podman says as it runs it,
 	// from one of the nodes it is assigned to, or from all of them. First come

@@ -30,8 +30,8 @@ import (
 )
 
 // The kept logs (LogService), which the services serve on their port, to
-// calls that carry the token, from their copy in charge of the logs' Synced
-// folder (syncedfiles.go). The folder holds
+// calls that carry the token, from their copy in charge of the logs' Cluster
+// folder (clusterfiles.go). The folder holds
 //
 //	<container>/<creation>/<node>/<first>
 //
@@ -57,13 +57,13 @@ var logChecksum = crc32.MakeTable(crc32.Castagnoli)
 
 const checksumBytes = 4
 
-// logsKey is the logs' Synced folder.
+// logsKey is the logs' Cluster folder.
 var logsKey = folderKey{container: records.LogsName, path: records.LogsFolder}
 
 // logService is LogService, served from this node's copy in charge of the
-// logs' folder, which synced keeps. Its calls run one at a time.
+// logs' folder, which clusterFolders keeps. Its calls run one at a time.
 type logService struct {
-	synced *synced
+	clusterFolders *clusterFolders
 
 	mu sync.Mutex
 	// spans is what each file read or written holds, by its path, so that a
@@ -73,8 +73,8 @@ type logService struct {
 
 var _ pbconnect.LogServiceHandler = (*logService)(nil)
 
-func newLogService(s *synced) *logService {
-	return &logService{synced: s, spans: map[string]logSpan{}}
+func newLogService(s *clusterFolders) *logService {
+	return &logService{clusterFolders: s, spans: map[string]logSpan{}}
 }
 
 // logSpan is what a file of lines holds, as it was at size and modified.
@@ -136,7 +136,7 @@ func (l *logService) Append(ctx context.Context, req *pb.LogAppendRequest) (*pb.
 	if err := ctx.Err(); err != nil {
 		return nil, err // the caller gave up, and may have sent the lines again already
 	}
-	f, err := folderInCharge(l.synced, logsKey, "kept logs")
+	f, err := folderInCharge(l.clusterFolders, logsKey, "kept logs")
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func (l *logService) Read(_ context.Context, req *pb.LogReadRequest) (*pb.LogRea
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f, err := folderInCharge(l.synced, logsKey, "kept logs")
+	f, err := folderInCharge(l.clusterFolders, logsKey, "kept logs")
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +194,7 @@ func (l *logService) Read(_ context.Context, req *pb.LogReadRequest) (*pb.LogRea
 func (l *logService) List(context.Context, *pb.LogListRequest) (*pb.LogListResponse, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f, err := folderInCharge(l.synced, logsKey, "kept logs")
+	f, err := folderInCharge(l.clusterFolders, logsKey, "kept logs")
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +226,7 @@ func (l *logService) Delete(_ context.Context, req *pb.LogDeleteRequest) (*pb.Lo
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f, err := folderInCharge(l.synced, logsKey, "kept logs")
+	f, err := folderInCharge(l.clusterFolders, logsKey, "kept logs")
 	if err != nil {
 		return nil, err
 	}
@@ -333,7 +333,7 @@ func decodeLines(data []byte) (lines []*pb.LogLine, whole int64, err error) {
 
 // notKept returns records without the first of them that are the last lines
 // of dir, one node's folder of an owner, already: as many as are.
-func (l *logService) notKept(f syncedFiles, dir string, records []logRecord) ([]logRecord, error) {
+func (l *logService) notKept(f clusterFiles, dir string, records []logRecord) ([]logRecord, error) {
 	files, err := nodeFiles(f, dir)
 	if err != nil {
 		return nil, err
@@ -357,7 +357,7 @@ func (l *logService) notKept(f syncedFiles, dir string, records []logRecord) ([]
 // append writes records after the lines of dir, one node's folder of an
 // owner, syncing each file written. What a crash left of a record at the end
 // of the last file is cut off first.
-func (l *logService) append(f syncedFiles, dir string, records []logRecord) error {
+func (l *logService) append(f clusterFiles, dir string, records []logRecord) error {
 	if len(records) == 0 {
 		return nil
 	}
@@ -407,8 +407,8 @@ func (l *logService) append(f syncedFiles, dir string, records []logRecord) erro
 }
 
 // writeLines writes data at the end of the file name, which it makes if
-// create, and returns once it is as durable as a Synced write is.
-func writeLines(f syncedFiles, name string, create bool, data []byte) error {
+// create, and returns once it is as durable as a Cluster write is.
+func writeLines(f clusterFiles, name string, create bool, data []byte) error {
 	open := f.Append
 	if create {
 		open = f.Create
@@ -435,7 +435,7 @@ func writeLines(f syncedFiles, name string, create bool, data []byte) error {
 // load returns what file holds: its lines, if wanted, and its span, which is
 // read from the file only if the lines are wanted or the file isn't as it
 // was when last read or written.
-func (l *logService) load(f syncedFiles, file logFile, wantLines bool) ([]*pb.LogLine, logSpan, error) {
+func (l *logService) load(f clusterFiles, file logFile, wantLines bool) ([]*pb.LogLine, logSpan, error) {
 	span, ok := l.spans[file.path]
 	if ok && !wantLines && span.size == file.size && span.modified.Equal(file.modified) {
 		return nil, span, nil
@@ -458,7 +458,7 @@ func (l *logService) load(f syncedFiles, file logFile, wantLines bool) ([]*pb.Lo
 
 // trim deletes the oldest files of dir, an owner's folder, by name, until
 // they hold at most logOwnerBytes.
-func (l *logService) trim(f syncedFiles, dir string) error {
+func (l *logService) trim(f clusterFiles, dir string) error {
 	files, err := ownerFiles(f, dir)
 	if err != nil {
 		return err
@@ -477,7 +477,7 @@ func (l *logService) trim(f syncedFiles, dir string) error {
 }
 
 // read answers a Read of the lines of files older than before.
-func (l *logService) read(f syncedFiles, files []logFile, before int64) (*pb.LogReadResponse, error) {
+func (l *logService) read(f clusterFiles, files []logFile, before int64) (*pb.LogReadResponse, error) {
 	type spanned struct {
 		logFile
 		span logSpan
@@ -543,7 +543,7 @@ func pageLength(found []keptLine) int {
 
 // delete deletes dir, an owner's folder, and its container's once that holds
 // no other, if they are there.
-func (l *logService) delete(f syncedFiles, dir string) error {
+func (l *logService) delete(f clusterFiles, dir string) error {
 	nodes, err := f.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -575,14 +575,14 @@ func (l *logService) delete(f syncedFiles, dir string) error {
 	return f.syncDir(".")
 }
 
-func (l *logService) remove(f syncedFiles, name string) error {
+func (l *logService) remove(f clusterFiles, name string) error {
 	delete(l.spans, name)
 	return f.Remove(name)
 }
 
 // ownerFiles returns the files of dir, an owner's folder, of every node, in
 // order of name: the oldest first. An owner with no lines has none.
-func ownerFiles(f syncedFiles, dir string) ([]logFile, error) {
+func ownerFiles(f clusterFiles, dir string) ([]logFile, error) {
 	nodes, err := f.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -604,7 +604,7 @@ func ownerFiles(f syncedFiles, dir string) ([]logFile, error) {
 
 // nodeFiles returns the files of dir, one node's folder of an owner, in
 // order of name. A node with no lines has none.
-func nodeFiles(f syncedFiles, dir string) ([]logFile, error) {
+func nodeFiles(f clusterFiles, dir string) ([]logFile, error) {
 	entries, err := f.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

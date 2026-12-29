@@ -24,20 +24,20 @@ import (
 	"github.com/szatmary/homestead/internal/transport"
 )
 
-// Run runs this member until ctx ends: it serves its one port, its
-// loopback port, at which its machine pulls the registry's images
-// (registry.go), and the cluster's git port, git over SSH (gitssh.go), exchanges heartbeats, samples its usage, renews its
-// certificates when they need it (renewCerts), announces itself on the local
-// network, and finds its peers there (findPeers), and runs the Doctor and its
-// containers (runDoctor, runWorkloads), whose logs it sends to be kept if
-// they are to be (runLogKeeper). A member that holds a store also keeps it in
-// step with its peers' (replicator), runs the leader's housekeeping, places
-// the cluster's containers, reads the platforms of their images, sweeps the
-// secret store and the kept logs, and claims the cluster's name, while it
-// leads (housekeep, runPlacer, runPlatformReader, newKVSweep, newLogSweep,
-// holdClusterName), keeps what it holds in memory in step with its store,
-// watches its own role (watchRole), and seals its store once it holds the
-// data key (sealStore), and runs the services container (runServices); a
+// Run runs this member until ctx ends: it serves its one port, its loopback
+// port, at which its machine pulls the registry's images (registry.go), and the
+// cluster's git port, git over SSH (gitssh.go), exchanges heartbeats, samples
+// its usage, renews its certificates when they need it (renewCerts), announces
+// itself on the local network, and finds its peers there (findPeers), and runs
+// the Doctor and its containers (runDoctor, runWorkloads), whose logs it sends
+// to be kept if they are to be (runLogKeeper). A member that holds a store also
+// keeps it in step with its peers' (replicator), runs the leader's
+// housekeeping, places the cluster's containers, reads the platforms of their
+// images, sweeps the secret store and the kept logs, and claims the cluster's
+// name, while it leads (housekeep, runPlacer, runPlatformReader, newKVSweep,
+// newLogSweep, holdClusterName), keeps what it holds in memory in step with its
+// store, watches its own role (watchRole), and seals its store once it holds
+// the data key (sealStore), and runs the services container (runServices); a
 // worker follows the member list instead (followMembers), and removes the
 // services container (removeServices). Run returns nil once ctx has ended and
 // everything it started has stopped, the calls it was serving included; its
@@ -197,7 +197,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("the role watch", func() error { return c.watchRole(ctx, h) })
 		tasks.start("sealing the store", func() error { return c.sealStore(ctx, h) })
 		tasks.start("the services container", func() error { return c.runServices(ctx) })
-		tasks.start("the services' Synced folders", func() error { return c.runSyncedFeed(ctx) })
+		tasks.start("the services' Cluster folders", func() error { return c.runClusterFoldersFeed(ctx) })
 	} else {
 		tasks.start("the member list", func() error { return c.followMembers(ctx) })
 		tasks.start("the services container", func() error { return c.removeServices(ctx) })
@@ -272,7 +272,7 @@ func (c *Core) awaitPort(ctx context.Context) error {
 // the TLS server name its connection was opened with (spec §10):
 //   - A node connection's goes to the node services, behind the peer
 //     checks (transport.RequireNode): PeerService; ShareService, which
-//     serves the shares on this node (c.shares), and those of the Synced
+//     serves the shares on this node (c.shares), and those of the Cluster
 //     folders, which this node's services keep (c.shareRouter), compressed
 //     with zstd (transport.NodeCompression); the services' MirrorService,
 //     KVService and LogService, under servicesPrefix (intoServices), and
@@ -312,7 +312,7 @@ func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
 	publicMux.Handle("/", webPage)
 
 	// Only a node that holds the store runs the services: a worker's port
-	// takes no call to or from them, serves no Synced folder's share, and
+	// takes no call to or from them, serves no Cluster folder's share, and
 	// takes no node's call of the registry.
 	var shares pbconnect.ShareServiceHandler = c.shares
 	intoServices, fromServices, intoRegistry := http.Handler(noServices), http.Handler(noServices), c.noRegistry()
@@ -507,7 +507,7 @@ func (r *workRun) stop() {
 
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
-// Members, SecretValue, Leave, MoveSyncedOff, and IssueSetupCode; Log and
+// Members, SecretValue, Leave, MoveClusterFoldersOff, and IssueSetupCode; Log and
 // KeepLog; BuildImage; OldImages and RemoveOldImages; GitSSH; and RecipePushed.
 type storePeerService struct {
 	peerLogs
@@ -542,8 +542,8 @@ func (p storePeerService) Leave(ctx context.Context, req *pb.LeaveRequest) (*pb.
 	return p.joins.Leave(ctx, req)
 }
 
-func (p storePeerService) MoveSyncedOff(ctx context.Context, req *pb.MoveSyncedOffRequest) (*pb.MoveSyncedOffResponse, error) {
-	return p.joins.MoveSyncedOff(ctx, req)
+func (p storePeerService) MoveClusterFoldersOff(ctx context.Context, req *pb.MoveClusterFoldersOffRequest) (*pb.MoveClusterFoldersOffResponse, error) {
+	return p.joins.MoveClusterFoldersOff(ctx, req)
 }
 
 func (p storePeerService) IssueSetupCode(ctx context.Context, req *pb.IssueSetupCodeRequest) (*pb.IssueSetupCodeResponse, error) {
@@ -595,7 +595,7 @@ func (c *Core) SelfReport() membership.Report {
 // and what the last run of the fix helper failed with, if it did
 // (fixes.go), the state of each of its containers (workloads.go), the
 // shares they can't use (folders.go), or whose folders here can't be used
-// (sharefolders.go), and how far its services' copies of Synced folders
+// (sharefolders.go), and how far its services' copies of Cluster folders
 // have come (servicesPositions), and how long its services haven't answered
 // (servicesSilentFor); its version; and whether its store's clock is ahead
 // (aheadOfWall): its peers then treat the pair as skewed until it resyncs
@@ -627,9 +627,9 @@ func (c *Core) selfStatus() membership.Status {
 // watchStore takes in every record stored while the node runs (applied),
 // until ctx ends. It wakes housekeeping after each change to a node record
 // or a key wrap; the placer after each change to a workload, node,
-// assignment or device record; and the feed of the services' Synced
-// folders after each change to a workload, node, assignment, synced or
-// erase record (wakeSyncedFeed). A record it cannot take
+// assignment or device record; and the feed of the services' Cluster
+// folders after each change to a workload, node, assignment, cluster-folders or
+// erase record (wakeClusterFoldersFeed). A record it cannot take
 // in is an error: the node's member view, keyring, or probation period would
 // no longer match its store.
 func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
@@ -648,16 +648,16 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 			case store.KindNode:
 				c.wakeHousekeeping()
 				c.wakePlacer()
-				c.wakeSyncedFeed()
+				c.wakeClusterFoldersFeed()
 			case store.KindKeyWrap:
 				c.wakeHousekeeping()
 			case store.KindWorkload, store.KindAssignment:
 				c.wakePlacer()
-				c.wakeSyncedFeed()
+				c.wakeClusterFoldersFeed()
 			case store.KindDevice:
 				c.wakePlacer()
-			case store.KindSynced, store.KindErase:
-				c.wakeSyncedFeed()
+			case store.KindClusterFolders, store.KindErase:
+				c.wakeClusterFoldersFeed()
 			}
 		}
 	}

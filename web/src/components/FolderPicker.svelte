@@ -1,16 +1,16 @@
-<!-- Picks a share's folder on a node (public.proto, SharesService.Browse):
+<!-- Picks a network folder on a node (public.proto, NetworkFoldersService.Browse):
      it lists the folders in one folder there, goes into one or up, and
      Choose hands the folder it shows to onchoose, with what a writable
-     share of it needs, if Homestead can't write in it. It starts at start,
-     the share's folder so far, if the node lists it, and at / otherwise. A
-     folder that can't be a share's is greyed, saying why, and can still be
+     network folder of it needs, if Homestead can't write in it. It starts at start,
+     the network folder so far, if the node lists it, and at / otherwise. A
+     folder that can't be a network folder's is greyed, saying why, and can still be
      gone into if the node lets it; one Homestead can't write in says so,
      and can be chosen. A listing changes
      nothing, so the picker can be left while one runs: leaving ends it. -->
 <script lang="ts">
   import { Code, ConnectError, type Client } from "@connectrpc/connect";
   import { onDestroy, onMount } from "svelte";
-  import type { SharesService, SharesServiceBrowseResponse } from "../gen/homestead/v1/public_pb";
+  import type { NetworkFoldersService, NetworkFoldersServiceBrowseResponse } from "../gen/homestead/v1/public_pb";
   import { Call } from "../lib/call.svelte";
   import CallDialog from "./CallDialog.svelte";
 
@@ -18,16 +18,16 @@
     nodeId,
     nodeName,
     start,
-    shares,
+    networkFolders,
     onchoose,
     onclose,
   }: {
     nodeId: string;
     nodeName: string;
-    // The share's folder so far: empty, or a path the node may not list.
+    // The network folder's folder so far: empty, or a path the node may not list.
     start: string;
-    shares: Client<typeof SharesService>;
-    // Takes the folder chosen, and what a writable share of it needs, in a
+    networkFolders: Client<typeof NetworkFoldersService>;
+    // Takes the folder chosen, and what a writable network folder of it needs, in a
     // few words: empty if Homestead can write in it.
     onchoose: (path: string, writeProblem: string) => void;
     onclose: () => void;
@@ -39,16 +39,16 @@
   const leaving = new AbortController();
   onDestroy(() => leaving.abort());
   // The folder shown, and the node's answer for it.
-  let shown = $state<{ path: string; answer: SharesServiceBrowseResponse } | null>(null);
+  let shown = $state<{ path: string; answer: NetworkFoldersServiceBrowseResponse } | null>(null);
 
-  function browse(path: string): Promise<SharesServiceBrowseResponse> {
-    return shares.browse({ nodeId, path }, { signal: leaving.signal });
+  function browse(path: string): Promise<NetworkFoldersServiceBrowseResponse> {
+    return networkFolders.browse({ nodeId, path }, { signal: leaving.signal });
   }
 
   // The listing of start, if the node lists it, and of / otherwise: start
   // may be a path that breaks Save's rule, which the API refuses as
   // InvalidArgument, or one the node can't list.
-  async function first(): Promise<{ path: string; answer: SharesServiceBrowseResponse }> {
+  async function first(): Promise<{ path: string; answer: NetworkFoldersServiceBrowseResponse }> {
     const path = start;
     if (path !== "" && path !== "/") {
       try {
@@ -63,7 +63,7 @@
 
   // Shows listing, unless the node can't list its folder: then the folder
   // shown stays, and the error says why.
-  function show(listing: { path: string; answer: SharesServiceBrowseResponse }): void {
+  function show(listing: { path: string; answer: NetworkFoldersServiceBrowseResponse }): void {
     if (listing.answer.unlisted !== "") {
       call.error = listing.answer.unlisted;
       return;
@@ -73,7 +73,7 @@
 
   // Says how many folders the list holds, which may be more than it shows
   // at once: the list scrolls.
-  function counted(answer: SharesServiceBrowseResponse): string {
+  function counted(answer: NetworkFoldersServiceBrowseResponse): string {
     const n = answer.folders.length;
     if (answer.more) return "First 1000 folders";
     if (n === 0) return "No folders";

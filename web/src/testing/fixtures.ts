@@ -34,9 +34,9 @@ import {
   RecipesService,
   SecretsService,
   SetupService,
-  SharesService,
-  SharesServiceBrowseResponseSchema,
-  SyncedState,
+  NetworkFoldersService,
+  NetworkFoldersServiceBrowseResponseSchema,
+  ClusterCopyState,
   TokenSchema,
   TokenScope,
   TokenService,
@@ -173,20 +173,20 @@ function passingChecks(): DoctorCheck[] {
 }
 
 // The secrets' names SecretsService.ListNames gives: db's password, and one
-// that immich-server's containers share.
+// that immich-server's containers network folder.
 export const FIXTURE_SECRET_NAMES = ["db/POSTGRES_PASSWORD", "immich-server/DB_PASSWORD"];
 
-// The ID SharesService.Save gives a share.
-export const SAVED_SHARE_ID = "7d3e9a1b-2c4f-4e6a-8b0d-1f3a5c7e9b24";
+// The ID NetworkFoldersService.Save gives a network folder.
+export const SAVED_NETWORK_FOLDER_ID = "7d3e9a1b-2c4f-4e6a-8b0d-1f3a5c7e9b24";
 
 const OWN_FOLDER = "Homestead's own folder";
 
-// The folders on each node, as SharesService.Browse lists them, by the
+// The folders on each node, as NetworkFoldersService.Browse lists them, by the
 // folder they are in: the node keeps its own files in /var/lib/homestead,
 // which /, /var and /var/lib hold too, and Homestead can't read /root.
 // Browse of any other folder says there is no such folder, and of a path
 // that isn't absolute and clean, as Save's rule says, refuses it.
-const FIXTURE_FOLDERS: Readonly<Record<string, MessageInitShape<typeof SharesServiceBrowseResponseSchema>>> = {
+const FIXTURE_FOLDERS: Readonly<Record<string, MessageInitShape<typeof NetworkFoldersServiceBrowseResponseSchema>>> = {
   "/": {
     problem: OWN_FOLDER,
     folders: [
@@ -431,7 +431,7 @@ export interface FixtureOverrides {
   cluster?: Partial<ServiceImpl<typeof ClusterService>>;
   nodes?: Partial<ServiceImpl<typeof NodesService>>;
   workloads?: Partial<ServiceImpl<typeof WorkloadsService>>;
-  shares?: Partial<ServiceImpl<typeof SharesService>>;
+  networkFolders?: Partial<ServiceImpl<typeof NetworkFoldersService>>;
   secrets?: Partial<ServiceImpl<typeof SecretsService>>;
   images?: Partial<ServiceImpl<typeof ImagesService>>;
   recipes?: Partial<ServiceImpl<typeof RecipesService>>;
@@ -452,7 +452,7 @@ export async function* snapshotThenHold(
 }
 
 // The images in the fixture cluster's registry, pushed to the leader: two
-// tags of one repository, whose images share their base layers, and one of
+// tags of one repository, whose images network folder their base layers, and one of
 // another; the copies of the registry's folder on the two store nodes are
 // in sync.
 export function fixtureImages(): ImagesServiceListResponse {
@@ -486,9 +486,9 @@ export function fixtureImages(): ImagesServiceListResponse {
     pushAddress: "nuc-office.local:7443",
     recipes: ["home/dashboard"],
     others: [{ name: "docker.io/library/nginx:1.29", usedBy: ["web"] }],
-    synced: [
-      { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/images", state: SyncedState.IN_SYNC },
-      { nodeId: ELIGIBLE_ID, nodeName: "pi-garage", folder: "/images", state: SyncedState.IN_SYNC },
+    clusterCopies: [
+      { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/images", state: ClusterCopyState.IN_SYNC },
+      { nodeId: ELIGIBLE_ID, nodeName: "pi-garage", folder: "/images", state: ClusterCopyState.IN_SYNC },
     ],
   });
 }
@@ -665,10 +665,10 @@ export function fixtureTransport(
       },
       ...overrides.workloads,
     });
-    service(SharesService, {
+    service(NetworkFoldersService, {
       save: () => {
         session();
-        return { id: SAVED_SHARE_ID };
+        return { id: SAVED_NETWORK_FOLDER_ID };
       },
       browse: (req) => {
         session();
@@ -684,7 +684,7 @@ export function fixtureTransport(
         session();
         return {};
       },
-      ...overrides.shares,
+      ...overrides.networkFolders,
     });
     service(SecretsService, {
       listNames: () => {

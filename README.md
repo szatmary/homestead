@@ -24,9 +24,9 @@ minutes, or wait for it if you said so, and the web page says why.
 - **Containers** are Podman Quadlet files. Rules in the file say how many
   copies run, on which machines, and whether a copy moves when its machine
   goes away.
-- **Storage:** a container's folders can stay on its machine, use a share on
-  another machine, or be kept in sync on the machines that store the CA
-  ([Storage](docs/storage.md)).
+- **Storage:** a container's folders can stay on its machine, use a network
+  folder on another machine, or be kept in sync on the machines that store
+  the CA ([Storage](docs/storage.md)).
 - **Devices,** such as GPUs, can be shared with containers.
 - **Images:** have the cluster build your own images from git
   repositories, or push them to its
@@ -97,7 +97,7 @@ on Debian 13, Raspberry Pi OS 13, Ubuntu 24.04 and Fedora 40. On another
 system, install it yourself, in `/usr`, not `/usr/local`.
 
 A machine with **Store CA** on needs Podman too, a Mac included: it runs
-the cluster's services, which keep the Synced folders, in a Podman
+the cluster's services, which keep the Cluster folders, in a Podman
 container. On a Mac, `sudo homestead fix` installs Podman 5, and Homestead
 makes Podman's Linux VM, which takes 2 GB of memory while it runs.
 
@@ -138,7 +138,7 @@ macOS. Windows is not a goal for now.
 ## Documentation
 
 - [Storage](docs/storage.md): the folders a container keeps its files in,
-  shares, and Synced folders.
+  network folders, and Cluster folders.
 - [Recipes](docs/recipes.md): git repositories the cluster builds your images from.
 - [Registry](docs/registry.md): pushing your own images, and running them.
 - [API](docs/api.md): calling the API from scripts.

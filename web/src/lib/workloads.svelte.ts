@@ -1,12 +1,12 @@
 // The store the Frame reads for containers: every container and how each
-// node runs it, and every share, kept current by WorkloadsService.Watch, which sends the
+// node runs it, and every network folder, kept current by WorkloadsService.Watch, which sends the
 // whole view with each message. It checks every view against public.proto's
 // contract, so the screens can rely on what it holds.
 
 import type { Client } from "@connectrpc/connect";
 import {
-  SyncedState,
-  type Share,
+  ClusterCopyState,
+  type NetworkFolder,
   type Workload,
   type WorkloadFields,
   type WorkloadsService,
@@ -21,10 +21,10 @@ import { WatchLoop } from "./watch";
 export type HeldWorkload = Workload & { fields: WorkloadFields };
 
 // The view as the store holds it: every container, by name, each once, and
-// every share, by name, no two of one name in any case.
+// every network folder, by name, no two of one name in any case.
 export interface HeldView {
   readonly workloads: readonly HeldWorkload[];
-  readonly shares: readonly Share[];
+  readonly networkFolders: readonly NetworkFolder[];
 }
 
 export class WorkloadsStore {
@@ -74,15 +74,15 @@ function checkedView(view: WorkloadsView): HeldView {
     return checkedWorkload(w);
   });
   const ids = new Set<string>();
-  const shareNames = new Set<string>();
-  for (const s of view.shares) {
-    if (ids.has(s.id)) throw contractError(`Watch sent two shares with the ID ${s.id}`);
+  const networkFolderNames = new Set<string>();
+  for (const s of view.networkFolders) {
+    if (ids.has(s.id)) throw contractError(`Watch sent two network folders with the ID ${s.id}`);
     ids.add(s.id);
     const name = s.name.toLowerCase();
-    if (shareNames.has(name)) throw contractError(`Watch sent two shares called ${s.name}`);
-    shareNames.add(name);
+    if (networkFolderNames.has(name)) throw contractError(`Watch sent two network folders called ${s.name}`);
+    networkFolderNames.add(name);
   }
-  return { workloads, shares: view.shares };
+  return { workloads, networkFolders: view.networkFolders };
 }
 
 function checkedWorkload(w: Workload): HeldWorkload {
@@ -119,11 +119,11 @@ function checkedWorkload(w: Workload): HeldWorkload {
     }
   }
   const copies = new Set<string>();
-  for (const c of w.synced) {
+  for (const c of w.clusterCopies) {
     const key = `${c.folder} ${c.nodeId}`;
     if (copies.has(key)) throw contractError(`${w.name} has two copies of ${c.folder} on node ${c.nodeId}`);
     copies.add(key);
-    if (c.state === SyncedState.UNSPECIFIED) {
+    if (c.state === ClusterCopyState.UNSPECIFIED) {
       throw contractError(`the state of ${w.name}'s copy of ${c.folder} on node ${c.nodeId} is UNSPECIFIED`);
     }
   }

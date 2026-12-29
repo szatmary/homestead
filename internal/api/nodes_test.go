@@ -28,7 +28,7 @@ func (n *removingNode) RemoveNode(_ uuid.UUID, force bool) error {
 	return n.err
 }
 
-// A removal refused as the node's Synced containers didn't move off it
+// A removal refused as the node's Cluster containers didn't move off it
 // first is Aborted, with a NotMoved detail, and its few words alone,
 // however the node's error wraps it; force reaches the node.
 func TestRemoveRefusedAsNotMovedIsItsFewWords(t *testing.T) {

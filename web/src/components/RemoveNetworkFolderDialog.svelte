@@ -1,30 +1,30 @@
-<!-- Asks before removing a share (public.proto, SharesService.Remove). -->
+<!-- Asks before removing a network folder (public.proto, NetworkFoldersService.Remove). -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
-  import type { Share, SharesService } from "../gen/homestead/v1/public_pb";
+  import type { NetworkFolder, NetworkFoldersService } from "../gen/homestead/v1/public_pb";
   import { Call } from "../lib/call.svelte";
-  import { SHARE_REMOVE } from "../lib/outcomes";
+  import { NETWORK_FOLDER_REMOVE } from "../lib/outcomes";
   import CallDialog from "./CallDialog.svelte";
 
   let {
-    share,
-    shares,
+    networkFolder,
+    networkFolders,
     onclose,
-  }: { share: Share; shares: Client<typeof SharesService>; onclose: () => void } = $props();
+  }: { networkFolder: NetworkFolder; networkFolders: Client<typeof NetworkFoldersService>; onclose: () => void } = $props();
 
-  const call = new Call(SHARE_REMOVE);
+  const call = new Call(NETWORK_FOLDER_REMOVE);
   let frame: ReturnType<typeof CallDialog>;
 
   function remove(): void {
     void call.run(
-      () => shares.remove({ id: share.id }),
+      () => networkFolders.remove({ id: networkFolder.id }),
       () => frame.close(),
     );
   }
 </script>
 
 <CallDialog bind:this={frame} {call} {onclose}>
-  {#snippet title()}Remove <bdi>{share.name}</bdi>?{/snippet}
+  {#snippet title()}Remove <bdi>{networkFolder.name}</bdi>?{/snippet}
 
   <p>Files in the folder stay</p>
 

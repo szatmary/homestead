@@ -73,7 +73,7 @@ func asValueLost(refused *connect.Error) (*workload.ValueLostError, bool) {
 // of a new value ID, and returns the secret record that names it, for the
 // caller to write once it returns: the API, for a Set, and for a
 // container's Create or Update with values (api.Node.StoreSecretValue). It
-// returns once the KV holds the file as durably as a Synced write is, so no
+// returns once the KV holds the file as durably as a Cluster write is, so no
 // record is written that names a value the KV lacks. A Put that fails is
 // logged at Warn with its cause, and is Unavailable, kvAway, as the API
 // answers it, if it can't reach the KV; Internal, naming the code, if the
