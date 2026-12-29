@@ -365,7 +365,7 @@
     margin: 0 0 0.75rem;
   }
 
-  .panel p {
+  .panel > p {
     margin: 0 0 0.75rem;
   }
 

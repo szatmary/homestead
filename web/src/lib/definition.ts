@@ -31,11 +31,10 @@ export function copiesText(fields: WorkloadFields): string {
   return `${fields.copies} ${fields.copies === 1 ? "copy" : "copies"}`;
 }
 
-// What a copy does when its node goes away; empty for a container on every
-// node, whose copies stay where they are.
+// That a copy waits for its node when the node goes away; empty for one that
+// moves, as copies do unless told otherwise, and for a container on every node.
 export function nodeGoesAwayText(fields: WorkloadFields): string {
-  if (fields.allNodes) return "";
-  return `If its node goes away: ${fields.failover === Failover.STAY ? "wait for it" : "move to another node"}`;
+  return !fields.allNodes && fields.failover === Failover.STAY ? "waits for its node" : "";
 }
 
 // The names of the secrets a container's variables and files take their

@@ -28,9 +28,9 @@ describe("a container's settings in words", () => {
     ]);
   });
 
-  it("says what a copy does when its node goes away, but not for one on every node", () => {
-    expect(nodeGoesAwayText(copiesOf("app", 1, Failover.MOVE))).toBe("If its node goes away: move to another node");
-    expect(nodeGoesAwayText(copiesOf("app", 1, Failover.STAY))).toBe("If its node goes away: wait for it");
+  it("says when a copy waits for its node, and nothing of one that moves", () => {
+    expect(nodeGoesAwayText(copiesOf("app", 1, Failover.MOVE))).toBe("");
+    expect(nodeGoesAwayText(copiesOf("app", 1, Failover.STAY))).toBe("waits for its node");
     expect(nodeGoesAwayText(EVERY_NODE)).toBe("");
   });
 });

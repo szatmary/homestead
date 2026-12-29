@@ -391,7 +391,7 @@ describe("Workload", () => {
 
     it("are only what the definition says: where it runs, for one that sets nothing else", async () => {
       await show({});
-      expect(settings()).toEqual({ "Runs on": ["1 copy", "If its node goes away: move to another node"] });
+      expect(settings()).toEqual({ "Runs on": ["1 copy"] });
       expect(screen.queryAllByRole("textbox")).toEqual([]);
       expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     });
@@ -478,7 +478,7 @@ describe("Workload", () => {
       expect(settings()["Runs on"]).toEqual([
         "2 copies",
         "only on pi-garage, removed node 5e0c93d1…, node 0a1b2c3d…",
-        "If its node goes away: wait for it",
+        "waits for its node",
       ]);
     });
 
