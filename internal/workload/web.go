@@ -176,14 +176,29 @@ func (w *WebWatcher) Annotate(statuses []Status) []Status {
 	return statuses
 }
 
-// targets returns where to look for each listed container's pages.
+// targets returns where to look for each listed container's pages. A port
+// that a container names, on another's network, is that container's, and not
+// also the other's, which publishes it.
 func (w *WebWatcher) targets() map[string][]quadlet.WebTarget {
 	w.reconciler.mu.Lock()
 	defer w.reconciler.mu.Unlock()
+	type published struct {
+		by   string
+		port uint16
+	}
+	claimed := map[published]bool{}
+	for _, s := range w.reconciler.list {
+		for _, t := range s.Web {
+			if s.NetworkOf != "" {
+				claimed[published{s.NetworkOf, t.Port}] = true
+			}
+		}
+	}
 	targets := map[string][]quadlet.WebTarget{}
 	for _, s := range w.reconciler.list {
-		if len(s.Web) > 0 {
-			targets[s.Name] = s.Web
+		own := slices.DeleteFunc(slices.Clone(s.Web), func(t quadlet.WebTarget) bool { return claimed[published{s.Name, t.Port}] })
+		if len(own) > 0 {
+			targets[s.Name] = own
 		}
 	}
 	return targets

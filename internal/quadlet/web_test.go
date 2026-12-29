@@ -27,8 +27,12 @@ func TestWebTargets(t *testing.T) {
 		"the host network with no Web= has none": {
 			"[Container]\nImage=r.io/x\nNetwork=host\n", nil,
 		},
-		"another's network has none": {
+		"another's network with no Web= has none": {
 			"[Homestead]\nGroup=g\n[Container]\nImage=r.io/x\nNetwork=y.container\n", nil,
+		},
+		"another's network has its Web= lines": {
+			"[Homestead]\nGroup=g\nWeb=8080\n[Container]\nImage=r.io/x\nNetwork=y.container\n",
+			[]WebTarget{at(8080, "/")},
 		},
 	} {
 		def, err := Check("x", []byte(c.file))
@@ -43,7 +47,6 @@ func TestWebRefusals(t *testing.T) {
 		problemAt(t, container("[Homestead]\nWeb="+value+"\n"), 2, "is not <port>[/path]")
 	}
 	problemAt(t, container("[Homestead]\nWeb=80\nWeb=80/\n"), 3, "named twice")
-	problemAt(t, []byte("[Homestead]\nGroup=g\nWeb=80\n[Container]\nImage=r.io/x\nNetwork=y.container\n"), 3, "Web= goes on y, whose network this is")
 }
 
 // Web= lines are Homestead's: the unit's file is the same without them, and

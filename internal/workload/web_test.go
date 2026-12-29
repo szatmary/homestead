@@ -154,3 +154,30 @@ func TestWebWatcher(t *testing.T) {
 		t.Errorf("a stopped container has pages %v", got)
 	}
 }
+
+// A port that a container on another's network names is its own, and not also
+// the other's, which publishes it.
+func TestWebPagesOnAnothersNetwork(t *testing.T) {
+	at := func(port uint16) quadlet.WebTarget {
+		return quadlet.WebTarget{Address: "127.0.0.1", Port: port, Path: "/"}
+	}
+	r := &Reconciler{
+		list: []Spec{
+			{Name: "app1", NetworkOf: "vpn1", Web: []quadlet.WebTarget{at(8080)}},
+			{Name: "other", Web: []quadlet.WebTarget{at(8080)}},
+			{Name: "vpn1", Web: []quadlet.WebTarget{at(8080), at(9000)}},
+		},
+	}
+	for _, s := range r.list {
+		r.statuses = append(r.statuses, Status{Name: s.Name, State: StateRunning})
+	}
+	probe := func(context.Context, quadlet.WebTarget, string, bool) bool { return true }
+	w := NewWebWatcher(r, "hub1.local", probe, clock.NewFake(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)))
+	w.look(context.Background())
+	want := map[string]uint16{"app1": 8080, "other": 8080, "vpn1": 9000}
+	for _, s := range w.Annotate(r.Statuses()) {
+		if len(s.Web) != 1 || s.Web[0].Port != want[s.Name] {
+			t.Errorf("%s has the pages %v, want port %d alone", s.Name, s.Web, want[s.Name])
+		}
+	}
+}

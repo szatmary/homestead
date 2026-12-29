@@ -95,16 +95,13 @@ func (p *placementReader) readWeb(l line) (problem Problem, bad bool) {
 // webTargets returns where the node looks for web pages: at the ports of the
 // Web= lines, or, with none, at / of every TCP port published, the first
 // maxWebTargets. A port published on loopback alone is left out. A container
-// using another's network, networkOf, has none: that one's carry its pages.
-func (p *placementReader) webTargets(published []publishing, networkOf string) []WebTarget {
-	if networkOf != "" {
-		return nil
-	}
+// on another's network publishes none, so it has its Web= lines' alone.
+func (p *placementReader) webTargets(published []publishing) []WebTarget {
 	var targets []WebTarget
 	for _, l := range p.web {
 		address, ok := addressOf(published, l.port)
 		if !ok {
-			address = loopbackAddress // the host network's
+			address = loopbackAddress // the host network's, or one that the container whose network this is publishes
 		}
 		if address != "" && len(targets) < maxWebTargets {
 			targets = append(targets, WebTarget{address, l.port, l.path})

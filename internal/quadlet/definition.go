@@ -306,7 +306,7 @@ func checkFile(file []byte) ([]line, Definition, []modelVar, Problems) {
 		sortProblems(problems)
 		return lines, Definition{}, nil, problems
 	}
-	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Synced: p.syncedPaths(), Devices: p.devices, Web: p.webTargets(web, networkOf), Secrets: secrets, NetworkOf: networkOf}, env, nil
+	return lines, Definition{Image: image, Placement: p.placement, Ports: ports, Local: p.localPaths(), Remote: p.remotes(), Synced: p.syncedPaths(), Devices: p.devices, Web: p.webTargets(web), Secrets: secrets, NetworkOf: networkOf}, env, nil
 }
 
 // placementReader reads the keys of the [Homestead] section, line by line.
@@ -464,9 +464,6 @@ func (p *placementReader) network(lines []line, publish int, own []line) (of str
 	}
 	for _, l := range own {
 		add(l.number, "%s= goes on %s, whose network this is", l.key, of)
-	}
-	for _, w := range p.web {
-		add(w.line, "Web= goes on %s, whose network this is", of)
 	}
 	return of, problems
 }
