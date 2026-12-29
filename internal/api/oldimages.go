@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/registry"
 )
 
 // oldImagesLimit is how long ListOld waits for a node, and for the registry: a
@@ -118,10 +120,11 @@ func (s imagesService) RemoveOld(ctx context.Context, req *pb.ImagesServiceRemov
 	if err != nil {
 		return nil, err
 	}
-	if err := s.removeOldImages(ctx, node, slices.Sorted(maps.Keys(users)), req.GetIds()); err != nil {
+	notFound, err := s.removeOldImages(ctx, node, slices.Sorted(maps.Keys(users)), req.GetIds())
+	if err != nil {
 		return nil, err
 	}
-	return &pb.ImagesServiceRemoveOldResponse{}, nil
+	return &pb.ImagesServiceRemoveOldResponse{NotFound: notFound}, nil
 }
 
 // RemoveOldTags deletes old tags from the registry, as public.proto states.
@@ -134,22 +137,35 @@ func (s imagesService) RemoveOldTags(ctx context.Context, req *pb.ImagesServiceR
 		return nil, err
 	}
 	old := oldTags(images)
-	var remove []*pb.Image
+	there := map[string]*pb.Image{}
 	for _, image := range images {
-		name := image.GetRepository() + ":" + image.GetTag()
-		if !slices.Contains(req.GetTags(), name) {
-			continue
+		there[image.GetRepository()+":"+image.GetTag()] = image
+	}
+	resp := &pb.ImagesServiceRemoveOldTagsResponse{}
+	var remove []*pb.Image
+	given := map[*pb.Image]string{} // the tag of each as the request gives it
+	for _, tag := range req.GetTags() {
+		image, ok := there[strings.TrimPrefix(tag, registry.ClusterHost+"/")]
+		switch {
+		case !ok:
+			resp.NotFound = append(resp.NotFound, tag)
+		case !slices.Contains(old, image):
+			return nil, connect.Errorf(connect.CodeFailedPrecondition, "%s:%s is in use, or the latest", image.GetRepository(), image.GetTag())
+		default:
+			if given[image] == "" {
+				remove = append(remove, image)
+			}
+			given[image] = tag
 		}
-		if !slices.Contains(old, image) {
-			return nil, connect.Errorf(connect.CodeFailedPrecondition, "%s is in use, or the latest", name)
-		}
-		remove = append(remove, image)
 	}
 	for _, image := range remove {
 		_, err := s.Remove(ctx, &pb.ImagesServiceRemoveRequest{Repository: image.GetRepository(), Tag: image.GetTag()})
-		if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+		switch {
+		case connect.CodeOf(err) == connect.CodeNotFound: // deleted since they were listed
+			resp.NotFound = append(resp.NotFound, given[image])
+		case err != nil:
 			return nil, err
 		}
 	}
-	return &pb.ImagesServiceRemoveOldTagsResponse{}, nil
+	return resp, nil
 }

@@ -57,6 +57,7 @@ var procedures = map[string]procedure{
 	"SecretsService/ListNames": {tools: "list_secrets"},
 
 	"NetworkFoldersService/Save":   {tools: "save_network_folder"},
+	"NetworkFoldersService/Update": {tools: "save_network_folder"},
 	"NetworkFoldersService/Remove": {tools: "remove_network_folder"},
 	"NetworkFoldersService/Browse": {why: "it is the web page's folder picker"},
 
@@ -138,6 +139,9 @@ func TestToolsCallWhatProceduresSays(t *testing.T) {
 		c.writes.taken()
 		if whole, isError, _ := s.call(t, tool, args); isError {
 			t.Errorf("%s = %s", tool, whole)
+		}
+		if tool == "save_network_folder" { // another procedure makes a new one
+			answer[saveNetworkFolderOut](t, s, tool, map[string]any{"name": "Music", "node": "node-b", "path": "/srv/music", "read_only": true})
 		}
 		called, _ := c.writes.taken()
 		var want []string

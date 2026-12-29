@@ -107,6 +107,7 @@ var Policies = map[string]Policy{
 	pbconnect.SecretsServiceListNamesProcedure: {Access: AccessRead},
 
 	pbconnect.NetworkFoldersServiceSaveProcedure:   {Access: AccessWrite, Mutates: true},
+	pbconnect.NetworkFoldersServiceUpdateProcedure: {Access: AccessWrite, Mutates: true},
 	pbconnect.NetworkFoldersServiceRemoveProcedure: {Access: AccessWrite, Mutates: true},
 	pbconnect.NetworkFoldersServiceBrowseProcedure: {Access: AccessWrite},
 

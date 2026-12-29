@@ -114,18 +114,23 @@ func (e *Engine) OldImages(context.Context, []string) ([]workload.OldImage, erro
 }
 
 // RemoveOldImages deletes ids from the old images, if keep names none of
-// them, and records no call.
-func (e *Engine) RemoveOldImages(_ context.Context, keep, ids []string) error {
+// them, returns those that are none, and records no call.
+func (e *Engine) RemoveOldImages(_ context.Context, keep, ids []string) (notFound []string, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	asked := func(i workload.OldImage) bool { return slices.Contains(ids, i.ID) }
 	for _, i := range e.oldImages {
 		if asked(i) && slices.ContainsFunc(i.Names, func(name string) bool { return slices.Contains(keep, name) }) {
-			return workload.ErrImageUsed
+			return nil, workload.ErrImageUsed
+		}
+	}
+	for _, id := range ids {
+		if !slices.ContainsFunc(e.oldImages, func(i workload.OldImage) bool { return i.ID == id }) {
+			notFound = append(notFound, id)
 		}
 	}
 	e.oldImages = slices.DeleteFunc(e.oldImages, asked)
-	return nil
+	return notFound, nil
 }
 
 // PullClusterImagesFrom keeps addr, and records no call.

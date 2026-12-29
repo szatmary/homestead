@@ -1566,6 +1566,7 @@ func (x *RemoveOldImagesRequest) GetIds() []string {
 
 type RemoveOldImagesResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	NotFound      []string               `protobuf:"bytes,1,rep,name=not_found,json=notFound,proto3" json:"not_found,omitempty"` // those of ids the responder has no image of
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1598,6 +1599,13 @@ func (x *RemoveOldImagesResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use RemoveOldImagesResponse.ProtoReflect.Descriptor instead.
 func (*RemoveOldImagesResponse) Descriptor() ([]byte, []int) {
 	return file_homestead_v1_peer_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *RemoveOldImagesResponse) GetNotFound() []string {
+	if x != nil {
+		return x.NotFound
+	}
+	return nil
 }
 
 type PeerLogRequest struct {
@@ -3699,8 +3707,9 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x06images\x18\x01 \x03(\v2\x16.homestead.v1.OldImageR\x06images\">\n" +
 	"\x16RemoveOldImagesRequest\x12\x12\n" +
 	"\x04keep\x18\x01 \x03(\tR\x04keep\x12\x10\n" +
-	"\x03ids\x18\x02 \x03(\tR\x03ids\"\x19\n" +
-	"\x17RemoveOldImagesResponse\"P\n" +
+	"\x03ids\x18\x02 \x03(\tR\x03ids\"6\n" +
+	"\x17RemoveOldImagesResponse\x12\x1b\n" +
+	"\tnot_found\x18\x01 \x03(\tR\bnotFound\"P\n" +
 	"\x0ePeerLogRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04tail\x18\x02 \x01(\rR\x04tail\x12\x16\n" +

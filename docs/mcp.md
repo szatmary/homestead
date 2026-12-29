@@ -149,8 +149,13 @@ list: it can run `homestead` itself, with your login.
 - **The rest of a container's file is shown**, `Exec=` included. A password
   written there goes to the assistant. Keep passwords in secrets
   ([API](api.md#workloadsservice-containers)).
-- **Secrets are never shown.** To set one, run
+- **No tool's own answer shows a secret.** To set one, run
   `homestead secret set NAME` yourself.
+- **An assistant that may write can get at your secrets all the same.** It can
+  store a container that is given a secret and prints it, changed enough that
+  the log doesn't blank it, and then read the log, or have the container send
+  it elsewhere. Treat a **Write** token, and `homestead mcp` without
+  `--read-only`, as if it could read every secret a container can use.
 - **Logs are shown as the web page shows them:** the values of the
   container's secrets are blanked, but not the values of its `Environment=`
   lines, or anything else the program prints.

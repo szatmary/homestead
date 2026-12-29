@@ -37,11 +37,11 @@ func TestOldImagesOfAWorker(t *testing.T) {
 	if got := ids(); !slices.Equal(got, []string{"1", "2"}) {
 		t.Errorf("the worker's old images = %q, want 1 and 2", got)
 	}
-	if err := core.removeOldImages(t.Context(), worker, []string{"r.io/app:1"}, []string{"1"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, err := core.removeOldImages(t.Context(), worker, []string{"r.io/app:1"}, []string{"1"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Errorf("deleting an image a container names = %v, want FailedPrecondition", err)
 	}
-	if err := core.removeOldImages(t.Context(), worker, nil, []string{"1"}); err != nil {
-		t.Fatal(err)
+	if notFound, err := core.removeOldImages(t.Context(), worker, nil, []string{"1", "0"}); err != nil || !slices.Equal(notFound, []string{"0"}) {
+		t.Fatalf("deleting 1, and 0, which the worker doesn't have = %q, %v", notFound, err)
 	}
 	if got := ids(); !slices.Equal(got, []string{"2"}) {
 		t.Errorf("the worker's old images once 1 is deleted = %q, want 2", got)

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 )
@@ -30,42 +33,97 @@ type buildRecipeIn struct {
 
 type buildRecipeOut struct {
 	buildLogOut
-	Next string `json:"next,omitempty" jsonschema:"for a build that hasn't ended: how it goes on"`
+	Ahead *buildRow `json:"ahead,omitempty" jsonschema:"for a build that is queued: the build that runs now, before it"`
+	Next  string    `json:"next,omitempty" jsonschema:"for a build that hasn't ended: how it goes on"`
 }
 
-// buildRecipe returns only once the build is queued, or refused: a build
-// whose call ends before that may never be. From then on it goes on without
-// the call.
+// buildRecipe returns only once the build is queued, or refused, unless the
+// cluster doesn't say in time: a build whose call ends before that may never
+// be. From then on it goes on without the call.
 func (s *server) buildRecipe(ctx context.Context, in buildRecipeIn) (buildRecipeOut, error) {
 	call, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stream, err := s.recipes.Build(call, &pb.RecipesServiceBuildRequest{Name: in.Name, GitTag: in.GitTag})
+	began := time.Now()
+	limit := time.AfterFunc(s.buildWait, cancel)
+	stream, queued, err := s.queueBuild(call, in)
+	limit.Stop() // follow keeps the rest of the limit
 	if err != nil {
+		if errors.Is(err, errNotQueued) || unclear(err) {
+			err = fmt.Errorf("it isn't known whether the build of %s is queued (%w): it may be running, so look with build_log or list_recipes before you ask for it again", in.Name, toolError(err))
+		}
 		return buildRecipeOut{}, err
 	}
-	first, err := stream.Receive()
-	if err == nil && first.GetQueued() == nil {
-		err = errors.New("the answer doesn't start with the build queued")
-	}
-	if err != nil {
-		return buildRecipeOut{}, errors.Join(err, stream.Close())
-	}
-	output, build, err := follow(ctx, s.buildWait, func(wait context.Context) (buildStream, error) {
+	output, build, err := follow(ctx, s.buildWait-time.Since(began), func(wait context.Context) (buildStream, error) {
 		context.AfterFunc(wait, cancel)
 		return stream, nil
 	})
 	ended := build != nil
+	var current *pb.RecipeBuild // the recipe's, if the one queued hasn't ended
 	if err == nil && !ended {
-		build, err = s.lastBuild(ctx, in.Name)
+		current, err = s.lastBuild(ctx, in.Name)
 	}
 	if err != nil {
 		return buildRecipeOut{}, fmt.Errorf("the build of %s is queued, and goes on, but it can't be followed now: %w. Follow it with build_log, and don't ask for it again", in.Name, toolError(err))
 	}
-	out := buildRecipeOut{buildLogOut: buildLogOf(build, output, defaultLines, ended)}
-	if build.GetState() == pb.RecipeBuild_STATE_RUNNING {
-		out.Next = "The build goes on without this call, after any that were queued before it: follow it with build_log, and don't ask for it again."
+	what := in.Name + ", " + buildWords(queued)
+	switch {
+	case ended:
+		return buildRecipeOut{buildLogOut: buildLogOf(build, output, defaultLines, true)}, nil
+	case sameBuild(queued, current):
+		out := buildRecipeOut{buildLogOut: buildLogOf(current, output, defaultLines, false)}
+		if current.GetState() == pb.RecipeBuild_STATE_RUNNING {
+			out.Next = "The build of " + what + ", goes on without this call: follow it with build_log, and don't ask for it again. If build_log gives another commit, a later build has begun."
+		}
+		return out, nil
+	case current.GetState() == pb.RecipeBuild_STATE_RUNNING && !current.GetQueued().AsTime().After(queued.GetQueued().AsTime()):
+		out := buildRecipeOut{buildLogOut: buildLogOf(queued, output, defaultLines, false)}
+		ahead := buildRowOf(current)
+		out.Build.State, out.Ahead = "queued", &ahead
+		out.Next = "The build of " + what + ", waits for the one ahead, and goes on without this call: don't ask for it again. build_log gives the one ahead until this one starts: it is this one once its commit and queued time are these."
+		return out, nil
 	}
-	return out, nil
+	return buildRecipeOut{}, fmt.Errorf("the build of %s, was queued, but it is no longer the recipe's current one, and how it ended isn't known: list_images shows whether its image is there", what)
+}
+
+// errNotQueued is why queueBuild fails at a leader older than the event that
+// says a build is queued.
+var errNotQueued = errors.New("the leader didn't say so first")
+
+// queueBuild asks for a build, and returns the stream that follows it, for
+// the caller to close, and the build as it was queued.
+func (s *server) queueBuild(ctx context.Context, in buildRecipeIn) (buildStream, *pb.RecipeBuild, error) {
+	stream, err := s.recipes.Build(ctx, &pb.RecipesServiceBuildRequest{Name: in.Name, GitTag: in.GitTag})
+	if err != nil {
+		return nil, nil, err
+	}
+	first, err := stream.Receive()
+	if err == nil && first.GetQueued() == nil {
+		err = errNotQueued
+	}
+	if err != nil {
+		_ = stream.Close() // it says no more than err
+		return nil, nil, err
+	}
+	return stream, first.GetQueued(), nil
+}
+
+// buildWords says which build b is, as build_log shows it.
+func buildWords(b *pb.RecipeBuild) string {
+	commit := "commit " + b.GetCommit()
+	if b.GetCommit() == "" {
+		commit = "the newest commit of " + b.GetRef()
+	}
+	if b.GetQueued() == nil {
+		return commit
+	}
+	return commit + ", queued " + when(b.GetQueued())
+}
+
+// sameBuild says whether b is the build that queued was, which has no commit
+// yet if the recipe is fetched as it starts.
+func sameBuild(queued, b *pb.RecipeBuild) bool {
+	return proto.Equal(queued.GetQueued(), b.GetQueued()) && queued.GetRef() == b.GetRef() &&
+		(queued.GetCommit() == "" || queued.GetCommit() == b.GetCommit())
 }
 
 type deployRecipeIn struct {
@@ -80,9 +138,25 @@ type deployRecipeOut struct {
 func (s *server) deployRecipe(ctx context.Context, in deployRecipeIn) (deployRecipeOut, error) {
 	resp, err := s.recipes.Deploy(ctx, &pb.RecipesServiceDeployRequest{Name: in.Name, Tag: in.Tag})
 	if err != nil {
-		return deployRecipeOut{}, err
+		return deployRecipeOut{}, deployFailed(err)
 	}
 	return deployRecipeOut{list(resp.GetContainers())}, nil
+}
+
+// deployFailed is err, of a Deploy, which names the containers it saved
+// before, unless its code is unclear.
+func deployFailed(err error) error {
+	says := toolError(err).Error()
+	if unclear(err) && !strings.Contains(says, "already changed") {
+		says += " (some containers may be changed: list_containers shows the image of each)"
+	}
+	return errors.New(says)
+}
+
+// unclear says whether err, of a call of the API, leaves open what the call
+// did: the answer was lost, or tells nothing of what failed.
+func unclear(err error) bool {
+	return slices.Contains([]connect.Code{connect.CodeInternal, connect.CodeUnavailable, connect.CodeCanceled, connect.CodeDeadlineExceeded, connect.CodeUnknown}, connect.CodeOf(err))
 }
 
 type recipeIn struct {

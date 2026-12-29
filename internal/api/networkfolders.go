@@ -2,14 +2,17 @@ package api
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"strings"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/shares"
@@ -59,58 +62,120 @@ func (s networkFoldersService) Browse(ctx context.Context, req *pb.NetworkFolder
 // only, while its node is offline.
 func (s networkFoldersService) Save(ctx context.Context, req *pb.NetworkFoldersServiceSaveRequest) (*pb.NetworkFoldersServiceSaveResponse, error) {
 	rec := &pb.ShareRecord{Name: req.GetName(), NodeId: req.GetNodeId(), Path: req.GetPath(), ReadOnly: req.GetReadOnly()}
-	for _, err := range []error{shares.CheckName(rec.Name), shares.CheckPath(rec.Path)} {
-		if err != nil {
-			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
-		}
-	}
-	node, err := s.approvedNode(rec.NodeId)
-	if err != nil {
-		return nil, err
-	}
-	id, editing := req.GetId(), req.GetId() != ""
-	check := true // the share is new, or its node or folder changes
-	if editing {
-		r, ok, err := s.node.Store().Get(records.ShareKey(id))
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, noNetworkFolder(id)
-		}
-		before, err := records.CheckedShare(r)
-		if err != nil {
-			return nil, err
-		}
-		check = before.GetNodeId() != rec.NodeId || before.GetPath() != rec.Path
-	} else {
+	id, adding := req.GetId(), req.GetId() == ""
+	if adding {
 		id = uuid.NewString()
 	}
-	if err := s.nameFree(id, rec.Name); err != nil {
+	if _, err := s.put(ctx, id, adding, func(*pb.ShareRecord) *pb.ShareRecord { return rec }); err != nil {
 		return nil, err
 	}
-	if check {
-		if err := s.checkFolder(ctx, node, rec.Path); err != nil {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
-		}
+	return &pb.NetworkFoldersServiceSaveResponse{Id: id}, nil
+}
+
+// Update changes the fields a request gives of a network folder, as
+// public.proto states.
+func (s networkFoldersService) Update(ctx context.Context, req *pb.NetworkFoldersServiceUpdateRequest) (*pb.NetworkFoldersServiceUpdateResponse, error) {
+	if req.Name == nil && req.NodeId == nil && req.Path == nil && req.ReadOnly == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "nothing to change is given")
 	}
-	value, err := records.ShareValue(records.Share{ID: id, ShareRecord: rec})
-	if err != nil {
-		return nil, err
-	}
-	_, err = s.node.WriteIf(records.ShareKey(id), value, func(_ store.Record, ok bool) error {
-		if editing && !ok {
-			return noNetworkFolder(id)
+	rec, err := s.put(ctx, req.GetId(), false, func(now *pb.ShareRecord) *pb.ShareRecord {
+		change := proto.CloneOf(now)
+		if req.Name != nil {
+			change.Name = req.GetName()
 		}
-		if _, err := s.approvedNode(rec.NodeId); err != nil {
-			return err
+		if req.NodeId != nil {
+			change.NodeId = req.GetNodeId()
 		}
-		return s.nameFree(id, rec.Name)
+		if req.Path != nil {
+			change.Path = req.GetPath()
+		}
+		if req.ReadOnly != nil {
+			change.ReadOnly = req.GetReadOnly()
+		}
+		return change
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &pb.NetworkFoldersServiceSaveResponse{Id: id}, nil
+	node, _, err := records.Node(s.node.Store(), uuid.MustParse(rec.GetNodeId()))
+	if err != nil {
+		return nil, err
+	}
+	return &pb.NetworkFoldersServiceUpdateResponse{NetworkFolder: &pb.NetworkFolder{
+		Id: req.GetId(), Name: rec.GetName(), NodeId: rec.GetNodeId(), NodeName: node.GetName(), Path: rec.GetPath(), ReadOnly: rec.GetReadOnly(),
+	}}, nil
+}
+
+// errFolderChanged is why a write of put's found the network folder changed.
+var errFolderChanged = errors.New("api: the network folder changed as its new folder was checked")
+
+// put stores the network folder id, new if adding, as change makes it of the
+// one there is, nil if adding, and returns it. The check of a folder on its
+// node is no part of the write, so change is asked again, for what is there
+// then, if the network folder changed meanwhile.
+func (s networkFoldersService) put(ctx context.Context, id string, adding bool, change func(now *pb.ShareRecord) *pb.ShareRecord) (*pb.ShareRecord, error) {
+	checked := "" // the last folder checked, after its node
+	for {
+		var now *pb.ShareRecord
+		var stamp hlc.Stamp
+		if !adding {
+			r, ok, err := s.node.Store().Get(records.ShareKey(id))
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				return nil, noNetworkFolder(id)
+			}
+			share, err := records.CheckedShare(r)
+			if err != nil {
+				return nil, err
+			}
+			now, stamp = share.ShareRecord, r.Stamp
+		}
+		rec := change(now)
+		for _, err := range []error{shares.CheckName(rec.GetName()), shares.CheckPath(rec.GetPath())} {
+			if err != nil {
+				return nil, connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
+			}
+		}
+		node, err := s.approvedNode(rec.GetNodeId())
+		if err != nil {
+			return nil, err
+		}
+		if err := s.nameFree(id, rec.GetName()); err != nil {
+			return nil, err
+		}
+		moves := adding || now.GetNodeId() != rec.GetNodeId() || now.GetPath() != rec.GetPath()
+		if folder := rec.GetNodeId() + ":" + rec.GetPath(); moves && folder != checked {
+			if err := s.checkFolder(ctx, node, rec.GetPath()); err != nil {
+				return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+			}
+			checked = folder
+		}
+		value, err := records.ShareValue(records.Share{ID: id, ShareRecord: rec})
+		if err != nil {
+			return nil, err
+		}
+		_, err = s.node.WriteIf(records.ShareKey(id), value, func(current store.Record, ok bool) error {
+			switch {
+			case !adding && !ok:
+				return noNetworkFolder(id)
+			case !adding && current.Stamp != stamp:
+				return errFolderChanged
+			}
+			if _, err := s.approvedNode(rec.GetNodeId()); err != nil {
+				return err
+			}
+			return s.nameFree(id, rec.GetName())
+		})
+		switch {
+		case errors.Is(err, errFolderChanged):
+			continue
+		case err != nil:
+			return nil, err
+		}
+		return rec, nil
+	}
 }
 
 // approvedNode returns the node whose ID is id if it is an approved

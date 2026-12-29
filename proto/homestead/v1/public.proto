@@ -798,6 +798,13 @@ service NetworkFoldersService {
   // "that node left", or when the check fails, as "hub1 is offline" or "no
   // such folder on hub1".
   rpc Save(NetworkFoldersServiceSaveRequest) returns (NetworkFoldersServiceSaveResponse);
+  // Update changes the fields given of a network folder, and leaves the
+  // others as they are when it is written, so that two calls that change
+  // different ones both hold. The folder that results keeps Save's rules, and
+  // is checked as Save checks an edit. It isn't a form of Save, whose
+  // read_only is absent for false in what an older page sends. Access: write.
+  // Its errors are Save's, and InvalidArgument when no field is given.
+  rpc Update(NetworkFoldersServiceUpdateRequest) returns (NetworkFoldersServiceUpdateResponse);
   // Remove removes a network folder. Access: write. NotFound for an ID none has;
   // FailedPrecondition, naming them, while containers use it.
   rpc Remove(NetworkFoldersServiceRemoveRequest) returns (NetworkFoldersServiceRemoveResponse);
@@ -856,6 +863,19 @@ message NetworkFoldersServiceSaveResponse {
   string id = 1; // the network folder's ID
 }
 
+// The fields are NetworkFoldersServiceSaveRequest's: one left out stays.
+message NetworkFoldersServiceUpdateRequest {
+  string id = 1; // the network folder to change
+  optional string name = 2;
+  optional string node_id = 3;
+  optional string path = 4;
+  optional bool read_only = 5;
+}
+
+message NetworkFoldersServiceUpdateResponse {
+  NetworkFolder network_folder = 1; // as it is now, without used_by and problems
+}
+
 message NetworkFoldersServiceRemoveRequest {
   string id = 1;
 }
@@ -894,17 +914,20 @@ service ImagesService {
   // else.
   rpc ListOld(ImagesServiceListOldRequest) returns (ImagesServiceListOldResponse);
   // RemoveOld deletes old images from a node, each checked again as ListOld
-  // lists them. One that is gone already is passed over. Access: write.
+  // lists them. One the node doesn't have is passed over, and named in the
+  // answer. Access: write.
   // FailedPrecondition when one is no longer old, and nothing is deleted;
   // Aborted, with Podman's words, when Podman doesn't delete one, and those
-  // before it are deleted; Unavailable when the node can't be reached;
+  // before it are deleted; Unavailable when the node can't be reached, or
+  // stops answering, and then some may be deleted;
   // InvalidArgument when node_id is no node's UUID, or no ID is given.
   rpc RemoveOld(ImagesServiceRemoveOldRequest) returns (ImagesServiceRemoveOldResponse);
   // RemoveOldTags deletes old tags from the registry, as Remove does, but
-  // each checked again as ListOld lists them. One that is gone already is
-  // passed over. Access: write. FailedPrecondition when one is no longer
-  // old, and nothing is deleted; Unavailable as Remove's, and those before it
-  // are deleted; InvalidArgument when no tag is given.
+  // each checked again as ListOld lists them. One the registry doesn't have
+  // is passed over, and named in the answer. Access: write.
+  // FailedPrecondition when one is no longer old, and nothing is deleted;
+  // InvalidArgument when no tag is given; Unavailable as Remove's. After that
+  // or any other error, those before it may be deleted.
   rpc RemoveOldTags(ImagesServiceRemoveOldTagsRequest) returns (ImagesServiceRemoveOldTagsResponse);
 }
 
@@ -980,13 +1003,19 @@ message ImagesServiceRemoveOldRequest {
   repeated string ids = 2; // as OldImage.id
 }
 
-message ImagesServiceRemoveOldResponse {}
-
-message ImagesServiceRemoveOldTagsRequest {
-  repeated string tags = 1; // each as "<repository>:<tag>"
+message ImagesServiceRemoveOldResponse {
+  repeated string not_found = 1; // those of ids the node has no image of
 }
 
-message ImagesServiceRemoveOldTagsResponse {}
+message ImagesServiceRemoveOldTagsRequest {
+  // Each as "<repository>:<tag>", or as a container's file names it, after
+  // "registry.homestead.internal/".
+  repeated string tags = 1;
+}
+
+message ImagesServiceRemoveOldTagsResponse {
+  repeated string not_found = 1; // those of tags the registry doesn't have, as the request gives them
+}
 
 // WorkloadsService runs containers on the cluster's nodes. A container is a
 // Podman container, stored as a Quadlet file whose [Homestead] section says
@@ -1524,6 +1553,7 @@ message RecipeBuild {
   google.protobuf.Timestamp started = 6;
   google.protobuf.Timestamp finished = 7; // unset while it runs
   repeated string platforms = 8; // those it builds: linux/arm64, linux/amd64
+  google.protobuf.Timestamp queued = 9; // when it was asked for, which tells it from other builds of its commit; unset for a build queued before the field
 }
 
 // RecipesService is the cluster's image recipes: git repositories, hosted by

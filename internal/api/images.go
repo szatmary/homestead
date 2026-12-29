@@ -43,7 +43,7 @@ type imagesService struct {
 	// oldImages and removeOldImages are Config.OldImages and
 	// Config.RemoveOldImages.
 	oldImages       func(ctx context.Context, node uuid.UUID, keep []string) ([]*pb.OldImage, error)
-	removeOldImages func(ctx context.Context, node uuid.UUID, keep, ids []string) error
+	removeOldImages func(ctx context.Context, node uuid.UUID, keep, ids []string) (notFound []string, err error)
 }
 
 // maxRegistryAnswer is the most bytes read of one answer of the registry:

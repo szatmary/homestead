@@ -316,6 +316,71 @@ func TestSaveChecksTheFolderOnlyWhenItChanges(t *testing.T) {
 	}
 }
 
+// Update changes what it is given and keeps the rest as it is when it is
+// written, not as it was before a folder's check; and it holds the result to
+// Save's rules.
+func TestUpdateKeepsWhatItIsntGiven(t *testing.T) {
+	n, s, checker, hub := sharesFixture(t)
+	req := media(hub)
+	req.ReadOnly = true
+	id := save(t, s, req)
+	update := func(req *pb.NetworkFoldersServiceUpdateRequest) (*pb.NetworkFolder, error) {
+		req.Id = id
+		resp, err := s.Update(t.Context(), req)
+		return resp.GetNetworkFolder(), err
+	}
+	want := func(name, path string, readOnly bool) {
+		t.Helper()
+		if stored := n.storedShare(t, id); stored.GetName() != name || stored.GetPath() != path || stored.GetReadOnly() != readOnly || stored.Node() != hub {
+			t.Errorf("stored %v, want %s, %s, read only %v", stored, name, path, readOnly)
+		}
+	}
+	got, err := update(&pb.NetworkFoldersServiceUpdateRequest{Name: new("Films")})
+	if err != nil || !proto.Equal(got, &pb.NetworkFolder{Id: id, Name: "Films", NodeId: hub.String(), NodeName: "hub1", Path: "/srv/media", ReadOnly: true}) {
+		t.Errorf("Update = %v, %v", got, err)
+	}
+	want("Films", "/srv/media", true)
+	if len(checker.checked) != 1 {
+		t.Errorf("checked %v, want no check of a folder that stays", checker.checked)
+	}
+
+	// Another change comes as the new folder is checked: both hold, and the
+	// folder is checked once.
+	checker.during = func() {
+		checker.during = nil
+		if _, err := update(&pb.NetworkFoldersServiceUpdateRequest{ReadOnly: new(false), Name: new("Shows")}); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := update(&pb.NetworkFoldersServiceUpdateRequest{Path: new("/srv/films")}); err != nil {
+		t.Fatal(err)
+	}
+	want("Shows", "/srv/films", false)
+	if len(checker.checked) != 2 {
+		t.Errorf("checked %v, want the new folder once", checker.checked)
+	}
+
+	other := media(hub)
+	other.Name = "Music"
+	save(t, s, other)
+	for _, c := range []struct {
+		req  *pb.NetworkFoldersServiceUpdateRequest
+		code connect.Code
+		want string
+	}{
+		{&pb.NetworkFoldersServiceUpdateRequest{}, connect.CodeInvalidArgument, "nothing to change is given"},
+		{&pb.NetworkFoldersServiceUpdateRequest{Name: new("")}, connect.CodeInvalidArgument, "the name is empty"},
+		{&pb.NetworkFoldersServiceUpdateRequest{Name: new("music")}, connect.CodeAlreadyExists, "a network folder is already named Music"},
+		{&pb.NetworkFoldersServiceUpdateRequest{NodeId: new(uuid.NewString())}, connect.CodeFailedPrecondition, "no such node"},
+	} {
+		_, err := update(c.req)
+		wantCode(t, "Update", err, c.code, c.want)
+	}
+	_, err = s.Update(t.Context(), &pb.NetworkFoldersServiceUpdateRequest{Id: uuid.NewString(), Name: new("X")})
+	wantCode(t, "Update", err, connect.CodeNotFound, "no network folder has the ID")
+	want("Shows", "/srv/films", false)
+}
+
 // A read-only share's folder is checked as any share's; the share is
 // stored read only, and the view says so.
 func TestSaveStoresAReadOnlyShare(t *testing.T) {

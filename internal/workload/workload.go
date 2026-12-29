@@ -331,10 +331,10 @@ type Engine interface {
 	// digest, and none is Homestead's own.
 	OldImages(ctx context.Context, keep []string) ([]OldImage, error)
 	// RemoveOldImages deletes the images ids, by OldImage.ID, that OldImages
-	// returns now, in order, until one fails. One that is gone is passed
-	// over; if one is there but not old, it deletes none, and its error wraps
+	// returns now, in order, until one fails. One the engine has no image
+	// of is passed over, and returned; if one is there but not old, it deletes none, and its error wraps
 	// ErrImageUsed. Once it deletes, ctx's end doesn't stop it.
-	RemoveOldImages(ctx context.Context, keep, ids []string) error
+	RemoveOldImages(ctx context.Context, keep, ids []string) (notFound []string, err error)
 	// PullClusterImagesFrom has the node's containers pull the images of the
 	// cluster's own registry from addr, a loopback host:port, from their next
 	// pull on: nothing that runs is changed.

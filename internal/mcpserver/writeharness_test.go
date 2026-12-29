@@ -24,9 +24,12 @@ type stubWrites struct {
 	unconfirmed bool     // Update of a node is written, not confirmed
 	changed     []string // the containers Deploy changes
 	tagsErr     error    // what RemoveOldTags alone fails with
+	notFound    []string // the images that RemoveOld and RemoveOldTags don't find
 
 	mu     sync.Mutex
+	queued *pb.RecipeBuild // what Build queues; nil for the recipe's last build
 	build  buildHandler    // Build, once the build is queued; nil sends the build events
+	older  buildHandler    // all of Build's answer, if set
 	called []string        // the procedures called, in order
 	asked  []proto.Message // the requests of the changes, in order
 }
@@ -83,6 +86,15 @@ func (s stubFolders) Save(_ context.Context, req *pb.NetworkFoldersServiceSaveRe
 	return &pb.NetworkFoldersServiceSaveResponse{Id: id}, s.writes.take(req)
 }
 
+// Update answers with the folder of the view as it would be changed.
+func (s stubFolders) Update(_ context.Context, req *pb.NetworkFoldersServiceUpdateRequest) (*pb.NetworkFoldersServiceUpdateResponse, error) {
+	now := proto.CloneOf(s.view.GetNetworkFolders()[0])
+	if req.Name != nil {
+		now.Name = req.GetName()
+	}
+	return &pb.NetworkFoldersServiceUpdateResponse{NetworkFolder: now}, s.writes.take(req)
+}
+
 func (s stubFolders) Remove(_ context.Context, req *pb.NetworkFoldersServiceRemoveRequest) (*pb.NetworkFoldersServiceRemoveResponse, error) {
 	return &pb.NetworkFoldersServiceRemoveResponse{}, s.writes.take(req)
 }
@@ -100,11 +112,11 @@ func (s stubNodes) UnshareDevice(_ context.Context, req *pb.NodesServiceUnshareD
 }
 
 func (s stubImages) RemoveOld(_ context.Context, req *pb.ImagesServiceRemoveOldRequest) (*pb.ImagesServiceRemoveOldResponse, error) {
-	return &pb.ImagesServiceRemoveOldResponse{}, s.writes.take(req)
+	return &pb.ImagesServiceRemoveOldResponse{NotFound: s.writes.notFound}, s.writes.take(req)
 }
 
 func (s stubImages) RemoveOldTags(_ context.Context, req *pb.ImagesServiceRemoveOldTagsRequest) (*pb.ImagesServiceRemoveOldTagsResponse, error) {
-	return &pb.ImagesServiceRemoveOldTagsResponse{}, errors.Join(s.writes.take(req), s.writes.tagsErr)
+	return &pb.ImagesServiceRemoveOldTagsResponse{NotFound: s.writes.notFound}, errors.Join(s.writes.take(req), s.writes.tagsErr)
 }
 
 // checked refuses a file as the API does (internal/api/workloads.go).
@@ -164,9 +176,15 @@ func (s stubRecipes) Build(ctx context.Context, req *pb.RecipesServiceBuildReque
 		return err
 	}
 	s.writes.mu.Lock()
-	build := s.writes.build
+	build, queued, older := s.writes.build, s.writes.queued, s.writes.older
 	s.writes.mu.Unlock()
-	if err := stream.Send(&pb.BuildEvent{Event: &pb.BuildEvent_Queued{Queued: s.recipes[0].GetLastBuild()}}); err != nil {
+	if older != nil {
+		return older(ctx, stream)
+	}
+	if queued == nil {
+		queued = s.recipes[0].GetLastBuild()
+	}
+	if err := stream.Send(&pb.BuildEvent{Event: &pb.BuildEvent_Queued{Queued: queued}}); err != nil {
 		return err
 	}
 	if build != nil {

@@ -102,22 +102,23 @@ func (e *engine) OldImages(ctx context.Context, keep []string) ([]workload.OldIm
 	return old, nil
 }
 
-func (e *engine) RemoveOldImages(ctx context.Context, keep, ids []string) error {
+func (e *engine) RemoveOldImages(ctx context.Context, keep, ids []string) (notFound []string, err error) {
 	kept, err := canonicalSet(keep)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	all, err := e.images(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var remove []image
 	for _, id := range ids {
 		at := slices.IndexFunc(all, func(i image) bool { return i.ID == id })
 		switch {
 		case at < 0:
+			notFound = append(notFound, id)
 		case !all[at].old(kept):
-			return fmt.Errorf("%w: %s", workload.ErrImageUsed, all[at].label())
+			return nil, fmt.Errorf("%w: %s", workload.ErrImageUsed, all[at].label())
 		default:
 			remove = append(remove, all[at])
 		}
@@ -132,10 +133,10 @@ func (e *engine) RemoveOldImages(ctx context.Context, keep, ids []string) error 
 			args = []string{i.ID}
 		}
 		if err := e.podman(ctx, append([]string{"image", "rm"}, args...)...); err != nil {
-			return errors.New(i.label() + ": " + err.Error())
+			return nil, errors.New(i.label() + ": " + err.Error())
 		}
 	}
-	return nil
+	return notFound, nil
 }
 
 // label names i in an error.

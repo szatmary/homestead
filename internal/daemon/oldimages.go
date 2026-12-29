@@ -33,18 +33,19 @@ func (c *Core) oldImages(ctx context.Context, node uuid.UUID, keep []string) ([]
 
 // removeOldImages is api.Config.RemoveOldImages, as oldImages is
 // api.Config.OldImages.
-func (c *Core) removeOldImages(ctx context.Context, node uuid.UUID, keep, ids []string) error {
+func (c *Core) removeOldImages(ctx context.Context, node uuid.UUID, keep, ids []string) (notFound []string, err error) {
 	if node == c.id.ID {
 		return c.removeOldImagesHere(ctx, keep, ids)
 	}
 	addr, ok := c.addressOf(node)
 	if !ok {
-		return connect.NewError(connect.CodeUnavailable, "no address is known")
+		return nil, connect.NewError(connect.CodeUnavailable, "no address is known")
 	}
-	if _, err := c.peerClient(addr).RemoveOldImages(transport.WithPeer(ctx, node), &pb.RemoveOldImagesRequest{Keep: keep, Ids: ids}); err != nil {
-		return c.oldImagesFailed(node, err)
+	resp, err := c.peerClient(addr).RemoveOldImages(transport.WithPeer(ctx, node), &pb.RemoveOldImagesRequest{Keep: keep, Ids: ids})
+	if err != nil {
+		return nil, c.oldImagesFailed(node, err)
 	}
-	return nil
+	return resp.GetNotFound(), nil
 }
 
 // oldImagesFailed is err, of a call of node, as the API's caller hears it:
@@ -71,15 +72,15 @@ func (c *Core) oldImagesHere(ctx context.Context, keep []string) ([]*pb.OldImage
 	return out, nil
 }
 
-func (c *Core) removeOldImagesHere(ctx context.Context, keep, ids []string) error {
-	err := c.cfg.Engine.RemoveOldImages(ctx, append(keep, imagebuild.BuilderImage), ids)
+func (c *Core) removeOldImagesHere(ctx context.Context, keep, ids []string) (notFound []string, err error) {
+	notFound, err = c.cfg.Engine.RemoveOldImages(ctx, append(keep, imagebuild.BuilderImage), ids)
 	switch {
 	case errors.Is(err, workload.ErrImageUsed):
-		return connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
+		return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error()).WithCause(err)
 	case err != nil:
-		return connect.NewError(connect.CodeAborted, err.Error()).WithCause(err)
+		return nil, connect.NewError(connect.CodeAborted, err.Error()).WithCause(err)
 	}
-	return nil
+	return notFound, nil
 }
 
 // peerImages is PeerService's OldImages and RemoveOldImages, as every member
@@ -114,8 +115,9 @@ func (p peerImages) RemoveOldImages(ctx context.Context, req *pb.RemoveOldImages
 	if err := p.allowed(ctx); err != nil {
 		return nil, err
 	}
-	if err := p.core.removeOldImagesHere(ctx, req.GetKeep(), req.GetIds()); err != nil {
+	notFound, err := p.core.removeOldImagesHere(ctx, req.GetKeep(), req.GetIds())
+	if err != nil {
 		return nil, err
 	}
-	return &pb.RemoveOldImagesResponse{}, nil
+	return &pb.RemoveOldImagesResponse{NotFound: notFound}, nil
 }

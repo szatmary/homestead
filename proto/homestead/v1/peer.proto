@@ -453,7 +453,9 @@ message RemoveOldImagesRequest {
   repeated string ids = 2; // as OldImage.id
 }
 
-message RemoveOldImagesResponse {}
+message RemoveOldImagesResponse {
+  repeated string not_found = 1; // those of ids the responder has no image of
+}
 
 message PeerLogRequest {
   string name = 1; // the container's
