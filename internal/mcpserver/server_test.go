@@ -115,6 +115,14 @@ func TestNoAnswerShowsAValue(t *testing.T) {
 			t.Errorf("check_container_file of %q = %s", lines, whole)
 		}
 	}
+	// A file that is no text.
+	for _, file := range []any{[]string{"Environment=A=s3cret"}, map[string]any{"Environment": "A=s3cret"}} {
+		got := s.fails(t, "check_container_file", map[string]any{"file": file})
+		wantIn(t, "a file that is no text", got, "file must be one text")
+		if strings.Contains(got, value) {
+			t.Errorf("the error shows a value: %s", got)
+		}
+	}
 	// A stored file that can't be read.
 	broken := newStubCluster()
 	broken.view.Workloads[0].File = "[Container]\nEnvironment=\"A=s3cret\n"

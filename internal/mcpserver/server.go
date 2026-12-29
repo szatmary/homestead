@@ -109,6 +109,7 @@ func newServer(conn *connect.Client, version string, access Access, logWait time
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 		SchemaCache:  schemas,
 	})
+	m.AddReceivingMiddleware(fileIsText)
 	s.addNodeTools(m)
 	s.addContainerTools(m)
 	s.addLogTools(m)
@@ -140,6 +141,27 @@ func add[In, Out any](m *mcp.Server, t *mcp.Tool, call func(context.Context, In)
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: jsonOf(out)}}}, out, nil
 	})
+}
+
+// fileIsText refuses a call of a tool whose file is not a text, as a list of
+// lines. The SDK would refuse it too, but with an error that repeats the file,
+// and so the values of its variables.
+func fileIsText(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if call, ok := req.(*mcp.CallToolRequest); ok {
+			var args map[string]any
+			// Arguments that are no object are the SDK's to refuse.
+			if err := json.Unmarshal(call.Params.Arguments, &args); err == nil {
+				file, given := args["file"]
+				if _, text := file.(string); given && !text {
+					refused := &mcp.CallToolResult{}
+					refused.SetError(errors.New("file must be one text, the whole file with its line breaks"))
+					return refused, nil
+				}
+			}
+		}
+		return next(ctx, method, req)
+	}
 }
 
 // jsonOf returns v, a tool's answer or a part of one, as JSON.
