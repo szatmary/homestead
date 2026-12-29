@@ -185,3 +185,11 @@ func when(at *timestamppb.Timestamp) string {
 	}
 	return at.AsTime().Format(time.RFC3339)
 }
+
+// whenExactly is when with the fraction of the second, if there is one.
+func whenExactly(at *timestamppb.Timestamp) string {
+	if at == nil {
+		return ""
+	}
+	return at.AsTime().Format(time.RFC3339Nano)
+}

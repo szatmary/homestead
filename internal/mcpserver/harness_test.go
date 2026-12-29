@@ -138,7 +138,15 @@ func (s stubImages) ListOld(context.Context, *pb.ImagesServiceListOldRequest) (*
 	return s.oldImages, s.err
 }
 
-func (s stubRecipes) List(context.Context, *pb.RecipesServiceListRequest) (*pb.RecipesServiceListResponse, error) {
+func (s stubRecipes) List(ctx context.Context, _ *pb.RecipesServiceListRequest) (*pb.RecipesServiceListResponse, error) {
+	s.writes.mu.Lock()
+	listing := s.writes.listing
+	s.writes.mu.Unlock()
+	if listing != nil {
+		if err := listing(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return &pb.RecipesServiceListResponse{Recipes: s.recipes}, s.err
 }
 

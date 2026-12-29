@@ -139,7 +139,8 @@ is.
 
 - A long answer is cut at about 40,000 characters, and says so. Logs keep
   their newest lines.
-- A build goes on when the assistant stops waiting for it.
+- A build goes on when the assistant stops waiting for it. A change of leader
+  interrupts it, and drops those that wait: ask for them again.
 - `update_container` refuses a file that no longer names one of the
   container's secrets, as that can delete the secret for good, unless the
   assistant names the secret in `drop_secrets`.
