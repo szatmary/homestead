@@ -184,6 +184,7 @@ No call returns a secret's value.
 | Method                         | Access | Does                                                                              |
 | ------------------------------ | ------ | --------------------------------------------------------------------------------- |
 | `NetworkFoldersService/Save`   | write  | Adds or changes a network folder: a folder on a node, for containers on any node. |
+| `NetworkFoldersService/Update` | write  | Changes the fields given of a network folder, and leaves the others.              |
 | `NetworkFoldersService/Remove` | write  | Removes a network folder that no container uses.                                  |
 | `NetworkFoldersService/Browse` | write  | Lists the folders in a folder on a node, to pick a network folder.                |
 

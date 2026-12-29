@@ -121,12 +121,15 @@ func TestRemoveOld(t *testing.T) {
 	create(t, n.service(t), "web", "[Container]\nImage=r.io/web:2\n")
 	node := uuid.New()
 	calls := 0
-	s.removeOldImages = func(_ context.Context, to uuid.UUID, keep, ids []string) error {
+	s.removeOldImages = func(_ context.Context, to uuid.UUID, keep, ids []string) ([]string, error) {
 		calls++
+		if ids[0] == "gone" {
+			return ids[:1], nil
+		}
 		if to != node || !slices.Equal(keep, []string{"r.io/web:2"}) || !slices.Equal(ids, []string{"a", "b"}) {
 			t.Errorf("RemoveOld asks %s, keeping %q, to delete %q", to, keep, ids)
 		}
-		return connect.NewError(connect.CodeFailedPrecondition, "the image is in use")
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "the image is in use")
 	}
 	for _, req := range []*pb.ImagesServiceRemoveOldRequest{{NodeId: "hub1", Ids: []string{"a"}}, {NodeId: node.String()}} {
 		if _, err := s.RemoveOld(t.Context(), req); connect.CodeOf(err) != connect.CodeInvalidArgument {
@@ -136,8 +139,11 @@ func TestRemoveOld(t *testing.T) {
 	if _, err := s.RemoveOld(t.Context(), &pb.ImagesServiceRemoveOldRequest{NodeId: node.String(), Ids: []string{"a", "b"}}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Errorf("RemoveOld = %v, want the node's refusal", err)
 	}
-	if calls != 1 {
-		t.Errorf("the node was asked %d times, want once", calls)
+	if resp, err := s.RemoveOld(t.Context(), &pb.ImagesServiceRemoveOldRequest{NodeId: node.String(), Ids: []string{"gone"}}); err != nil || !slices.Equal(resp.GetNotFound(), []string{"gone"}) {
+		t.Errorf("RemoveOld of an image the node doesn't have = %v, %v", resp, err)
+	}
+	if calls != 2 {
+		t.Errorf("the node was asked %d times, want twice", calls)
 	}
 }
 
@@ -159,7 +165,7 @@ func TestListOldWithoutTheRegistry(t *testing.T) {
 	}
 }
 
-// RemoveOldTags deletes old tags, passing over one that is gone, and nothing
+// RemoveOldTags deletes old tags, passing over and naming one that is gone, and nothing
 // when one of those named is the latest, or a container names it, be it by the
 // digest of one platform's image.
 func TestRemoveOldTags(t *testing.T) {
@@ -173,12 +179,13 @@ func TestRemoveOldTags(t *testing.T) {
 	s := imagesFixture(t, reg.client())
 	create(t, s.node.(*fakeNode).service(t), "app1", "[Container]\nImage="+registry.ClusterHost+"/team/app@"+platform+"\n")
 
-	remove := func(want connect.Code, tags ...string) {
+	remove := func(want connect.Code, tags ...string) []string {
 		t.Helper()
-		_, err := s.RemoveOldTags(t.Context(), &pb.ImagesServiceRemoveOldTagsRequest{Tags: tags})
+		resp, err := s.RemoveOldTags(t.Context(), &pb.ImagesServiceRemoveOldTagsRequest{Tags: tags})
 		if (err == nil) != (want == 0) || err != nil && connect.CodeOf(err) != want {
 			t.Errorf("RemoveOldTags of %q = %v, want code %v", tags, err, want)
 		}
+		return resp.GetNotFound()
 	}
 	left := func(want ...string) {
 		t.Helper()
@@ -197,6 +204,14 @@ func TestRemoveOldTags(t *testing.T) {
 	remove(connect.CodeFailedPrecondition, "team/app:2.0", "team/app:1.0")
 	remove(connect.CodeFailedPrecondition, "team/app:2.0", "team/app:4.0")
 	left("1.0", "2.0", "3.0", "4.0")
-	remove(0, "team/app:2.0", "team/app:gone", "team/app:3.0")
+	if got, want := remove(0, "team/app:2.0", "team/app:gone", "2.0", "other.example/team/app:3.0"), []string{"team/app:gone", "2.0", "other.example/team/app:3.0"}; !slices.Equal(got, want) {
+		t.Errorf("RemoveOldTags didn't find %q, want %q", got, want)
+	}
+	left("1.0", "3.0", "4.0")
+	// A tag as a container's file names it.
+	remove(connect.CodeFailedPrecondition, registry.ClusterHost+"/team/app:1.0")
+	if got := remove(0, "team/app:3.0", registry.ClusterHost+"/team/app:3.0"); len(got) > 0 {
+		t.Errorf("RemoveOldTags didn't find %q", got)
+	}
 	left("1.0", "4.0")
 }

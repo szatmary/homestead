@@ -94,8 +94,8 @@ type saveNetworkFolderOut struct {
 	ReadOnly bool   `json:"read_only"`
 }
 
-// saveNetworkFolder makes the API's Save, which replaces every field, keep
-// those that in leaves out.
+// saveNetworkFolder sends what in gives alone: what a network folder that
+// exists keeps of the rest is the API's to say, as it writes.
 func (s *server) saveNetworkFolder(ctx context.Context, in saveNetworkFolderIn) (saveNetworkFolderOut, error) {
 	view, err := s.view(ctx)
 	if err != nil {
@@ -103,41 +103,40 @@ func (s *server) saveNetworkFolder(ctx context.Context, in saveNetworkFolderIn) 
 	}
 	folders := view.GetNetworkFolders()
 	exists := slices.ContainsFunc(folders, func(f *pb.NetworkFolder) bool { return f.GetId() == in.Name || f.GetName() == in.Name })
-	req, node := &pb.NetworkFoldersServiceSaveRequest{Name: in.Name}, ""
 	switch {
 	case exists:
-		folder, err := pick("network folder", folders, in.Name)
-		if err != nil {
-			return saveNetworkFolderOut{}, err
-		}
-		req = &pb.NetworkFoldersServiceSaveRequest{Id: folder.GetId(), Name: folder.GetName(), NodeId: folder.GetNodeId(), Path: folder.GetPath(), ReadOnly: folder.GetReadOnly()}
-		node = folder.GetNodeName()
 	case in.NewName != nil:
 		return saveNetworkFolderOut{}, fmt.Errorf("no network folder is called %q, so none can get a new name", in.Name)
 	case in.Node == nil || in.Path == nil || in.ReadOnly == nil:
 		return saveNetworkFolderOut{}, fmt.Errorf("no network folder is called %q, and a new one needs node, path and read_only", in.Name)
 	}
+	var on *pb.Node
 	if in.Node != nil {
-		on, err := s.node(ctx, *in.Node)
+		if on, err = s.node(ctx, *in.Node); err != nil {
+			return saveNetworkFolderOut{}, err
+		}
+	}
+	if !exists {
+		resp, err := s.folders.Save(ctx, &pb.NetworkFoldersServiceSaveRequest{Name: in.Name, NodeId: on.GetId(), Path: *in.Path, ReadOnly: *in.ReadOnly})
 		if err != nil {
 			return saveNetworkFolderOut{}, err
 		}
-		req.NodeId, node = on.GetId(), on.GetName()
+		return saveNetworkFolderOut{Created: true, Name: in.Name, ID: resp.GetId(), Node: on.GetName(), Path: *in.Path, ReadOnly: *in.ReadOnly}, nil
 	}
-	if in.Path != nil {
-		req.Path = *in.Path
-	}
-	if in.ReadOnly != nil {
-		req.ReadOnly = *in.ReadOnly
-	}
-	if in.NewName != nil {
-		req.Name = *in.NewName
-	}
-	resp, err := s.folders.Save(ctx, req)
+	folder, err := pick("network folder", folders, in.Name)
 	if err != nil {
 		return saveNetworkFolderOut{}, err
 	}
-	return saveNetworkFolderOut{Created: !exists, Name: req.GetName(), ID: resp.GetId(), Node: node, Path: req.GetPath(), ReadOnly: req.GetReadOnly()}, nil
+	req := &pb.NetworkFoldersServiceUpdateRequest{Id: folder.GetId(), Name: in.NewName, Path: in.Path, ReadOnly: in.ReadOnly}
+	if on != nil {
+		req.NodeId = &on.Id
+	}
+	resp, err := s.folders.Update(ctx, req)
+	if err != nil {
+		return saveNetworkFolderOut{}, err
+	}
+	now := resp.GetNetworkFolder()
+	return saveNetworkFolderOut{Name: now.GetName(), ID: now.GetId(), Node: now.GetNodeName(), Path: now.GetPath(), ReadOnly: now.GetReadOnly()}, nil
 }
 
 type removeNetworkFolderIn struct {
@@ -160,19 +159,20 @@ func (s *server) removeNetworkFolder(ctx context.Context, in removeNetworkFolder
 }
 
 func (s *server) addImageWriteTools(m *mcp.Server) {
-	add(m, writes("remove_old_images", "Remove images that nothing uses, of those list_old_images shows: from one node, with node and ids, from the cluster's registry, with registry_tags, or both. The cluster checks each again, and refuses one that is in use.", hints{destroys: true, again: true, person: true}), s.removeOldImages)
+	add(m, writes("remove_old_images", "Remove images that nothing uses, of those list_old_images shows: from one node, with node and ids, from the cluster's registry, with registry_tags, or both. The cluster checks each again, and refuses them all if one is in use. What it doesn't find it names in not_found.", hints{destroys: true, again: true, person: true}), s.removeOldImages)
 }
 
 type removeOldImagesIn struct {
 	Node string   `json:"node,omitempty" jsonschema:"the name or ID of the node to remove ids from"`
-	IDs  []string `json:"ids,omitempty" jsonschema:"the IDs of images on node"`
-	Tags []string `json:"registry_tags,omitempty" jsonschema:"images in the cluster's registry, each as repository:tag"`
+	IDs  []string `json:"ids,omitempty" jsonschema:"the whole IDs of images on node"`
+	Tags []string `json:"registry_tags,omitempty" jsonschema:"images in the cluster's registry, each as repository:tag, with registry.homestead.internal/ before it or not"`
 }
 
 type removeOldImagesOut struct {
 	Node      string   `json:"node,omitempty"`
-	IDs       []string `json:"ids" jsonschema:"the images removed from node, with any that were gone already"`
-	Tags      []string `json:"registry_tags" jsonschema:"the tags removed from the registry, with any that were gone already: their space is freed an hour after its last push"`
+	IDs       []string `json:"ids" jsonschema:"the images removed from node"`
+	Tags      []string `json:"registry_tags" jsonschema:"the tags removed from the registry: their space is freed an hour after its last push"`
+	NotFound  []string `json:"not_found" jsonschema:"those of ids that the node doesn't have, and of registry_tags that the registry doesn't: gone already, or never there"`
 	Truncated string   `json:"truncated,omitempty" jsonschema:"what was left out to keep the answer short"`
 }
 
@@ -183,35 +183,50 @@ func (s *server) removeOldImages(ctx context.Context, in removeOldImagesIn) (rem
 	case in.Node == "" && len(in.Tags) == 0:
 		return removeOldImagesOut{}, errors.New("nothing to remove is given: give node and ids, or registry_tags")
 	}
-	out, already := removeOldImagesOut{}, ""
+	var out removeOldImagesOut
+	var ids, tags, notFound []string
+	already := ""
 	if in.Node != "" {
 		node, err := s.node(ctx, in.Node)
 		if err != nil {
 			return removeOldImagesOut{}, err
 		}
-		if _, err := s.images.RemoveOld(ctx, &pb.ImagesServiceRemoveOldRequest{NodeId: node.GetId(), Ids: in.IDs}); err != nil {
-			return removeOldImagesOut{}, partly(err, connect.CodeAborted, "")
+		resp, err := s.images.RemoveOld(ctx, &pb.ImagesServiceRemoveOldRequest{NodeId: node.GetId(), Ids: in.IDs})
+		if err != nil {
+			return removeOldImagesOut{}, partly(err, "")
 		}
 		out.Node = node.GetName()
-		already = "the images on " + out.Node + " are removed, but then the registry's failed: "
+		ids, notFound = without(in.IDs, resp.GetNotFound()), resp.GetNotFound()
+		already = fmt.Sprintf("%d of the %d images given were removed from %s, but then the registry's failed: ", len(ids), len(in.IDs), out.Node)
 	}
 	if len(in.Tags) > 0 {
-		if _, err := s.images.RemoveOldTags(ctx, &pb.ImagesServiceRemoveOldTagsRequest{Tags: in.Tags}); err != nil {
-			return removeOldImagesOut{}, partly(err, connect.CodeUnavailable, already)
+		resp, err := s.images.RemoveOldTags(ctx, &pb.ImagesServiceRemoveOldTagsRequest{Tags: in.Tags})
+		if err != nil {
+			return removeOldImagesOut{}, partly(err, already)
 		}
+		tags = without(in.Tags, resp.GetNotFound())
+		notFound = append(notFound, resp.GetNotFound()...)
 	}
 	left := room(resultLimit)
-	out.IDs, out.Tags = fitFirst(&left, in.IDs), fitFirst(&left, in.Tags)
-	out.Truncated = shortened("first", len(out.IDs)+len(out.Tags), len(in.IDs)+len(in.Tags), "images")
+	out.IDs, out.Tags, out.NotFound = fitFirst(&left, ids), fitFirst(&left, tags), fitFirst(&left, notFound)
+	out.Truncated = shortened("first", len(out.IDs)+len(out.Tags)+len(out.NotFound), len(ids)+len(tags)+len(notFound), "images")
 	return out, nil
 }
 
+// without returns those of all that aren't in some.
+func without(all, some []string) []string {
+	return slices.DeleteFunc(slices.Clone(all), func(one string) bool { return slices.Contains(some, one) })
+}
+
+// refusals are the codes with which the API refuses a removal of several
+// images before it removes any. Any other may come once some are gone.
+var refusals = []connect.Code{connect.CodeInvalidArgument, connect.CodeFailedPrecondition, connect.CodeUnauthenticated, connect.CodePermissionDenied}
+
 // partly is err, of a removal of several images, after already, which says
-// what was removed before it. An error with code comes once some of them may
-// be gone; with any other, none is.
-func partly(err error, code connect.Code, already string) error {
+// what was removed before it.
+func partly(err error, already string) error {
 	says := already + toolError(err).Error()
-	if connect.CodeOf(err) == code {
+	if !slices.Contains(refusals, connect.CodeOf(err)) {
 		says += " (some of them may be removed: list_old_images shows what is left)"
 	}
 	return errors.New(says)

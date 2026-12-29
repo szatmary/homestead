@@ -40,11 +40,12 @@ type recipeRow struct {
 
 // buildRow is a build of a recipe.
 type buildRow struct {
-	State     string   `json:"state" jsonschema:"running, built, failed, or interrupted: the node that ran it stopped leading"`
+	State     string   `json:"state" jsonschema:"queued: it waits for the one before it; running, built, failed, or interrupted: the node that ran it stopped leading"`
 	Commit    string   `json:"commit,omitempty"`
 	Ref       string   `json:"ref,omitempty" jsonschema:"the branch or git tag built"`
 	Tag       string   `json:"tag,omitempty" jsonschema:"the image's tag"`
 	Error     string   `json:"error,omitempty" jsonschema:"why it failed"`
+	Queued    string   `json:"queued,omitempty" jsonschema:"when it was asked for"`
 	Started   string   `json:"started,omitempty"`
 	Finished  string   `json:"finished,omitempty"`
 	Platforms []string `json:"platforms,omitempty"`
@@ -57,6 +58,7 @@ func buildRowOf(b *pb.RecipeBuild) buildRow {
 		Ref:       b.GetRef(),
 		Tag:       b.GetTag(),
 		Error:     cleanLine(b.GetError()),
+		Queued:    when(b.GetQueued()),
 		Started:   when(b.GetStarted()),
 		Finished:  when(b.GetFinished()),
 		Platforms: b.GetPlatforms(),

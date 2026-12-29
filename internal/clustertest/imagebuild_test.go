@@ -206,6 +206,9 @@ func TestRecipeThroughAWorker(t *testing.T) {
 				_ = stream.Close()
 			}
 			wantCode(t, "Build of "+what, err, connect.CodeNotFound)
+			if req.GetGitTag() != "" && !strings.Contains(err.Error(), "no git tag v9") {
+				t.Errorf("Build of %s = %v, want it to name the tag", what, err)
+			}
 		}
 
 		if _, err := api.Delete(t.Context(), &pb.RecipesServiceDeleteRequest{Name: "team/app"}); err != nil {

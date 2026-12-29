@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/go-git/go-billy/v6/osfs"
@@ -120,7 +121,7 @@ func TestPlatformsFileUnknownLine(t *testing.T) {
 			t.Errorf("%q: platforms %v, %v; want %v, refused %v", c.file, got, err, c.want, c.bad)
 		}
 	}
-	if _, _, err := r.Resolve("appa", "refs/tags/none"); !errors.Is(err, repos.ErrNoCommit) {
+	if _, _, err := r.Resolve("appa", "refs/tags/none"); !errors.Is(err, repos.ErrNoCommit) || !strings.HasPrefix(err.Error(), "no git tag none") {
 		t.Errorf("Resolve of a tag there is none of = %v", err)
 	}
 	if _, _, err := r.Resolve("none", "refs/heads/main"); !errors.Is(err, repos.ErrNoRecipe) {

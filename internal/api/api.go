@@ -185,10 +185,11 @@ type Config struct {
 	KeptLogs func(ctx context.Context, req *pb.LogReadRequest) (*pb.LogReadResponse, error)
 	// OldImages has node list the images it keeps that nothing uses, but
 	// those keep names, as the cluster's containers do, and RemoveOldImages
-	// has it delete some of them, by ID. Their errors are the answer's, each
+	// has it delete some of them, by ID, and returns the IDs the node has
+	// no image of. Their errors are the answer's, each
 	// with its code, as ImagesService.RemoveOld states them.
 	OldImages       func(ctx context.Context, node uuid.UUID, keep []string) ([]*pb.OldImage, error)
-	RemoveOldImages func(ctx context.Context, node uuid.UUID, keep, ids []string) error
+	RemoveOldImages func(ctx context.Context, node uuid.UUID, keep, ids []string) (notFound []string, err error)
 	// Registry makes this node's own calls of the cluster's registry, which
 	// need no login: whatever host a call's URL names, it goes to the
 	// services in charge of the registry's folder. ImagesService reads and

@@ -102,6 +102,9 @@ const (
 	SecretsServiceListNamesProcedure = "/homestead.v1.SecretsService/ListNames"
 	// NetworkFoldersServiceSaveProcedure is the procedure name of the NetworkFoldersService's Save RPC.
 	NetworkFoldersServiceSaveProcedure = "/homestead.v1.NetworkFoldersService/Save"
+	// NetworkFoldersServiceUpdateProcedure is the procedure name of the NetworkFoldersService's Update
+	// RPC.
+	NetworkFoldersServiceUpdateProcedure = "/homestead.v1.NetworkFoldersService/Update"
 	// NetworkFoldersServiceRemoveProcedure is the procedure name of the NetworkFoldersService's Remove
 	// RPC.
 	NetworkFoldersServiceRemoveProcedure = "/homestead.v1.NetworkFoldersService/Remove"
@@ -1737,6 +1740,13 @@ var (
 			Procedure:  NetworkFoldersServiceSaveProcedure,
 		}
 	})
+	networkFoldersServiceUpdateSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("NetworkFoldersService").Methods().ByName("Update"),
+			Procedure:  NetworkFoldersServiceUpdateProcedure,
+		}
+	})
 	networkFoldersServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -1770,6 +1780,13 @@ type NetworkFoldersServiceClient interface {
 	// "that node left", or when the check fails, as "hub1 is offline" or "no
 	// such folder on hub1".
 	Save(context.Context, *v1.NetworkFoldersServiceSaveRequest) (*v1.NetworkFoldersServiceSaveResponse, error)
+	// Update changes the fields given of a network folder, and leaves the
+	// others as they are when it is written, so that two calls that change
+	// different ones both hold. The folder that results keeps Save's rules, and
+	// is checked as Save checks an edit. It isn't a form of Save, whose
+	// read_only is absent for false in what an older page sends. Access: write.
+	// Its errors are Save's, and InvalidArgument when no field is given.
+	Update(context.Context, *v1.NetworkFoldersServiceUpdateRequest) (*v1.NetworkFoldersServiceUpdateResponse, error)
 	// Remove removes a network folder. Access: write. NotFound for an ID none has;
 	// FailedPrecondition, naming them, while containers use it.
 	Remove(context.Context, *v1.NetworkFoldersServiceRemoveRequest) (*v1.NetworkFoldersServiceRemoveResponse, error)
@@ -1811,6 +1828,13 @@ type NetworkFoldersServiceHandler interface {
 	// "that node left", or when the check fails, as "hub1 is offline" or "no
 	// such folder on hub1".
 	Save(context.Context, *v1.NetworkFoldersServiceSaveRequest) (*v1.NetworkFoldersServiceSaveResponse, error)
+	// Update changes the fields given of a network folder, and leaves the
+	// others as they are when it is written, so that two calls that change
+	// different ones both hold. The folder that results keeps Save's rules, and
+	// is checked as Save checks an edit. It isn't a form of Save, whose
+	// read_only is absent for false in what an older page sends. Access: write.
+	// Its errors are Save's, and InvalidArgument when no field is given.
+	Update(context.Context, *v1.NetworkFoldersServiceUpdateRequest) (*v1.NetworkFoldersServiceUpdateResponse, error)
 	// Remove removes a network folder. Access: write. NotFound for an ID none has;
 	// FailedPrecondition, naming them, while containers use it.
 	Remove(context.Context, *v1.NetworkFoldersServiceRemoveRequest) (*v1.NetworkFoldersServiceRemoveResponse, error)
@@ -1834,6 +1858,7 @@ func RegisterNetworkFoldersServiceHandler(server *connect.Server, svc NetworkFol
 	adapter := networkFoldersServiceHandler{svc: svc}
 	server.Register(
 		connect.Method{Spec: networkFoldersServiceSaveSpec(), Handler: adapter.save},
+		connect.Method{Spec: networkFoldersServiceUpdateSpec(), Handler: adapter.update},
 		connect.Method{Spec: networkFoldersServiceRemoveSpec(), Handler: adapter.remove},
 		connect.Method{Spec: networkFoldersServiceBrowseSpec(), Handler: adapter.browse},
 	)
@@ -1844,6 +1869,10 @@ type UnimplementedNetworkFoldersServiceHandler struct{}
 
 func (UnimplementedNetworkFoldersServiceHandler) Save(context.Context, *v1.NetworkFoldersServiceSaveRequest) (*v1.NetworkFoldersServiceSaveResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NetworkFoldersService.Save is not implemented")
+}
+
+func (UnimplementedNetworkFoldersServiceHandler) Update(context.Context, *v1.NetworkFoldersServiceUpdateRequest) (*v1.NetworkFoldersServiceUpdateResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.NetworkFoldersService.Update is not implemented")
 }
 
 func (UnimplementedNetworkFoldersServiceHandler) Remove(context.Context, *v1.NetworkFoldersServiceRemoveRequest) (*v1.NetworkFoldersServiceRemoveResponse, error) {
@@ -1861,6 +1890,14 @@ type networkFoldersServiceClient struct {
 func (c *networkFoldersServiceClient) Save(ctx context.Context, req *v1.NetworkFoldersServiceSaveRequest) (*v1.NetworkFoldersServiceSaveResponse, error) {
 	var res v1.NetworkFoldersServiceSaveResponse
 	if err := c.client.CallUnary(ctx, networkFoldersServiceSaveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *networkFoldersServiceClient) Update(ctx context.Context, req *v1.NetworkFoldersServiceUpdateRequest) (*v1.NetworkFoldersServiceUpdateResponse, error) {
+	var res v1.NetworkFoldersServiceUpdateResponse
+	if err := c.client.CallUnary(ctx, networkFoldersServiceUpdateSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1890,6 +1927,18 @@ func (h networkFoldersServiceHandler) save(ctx context.Context, _ connect.Spec, 
 		return err
 	}
 	res, err := h.svc.Save(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h networkFoldersServiceHandler) update(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.NetworkFoldersServiceUpdateRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Update(ctx, &req)
 	if err != nil {
 		return err
 	}
@@ -1984,17 +2033,20 @@ type ImagesServiceClient interface {
 	// else.
 	ListOld(context.Context, *v1.ImagesServiceListOldRequest) (*v1.ImagesServiceListOldResponse, error)
 	// RemoveOld deletes old images from a node, each checked again as ListOld
-	// lists them. One that is gone already is passed over. Access: write.
+	// lists them. One the node doesn't have is passed over, and named in the
+	// answer. Access: write.
 	// FailedPrecondition when one is no longer old, and nothing is deleted;
 	// Aborted, with Podman's words, when Podman doesn't delete one, and those
-	// before it are deleted; Unavailable when the node can't be reached;
+	// before it are deleted; Unavailable when the node can't be reached, or
+	// stops answering, and then some may be deleted;
 	// InvalidArgument when node_id is no node's UUID, or no ID is given.
 	RemoveOld(context.Context, *v1.ImagesServiceRemoveOldRequest) (*v1.ImagesServiceRemoveOldResponse, error)
 	// RemoveOldTags deletes old tags from the registry, as Remove does, but
-	// each checked again as ListOld lists them. One that is gone already is
-	// passed over. Access: write. FailedPrecondition when one is no longer
-	// old, and nothing is deleted; Unavailable as Remove's, and those before it
-	// are deleted; InvalidArgument when no tag is given.
+	// each checked again as ListOld lists them. One the registry doesn't have
+	// is passed over, and named in the answer. Access: write.
+	// FailedPrecondition when one is no longer old, and nothing is deleted;
+	// InvalidArgument when no tag is given; Unavailable as Remove's. After that
+	// or any other error, those before it may be deleted.
 	RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error)
 }
 
@@ -2030,17 +2082,20 @@ type ImagesServiceHandler interface {
 	// else.
 	ListOld(context.Context, *v1.ImagesServiceListOldRequest) (*v1.ImagesServiceListOldResponse, error)
 	// RemoveOld deletes old images from a node, each checked again as ListOld
-	// lists them. One that is gone already is passed over. Access: write.
+	// lists them. One the node doesn't have is passed over, and named in the
+	// answer. Access: write.
 	// FailedPrecondition when one is no longer old, and nothing is deleted;
 	// Aborted, with Podman's words, when Podman doesn't delete one, and those
-	// before it are deleted; Unavailable when the node can't be reached;
+	// before it are deleted; Unavailable when the node can't be reached, or
+	// stops answering, and then some may be deleted;
 	// InvalidArgument when node_id is no node's UUID, or no ID is given.
 	RemoveOld(context.Context, *v1.ImagesServiceRemoveOldRequest) (*v1.ImagesServiceRemoveOldResponse, error)
 	// RemoveOldTags deletes old tags from the registry, as Remove does, but
-	// each checked again as ListOld lists them. One that is gone already is
-	// passed over. Access: write. FailedPrecondition when one is no longer
-	// old, and nothing is deleted; Unavailable as Remove's, and those before it
-	// are deleted; InvalidArgument when no tag is given.
+	// each checked again as ListOld lists them. One the registry doesn't have
+	// is passed over, and named in the answer. Access: write.
+	// FailedPrecondition when one is no longer old, and nothing is deleted;
+	// InvalidArgument when no tag is given; Unavailable as Remove's. After that
+	// or any other error, those before it may be deleted.
 	RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error)
 }
 

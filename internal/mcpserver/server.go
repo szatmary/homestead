@@ -17,6 +17,7 @@
 // Its files:
 //   - server.go: New, how a tool is added, the errors of the tools, and what
 //     the server tells an assistant of itself;
+//   - arguments.go: refusing arguments that don't fit without repeating them;
 //   - names.go: nodes and network folders by name or ID;
 //   - text.go: text for an assistant to read, without control characters
 //     and marked as no instructions; what fits in an answer; times;
@@ -44,6 +45,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -132,7 +134,7 @@ func newServer(conn *connect.Client, version string, access Access, logWait, bui
 		// give one caller's list to another.
 		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { c.CacheScope = "private" },
 	})
-	m.AddReceivingMiddleware(fileIsText)
+	m.AddReceivingMiddleware(checkArguments)
 	s.addNodeTools(m)
 	s.addContainerTools(m)
 	s.addLogTools(m)
@@ -159,6 +161,7 @@ func reads(name, description string) *mcp.Tool {
 // error is the tool's, as toolError says it. The answer's text is its JSON,
 // with <, > and & as they are, in place of the SDK's, which escapes them.
 func add[In, Out any](m *mcp.Server, t *mcp.Tool, call func(context.Context, In) (Out, error)) {
+	inputs.Store(t.Name, reflect.TypeFor[In]())
 	mcp.AddTool(m, t, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		out, err := call(ctx, in)
 		if err != nil {
@@ -166,27 +169,6 @@ func add[In, Out any](m *mcp.Server, t *mcp.Tool, call func(context.Context, In)
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: jsonOf(out)}}}, out, nil
 	})
-}
-
-// fileIsText refuses a call of a tool whose file is not a text, as a list of
-// lines. The SDK would refuse it too, but with an error that repeats the file,
-// and so the values of its variables.
-func fileIsText(next mcp.MethodHandler) mcp.MethodHandler {
-	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		if call, ok := req.(*mcp.CallToolRequest); ok {
-			var args map[string]any
-			// Arguments that are no object are the SDK's to refuse.
-			if err := json.Unmarshal(call.Params.Arguments, &args); err == nil {
-				file, given := args["file"]
-				if _, text := file.(string); given && !text {
-					refused := &mcp.CallToolResult{}
-					refused.SetError(errors.New("file must be one text, the whole file with its line breaks"))
-					return refused, nil
-				}
-			}
-		}
-		return next(ctx, method, req)
-	}
 }
 
 // jsonOf returns v, a tool's answer or a part of one, as JSON.

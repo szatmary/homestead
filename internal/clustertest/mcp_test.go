@@ -11,17 +11,20 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
 	"github.com/go-git/go-git/v6/plumbing"
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/podmancmd"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -515,7 +518,7 @@ func TestMCPBuildGoesOnWithoutItsCall(t *testing.T) {
 		}{{"leader", a}, {"worker", w}} {
 			build++
 			text, failed := c.mcpAt(t, at.node, withoutHandshake, "").call("build_recipe", args)
-			if failed || !strings.Contains(text, fmt.Sprintf("STEP of build %d", build)) || !strings.Contains(text, "The build goes on without this call") {
+			if failed || !strings.Contains(text, fmt.Sprintf("STEP of build %d", build)) || !strings.Contains(text, "goes on without this call") {
 				t.Errorf("build_recipe through the %s, while the build runs = %q (an error: %t); want its output so far, and that it goes on", at.name, text, failed)
 			}
 			ends(build)
@@ -536,5 +539,97 @@ func TestMCPBuildGoesOnWithoutItsCall(t *testing.T) {
 			}
 			ends(build)
 		}
+	})
+}
+
+// Calls of save_network_folder that change different things of one folder all
+// hold: two at once, through two nodes, and one through a node that has yet
+// to hear of the change before it.
+func TestMCPKeepsEveryChangeOfANetworkFolder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, _ := registryCluster(t)
+		id := uuid.NewString()
+		value, err := records.ShareValue(records.Share{ID: id, ShareRecord: &pb.ShareRecord{Name: "folder", NodeId: a.Core.ID().String(), Path: "/srv/media"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Core.Write(records.ShareKey(id), value); err != nil {
+			t.Fatal(err)
+		}
+		c.Eventually(func() bool { return c.StoresEqual(a, b) }, "the folder doesn't reach the other node that holds the store")
+		change := func(n *Node, field string, to any) error {
+			got, err := c.mcpAt(t, n, withoutHandshake, "").request("tools/call", map[string]any{"name": "save_network_folder", "arguments": map[string]any{"name": id, field: to}})
+			if err == nil && (got.status != http.StatusOK || !strings.Contains(string(got.body), `"created":false`)) {
+				err = fmt.Errorf("%d %s", got.status, got.body)
+			}
+			return err
+		}
+		for round := range 10 {
+			name, readOnly := fmt.Sprintf("folder-%d", round), round%2 == 0
+			var first, second error
+			if round < 5 {
+				var calls sync.WaitGroup
+				calls.Go(func() { first = change(a, "read_only", readOnly) })
+				calls.Go(func() { second = change(b, "new_name", name) })
+				calls.Wait()
+			} else {
+				first, second = change(a, "read_only", readOnly), change(b, "new_name", name)
+			}
+			if first != nil || second != nil {
+				t.Fatalf("round %d: %v, %v", round, first, second)
+			}
+			r, _, err := a.Core.Store().Get(records.ShareKey(id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := records.CheckedShare(r); err != nil || got.GetName() != name || got.GetReadOnly() != readOnly {
+				t.Errorf("round %d: the folder is %v, %v; want %s, read only %t", round, got, err, name, readOnly)
+			}
+		}
+	})
+}
+
+// build_recipe gives the build it queued, not the one that runs before it,
+// and says that one is ahead.
+func TestMCPTellsABuildFromTheOneAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := builderCluster(t)
+		c.servesRecipes(t, w)
+		started, release := make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		b.podman.Start = func(ctx context.Context, _ podmancmd.Command) error {
+			once.Do(func() { close(started) })
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		first, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		<-started
+		second, _ := c.pushFiles(t, w, "team/app", plumbing.NewHash(first), map[string]string{"Containerfile": "FROM scratch\nCOPY . /\n"})
+		m := c.mcpAt(t, w, withoutHandshake, "")
+		type build struct{ State, Commit, Queued string }
+		var got struct {
+			Build build
+			Ahead build
+			Next  string
+		}
+		text, failed := m.call("build_recipe", map[string]any{"name": "team/app"})
+		if err := json.Unmarshal([]byte(text), &got); err != nil || failed {
+			t.Fatalf("build_recipe = %s, %v", text, err)
+		}
+		if got.Build.Commit != second || got.Build.State != "queued" || got.Build.Queued == "" || got.Ahead.Commit != first || got.Ahead.State != "running" {
+			t.Errorf("build_recipe = %s, want %s queued, and %s ahead", text, second, first)
+		}
+		if !strings.Contains(got.Next, second) || !strings.Contains(got.Next, "build_log") {
+			t.Errorf("next = %q, want the commit to look for in build_log", got.Next)
+		}
+		if text, _ := m.call("build_recipe", map[string]any{"name": "team/app", "git_tag": "v9"}); !strings.Contains(text, "no git tag v9") {
+			t.Errorf("a git tag there isn't = %q", text)
+		}
+		close(release)
+		c.built(t, a, "team/app", second)
 	})
 }

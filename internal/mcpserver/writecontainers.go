@@ -13,13 +13,13 @@ import (
 )
 
 func (s *server) addContainerWriteTools(m *mcp.Server) {
-	add(m, writes("create_container", "Store a new container, which the cluster then places on nodes and starts. Check its file with check_container_file first. The secrets it names must exist: a person sets them.", hints{again: true, outside: true}), s.createContainer)
-	add(m, writes("update_container", "Replace a container's whole file. Send the version and the file that get_container gave, the file with your change and each NAME="+quadlet.Hidden+" kept, which stands for the stored value. A container changed since is refused: read it again. A file that no longer names a secret the stored one names is refused, unless drop_secrets names it: the secret is then deleted for good, unless another container or a recipe uses it, and only a person can set it again.", hints{destroys: true, again: true, outside: true}), s.updateContainer)
+	add(m, writes("create_container", "Store a new container, which the cluster then places on nodes and starts. list_containers may not show it for a moment. Check its file with check_container_file first. The secrets it names must exist: a person sets them.", hints{again: true, outside: true}), s.createContainer)
+	add(m, writes("update_container", "Replace a container's whole file. Send the version and the file that get_container gave, the file with your change and each NAME="+quadlet.Hidden+" kept, which stands for the stored value. A container changed since is refused: read it again. A file that no longer names a secret the stored one names is refused, unless drop_secrets names it: the secret is then deleted for good, unless another container or a recipe uses it, and only a person can set it again. Saving a change restarts the container, and get_container may give the file before it for a moment.", hints{destroys: true, again: true, outside: true}), s.updateContainer)
 	add(m, writes("start_container", "Start a container that was stopped. list_containers shows how it comes up.", hints{again: true, outside: true}), s.startContainer)
 	add(m, writes("stop_container", "Stop every copy of a container, until start_container. It keeps its nodes, folders and logs.", hints{destroys: true, again: true}), s.stopContainer)
 	add(m, writes("restart_container", "Restart each copy of a container once.", hints{destroys: true, outside: true}), s.restartContainer)
-	add(m, writes("move_container", "Move a container's copy off a node that is disconnected, to another node that the cluster picks. It is for a container with Failover=stay, which otherwise waits for its node.", hints{destroys: true, again: true, outside: true}), s.moveContainer)
-	add(m, writes("remove_container", "Remove a container from the cluster. Its folders and secrets stay, unless delete_data is true.", hints{destroys: true, again: true, person: true}), s.removeContainer)
+	add(m, writes("move_container", "Move a container's copy off a node that is disconnected, to another node that the cluster picks. It is for a container with Failover=stay, which otherwise waits for its node. The data in its LocalFolder= folders stays on the old node: the container starts with empty ones on the new one.", hints{destroys: true, again: true, outside: true}), s.moveContainer)
+	add(m, writes("remove_container", "Remove a container from the cluster. Its folders and secrets stay, unless delete_data is true. A node that is off then deletes its folders once it is back.", hints{destroys: true, again: true, person: true}), s.removeContainer)
 }
 
 type createContainerIn struct {

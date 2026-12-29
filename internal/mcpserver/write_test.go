@@ -133,6 +133,28 @@ func TestNoWriteShowsAValue(t *testing.T) {
 	check("update_container", map[string]any{"name": "app1", "version": "v6", "file": newFile}, true)
 	check("update_container", map[string]any{"name": "app9", "version": "v7", "file": newFile}, true)
 	check("create_container", map[string]any{"name": "Not A Name", "file": newFile}, true)
+	// A file sent as any other argument, of any tool, in any form.
+	all := maps.Clone(readCalls)
+	maps.Copy(all, writeCalls)
+	for tool, args := range all {
+		for _, file := range []any{newFile, "Environment=A=s3cret", strings.ReplaceAll(newFile, "\n", `\n`), files[0], files[1], []any{files[1]}} {
+			for name := range args {
+				if name != "file" {
+					with := maps.Clone(args)
+					with[name] = file
+					check(tool, with, true)
+				}
+			}
+			with := maps.Clone(args)
+			with["other"] = file
+			check(tool, with, true)
+			if text, ok := file.(string); ok {
+				delete(with, "other")
+				with[text] = 1
+				check(tool, with, true)
+			}
+		}
+	}
 	// Stored values restored into a file that is then refused.
 	check("update_container", map[string]any{"name": "app1", "version": "v7", "file": shownFile + "PodmanArgs=--privileged\n"}, true)
 }
@@ -306,6 +328,49 @@ func TestBuildRecipe(t *testing.T) {
 		}
 	}
 
+	// The build the recipe runs is another one, asked for before or since, be
+	// it of the same commit.
+	c.writes.answerBuilds(runs())
+	last := c.recipes[0].LastBuild
+	mine := proto.CloneOf(last)
+	mine.Queued, mine.Started = at("2026-01-02T03:04:07Z"), nil
+	c.writes.queued = mine
+	last.Queued = at("2026-01-02T03:04:04Z")
+	out = answer[buildRecipeOut](t, s, "build_recipe", args)
+	if out.Build.State != "queued" || out.Build.Queued != "2026-01-02T03:04:07Z" || out.Ahead == nil || out.Ahead.Queued != "2026-01-02T03:04:04Z" || !strings.Contains(out.Next, "commit abc123, queued 2026-01-02T03:04:07Z") {
+		t.Errorf("a build behind another = %+v", out)
+	}
+	last.Queued = at("2026-01-02T03:04:08Z")
+	wantIn(t, "a build with one after it", s.fails(t, "build_recipe", args), "no longer the recipe's current one")
+	// One that is fetched as it starts has its commit only then.
+	last.Queued, mine.Commit = mine.Queued, ""
+	if out = answer[buildRecipeOut](t, s, "build_recipe", args); out.Build.State != "running" || out.Build.Commit != "abc123" || out.Ahead != nil {
+		t.Errorf("a build that was fetched = %+v", out)
+	}
+	c.writes.queued = nil
+
+	// An older leader queues the build, and says nothing, or begins with its
+	// output.
+	for _, first := range []*pb.BuildEvent{nil, c.build[0]} {
+		c.writes.older = func(ctx context.Context, stream pbconnect.RecipesServiceBuildServerStream) error {
+			if first != nil {
+				if err := stream.Send(first); err != nil {
+					return err
+				}
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		began := time.Now()
+		got := s.fails(t, "build_recipe", args)
+		if waited := time.Since(began); waited > 10*time.Second {
+			t.Errorf("an older leader was waited for %v", waited)
+		}
+		wantIn(t, "a build an older leader queued", got, "may be running")
+		wantIn(t, "a build an older leader queued", got, "look with build_log or list_recipes before you ask for it again")
+	}
+	c.writes.older = nil
+
 	// A refusal is the API's, and a call that breaks later leaves a build.
 	c.writes.answerBuilds(func(context.Context, pbconnect.RecipesServiceBuildServerStream) error {
 		return connect.NewError(connect.CodeUnavailable, "the leader changed")
@@ -367,6 +432,8 @@ func TestRecipeChanges(t *testing.T) {
 	if got := s.fails(t, "deploy_recipe", writeCalls["deploy_recipe"]); got != partly {
 		t.Errorf("a deploy that failed is told as %q", got)
 	}
+	c.writes.err = connect.NewError(connect.CodeInternal, "internal error")
+	wantIn(t, "a deploy that failed inside", s.fails(t, "deploy_recipe", writeCalls["deploy_recipe"]), "some containers may be changed: list_containers")
 	c.writes.err = nil
 
 	if req := only[*pb.RecipesServiceCancelRequest](t, c, s, "cancel_build", writeCalls["cancel_build"]); req.GetName() != "team/app" {
@@ -387,23 +454,27 @@ func TestRecipeChanges(t *testing.T) {
 func TestSaveNetworkFolder(t *testing.T) {
 	c := newStubCluster()
 	s := c.connected(t, ReadWrite, time.Minute)
+	// Only what is given is sent: the API keeps the rest.
 	for _, tc := range []struct {
 		args map[string]any
-		want *pb.NetworkFoldersServiceSaveRequest
+		want *pb.NetworkFoldersServiceUpdateRequest
 	}{
-		{map[string]any{"name": "Media", "read_only": false}, &pb.NetworkFoldersServiceSaveRequest{Id: idFolder, Name: "Media", NodeId: idA, Path: "/srv/media"}},
-		{map[string]any{"name": idFolder, "new_name": "Films"}, &pb.NetworkFoldersServiceSaveRequest{Id: idFolder, Name: "Films", NodeId: idA, Path: "/srv/media", ReadOnly: true}},
-		{map[string]any{"name": "Media", "node": "node-b", "path": "/srv/new"}, &pb.NetworkFoldersServiceSaveRequest{Id: idFolder, Name: "Media", NodeId: idB, Path: "/srv/new", ReadOnly: true}},
-		{map[string]any{"name": "Music", "node": "node-b", "path": "/srv/music", "read_only": true}, &pb.NetworkFoldersServiceSaveRequest{Name: "Music", NodeId: idB, Path: "/srv/music", ReadOnly: true}},
+		{map[string]any{"name": "Media", "read_only": false}, &pb.NetworkFoldersServiceUpdateRequest{Id: idFolder, ReadOnly: new(false)}},
+		{map[string]any{"name": idFolder, "new_name": "Films"}, &pb.NetworkFoldersServiceUpdateRequest{Id: idFolder, Name: new("Films")}},
+		{map[string]any{"name": "Media", "node": "node-b", "path": "/srv/new"}, &pb.NetworkFoldersServiceUpdateRequest{Id: idFolder, NodeId: new(idB), Path: new("/srv/new")}},
 	} {
-		if req := only[*pb.NetworkFoldersServiceSaveRequest](t, c, s, "save_network_folder", tc.args); !proto.Equal(req, tc.want) {
+		if req := only[*pb.NetworkFoldersServiceUpdateRequest](t, c, s, "save_network_folder", tc.args); !proto.Equal(req, tc.want) {
 			t.Errorf("save_network_folder of %v asked for %v, want %v", tc.args, req, tc.want)
 		}
+	}
+	added := map[string]any{"name": "Music", "node": "node-b", "path": "/srv/music", "read_only": true}
+	if req := only[*pb.NetworkFoldersServiceSaveRequest](t, c, s, "save_network_folder", added); !proto.Equal(req, &pb.NetworkFoldersServiceSaveRequest{Name: "Music", NodeId: idB, Path: "/srv/music", ReadOnly: true}) {
+		t.Errorf("save_network_folder of a new one asked for %v", req)
 	}
 	if _, _, text := s.call(t, "save_network_folder", map[string]any{"name": "Media", "new_name": "Films"}); text != `{"created":false,"name":"Films","id":"`+idFolder+`","node":"node-a","path":"/srv/media","read_only":true}` {
 		t.Errorf("save_network_folder = %s", text)
 	}
-	if out := answer[saveNetworkFolderOut](t, s, "save_network_folder", map[string]any{"name": "Music", "node": "node-b", "path": "/srv/music", "read_only": true}); !out.Created || out.ID == "" || out.Node != "node-b" {
+	if out := answer[saveNetworkFolderOut](t, s, "save_network_folder", added); !out.Created || out.ID == "" || out.Node != "node-b" {
 		t.Errorf("a new network folder = %+v", out)
 	}
 	c.writes.taken()
@@ -460,7 +531,7 @@ func TestRemoveOldImages(t *testing.T) {
 	if req := only[*pb.ImagesServiceRemoveOldTagsRequest](t, c, s, "remove_old_images", inRegistry); !slices.Equal(req.GetTags(), []string{"team/app:1"}) {
 		t.Errorf("remove_old_images of the registry asked for %v", req)
 	}
-	if _, _, text := s.call(t, "remove_old_images", writeCalls["remove_old_images"]); text != `{"node":"node-a","ids":["0123abcd"],"registry_tags":["team/app:1"]}` {
+	if _, _, text := s.call(t, "remove_old_images", writeCalls["remove_old_images"]); text != `{"node":"node-a","ids":["0123abcd"],"registry_tags":["team/app:1"],"not_found":[]}` {
 		t.Errorf("remove_old_images = %s", text)
 	}
 	c.writes.taken()
@@ -471,13 +542,29 @@ func TestRemoveOldImages(t *testing.T) {
 		t.Errorf("calls that say too little called %v", called)
 	}
 
+	// What the API doesn't find isn't told as removed.
+	c.writes.notFound = []string{"0123", "app:1"}
+	out := answer[removeOldImagesOut](t, s, "remove_old_images", map[string]any{"node": "node-a", "ids": []string{"0123", "0123abcd"}, "registry_tags": []string{"app:1", "team/app:1"}})
+	if !slices.Equal(out.IDs, []string{"0123abcd"}) || !slices.Equal(out.Tags, []string{"team/app:1"}) || !slices.Contains(out.NotFound, "0123") || !slices.Contains(out.NotFound, "app:1") {
+		t.Errorf("remove_old_images of some that aren't there = %+v", out)
+	}
+	c.writes.notFound = nil
+
 	// An error says what was removed before it.
 	c.writes.tagsErr = connect.NewError(connect.CodeFailedPrecondition, "team/app:1 is in use, or the latest")
-	if got := s.fails(t, "remove_old_images", writeCalls["remove_old_images"]); got != "the images on node-a are removed, but then the registry's failed: team/app:1 is in use, or the latest" {
+	if got := s.fails(t, "remove_old_images", writeCalls["remove_old_images"]); got != "1 of the 1 images given were removed from node-a, but then the registry's failed: team/app:1 is in use, or the latest" {
 		t.Errorf("a tag in use is told as %q", got)
 	}
-	c.writes.err = connect.NewError(connect.CodeAborted, "podman: no")
-	if got := s.fails(t, "remove_old_images", onNode); got != "podman: no (some of them may be removed: list_old_images shows what is left)" {
-		t.Errorf("an image Podman keeps is told as %q", got)
+	// Any error but a refusal may come once some are gone.
+	const maybe = "no (some of them may be removed: list_old_images shows what is left)"
+	c.writes.tagsErr = connect.NewError(connect.CodeInternal, "no")
+	if got := s.fails(t, "remove_old_images", inRegistry); got != maybe {
+		t.Errorf("a registry that fails midway is told as %q", got)
+	}
+	for code, want := range map[connect.Code]string{connect.CodeAborted: maybe, connect.CodeUnavailable: maybe, connect.CodeInvalidArgument: "no"} {
+		c.writes.err = connect.NewError(code, "no")
+		if got := s.fails(t, "remove_old_images", onNode); got != want {
+			t.Errorf("a node's %v is told as %q", code, got)
+		}
 	}
 }

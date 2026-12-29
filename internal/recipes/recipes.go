@@ -79,7 +79,7 @@ func (b *Builds) Wait() { b.wg.Wait() }
 // the build starts, and the commit ref names then is built.
 func (b *Builds) Queue(name, ref, commit string) *Build {
 	build := &Build{
-		record:  &pb.RecipeBuild{Commit: commit, Ref: ref, State: pb.RecipeBuild_STATE_RUNNING},
+		record:  &pb.RecipeBuild{Commit: commit, Ref: ref, State: pb.RecipeBuild_STATE_RUNNING, Queued: timestamppb.New(b.c.Clock.Now())},
 		changed: make(chan struct{}),
 	}
 	build.ctx, build.cancel = context.WithCancel(b.ctx)
