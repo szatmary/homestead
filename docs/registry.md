@@ -76,7 +76,8 @@ Image=registry.homestead.internal/team/app:1.0
 
 - The **Images** tab lists the latest tag of each image, by when it was
   pushed. Click one for its history: every tag, with the containers that
-  use it. A size is that of the image's configuration and layers,
+  use it. Then come the images your containers use from other registries,
+  which have no size or history here. A size is that of the image's configuration and layers,
   compressed, as pushed. An image built for
   several platforms counts each platform's. The size in all counts a layer
   that two images share once.

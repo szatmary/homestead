@@ -64,7 +64,7 @@
             <td class="fixed">{bytes(image.sizeBytes)}</td>
             <td class="fixed">{#if image.pushedAt}{dateTime(image.pushedAt)}{/if}</td>
             <td>
-              {#each image.usedBy as name, i (name)}{#if i > 0}, {/if}<a href={workloadHref(name)}>{name}</a>{/each}
+              {#each image.usedBy as name, i (name)}{#if i > 0}{", "}{/if}<a href={workloadHref(name)}>{name}</a>{/each}
             </td>
             <td class="row-actions">
               <button

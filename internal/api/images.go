@@ -75,12 +75,17 @@ func (s imagesService) List(ctx context.Context, _ *pb.ImagesServiceListRequest)
 	if err != nil {
 		return nil, err
 	}
+	others, err := s.others(images)
+	if err != nil {
+		return nil, err
+	}
 	return &pb.ImagesServiceListResponse{
 		Images:      images,
 		TotalBytes:  total,
 		PushAddress: push,
 		Recipes:     recipeNames,
 		Synced:      copies.copiesOf(records.RegistryName, []string{records.RegistryFolder}, nodes),
+		Others:      others,
 	}, nil
 }
 
@@ -158,6 +163,43 @@ func (s imagesService) tags(ctx context.Context) (images []*pb.Image, total uint
 			cmp.Compare(b.GetTag(), a.GetTag()))
 	})
 	return images, total, nil
+}
+
+// others returns the images that containers use and that none of images, the
+// registry's, is, as ImagesServiceListResponse gives them. Definitions that
+// write one image differently name it once, as the first container does.
+func (s imagesService) others(images []*pb.Image) ([]*pb.OtherImage, error) {
+	inRegistry := map[string]bool{} // the containers that use the registry's, by name
+	for _, image := range images {
+		for _, name := range image.GetUsedBy() {
+			inRegistry[name] = true
+		}
+	}
+	all, err := records.Workloads(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(all, func(a, b records.Workload) int { return cmp.Compare(a.Name, b.Name) })
+	var others []*pb.OtherImage
+	byRef := map[string]*pb.OtherImage{}
+	for _, w := range all {
+		if inRegistry[w.Name] {
+			continue
+		}
+		ref, err := registry.Canonical(w.Image)
+		if err != nil {
+			return nil, fmt.Errorf("api: the container %s: %w", w.Name, err)
+		}
+		other := byRef[ref]
+		if other == nil {
+			other = &pb.OtherImage{Name: w.Image}
+			byRef[ref] = other
+			others = append(others, other)
+		}
+		other.UsedBy = append(other.UsedBy, w.Name)
+	}
+	slices.SortFunc(others, func(a, b *pb.OtherImage) int { return cmp.Compare(a.GetName(), b.GetName()) })
+	return others, nil
 }
 
 // imageUsers returns the names of the containers whose definitions name each

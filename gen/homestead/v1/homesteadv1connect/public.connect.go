@@ -1954,7 +1954,8 @@ type ImagesServiceClient interface {
 	// gives the registry's size in all and the address to push to. The
 	// tags a recipe's build holds its platforms under as it runs, which start
 	// "_building-", are left out. It names the recipes too, and is Unavailable
-	// while they can't be reached. Access: read.
+	// while they can't be reached. Last it gives the images containers use from
+	// elsewhere. Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
 	// Remove deletes a tag. The space its image alone used is freed an hour
 	// after the last push: the registry deletes what no tag names once
@@ -1999,7 +2000,8 @@ type ImagesServiceHandler interface {
 	// gives the registry's size in all and the address to push to. The
 	// tags a recipe's build holds its platforms under as it runs, which start
 	// "_building-", are left out. It names the recipes too, and is Unavailable
-	// while they can't be reached. Access: read.
+	// while they can't be reached. Last it gives the images containers use from
+	// elsewhere. Access: read.
 	List(context.Context, *v1.ImagesServiceListRequest) (*v1.ImagesServiceListResponse, error)
 	// Remove deletes a tag. The space its image alone used is freed an hour
 	// after the last push: the registry deletes what no tag names once

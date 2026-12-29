@@ -90,6 +90,29 @@ func TestListOld(t *testing.T) {
 	}
 }
 
+// List gives the images containers use that the registry doesn't hold, each
+// once however its definitions write it, a tag deleted from the registry too.
+func TestListGivesTheImagesFromElsewhere(t *testing.T) {
+	reg := newRegistryFake()
+	reg.put(t, "team/app", "1.0", registry.OCIManifest, imageOf(blob("config", 10)))
+	s := imagesFixture(t, reg.client())
+	w := s.node.(*fakeNode).service(t)
+	create(t, w, "web2", "[Container]\nImage=docker.io/library/nginx:latest\n")
+	create(t, w, "web1", "[Container]\nImage=docker.io/nginx\n")
+	create(t, w, "app1", "[Container]\nImage="+registry.ClusterHost+"/team/app:1.0\n")
+	create(t, w, "app2", "[Container]\nImage="+registry.ClusterHost+"/team/app:gone\n")
+	list, err := s.List(t.Context(), &pb.ImagesServiceListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []*pb.OtherImage{
+		{Name: "docker.io/nginx", UsedBy: []string{"web1", "web2"}},
+		{Name: registry.ClusterHost + "/team/app:gone", UsedBy: []string{"app2"}},
+	}; !protoSliceEqual(list.GetOthers(), want) {
+		t.Errorf("List's others = %v, want %v", list.GetOthers(), want)
+	}
+}
+
 // RemoveOld has the node delete the images, telling it what the containers
 // name now; a request that names no node or no image goes to none.
 func TestRemoveOld(t *testing.T) {

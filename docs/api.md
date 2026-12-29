@@ -193,7 +193,7 @@ its copy in charge moves; their message says why.
 
 | Method                   | Access | Does                                                                             |
 | ------------------------ | ------ | -------------------------------------------------------------------------------- |
-| `ImagesService/List`     | read   | Lists each tag, the latest first, the registry's size and copies, and recipes.   |
+| `ImagesService/List`     | read   | Lists the registry's tags, size, copies and recipes, and other images in use.    |
 | `ImagesService/Remove`   | write  | Deletes a tag; what its image alone used is freed an hour after the last push.   |
 | `ImagesService/ListOld`  | read   | Lists the images nothing uses, on each connected node and in the registry.       |
 | `ImagesService/RemoveOld` | write | Deletes images nothing uses from a node.                                         |

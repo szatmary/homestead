@@ -1,8 +1,9 @@
 <!-- The Images tab: the images in the cluster's registry (public.proto,
      ImagesService), each by its latest tag alone, how many it has before
      that, and a link to its page, which shows them all; a recipe with no
-     image yet too; the registry's size
-     in all, which counts a layer two images share once, marked "not synced"
+     image yet too; and the images containers use from elsewhere, which have
+     no page, size or time; each with the containers that use it, at any tag.
+     Then the registry's size in all, which counts a layer two images share once, marked "not synced"
      while a copy of the registry's folder isn't in sync, as a push the copy
      in charge alone holds. Then the
      steps to push an image from a computer to the node that answered, and
@@ -19,7 +20,7 @@
   } from "../gen/homestead/v1/public_pb";
   import { bytes, dateTime } from "../lib/format";
   import { errorText, IMAGES_LIST } from "../lib/outcomes";
-  import { imageHref } from "../lib/route";
+  import { imageHref, workloadHref } from "../lib/route";
 
   let { images }: { images: Client<typeof ImagesService> } = $props();
 
@@ -28,21 +29,44 @@
   let listError = $state<string | null>(null);
   const notSynced = $derived(listed !== null && listed.synced.some((c) => c.state !== SyncedState.IN_SYNC));
 
+  interface Row {
+    name: string;
+    href?: string; // its page, if it has one
+    latest?: Image;
+    older: number;
+    usedBy: string[];
+  }
+
   // A row for each repository, with its latest image, the first the API
-  // lists, and one for each recipe with no image yet, by name.
-  const rows = $derived.by((): { repository: string; latest?: Image; older: number }[] => {
+  // lists, and one for each recipe with no image yet, by name; then one for
+  // each image from elsewhere, as the API sorts them.
+  const rows = $derived.by((): Row[] => {
     if (listed === null) return [];
-    const byName = new Map<string, { repository: string; latest?: Image; older: number }>();
+    const byRepository = new Map<string, Row>();
     for (const image of listed.images) {
-      const row = byName.get(image.repository);
-      if (row === undefined) byName.set(image.repository, { repository: image.repository, latest: image, older: 0 });
-      else row.older++;
+      const { repository, tag, usedBy } = image;
+      const row = byRepository.get(repository);
+      if (row === undefined) {
+        byRepository.set(repository, {
+          name: `${repository}:${tag}`,
+          href: imageHref(repository),
+          latest: image,
+          older: 0,
+          usedBy: [...usedBy],
+        });
+      } else {
+        row.older++;
+        row.usedBy.push(...usedBy);
+      }
     }
     for (const repository of listed.recipes) {
-      if (!byName.has(repository)) byName.set(repository, { repository, older: 0 });
+      if (!byRepository.has(repository)) {
+        byRepository.set(repository, { name: repository, href: imageHref(repository), older: 0, usedBy: [] });
+      }
     }
     // As the API sorts: by code unit.
-    return [...byName.values()].sort((a, b) => (a.repository < b.repository ? -1 : 1));
+    const own = [...byRepository].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, row]) => row);
+    return [...own, ...listed.others.map(({ name, usedBy }) => ({ name, older: 0, usedBy }))];
   });
 
   async function load(): Promise<void> {
@@ -72,16 +96,20 @@
       <thead>
         <tr>
           <th scope="col">Image</th>
+          <th scope="col">Used by</th>
           <th scope="col">Size</th>
           <th scope="col">Pushed</th>
         </tr>
       </thead>
       <tbody>
-        {#each rows as { repository, latest, older } (repository)}
+        {#each rows as { name, href, latest, older, usedBy } (name)}
           <tr>
             <td>
-              <a href={imageHref(repository)}><ImageName image={latest ? `${repository}:${latest.tag}` : repository} /></a>
+              {#if href}<a {href}><ImageName image={name} /></a>{:else}<ImageName image={name} />{/if}
               {#if older > 0}<span class="hint">+{older} older</span>{/if}
+            </td>
+            <td>
+              {#each usedBy as container, i (container)}{#if i > 0}{", "}{/if}<a href={workloadHref(container)}>{container}</a>{/each}
             </td>
             <td class="fixed">{#if latest}{bytes(latest.sizeBytes)}{/if}</td>
             <td class="fixed">{#if latest?.pushedAt}{dateTime(latest.pushedAt)}{/if}</td>
@@ -92,7 +120,7 @@
   {/if}
   {#if listed.images.length > 0}
     <p class="hint">
-      {bytes(listed.totalBytes)} in all{#if notSynced}, <span class="warn">not synced</span>{/if}
+      {bytes(listed.totalBytes)} in the registry{#if notSynced}, <span class="warn">not synced</span>{/if}
     </p>
   {/if}
 

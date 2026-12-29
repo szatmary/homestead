@@ -485,6 +485,7 @@ export function fixtureImages(): ImagesServiceListResponse {
     totalBytes: 71_600_000n,
     pushAddress: "nuc-office.local:7443",
     recipes: ["home/dashboard"],
+    others: [{ name: "docker.io/library/nginx:1.29", usedBy: ["web"] }],
     synced: [
       { nodeId: LEADER_ID, nodeName: "nuc-office", folder: "/images", state: SyncedState.IN_SYNC },
       { nodeId: ELIGIBLE_ID, nodeName: "pi-garage", folder: "/images", state: SyncedState.IN_SYNC },

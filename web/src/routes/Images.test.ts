@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
   ImagesServiceListResponseSchema,
+  OtherImageSchema,
   SyncedCopySchema,
   SyncedState,
   type ImagesServiceListResponse,
@@ -64,10 +65,10 @@ describe("Images", () => {
     expect(await screen.findByRole("heading", { name: "Images" })).toBeTruthy();
     const link = await screen.findByRole("link", { name: "team/app:2.0" });
     expect(link.getAttribute("href")).toBe("#/images/team%2Fapp");
-    expect(rows()).toEqual([["team/app:2.0 +1 older", "9.5M"]]);
+    expect(rows()).toEqual([["team/app:2.0 +1 older", "web"]]);
     expect(screen.getByText(dateTime(PUSHED))).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
-    expect(screen.getByText("12M in all")).toBeTruthy();
+    expect(screen.getByText("12M in the registry")).toBeTruthy();
   });
 
   it.each([
@@ -75,15 +76,15 @@ describe("Images", () => {
     ["a copy is behind", SyncedState.IN_SYNC, SyncedState.BEHIND],
   ])("says the registry is not synced while %s", async (_, a, b) => {
     renderImages({ list: () => create(ImagesServiceListResponseSchema, { ...LISTED, synced: copies(a, b) }) });
-    const total = await screen.findByText(/in all/);
-    expect(total.textContent?.replace(/\s+/g, " ").trim()).toBe("12M in all, not synced");
+    const total = await screen.findByText(/in the registry/);
+    expect(total.textContent?.replace(/\s+/g, " ").trim()).toBe("12M in the registry, not synced");
     expect(within(total).getByText("not synced").classList.contains("warn")).toBe(true);
   });
 
   it("says nothing of the copies while all are in sync", async () => {
     renderImages({ list: () => LISTED });
-    const total = await screen.findByText(/in all/);
-    expect(total.textContent?.replace(/\s+/g, " ").trim()).toBe("12M in all");
+    const total = await screen.findByText(/in the registry/);
+    expect(total.textContent?.replace(/\s+/g, " ").trim()).toBe("12M in the registry");
   });
 
   it("shows the steps to push to this node, and to run what was pushed", async () => {
@@ -110,7 +111,7 @@ describe("Images", () => {
   it("says when there are no images, and still how to push one", async () => {
     renderImages({ list: () => create(ImagesServiceListResponseSchema, { pushAddress: "node-a.local:7443" }) });
     expect(await screen.findByText("No images yet.")).toBeTruthy();
-    expect(screen.queryByText(/in all$/)).toBeNull();
+    expect(screen.queryByText(/in the registry$/)).toBeNull();
     expect(screen.getByText("podman push <image> node-a.local:7443/<repo>:<tag>")).toBeTruthy();
   });
 
@@ -123,13 +124,26 @@ describe("Images", () => {
     expect(await screen.findByText("Can't reach the images now. (it answered 503 Service Unavailable)")).toBeTruthy();
   });
 
+  it("lists the images containers use from elsewhere last, and who uses any tag of the registry's", async () => {
+    const images = LISTED.images.map((i) => ({ ...i, usedBy: i.tag === "1.0" ? ["old"] : ["web"] }));
+    const others = [create(OtherImageSchema, { name: "docker.io/library/nginx:1.29", usedBy: ["app1", "app2"] })];
+    renderImages({ list: () => create(ImagesServiceListResponseSchema, { ...LISTED, images, others }) });
+    await screen.findByRole("link", { name: "team/app:2.0" });
+    expect(rows()).toEqual([
+      ["team/app:2.0 +1 older", "web, old"],
+      ["docker.io/library/nginx:1.29", "app1, app2"],
+    ]);
+    expect(screen.queryByRole("link", { name: /nginx/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "app2" }).getAttribute("href")).toBe("#/containers/app2");
+  });
+
   it("lists a recipe with no image", async () => {
     renderImages({ list: () => create(ImagesServiceListResponseSchema, { recipes: ["team/new"] }) });
     const link = await screen.findByRole("link", { name: "team/new" });
     expect(link.getAttribute("href")).toBe("#/images/team%2Fnew");
     expect(rows()).toEqual([["team/new", ""]]);
     expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
-    expect(screen.queryByText(/in all$/)).toBeNull();
+    expect(screen.queryByText(/in the registry$/)).toBeNull();
   });
 });
 
