@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -134,6 +135,9 @@ func TestToolsCallWhatProceduresSays(t *testing.T) {
 			calls[tool] = args
 		}
 	}
+	update := maps.Clone(calls["update_container"])
+	update["drop_secrets"] = []string{"app1/key"}
+	calls["update_container"] = update
 	for tool, args := range calls {
 		c.writes.taken()
 		if whole, isError, _ := s.call(t, tool, args); isError {

@@ -131,6 +131,9 @@ is.
 - A long answer is cut at about 40,000 characters, and says so. Logs keep
   their newest lines.
 - A build goes on when the assistant stops waiting for it.
+- `update_container` refuses a file that no longer names one of the
+  container's secrets, as that can delete the secret for good, unless the
+  assistant names the secret in `drop_secrets`.
 
 **Never a tool:** the admin password and logins, API tokens, SSH keys, the
 values of secrets, letting a node in or removing one, a node's **Store CA**
@@ -167,6 +170,8 @@ follow what it reads.
 - Give an assistant that reads logs a Read token, unless you watch what it
   does.
 - Have your assistant ask before it uses a tool that changes something.
-  Homestead marks which do, and marks those that delete data as needing a
-  person, but it is the assistant's program that asks. The token is the only
-  limit Homestead enforces.
+  Homestead marks which do, and marks `remove_container`,
+  `remove_network_folder`, `unshare_device` and `remove_old_images` as
+  needing a person, but it is the assistant's program that asks. The others
+  can lose something too: `update_container` can delete a secret, if the
+  call names it. The token is the only limit Homestead enforces.

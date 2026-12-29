@@ -207,7 +207,8 @@ func TestUpdateContainer(t *testing.T) {
 	}
 }
 
-// TestUpdateNamesDroppedSecrets leaves secrets out of a file that named them.
+// TestUpdateNamesDroppedSecrets leaves secrets out of a file that named them:
+// each has to be named in the call, or nothing is stored.
 func TestUpdateNamesDroppedSecrets(t *testing.T) {
 	c := newStubCluster()
 	const kept = "[Container]\nImage=registry.example/app1:1\nEnvironment=A=<hidden>\n"
@@ -221,9 +222,31 @@ func TestUpdateNamesDroppedSecrets(t *testing.T) {
 		"": {"app1/key", "app1/one", "app1/two"},
 		"Secret=app1/two,type=env,target=TWO\nSecret=app1/one,type=mount,target=/one\n": {"app1/key"},
 	} {
-		out := answer[updateContainerOut](t, s, "update_container", map[string]any{"name": "app1", "version": "v7", "file": kept + lines})
+		args := map[string]any{"name": "app1", "version": "v7", "file": kept + lines}
+		for _, agreed := range [][]string{nil, want[1:], {"app1/other"}} {
+			args["drop_secrets"] = agreed
+			if agreed == nil {
+				delete(args, "drop_secrets")
+			}
+			c.writes.taken()
+			got := s.fails(t, "update_container", args)
+			missing := slices.DeleteFunc(slices.Clone(want), func(name string) bool { return slices.Contains(agreed, name) })
+			wantIn(t, "a file that drops secrets", got, "no longer names "+strings.Join(missing, ", ")+":")
+			if called, _ := c.writes.taken(); slices.Contains(shortProcedures(called), "WorkloadsService/Update") {
+				t.Errorf("a file that drops %v, with drop_secrets %v, was sent", want, agreed)
+			}
+		}
+		args["drop_secrets"] = want
+		out := answer[updateContainerOut](t, s, "update_container", args)
 		if !slices.Equal(out.Dropped, want) {
 			t.Errorf("the secrets no longer named with %q = %v, want %v", lines, out.Dropped, want)
+		}
+	}
+	// A file that the API refuses is told as that, whatever it names.
+	for _, bad := range []string{"PodmanArgs=--privileged\n", "[Homestead]\nCopies=none\n"} {
+		got := s.fails(t, "update_container", map[string]any{"name": "app1", "version": "v7", "file": kept + bad})
+		if strings.Contains(got, "drop_secrets") {
+			t.Errorf("a file with a problem is refused for its secrets: %s", got)
 		}
 	}
 }

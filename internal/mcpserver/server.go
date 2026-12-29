@@ -78,7 +78,7 @@ const readOnlyInstructions = "\n- This server only reads: none of its tools chan
 // writeInstructions end the instructions of a ReadWrite server.
 const writeInstructions = `
 - To change a container, send update_container the version get_container gave and the whole file, with each NAME=<hidden> kept: it stands for the stored value. If the container changed since, read it again and start from the new file.
-- A person sets a secret before you store a file that names it. One that the old file named and yours leaves out is deleted, unless another container or a recipe uses it.`
+- A person sets a secret before you store a file that names it. Leave a stored file's Secret= lines in: update_container refuses to drop one, unless drop_secrets names it.`
 
 // schemas keeps the tools' schemas, so that each is made once for every
 // Server of the process.

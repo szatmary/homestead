@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -13,7 +14,7 @@ import (
 
 func (s *server) addContainerWriteTools(m *mcp.Server) {
 	add(m, writes("create_container", "Store a new container, which the cluster then places on nodes and starts. Check its file with check_container_file first. The secrets it names must exist: a person sets them.", hints{again: true, outside: true}), s.createContainer)
-	add(m, writes("update_container", "Replace a container's whole file. Send the version and the file that get_container gave, the file with your change and each NAME="+quadlet.Hidden+" kept, which stands for the stored value. A container changed since is refused: read it again. A secret that the old file names and the new one doesn't is deleted for good, unless another container or a recipe uses it.", hints{destroys: true, again: true, outside: true}), s.updateContainer)
+	add(m, writes("update_container", "Replace a container's whole file. Send the version and the file that get_container gave, the file with your change and each NAME="+quadlet.Hidden+" kept, which stands for the stored value. A container changed since is refused: read it again. A file that no longer names a secret the stored one names is refused, unless drop_secrets names it: the secret is then deleted for good, unless another container or a recipe uses it, and only a person can set it again.", hints{destroys: true, again: true, outside: true}), s.updateContainer)
 	add(m, writes("start_container", "Start a container that was stopped. list_containers shows how it comes up.", hints{again: true, outside: true}), s.startContainer)
 	add(m, writes("stop_container", "Stop every copy of a container, until start_container. It keeps its nodes, folders and logs.", hints{destroys: true, again: true}), s.stopContainer)
 	add(m, writes("restart_container", "Restart each copy of a container once.", hints{destroys: true, outside: true}), s.restartContainer)
@@ -51,6 +52,9 @@ type updateContainerIn struct {
 	Name    string `json:"name" jsonschema:"the container's name"`
 	Version string `json:"version" jsonschema:"the version that get_container gave with the file you changed"`
 	File    string `json:"file" jsonschema:"the whole file, which replaces the stored one"`
+	// DropSecrets is what the caller agrees to lose: no person is asked
+	// about this tool, as one is about remove_container.
+	DropSecrets []string `json:"drop_secrets,omitempty" jsonschema:"each secret that the stored file names and yours is meant to leave out; ask the person first"`
 }
 
 type updateContainerOut struct {
@@ -79,6 +83,10 @@ func (s *server) updateContainer(ctx context.Context, in updateContainerIn) (upd
 	if err != nil {
 		return updateContainerOut{}, err
 	}
+	unagreed := slices.DeleteFunc(slices.Clone(dropped), func(name string) bool { return slices.Contains(in.DropSecrets, name) })
+	if len(unagreed) > 0 {
+		return updateContainerOut{}, fmt.Errorf("nothing is changed: the file no longer names %s: a secret that nothing else uses is then deleted for good, and only a person can set it again. Keep its Secret= line, or, if the person wants it gone, name it in drop_secrets", strings.Join(unagreed, ", "))
+	}
 	resp, err := s.workloads.Update(ctx, &pb.WorkloadsServiceUpdateRequest{Name: in.Name, Version: in.Version, Source: fileSource(file)})
 	if err != nil {
 		return updateContainerOut{}, err
@@ -89,8 +97,8 @@ func (s *server) updateContainer(ctx context.Context, in updateContainerIn) (upd
 }
 
 // droppedSecrets returns the names of the secrets that w names and file, which
-// is to replace its file, doesn't. For a file with problems they are all of
-// w's: the API then refuses the file.
+// is to replace its file, doesn't: none for a file with a problem or a line
+// that Homestead refuses, as Update refuses it, and says why.
 func (s *server) droppedSecrets(ctx context.Context, w *pb.Workload, file []byte) ([]string, error) {
 	dropped := secretNames(w.GetFields())
 	if len(dropped) == 0 {
@@ -99,6 +107,9 @@ func (s *server) droppedSecrets(ctx context.Context, w *pb.Workload, file []byte
 	resp, err := s.workloads.FieldsFromFile(ctx, &pb.WorkloadsServiceFieldsFromFileRequest{File: string(file)})
 	if err != nil {
 		return nil, err
+	}
+	if len(resp.GetProblems()) > 0 || len(resp.GetLeftOut()) > 0 {
+		return []string{}, nil
 	}
 	now := secretNames(resp.GetFields())
 	return slices.DeleteFunc(dropped, func(name string) bool { return slices.Contains(now, name) }), nil
