@@ -4,6 +4,9 @@ The web page and the `homestead` command-line tool use one API, and your
 scripts can use it too. Every node serves it on its port, 7443. Any node
 answers, passing the call on to the leader when it must.
 
+An assistant uses it through MCP, which every node serves at `/mcp` on the
+same port, with the same tokens ([Assistants](mcp.md)).
+
 ## Calling it
 
 The API is [Connect](https://connectrpc.com) over HTTPS. Each call is a POST

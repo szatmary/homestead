@@ -32,6 +32,8 @@ minutes, or wait for it if you said so, and the web page says why.
   repositories, or push them to its
   registry, and run them like any other ([Recipes](docs/recipes.md),
   [Registry](docs/registry.md)).
+- **Assistants,** such as Claude, can see and run the cluster through an MCP
+  server ([Assistants](docs/mcp.md)).
 - The **Doctor** checks what each machine needs to run containers, and lists
   only what to change, and old images to delete. A small
   root helper, `homestead-fix`, sets up what it can.
@@ -40,8 +42,7 @@ minutes, or wait for it if you said so, and the web page says why.
 Not yet:
 - containers on Macs;
 - plain programs outside containers;
-- a shell on any node;
-- an MCP server.
+- a shell on any node.
 
 ## Trying it
 
@@ -105,12 +106,13 @@ makes Podman's Linux VM, which takes 2 GB of memory while it runs.
 
 - **One daemon per machine, two ports.** Each machine runs the `homestead`
   daemon. Node-to-node traffic, the API, the web page and the cluster's
-  image registry all share port 7443. Port 7422 takes git over SSH, for the
-  image recipes: add your key with `homestead ssh-key add`, which needs
-  OpenSSH 9.9 or newer to use ([Recipes](docs/recipes.md)). The machine
-  itself also pulls the registry's images from 127.0.0.1:7445, which nothing
-  off the machine reaches. `homestead setting set` changes that port, git's,
-  and the services' (7444).
+  image registry all share port 7443, and so does MCP, for assistants. Port
+  7422 takes git over SSH, for the image recipes: add your key with
+  `homestead ssh-key add`, which needs OpenSSH 9.9 or newer to use
+  ([Recipes](docs/recipes.md)). The machine itself also pulls the
+  registry's images from 127.0.0.1:7445, which nothing off the machine
+  reaches. `homestead setting set` changes that port, git's, and the
+  services' (7444).
 - **A leader without voting.** Each node ranks itself by a priority you set,
   how capable the machine is, and its ID. The best-ranked live node that is
   allowed to lead becomes leader. No majority is needed, so a two-machine
@@ -142,6 +144,7 @@ macOS. Windows is not a goal for now.
 - [Recipes](docs/recipes.md): git repositories the cluster builds your images from.
 - [Registry](docs/registry.md): pushing your own images, and running them.
 - [API](docs/api.md): calling the API from scripts.
+- [Assistants](docs/mcp.md): connecting an assistant, such as Claude, over MCP.
 - [Security](SECURITY.md): what Homestead protects, what it doesn't yet, and
   how to report a problem.
 

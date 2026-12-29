@@ -21,7 +21,8 @@ bug bounty.
 reach port 7443 on any of your machines can manage the cluster. Today that
 also means running containers on every machine in it, pushing images to
 the cluster's registry, and opening any folder outside the system's own
-to Homestead (see "What Homestead does not protect against yet"). Anyone
+to Homestead (see "What Homestead does not protect against yet"). An
+assistant can do it too, through `/mcp`, with no token. Anyone
 who can reach port 7422 can push to and fetch every image recipe, with any
 SSH key or none.
 
@@ -62,6 +63,24 @@ banner until you do.
 - **Scripts**, with API tokens, each either read-only or read-write. The
   cluster keeps only a hash of each token and of each login session, never
   the token or session itself.
+- **Assistants**, over MCP ([Assistants](docs/mcp.md)), as scripts can, and
+  no more: each tool is a call of the API, checked as any other.
+  - `homestead mcp` uses the login saved on your computer, which may write.
+    Its `--read-only` leaves out the tools that write, but doesn't narrow
+    the login.
+  - `/mcp`, on port 7443, takes an API token alone, never a browser's login.
+    A read-only token gets the tools that only read.
+  - A web page you visit can't use `/mcp` through your browser. A request
+    from another site's page is refused. A page whose own name is made to
+    point at your machine doesn't get that far: the machine's certificate
+    doesn't have that name, so the browser refuses the connection. Don't
+    click through such a warning.
+  - What an assistant reads goes to the company that runs its model. The
+    values of `Environment=` lines and secrets are hidden from it; the rest
+    of a container's file, and what its logs print, are not.
+  - Logs, build output and recipes can hold text written to trick an
+    assistant. Homestead marks it as text not to follow, which a model may
+    do all the same. The token's scope is the limit.
 - **Someone at the machine**, through a local socket that only the
   `homestead` account and root can open: the local commands are run with
   `sudo homestead ...`.
