@@ -234,15 +234,15 @@ func commentHoles(file []byte, comments []commentLine) []hole {
 }
 
 // commentedOut says whether text, a comment, is an Environment= line
-// commented out, or, within such a line, a part of one, and returns the text
-// before its value: a part has a "=", or is hidden already.
+// commented out, or stands within such a line, where any may be a part of one
+// commented out, and returns the text before its value.
 func commentedOut(text string, within bool) (prefix string, ok bool) {
 	rest := strings.TrimLeftFunc(text, isCommentMark)
 	key, value, ok := strings.Cut(rest, "=")
 	if ok && strings.TrimSpace(key) == environmentKey {
 		return text[:len(text)-len(strings.TrimLeftFunc(value, unicode.IsSpace))], true
 	}
-	return text[:len(text)-len(rest)], within && (ok || strings.Contains(rest, Hidden))
+	return text[:len(text)-len(rest)], within && rest != ""
 }
 
 // isCommentMark says whether r may stand before the text of a comment, which
