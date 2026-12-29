@@ -360,8 +360,9 @@ func (s workloadsService) Remove(ctx context.Context, req *pb.WorkloadsServiceRe
 // being the recipes' (unusedSecrets). The mark is written first: no node
 // then sees a container made again under the name without it, and takes the
 // folders it deletes. If the container then can't be deleted, the mark is
-// taken back. Whether the recipes must be read is found before the mark, so
-// that a call they fail writes nothing.
+// taken back. Whether the recipes must be read is found before the mark, and
+// again with the deletion: only if another container lets go of a secret in
+// between is a mark written and taken back for it.
 func (s workloadsService) removeWithData(name string, uses recipeUses) error {
 	w, ok, err := records.WorkloadNamed(s.node.Store(), name)
 	if err != nil {

@@ -190,19 +190,20 @@ func (s recipesService) Delete(ctx context.Context, req *pb.RecipesServiceDelete
 	})
 }
 
-// SetSource holds the lock of recipeSecrets, so that the secret it finds
-// isn't deleted before the recipe names it.
+// SetSource takes its turn with the deletions of secrets (recipeSecrets), so
+// that the secret it finds isn't deleted before the recipe names it.
 func (s recipesService) SetSource(ctx context.Context, req *pb.RecipesServiceSetSourceRequest) (*pb.RecipesServiceSetSourceResponse, error) {
-	s.secrets.mu.Lock()
-	defer s.secrets.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, recipeSecretsTimeout)
-	defer cancel()
-	if err := s.checkSource(req.GetUrl(), req.GetSecret()); err != nil {
-		return nil, err
-	}
-	return recipesCall(s, req.GetName(), func(c pbconnect.RecipeServiceClient) (*pb.RecipesServiceSetSourceResponse, error) {
-		return c.SetSource(ctx, req)
+	var resp *pb.RecipesServiceSetSourceResponse
+	err := s.secrets.inTurn(ctx, func(ctx context.Context) (err error) {
+		if err := s.checkSource(req.GetUrl(), req.GetSecret()); err != nil {
+			return err
+		}
+		resp, err = recipesCall(s, req.GetName(), func(c pbconnect.RecipeServiceClient) (*pb.RecipesServiceSetSourceResponse, error) {
+			return c.SetSource(ctx, req)
+		})
+		return err
 	})
+	return resp, err
 }
 
 // Deploy saves, as Update does, each container of an image of the recipe

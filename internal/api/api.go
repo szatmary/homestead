@@ -234,7 +234,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterSSHKeyServiceHandler(rpc, sshKeyService{node: cfg.Node})
 	pbconnect.RegisterClusterServiceHandler(rpc, clusterService{node: cfg.Node})
 	pbconnect.RegisterNodesServiceHandler(rpc, nodesService{node: cfg.Node, auth: cfg.Auth, joins: cfg.Joins, history: cfg.History, port: cfg.Port, errs: cfg.Errors})
-	secrets := &recipeSecrets{recipes: cfg.Recipes}
+	secrets := newRecipeSecrets(cfg.Recipes)
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node, secrets: secrets})
 	pbconnect.RegisterNetworkFoldersServiceHandler(rpc, networkFoldersService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
 	images := imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port, recipes: cfg.Recipes, oldImages: cfg.OldImages, removeOldImages: cfg.RemoveOldImages}

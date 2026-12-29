@@ -3,11 +3,9 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
-	"sync"
 	"time"
-
-	"connectrpc.com/connect/v2"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/quadlet"
@@ -15,8 +13,8 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 )
 
-// recipeSecretsTimeout is the most time a call of the services in charge of
-// the recipes takes while recipeSecrets' lock is held.
+// recipeSecretsTimeout is the most time a call waits for its turn
+// (recipeSecrets.inTurn) and for the services in charge of the recipes.
 const recipeSecretsTimeout = 10 * time.Second
 
 // recipeSecrets keeps a secret that a recipe is fetched with from being
@@ -24,11 +22,30 @@ const recipeSecretsTimeout = 10 * time.Second
 // the recipes keep each recipe's source. The API's services share one.
 type recipeSecrets struct {
 	recipes Recipes
-	// mu is held from reading the recipes' sources until the deletions they
-	// allow are written, and from finding a source's secret until the source
-	// is kept: neither comes between the other's two steps. It is taken
-	// before the node's write lock, never under it.
-	mu sync.Mutex
+	// turn holds a value from reading the recipes' sources until the
+	// deletions they allow are written, and from finding a source's secret
+	// until the source is kept: neither comes between the other's two steps.
+	// It is taken before the node's write lock, never under it.
+	turn chan struct{}
+}
+
+func newRecipeSecrets(recipes Recipes) *recipeSecrets {
+	return &recipeSecrets{recipes: recipes, turn: make(chan struct{}, 1)}
+}
+
+// inTurn runs do once no other call of inTurn runs, with a context that ends
+// recipeSecretsTimeout after the wait began. If that ends first, do doesn't
+// run, and the call is Unavailable.
+func (r *recipeSecrets) inTurn(ctx context.Context, do func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, recipeSecretsTimeout)
+	defer cancel()
+	select {
+	case r.turn <- struct{}{}:
+	case <-ctx.Done():
+		return unreachable(fmt.Errorf("the recipes can't be reached now: another call waits for them: %w", ctx.Err()))
+	}
+	defer func() { <-r.turn }()
+	return do(ctx)
 }
 
 // recipeUses is what the recipes' sources say, once read: the recipes
@@ -44,21 +61,21 @@ var errRecipesUnread = errors.New("api: the recipes' sources weren't read")
 
 // deleting runs change, which may delete secrets that secretUsers finds no
 // use of. The recipes' sources are read, and change run again with them, only
-// if change returns errRecipesUnread, having written nothing: a call that
-// deletes no secret never waits for the services. While they can't be read,
-// the call is Unavailable.
+// if change returns errRecipesUnread, having left the store as it was: a call
+// that deletes no secret never waits for the services. While they can't be
+// read, the call is Unavailable.
 func (r *recipeSecrets) deleting(ctx context.Context, change func(recipeUses) error) error {
 	err := change(recipeUses{})
 	if !errors.Is(err, errRecipesUnread) {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	uses, err := r.uses(ctx)
-	if err != nil {
-		return connect.Errorf(connect.CodeUnavailable, "a recipe may use the secret, and the recipes can't be read now: %s", err).WithCause(err)
-	}
-	return change(uses)
+	return r.inTurn(ctx, func(ctx context.Context) error {
+		uses, err := r.uses(ctx)
+		if err != nil {
+			return unreachable(fmt.Errorf("a recipe may use the secret, and the recipes can't be read now: %w", err))
+		}
+		return change(uses)
+	})
 }
 
 // uses reads the recipes' sources.
@@ -67,8 +84,6 @@ func (r *recipeSecrets) uses(ctx context.Context) (recipeUses, error) {
 	if err != nil {
 		return recipeUses{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, recipeSecretsTimeout)
-	defer cancel()
 	got, err := client.List(ctx, &pb.RecipeServiceListRequest{})
 	if err != nil {
 		return recipeUses{}, err

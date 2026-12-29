@@ -3,14 +3,19 @@ package api
 import (
 	"context"
 	"errors"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/recipes"
 	"github.com/szatmary/homestead/internal/records"
 )
@@ -63,7 +68,7 @@ func sharing(t *testing.T, c *sourcesClient) (n *fakeNode, workloads workloadsSe
 	t.Helper()
 	n = newFakeNode(t)
 	n.own(t, records.RecipesName, n.id)
-	guard := &recipeSecrets{recipes: c}
+	guard := newRecipeSecrets(c)
 	workloads = n.service(t)
 	workloads.secrets = guard
 	secrets = secretsService{node: n, secrets: guard}
@@ -158,7 +163,7 @@ func TestTheRecipesAreReadOnlyToDeleteASecret(t *testing.T) {
 
 	n := newFakeNode(t)
 	without := n.service(t)
-	without.secrets = &recipeSecrets{recipes: c}
+	without.secrets = newRecipeSecrets(c)
 	version = createWith(t, without, "app1", sharedFile, map[string][]byte{"shared": []byte("v")})
 	updateWith(t, without, "app1", version, fileSource(plainFile), nil)
 	if _, ok := n.secretValue(t, "shared"); ok || c.lists.Load() != 0 {
@@ -222,4 +227,121 @@ func TestSetSourceAndADeletionTakeTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCode(t, "SetSource during Delete", <-second, connect.CodeNotFound, `no secret is called "loose"`)
+}
+
+// hungServices is Recipes over services that answer nothing until their
+// caller leaves.
+type hungServices struct {
+	*sourcesClient
+	called chan struct{}
+}
+
+func (h hungServices) Services() (pbconnect.RecipeServiceClient, error) { return h, nil }
+
+func (h hungServices) List(ctx context.Context, _ *pb.RecipeServiceListRequest) (*pb.RecipeServiceListResponse, error) {
+	h.called <- struct{}{}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (h hungServices) SetSource(ctx context.Context, _ *pb.RecipesServiceSetSourceRequest) (*pb.RecipesServiceSetSourceResponse, error) {
+	h.called <- struct{}{}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// While the services hang, every call that needs the recipes ends within
+// recipeSecretsTimeout of its start, the wait for its turn included, and at
+// once if its caller leaves.
+func TestCallsDontQueueBehindHungServices(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, _, _, _ := sharing(t, &sourcesClient{})
+		n.setSecret(t, "loose", "v")
+		hung := hungServices{&sourcesClient{}, make(chan struct{}, 10)}
+		guard := newRecipeSecrets(hung)
+		deletion := func(ctx context.Context) error {
+			_, err := secretsService{node: n, secrets: guard}.Delete(ctx, &pb.SecretsServiceDeleteRequest{Name: "loose"})
+			return err
+		}
+		setSource := func(ctx context.Context) error {
+			_, err := recipesService{node: n, recipes: hung, secrets: guard}.SetSource(ctx, &pb.RecipesServiceSetSourceRequest{Name: "team/app"})
+			return err
+		}
+		for what, first := range map[string]func(context.Context) error{"Delete": deletion, "SetSource": setSource} {
+			start := time.Now()
+			ended := make(chan error, 3)
+			go func() { ended <- first(t.Context()) }()
+			<-hung.called
+			for _, waiter := range []func(context.Context) error{deletion, setSource} {
+				ctx, leave := context.WithTimeout(t.Context(), time.Second)
+				from := time.Now()
+				if err := waiter(ctx); connect.CodeOf(err) != connect.CodeUnavailable || time.Since(from) != time.Second {
+					t.Errorf("behind a hung %s, a call whose caller left after 1s = %v after %v", what, err, time.Since(from))
+				}
+				leave()
+				go func() { ended <- waiter(t.Context()) }()
+			}
+			for range cap(ended) {
+				wantCode(t, "a call of hung services, or behind one", <-ended, connect.CodeUnavailable, "deadline exceeded")
+			}
+			// The last of them began 2 s after the first.
+			if took := time.Since(start); took != recipeSecretsTimeout+2*time.Second {
+				t.Errorf("behind a hung %s, the calls took %v, want each to end %v after its start", what, took, recipeSecretsTimeout)
+			}
+			for len(hung.called) > 0 {
+				<-hung.called
+			}
+		}
+		if _, ok := n.secretValue(t, "loose"); !ok {
+			t.Error("the secret is gone")
+		}
+	})
+}
+
+// The API as it is mounted: SetSource holds up every call that would delete
+// a secret, of either service, as they share one recipeSecrets.
+func TestTheServicesOfTheAPITakeTurns(t *testing.T) {
+	c := &sourcesClient{secrets: map[string]string{}}
+	n, workloads, _, _, version := sharing(t, c)
+	n.setSecret(t, "loose", "v")
+	createWith(t, workloads, "app2", strings.Replace(sharedFile, "shared", "other", 1), map[string][]byte{"other": []byte("v")})
+	srv := mountConfig(t, Config{Node: n, Auth: auth.NewService(openNode{n}, n.clk), Recipes: c})
+	conn := connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL))
+	secrets, containers := pbconnect.NewSecretsServiceClient(conn), pbconnect.NewWorkloadsServiceClient(conn)
+	deletions := map[string]func() error{
+		"Delete": func() error {
+			_, err := secrets.Delete(t.Context(), &pb.SecretsServiceDeleteRequest{Name: "loose"})
+			return err
+		},
+		"Update": func() error {
+			_, err := containers.Update(t.Context(), updateRequest(version, plainFile))
+			return err
+		},
+		"Remove": func() error {
+			_, err := containers.Remove(t.Context(), &pb.WorkloadsServiceRemoveRequest{Name: "app2", DeleteData: true})
+			return err
+		},
+	}
+	var under atomic.Bool
+	var calls sync.WaitGroup
+	c.onSet = func() {
+		under.Store(true)
+		for what, call := range deletions {
+			calls.Go(func() {
+				err := call()
+				if under.Load() {
+					t.Errorf("%s didn't wait for SetSource", what)
+				}
+				if err != nil {
+					t.Errorf("%s = %v", what, err)
+				}
+			})
+		}
+		time.Sleep(200 * time.Millisecond) // far more than one that doesn't wait takes
+		under.Store(false)
+	}
+	if _, err := pbconnect.NewRecipesServiceClient(conn).SetSource(t.Context(), &pb.RecipesServiceSetSourceRequest{Name: "team/app"}); err != nil {
+		t.Error(err)
+	}
+	calls.Wait()
 }
