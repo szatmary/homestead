@@ -12,11 +12,13 @@ recipe.
 
 ```sh
 homestead ssh-key add ~/.ssh/id_ed25519.pub
-git remote add homestead ssh://git@node-a.local:7422/team/app
+git remote add homestead ssh://git@homestead.local:7422/team/app
 git push homestead main
 ```
 
-- Any node's name works. 7422 is the default port:
+- `homestead.local` is the cluster's leader. Any node's own name, as
+  `node-a.local`, works too, and is the one to use if another cluster on the
+  network holds `homestead.local`. 7422 is the default port:
   `homestead setting set --git-port PORT` changes it.
 - The key exchange is post-quantum, `mlkem768x25519-sha256`, so the SSH
   client must be OpenSSH 9.9 or newer: macOS 27 (tried), or Debian 13 (not

@@ -106,7 +106,7 @@ func recipesFixture(t *testing.T, stub *recipeServicesStub) recipesService {
 		t.Fatal(err)
 	}
 	served := recipesOver(t, stub)
-	return recipesService{node: n, recipes: served, port: "7443", secrets: newRecipeSecrets(served)}
+	return recipesService{node: n, recipes: served, holdsClusterName: func() bool { return false }, secrets: newRecipeSecrets(served)}
 }
 
 // recipesOver is Recipes over stub, served.
@@ -237,7 +237,8 @@ func running() *pb.RecipeBuild {
 }
 
 // List gives a hosted recipe its clone URL at the answering node, and one
-// from elsewhere its address and host key; a build saved running that no
+// from elsewhere its address and host key; the URL to clone from names the
+// cluster once this node holds its name; a build saved running that no
 // leader runs reads interrupted.
 func TestRecipesList(t *testing.T) {
 	_, private, err := ed25519.GenerateKey(rand.Reader)
@@ -264,6 +265,13 @@ func TestRecipesList(t *testing.T) {
 	if team.GetUrl() != "git@git.example:team/app" || !team.GetExternal() || team.GetSecret() != "deploy-key" ||
 		team.GetHostKeyFingerprint() != ssh.FingerprintSHA256(signer.PublicKey()) || team.GetLastBuild() != nil {
 		t.Errorf("the recipe from elsewhere = %v", team)
+	}
+	s.holdsClusterName = func() bool { return true }
+	if got, err = s.List(t.Context(), &pb.RecipesServiceListRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if url := got.GetRecipes()[0].GetUrl(); url != "ssh://git@homestead.local:7422/app" {
+		t.Errorf("the hosted recipe's URL with the cluster's name held = %s", url)
 	}
 }
 

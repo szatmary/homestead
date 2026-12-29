@@ -440,6 +440,9 @@ type Core struct {
 	// wakes the reader as a pass asks for one (wakePlatformReader).
 	platformReads     platformReads
 	platformReaderDue chan struct{}
+	// holdsClusterName is whether this node claims the cluster's name on the
+	// local network (holdClusterName, which alone sets it).
+	holdsClusterName atomic.Bool
 	// wroteLeading is set by each write this node makes while leading, and
 	// taken by the replicator's next look, which counts it as having led
 	// (the hand-off, replicate).

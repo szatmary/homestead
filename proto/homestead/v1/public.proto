@@ -1683,7 +1683,8 @@ message RecipesServiceDeployResponse {
 message Recipe {
   string name = 1; // the image repository's, as "team/app"
   // Where its git repository is: a recipe from elsewhere, that address; a
-  // hosted one, the URL to clone it from the node that answers.
+  // hosted one, the URL to clone it, at the cluster's name if the node that
+  // answers holds it, and otherwise at that node's own.
   string url = 2;
   bool external = 3; // fetched from url, and not pushed to
   string secret = 4; // the secret that url is reached with; empty for none

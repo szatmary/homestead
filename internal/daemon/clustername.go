@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/szatmary/homestead/internal/clock"
@@ -74,9 +75,12 @@ const nameFreeQuestions = int(nameFreeAfter / lanInterval)
 func (c *Core) holdClusterName(ctx context.Context) error {
 	tick := c.cfg.Clock.NewTicker(lanInterval)
 	defer tick.Stop()
-	hold := &nameHold{log: c.cfg.Log, clock: c.cfg.Clock, discovery: c.cfg.Discoverer, questions: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, "")}
+	hold := &nameHold{holds: &c.holdsClusterName, log: c.cfg.Log, clock: c.cfg.Clock, discovery: c.cfg.Discoverer, questions: failurelog.New[struct{}](c.cfg.Log, slog.LevelWarn, "")}
 	w := c.newLANWork("holding the cluster's name on the local network", slog.LevelError, c.lanAddress, hold.at)
-	defer w.stop()
+	defer func() {
+		w.stop()
+		hold.holds.Store(false)
+	}()
 	leading := false
 	var due <-chan time.Time // fires claimDelay after this node began to lead, until it has
 	for {
@@ -117,19 +121,20 @@ type nameHold struct {
 	discovery discovery.Discoverer
 	questions *failurelog.Log[struct{}] // of the questions that fail
 
-	holds  bool // this node claims the name
-	quiet  int  // the questions in a row that no other host answered
-	warned bool // it has said, since it last claimed the name, which hosts hold it
+	holds  *atomic.Bool // this node claims the name: Core.holdsClusterName
+	quiet  int          // the questions in a row that no other host answered
+	warned bool         // it has said, since it last claimed the name, which hosts hold it
 }
 
 // release gives the hold up, as this node ceases to lead, once its claim has
 // stopped (lanWork.stop): it says so, if it held the name, forgets what its
 // questions found, and closes their failure, as it asks no more.
 func (h *nameHold) release() {
-	if h.holds {
+	if h.holds.Load() {
 		h.log.Info("this node no longer leads: it gives up the cluster's name on the local network", "name", discovery.ClusterName)
 	}
-	h.holds, h.quiet, h.warned = false, 0, false
+	h.holds.Store(false)
+	h.quiet, h.warned = 0, false
 	h.questions.Recovered(struct{}{}, "asking who holds the cluster's name on the local network stopped: this node does not lead")
 }
 
@@ -151,7 +156,7 @@ func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 	var claim *workRun // the claim at ip, while this node holds the name
 	defer func() { claim.stop() }()
 	wait := 0 // the ticks until the next question
-	if h.holds {
+	if h.holds.Load() {
 		h.log.Info("this node holds the cluster's name on the local network: it claims it again, at its address now", "name", discovery.ClusterName, "ip", ip)
 		claim, wait = h.claim(ctx, ip), nameFreeQuestions
 	}
@@ -167,7 +172,7 @@ func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 			} else {
 				h.questions.Recovered(struct{}{}, "asking who holds the cluster's name on the local network works again")
 				claim = h.take(ctx, ip, holders, claim)
-				if h.holds {
+				if h.holds.Load() {
 					wait = nameFreeQuestions
 				}
 			}
@@ -197,14 +202,15 @@ func (h *nameHold) at(ctx context.Context, ip net.IP) error {
 //     Warn, which hosts answered.
 func (h *nameHold) take(ctx context.Context, ip net.IP, holders []net.IP, claim *workRun) *workRun {
 	others := slices.DeleteFunc(slices.Clone(holders), ip.Equal)
-	if h.holds {
+	if h.holds.Load() {
 		renamed := !slices.ContainsFunc(holders, ip.Equal)
 		higher := slices.ContainsFunc(others, func(o net.IP) bool { return bytes.Compare(o.To4(), ip.To4()) > 0 })
 		if !renamed && !higher {
 			return claim
 		}
 		claim.stop()
-		h.holds, h.quiet, h.warned = false, 0, len(others) > 0
+		h.holds.Store(false)
+		h.quiet, h.warned = 0, len(others) > 0
 		why := "its claim no longer answers for the name: mDNS renamed it, as another host claimed the name"
 		if !renamed {
 			why = "another host answers for the name too, from a higher address, which mDNS gives the name to"
@@ -225,7 +231,8 @@ func (h *nameHold) take(ctx context.Context, ip net.IP, holders []net.IP, claim 
 	if h.quiet++; h.quiet < nameFreeQuestions {
 		return nil
 	}
-	h.holds, h.warned = true, false
+	h.holds.Store(true)
+	h.warned = false
 	h.log.Info(fmt.Sprintf("no other host answered %d questions in a row for the cluster's name on the local network: this node leads, and claims it", nameFreeQuestions), "name", discovery.ClusterName, "ip", ip)
 	return h.claim(ctx, ip)
 }
