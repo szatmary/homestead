@@ -14,9 +14,14 @@ type word struct {
 	start, end int    // the bytes of the value it is written in, quotes and escapes included
 }
 
-// splitWords splits s into words the way systemd does for Environment=:
-// white space separates words, a double- or single-quoted run keeps its
-// white space, and a backslash escapes the next character. A "%" is left as
+// separators are what separates the words of a value, and nothing else does,
+// not a no-break space, as Podman's Quadlet has it (WhitespaceSeparators in
+// pkg/systemd/parser/split.go of Podman 5.4.2).
+const separators = " \t\n\r"
+
+// splitWords splits s into words the way Quadlet does for Environment=:
+// separators separate words, a double- or single-quoted run keeps its
+// spaces, and a backslash escapes the next character. A "%" is left as
 // written, since systemd expands specifiers itself.
 func splitWords(s string) ([]word, error) {
 	var (
@@ -51,7 +56,7 @@ func splitWords(s string) ([]word, error) {
 		case c == '"' || c == '\'':
 			begin(i)
 			quote = c
-		case unicode.IsSpace(c):
+		case strings.ContainsRune(separators, c):
 			if inWord {
 				words = append(words, word{text.String(), start, i})
 				text.Reset()
@@ -115,7 +120,8 @@ func unescape(after string) (rune, int, error) {
 }
 
 // quoteWord writes s as one word of a systemd value: bare when it can be,
-// otherwise in double quotes with \" and \\ escaped.
+// otherwise in double quotes with \" and \\ escaped. It quotes for every
+// space of Unicode's, not separators alone: a line is trimmed of them all.
 func quoteWord(s string) string {
 	if !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsSpace(r) || r == '"' || r == '\'' || r == '\\' }) {
 		return s

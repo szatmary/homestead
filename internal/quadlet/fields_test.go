@@ -106,8 +106,8 @@ func TestFieldsFromContinuations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each continuing backslash is a space, beside the one before it.
-	if f.Command != `--port 80  --name "a b"` {
+	// The space before each continuing backslash is the only one left.
+	if f.Command != `--port 80 --name "a b"` {
 		t.Errorf("command = %q", f.Command)
 	}
 	if want := []EnvVar{{Key: "A", Value: "1"}, {Key: "B", Value: "2"}}; !reflect.DeepEqual(f.Environment, want) {
@@ -450,7 +450,7 @@ func newFileOf(t *testing.T, f Fields) []byte {
 }
 
 func TestBackslashesAtTheEndOfACommand(t *testing.T) {
-	f := Fields{Image: "r.io/x", Command: `run \\`, Ports: []Port{{1, 1, "tcp"}}, Environment: []EnvVar{{Key: "A", Value: `1\`}}, AllNodes: true}
+	f := Fields{Image: "r.io/x", Command: `run "\\"`, Ports: []Port{{1, 1, "tcp"}}, Environment: []EnvVar{{Key: "A", Value: `1\`}}, AllNodes: true}
 	file, err := FileFromFields(f, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -458,6 +458,10 @@ func TestBackslashesAtTheEndOfACommand(t *testing.T) {
 	got, _, err := FieldsFromFile(file)
 	if err != nil || !reflect.DeepEqual(got, f) {
 		t.Errorf("got %+v, %v from\n%s", got, err, file)
+	}
+	f.Command = `run \\` // Quadlet would join the next line to it
+	if _, err := FileFromFields(f, nil); err == nil || !strings.Contains(err.Error(), "would join the next line") {
+		t.Errorf("a command that ends in a backslash = %v", err)
 	}
 }
 

@@ -316,8 +316,8 @@ func checkFields(f Fields) error {
 		case !noNewline(what, s):
 		case s != strings.TrimSpace(s):
 			add("%s has white space at its start or end", what)
-		case endsInContinuation(s):
-			add("%s ends in a \\, which would join the next line to it; write \\\\ for a backslash", what)
+		case strings.HasSuffix(s, `\`):
+			add("%s ends in a \\, which would join the next line to it; write \"\\\\\" for a backslash", what)
 		}
 	}
 	if f.Group != "" {

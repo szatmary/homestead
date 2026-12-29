@@ -131,6 +131,9 @@ func TestListNodes(t *testing.T) {
 	if len(out.Nodes) != 4 || out.Truncated != "" {
 		t.Fatalf("list_nodes = %+v", out)
 	}
+	if out.Note != readNote {
+		t.Errorf("the note is %q", out.Note)
+	}
 	want := `{"name":"node-a","id":"` + idA + `","state":"approved","connected":true,"leader":true,"system":"linux/arm64 13","cpu":"4 cores, 12% used","memory":"1G of 4G used",` +
 		`"disks":["/: 25G of 100G used","/data: 2T"],"builds_images":true,"problems":[{"check":"Ports","found":"1024","fix":"sudo homestead fix"}],` +
 		`"devices":[{"share":"radio","kind":"usb","name":"Radio","path":"usb1/1-1","used_by":["app1"]},{"kind":"tv tuner","name":"Tuner","path":"usb1/1-2"},{"share":"gone","note":"waiting for the device"}]}`
@@ -147,6 +150,48 @@ func TestListNodes(t *testing.T) {
 	}
 	wantIn(t, "an ambiguous name", s.fails(t, "list_nodes", map[string]any{"node": "twin"}), `2 nodes are called "twin": give the ID of one, of `+idTwin1+", "+idTwin2)
 	wantIn(t, "an unknown name", s.fails(t, "list_nodes", map[string]any{"node": "node-c"}), `no node is called "node-c": there are node-a, node-b, twin, twin`)
+}
+
+// TestListNodesTrustsNoNode reads what nodes say of themselves: one that
+// waits for approval says nothing in its own words but its name, and what
+// the others say is cleaned and short.
+func TestListNodesTrustsNoNode(t *testing.T) {
+	c := newStubCluster()
+	long := "\x1b[1mfact\u202e\n" + strings.Repeat("y", 5000)
+	facts := &pb.NodeFacts{Os: long, OsVersion: long, Arch: long, Cores: 4, CpuModel: long, GpuModel: long, MemTotalBytes: 4e9, Disks: []*pb.NodeDisk{{Mount: long, TotalBytes: 1e9}}}
+	checks := []*pb.DoctorCheck{{Name: long, Found: long, Fix: long, Containers: []string{long}}}
+	device := &pb.NodeDevice{Device: &pb.Device{Name: long, Path: long}, Note: long}
+	c.nodes = []*pb.Node{
+		{Id: idA, Name: "node\u202e-a", State: pb.NodeState_NODE_STATE_APPROVED, Facts: facts, Checks: checks, Devices: []*pb.NodeDevice{device}},
+		{Id: idB, Name: "node\u202e-b", State: pb.NodeState_NODE_STATE_PENDING, Facts: facts, Checks: checks, Devices: []*pb.NodeDevice{device}},
+	}
+	out := answer[listNodesOut](t, c.connected(t, ReadOnly, time.Minute), "list_nodes", nil)
+	if len(out.Nodes) != 2 {
+		t.Fatalf("list_nodes = %+v", out)
+	}
+	n := out.Nodes[0]
+	texts := map[string]string{"system": n.System, "cpu": n.CPU, "gpu": n.GPU, "disk": n.Disks[0], "check": n.Problems[0].Check, "found": n.Problems[0].Found, "fix": n.Problems[0].Fix, "container": n.Problems[0].Containers[0],
+		"device": n.Devices[0].Name, "path": n.Devices[0].Path, "note": n.Devices[0].Note}
+	for what, got := range texts {
+		if !strings.Contains(got, "fact<U+202E> yyy") || strings.ContainsAny(got, "\x1b\u202e\n") || len(got) > 1600 {
+			t.Errorf("%s = %q", what, got)
+		}
+	}
+	want := `{"name":"node<U+202E>-b","id":"` + idB + `","state":"pending","connected":false,"leader":false,"cpu":"4 cores","memory":"4G","disks":[],"builds_images":false,"problems":[],"devices":[]}`
+	if got := jsonOf(out.Nodes[1]); got != want {
+		t.Errorf("a pending node = %s\nwant             %s", got, want)
+	}
+}
+
+func TestListNodesSaysWhatIsUnhealthy(t *testing.T) {
+	c := newStubCluster()
+	c.nodes[0].Skewed, c.nodes[1].MissingDataKey = true, true
+	_, _, text := c.connected(t, ReadOnly, time.Minute).call(t, "list_nodes", nil)
+	for _, want := range []string{`"clock_skewed":true`, `"missing_data_key":true`} {
+		if strings.Count(text, want) != 1 {
+			t.Errorf("list_nodes = %s, want one %s", text, want)
+		}
+	}
 }
 
 func TestPickNetworkFolder(t *testing.T) {
@@ -189,6 +234,29 @@ func TestGetContainerGivesTheWholeFile(t *testing.T) {
 	c.view.Workloads[0].File = file
 	if out := answer[getContainerOut](t, c.connected(t, ReadOnly, time.Minute), "get_container", map[string]any{"name": "app1"}); out.File != file {
 		t.Errorf("the file has %d bytes, want %d", len(out.File), len(file))
+	}
+}
+
+// TestGetContainerTellsOfInvisibleCharacters reads a file that holds some:
+// it is shown as it is, to be sent back so, and the answer says so.
+func TestGetContainerTellsOfInvisibleCharacters(t *testing.T) {
+	c := newStubCluster()
+	s := c.connected(t, ReadOnly, time.Minute)
+	args := map[string]any{"name": "app1"}
+	if out := answer[getContainerOut](t, s, "get_container", args); out.FileNote != "" {
+		t.Errorf("a plain file has the note %q", out.FileNote)
+	}
+	file := "[Container]\r\nImage=registry.example/app1:1\n# a\u202eb\u202e \u0645\u200c\u0645\nExec=a\u200bb\u009b\n"
+	c.view.Workloads[0].File = file
+	out := answer[getContainerOut](t, s, "get_container", args)
+	if out.File != file {
+		t.Errorf("the file is %q, want it as it is", out.File)
+	}
+	wantIn(t, "the note", out.FileNote, "U+202E on line 3, U+009B on line 4, U+200B on line 4;")
+	c.view.Workloads[0].File = file + strings.Repeat("#\u200b\n", 100)
+	out = answer[getContainerOut](t, s, "get_container", args)
+	if wantIn(t, "a long note", out.FileNote, "and more"); len(out.FileNote) > 500 {
+		t.Errorf("the note has %d characters", len(out.FileNote))
 	}
 }
 
@@ -254,6 +322,7 @@ func TestContainerLogs(t *testing.T) {
 	}
 
 	// The newest are kept of what is too long, and before goes on from them.
+	c.view.Workloads[0].Fields.KeepLogs = true
 	c.logs = logOf(2000, strings.Repeat("y", 200))
 	whole, _, _ := s.call(t, "container_logs", map[string]any{"name": "app1", "lines": 1000})
 	out = answer[containerLogsOut](t, s, "container_logs", map[string]any{"name": "app1", "lines": 1000})
@@ -284,10 +353,42 @@ func TestContainerLogs(t *testing.T) {
 	}
 }
 
+// TestLogsCutButNotKept cuts the lines of a container that keeps none: no
+// call gives those cut, and the answer says so rather than offer before.
+func TestLogsCutButNotKept(t *testing.T) {
+	c := newStubCluster()
+	c.logs = logOf(2000, strings.Repeat("y", 200))
+	s := c.connected(t, ReadOnly, time.Minute)
+	args := map[string]any{"name": "app1", "lines": 1000}
+	out := answer[containerLogsOut](t, s, "container_logs", args)
+	if out.More || out.Before != "" || len(out.Lines) < 100 {
+		t.Errorf("%d lines, more %v, before %q", len(out.Lines), out.More, out.Before)
+	}
+	wantIn(t, "truncated", out.Truncated, "before can't give the others, as app1 doesn't keep its logs (KeepLogs=yes).")
+	if strings.Contains(out.Truncated, "Give node") {
+		t.Errorf("one node's lines are all there are, and truncated is %q", out.Truncated)
+	}
+
+	one := c.logs
+	c.logs = func(req *pb.WorkloadsServiceLogsRequest) ([]*pb.WorkloadsServiceLogsResponse, error) {
+		messages, err := one(req)
+		messages[0].Lines[0].NodeId = idB
+		return messages, err
+	}
+	wantIn(t, "truncated, of two nodes", answer[containerLogsOut](t, s, "container_logs", args).Truncated, "Give node to read one node's lines alone.")
+
+	// Lines kept from before KeepLogs was turned off are read on with before.
+	args["before"] = "2026-01-02T00:00:00Z"
+	if out := answer[containerLogsOut](t, s, "container_logs", args); !out.More || out.Before == "" {
+		t.Errorf("kept lines, cut: more %v, before %q", out.More, out.Before)
+	}
+}
+
 // TestLogsCutWithinOneTime cuts a log between lines of one time: those kept
 // of it go too, so that before skips none.
 func TestLogsCutWithinOneTime(t *testing.T) {
 	c := newStubCluster()
+	c.view.Workloads[0].Fields.KeepLogs = true
 	c.logs = func(*pb.WorkloadsServiceLogsRequest) ([]*pb.WorkloadsServiceLogsResponse, error) {
 		var lines []*pb.LogLine
 		for i := range 30 {
@@ -338,10 +439,33 @@ func TestRecipes(t *testing.T) {
 	if out := answer[readRecipeFileOut](t, s, "read_recipe_file", read); out.Text != "FROM scratch\n\tRUN x && y\n" || out.Note != readNote || out.Truncated != "" {
 		t.Errorf("read_recipe_file = %+v", out)
 	}
-	c.file = &pb.RecipesServiceFileResponse{Content: &pb.RecipesServiceFileResponse_Text{Text: strings.Repeat("é", 30_000)}}
-	if out := answer[readRecipeFileOut](t, s, "read_recipe_file", read); out.Text != strings.Repeat("é", 20_000) || out.Truncated != "Only the first 40000 of 60000 bytes fit in this answer." {
-		t.Errorf("a long file = %d bytes, %q", len(out.Text), out.Truncated)
+	// A long file is read on with offset, whole.
+	long := strings.Repeat("é \"quoted\"\n", 9_000)
+	c.file = &pb.RecipesServiceFileResponse{Content: &pb.RecipesServiceFileResponse_Text{Text: long}}
+	var got string
+	for calls := 1; ; calls++ {
+		out := answer[readRecipeFileOut](t, s, "read_recipe_file", read)
+		if n := len(jsonOf(out.Text)); n > resultLimit+2 {
+			t.Errorf("a part has %d characters as JSON", n)
+		}
+		got += out.Text
+		if out.NextOffset == 0 {
+			if out.Truncated != "" || calls < 3 {
+				t.Errorf("call %d is the last, and truncated is %q", calls, out.Truncated)
+			}
+			break
+		}
+		wantIn(t, "truncated", out.Truncated, fmt.Sprintf("of %d bytes", len(long)))
+		read["offset"] = out.NextOffset
 	}
+	if got != long {
+		t.Errorf("the parts have %d bytes, want the file's %d", len(got), len(long))
+	}
+	for _, offset := range []int{-1, 1, len(long) + 1} {
+		read["offset"] = offset
+		wantIn(t, "a wrong offset", s.fails(t, "read_recipe_file", read), "next_offset")
+	}
+	delete(read, "offset")
 	c.file = &pb.RecipesServiceFileResponse{Content: &pb.RecipesServiceFileResponse_NotShown{NotShown: true}}
 	wantIn(t, "a file not shown", s.fails(t, "read_recipe_file", read), "Containerfile can't be shown")
 }

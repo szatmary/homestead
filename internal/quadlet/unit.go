@@ -34,11 +34,16 @@ type line struct {
 	value   string // for an assignment: continuations joined, trimmed
 	valueAt int    // for an assignment: where value starts in the text of parts, joined
 	parts   []part // where the line's text is in raw
+	// comments are where raw holds comments, trimmed: a comment line's own, or
+	// those between the lines of a continuation.
+	comments []span
 }
 
+// span is a run of bytes, from start up to end.
+type span struct{ start, end int }
+
 // part is a run of a logical line's text, its physical lines trimmed and
-// joined, that stands whole in the line's raw bytes. The space that joins
-// two physical lines is in no part.
+// joined, that stands whole in the line's raw bytes.
 type part struct {
 	text int // where it starts in the text
 	raw  int // where it starts in raw
@@ -46,7 +51,6 @@ type part struct {
 }
 
 // rawAt returns where the byte at offset of the line's value stands in raw.
-// It must not be a space that joins two physical lines.
 func (l line) rawAt(offset int) int {
 	offset += l.valueAt
 	for _, p := range l.parts {
@@ -57,11 +61,20 @@ func (l line) rawAt(offset int) int {
 	panic(fmt.Sprintf("quadlet: byte %d of the text of line %d is none of the file's", offset, l.number))
 }
 
-// parse splits file into logical lines by systemd's unit syntax. Lines it
-// cannot parse are reported as problems and kept in the result as blank
-// lines, so the result still joins back to file. A problem doesn't repeat
-// such a line: it may be the rest of a variable's value, which a line break
-// cut.
+// valueSpaces are the spaces around the "=" of a line that aren't part of its
+// key or its value.
+const valueSpaces = " \t\n\v\f\r"
+
+// parse splits file into logical lines as Podman's Quadlet does, which
+// makes the unit that systemd reads (Parse and parseKeyValuePair in
+// pkg/systemd/parser/unitfile.go of Podman 5.4.2): each physical line is
+// trimmed of Unicode's spaces, and one that ends in a backslash, escaped or
+// not, goes on with the text of the next line that is neither blank nor a
+// comment, with nothing between them. The spaces around a key's "=" are
+// ASCII's alone. Lines it cannot parse are reported as problems and kept in
+// the result as blank lines, so the result still joins back to file. A
+// problem doesn't repeat such a line: it may be the rest of a variable's
+// value, which a line break cut.
 func parse(file []byte) ([]line, Problems) {
 	var (
 		lines    []line
@@ -95,23 +108,25 @@ func parse(file []byte) ([]line, Problems) {
 			}
 			content := strings.TrimSpace(string(physical))
 			contentAt := len(l.raw) - len(bytes.TrimLeftFunc(physical, unicode.IsSpace))
-			if l.span > 1 && isComment(content) {
-				// systemd skips a comment line inside a continuation.
+			if isComment(content) {
+				l.comments = append(l.comments, span{contentAt, contentAt + len(content)})
+			}
+			if l.span > 1 && (content == "" || isComment(content)) {
+				// Skipped.
 				if len(rest) > 0 {
 					continue
 				}
 				break
 			}
-			if !isComment(content) && endsInContinuation(content) && len(rest) > 0 {
-				// systemd replaces the backslash with a space.
-				content = strings.TrimSuffix(content, `\`)
-				l.parts = append(l.parts, part{text.Len(), contentAt, len(content)})
-				text.WriteString(content + " ")
-				continue
+			continued := false
+			if !isComment(content) {
+				content, continued = strings.CutSuffix(content, `\`)
 			}
 			l.parts = append(l.parts, part{text.Len(), contentAt, len(content)})
 			text.WriteString(content)
-			break
+			if !continued || len(rest) == 0 {
+				break
+			}
 		}
 		switch {
 		case bytes.HasSuffix(l.raw, []byte("\r\n")):
@@ -137,7 +152,7 @@ func parse(file []byte) ([]line, Problems) {
 			inFile = true
 		default:
 			key, value, ok := strings.Cut(content, "=")
-			key = strings.TrimSpace(key)
+			key = strings.TrimRight(key, valueSpaces)
 			switch {
 			case !ok || key == "":
 				problems = append(problems, Problem{l.number, "not a Key=Value line"})
@@ -146,8 +161,9 @@ func parse(file []byte) ([]line, Problems) {
 			default:
 				l.kind = kindAssignment
 				l.key = key
-				l.value = strings.TrimSpace(value)
-				l.valueAt = len(content) - len(strings.TrimLeftFunc(value, unicode.IsSpace))
+				value = strings.TrimLeft(value, valueSpaces)
+				l.value = strings.TrimRightFunc(value, unicode.IsSpace)
+				l.valueAt = len(content) - len(value)
 			}
 		}
 		lines = append(lines, l)
@@ -158,11 +174,4 @@ func parse(file []byte) ([]line, Problems) {
 // isComment reports whether a trimmed line starts a comment.
 func isComment(content string) bool {
 	return strings.HasPrefix(content, "#") || strings.HasPrefix(content, ";")
-}
-
-// endsInContinuation reports whether a trimmed line ends in a backslash
-// that continues it onto the next line: an odd number of them, since \\
-// is an escaped backslash.
-func endsInContinuation(content string) bool {
-	return (len(content)-len(strings.TrimRight(content, `\`)))%2 == 1
 }
