@@ -1,21 +1,19 @@
-<!-- The Doctor (spec §6.8): for each APPROVED node, what it checked of what it
-     needs to run containers. Nodes with a failed check come first. A failure
-     or a note shows its fix: a command typed at the node as code, saying on
-     which node, with a button that copies it; any other fix, as where to
-     set something, or what a note says, as plain text. An offline node
-     shows only that it is offline: its last results are stale. Then the old
-     images each node keeps, which take space and which nothing uses, and
-     last the registry's (public.proto, ImagesService.ListOld). -->
+<!-- The Doctor (spec §6.8): only what to change. For each connected APPROVED
+     node, each check that failed, with its fix: a command typed at the node
+     as code, saying on which node, with a button that copies it; any other
+     fix, as where to set something, as plain text. Then the old images the
+     node keeps, which take space and which nothing uses. Last, the
+     registry's (public.proto, ImagesService.ListOld). A node with neither is
+     left out, and what passed, or is only a note, is never shown. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
   import OldImages from "../components/OldImages.svelte";
   import type { ImagesService, ImagesServiceListOldResponse, OldImage } from "../gen/homestead/v1/public_pb";
   import { problemsOf } from "../lib/doctor";
-  import { offline, version } from "../lib/format";
   import { errorText, OLD_IMAGES } from "../lib/outcomes";
   import { nodeHref } from "../lib/route";
-  import type { ClusterStore, HeldNode } from "../lib/state.svelte";
+  import type { ClusterStore } from "../lib/state.svelte";
 
   let { store, images }: { store: ClusterStore; images: Client<typeof ImagesService> } = $props();
 
@@ -62,87 +60,72 @@
     }
   }
 
-  // The problems of a node that reports: none for an offline node.
-  const failing = (node: HeldNode): boolean => node.connected && problemsOf(node).length > 0;
-
-  // Array.prototype.sort is stable, so each group keeps the order by name.
-  const nodes = $derived([...store.approved].sort((a, b) => Number(failing(b)) - Number(failing(a))));
+  // The nodes with something to change. An offline node's last results are
+  // stale, so it has none.
+  const nodes = $derived(
+    store.approved
+      .filter((node) => node.connected)
+      .map((node) => ({ node, problems: problemsOf(node), old: old?.nodes.find((n) => n.nodeId === node.id) }))
+      .filter(({ problems, old }) => problems.length > 0 || old !== undefined),
+  );
+  const registry = $derived(old !== null && (old.registry.length > 0 || old.registryError !== ""));
 </script>
 
 <h1>Doctor</h1>
-<p class="hint">What each node needs to run containers, and what it found.</p>
 {#if oldError}<p class="error" role="alert"><bdi>{oldError}</bdi></p>{/if}
 
-{#each nodes as node (node.id)}
-  {@const built = version(node.version)}
+{#if old !== null && !oldError && nodes.length === 0 && !registry}<p class="hint">Nothing to change.</p>{/if}
+
+{#each nodes as { node, problems, old: here } (node.id)}
   <section class="node" aria-labelledby={`doctor-${node.id}`}>
-    <header>
-      <h2 id={`doctor-${node.id}`}><a href={nodeHref(node.id)}><bdi>{node.name}</bdi></a></h2>
-      <span class="version" title={built.title}>{built.text}</span>
-    </header>
-    {#if !node.connected}
-      {@const since = offline(node.lastHeard)}
-      <p class="hint" title={since.title}>{since.text}</p>
-    {:else if node.checks.length === 0}
-      <p class="hint">No results yet.</p>
-    {:else}
+    <h2 id={`doctor-${node.id}`}><a href={nodeHref(node.id)}><bdi>{node.name}</bdi></a></h2>
+    {#if problems.length > 0}
       <ul>
         <!-- Unkeyed: the names come from the node, which the page does not
              trust to keep them apart. -->
-        {#each node.checks as check, i}
+        {#each problems as check, i}
+          {@const command = TYPED_AT_NODE.find((c) => c === check.fix)}
           <li>
-            {#if check.note}
-              <span class="mark note" role="img" aria-label="note">i</span>
-            {:else if check.ok}
-              <span class="mark ok" role="img" aria-label="passed">✓</span>
-            {:else}
-              <span class="mark bad" role="img" aria-label="failed">✗</span>
-            {/if}
+            <span class="mark" role="img" aria-label="failed">✗</span>
             <span class="name"><bdi>{check.name}</bdi></span>
             <span class="found"><bdi>{check.found}</bdi></span>
-            {#if check.note || !check.ok}
-              {#if !check.note && check.containers.length > 0}
-                <bdi class="affects">Affects: {check.containers.join(", ")}</bdi>
-              {/if}
-              {@const command = TYPED_AT_NODE.find((c) => c === check.fix)}
-              {#if !command}
-                <bdi class="says">{check.fix}</bdi>
-              {:else}
-                {@const key = `${node.id}/${i}`}
-                <code class="fix">{command}</code>
-                <div class="copy">
-                  <span>on <bdi>{node.name}</bdi></span>
-                  <button
-                    type="button"
-                    aria-label={`Copy the ${check.name} fix for ${node.name}`}
-                    onclick={() => copy(key, command)}>Copy</button
-                  >
-                  {#if copyNote?.key === key}<span role="status">{copyNote.text}</span>{/if}
-                </div>
-              {/if}
+            {#if check.containers.length > 0}
+              <bdi class="affects">Affects: {check.containers.join(", ")}</bdi>
+            {/if}
+            {#if !command}
+              <bdi class="says">{check.fix}</bdi>
+            {:else}
+              {@const key = `${node.id}/${check.name}/${i}`}
+              <code class="fix">{command}</code>
+              <div class="copy">
+                <span>on <bdi>{node.name}</bdi></span>
+                <button
+                  type="button"
+                  aria-label={`Copy the ${check.name} fix for ${node.name}`}
+                  onclick={() => copy(key, command)}>Copy</button
+                >
+                {#if copyNote?.key === key}<span role="status">{copyNote.text}</span>{/if}
+              </div>
             {/if}
           </li>
         {/each}
       </ul>
     {/if}
-    {#if node.connected}
-      {@const here = old?.nodes.find((n) => n.nodeId === node.id)}
-      {#if here && here.error !== ""}
-        <p class="error"><bdi>Old images: {here.error}</bdi></p>
-      {:else if here}
-        <OldImages
-          rows={here.images.map((i) => ({ key: i.id, name: oldName(i), sizeBytes: i.sizeBytes, time: i.createdAt }))}
-          from={node.name}
-          note="Downloaded again if used again"
-          remove={(rows) => images.removeOld({ nodeId: node.id, ids: rows.map((r) => r.key) })}
-          onchange={() => void loadOld()}
-        />
-      {/if}
+    {#if here && here.error !== ""}
+      <p class="error"><bdi>Old images: {here.error}</bdi></p>
+    {:else if here}
+      <OldImages
+        rows={here.images.map((i) => ({ key: i.id, name: oldName(i), sizeBytes: i.sizeBytes, time: i.createdAt }))}
+        from={node.name}
+        note="Downloaded again if used again"
+        remove={(rows) => images.removeOld({ nodeId: node.id, ids: rows.map((r) => r.key) })}
+        onchange={() => void loadOld()}
+      />
     {/if}
   </section>
 {/each}
 
-{#if old !== null && (old.registry.length > 0 || old.registryError !== "")}
+{#if old !== null && registry}
   <section class="node" aria-labelledby="doctor-registry">
     <h2 id="doctor-registry"><a href="#/images">Registry</a></h2>
     {#if old.registryError !== ""}
@@ -171,20 +154,9 @@
     border-radius: var(--radius);
   }
 
-  header {
-    display: flex;
-    gap: 0.5rem;
-    align-items: baseline;
-  }
-
   h2 {
     margin: 0.25rem 0;
     font-size: 1.125rem;
-  }
-
-  .version {
-    color: var(--muted);
-    font-size: 0.875rem;
   }
 
   ul {
@@ -206,21 +178,9 @@
   }
 
   .mark {
+    color: var(--bad-text);
     font-weight: 700;
     text-align: center;
-  }
-
-  .mark.ok {
-    color: var(--ok);
-  }
-
-  .mark.bad {
-    color: var(--bad-text);
-  }
-
-  .mark.note {
-    color: var(--muted);
-    font-style: italic;
   }
 
   .name {

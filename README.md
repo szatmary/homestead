@@ -32,7 +32,8 @@ minutes, or wait for it if you said so, and the web page says why.
   repositories, or push them to its
   registry, and run them like any other ([Recipes](docs/recipes.md),
   [Registry](docs/registry.md)).
-- The **Doctor** checks what each machine needs to run containers. A small
+- The **Doctor** checks what each machine needs to run containers, and lists
+  only what to change, and old images to delete. A small
   root helper, `homestead-fix`, sets up what it can.
 - The daemon runs as an account of its own, `homestead`, not as root.
 

@@ -286,8 +286,7 @@ node's copy:
 | down        | the node is not connected, or its services don't answer             |
 | not synced  | the copy in charge, while no other copy is connected and caught up  |
 
-The Doctor's **Services** row says whether a node's services run, their
-version, and how much data they keep.
+When a node's services don't run, the Doctor shows a **Services** row for it.
 
 ## In the editor
 

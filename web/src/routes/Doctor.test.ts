@@ -21,7 +21,6 @@ import {
   fixtureOldImages,
   fixtureSnapshot,
   fixtureTransport,
-  LEADER_VERSION,
   leaderNode,
   snapshotThenHold,
 } from "../testing/fixtures";
@@ -53,77 +52,37 @@ const GARAGE = eligibleNode();
 const garage = () => screen.getByRole("region", { name: "pi-garage" });
 
 describe("Doctor", () => {
-  it("puts a node with a failing check first, and shows the fix of each failure", async () => {
+  it("shows each failure and its fix, and leaves out a node with nothing to change, or offline", async () => {
     renderDoctor();
-    await screen.findByRole("heading", { name: "Doctor" });
+    await screen.findByRole("region", { name: "pi-garage" });
     const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(names).toEqual(["pi-garage", "nuc-office", "pi-attic"]);
-    const garage = screen.getByRole("region", { name: "pi-garage" });
-    expect(within(garage).getByText("not installed")).toBeTruthy();
-    expect(within(garage).getByText("install Podman 4.9 or later").closest("code")).toBeNull();
-    expect(within(garage).getByRole("img", { name: "failed" })).toBeTruthy();
-    const leader = screen.getByRole("region", { name: "nuc-office" });
-    expect(within(leader).getAllByRole("img", { name: "passed" })).toHaveLength(2);
-    expect(within(leader).queryByRole("code")).toBeNull();
+    expect(names).toEqual(["pi-garage"]);
+    expect(within(garage()).getByText("not installed")).toBeTruthy();
+    expect(within(garage()).getByText("install Podman 4.9 or later").closest("code")).toBeNull();
+    expect(within(garage()).getAllByRole("img", { name: "failed" })).toHaveLength(1);
   });
 
-  it("shows an offline node as offline, with none of its last results", async () => {
-    renderDoctor();
-    await screen.findByRole("heading", { name: "Doctor" });
-    const attic = screen.getByRole("region", { name: "pi-attic" });
-    expect(within(attic).getByText(/^offline since /)).toBeTruthy();
-    expect(within(attic).queryByText("Podman")).toBeNull();
-    expect(within(attic).queryByText("install Podman 4.9 or later")).toBeNull();
-  });
-
-  it("shows a note as a note, with what it says as plain text, not as a pass or a failure", async () => {
-    // As a node that is not Linux reports it (podman.engine.Checks).
-    const note = create(DoctorCheckSchema, {
-      name: "Linux",
-      ok: false,
-      found: "darwin",
-      fix: "containers run on Linux nodes only, for now",
-      note: true,
-    });
-    renderDoctor(snapshotOf(leaderNode(), withChecks(eligibleNode(), [note])));
-    await screen.findByRole("heading", { name: "Doctor" });
-    const garage = screen.getByRole("region", { name: "pi-garage" });
-    expect(within(garage).getByRole("img", { name: "note" })).toBeTruthy();
-    expect(within(garage).queryByRole("img", { name: "failed" })).toBeNull();
-    expect(within(garage).queryByRole("img", { name: "passed" })).toBeNull();
-    const says = within(garage).getByText("containers run on Linux nodes only, for now");
-    expect(says.closest("code")).toBeNull();
-    // A note is not a problem, so no node comes first for it.
-    const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(names).toEqual(["nuc-office", "pi-garage"]);
+  it("leaves out what passed, and notes, which nobody can act on", async () => {
+    const check = (name: string, ok: boolean, note: boolean) => create(DoctorCheckSchema, { name, ok, note, found: "x", fix: "y" });
+    const checks = [check("Podman", true, false), check("Linux", false, true), check("Storage", true, true)];
+    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [...checks, check("systemd", false, false)])));
+    await screen.findByRole("region", { name: "pi-garage" });
+    expect(within(garage()).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(garage()).getByText("systemd")).toBeTruthy();
   });
 
   it("shows two checks of one name, as a node may send them", async () => {
-    const podman = (found: string) => create(DoctorCheckSchema, { name: "Podman", ok: true, found });
-    renderDoctor(snapshotOf(withChecks(leaderNode(), [podman("5.4.2"), podman("5.4.1")])));
-    await screen.findByRole("heading", { name: "Doctor" });
-    const leader = screen.getByRole("region", { name: "nuc-office" });
-    expect(within(leader).getAllByText("Podman")).toHaveLength(2);
-    expect(within(leader).getByText("5.4.2")).toBeTruthy();
-    expect(within(leader).getByText("5.4.1")).toBeTruthy();
+    const podman = (found: string) => create(DoctorCheckSchema, { name: "Podman", ok: false, found });
+    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [podman("too old"), podman("no answer")])));
+    await screen.findByRole("region", { name: "pi-garage" });
+    expect(within(garage()).getByText("too old")).toBeTruthy();
+    expect(within(garage()).getByText("no answer")).toBeTruthy();
   });
 
-  it("says when a connected node has reported no checks yet", async () => {
-    renderDoctor(snapshotOf(withChecks(leaderNode(), [])));
-    await screen.findByRole("heading", { name: "Doctor" });
-    expect(screen.getByText("No results yet.")).toBeTruthy();
-  });
-
-  it("shows each node's short version in its heading, with the full version as its title, or that it is unknown", async () => {
-    renderDoctor();
-    await screen.findByRole("heading", { name: "Doctor" });
-    const leader = screen.getByRole("region", { name: "nuc-office" });
-    const shown = within(leader).getByText("1e615bf");
-    expect(shown.getAttribute("title")).toBe(LEADER_VERSION);
-    const unknown = within(garage()).getByText("version unknown");
-    expect(unknown.getAttribute("title")).toBeNull();
-    // The version is beside the name: the heading is still the name alone.
-    expect(within(leader).getByRole("heading", { level: 2 }).textContent).toBe("nuc-office");
+  it("says when there is nothing to change", async () => {
+    renderDoctor(snapshotOf(leaderNode()));
+    expect(await screen.findByText("Nothing to change.")).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
   });
 });
 
@@ -194,25 +153,6 @@ describe("Doctor, a fix to type at the node", () => {
     expect(within(leader).queryByRole("button")).toBeNull();
   });
 
-  it("shows a note's fix to type at the node as a command to copy, still a note", async () => {
-    // As a worker on a Mac reports Podman it needs only to store the CA.
-    const podman = create(DoctorCheckSchema, {
-      name: "Podman",
-      ok: false,
-      found: "not installed",
-      fix: "sudo homestead fix",
-      note: true,
-      contained: true,
-    });
-    renderDoctor(snapshotOf(leaderNode(), withChecks(GARAGE, [podman])));
-    await screen.findByRole("heading", { name: "Doctor" });
-    expect(within(garage()).getByRole("img", { name: "note" })).toBeTruthy();
-    expect(within(garage()).getByText("sudo homestead fix").tagName).toBe("CODE");
-    expect(within(garage()).getByRole("button", { name: "Copy the Podman fix for pi-garage" })).toBeTruthy();
-    const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(names).toEqual(["nuc-office", "pi-garage"]);
-  });
-
   it("says when it could not copy", async () => {
     const writeText = vi.fn().mockRejectedValue(new Error("not allowed"));
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -253,8 +193,7 @@ describe("Doctor, old images", () => {
     expect(within(leader()).getByText("docker.io/library/postgres:16")).toBeTruthy();
     expect(within(leader()).getByText("9a1c3e5f7b2d")).toBeTruthy();
     expect(within(garage()).getByText("Old images: Podman didn't answer")).toBeTruthy();
-    const attic = screen.getByRole("region", { name: "pi-attic" });
-    expect(within(attic).queryByText(/old image/i)).toBeNull();
+    expect(screen.queryByRole("region", { name: "pi-attic" })).toBeNull();
   });
 
   it("deletes one from its node once confirmed, and lists them again", async () => {
