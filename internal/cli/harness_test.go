@@ -302,7 +302,8 @@ func userOf(t *testing.T, n *node) *user { return userOn(t, n.cfg.DataDir) }
 // not logged in.
 func userOn(t *testing.T, dataDir string) *user {
 	d := &dials{}
-	return &user{env: Env{DataDir: dataDir, ConfigDir: t.TempDir(), Dialer: d}, dials: d}
+	version := func() (string, error) { return testVersion, nil }
+	return &user{env: Env{DataDir: dataDir, ConfigDir: t.TempDir(), Version: version, Dialer: d}, dials: d}
 }
 
 // result is what one run of the tool did.
