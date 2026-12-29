@@ -678,7 +678,7 @@ func TestChecksWithoutSystemd(t *testing.T) {
 	e := testEngine(t, t.TempDir(), nil)
 	e.connect = func(context.Context) (systemd, error) { return nil, errors.New("no bus") }
 	e.podmanPath = "false" // a Podman that fails
-	e.euid = 0 // so that the account check fails too
+	e.euid = 0             // so that the account check fails too
 	e.lookPath = func(string) (string, error) { return "", errors.New("not found") }
 	e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
 		return nil, errors.New("exit status 1")

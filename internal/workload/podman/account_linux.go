@@ -151,14 +151,14 @@ func (e *engine) startsAtBootCheck() doctor.Check {
 }
 
 // userNamespacesCheck is the Doctor's check that Podman can make a user
-// namespace for a container, by making one for a command that prints its
-// group map. When it cannot, the fix is by the cause: a process of root's is
-// another check's failure, and is named so. A command that
-// outlives the check's limit, namespacesLimit, says so, with the limit. From the map it
-// keeps h, the device group's ID in the account's namespace, and where the
-// namespace maps the group, it has the placeholder hold it (ensureHold): one
-// it can't have fails the check, which blocks the node, as any container
-// started could be given the ID and refused.
+// namespace for a container, by making one for a command that prints its group
+// map. When it cannot, the fix is by the cause: a process of root's is another
+// check's failure, and is named so. A command that outlives the check's limit,
+// namespacesLimit, says so, with the limit. From the map it keeps h, the
+// device group's ID in the account's namespace, and where the namespace maps
+// the group, it has the placeholder hold it (ensureHold): one it can't have
+// fails the check, which blocks the node, as any container started could be
+// given the ID and refused.
 func (e *engine) userNamespacesCheck(ctx context.Context) doctor.Check {
 	c := doctor.Check{Name: "User namespaces"}
 	ctx, cancel := withLimit(ctx, e.namespacesLimit)
