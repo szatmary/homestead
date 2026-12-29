@@ -509,7 +509,7 @@ func (r *workRun) stop() {
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
 // Members, SecretValue, Leave, MoveClusterFoldersOff, and IssueSetupCode; Log and
-// KeepLog; BuildImage; OldImages and RemoveOldImages; GitSSH; and RecipePushed.
+// KeepLog; BuildImage; OldImages, RemoveOldImages, PullImage and ImageDigests; GitSSH; and RecipePushed.
 type storePeerService struct {
 	peerLogs
 	peerBuilds

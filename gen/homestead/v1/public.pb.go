@@ -4883,7 +4883,7 @@ type Image struct {
 	// its images'.
 	SizeBytes     uint64                 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	PushedAt      *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=pushed_at,json=pushedAt,proto3" json:"pushed_at,omitempty"` // when the tag was last pushed, to the second
-	UsedBy        []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`       // the containers whose definitions name it, by tag or by digest, an index's images' included, sorted
+	UsedBy        []string               `protobuf:"bytes,6,rep,name=used_by,json=usedBy,proto3" json:"used_by,omitempty"`       // the containers whose definitions name it, by tag or by digest, that an update pinned to it, or that can go back to it, an index's images' included, sorted
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

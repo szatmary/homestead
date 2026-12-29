@@ -26,7 +26,7 @@ func (c *Core) oldImages(ctx context.Context, node uuid.UUID, keep []string) ([]
 	}
 	resp, err := c.peerClient(addr).OldImages(transport.WithPeer(ctx, node), &pb.OldImagesRequest{Keep: keep})
 	if err != nil {
-		return nil, c.oldImagesFailed(node, err)
+		return nil, c.imagesCallFailed(node, err)
 	}
 	return resp.GetImages(), nil
 }
@@ -43,18 +43,18 @@ func (c *Core) removeOldImages(ctx context.Context, node uuid.UUID, keep, ids []
 	}
 	resp, err := c.peerClient(addr).RemoveOldImages(transport.WithPeer(ctx, node), &pb.RemoveOldImagesRequest{Keep: keep, Ids: ids})
 	if err != nil {
-		return nil, c.oldImagesFailed(node, err)
+		return nil, c.imagesCallFailed(node, err)
 	}
 	return resp.GetNotFound(), nil
 }
 
-// oldImagesFailed is err, of a call of node, as the API's caller hears it:
+// imagesCallFailed is err, of a call of node about its images, as the API's caller hears it:
 // node's own answer as it gave it, and otherwise that it doesn't answer.
-func (c *Core) oldImagesFailed(node uuid.UUID, err error) error {
+func (c *Core) imagesCallFailed(node uuid.UUID, err error) error {
 	if answer, ok := answerOf(err); ok {
 		return answer
 	}
-	c.cfg.Log.Info("daemon: a node didn't answer about its old images", "node", c.nodeLabel(node), "err", err)
+	c.cfg.Log.Info("daemon: a node didn't answer about its images", "node", c.nodeLabel(node), "err", err)
 	return connect.NewError(connect.CodeUnavailable, "no answer").WithCause(err)
 }
 
@@ -83,8 +83,8 @@ func (c *Core) removeOldImagesHere(ctx context.Context, keep, ids []string) (not
 	return notFound, nil
 }
 
-// peerImages is PeerService's OldImages and RemoveOldImages, as every member
-// serves them.
+// peerImages is PeerService's calls about a node's images, OldImages,
+// RemoveOldImages, PullImage and ImageDigests, as every member serves them.
 type peerImages struct{ core *Core }
 
 // allowed refuses a caller that holds no store. The calls must be served
@@ -92,10 +92,10 @@ type peerImages struct{ core *Core }
 func (p peerImages) allowed(ctx context.Context) error {
 	caller, ok := transport.NodeFromContext(ctx)
 	if !ok {
-		return connect.NewError(connect.CodeInternal, "daemon: a call about old images names no calling node: it must be served behind transport.RequireNode")
+		return connect.NewError(connect.CodeInternal, "daemon: a call about images names no calling node: it must be served behind transport.RequireNode")
 	}
 	if !p.core.view.ranked(caller) {
-		return connect.Errorf(connect.CodePermissionDenied, "daemon: old images: node %s holds no store", caller)
+		return connect.Errorf(connect.CodePermissionDenied, "daemon: images: node %s holds no store", caller)
 	}
 	return nil
 }

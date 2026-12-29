@@ -929,3 +929,71 @@ func TestAssignedToGroup(t *testing.T) {
 		t.Errorf("assignedTo = %+v, want the group apps and the network of vpn1", got)
 	}
 }
+
+// The file of a pinned container's spec names the image by the pin's digest,
+// and is otherwise, byte for byte, that of a container with no pin; a pin of
+// another image changes nothing.
+func TestAssignedToRunsThePinnedImage(t *testing.T) {
+	me := uuid.New()
+	const image = "registry.example.com/team/app:latest"
+	file := "# app1\n[Container]\n  Image = " + image + "  \nExec=true \\\n  --now\n\n[Service]\nRestart=always"
+	for _, tc := range []struct {
+		pin  *pb.ImagePin
+		want string
+	}{
+		{nil, file},
+		{&pb.ImagePin{Image: image, Digest: "sha256:ab"}, strings.Replace(file, image, "registry.example.com/team/app@sha256:ab", 1)},
+		{&pb.ImagePin{Image: "registry.example.com/team/app:1", Digest: "sha256:ab"}, file},
+	} {
+		ws := []records.Workload{{Name: "app1", Rec: &pb.WorkloadRecord{File: []byte(file), Pin: tc.pin}, Image: image}}
+		got := assignedTo(me, ws, []records.Assignment{{Name: "app1", Nodes: []uuid.UUID{me}}}, nil)
+		if len(got) != 1 || string(got[0].Quadlet) != tc.want {
+			t.Errorf("with the pin %v, assignedTo = %+v, want one spec of the file %q", tc.pin, got, tc.want)
+		}
+	}
+}
+
+// A worker, which holds no store, runs the pinned image too, and restarts its
+// container once the pin comes.
+func TestWorkerRunsThePinnedImage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fake := clock.NewFake(start)
+		first, _ := bootstrapped(t, fake)
+		worker, _ := newWorker(t, first, fake)
+		e := engineOf(worker)
+		runWorkloadTasks(t, worker)
+		const image = "registry.example.com/team/app:latest"
+		writeWorkload(t, first, "app1", []byte("[Container]\nImage="+image+"\n"))
+		writeAssignment(t, first, "app1", worker.ID())
+		if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		e.Take()
+
+		w, _, err := records.WorkloadNamed(first.Store(), "app1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		value, err := w.WithRun(func(rec *pb.WorkloadRecord) error {
+			rec.Pin = &pb.ImagePin{Image: image, Digest: "sha256:ab"}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := first.Write(records.WorkloadKey("app1"), value); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.takeMembers(memberListOf(t, first)); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got, want := string(e.Files()["app1"]), "[Container]\nImage=registry.example.com/team/app@sha256:ab\n"; got != want {
+			t.Errorf("the worker's file is %q, want %q", got, want)
+		}
+		if calls := e.Take(); !slices.Contains(calls, "Restart app1") {
+			t.Errorf("once pinned, the worker's engine was asked %q, want app1 restarted", calls)
+		}
+	})
+}

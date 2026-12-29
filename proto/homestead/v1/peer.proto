@@ -171,6 +171,19 @@ service PeerService {
   rpc OldImages(OldImagesRequest) returns (OldImagesResponse);
   rpc RemoveOldImages(RemoveOldImagesRequest) returns (RemoveOldImagesResponse);
 
+  // PullImage has the responder's Podman download an image, unless it has it
+  // already, and answers once it has: nothing that runs is changed. The
+  // download has no time limit, and ends with the call. ImageDigests says
+  // which image each of the responder's containers was made from. Only a
+  // caller that holds the store is answered: any other is PermissionDenied.
+  //
+  //   Refusal                                                Code
+  //   the image is no fully qualified reference              InvalidArgument
+  //   Podman failed: the last line of its output             Aborted
+  //   the node stops the download                            Unavailable
+  rpc PullImage(PullImageRequest) returns (PullImageResponse);
+  rpc ImageDigests(ImageDigestsRequest) returns (ImageDigestsResponse);
+
   // GitSSH carries the bytes of an SSH connection to the responder, which
   // serves git over it from its copy in charge of the recipes: the requests
   // are what the SSH client sent, and the responses what the responder
@@ -441,7 +454,7 @@ message SecretValueResponse {
 message SecretValueLost {}
 
 message OldImagesRequest {
-  repeated string keep = 1; // the images that the cluster's containers name, as their files do, which aren't old
+  repeated string keep = 1; // the images that the cluster's containers run, and those they can go back to, which aren't old
 }
 
 message OldImagesResponse {
@@ -455,6 +468,26 @@ message RemoveOldImagesRequest {
 
 message RemoveOldImagesResponse {
   repeated string not_found = 1; // those of ids the responder has no image of
+}
+
+message PullImageRequest {
+  string image = 1; // a fully qualified reference, by tag or by digest
+}
+
+message PullImageResponse {}
+
+message ImageDigestsRequest {}
+
+message ImageDigestsResponse {
+  repeated ContainerImage containers = 1; // Homestead's that exist on the responder, sorted by name
+}
+
+// ContainerImage is the image a container was made from.
+message ContainerImage {
+  string name = 1; // the container's
+  // The digests the image has in its registries, as "sha256:<hex>": its own,
+  // and that of the index it was pulled by. None if Podman knows of none.
+  repeated string digests = 2;
 }
 
 message PeerLogRequest {

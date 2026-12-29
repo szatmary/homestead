@@ -21,27 +21,7 @@ func (c *Client) Folders(ctx context.Context, image string) ([]string, error) {
 // foldersOf reads the folders of the image whose manifest tagOrDigest names
 // in r.
 func foldersOf(ctx context.Context, r repository, tagOrDigest string) ([]string, error) {
-	body, index, err := r.manifest(ctx, tagOrDigest)
-	if err != nil {
-		return nil, err
-	}
-	if index {
-		entries, err := indexEntries(body)
-		if err != nil {
-			return nil, err
-		}
-		first := entries[0].digest
-		if err := checkDigest(first); err != nil {
-			return nil, fmt.Errorf("the index's first image: %w", err)
-		}
-		if body, index, err = r.manifest(ctx, first); err != nil {
-			return nil, err
-		}
-		if index {
-			return nil, fmt.Errorf("the index's first image, %s, is an index itself", first)
-		}
-	}
-	blob, err := r.config(ctx, body)
+	blob, err := r.firstConfig(ctx, tagOrDigest)
 	if err != nil {
 		return nil, err
 	}

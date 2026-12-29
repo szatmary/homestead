@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -25,11 +24,10 @@ const oldImagesLimit = 20 * time.Second
 // ListOld asks every connected node for its old images at once, and reads
 // the registry's, as public.proto states.
 func (s imagesService) ListOld(ctx context.Context, _ *pb.ImagesServiceListOldRequest) (*pb.ImagesServiceListOldResponse, error) {
-	users, err := s.imageUsers()
+	keep, err := s.keptImages()
 	if err != nil {
 		return nil, err
 	}
-	keep := slices.Sorted(maps.Keys(users))
 	nodes, err := records.Nodes(s.node.Store())
 	if err != nil {
 		return nil, err
@@ -85,6 +83,28 @@ func (s imagesService) ListOld(ctx context.Context, _ *pb.ImagesServiceListOldRe
 	return resp, nil
 }
 
+// keptImages returns the images the nodes keep for the containers, by their
+// canonical references (registry.Canonical), sorted: the one each runs, and
+// the one it can go back to. The tag in the file of a container that an
+// update pinned isn't one: on a node, it goes on naming the image from before
+// the first update.
+func (s imagesService) keptImages() ([]string, error) {
+	all, err := records.Workloads(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
+	var kept []string
+	for _, w := range all {
+		refs, err := canonicalImages(w, w.RunImage(), w.PreviousImage())
+		if err != nil {
+			return nil, err
+		}
+		kept = append(kept, refs...)
+	}
+	slices.Sort(kept)
+	return slices.Compact(kept), nil
+}
+
 // oldTags returns those of images, sorted as tags sorts them, that aren't
 // their repository's latest, and that no container uses.
 func oldTags(images []*pb.Image) []*pb.Image {
@@ -116,11 +136,11 @@ func (s imagesService) RemoveOld(ctx context.Context, req *pb.ImagesServiceRemov
 	if len(req.GetIds()) == 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "no image is named")
 	}
-	users, err := s.imageUsers()
+	keep, err := s.keptImages()
 	if err != nil {
 		return nil, err
 	}
-	notFound, err := s.removeOldImages(ctx, node, slices.Sorted(maps.Keys(users)), req.GetIds())
+	notFound, err := s.removeOldImages(ctx, node, keep, req.GetIds())
 	if err != nil {
 		return nil, err
 	}

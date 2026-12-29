@@ -196,6 +196,17 @@ message WorkloadRecord {
   // The definition's version, once Stop, Start or Restart has written the
   // record since; empty when the record's own version is the definition's.
   string version = 7;
+  // The image an update chose; unset if none did. It counts only while its
+  // image is the file's Image=: any other file runs as it says.
+  ImagePin pin = 8;
+}
+
+// ImagePin holds a container to one image of the tag its file names, on every
+// node that runs it.
+message ImagePin {
+  string image = 1; // the file's Image= when the pin was made
+  string digest = 2; // the image the container runs, as "sha256:<hex>"
+  string previous = 3; // the digest it ran before; empty when there is none to go back to
 }
 
 // AssignmentRecord is where one container runs, stored under the container's

@@ -251,7 +251,8 @@ func checkedAll[T any](rs []store.Record, check func(store.Record) (T, error)) (
 }
 
 // assignedTo returns the container of each workload in ws that an assignment in
-// as lists node self for, in the order of ws: its file, without its [Homestead]
+// as lists node self for, in the order of ws: its file, with the image an
+// update pinned it to (records.Workload.RunImage), without its [Homestead]
 // section, which only Homestead reads (quadlet.Quadlet), taken after its
 // KeepLogs= line and what was added for that alone (quadlet.WithoutKeepLogs),
 // so that ticking Keep logs changes no byte of it, and with each secret its
@@ -272,7 +273,11 @@ func assignedTo(self uuid.UUID, ws []records.Workload, as []records.Assignment, 
 	var specs []workload.Spec
 	for _, w := range ws {
 		if a, ok := mine[w.Name]; ok {
-			file := quadlet.RenameSecrets(w.Rec.GetFile(), func(name string) string { return workload.PodmanSecretName(name, valueIDs[name]) })
+			file := w.Rec.GetFile()
+			if image := w.RunImage(); image != w.Image {
+				file = quadlet.WithImage(file, image)
+			}
+			file = quadlet.RenameSecrets(file, func(name string) string { return workload.PodmanSecretName(name, valueIDs[name]) })
 			uses := make([]workload.SecretUse, len(w.Secrets))
 			for i, use := range w.Secrets {
 				uses[i] = workload.SecretUse{Name: use.Name, Target: use.Target, ValueID: valueIDs[use.Name], File: use.Type == quadlet.SecretMount, Mode: use.Mode}

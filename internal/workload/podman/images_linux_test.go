@@ -3,6 +3,9 @@ package podman
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -80,5 +83,105 @@ func TestRemoveOldImages(t *testing.T) {
 	}
 	if want := []string{"image rm r.io/two:1 r.io/two:2", "image rm untagged"}; !slices.Equal(*removed, want) {
 		t.Errorf("podman was asked to %q, want %q", *removed, want)
+	}
+}
+
+// exitStatus is the error of a command that exited with status.
+func exitStatus(t *testing.T, status int) error {
+	t.Helper()
+	err := exec.Command("sh", "-c", fmt.Sprintf("exit %d", status)).Run()
+	if err == nil {
+		t.Fatalf("sh exited with 0, want %d", status)
+	}
+	return err
+}
+
+// PullImage pulls an image that Podman hasn't, and does nothing for one it
+// has. Its error is Podman's last line, or, once its context ended, that,
+// and not the progress Podman had written.
+func TestPullImage(t *testing.T) {
+	const image = "registry.example.com/team/app@sha256:ab"
+	missing, broken := exitStatus(t, 1), exitStatus(t, 125)
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		exists  error
+		pull    error
+		pullOut string
+		want    string // the error; "" for none
+		pulls   bool
+	}{
+		"there":                 {ctx: t.Context()},
+		"missing":               {ctx: t.Context(), exists: missing, pulls: true},
+		"a pull that fails":     {ctx: t.Context(), exists: missing, pull: broken, pullOut: "Trying to pull\nError: manifest unknown\n", want: "Error: manifest unknown", pulls: true},
+		"a Podman that fails":   {ctx: t.Context(), exists: broken, want: "exit status 125"},
+		"a pull that was ended": {ctx: ended, exists: missing, pull: errors.New("signal: killed"), pullOut: "Copying blob\n", want: "context canceled", pulls: true},
+	} {
+		e := testEngine(t, t.TempDir(), nil)
+		var calls []string
+		e.run = func(_ context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
+			calls = append(calls, strings.Join(args, " "))
+			if args[0] == "image" {
+				return nil, tc.exists
+			}
+			return []byte(tc.pullOut), tc.pull
+		}
+		got := ""
+		if err := e.PullImage(tc.ctx, image); err != nil {
+			got = err.Error()
+		}
+		if got != tc.want {
+			t.Errorf("%s: PullImage = %q, want %q", name, got, tc.want)
+		}
+		want := []string{"image exists " + image}
+		if tc.pulls {
+			want = append(want, "pull "+image)
+		}
+		if !slices.Equal(calls, want) {
+			t.Errorf("%s: podman was asked to %q, want %q", name, calls, want)
+		}
+	}
+}
+
+// ImageDigests gives the digests of the image each of Homestead's containers
+// was made from, an index's and its own, each once, and leaves out others'
+// containers. An image with no registry's digest has none.
+func TestImageDigests(t *testing.T) {
+	const containers = `time="2027-01-01T00:00:00Z" level=warning msg="[a warning]"
+[
+ {"Names":["systemd-homestead-app1"],"ImageID":"one","State":"running"},
+ {"Names":["systemd-homestead-app2"],"ImageID":"two","State":"exited"},
+ {"Names":["systemd-homestead-app3"],"ImageID":"one","State":"running"},
+ {"Names":["homestead-hold"],"ImageID":"two"},
+ {"Names":["app4"],"ImageID":"one"}
+]`
+	const images = `[
+ {"Id":"one","Names":["r.io/app:1","r.io/other:1"],"RepoDigests":["r.io/app@sha256:aa","r.io/app@sha256:bb","r.io/other@sha256:aa","r.io/other@sha256:bb"]},
+ {"Id":"two","Names":["localhost/two:latest"]}
+]`
+	e := testEngine(t, t.TempDir(), nil)
+	e.run = func(_ context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
+		switch line := strings.Join(args, " "); line {
+		case "ps --all --format json":
+			return []byte(containers), nil
+		case "image ls --format json":
+			return []byte(images), nil
+		default:
+			t.Errorf("podman was asked to %q", line)
+			return nil, nil
+		}
+	}
+	got, err := e.ImageDigests(t.Context())
+	want := map[string][]string{"app1": {"sha256:aa", "sha256:bb"}, "app2": nil, "app3": {"sha256:aa", "sha256:bb"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("ImageDigests = %v, %v; want %v", got, err, want)
+	}
+
+	e.run = func(context.Context, []byte, string, ...string) ([]byte, error) {
+		return []byte("Error: no storage\n"), errors.New("exit status 125")
+	}
+	if _, err := e.ImageDigests(t.Context()); err == nil || err.Error() != "list the containers: Error: no storage" {
+		t.Errorf("ImageDigests with a Podman that fails = %v", err)
 	}
 }

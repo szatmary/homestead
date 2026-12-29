@@ -41,16 +41,28 @@ func TestCheckWorkload(t *testing.T) {
 	huge := good()
 	huge.File = append(append([]byte{}, hello...), []byte(strings.Repeat("#", 65<<10))...)
 
+	pinned := func(p *pb.ImagePin) *pb.WorkloadRecord {
+		w := good()
+		w.Pin = p
+		return w
+	}
+	const image = "docker.io/library/busybox:1.37"
+
 	runCheckCases(t, map[string]checkCase{
-		"the hello container":      {r: workloadRecord(t, "hello", good())},
-		"a deleted workload":       {r: store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "hello"}, Deleted: true}},
-		"a kind of quadlet":        {r: workloadRecord(t, "hello", withKind), wantErr: `"quadlet"`},
-		"an id in capitals":        {r: workloadRecord(t, "Hello", good()), wantErr: "Hello"},
-		"no created time":          {r: workloadRecord(t, "hello", undated), wantErr: "created"},
-		"Placement= in the file":   {r: workloadRecord(t, "hello", oldKey), wantErr: "Copies="},
-		"a file without Image=":    {r: workloadRecord(t, "hello", noImage), wantErr: "Image="},
-		"a file over the limit":    {r: workloadRecord(t, "hello", huge), wantErr: "bytes encoded"},
-		"a value that won't parse": {r: store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "hello"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode workload record"},
+		"a pin":                     {r: workloadRecord(t, "hello", pinned(&pb.ImagePin{Image: image, Digest: "sha256:ab", Previous: "sha256:cd"}))},
+		"a pin with none before":    {r: workloadRecord(t, "hello", pinned(&pb.ImagePin{Image: image, Digest: "sha256:ab"}))},
+		"a pin with no digest":      {r: workloadRecord(t, "hello", pinned(&pb.ImagePin{Image: image})), wantErr: "its pin"},
+		"a pin with no image":       {r: workloadRecord(t, "hello", pinned(&pb.ImagePin{Digest: "sha256:ab"})), wantErr: "its pin"},
+		"a pin with a bad previous": {r: workloadRecord(t, "hello", pinned(&pb.ImagePin{Image: image, Digest: "sha256:ab", Previous: "1.36"})), wantErr: "previous"},
+		"the hello container":       {r: workloadRecord(t, "hello", good())},
+		"a deleted workload":        {r: store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "hello"}, Deleted: true}},
+		"a kind of quadlet":         {r: workloadRecord(t, "hello", withKind), wantErr: `"quadlet"`},
+		"an id in capitals":         {r: workloadRecord(t, "Hello", good()), wantErr: "Hello"},
+		"no created time":           {r: workloadRecord(t, "hello", undated), wantErr: "created"},
+		"Placement= in the file":    {r: workloadRecord(t, "hello", oldKey), wantErr: "Copies="},
+		"a file without Image=":     {r: workloadRecord(t, "hello", noImage), wantErr: "Image="},
+		"a file over the limit":     {r: workloadRecord(t, "hello", huge), wantErr: "bytes encoded"},
+		"a value that won't parse":  {r: store.Record{Key: store.Key{Kind: store.KindWorkload, ID: "hello"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode workload record"},
 	})
 }
 
@@ -162,5 +174,58 @@ func TestStoredRefusedDefinitionStillChecks(t *testing.T) {
 	}
 	if err := quadlet.Allow(file, "/var/lib/homestead"); err == nil {
 		t.Error("quadlet.Allow = nil, want [Quadlet] refused")
+	}
+}
+
+// A container runs the image its pin names, and can go back to the one
+// before, only while the pin is of the image its file names.
+func TestRunImage(t *testing.T) {
+	const image = "registry.example.com/team/app:latest"
+	for name, tc := range map[string]struct {
+		pin           *pb.ImagePin
+		run, previous string
+	}{
+		"no pin":           {nil, image, ""},
+		"a pin":            {&pb.ImagePin{Image: image, Digest: "sha256:ab", Previous: "sha256:cd"}, "registry.example.com/team/app@sha256:ab", "registry.example.com/team/app@sha256:cd"},
+		"none before":      {&pb.ImagePin{Image: image, Digest: "sha256:ab"}, "registry.example.com/team/app@sha256:ab", ""},
+		"of another image": {&pb.ImagePin{Image: "registry.example.com/team/app:1", Digest: "sha256:ab", Previous: "sha256:cd"}, image, ""},
+	} {
+		w, err := CheckedWorkload(workloadRecord(t, "app1", &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: []byte("[Container]\nImage=" + image + "\n"), Created: timestamppb.New(created), Pin: tc.pin}))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := w.RunImage(); got != tc.run {
+			t.Errorf("%s: RunImage = %q, want %q", name, got, tc.run)
+		}
+		if got := w.PreviousImage(); got != tc.previous {
+			t.Errorf("%s: PreviousImage = %q, want %q", name, got, tc.previous)
+		}
+	}
+}
+
+// A new definition keeps the pin while it names the same image, and drops it
+// with any other, so that naming the first again starts with no pin.
+func TestWithFilePin(t *testing.T) {
+	const image = "registry.example.com/team/app:latest"
+	pin := &pb.ImagePin{Image: image, Digest: "sha256:ab"}
+	w, err := CheckedWorkload(workloadRecord(t, "app1", &pb.WorkloadRecord{Kind: WorkloadKindContainer, File: []byte("[Container]\nImage=" + image + "\n"), Created: timestamppb.New(created), Pin: pin}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]*pb.ImagePin{
+		"[Container]\nImage=" + image + "\nExec=true\n":        pin,
+		"[Container]\nImage=registry.example.com/team/app:2\n": nil,
+	} {
+		value, err := w.WithFile([]byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := &pb.WorkloadRecord{}
+		if err := proto.Unmarshal(value, got); err != nil {
+			t.Fatal(err)
+		}
+		if !proto.Equal(got.GetPin(), want) {
+			t.Errorf("WithFile of %q leaves the pin %v, want %v", file, got.GetPin(), want)
+		}
 	}
 }

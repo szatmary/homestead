@@ -257,8 +257,8 @@ func sameMember(a, b nodefiles.Member) bool {
 // (join.Server), and KeepLog; and sends the logs of its containers
 // (peerLogs). It holds no store, so it refuses the calls that carry store
 // records, Members and SecretValue, with FailedPrecondition. It builds
-// images (peerBuilds), as a worker may be a build machine, and lists and
-// deletes its old images (peerImages).
+// images (peerBuilds), as a worker may be a build machine, and lists, deletes
+// and downloads its images (peerImages).
 type workerPeerService struct {
 	peerLogs
 	peerBuilds

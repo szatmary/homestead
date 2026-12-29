@@ -12,6 +12,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/hlc"
 	"github.com/szatmary/homestead/internal/quadlet"
+	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -88,14 +89,56 @@ func CheckedWorkload(r store.Record) (Workload, error) {
 // and Restart write the record, and leave it as it was.
 func (w Workload) Version() string { return cmp.Or(w.Rec.GetVersion(), Version(w.Stamp)) }
 
+// RunImage is the image w's nodes run: the file's Image=, at the digest an
+// update pinned it to while the pin counts (pin).
+func (w Workload) RunImage() string {
+	if p := w.pin(); p != nil {
+		return w.atDigest(p.GetDigest())
+	}
+	return w.Image
+}
+
+// PreviousImage is the image that w ran before its last update, which it can
+// go back to; "" if there is none, or the pin doesn't count (pin).
+func (w Workload) PreviousImage() string {
+	if previous := w.pin().GetPrevious(); previous != "" {
+		return w.atDigest(previous)
+	}
+	return ""
+}
+
+// pin is w's pin while it counts: as long as the file's Image= is what it
+// was when the pin was made. nil otherwise.
+func (w Workload) pin() *pb.ImagePin {
+	if p := w.Rec.GetPin(); p.GetImage() == w.Image {
+		return p
+	}
+	return nil
+}
+
+// atDigest is the file's image at digest, one of its pin's, which checkPin
+// passed: one that didn't is a bug, and atDigest panics.
+func (w Workload) atDigest(digest string) string {
+	image, err := registry.WithDigest(w.Image, digest)
+	if err != nil {
+		panic(fmt.Errorf("records: workload %s: its pin was not checked: %w", w.Name, err))
+	}
+	return image
+}
+
 // WithFile returns the value of w's record with file as its definition, once
-// file passes quadlet.Check, as WorkloadValue does for a new container.
+// file passes quadlet.Check, as WorkloadValue does for a new container. A
+// file of another image drops the pin.
 func (w Workload) WithFile(file []byte) ([]byte, error) {
-	if _, err := quadlet.Check(w.Name, file); err != nil {
+	def, err := quadlet.Check(w.Name, file)
+	if err != nil {
 		return nil, err
 	}
 	rec := proto.CloneOf(w.Rec)
 	rec.File, rec.Version = file, ""
+	if rec.GetPin().GetImage() != def.Image {
+		rec.Pin = nil
+	}
 	return proto.Marshal(rec)
 }
 
@@ -123,11 +166,32 @@ func checkWorkload(name string, w *pb.WorkloadRecord) (quadlet.Definition, error
 	if w.GetCreated() == nil {
 		return quadlet.Definition{}, errors.New("it has no created time")
 	}
+	if err := checkPin(w.GetPin()); err != nil {
+		return quadlet.Definition{}, fmt.Errorf("its pin: %w", err)
+	}
 	def, err := quadlet.Check(name, w.GetFile())
 	if err != nil {
 		return quadlet.Definition{}, fmt.Errorf("its file: %w", err)
 	}
 	return def, nil
+}
+
+// checkPin returns an error unless p, if there is one, holds an image at a
+// digest, and at the previous one if it names one.
+func checkPin(p *pb.ImagePin) error {
+	if p == nil {
+		return nil
+	}
+	if _, err := registry.WithDigest(p.GetImage(), p.GetDigest()); err != nil {
+		return err
+	}
+	if p.GetPrevious() == "" {
+		return nil
+	}
+	if _, err := registry.WithDigest(p.GetImage(), p.GetPrevious()); err != nil {
+		return fmt.Errorf("the previous image: %w", err)
+	}
+	return nil
 }
 
 // WorkloadValue returns the value of the workload record of the container

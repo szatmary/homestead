@@ -58,6 +58,10 @@ const (
 	// PeerServiceRemoveOldImagesProcedure is the procedure name of the PeerService's RemoveOldImages
 	// RPC.
 	PeerServiceRemoveOldImagesProcedure = "/homestead.v1.PeerService/RemoveOldImages"
+	// PeerServicePullImageProcedure is the procedure name of the PeerService's PullImage RPC.
+	PeerServicePullImageProcedure = "/homestead.v1.PeerService/PullImage"
+	// PeerServiceImageDigestsProcedure is the procedure name of the PeerService's ImageDigests RPC.
+	PeerServiceImageDigestsProcedure = "/homestead.v1.PeerService/ImageDigests"
 	// PeerServiceGitSSHProcedure is the procedure name of the PeerService's GitSSH RPC.
 	PeerServiceGitSSHProcedure = "/homestead.v1.PeerService/GitSSH"
 	// PeerServiceRecipePushedProcedure is the procedure name of the PeerService's RecipePushed RPC.
@@ -180,6 +184,20 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("RemoveOldImages"),
 			Procedure:  PeerServiceRemoveOldImagesProcedure,
+		}
+	})
+	peerServicePullImageSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("PullImage"),
+			Procedure:  PeerServicePullImageProcedure,
+		}
+	})
+	peerServiceImageDigestsSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("ImageDigests"),
+			Procedure:  PeerServiceImageDigestsProcedure,
 		}
 	})
 	peerServiceGitSSHSpec = sync.OnceValue(func() connect.Spec {
@@ -339,6 +357,18 @@ type PeerServiceClient interface {
 	// caller that holds the store is answered: any other is PermissionDenied.
 	OldImages(context.Context, *v1.OldImagesRequest) (*v1.OldImagesResponse, error)
 	RemoveOldImages(context.Context, *v1.RemoveOldImagesRequest) (*v1.RemoveOldImagesResponse, error)
+	// PullImage has the responder's Podman download an image, unless it has it
+	// already, and answers once it has: nothing that runs is changed. The
+	// download has no time limit, and ends with the call. ImageDigests says
+	// which image each of the responder's containers was made from. Only a
+	// caller that holds the store is answered: any other is PermissionDenied.
+	//
+	//   Refusal                                                Code
+	//   the image is no fully qualified reference              InvalidArgument
+	//   Podman failed: the last line of its output             Aborted
+	//   the node stops the download                            Unavailable
+	PullImage(context.Context, *v1.PullImageRequest) (*v1.PullImageResponse, error)
+	ImageDigests(context.Context, *v1.ImageDigestsRequest) (*v1.ImageDigestsResponse, error)
 	// GitSSH carries the bytes of an SSH connection to the responder, which
 	// serves git over it from its copy in charge of the recipes: the requests
 	// are what the SSH client sent, and the responses what the responder
@@ -633,6 +663,18 @@ type PeerServiceHandler interface {
 	// caller that holds the store is answered: any other is PermissionDenied.
 	OldImages(context.Context, *v1.OldImagesRequest) (*v1.OldImagesResponse, error)
 	RemoveOldImages(context.Context, *v1.RemoveOldImagesRequest) (*v1.RemoveOldImagesResponse, error)
+	// PullImage has the responder's Podman download an image, unless it has it
+	// already, and answers once it has: nothing that runs is changed. The
+	// download has no time limit, and ends with the call. ImageDigests says
+	// which image each of the responder's containers was made from. Only a
+	// caller that holds the store is answered: any other is PermissionDenied.
+	//
+	//   Refusal                                                Code
+	//   the image is no fully qualified reference              InvalidArgument
+	//   Podman failed: the last line of its output             Aborted
+	//   the node stops the download                            Unavailable
+	PullImage(context.Context, *v1.PullImageRequest) (*v1.PullImageResponse, error)
+	ImageDigests(context.Context, *v1.ImageDigestsRequest) (*v1.ImageDigestsResponse, error)
 	// GitSSH carries the bytes of an SSH connection to the responder, which
 	// serves git over it from its copy in charge of the recipes: the requests
 	// are what the SSH client sent, and the responses what the responder
@@ -668,6 +710,8 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceBuildImageSpec(), Handler: adapter.buildImage},
 		connect.Method{Spec: peerServiceOldImagesSpec(), Handler: adapter.oldImages},
 		connect.Method{Spec: peerServiceRemoveOldImagesSpec(), Handler: adapter.removeOldImages},
+		connect.Method{Spec: peerServicePullImageSpec(), Handler: adapter.pullImage},
+		connect.Method{Spec: peerServiceImageDigestsSpec(), Handler: adapter.imageDigests},
 		connect.Method{Spec: peerServiceGitSSHSpec(), Handler: adapter.gitSSH},
 		connect.Method{Spec: peerServiceRecipePushedSpec(), Handler: adapter.recipePushed},
 	)
@@ -829,6 +873,14 @@ func (UnimplementedPeerServiceHandler) RemoveOldImages(context.Context, *v1.Remo
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.RemoveOldImages is not implemented")
 }
 
+func (UnimplementedPeerServiceHandler) PullImage(context.Context, *v1.PullImageRequest) (*v1.PullImageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.PullImage is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) ImageDigests(context.Context, *v1.ImageDigestsRequest) (*v1.ImageDigestsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.ImageDigests is not implemented")
+}
+
 func (UnimplementedPeerServiceHandler) GitSSH(context.Context, PeerServiceGitSSHServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.GitSSH is not implemented")
 }
@@ -956,6 +1008,22 @@ func (c *peerServiceClient) OldImages(ctx context.Context, req *v1.OldImagesRequ
 func (c *peerServiceClient) RemoveOldImages(ctx context.Context, req *v1.RemoveOldImagesRequest) (*v1.RemoveOldImagesResponse, error) {
 	var res v1.RemoveOldImagesResponse
 	if err := c.client.CallUnary(ctx, peerServiceRemoveOldImagesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peerServiceClient) PullImage(ctx context.Context, req *v1.PullImageRequest) (*v1.PullImageResponse, error) {
+	var res v1.PullImageResponse
+	if err := c.client.CallUnary(ctx, peerServicePullImageSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *peerServiceClient) ImageDigests(ctx context.Context, req *v1.ImageDigestsRequest) (*v1.ImageDigestsResponse, error) {
+	var res v1.ImageDigestsResponse
+	if err := c.client.CallUnary(ctx, peerServiceImageDigestsSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1133,6 +1201,30 @@ func (h peerServiceHandler) removeOldImages(ctx context.Context, _ connect.Spec,
 		return err
 	}
 	res, err := h.svc.RemoveOldImages(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peerServiceHandler) pullImage(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.PullImageRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.PullImage(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h peerServiceHandler) imageDigests(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ImageDigestsRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ImageDigests(ctx, &req)
 	if err != nil {
 		return err
 	}

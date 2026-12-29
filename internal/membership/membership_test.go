@@ -294,6 +294,14 @@ func (clientFunc) RemoveOldImages(context.Context, *pb.RemoveOldImagesRequest) (
 	panic("membership test: a Runner sends only heartbeats, but it called RemoveOldImages")
 }
 
+func (clientFunc) PullImage(context.Context, *pb.PullImageRequest) (*pb.PullImageResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called PullImage")
+}
+
+func (clientFunc) ImageDigests(context.Context, *pb.ImageDigestsRequest) (*pb.ImageDigestsResponse, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called ImageDigests")
+}
+
 func (clientFunc) GitSSH(context.Context) (pbconnect.PeerServiceGitSSHClientStream, error) {
 	panic("membership test: a Runner sends only heartbeats, but it called GitSSH")
 }

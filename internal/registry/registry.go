@@ -1,7 +1,8 @@
 // Package registry reads images from their registries over the OCI
 // distribution API: which platforms an image is published for, so the placer
-// can tell which nodes can run it, and the folders it names as its volumes,
-// which a new container of it would keep.
+// can tell which nodes can run it, the folders it names as its volumes, which
+// a new container of it would keep, and the digest a tag names now, and that
+// image's version, which say whether there is an update.
 package registry
 
 import (
@@ -147,6 +148,32 @@ func indexEntries(body []byte) ([]indexEntry, error) {
 	return entries, nil
 }
 
+// firstConfig fetches the configuration blob of the image whose manifest
+// tagOrDigest names, or, of an index, of the first image it lists.
+func (r repository) firstConfig(ctx context.Context, tagOrDigest string) ([]byte, error) {
+	body, index, err := r.manifest(ctx, tagOrDigest)
+	if err != nil {
+		return nil, err
+	}
+	if index {
+		entries, err := indexEntries(body)
+		if err != nil {
+			return nil, err
+		}
+		first := entries[0].digest
+		if err := checkDigest(first); err != nil {
+			return nil, fmt.Errorf("the index's first image: %w", err)
+		}
+		if body, index, err = r.manifest(ctx, first); err != nil {
+			return nil, err
+		}
+		if index {
+			return nil, fmt.Errorf("the index's first image, %s, is an index itself", first)
+		}
+	}
+	return r.config(ctx, body)
+}
+
 // config fetches the configuration blob of an image, which its manifest
 // names.
 func (r repository) config(ctx context.Context, manifest []byte) ([]byte, error) {
@@ -180,27 +207,13 @@ type session struct {
 }
 
 // get fetches rawURL and returns the body and its Content-Type, as the
-// registry wrote it. When the registry answers 401 with a bearer challenge,
-// it fetches a token and retries once.
+// registry wrote it.
 func (s *session) get(ctx context.Context, rawURL, accept string) ([]byte, string, error) {
-	resp, err := s.do(ctx, rawURL, accept)
+	resp, err := s.ask(ctx, http.MethodGet, rawURL, accept)
 	if err != nil {
 		return nil, "", err
 	}
-	if resp.StatusCode == http.StatusUnauthorized && s.token == "" {
-		challenge := resp.Header.Get("WWW-Authenticate")
-		resp.Body.Close()
-		if s.token, err = s.fetchToken(ctx, challenge); err != nil {
-			return nil, "", err
-		}
-		if resp, err = s.do(ctx, rawURL, accept); err != nil {
-			return nil, "", err
-		}
-	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("%s answered %s", rawURL, resp.Status)
-	}
 	body, err := readBounded(resp.Body, rawURL)
 	if err != nil {
 		return nil, "", err
@@ -208,9 +221,34 @@ func (s *session) get(ctx context.Context, rawURL, accept string) ([]byte, strin
 	return body, resp.Header.Get("Content-Type"), nil
 }
 
-// do sends one GET, with the bearer token when there is one.
-func (s *session) do(ctx context.Context, rawURL, accept string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+// ask sends a request and returns the answer, which is 200 OK: any other is
+// an error. When the registry answers 401 with a bearer challenge, it fetches
+// a token and retries once. The caller closes the answer's body.
+func (s *session) ask(ctx context.Context, method, rawURL, accept string) (*http.Response, error) {
+	resp, err := s.do(ctx, method, rawURL, accept)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized && s.token == "" {
+		challenge := resp.Header.Get("WWW-Authenticate")
+		resp.Body.Close()
+		if s.token, err = s.fetchToken(ctx, challenge); err != nil {
+			return nil, err
+		}
+		if resp, err = s.do(ctx, method, rawURL, accept); err != nil {
+			return nil, err
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("%s answered %s", rawURL, resp.Status)
+	}
+	return resp, nil
+}
+
+// do sends one request, with the bearer token when there is one.
+func (s *session) do(ctx context.Context, method, rawURL, accept string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +287,7 @@ func (s *session) fetchToken(ctx context.Context, challenge string) (string, err
 		}
 	}
 	u.RawQuery = q.Encode()
-	resp, err := s.do(ctx, u.String(), "application/json")
+	resp, err := s.do(ctx, http.MethodGet, u.String(), "application/json")
 	if err != nil {
 		return "", fmt.Errorf("asking %s for a token: %w", realm, err)
 	}

@@ -35,24 +35,87 @@ type image struct {
 // between that it leaves out: none without Podman, which the Doctor's check
 // says.
 func (e *engine) images(ctx context.Context) ([]image, error) {
-	out, err := e.run(ctx, nil, e.podmanPath, "image", "ls", "--format", "json")
+	return podmanList[image](ctx, e, "list the images", "image", "ls")
+}
+
+// podmanList runs a podman command that lists something, args, and returns
+// its answer in JSON: none without Podman. doing starts its error.
+func podmanList[T any](ctx context.Context, e *engine, doing string, args ...string) ([]T, error) {
+	out, err := e.run(ctx, nil, e.podmanPath, append(args, "--format", "json")...)
 	if errors.Is(err, exec.ErrNotFound) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("list the images: %s", lastLine(out, err))
+		return nil, fmt.Errorf("%s: %s", doing, lastLine(out, err))
 	}
 	// Podman may write warnings before its answer, a line each.
 	start := 0
 	if !bytes.HasPrefix(out, []byte("[")) {
 		start = bytes.Index(out, []byte("\n[")) + 1
 	}
-	var list []image
+	var list []T
 	// A decoder reads no further than the answer.
 	if err := json.NewDecoder(bytes.NewReader(out[start:])).Decode(&list); err != nil {
-		return nil, fmt.Errorf("list the images: podman's answer: %w", err)
+		return nil, fmt.Errorf("%s: podman's answer: %w", doing, err)
 	}
 	return list, nil
+}
+
+// container is a container as `podman ps --format json` gives it.
+type container struct {
+	Names   []string
+	ImageID string
+}
+
+// PullImage asks Podman whether it has the image first: podman pull would ask
+// the registry again for one it has by its tag.
+func (e *engine) PullImage(ctx context.Context, image string) error {
+	out, err := e.run(ctx, nil, e.podmanPath, "image", "exists", image)
+	if err == nil {
+		return nil
+	}
+	// Status 1 says that Podman hasn't the image.
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 1 {
+		return endOf(ctx, errors.New(lastLine(out, err)))
+	}
+	return endOf(ctx, e.podman(ctx, "pull", image))
+}
+
+// ImageDigests reads the containers before the images: Podman keeps the image
+// of a container that exists.
+func (e *engine) ImageDigests(ctx context.Context) (map[string][]string, error) {
+	containers, err := podmanList[container](ctx, e, "list the containers", "ps", "--all")
+	if err != nil {
+		return nil, err
+	}
+	all, err := e.images(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string][]string, len(all))
+	for _, i := range all {
+		byID[i.ID] = i.digests()
+	}
+	digests := map[string][]string{}
+	for _, c := range containers {
+		for _, n := range c.Names {
+			if name, ok := strings.CutPrefix(n, containerPrefix); ok {
+				digests[name] = byID[c.ImageID]
+			}
+		}
+	}
+	return digests, nil
+}
+
+// digests returns the digests of RepoDigests, each once, in its order.
+func (i image) digests() []string {
+	var digests []string
+	for _, name := range i.RepoDigests {
+		if _, digest, ok := strings.Cut(name, "@"); ok && !slices.Contains(digests, digest) {
+			digests = append(digests, digest)
+		}
+	}
+	return digests
 }
 
 // old says whether nothing uses i: keep holds the canonical references

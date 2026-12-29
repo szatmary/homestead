@@ -336,6 +336,16 @@ type Engine interface {
 	// there but not old, it deletes none, and its error wraps ErrImageUsed.
 	// Once it deletes, ctx's end doesn't stop it.
 	RemoveOldImages(ctx context.Context, keep, ids []string) (notFound []string, err error)
+	// PullImage downloads image, a fully qualified reference, unless the
+	// engine has it already: nothing that runs is changed. Its error, unless
+	// ctx ended, is the last line the engine wrote.
+	PullImage(ctx context.Context, image string) error
+	// ImageDigests returns, for each of Homestead's containers that exists on
+	// this node, by its name, the digests of the image it was made from, as
+	// its registries give them: the image's own, and that of the index it was
+	// pulled by. It has none if the engine knows of none, as for an image no
+	// registry gave.
+	ImageDigests(ctx context.Context) (map[string][]string, error)
 	// PullClusterImagesFrom has the node's containers pull the images of the
 	// cluster's own registry from addr, a loopback host:port, from their next
 	// pull on: nothing that runs is changed.

@@ -158,6 +158,14 @@ func (peerService) RemoveOldImages(context.Context, *pb.RemoveOldImagesRequest) 
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests keep no images")
 }
 
+func (peerService) PullImage(context.Context, *pb.PullImageRequest) (*pb.PullImageResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests keep no images")
+}
+
+func (peerService) ImageDigests(context.Context, *pb.ImageDigestsRequest) (*pb.ImageDigestsResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests keep no images")
+}
+
 func (peerService) Log(context.Context, *pb.PeerLogRequest, pbconnect.PeerServiceLogServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "replication tests run no containers")
 }

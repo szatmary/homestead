@@ -56,6 +56,11 @@ func (engine) RemoveOldImages(context.Context, []string, []string) ([]string, er
 	return nil, errNotLinux
 }
 
+func (engine) PullImage(context.Context, string) error { return errNotLinux }
+
+// ImageDigests returns none: there is no container.
+func (engine) ImageDigests(context.Context) (map[string][]string, error) { return nil, nil }
+
 // Reload returns nil: with no files written, there is no unit to make of them.
 func (engine) Reload(context.Context) error { return nil }
 

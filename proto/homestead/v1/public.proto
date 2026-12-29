@@ -992,7 +992,7 @@ message Image {
   // its images'.
   uint64 size_bytes = 4;
   google.protobuf.Timestamp pushed_at = 5; // when the tag was last pushed, to the second
-  repeated string used_by = 6; // the containers whose definitions name it, by tag or by digest, an index's images' included, sorted
+  repeated string used_by = 6; // the containers whose definitions name it, by tag or by digest, that an update pinned to it, or that can go back to it, an index's images' included, sorted
 }
 
 // OtherImage is an image that containers use and the cluster's registry

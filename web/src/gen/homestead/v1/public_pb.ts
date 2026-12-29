@@ -2451,7 +2451,7 @@ export type Image = Message<"homestead.v1.Image"> & {
   pushedAt?: Timestamp | undefined;
 
   /**
-   * the containers whose definitions name it, by tag or by digest, an index's images' included, sorted
+   * the containers whose definitions name it, by tag or by digest, that an update pinned to it, or that can go back to it, an index's images' included, sorted
    *
    * @generated from field: repeated string used_by = 6;
    */

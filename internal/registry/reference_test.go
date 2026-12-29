@@ -44,3 +44,25 @@ func TestParseReferenceRefusesMissingRegistry(t *testing.T) {
 		}
 	}
 }
+
+func TestWithDigest(t *testing.T) {
+	const digest = "sha256:ab12"
+	for image, want := range map[string]string{
+		"docker.io/team/app:1.2":              "docker.io/team/app@" + digest,
+		"docker.io/app":                       "docker.io/app@" + digest,
+		"localhost:5000/team/app":             "localhost:5000/team/app@" + digest,
+		"localhost:5000/app:1.2":              "localhost:5000/app@" + digest,
+		"registry.example.com/app@sha256:cd":  "registry.example.com/app@" + digest,
+		"registry.example.com/a:1@sha256:cd":  "registry.example.com/a@" + digest,
+		"registry.example.com:443/a@sha256:c": "registry.example.com:443/a@" + digest,
+	} {
+		if got, err := WithDigest(image, digest); err != nil || got != want {
+			t.Errorf("WithDigest(%q) = %q, %v; want %q", image, got, err, want)
+		}
+	}
+	for _, c := range [][2]string{{"app:1", digest}, {"docker.io/app:", digest}, {"docker.io/app:1", ""}, {"docker.io/app:1", "1.2"}} {
+		if got, err := WithDigest(c[0], c[1]); err == nil {
+			t.Errorf("WithDigest(%q, %q) = %q, want an error", c[0], c[1], got)
+		}
+	}
+}

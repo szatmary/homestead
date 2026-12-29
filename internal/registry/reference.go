@@ -66,6 +66,20 @@ func Canonical(image string) (string, error) {
 	return ref.apiHost + "/" + ref.repository + separator + ref.tagOrDigest, nil
 }
 
+// WithDigest returns the reference of the image digest in image's repository:
+// image, a fully qualified reference, as it is written, with digest in place
+// of its tag and of any digest it names.
+func WithDigest(image, digest string) (string, error) {
+	if err := CheckReference(image); err != nil {
+		return "", err
+	}
+	if err := checkDigest(digest); err != nil {
+		return "", err
+	}
+	name, _, _ := strings.Cut(image, "@")
+	return trimTag(name) + "@" + digest, nil
+}
+
 // digestPattern is the form of a content digest: an algorithm, a colon and
 // lowercase hex.
 var digestPattern = regexp.MustCompile(`^[a-z0-9]+:[a-f0-9]+$`)

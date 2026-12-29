@@ -57,13 +57,14 @@ type Engine struct {
 	failingShares   []string // the shares DevicesCheck fails
 	portErr         error    // what PortStart returns besides
 	logRecordErr    error    // what LogRecord returns, and nothing else
-	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Uninstall a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "ResumeLog a", "Replaced a", "StartStorageClient", "RestartStorageClient", "Refusals"
+	calls           []string // since the last Take: "Checks", "Installed", "Needs a", "Write a", "Remove a", "Uninstall a", "Stop a", "Reload", "Start a", "Restart a", "State a", "FailedRun a", "OpenLog a", "ResumeLog a", "Replaced a", "StartStorageClient", "RestartStorageClient", "Refusals", "PullImage i"
 	during          map[string]func(ctx context.Context) error
 	devices         []devices.Device    // what Devices returns
 	secrets         map[string]string   // the engine's secrets, as SyncSecrets made them: by Podman name, the secret each is for
 	secretSyncs     []map[string]string // since the last TakeSecretSyncs: what each SyncSecrets was given
 	secretsErr      error               // what SyncSecrets returns, making nothing
 	oldImages       []workload.OldImage // what OldImages returns
+	imageDigests    map[string][]string // what ImageDigests returns
 	pullsFrom       string              // what PullClusterImagesFrom was last given
 }
 
@@ -131,6 +132,26 @@ func (e *Engine) RemoveOldImages(_ context.Context, keep, ids []string) (notFoun
 	}
 	e.oldImages = slices.DeleteFunc(e.oldImages, asked)
 	return notFound, nil
+}
+
+// PullImage does nothing but what During set for it, by "PullImage " and the
+// image.
+func (e *Engine) PullImage(ctx context.Context, image string) error {
+	return e.call(ctx, "PullImage "+image)
+}
+
+// SetImageDigests has digests be what ImageDigests returns.
+func (e *Engine) SetImageDigests(digests map[string][]string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.imageDigests = digests
+}
+
+// ImageDigests returns what SetImageDigests set, and records no call.
+func (e *Engine) ImageDigests(context.Context) (map[string][]string, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return maps.Clone(e.imageDigests), nil
 }
 
 // PullClusterImagesFrom keeps addr, and records no call.

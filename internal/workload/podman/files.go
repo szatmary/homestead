@@ -55,9 +55,12 @@ func unitName(name string) string { return filePrefix + name + ".service" }
 const (
 	// groupNetworkPrefix begins the name of each group's network.
 	groupNetworkPrefix = "homestead-group-"
+	// containerPrefix begins the name of each container in Podman, up to its
+	// own name: Quadlet names a container "systemd-" and its unit.
+	containerPrefix = "systemd-" + filePrefix
 	// networkOfPrefix is Network= of a container that uses another's, up to
-	// that one's name: Quadlet names a container "systemd-" and its unit.
-	networkOfPrefix = "container:systemd-" + filePrefix
+	// that one's name.
+	networkOfPrefix = "container:" + containerPrefix
 )
 
 // storageUnitName is the storage-client's unit in the account's manager: its
@@ -232,7 +235,7 @@ func render(s workload.Spec, binary, dataDir, runDir string, devs []string, h ui
 		file = quadlet.WithLine(file, "Unit", "After", storageUnitName)
 	}
 	if s.Group != "" {
-		file = quadlet.WithLine(file, "Service", "ExecStartPre", "/usr/bin/podman rm --force --depend --ignore systemd-"+filePrefix+name)
+		file = quadlet.WithLine(file, "Service", "ExecStartPre", "/usr/bin/podman rm --force --depend --ignore "+containerPrefix+name)
 	}
 	switch {
 	case s.NetworkOf != "":

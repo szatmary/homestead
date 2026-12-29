@@ -202,8 +202,10 @@ func (s imagesService) others(images []*pb.Image) ([]*pb.OtherImage, error) {
 	return others, nil
 }
 
-// imageUsers returns the names of the containers whose definitions name each
-// image, by its canonical reference (registry.Canonical).
+// imageUsers returns the names of the containers that use each image, by its
+// canonical reference (registry.Canonical): the one a container's definition
+// names, and, if an update pinned the container, the one it runs and the one
+// it can go back to.
 func (s imagesService) imageUsers() (map[string][]string, error) {
 	all, err := records.Workloads(s.node.Store())
 	if err != nil {
@@ -211,13 +213,34 @@ func (s imagesService) imageUsers() (map[string][]string, error) {
 	}
 	users := map[string][]string{}
 	for _, w := range all {
-		ref, err := registry.Canonical(w.Image)
+		refs, err := canonicalImages(w, w.Image, w.RunImage(), w.PreviousImage())
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range refs {
+			users[ref] = append(users[ref], w.Name)
+		}
+	}
+	return users, nil
+}
+
+// canonicalImages returns the canonical references (registry.Canonical) of
+// images, which are w's, each once; an empty one is none.
+func canonicalImages(w records.Workload, images ...string) ([]string, error) {
+	var refs []string
+	for _, image := range images {
+		if image == "" {
+			continue
+		}
+		ref, err := registry.Canonical(image)
 		if err != nil {
 			return nil, fmt.Errorf("api: the container %s: %w", w.Name, err)
 		}
-		users[ref] = append(users[ref], w.Name)
+		if !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
 	}
-	return users, nil
+	return refs, nil
 }
 
 // recipeNames returns the names of the recipes, sorted.
