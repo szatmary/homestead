@@ -52,7 +52,7 @@ var containerfiles = []string{"Containerfile", "Dockerfile"}
 
 // Resolve returns the commit that ref, a full ref name or a commit's hash,
 // names in the repository name, and the platforms of its .homestead file:
-// nil if it has none. ErrNoRecipe, ErrNoCommit, and a ContentError for a
+// nil if it has none. ErrNoRecipe, ErrNoCommit, naming a git tag there isn't, and a ContentError for a
 // .homestead file it can't read.
 func (r *Repos) Resolve(name, ref string) (commit string, platforms []string, err error) {
 	err = r.read(name, func(st *filesystem.Storage) error {
@@ -60,6 +60,9 @@ func (r *Repos) Resolve(name, ref string) (commit string, platforms []string, er
 		if strings.HasPrefix(ref, "refs/") {
 			named, err := st.Reference(plumbing.ReferenceName(ref))
 			if errors.Is(err, plumbing.ErrReferenceNotFound) {
+				if tag, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
+					return fmt.Errorf("no git tag %s: %w", tag, ErrNoCommit)
+				}
 				return ErrNoCommit
 			}
 			if err != nil {
