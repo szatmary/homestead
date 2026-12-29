@@ -163,9 +163,23 @@ type buildLogOut struct {
 }
 
 func (s *server) buildLog(ctx context.Context, in buildLogIn) (buildLogOut, error) {
-	return s.followBuild(ctx, in.Name, in.Lines, s.logWait, func(ctx context.Context) (buildStream, error) {
+	count, err := lineCount(in.Lines)
+	if err != nil {
+		return buildLogOut{}, err
+	}
+	output, build, err := follow(ctx, s.logWait, func(ctx context.Context) (buildStream, error) {
 		return s.recipes.Log(ctx, &pb.RecipesServiceLogRequest{Name: in.Name})
 	})
+	if err != nil {
+		return buildLogOut{}, err
+	}
+	ended := build != nil
+	if !ended {
+		if build, err = s.lastBuild(ctx, in.Name); err != nil {
+			return buildLogOut{}, err
+		}
+	}
+	return buildLogOf(build, output, count, ended), nil
 }
 
 // buildStream is the calling end of a call that follows a build:
@@ -175,38 +189,22 @@ type buildStream interface {
 	Close() error
 }
 
-// followBuild follows the build of the recipe name that open's call
-// follows, until it ends or for wait, and returns how it stands and the last
-// lines of its output, 0 for the default number. A build that still runs
-// then goes on.
-func (s *server) followBuild(ctx context.Context, name string, lines int, wait time.Duration, open func(context.Context) (buildStream, error)) (buildLogOut, error) {
-	count, err := lineCount(lines)
-	if err != nil {
-		return buildLogOut{}, err
-	}
-	output, build, err := follow(ctx, wait, open)
-	if err != nil {
-		return buildLogOut{}, err
-	}
-	came := build != nil // all of the output did
-	if !came {
-		if build, err = s.lastBuild(ctx, name); err != nil {
-			return buildLogOut{}, err
-		}
-	}
+// buildLogOf returns build and the last count lines of output, what follow
+// gave of its output: all of it, if follow saw the build end.
+func buildLogOf(build *pb.RecipeBuild, output []byte, count int, ended bool) buildLogOut {
 	all := outputLines(output)
 	all = all[max(0, len(all)-count):]
 	left := room(resultLimit)
 	out := buildLogOut{Build: buildRowOf(build), Note: readNote, Lines: fitNewest(&left, all)}
 	out.Truncated = shortened("newest", len(out.Lines), len(all), "lines")
-	if !came && build.GetState() != pb.RecipeBuild_STATE_RUNNING {
+	if !ended && build.GetState() != pb.RecipeBuild_STATE_RUNNING {
 		// It ended as the wait did, or its output is slow to come.
 		out.Truncated = "The last of the output didn't come in time: call build_log again."
 	}
-	return out, nil
+	return out
 }
 
-// lastBuild returns the last build of the recipe name, which has one.
+// lastBuild returns the last build of the recipe name; none is an error.
 func (s *server) lastBuild(ctx context.Context, name string) (*pb.RecipeBuild, error) {
 	resp, err := s.recipes.List(ctx, &pb.RecipesServiceListRequest{})
 	if err != nil {
@@ -217,7 +215,7 @@ func (s *server) lastBuild(ctx context.Context, name string) (*pb.RecipeBuild, e
 			return r.GetLastBuild(), nil
 		}
 	}
-	return nil, fmt.Errorf("the build of %s hasn't answered yet: try again", name)
+	return nil, fmt.Errorf("the cluster shows no build of %s yet", name)
 }
 
 // errWaited is why follow ends a call after its wait.

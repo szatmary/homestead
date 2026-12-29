@@ -157,11 +157,8 @@ func (s *server) getContainer(ctx context.Context, in containerIn) (getContainer
 		Nodes:     onNodeRows(w),
 		Unplaced:  unplacedRows(w),
 		ImageNote: imageNote(w),
-		Ignored:   []string{},
+		Ignored:   messages(w.GetIgnored()),
 		Copies:    []copyRow{},
-	}
-	for _, p := range w.GetIgnored() {
-		out.Ignored = append(out.Ignored, cleanLine(p.GetMessage()))
 	}
 	for _, c := range w.GetClusterCopies() {
 		out.Copies = append(out.Copies, copyRow{Folder: c.GetFolder(), Node: c.GetNodeName(), State: enumword.Plain(c.GetState())})
@@ -223,6 +220,15 @@ func problemRows(problems []*pb.WorkloadProblem) []problemRow {
 		rows[i] = problemRow{p.GetLine(), cleanLine(p.GetMessage())}
 	}
 	return rows
+}
+
+// messages returns what each of problems says, without its line.
+func messages(problems []*pb.WorkloadProblem) []string {
+	says := make([]string, len(problems))
+	for i, p := range problems {
+		says[i] = cleanLine(p.GetMessage())
+	}
+	return says
 }
 
 func (s *server) checkContainerFile(ctx context.Context, in fileIn) (checkFileOut, error) {

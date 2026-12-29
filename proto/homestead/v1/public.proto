@@ -1552,8 +1552,9 @@ service RecipesService {
   rpc Log(RecipesServiceLogRequest) returns (stream BuildEvent);
   // Build builds main, or a git tag, of a recipe, fetching it first if it is
   // from elsewhere, and follows the build as Log does. It waits for the
-  // recipe's builds already queued. A caller that goes away doesn't stop
-  // the build. An unknown git tag of a hosted recipe is NotFound; one of a
+  // recipe's builds already queued. Its first message is queued, sent as soon
+  // as the build is: a caller that goes away before may have no build, and
+  // one that goes away after doesn't stop it. An unknown git tag of a hosted recipe is NotFound; one of a
   // recipe from elsewhere fails the build. Access: write.
   rpc Build(RecipesServiceBuildRequest) returns (stream BuildEvent);
   // SetSource has a recipe fetched from the git server at url, or, with no
@@ -1672,6 +1673,7 @@ message BuildEvent {
   oneof event {
     bytes output = 1; // what the build wrote next
     RecipeBuild build = 2; // the last message: the build as it ended
+    RecipeBuild queued = 3; // the first message of Build, and never one of Log: the build is queued, and goes on without its caller
   }
 }
 

@@ -48,6 +48,8 @@ type stubCluster struct {
 	build    []*pb.BuildEvent
 	building bool  // Log sends build, and then waits for the caller to go away
 	err      error // what every call fails with, if anything
+
+	writes stubWrites
 }
 
 // The services share the names of methods, so each has a type of its own.
@@ -103,7 +105,10 @@ func (s stubWorkloads) FieldsFromFile(_ context.Context, req *pb.WorkloadsServic
 	}
 	resp := &pb.WorkloadsServiceFieldsFromFileResponse{Fields: &pb.WorkloadFields{Image: fields.Image}, Ignored: messages(quadlet.Ignored(file)), LeftOut: messages(leftOut), File: string(file)}
 	for _, e := range fields.Environment {
-		resp.Fields.Environment = append(resp.Fields.Environment, &pb.WorkloadEnv{Key: e.Key, Value: e.Value})
+		resp.Fields.Environment = append(resp.Fields.Environment, &pb.WorkloadEnv{Key: e.Key, Value: e.Value, Secret: e.Secret})
+	}
+	for _, f := range fields.SecretFiles {
+		resp.Fields.SecretFiles = append(resp.Fields.SecretFiles, &pb.WorkloadSecretFile{Path: f.Path, Secret: f.Secret, Mode: f.Mode})
 	}
 	for _, f := range settings {
 		resp.FileOnly = append(resp.FileOnly, &pb.WorkloadSetting{Line: uint32(f.Line), Section: f.Section, Key: f.Key, Value: f.Value})
@@ -169,9 +174,10 @@ func (s *stubCluster) handler() http.Handler {
 	pbconnect.RegisterSecretsServiceHandler(rpc, stubSecrets{stubCluster: s})
 	pbconnect.RegisterImagesServiceHandler(rpc, stubImages{stubCluster: s})
 	pbconnect.RegisterRecipesServiceHandler(rpc, stubRecipes{stubCluster: s})
+	pbconnect.RegisterNetworkFoldersServiceHandler(rpc, stubFolders{stubCluster: s})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
-	return mux
+	return s.writes.recorded(mux)
 }
 
 // serve serves h on a loopback port until the test ends, and returns its
@@ -187,12 +193,12 @@ func serve(t *testing.T, h http.Handler) string {
 type session struct{ *mcp.ClientSession }
 
 // connected returns a session with a server that offers the tools of access
-// over s's API. Its build_log waits for wait.
+// over s's API. Its build_log and build_recipe wait for wait.
 func (s *stubCluster) connected(t *testing.T, access Access, wait time.Duration) session {
 	t.Helper()
 	conn := connect.NewClient(connecthttp.NewTransport(http.DefaultClient, serve(t, s.handler())))
 	toServer, toClient := mcp.NewInMemoryTransports()
-	ss, err := newServer(conn, "v0.0.0-test", access, wait).Connect(t.Context(), toServer, nil)
+	ss, err := newServer(conn, "v0.0.0-test", access, wait, wait).Connect(t.Context(), toServer, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,6 +55,15 @@ func (s *server) allNodes(ctx context.Context) ([]*pb.Node, error) {
 	return resp.GetNodes(), err
 }
 
+// node returns the node whose name or ID is nameOrID.
+func (s *server) node(ctx context.Context, nameOrID string) (*pb.Node, error) {
+	nodes, err := s.allNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return pick("node", nodes, nameOrID)
+}
+
 // view returns every container and network folder.
 func (s *server) view(ctx context.Context) (*pb.WorkloadsView, error) {
 	resp, err := s.workloads.List(ctx, &pb.WorkloadsServiceListRequest{})

@@ -3010,8 +3010,9 @@ type RecipesServiceClient interface {
 	Log(context.Context, *v1.RecipesServiceLogRequest) (RecipesServiceLogClientStream, error)
 	// Build builds main, or a git tag, of a recipe, fetching it first if it is
 	// from elsewhere, and follows the build as Log does. It waits for the
-	// recipe's builds already queued. A caller that goes away doesn't stop
-	// the build. An unknown git tag of a hosted recipe is NotFound; one of a
+	// recipe's builds already queued. Its first message is queued, sent as soon
+	// as the build is: a caller that goes away before may have no build, and
+	// one that goes away after doesn't stop it. An unknown git tag of a hosted recipe is NotFound; one of a
 	// recipe from elsewhere fails the build. Access: write.
 	Build(context.Context, *v1.RecipesServiceBuildRequest) (RecipesServiceBuildClientStream, error)
 	// SetSource has a recipe fetched from the git server at url, or, with no
@@ -3109,8 +3110,9 @@ type RecipesServiceHandler interface {
 	Log(context.Context, *v1.RecipesServiceLogRequest, RecipesServiceLogServerStream) error
 	// Build builds main, or a git tag, of a recipe, fetching it first if it is
 	// from elsewhere, and follows the build as Log does. It waits for the
-	// recipe's builds already queued. A caller that goes away doesn't stop
-	// the build. An unknown git tag of a hosted recipe is NotFound; one of a
+	// recipe's builds already queued. Its first message is queued, sent as soon
+	// as the build is: a caller that goes away before may have no build, and
+	// one that goes away after doesn't stop it. An unknown git tag of a hosted recipe is NotFound; one of a
 	// recipe from elsewhere fails the build. Access: write.
 	Build(context.Context, *v1.RecipesServiceBuildRequest, RecipesServiceBuildServerStream) error
 	// SetSource has a recipe fetched from the git server at url, or, with no

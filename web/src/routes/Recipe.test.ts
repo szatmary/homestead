@@ -14,9 +14,10 @@ function renderRecipe(recipes: FixtureOverrides["recipes"] = {}, images: Fixture
 
 const button = () => screen.findByRole("button", { name: "Build and deploy" });
 
-// A Build that ends as built, or not, after writing one line.
+// A Build that is queued, and ends as built, or not, after writing one line.
 function builds(state: RecipeBuild_State, error = "") {
   return async function* () {
+    yield { event: { case: "queued" as const, value: create(RecipeBuildSchema, { state: RecipeBuild_State.RUNNING }) } };
     yield { event: { case: "output" as const, value: new TextEncoder().encode("STEP 2/2: COPY\n") } };
     yield {
       event: { case: "build" as const, value: create(RecipeBuildSchema, { tag: "abc1234", state, error }) },

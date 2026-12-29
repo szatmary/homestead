@@ -8995,6 +8995,7 @@ type BuildEvent struct {
 	//
 	//	*BuildEvent_Output
 	//	*BuildEvent_Build
+	//	*BuildEvent_Queued
 	Event         isBuildEvent_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -9055,6 +9056,15 @@ func (x *BuildEvent) GetBuild() *RecipeBuild {
 	return nil
 }
 
+func (x *BuildEvent) GetQueued() *RecipeBuild {
+	if x != nil {
+		if x, ok := x.Event.(*BuildEvent_Queued); ok {
+			return x.Queued
+		}
+	}
+	return nil
+}
+
 type isBuildEvent_Event interface {
 	isBuildEvent_Event()
 }
@@ -9067,9 +9077,15 @@ type BuildEvent_Build struct {
 	Build *RecipeBuild `protobuf:"bytes,2,opt,name=build,proto3,oneof"` // the last message: the build as it ended
 }
 
+type BuildEvent_Queued struct {
+	Queued *RecipeBuild `protobuf:"bytes,3,opt,name=queued,proto3,oneof"` // the first message of Build, and never one of Log: the build is queued, and goes on without its caller
+}
+
 func (*BuildEvent_Output) isBuildEvent_Event() {}
 
 func (*BuildEvent_Build) isBuildEvent_Event() {}
+
+func (*BuildEvent_Queued) isBuildEvent_Event() {}
 
 type RecipesServiceSetSourceRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -9896,11 +9912,12 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"I\n" +
 	"\x1aRecipesServiceBuildRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x17\n" +
-	"\agit_tag\x18\x02 \x01(\tR\x06gitTag\"b\n" +
+	"\agit_tag\x18\x02 \x01(\tR\x06gitTag\"\x97\x01\n" +
 	"\n" +
 	"BuildEvent\x12\x18\n" +
 	"\x06output\x18\x01 \x01(\fH\x00R\x06output\x121\n" +
-	"\x05build\x18\x02 \x01(\v2\x19.homestead.v1.RecipeBuildH\x00R\x05buildB\a\n" +
+	"\x05build\x18\x02 \x01(\v2\x19.homestead.v1.RecipeBuildH\x00R\x05build\x123\n" +
+	"\x06queued\x18\x03 \x01(\v2\x19.homestead.v1.RecipeBuildH\x00R\x06queuedB\a\n" +
 	"\x05event\"^\n" +
 	"\x1eRecipesServiceSetSourceRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
@@ -10297,127 +10314,128 @@ var file_homestead_v1_public_proto_depIdxs = []int32{
 	166, // 102: homestead.v1.RecipeCommit.time:type_name -> google.protobuf.Timestamp
 	152, // 103: homestead.v1.RecipesServiceCommitsResponse.commits:type_name -> homestead.v1.RecipeCommit
 	141, // 104: homestead.v1.BuildEvent.build:type_name -> homestead.v1.RecipeBuild
-	3,   // 105: homestead.v1.SetupService.Status:input_type -> homestead.v1.SetupServiceStatusRequest
-	5,   // 106: homestead.v1.SetupService.Complete:input_type -> homestead.v1.SetupServiceCompleteRequest
-	7,   // 107: homestead.v1.AuthService.Login:input_type -> homestead.v1.AuthServiceLoginRequest
-	9,   // 108: homestead.v1.AuthService.Logout:input_type -> homestead.v1.AuthServiceLogoutRequest
-	11,  // 109: homestead.v1.AuthService.ChangePassword:input_type -> homestead.v1.AuthServiceChangePasswordRequest
-	14,  // 110: homestead.v1.TokenService.Create:input_type -> homestead.v1.TokenServiceCreateRequest
-	16,  // 111: homestead.v1.TokenService.List:input_type -> homestead.v1.TokenServiceListRequest
-	18,  // 112: homestead.v1.TokenService.Revoke:input_type -> homestead.v1.TokenServiceRevokeRequest
-	20,  // 113: homestead.v1.SettingsService.Get:input_type -> homestead.v1.SettingsServiceGetRequest
-	22,  // 114: homestead.v1.SettingsService.Set:input_type -> homestead.v1.SettingsServiceSetRequest
-	25,  // 115: homestead.v1.SSHKeyService.Add:input_type -> homestead.v1.SSHKeyServiceAddRequest
-	27,  // 116: homestead.v1.SSHKeyService.List:input_type -> homestead.v1.SSHKeyServiceListRequest
-	29,  // 117: homestead.v1.SSHKeyService.Remove:input_type -> homestead.v1.SSHKeyServiceRemoveRequest
-	31,  // 118: homestead.v1.ClusterService.Info:input_type -> homestead.v1.ClusterServiceInfoRequest
-	43,  // 119: homestead.v1.NodesService.List:input_type -> homestead.v1.NodesServiceListRequest
-	45,  // 120: homestead.v1.NodesService.Get:input_type -> homestead.v1.NodesServiceGetRequest
-	47,  // 121: homestead.v1.NodesService.Watch:input_type -> homestead.v1.NodesServiceWatchRequest
-	54,  // 122: homestead.v1.NodesService.History:input_type -> homestead.v1.NodesServiceHistoryRequest
-	56,  // 123: homestead.v1.NodesService.Approve:input_type -> homestead.v1.NodesServiceApproveRequest
-	58,  // 124: homestead.v1.NodesService.Reject:input_type -> homestead.v1.NodesServiceRejectRequest
-	61,  // 125: homestead.v1.NodesService.Remove:input_type -> homestead.v1.NodesServiceRemoveRequest
-	63,  // 126: homestead.v1.NodesService.Update:input_type -> homestead.v1.NodesServiceUpdateRequest
-	65,  // 127: homestead.v1.NodesService.ShareDevice:input_type -> homestead.v1.NodesServiceShareDeviceRequest
-	67,  // 128: homestead.v1.NodesService.UnshareDevice:input_type -> homestead.v1.NodesServiceUnshareDeviceRequest
-	69,  // 129: homestead.v1.SecretsService.Set:input_type -> homestead.v1.SecretsServiceSetRequest
-	71,  // 130: homestead.v1.SecretsService.Delete:input_type -> homestead.v1.SecretsServiceDeleteRequest
-	73,  // 131: homestead.v1.SecretsService.ListNames:input_type -> homestead.v1.SecretsServiceListNamesRequest
-	78,  // 132: homestead.v1.NetworkFoldersService.Save:input_type -> homestead.v1.NetworkFoldersServiceSaveRequest
-	80,  // 133: homestead.v1.NetworkFoldersService.Remove:input_type -> homestead.v1.NetworkFoldersServiceRemoveRequest
-	75,  // 134: homestead.v1.NetworkFoldersService.Browse:input_type -> homestead.v1.NetworkFoldersServiceBrowseRequest
-	84,  // 135: homestead.v1.ImagesService.List:input_type -> homestead.v1.ImagesServiceListRequest
-	86,  // 136: homestead.v1.ImagesService.Remove:input_type -> homestead.v1.ImagesServiceRemoveRequest
-	90,  // 137: homestead.v1.ImagesService.ListOld:input_type -> homestead.v1.ImagesServiceListOldRequest
-	92,  // 138: homestead.v1.ImagesService.RemoveOld:input_type -> homestead.v1.ImagesServiceRemoveOldRequest
-	94,  // 139: homestead.v1.ImagesService.RemoveOldTags:input_type -> homestead.v1.ImagesServiceRemoveOldTagsRequest
-	115, // 140: homestead.v1.WorkloadsService.Create:input_type -> homestead.v1.WorkloadsServiceCreateRequest
-	117, // 141: homestead.v1.WorkloadsService.Update:input_type -> homestead.v1.WorkloadsServiceUpdateRequest
-	119, // 142: homestead.v1.WorkloadsService.Remove:input_type -> homestead.v1.WorkloadsServiceRemoveRequest
-	121, // 143: homestead.v1.WorkloadsService.Stop:input_type -> homestead.v1.WorkloadsServiceStopRequest
-	123, // 144: homestead.v1.WorkloadsService.Start:input_type -> homestead.v1.WorkloadsServiceStartRequest
-	125, // 145: homestead.v1.WorkloadsService.Restart:input_type -> homestead.v1.WorkloadsServiceRestartRequest
-	127, // 146: homestead.v1.WorkloadsService.Move:input_type -> homestead.v1.WorkloadsServiceMoveRequest
-	129, // 147: homestead.v1.WorkloadsService.FieldsFromFile:input_type -> homestead.v1.WorkloadsServiceFieldsFromFileRequest
-	131, // 148: homestead.v1.WorkloadsService.FileFromFields:input_type -> homestead.v1.WorkloadsServiceFileFromFieldsRequest
-	133, // 149: homestead.v1.WorkloadsService.ImageFolders:input_type -> homestead.v1.WorkloadsServiceImageFoldersRequest
-	135, // 150: homestead.v1.WorkloadsService.List:input_type -> homestead.v1.WorkloadsServiceListRequest
-	137, // 151: homestead.v1.WorkloadsService.Watch:input_type -> homestead.v1.WorkloadsServiceWatchRequest
-	139, // 152: homestead.v1.WorkloadsService.Logs:input_type -> homestead.v1.WorkloadsServiceLogsRequest
-	145, // 153: homestead.v1.RecipesService.List:input_type -> homestead.v1.RecipesServiceListRequest
-	148, // 154: homestead.v1.RecipesService.Files:input_type -> homestead.v1.RecipesServiceFilesRequest
-	150, // 155: homestead.v1.RecipesService.File:input_type -> homestead.v1.RecipesServiceFileRequest
-	153, // 156: homestead.v1.RecipesService.Commits:input_type -> homestead.v1.RecipesServiceCommitsRequest
-	155, // 157: homestead.v1.RecipesService.Log:input_type -> homestead.v1.RecipesServiceLogRequest
-	156, // 158: homestead.v1.RecipesService.Build:input_type -> homestead.v1.RecipesServiceBuildRequest
-	158, // 159: homestead.v1.RecipesService.SetSource:input_type -> homestead.v1.RecipesServiceSetSourceRequest
-	160, // 160: homestead.v1.RecipesService.Cancel:input_type -> homestead.v1.RecipesServiceCancelRequest
-	162, // 161: homestead.v1.RecipesService.Delete:input_type -> homestead.v1.RecipesServiceDeleteRequest
-	142, // 162: homestead.v1.RecipesService.Deploy:input_type -> homestead.v1.RecipesServiceDeployRequest
-	4,   // 163: homestead.v1.SetupService.Status:output_type -> homestead.v1.SetupServiceStatusResponse
-	6,   // 164: homestead.v1.SetupService.Complete:output_type -> homestead.v1.SetupServiceCompleteResponse
-	8,   // 165: homestead.v1.AuthService.Login:output_type -> homestead.v1.AuthServiceLoginResponse
-	10,  // 166: homestead.v1.AuthService.Logout:output_type -> homestead.v1.AuthServiceLogoutResponse
-	12,  // 167: homestead.v1.AuthService.ChangePassword:output_type -> homestead.v1.AuthServiceChangePasswordResponse
-	15,  // 168: homestead.v1.TokenService.Create:output_type -> homestead.v1.TokenServiceCreateResponse
-	17,  // 169: homestead.v1.TokenService.List:output_type -> homestead.v1.TokenServiceListResponse
-	19,  // 170: homestead.v1.TokenService.Revoke:output_type -> homestead.v1.TokenServiceRevokeResponse
-	21,  // 171: homestead.v1.SettingsService.Get:output_type -> homestead.v1.SettingsServiceGetResponse
-	23,  // 172: homestead.v1.SettingsService.Set:output_type -> homestead.v1.SettingsServiceSetResponse
-	26,  // 173: homestead.v1.SSHKeyService.Add:output_type -> homestead.v1.SSHKeyServiceAddResponse
-	28,  // 174: homestead.v1.SSHKeyService.List:output_type -> homestead.v1.SSHKeyServiceListResponse
-	30,  // 175: homestead.v1.SSHKeyService.Remove:output_type -> homestead.v1.SSHKeyServiceRemoveResponse
-	32,  // 176: homestead.v1.ClusterService.Info:output_type -> homestead.v1.ClusterServiceInfoResponse
-	44,  // 177: homestead.v1.NodesService.List:output_type -> homestead.v1.NodesServiceListResponse
-	46,  // 178: homestead.v1.NodesService.Get:output_type -> homestead.v1.NodesServiceGetResponse
-	48,  // 179: homestead.v1.NodesService.Watch:output_type -> homestead.v1.NodesServiceWatchResponse
-	55,  // 180: homestead.v1.NodesService.History:output_type -> homestead.v1.NodesServiceHistoryResponse
-	57,  // 181: homestead.v1.NodesService.Approve:output_type -> homestead.v1.NodesServiceApproveResponse
-	59,  // 182: homestead.v1.NodesService.Reject:output_type -> homestead.v1.NodesServiceRejectResponse
-	62,  // 183: homestead.v1.NodesService.Remove:output_type -> homestead.v1.NodesServiceRemoveResponse
-	64,  // 184: homestead.v1.NodesService.Update:output_type -> homestead.v1.NodesServiceUpdateResponse
-	66,  // 185: homestead.v1.NodesService.ShareDevice:output_type -> homestead.v1.NodesServiceShareDeviceResponse
-	68,  // 186: homestead.v1.NodesService.UnshareDevice:output_type -> homestead.v1.NodesServiceUnshareDeviceResponse
-	70,  // 187: homestead.v1.SecretsService.Set:output_type -> homestead.v1.SecretsServiceSetResponse
-	72,  // 188: homestead.v1.SecretsService.Delete:output_type -> homestead.v1.SecretsServiceDeleteResponse
-	74,  // 189: homestead.v1.SecretsService.ListNames:output_type -> homestead.v1.SecretsServiceListNamesResponse
-	79,  // 190: homestead.v1.NetworkFoldersService.Save:output_type -> homestead.v1.NetworkFoldersServiceSaveResponse
-	81,  // 191: homestead.v1.NetworkFoldersService.Remove:output_type -> homestead.v1.NetworkFoldersServiceRemoveResponse
-	76,  // 192: homestead.v1.NetworkFoldersService.Browse:output_type -> homestead.v1.NetworkFoldersServiceBrowseResponse
-	85,  // 193: homestead.v1.ImagesService.List:output_type -> homestead.v1.ImagesServiceListResponse
-	87,  // 194: homestead.v1.ImagesService.Remove:output_type -> homestead.v1.ImagesServiceRemoveResponse
-	91,  // 195: homestead.v1.ImagesService.ListOld:output_type -> homestead.v1.ImagesServiceListOldResponse
-	93,  // 196: homestead.v1.ImagesService.RemoveOld:output_type -> homestead.v1.ImagesServiceRemoveOldResponse
-	95,  // 197: homestead.v1.ImagesService.RemoveOldTags:output_type -> homestead.v1.ImagesServiceRemoveOldTagsResponse
-	116, // 198: homestead.v1.WorkloadsService.Create:output_type -> homestead.v1.WorkloadsServiceCreateResponse
-	118, // 199: homestead.v1.WorkloadsService.Update:output_type -> homestead.v1.WorkloadsServiceUpdateResponse
-	120, // 200: homestead.v1.WorkloadsService.Remove:output_type -> homestead.v1.WorkloadsServiceRemoveResponse
-	122, // 201: homestead.v1.WorkloadsService.Stop:output_type -> homestead.v1.WorkloadsServiceStopResponse
-	124, // 202: homestead.v1.WorkloadsService.Start:output_type -> homestead.v1.WorkloadsServiceStartResponse
-	126, // 203: homestead.v1.WorkloadsService.Restart:output_type -> homestead.v1.WorkloadsServiceRestartResponse
-	128, // 204: homestead.v1.WorkloadsService.Move:output_type -> homestead.v1.WorkloadsServiceMoveResponse
-	130, // 205: homestead.v1.WorkloadsService.FieldsFromFile:output_type -> homestead.v1.WorkloadsServiceFieldsFromFileResponse
-	132, // 206: homestead.v1.WorkloadsService.FileFromFields:output_type -> homestead.v1.WorkloadsServiceFileFromFieldsResponse
-	134, // 207: homestead.v1.WorkloadsService.ImageFolders:output_type -> homestead.v1.WorkloadsServiceImageFoldersResponse
-	136, // 208: homestead.v1.WorkloadsService.List:output_type -> homestead.v1.WorkloadsServiceListResponse
-	138, // 209: homestead.v1.WorkloadsService.Watch:output_type -> homestead.v1.WorkloadsServiceWatchResponse
-	140, // 210: homestead.v1.WorkloadsService.Logs:output_type -> homestead.v1.WorkloadsServiceLogsResponse
-	146, // 211: homestead.v1.RecipesService.List:output_type -> homestead.v1.RecipesServiceListResponse
-	149, // 212: homestead.v1.RecipesService.Files:output_type -> homestead.v1.RecipesServiceFilesResponse
-	151, // 213: homestead.v1.RecipesService.File:output_type -> homestead.v1.RecipesServiceFileResponse
-	154, // 214: homestead.v1.RecipesService.Commits:output_type -> homestead.v1.RecipesServiceCommitsResponse
-	157, // 215: homestead.v1.RecipesService.Log:output_type -> homestead.v1.BuildEvent
-	157, // 216: homestead.v1.RecipesService.Build:output_type -> homestead.v1.BuildEvent
-	159, // 217: homestead.v1.RecipesService.SetSource:output_type -> homestead.v1.RecipesServiceSetSourceResponse
-	161, // 218: homestead.v1.RecipesService.Cancel:output_type -> homestead.v1.RecipesServiceCancelResponse
-	163, // 219: homestead.v1.RecipesService.Delete:output_type -> homestead.v1.RecipesServiceDeleteResponse
-	143, // 220: homestead.v1.RecipesService.Deploy:output_type -> homestead.v1.RecipesServiceDeployResponse
-	163, // [163:221] is the sub-list for method output_type
-	105, // [105:163] is the sub-list for method input_type
-	105, // [105:105] is the sub-list for extension type_name
-	105, // [105:105] is the sub-list for extension extendee
-	0,   // [0:105] is the sub-list for field type_name
+	141, // 105: homestead.v1.BuildEvent.queued:type_name -> homestead.v1.RecipeBuild
+	3,   // 106: homestead.v1.SetupService.Status:input_type -> homestead.v1.SetupServiceStatusRequest
+	5,   // 107: homestead.v1.SetupService.Complete:input_type -> homestead.v1.SetupServiceCompleteRequest
+	7,   // 108: homestead.v1.AuthService.Login:input_type -> homestead.v1.AuthServiceLoginRequest
+	9,   // 109: homestead.v1.AuthService.Logout:input_type -> homestead.v1.AuthServiceLogoutRequest
+	11,  // 110: homestead.v1.AuthService.ChangePassword:input_type -> homestead.v1.AuthServiceChangePasswordRequest
+	14,  // 111: homestead.v1.TokenService.Create:input_type -> homestead.v1.TokenServiceCreateRequest
+	16,  // 112: homestead.v1.TokenService.List:input_type -> homestead.v1.TokenServiceListRequest
+	18,  // 113: homestead.v1.TokenService.Revoke:input_type -> homestead.v1.TokenServiceRevokeRequest
+	20,  // 114: homestead.v1.SettingsService.Get:input_type -> homestead.v1.SettingsServiceGetRequest
+	22,  // 115: homestead.v1.SettingsService.Set:input_type -> homestead.v1.SettingsServiceSetRequest
+	25,  // 116: homestead.v1.SSHKeyService.Add:input_type -> homestead.v1.SSHKeyServiceAddRequest
+	27,  // 117: homestead.v1.SSHKeyService.List:input_type -> homestead.v1.SSHKeyServiceListRequest
+	29,  // 118: homestead.v1.SSHKeyService.Remove:input_type -> homestead.v1.SSHKeyServiceRemoveRequest
+	31,  // 119: homestead.v1.ClusterService.Info:input_type -> homestead.v1.ClusterServiceInfoRequest
+	43,  // 120: homestead.v1.NodesService.List:input_type -> homestead.v1.NodesServiceListRequest
+	45,  // 121: homestead.v1.NodesService.Get:input_type -> homestead.v1.NodesServiceGetRequest
+	47,  // 122: homestead.v1.NodesService.Watch:input_type -> homestead.v1.NodesServiceWatchRequest
+	54,  // 123: homestead.v1.NodesService.History:input_type -> homestead.v1.NodesServiceHistoryRequest
+	56,  // 124: homestead.v1.NodesService.Approve:input_type -> homestead.v1.NodesServiceApproveRequest
+	58,  // 125: homestead.v1.NodesService.Reject:input_type -> homestead.v1.NodesServiceRejectRequest
+	61,  // 126: homestead.v1.NodesService.Remove:input_type -> homestead.v1.NodesServiceRemoveRequest
+	63,  // 127: homestead.v1.NodesService.Update:input_type -> homestead.v1.NodesServiceUpdateRequest
+	65,  // 128: homestead.v1.NodesService.ShareDevice:input_type -> homestead.v1.NodesServiceShareDeviceRequest
+	67,  // 129: homestead.v1.NodesService.UnshareDevice:input_type -> homestead.v1.NodesServiceUnshareDeviceRequest
+	69,  // 130: homestead.v1.SecretsService.Set:input_type -> homestead.v1.SecretsServiceSetRequest
+	71,  // 131: homestead.v1.SecretsService.Delete:input_type -> homestead.v1.SecretsServiceDeleteRequest
+	73,  // 132: homestead.v1.SecretsService.ListNames:input_type -> homestead.v1.SecretsServiceListNamesRequest
+	78,  // 133: homestead.v1.NetworkFoldersService.Save:input_type -> homestead.v1.NetworkFoldersServiceSaveRequest
+	80,  // 134: homestead.v1.NetworkFoldersService.Remove:input_type -> homestead.v1.NetworkFoldersServiceRemoveRequest
+	75,  // 135: homestead.v1.NetworkFoldersService.Browse:input_type -> homestead.v1.NetworkFoldersServiceBrowseRequest
+	84,  // 136: homestead.v1.ImagesService.List:input_type -> homestead.v1.ImagesServiceListRequest
+	86,  // 137: homestead.v1.ImagesService.Remove:input_type -> homestead.v1.ImagesServiceRemoveRequest
+	90,  // 138: homestead.v1.ImagesService.ListOld:input_type -> homestead.v1.ImagesServiceListOldRequest
+	92,  // 139: homestead.v1.ImagesService.RemoveOld:input_type -> homestead.v1.ImagesServiceRemoveOldRequest
+	94,  // 140: homestead.v1.ImagesService.RemoveOldTags:input_type -> homestead.v1.ImagesServiceRemoveOldTagsRequest
+	115, // 141: homestead.v1.WorkloadsService.Create:input_type -> homestead.v1.WorkloadsServiceCreateRequest
+	117, // 142: homestead.v1.WorkloadsService.Update:input_type -> homestead.v1.WorkloadsServiceUpdateRequest
+	119, // 143: homestead.v1.WorkloadsService.Remove:input_type -> homestead.v1.WorkloadsServiceRemoveRequest
+	121, // 144: homestead.v1.WorkloadsService.Stop:input_type -> homestead.v1.WorkloadsServiceStopRequest
+	123, // 145: homestead.v1.WorkloadsService.Start:input_type -> homestead.v1.WorkloadsServiceStartRequest
+	125, // 146: homestead.v1.WorkloadsService.Restart:input_type -> homestead.v1.WorkloadsServiceRestartRequest
+	127, // 147: homestead.v1.WorkloadsService.Move:input_type -> homestead.v1.WorkloadsServiceMoveRequest
+	129, // 148: homestead.v1.WorkloadsService.FieldsFromFile:input_type -> homestead.v1.WorkloadsServiceFieldsFromFileRequest
+	131, // 149: homestead.v1.WorkloadsService.FileFromFields:input_type -> homestead.v1.WorkloadsServiceFileFromFieldsRequest
+	133, // 150: homestead.v1.WorkloadsService.ImageFolders:input_type -> homestead.v1.WorkloadsServiceImageFoldersRequest
+	135, // 151: homestead.v1.WorkloadsService.List:input_type -> homestead.v1.WorkloadsServiceListRequest
+	137, // 152: homestead.v1.WorkloadsService.Watch:input_type -> homestead.v1.WorkloadsServiceWatchRequest
+	139, // 153: homestead.v1.WorkloadsService.Logs:input_type -> homestead.v1.WorkloadsServiceLogsRequest
+	145, // 154: homestead.v1.RecipesService.List:input_type -> homestead.v1.RecipesServiceListRequest
+	148, // 155: homestead.v1.RecipesService.Files:input_type -> homestead.v1.RecipesServiceFilesRequest
+	150, // 156: homestead.v1.RecipesService.File:input_type -> homestead.v1.RecipesServiceFileRequest
+	153, // 157: homestead.v1.RecipesService.Commits:input_type -> homestead.v1.RecipesServiceCommitsRequest
+	155, // 158: homestead.v1.RecipesService.Log:input_type -> homestead.v1.RecipesServiceLogRequest
+	156, // 159: homestead.v1.RecipesService.Build:input_type -> homestead.v1.RecipesServiceBuildRequest
+	158, // 160: homestead.v1.RecipesService.SetSource:input_type -> homestead.v1.RecipesServiceSetSourceRequest
+	160, // 161: homestead.v1.RecipesService.Cancel:input_type -> homestead.v1.RecipesServiceCancelRequest
+	162, // 162: homestead.v1.RecipesService.Delete:input_type -> homestead.v1.RecipesServiceDeleteRequest
+	142, // 163: homestead.v1.RecipesService.Deploy:input_type -> homestead.v1.RecipesServiceDeployRequest
+	4,   // 164: homestead.v1.SetupService.Status:output_type -> homestead.v1.SetupServiceStatusResponse
+	6,   // 165: homestead.v1.SetupService.Complete:output_type -> homestead.v1.SetupServiceCompleteResponse
+	8,   // 166: homestead.v1.AuthService.Login:output_type -> homestead.v1.AuthServiceLoginResponse
+	10,  // 167: homestead.v1.AuthService.Logout:output_type -> homestead.v1.AuthServiceLogoutResponse
+	12,  // 168: homestead.v1.AuthService.ChangePassword:output_type -> homestead.v1.AuthServiceChangePasswordResponse
+	15,  // 169: homestead.v1.TokenService.Create:output_type -> homestead.v1.TokenServiceCreateResponse
+	17,  // 170: homestead.v1.TokenService.List:output_type -> homestead.v1.TokenServiceListResponse
+	19,  // 171: homestead.v1.TokenService.Revoke:output_type -> homestead.v1.TokenServiceRevokeResponse
+	21,  // 172: homestead.v1.SettingsService.Get:output_type -> homestead.v1.SettingsServiceGetResponse
+	23,  // 173: homestead.v1.SettingsService.Set:output_type -> homestead.v1.SettingsServiceSetResponse
+	26,  // 174: homestead.v1.SSHKeyService.Add:output_type -> homestead.v1.SSHKeyServiceAddResponse
+	28,  // 175: homestead.v1.SSHKeyService.List:output_type -> homestead.v1.SSHKeyServiceListResponse
+	30,  // 176: homestead.v1.SSHKeyService.Remove:output_type -> homestead.v1.SSHKeyServiceRemoveResponse
+	32,  // 177: homestead.v1.ClusterService.Info:output_type -> homestead.v1.ClusterServiceInfoResponse
+	44,  // 178: homestead.v1.NodesService.List:output_type -> homestead.v1.NodesServiceListResponse
+	46,  // 179: homestead.v1.NodesService.Get:output_type -> homestead.v1.NodesServiceGetResponse
+	48,  // 180: homestead.v1.NodesService.Watch:output_type -> homestead.v1.NodesServiceWatchResponse
+	55,  // 181: homestead.v1.NodesService.History:output_type -> homestead.v1.NodesServiceHistoryResponse
+	57,  // 182: homestead.v1.NodesService.Approve:output_type -> homestead.v1.NodesServiceApproveResponse
+	59,  // 183: homestead.v1.NodesService.Reject:output_type -> homestead.v1.NodesServiceRejectResponse
+	62,  // 184: homestead.v1.NodesService.Remove:output_type -> homestead.v1.NodesServiceRemoveResponse
+	64,  // 185: homestead.v1.NodesService.Update:output_type -> homestead.v1.NodesServiceUpdateResponse
+	66,  // 186: homestead.v1.NodesService.ShareDevice:output_type -> homestead.v1.NodesServiceShareDeviceResponse
+	68,  // 187: homestead.v1.NodesService.UnshareDevice:output_type -> homestead.v1.NodesServiceUnshareDeviceResponse
+	70,  // 188: homestead.v1.SecretsService.Set:output_type -> homestead.v1.SecretsServiceSetResponse
+	72,  // 189: homestead.v1.SecretsService.Delete:output_type -> homestead.v1.SecretsServiceDeleteResponse
+	74,  // 190: homestead.v1.SecretsService.ListNames:output_type -> homestead.v1.SecretsServiceListNamesResponse
+	79,  // 191: homestead.v1.NetworkFoldersService.Save:output_type -> homestead.v1.NetworkFoldersServiceSaveResponse
+	81,  // 192: homestead.v1.NetworkFoldersService.Remove:output_type -> homestead.v1.NetworkFoldersServiceRemoveResponse
+	76,  // 193: homestead.v1.NetworkFoldersService.Browse:output_type -> homestead.v1.NetworkFoldersServiceBrowseResponse
+	85,  // 194: homestead.v1.ImagesService.List:output_type -> homestead.v1.ImagesServiceListResponse
+	87,  // 195: homestead.v1.ImagesService.Remove:output_type -> homestead.v1.ImagesServiceRemoveResponse
+	91,  // 196: homestead.v1.ImagesService.ListOld:output_type -> homestead.v1.ImagesServiceListOldResponse
+	93,  // 197: homestead.v1.ImagesService.RemoveOld:output_type -> homestead.v1.ImagesServiceRemoveOldResponse
+	95,  // 198: homestead.v1.ImagesService.RemoveOldTags:output_type -> homestead.v1.ImagesServiceRemoveOldTagsResponse
+	116, // 199: homestead.v1.WorkloadsService.Create:output_type -> homestead.v1.WorkloadsServiceCreateResponse
+	118, // 200: homestead.v1.WorkloadsService.Update:output_type -> homestead.v1.WorkloadsServiceUpdateResponse
+	120, // 201: homestead.v1.WorkloadsService.Remove:output_type -> homestead.v1.WorkloadsServiceRemoveResponse
+	122, // 202: homestead.v1.WorkloadsService.Stop:output_type -> homestead.v1.WorkloadsServiceStopResponse
+	124, // 203: homestead.v1.WorkloadsService.Start:output_type -> homestead.v1.WorkloadsServiceStartResponse
+	126, // 204: homestead.v1.WorkloadsService.Restart:output_type -> homestead.v1.WorkloadsServiceRestartResponse
+	128, // 205: homestead.v1.WorkloadsService.Move:output_type -> homestead.v1.WorkloadsServiceMoveResponse
+	130, // 206: homestead.v1.WorkloadsService.FieldsFromFile:output_type -> homestead.v1.WorkloadsServiceFieldsFromFileResponse
+	132, // 207: homestead.v1.WorkloadsService.FileFromFields:output_type -> homestead.v1.WorkloadsServiceFileFromFieldsResponse
+	134, // 208: homestead.v1.WorkloadsService.ImageFolders:output_type -> homestead.v1.WorkloadsServiceImageFoldersResponse
+	136, // 209: homestead.v1.WorkloadsService.List:output_type -> homestead.v1.WorkloadsServiceListResponse
+	138, // 210: homestead.v1.WorkloadsService.Watch:output_type -> homestead.v1.WorkloadsServiceWatchResponse
+	140, // 211: homestead.v1.WorkloadsService.Logs:output_type -> homestead.v1.WorkloadsServiceLogsResponse
+	146, // 212: homestead.v1.RecipesService.List:output_type -> homestead.v1.RecipesServiceListResponse
+	149, // 213: homestead.v1.RecipesService.Files:output_type -> homestead.v1.RecipesServiceFilesResponse
+	151, // 214: homestead.v1.RecipesService.File:output_type -> homestead.v1.RecipesServiceFileResponse
+	154, // 215: homestead.v1.RecipesService.Commits:output_type -> homestead.v1.RecipesServiceCommitsResponse
+	157, // 216: homestead.v1.RecipesService.Log:output_type -> homestead.v1.BuildEvent
+	157, // 217: homestead.v1.RecipesService.Build:output_type -> homestead.v1.BuildEvent
+	159, // 218: homestead.v1.RecipesService.SetSource:output_type -> homestead.v1.RecipesServiceSetSourceResponse
+	161, // 219: homestead.v1.RecipesService.Cancel:output_type -> homestead.v1.RecipesServiceCancelResponse
+	163, // 220: homestead.v1.RecipesService.Delete:output_type -> homestead.v1.RecipesServiceDeleteResponse
+	143, // 221: homestead.v1.RecipesService.Deploy:output_type -> homestead.v1.RecipesServiceDeployResponse
+	164, // [164:222] is the sub-list for method output_type
+	106, // [106:164] is the sub-list for method input_type
+	106, // [106:106] is the sub-list for extension type_name
+	106, // [106:106] is the sub-list for extension extendee
+	0,   // [0:106] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_public_proto_init() }
@@ -10457,6 +10475,7 @@ func file_homestead_v1_public_proto_init() {
 	file_homestead_v1_public_proto_msgTypes[154].OneofWrappers = []any{
 		(*BuildEvent_Output)(nil),
 		(*BuildEvent_Build)(nil),
+		(*BuildEvent_Queued)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

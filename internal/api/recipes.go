@@ -373,6 +373,11 @@ func (s recipesService) Build(ctx context.Context, req *pb.RecipesServiceBuildRe
 	if err != nil {
 		return err
 	}
+	// At once: until it hears this, the caller can't leave without risking
+	// the build.
+	if err := stream.Send(&pb.BuildEvent{Event: &pb.BuildEvent_Queued{Queued: build.Record()}}); err != nil {
+		return err
+	}
 	return follow(ctx, build, stream)
 }
 

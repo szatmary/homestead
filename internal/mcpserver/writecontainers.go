@@ -1,0 +1,186 @@
+package mcpserver
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/quadlet"
+)
+
+func (s *server) addContainerWriteTools(m *mcp.Server) {
+	add(m, writes("create_container", "Store a new container, which the cluster then places on nodes and starts. Check its file with check_container_file first. The secrets it names must exist: a person sets them.", hints{again: true, outside: true}), s.createContainer)
+	add(m, writes("update_container", "Replace a container's whole file. Send the version and the file that get_container gave, the file with your change and each NAME="+quadlet.Hidden+" kept, which stands for the stored value. A container changed since is refused: read it again. A secret that the old file names and the new one doesn't is deleted for good, unless another container names it.", hints{destroys: true, again: true, outside: true}), s.updateContainer)
+	add(m, writes("start_container", "Start a container that was stopped. list_containers shows how it comes up.", hints{again: true, outside: true}), s.startContainer)
+	add(m, writes("stop_container", "Stop every copy of a container, until start_container. It keeps its nodes, folders and logs.", hints{destroys: true, again: true}), s.stopContainer)
+	add(m, writes("restart_container", "Restart each copy of a container once.", hints{destroys: true, outside: true}), s.restartContainer)
+	add(m, writes("move_container", "Move a container's copy off a node that is disconnected, to another node that the cluster picks. It is for a container with Failover=stay, which otherwise waits for its node.", hints{destroys: true, again: true, outside: true}), s.moveContainer)
+	add(m, writes("remove_container", "Remove a container from the cluster. Its folders and secrets stay, unless delete_data is true.", hints{destroys: true, again: true, person: true}), s.removeContainer)
+}
+
+type createContainerIn struct {
+	Name string `json:"name" jsonschema:"lowercase letters, digits and -, at most 63 characters"`
+	File string `json:"file" jsonschema:"the whole Quadlet .container file, [Homestead] section included"`
+}
+
+type createContainerOut struct {
+	Version   string   `json:"version" jsonschema:"of the file, as stored"`
+	Ignored   []string `json:"ignored" jsonschema:"the lines of the file that Homestead ignores, and why"`
+	Truncated string   `json:"truncated,omitempty" jsonschema:"what was left out to keep the answer short"`
+}
+
+func (s *server) createContainer(ctx context.Context, in createContainerIn) (createContainerOut, error) {
+	// There are no stored values: this only refuses hidden ones.
+	file, err := quadlet.RestoreEnvironment([]byte(in.File), nil)
+	if err != nil {
+		return createContainerOut{}, err
+	}
+	resp, err := s.workloads.Create(ctx, &pb.WorkloadsServiceCreateRequest{Name: in.Name, Source: fileSource(file)})
+	if err != nil {
+		return createContainerOut{}, err
+	}
+	out := createContainerOut{Version: resp.GetVersion()}
+	out.Ignored, out.Truncated = fitIgnored(resp.GetIgnored())
+	return out, nil
+}
+
+type updateContainerIn struct {
+	Name    string `json:"name" jsonschema:"the container's name"`
+	Version string `json:"version" jsonschema:"the version that get_container gave with the file you changed"`
+	File    string `json:"file" jsonschema:"the whole file, which replaces the stored one"`
+}
+
+type updateContainerOut struct {
+	Version   string   `json:"version" jsonschema:"of the file, as stored now"`
+	Dropped   []string `json:"secrets_no_longer_named" jsonschema:"the secrets that the old file named and the new one doesn't: each was deleted, unless another container names it"`
+	Ignored   []string `json:"ignored" jsonschema:"the lines of the file that Homestead ignores, and why"`
+	Truncated string   `json:"truncated,omitempty" jsonschema:"what was left out to keep the answer short"`
+}
+
+// updateContainer restores the hidden values from the stored file only if
+// that is the file the caller read: another's values could be other ones. The
+// API checks the version again with the write.
+func (s *server) updateContainer(ctx context.Context, in updateContainerIn) (updateContainerOut, error) {
+	w, err := s.container(ctx, in.Name)
+	if err != nil {
+		return updateContainerOut{}, err
+	}
+	if w.GetVersion() != in.Version {
+		return updateContainerOut{}, fmt.Errorf("%s has changed since that version: read it again with get_container, and make your change in the file it gives", in.Name)
+	}
+	file, err := quadlet.RestoreEnvironment([]byte(in.File), []byte(w.GetFile()))
+	if err != nil {
+		return updateContainerOut{}, err
+	}
+	dropped, err := s.droppedSecrets(ctx, w, file)
+	if err != nil {
+		return updateContainerOut{}, err
+	}
+	resp, err := s.workloads.Update(ctx, &pb.WorkloadsServiceUpdateRequest{Name: in.Name, Version: in.Version, Source: fileSource(file)})
+	if err != nil {
+		return updateContainerOut{}, err
+	}
+	out := updateContainerOut{Version: resp.GetVersion(), Dropped: dropped}
+	out.Ignored, out.Truncated = fitIgnored(resp.GetIgnored())
+	return out, nil
+}
+
+// droppedSecrets returns the names of the secrets that w names and file, which
+// is to replace its file, doesn't. For a file with problems they are all of
+// w's: the API then refuses the file.
+func (s *server) droppedSecrets(ctx context.Context, w *pb.Workload, file []byte) ([]string, error) {
+	dropped := secretNames(w.GetFields())
+	if len(dropped) == 0 {
+		return dropped, nil
+	}
+	resp, err := s.workloads.FieldsFromFile(ctx, &pb.WorkloadsServiceFieldsFromFileRequest{File: string(file)})
+	if err != nil {
+		return nil, err
+	}
+	now := secretNames(resp.GetFields())
+	return slices.DeleteFunc(dropped, func(name string) bool { return slices.Contains(now, name) }), nil
+}
+
+// secretNames returns the names of the secrets that a container with the
+// fields f gets, sorted, each once.
+func secretNames(f *pb.WorkloadFields) []string {
+	names := []string{}
+	for _, e := range f.GetEnvironment() {
+		if e.GetSecret() != "" {
+			names = append(names, e.GetSecret())
+		}
+	}
+	for _, file := range f.GetSecretFiles() {
+		names = append(names, file.GetSecret())
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// fileSource is file as a definition that the API takes.
+func fileSource(file []byte) *pb.WorkloadSource {
+	return &pb.WorkloadSource{Source: &pb.WorkloadSource_File{File: string(file)}}
+}
+
+// fitIgnored returns the messages of ignored, the lines of a saved file that
+// Homestead ignores, that fit in an answer, and what was left out.
+func fitIgnored(ignored []*pb.WorkloadProblem) (kept []string, truncated string) {
+	left := room(resultLimit)
+	kept = fitFirst(&left, messages(ignored))
+	return kept, shortened("first", len(kept), len(ignored), "ignored lines")
+}
+
+func (s *server) startContainer(ctx context.Context, in containerIn) (doneOut, error) {
+	if _, err := s.workloads.Start(ctx, &pb.WorkloadsServiceStartRequest{Name: in.Name}); err != nil {
+		return doneOut{}, err
+	}
+	return doneOut{in.Name + " is set to run: its nodes start it now."}, nil
+}
+
+func (s *server) stopContainer(ctx context.Context, in containerIn) (doneOut, error) {
+	if _, err := s.workloads.Stop(ctx, &pb.WorkloadsServiceStopRequest{Name: in.Name}); err != nil {
+		return doneOut{}, err
+	}
+	return doneOut{in.Name + " is set to be stopped: its nodes stop it now, and one that is away once it is back."}, nil
+}
+
+func (s *server) restartContainer(ctx context.Context, in containerIn) (doneOut, error) {
+	if _, err := s.workloads.Restart(ctx, &pb.WorkloadsServiceRestartRequest{Name: in.Name}); err != nil {
+		return doneOut{}, err
+	}
+	return doneOut{in.Name + " is set to restart: its nodes restart it now, and one that is away once it is back."}, nil
+}
+
+type moveContainerIn struct {
+	Name string `json:"name" jsonschema:"the container's name"`
+	Node string `json:"node" jsonschema:"the name or ID of the disconnected node that its copy leaves"`
+}
+
+func (s *server) moveContainer(ctx context.Context, in moveContainerIn) (doneOut, error) {
+	node, err := s.node(ctx, in.Node)
+	if err != nil {
+		return doneOut{}, err
+	}
+	if _, err := s.workloads.Move(ctx, &pb.WorkloadsServiceMoveRequest{Name: in.Name, NodeId: node.GetId()}); err != nil {
+		return doneOut{}, err
+	}
+	return doneOut{fmt.Sprintf("%s left %s for another node, which list_containers shows. %[2]s removes its copy when it is back.", in.Name, node.GetName())}, nil
+}
+
+type removeContainerIn struct {
+	Name       string `json:"name" jsonschema:"the container's name"`
+	DeleteData bool   `json:"delete_data,omitempty" jsonschema:"also delete, for good, its Local and Cluster folders on every node and the secrets that no other container names; false by default"`
+}
+
+func (s *server) removeContainer(ctx context.Context, in removeContainerIn) (doneOut, error) {
+	if _, err := s.workloads.Remove(ctx, &pb.WorkloadsServiceRemoveRequest{Name: in.Name, DeleteData: in.DeleteData}); err != nil {
+		return doneOut{}, err
+	}
+	if in.DeleteData {
+		return doneOut{in.Name + " is removed, with its Local and Cluster folders and the secrets that no other container names."}, nil
+	}
+	return doneOut{in.Name + " is removed. Its Local and Cluster folders and its secrets stay."}, nil
+}

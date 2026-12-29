@@ -27,7 +27,15 @@
 //   - cluster.go: list_network_folders, list_secrets, list_images and
 //     list_old_images;
 //   - recipes.go: list_recipes, list_recipe_files, read_recipe_file and
-//     build_log, and how a build is followed for a while.
+//     build_log, and how a build is followed for a while;
+//   - writes.go: how a tool that writes is described;
+//   - writecontainers.go: create_container, update_container,
+//     start_container, stop_container, restart_container, move_container and
+//     remove_container;
+//   - writerecipes.go: build_recipe, deploy_recipe, cancel_build and
+//     create_recipe;
+//   - writecluster.go: update_node, share_device, unshare_device,
+//     save_network_folder, remove_network_folder and remove_old_images.
 package mcpserver
 
 import (
@@ -67,6 +75,11 @@ const instructions = `Homestead runs containers on a cluster of home machines, c
 // readOnlyInstructions end the instructions of a ReadOnly server.
 const readOnlyInstructions = "\n- This server only reads: none of its tools changes anything."
 
+// writeInstructions end the instructions of a ReadWrite server.
+const writeInstructions = `
+- To change a container, send update_container the version get_container gave and the whole file, with each NAME=<hidden> kept: it stands for the stored value. If the container changed since, read it again and start from the new file.
+- A person sets a secret before you store a file that names it. One that the old file named and yours leaves out is deleted, unless another container names it.`
+
 // schemas keeps the tools' schemas, so that each is made once for every
 // Server of the process.
 var schemas = mcp.NewSchemaCache()
@@ -78,29 +91,36 @@ type server struct {
 	secrets   pbconnect.SecretsServiceClient
 	images    pbconnect.ImagesServiceClient
 	recipes   pbconnect.RecipesServiceClient
+	folders   pbconnect.NetworkFoldersServiceClient
 	logWait   time.Duration // how long build_log follows a build that runs
+	buildWait time.Duration // how long build_recipe does
 }
 
 // New returns an MCP server of Homestead's build version that offers the
 // tools of access, which call the public API over conn. It may serve any
 // number of sessions at once.
 func New(conn *connect.Client, version string, access Access) *mcp.Server {
-	return newServer(conn, version, access, buildLogWait)
+	return newServer(conn, version, access, buildLogWait, buildWait)
 }
 
-// newServer is New, whose build_log follows a build that runs for logWait.
-func newServer(conn *connect.Client, version string, access Access, logWait time.Duration) *mcp.Server {
+// newServer is New, whose build_log follows a build that runs for logWait,
+// and build_recipe for buildWait.
+func newServer(conn *connect.Client, version string, access Access, logWait, buildWait time.Duration) *mcp.Server {
 	s := &server{
 		nodes:     pbconnect.NewNodesServiceClient(conn),
 		workloads: pbconnect.NewWorkloadsServiceClient(conn),
 		secrets:   pbconnect.NewSecretsServiceClient(conn),
 		images:    pbconnect.NewImagesServiceClient(conn),
 		recipes:   pbconnect.NewRecipesServiceClient(conn),
+		folders:   pbconnect.NewNetworkFoldersServiceClient(conn),
 		logWait:   logWait,
+		buildWait: buildWait,
 	}
 	says := instructions
 	if access == ReadOnly {
 		says += readOnlyInstructions
+	} else {
+		says += writeInstructions
 	}
 	m := mcp.NewServer(&mcp.Implementation{Name: "homestead", Title: "Homestead", Version: version}, &mcp.ServerOptions{
 		Instructions: says,
@@ -108,13 +128,19 @@ func newServer(conn *connect.Client, version string, access Access, logWait time
 		// tools never change while a Server runs.
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 		SchemaCache:  schemas,
+		// The tools offered depend on the caller's token, so no cache may
+		// give one caller's list to another.
+		SetCacheable: func(_ context.Context, _ mcp.Request, c *mcp.Cacheable) { c.CacheScope = "private" },
 	})
+	m.AddReceivingMiddleware(fileIsText)
 	s.addNodeTools(m)
 	s.addContainerTools(m)
 	s.addLogTools(m)
 	s.addClusterTools(m)
 	s.addRecipeTools(m)
-	// The tools that write are added here, for ReadWrite alone.
+	if access == ReadWrite {
+		s.addWriteTools(m)
+	}
 	return m
 }
 
@@ -140,6 +166,27 @@ func add[In, Out any](m *mcp.Server, t *mcp.Tool, call func(context.Context, In)
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: jsonOf(out)}}}, out, nil
 	})
+}
+
+// fileIsText refuses a call of a tool whose file is not a text, as a list of
+// lines. The SDK would refuse it too, but with an error that repeats the file,
+// and so the values of its variables.
+func fileIsText(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if call, ok := req.(*mcp.CallToolRequest); ok {
+			var args map[string]any
+			// Arguments that are no object are the SDK's to refuse.
+			if err := json.Unmarshal(call.Params.Arguments, &args); err == nil {
+				file, given := args["file"]
+				if _, text := file.(string); given && !text {
+					refused := &mcp.CallToolResult{}
+					refused.SetError(errors.New("file must be one text, the whole file with its line breaks"))
+					return refused, nil
+				}
+			}
+		}
+		return next(ctx, method, req)
+	}
 }
 
 // jsonOf returns v, a tool's answer or a part of one, as JSON.
