@@ -16,6 +16,19 @@ import (
 // SampleInterval is how often usage is sampled.
 const SampleInterval = 5 * time.Second
 
+// How often the readings that can block are read, beside the samples. Reading
+// a drive's temperature can keep some drives awake.
+const (
+	poolInterval  = 30 * time.Second
+	driveInterval = time.Minute
+)
+
+// The names of those readings in Unreadable.Other.
+const (
+	poolsReading  = "zfs pools"
+	drivesReading = "drive temperatures"
+)
+
 // Usage is one sample of live resource use, as History keeps it for an hour.
 // Every node holds an hour of every node's, so it has only what the hour's
 // trends need: any other reading belongs in Details.
@@ -80,18 +93,30 @@ type Unreadable struct {
 // disks can fail a sample. Anything else that cannot be read is reported
 // unavailable or left out, and Unreadable says why. Logging that, once and
 // not at every sample, is the caller's.
+//
+// The ZFS pools and the drives' temperatures are read beside the samples,
+// which have them as they were last read: the first sample has neither.
 type Sampler struct {
-	gpu   GPUSource
-	clock clock.Clock
+	gpu    GPUSource
+	clock  clock.Clock
+	pools  *background[[]Pool]
+	drives *background[[]DriveTemperature]
 }
 
 func NewSampler(gpu GPUSource, c clock.Clock) *Sampler {
-	return &Sampler{gpu: gpu, clock: c}
+	return &Sampler{
+		gpu:    gpu,
+		clock:  c,
+		pools:  newBackground(c, poolInterval, func(ctx context.Context) ([]Pool, error) { return readPools(ctx, hasZFS) }),
+		drives: newBackground(c, driveInterval, readDrives),
+	}
 }
 
-// Sample reads CPU (since the previous sample), memory, disks, the GPU, the
-// sensors and the ZFS pools, and returns why it could not read any of them
-// that it reports unavailable or leaves out.
+// Sample reads CPU (since the previous sample), memory, disks, the GPU and the
+// sensors, adds the ZFS pools and the drives' temperatures as last read, and
+// returns why any of them that it reports unavailable or leaves out could not
+// be read. The reads it starts beside it end early if ctx does, so ctx must
+// be that of all the samples, not of this one.
 func (s *Sampler) Sample(ctx context.Context) (Sample, Unreadable, error) {
 	cpus, err := cpu.PercentWithContext(ctx, 0, false)
 	if err != nil {
@@ -115,10 +140,13 @@ func (s *Sampler) Sample(ctx context.Context) (Sample, Unreadable, error) {
 	cache, zfsCache, cachesErr := readCaches(ctx, vm)
 	sensors, sensorsErr := readSensors()
 	sensors.GPUCelsius = gpuTemperature(gpu, sensors)
-	pools, poolsErr := readPools(ctx, hasZFS)
+	var drivesErr error
+	sensors.Drives, drivesErr = s.drives.latest(ctx)
+	pools, poolsErr := s.pools.latest(ctx)
 	other := map[string]error{}
 	for name, err := range map[string]error{
-		"memory caches": cachesErr, "sensors": sensorsErr, "gpu temperature": gpu.CelsiusErr, "zfs pools": poolsErr,
+		"memory caches": cachesErr, "sensors": sensorsErr, "gpu temperature": gpu.CelsiusErr,
+		poolsReading: poolsErr, drivesReading: drivesErr,
 	} {
 		if err != nil {
 			other[name] = err

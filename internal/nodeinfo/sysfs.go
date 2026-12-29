@@ -24,8 +24,9 @@ var gpuDrivers = []string{"amdgpu", "gpu_thermal"}
 // driveDrivers are those that measure a drive: SATA's and NVMe's.
 var driveDrivers = []string{"drivetemp", "nvme"}
 
-// sysfsSensors reads the sensors under sysRoot, which is /sys on a real
-// machine; it is a parameter so tests can supply a fake tree.
+// sysfsSensors reads the sensors under sysRoot, but for the drives'
+// (sysfsDrives). sysRoot is /sys on a real machine; it is a parameter so tests
+// can supply a fake tree.
 func sysfsSensors(sysRoot string) Sensors {
 	var s Sensors
 	monitors := map[string][]string{} // the hwmon directories, by driver
@@ -46,15 +47,25 @@ func sysfsSensors(sysRoot string) Sensors {
 		s.CPUCelsius = zoneTemperature(sysRoot, cpuZones)
 	}
 	s.GPUCelsius = firstTemperature(monitors, gpuDrivers)
-	for _, driver := range driveDrivers {
-		for _, dir := range monitors[driver] {
-			if c := milliCelsius(filepath.Join(dir, "temp1_input")); c != nil {
-				s.Drives = append(s.Drives, DriveTemperature{Name: driveName(dir), Celsius: *c})
-			}
+	return s
+}
+
+// sysfsDrives reads the temperature of each drive under sysRoot that gives
+// one, ordered by name. The kernel asks the drive itself, so a failing drive
+// can block it.
+func sysfsDrives(sysRoot string) []DriveTemperature {
+	var drives []DriveTemperature
+	for _, dir := range mustGlob(filepath.Join(sysRoot, "class/hwmon/hwmon*")) {
+		driver, err := readLine(filepath.Join(dir, "name"))
+		if err != nil || !slices.Contains(driveDrivers, driver) {
+			continue
+		}
+		if c := milliCelsius(filepath.Join(dir, "temp1_input")); c != nil {
+			drives = append(drives, DriveTemperature{Name: driveName(dir), Celsius: *c})
 		}
 	}
-	slices.SortFunc(s.Drives, func(a, b DriveTemperature) int { return cmp.Compare(a.Name, b.Name) })
-	return s
+	slices.SortFunc(drives, func(a, b DriveTemperature) int { return cmp.Compare(a.Name, b.Name) })
+	return drives
 }
 
 // firstTemperature is the first reading of the first of drivers that has one.

@@ -1149,21 +1149,23 @@ export type NodeUsage = Message<"homestead.v1.NodeUsage"> & {
   fanRpm: number[];
 
   /**
-   * each drive that reports its temperature, ordered by name
+   * Each drive that reports its temperature, ordered by name. Read once a
+   * minute, and empty until the first read after the node starts.
    *
    * @generated from field: repeated homestead.v1.DriveTemperature drives = 11;
    */
   drives: DriveTemperature[];
 
   /**
-   * ordered by name; empty when the node has none
+   * Ordered by name; empty when the node has none. Read every 30 seconds, and
+   * empty until the first read after the node starts.
    *
    * @generated from field: repeated homestead.v1.ZfsPool zfs_pools = 12;
    */
   zfsPools: ZfsPool[];
 
   /**
-   * the node has ZFS, and reading its pools failed: zfs_pools is empty
+   * the node has ZFS, and its pools can't be read, or ZFS has stopped answering: zfs_pools is empty
    *
    * @generated from field: bool zfs_pools_unavailable = 13;
    */

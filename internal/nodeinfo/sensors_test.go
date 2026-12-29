@@ -30,8 +30,9 @@ func fakeSysfs(t *testing.T, files map[string]string) string {
 
 func TestSysfsSensors(t *testing.T) {
 	cases := map[string]struct {
-		files map[string]string
-		want  Sensors
+		files  map[string]string
+		want   Sensors
+		drives []DriveTemperature
 	}{
 		"nothing": {},
 		// An Intel board: its GPU has no sensor of its own. The drive that gives no temperature is left out, and
@@ -58,7 +59,8 @@ func TestSysfsSensors(t *testing.T) {
 				"class/thermal/thermal_zone0/type":         "acpitz",
 				"class/thermal/thermal_zone0/temp":         "39000",
 			},
-			want: Sensors{CPUCelsius: new(47.6), Drives: []DriveTemperature{{"sda", 27.5}, {"sdb", 32}}},
+			want:   Sensors{CPUCelsius: new(47.6)},
+			drives: []DriveTemperature{{"sda", 27.5}, {"sdb", 32}},
 		},
 		// A Rockchip board, whose fan is stopped.
 		"rockchip": {
@@ -86,8 +88,12 @@ func TestSysfsSensors(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			if got := sysfsSensors(fakeSysfs(t, c.files)); !reflect.DeepEqual(got, c.want) {
-				t.Fatalf("sensors = %+v, want %+v", got, c.want)
+			root := fakeSysfs(t, c.files)
+			if got := sysfsSensors(root); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("sensors = %+v, want %+v", got, c.want)
+			}
+			if got := sysfsDrives(root); !reflect.DeepEqual(got, c.drives) {
+				t.Errorf("drives = %+v, want %+v", got, c.drives)
 			}
 		})
 	}

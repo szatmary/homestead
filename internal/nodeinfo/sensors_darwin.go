@@ -1,6 +1,7 @@
 package nodeinfo
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -43,6 +44,10 @@ func readSensors() (Sensors, error) {
 	}
 	return s, nil
 }
+
+// readDrives reads none: a Mac gives no drive's temperature to an ordinary
+// account.
+func readDrives(context.Context) ([]DriveTemperature, error) { return nil, nil }
 
 // iokit is the part of macOS's IOKit that reads the SMC.
 type iokit struct {

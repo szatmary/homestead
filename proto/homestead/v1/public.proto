@@ -568,9 +568,13 @@ message NodeUsage {
   optional double cpu_celsius = 8; // the CPU's temperature
   optional double gpu_celsius = 9; // the GPU's temperature; the CPU's for an Intel GPU on the same chip, which has no sensor of its own
   repeated uint32 fan_rpm = 10; // the speed of each fan that reports one; 0 for a fan that is stopped
-  repeated DriveTemperature drives = 11; // each drive that reports its temperature, ordered by name
-  repeated ZfsPool zfs_pools = 12; // ordered by name; empty when the node has none
-  bool zfs_pools_unavailable = 13; // the node has ZFS, and reading its pools failed: zfs_pools is empty
+  // Each drive that reports its temperature, ordered by name. Read once a
+  // minute, and empty until the first read after the node starts.
+  repeated DriveTemperature drives = 11;
+  // Ordered by name; empty when the node has none. Read every 30 seconds, and
+  // empty until the first read after the node starts.
+  repeated ZfsPool zfs_pools = 12;
+  bool zfs_pools_unavailable = 13; // the node has ZFS, and its pools can't be read, or ZFS has stopped answering: zfs_pools is empty
 }
 
 // DriveTemperature is the temperature of one physical drive.

@@ -2188,13 +2188,17 @@ type NodeUsage struct {
 	MemCacheBytes *uint64 `protobuf:"varint,6,opt,name=mem_cache_bytes,json=memCacheBytes,proto3,oneof" json:"mem_cache_bytes,omitempty"`
 	// Memory that holds ZFS's own cache, which it also gives back.
 	// mem_used_bytes counts all of it.
-	MemZfsCacheBytes    *uint64             `protobuf:"varint,7,opt,name=mem_zfs_cache_bytes,json=memZfsCacheBytes,proto3,oneof" json:"mem_zfs_cache_bytes,omitempty"`
-	CpuCelsius          *float64            `protobuf:"fixed64,8,opt,name=cpu_celsius,json=cpuCelsius,proto3,oneof" json:"cpu_celsius,omitempty"`                        // the CPU's temperature
-	GpuCelsius          *float64            `protobuf:"fixed64,9,opt,name=gpu_celsius,json=gpuCelsius,proto3,oneof" json:"gpu_celsius,omitempty"`                        // the GPU's temperature; the CPU's for an Intel GPU on the same chip, which has no sensor of its own
-	FanRpm              []uint32            `protobuf:"varint,10,rep,packed,name=fan_rpm,json=fanRpm,proto3" json:"fan_rpm,omitempty"`                                   // the speed of each fan that reports one; 0 for a fan that is stopped
-	Drives              []*DriveTemperature `protobuf:"bytes,11,rep,name=drives,proto3" json:"drives,omitempty"`                                                         // each drive that reports its temperature, ordered by name
-	ZfsPools            []*ZfsPool          `protobuf:"bytes,12,rep,name=zfs_pools,json=zfsPools,proto3" json:"zfs_pools,omitempty"`                                     // ordered by name; empty when the node has none
-	ZfsPoolsUnavailable bool                `protobuf:"varint,13,opt,name=zfs_pools_unavailable,json=zfsPoolsUnavailable,proto3" json:"zfs_pools_unavailable,omitempty"` // the node has ZFS, and reading its pools failed: zfs_pools is empty
+	MemZfsCacheBytes *uint64  `protobuf:"varint,7,opt,name=mem_zfs_cache_bytes,json=memZfsCacheBytes,proto3,oneof" json:"mem_zfs_cache_bytes,omitempty"`
+	CpuCelsius       *float64 `protobuf:"fixed64,8,opt,name=cpu_celsius,json=cpuCelsius,proto3,oneof" json:"cpu_celsius,omitempty"` // the CPU's temperature
+	GpuCelsius       *float64 `protobuf:"fixed64,9,opt,name=gpu_celsius,json=gpuCelsius,proto3,oneof" json:"gpu_celsius,omitempty"` // the GPU's temperature; the CPU's for an Intel GPU on the same chip, which has no sensor of its own
+	FanRpm           []uint32 `protobuf:"varint,10,rep,packed,name=fan_rpm,json=fanRpm,proto3" json:"fan_rpm,omitempty"`            // the speed of each fan that reports one; 0 for a fan that is stopped
+	// Each drive that reports its temperature, ordered by name. Read once a
+	// minute, and empty until the first read after the node starts.
+	Drives []*DriveTemperature `protobuf:"bytes,11,rep,name=drives,proto3" json:"drives,omitempty"`
+	// Ordered by name; empty when the node has none. Read every 30 seconds, and
+	// empty until the first read after the node starts.
+	ZfsPools            []*ZfsPool `protobuf:"bytes,12,rep,name=zfs_pools,json=zfsPools,proto3" json:"zfs_pools,omitempty"`
+	ZfsPoolsUnavailable bool       `protobuf:"varint,13,opt,name=zfs_pools_unavailable,json=zfsPoolsUnavailable,proto3" json:"zfs_pools_unavailable,omitempty"` // the node has ZFS, and its pools can't be read, or ZFS has stopped answering: zfs_pools is empty
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
