@@ -2,7 +2,8 @@
      stands the same together, with how, and an Update for each that has a
      newer image. -->
 <script lang="ts">
-  import { checkedLines, downloading, updateAvailable, updateLines, type Line } from "../lib/imageupdates";
+  import { ImageCheck_State } from "../gen/homestead/v1/public_pb";
+  import { checkedLines, downloading, updateAvailable, type Line } from "../lib/imageupdates";
   import { workloadHref } from "../lib/route";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
@@ -10,6 +11,7 @@
     image,
     names,
     older,
+    checked,
     view,
     onupdate,
   }: {
@@ -18,21 +20,30 @@
     // Those of names on an older tag than image's: the check is of their own
     // tag, and "Up to date" beside a later one would mislead.
     older: readonly string[];
+    // The tab's own check has answered. What an earlier one found may not be
+    // so now, but for an update.
+    checked: boolean;
     view: HeldView | undefined;
-    onupdate: (workload: HeldWorkload) => void;
+    onupdate: (name: string) => void;
   } = $props();
 
   interface Group {
     names: string[];
     lines: Line[];
-    updates: HeldWorkload[];
+    updates: string[]; // the containers with an update
+  }
+
+  function linesOf(w: HeldWorkload): Line[] {
+    const { CURRENT, UNKNOWN } = ImageCheck_State;
+    if (!checked) return checkedLines(w, [CURRENT, UNKNOWN]);
+    return checkedLines(w, older.includes(w.name) ? [CURRENT] : []);
   }
 
   const groups = $derived.by((): Group[] => {
     const byLines = new Map<string, Group>();
     for (const name of names) {
       const w = view?.workloads.find((w) => w.name === name);
-      const lines = w === undefined ? [] : older.includes(name) ? updateLines(w) : checkedLines(w);
+      const lines = w === undefined ? [] : linesOf(w);
       const key = JSON.stringify(lines);
       let group = byLines.get(key);
       if (group === undefined) {
@@ -40,7 +51,7 @@
         byLines.set(key, group);
       }
       group.names.push(name);
-      if (w !== undefined && updateAvailable(w) && !downloading(w)) group.updates.push(w);
+      if (w !== undefined && updateAvailable(w) && !downloading(w)) group.updates.push(name);
     }
     return [...byLines.values()];
   });
@@ -56,8 +67,8 @@
         {/each}
         {#if group.updates.length > 0}
           <div class="buttons">
-            {#each group.updates as w (w.name)}
-              <button type="button" onclick={() => onupdate(w)}>Update <bdi>{w.name}</bdi></button>
+            {#each group.updates as name (name)}
+              <button type="button" onclick={() => onupdate(name)}>Update <bdi>{name}</bdi></button>
             {/each}
           </div>
         {/if}

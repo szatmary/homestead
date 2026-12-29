@@ -44,11 +44,12 @@ export function updateLines(w: Workload): Line[] {
 }
 
 // updateLines, and that the check found no update, or why it can't tell: for
-// where a check has just run, as it may be out of date later.
-export function checkedLines(w: Workload): Line[] {
+// where a check has just run, as it may be out of date later. It says nothing
+// of a check in one of the states leaveOut.
+export function checkedLines(w: Workload, leaveOut: readonly ImageCheck_State[]): Line[] {
   const lines = updateLines(w);
-  if (downloading(w)) return lines;
-  if (w.imageCheck?.state === ImageCheck_State.CURRENT) lines.push({ text: "Up to date", warn: false });
-  if (w.imageCheck?.state === ImageCheck_State.UNKNOWN) lines.push({ text: `Unknown: ${w.imageCheck.error}`, warn: true });
+  if (downloading(w) || w.imageCheck === undefined || leaveOut.includes(w.imageCheck.state)) return lines;
+  if (w.imageCheck.state === ImageCheck_State.CURRENT) lines.push({ text: "Up to date", warn: false });
+  if (w.imageCheck.state === ImageCheck_State.UNKNOWN) lines.push({ text: `Unknown: ${w.imageCheck.error}`, warn: true });
   return lines;
 }

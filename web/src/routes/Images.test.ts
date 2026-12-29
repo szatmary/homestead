@@ -220,10 +220,12 @@ describe("Image updates", () => {
     const check = vi.fn(() => answer.promise);
     renderApps([app("app1")], { images: { check } });
     expect(await screen.findByRole("link", { name: "app1" })).toBeTruthy();
-    expect(screen.getByText("Checking for updates…")).toBeTruthy();
+    const status = within(screen.getByRole("main")).getByRole("status");
+    expect(status.textContent).toBe("Checking for updates…");
     expect(check).toHaveBeenCalledTimes(1);
     answer.resolve(create(ImagesServiceCheckResponseSchema));
-    await vi.waitFor(() => expect(screen.queryByText("Checking for updates…")).toBeNull());
+    await vi.waitFor(() => expect(status.textContent).toBe(""));
+    expect(status.isConnected).toBe(true);
   });
 
   it("says why the check failed, beside the images", async () => {
@@ -253,12 +255,14 @@ describe("Image updates", () => {
     ["no check", undefined, "app1"],
   ])("says how a container stands with %s", async (_, check, words) => {
     renderApps([app("app1", check)]);
-    expect(await groups()).toEqual([words]);
+    await vi.waitFor(async () => expect(await groups()).toEqual([words]));
   });
 
   it("has a button for each container with an update, those that stand the same together", async () => {
     renderApps([app("app1", { state: UPDATE_AVAILABLE }), app("app2", { state: CURRENT }), app("app3", { state: UPDATE_AVAILABLE })]);
-    expect(await groups()).toEqual(["app1 app3 Update available Update app1 Update app3", "app2 Up to date"]);
+    await vi.waitFor(async () =>
+      expect(await groups()).toEqual(["app1 app3 Update available Update app1 Update app3", "app2 Up to date"]),
+    );
   });
 
   it("asks first, naming what restarts, then updates, and follows the watch to the end", async () => {
@@ -280,15 +284,62 @@ describe("Image updates", () => {
     await vi.waitFor(async () => expect(await groups()).toEqual(["app1"]));
   });
 
-  it("doesn't call a container on an older tag up to date beside the latest", async () => {
+  // What an earlier check found: only what is so still is shown before this
+  // tab's own check answers.
+  const EARLIER = [
+    app("app1", { state: CURRENT }),
+    app("app2", { state: UNKNOWN, error: "node-b didn't answer" }),
+    app("app3", { state: UPDATE_AVAILABLE }),
+    app("app4", { state: CURRENT }, { imageChange: { state: ImageChange_State.DOWNLOADING } }),
+    app("app5", { state: CURRENT }, { imageChange: { state: ImageChange_State.FAILED, error: "node-b: no space left" } }),
+  ];
+  const STILL_SO = ["app1 app2", "app3 Update available Update app3", "app4 Downloading", "app5 Image not changed: node-b: no space left"];
+
+  it("says nothing of an earlier check that may not be so now, until its own answers", async () => {
+    const answer = held<ImagesServiceCheckResponse>();
+    renderApps(EARLIER, { images: { check: () => answer.promise } });
+    expect(await groups()).toEqual(STILL_SO);
+    answer.resolve(create(ImagesServiceCheckResponseSchema));
+    await vi.waitFor(async () =>
+      expect((await groups()).slice(0, 2)).toEqual(["app1 Up to date", "app2 Unknown: node-b didn't answer"]),
+    );
+  });
+
+  it("says nothing of an earlier check that may not be so now, once its own failed", async () => {
+    renderApps(EARLIER, {
+      images: {
+        check: () => {
+          throw new ConnectError("node-b didn't answer", Code.Unavailable);
+        },
+      },
+    });
+    await screen.findByRole("alert");
+    expect(await groups()).toEqual(STILL_SO);
+  });
+
+  it("follows the view in the open dialog", async () => {
+    const { show } = renderApps([app("app1", { state: UPDATE_AVAILABLE })]);
+    await fireEvent.click(await screen.findByRole("button", { name: "Update app1" }));
+    show(app("app1", { state: CURRENT }));
+    expect(await within(screen.getByRole("dialog")).findByText("No update now")).toBeTruthy();
+  });
+
+  it("doesn't call a container on an older tag up to date beside the latest, but says what can't be told", async () => {
     const images = [
       { repository: "team/app", tag: "2.0", usedBy: ["app2"] },
-      { repository: "team/app", tag: "1.0", usedBy: ["app1"] },
+      { repository: "team/app", tag: "1.0", usedBy: ["app1", "app3"] },
     ];
     const list = () => create(ImagesServiceListResponseSchema, { images });
-    renderApps([app("app1", { state: CURRENT }), app("app2", { state: CURRENT })], { images: { list } });
+    const unknown = app("app3", { state: UNKNOWN, error: "node-b didn't answer" });
+    renderApps([app("app1", { state: CURRENT }), app("app2", { state: CURRENT }), unknown], { images: { list } });
     const users = await screen.findByRole("list", { name: "team/app:2.0 is used by" });
-    expect(within(users).getAllByRole("listitem").map((g) => g.textContent?.trim())).toEqual(["app2 Up to date", "app1"]);
+    await vi.waitFor(() =>
+      expect(within(users).getAllByRole("listitem").map((g) => g.textContent?.trim())).toEqual([
+        "app2 Up to date",
+        "app1",
+        "app3 Unknown: node-b didn't answer",
+      ]),
+    );
   });
 
   it("says why an update failed, and offers it again", async () => {

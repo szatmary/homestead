@@ -24,7 +24,7 @@ import {
 } from "../gen/homestead/v1/public_pb";
 import { Failover, LogSource, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
-import { sentence } from "../testing/dialog";
+import { held, sentence } from "../testing/dialog";
 import { Feed } from "../testing/feed";
 import {
   ELIGIBLE_ID,
@@ -896,6 +896,75 @@ describe("Workload", () => {
       renderPage(viewOf(app1({ imageCheck: available, imageChange })), "#/containers/app1");
       expect(await screen.findByText("Image not changed: node-2: no space left")).toBeTruthy();
       expect(button("Update").disabled).toBe(false);
+      expect(button("Update").hasAttribute("aria-describedby")).toBe(false);
+    });
+
+    describe("in the open dialog", () => {
+      const network = [{ line: 4, section: "Container", key: "Network", value: "app1.container" }];
+      const app2 = container("app2", IMAGE, [RUNNING], { fileOnly: network });
+
+      // Opens the dialog of the button called name, for app1 as more says.
+      async function open(name: "Update" | "Go back", more: MessageInitShape<typeof WorkloadSchema>, workloads: FixtureOverrides["workloads"] = {}) {
+        const feed = renderPage(viewOf(app1(more)), "#/containers/app1", workloads);
+        await fireEvent.click(await screen.findByRole("button", { name }));
+        const dialog = screen.getByRole("dialog");
+        return {
+          dialog,
+          confirm: () => within(dialog).queryByRole("button", { name }) as HTMLButtonElement | null,
+          show: (...now: Workload[]) => feed.push(watchMessage(viewOf(...now))),
+        };
+      }
+
+      it("names what restarts as the view changes, and says once it is stopped", async () => {
+        const { dialog, show } = await open("Update", { imageCheck: available });
+        expect(within(dialog).getByText(sentence("Restarts app1 once downloaded"))).toBeTruthy();
+        show(app1({ imageCheck: available }), app2);
+        expect(await within(dialog).findByText(sentence("Restarts app1, app2 once downloaded"))).toBeTruthy();
+        show(app1({ imageCheck: available, stopped: true }), app2);
+        expect(await within(dialog).findByText("Stays stopped")).toBeTruthy();
+        expect(dialog.textContent).not.toContain("Restarts");
+      });
+
+      it.each<["Update" | "Go back", string, MessageInitShape<typeof WorkloadSchema>]>([
+        ["Update", "Downloading", { imageCheck: available, canGoBack: true, imageChange: { state: ImageChange_State.DOWNLOADING } }],
+        ["Go back", "Downloading", { imageCheck: available, canGoBack: true, imageChange: { state: ImageChange_State.DOWNLOADING } }],
+        ["Update", "No update now", { canGoBack: true }],
+        ["Go back", "Nothing to go back to", { imageCheck: available }],
+      ])("greys out %s, saying %s, once it can't work", async (name, why, more) => {
+        const { dialog, confirm, show } = await open(name, { imageCheck: available, canGoBack: true });
+        expect(confirm()?.disabled).toBe(false);
+        show(app1(more));
+        expect(await within(dialog).findByText(why)).toBeTruthy();
+        expect(confirm()?.disabled).toBe(true);
+        expect(dialog.textContent).not.toContain("Restarts");
+        show(app1({ imageCheck: available, canGoBack: true }));
+        await vi.waitFor(() => expect(confirm()?.disabled).toBe(false));
+      });
+
+      it("says that the container was removed, with only Cancel", async () => {
+        const { dialog, show } = await open("Update", { imageCheck: available });
+        show(app2);
+        expect(await within(dialog).findByText("Removed")).toBeTruthy();
+        expect(within(dialog).getAllByRole("button").map((b) => b.textContent)).toEqual(["Cancel"]);
+        await fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+
+      it.each<[string, () => Workload[]]>([
+        ["downloading", () => [app1({ imageCheck: available, imageChange: { state: ImageChange_State.DOWNLOADING } })]],
+        ["done", () => [app1({ runningImage: RUNS, canGoBack: true })]],
+        ["gone", () => [app2]],
+      ])("closes as the call answers, though the view had it %s first", async (_, now) => {
+        const answer = held<{ image: string }>();
+        const { dialog, confirm, show } = await open("Update", { imageCheck: available }, { updateImage: () => answer.promise });
+        await fireEvent.click(confirm()!);
+        show(...now());
+        await vi.waitFor(() => expect(dialog.textContent).not.toContain("Restarts"));
+        expect(screen.getByRole("dialog")).toBe(dialog);
+        answer.resolve({ image: RUNS });
+        await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        expect(screen.queryByRole("alert")).toBeNull();
+      });
     });
 
     it("shows in the dialog why a change was refused, and stays", async () => {

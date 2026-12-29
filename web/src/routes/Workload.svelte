@@ -73,9 +73,8 @@
   let removing = $state.raw<HeldWorkload | null>(null);
   // The row of the copy to move, as it was when the user opened the dialog.
   let moving = $state.raw<WorkloadOnNode | null>(null);
-  // The change of image to confirm, with the container as it was when the user
-  // opened the dialog.
-  let changing = $state.raw<{ to: "newest" | "previous"; workload: HeldWorkload } | null>(null);
+  // The image to change to, once Update or Go back is pressed.
+  let changing = $state<"newest" | "previous" | null>(null);
   // The secret whose value the user is setting.
   let setting = $state<string | null>(null);
 
@@ -236,13 +235,13 @@
   <button
     type="button"
     disabled={downloading(workload)}
-    aria-describedby="image-update"
-    onclick={() => (changing = { to, workload })}>{label}</button
+    aria-describedby={downloading(workload) ? "image-update" : undefined}
+    onclick={() => (changing = to)}>{label}</button
   >
 {/snippet}
 
 {#if changing !== null && view !== undefined}
-  <UpdateImageDialog {...changing} {view} {workloads} onclose={() => (changing = null)} />
+  <UpdateImageDialog to={changing} {name} {view} {workloads} onclose={() => (changing = null)} />
 {/if}
 
 {#if moving}

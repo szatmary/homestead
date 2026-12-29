@@ -28,7 +28,7 @@
   import { bytes, dateTime } from "../lib/format";
   import { errorText, IMAGES_CHECK, IMAGES_LIST } from "../lib/outcomes";
   import { imageHref } from "../lib/route";
-  import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
+  import type { HeldView } from "../lib/workloads.svelte";
 
   // view is undefined until the first view arrives.
   let {
@@ -45,8 +45,9 @@
   let listed = $state.raw<ImagesServiceListResponse | null>(null);
   let listError = $state<string | null>(null);
   const check = new Call(IMAGES_CHECK);
-  // The container to update, as it was when the user opened the dialog.
-  let updating = $state.raw<HeldWorkload | null>(null);
+  let checked = $state(false); // it has answered
+  // The container to update, once its Update is pressed.
+  let updating = $state<string | null>(null);
   const notSynced = $derived(listed !== null && listed.clusterCopies.some((c) => c.state !== ClusterCopyState.IN_SYNC));
 
   interface Row {
@@ -105,7 +106,7 @@
     void load();
     void check.run(
       () => images.check({}, { timeoutMs: IMAGE_TIMEOUT_MS }),
-      () => {},
+      () => (checked = true),
     );
   });
 </script>
@@ -113,7 +114,7 @@
 <h1>Images</h1>
 
 {#if listError}<p class="error" role="alert"><bdi>{listError}</bdi></p>{/if}
-{#if check.running}<p class="hint">Checking for updates…</p>{/if}
+<div role="status">{#if check.running}<p class="hint">Checking for updates…</p>{/if}</div>
 {#if check.error}<p class="error" role="alert"><bdi>{check.error}</bdi></p>{/if}
 {#if listed === null}
   {#if !listError}<p class="hint">Loading…</p>{/if}
@@ -139,7 +140,14 @@
             </td>
             <!-- An image from elsewhere, or not built yet, has no size or time. -->
             <td colspan={latest ? 1 : 3}>
-              <ImageUsers image={name} names={usedBy} older={latest ? usedBy.filter((user) => !latest.usedBy.includes(user)) : []} {view} onupdate={(w) => (updating = w)} />
+              <ImageUsers
+                image={name}
+                names={usedBy}
+                older={latest ? usedBy.filter((user) => !latest.usedBy.includes(user)) : []}
+                {checked}
+                {view}
+                onupdate={(container) => (updating = container)}
+              />
             </td>
             {#if latest}
               <td class="fixed">{bytes(latest.sizeBytes)}</td>
@@ -202,7 +210,7 @@
 {/if}
 
 {#if updating !== null && view !== undefined}
-  <UpdateImageDialog to="newest" workload={updating} {view} {workloads} onclose={() => (updating = null)} />
+  <UpdateImageDialog to="newest" name={updating} {view} {workloads} onclose={() => (updating = null)} />
 {/if}
 
 <style>
