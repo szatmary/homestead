@@ -3,6 +3,10 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -116,6 +120,7 @@ type getContainerOut struct {
 	Name      string        `json:"name"`
 	Version   string        `json:"version" jsonschema:"of the file: it changes as the file does"`
 	File      string        `json:"file" jsonschema:"the whole Quadlet file, never shortened, with hidden values"`
+	FileNote  string        `json:"file_note,omitempty" jsonschema:"what can't be seen in file"`
 	Stopped   bool          `json:"stopped"`
 	Nodes     []onNodeRow   `json:"nodes"`
 	Unplaced  []unplacedRow `json:"unplaced" jsonschema:"the nodes it doesn't run on, and why"`
@@ -147,6 +152,7 @@ func (s *server) getContainer(ctx context.Context, in containerIn) (getContainer
 		Name:      w.GetName(),
 		Version:   w.GetVersion(),
 		File:      string(file),
+		FileNote:  invisibleNote(string(file)),
 		Stopped:   w.GetStopped(),
 		Nodes:     onNodeRows(w),
 		Unplaced:  unplacedRows(w),
@@ -155,12 +161,42 @@ func (s *server) getContainer(ctx context.Context, in containerIn) (getContainer
 		Copies:    []copyRow{},
 	}
 	for _, p := range w.GetIgnored() {
-		out.Ignored = append(out.Ignored, p.GetMessage())
+		out.Ignored = append(out.Ignored, cleanLine(p.GetMessage()))
 	}
 	for _, c := range w.GetClusterCopies() {
 		out.Copies = append(out.Copies, copyRow{Folder: c.GetFolder(), Node: c.GetNodeName(), State: enumword.Plain(c.GetState())})
 	}
 	return out, nil
+}
+
+// invisibleNote says which characters of file, a container's as it is shown,
+// can't be seen, or "" if there are none. The file itself is shown as it is,
+// so that it is the same once sent back.
+func invisibleNote(file string) string {
+	const most = 10 // how many the note names
+	var found []string
+	for i, text := range strings.Split(file, "\n") {
+		unseen := map[rune]bool{}
+		for _, r := range invisibles(text) {
+			unseen[r] = true
+		}
+		for _, r := range strings.TrimSuffix(text, "\r") {
+			if unicode.IsControl(r) && r != '\t' {
+				unseen[r] = true
+			}
+		}
+		for _, r := range slices.Sorted(maps.Keys(unseen)) {
+			found = append(found, fmt.Sprintf("%U on line %d", r, i+1))
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	names := strings.Join(found[:min(most, len(found))], ", ")
+	if len(found) > most {
+		names += " and more"
+	}
+	return "The file holds characters that can't be seen, shown as they are: " + names + "; tell the user of them, and send the file back with them unless they are to go."
 }
 
 type fileIn struct {

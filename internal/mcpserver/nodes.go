@@ -20,6 +20,7 @@ type listNodesIn struct {
 }
 
 type listNodesOut struct {
+	Note      string    `json:"note"`
 	Nodes     []nodeRow `json:"nodes"`
 	Truncated string    `json:"truncated,omitempty" jsonschema:"what was left out to keep the answer short"`
 }
@@ -27,10 +28,12 @@ type listNodesOut struct {
 type nodeRow struct {
 	Name      string      `json:"name"`
 	ID        string      `json:"id"`
-	State     string      `json:"state" jsonschema:"approved, or pending: it asked to join, and a person has to approve it"`
+	State     string      `json:"state" jsonschema:"approved, or pending: it asked to join, and a person has to approve it; what it says of itself but its name and numbers is left out"`
 	Connected bool        `json:"connected"`
 	Leader    bool        `json:"leader"`
-	System    string      `json:"system" jsonschema:"operating system and architecture, such as linux/arm64"`
+	Skewed    bool        `json:"clock_skewed,omitempty" jsonschema:"its clock and another node's are too far apart, and they share no records until that ends"`
+	NoDataKey bool        `json:"missing_data_key,omitempty" jsonschema:"it can't open the cluster's secrets, or lead, until another node gives it the key"`
+	System    string      `json:"system,omitempty" jsonschema:"operating system and architecture, such as linux/arm64"`
 	CPU       string      `json:"cpu"`
 	Memory    string      `json:"memory"`
 	GPU       string      `json:"gpu,omitempty"`
@@ -75,37 +78,45 @@ func (s *server) listNodes(ctx context.Context, in listNodesIn) (listNodesOut, e
 		rows[i] = nodeRowOf(n)
 	}
 	left := room(resultLimit)
-	out := listNodesOut{Nodes: fitFirst(&left, rows)}
+	out := listNodesOut{Note: readNote, Nodes: fitFirst(&left, rows)}
 	if out.Truncated = shortened("first", len(out.Nodes), len(rows), "nodes"); out.Truncated != "" {
 		out.Truncated += " Give node to list another."
 	}
 	return out, nil
 }
 
+// nodeRowOf returns n as an answer gives it. A pending node, which nobody
+// approved and any machine on the network can be, has none of its own words
+// in it but its name.
 func nodeRowOf(n *pb.Node) nodeRow {
 	f, u := n.GetFacts(), n.GetUsage()
 	row := nodeRow{
-		Name:      n.GetName(),
+		Name:      nodeWords(n.GetName()),
 		ID:        n.GetId(),
 		State:     enumword.Plain(n.GetState()),
 		Connected: n.GetConnected(),
 		Leader:    n.GetLeader(),
-		System:    f.GetOs() + "/" + f.GetArch(),
+		Skewed:    n.GetSkewed(),
+		NoDataKey: n.GetMissingDataKey(),
 		CPU:       fmt.Sprintf("%d cores", f.GetCores()),
 		Memory:    bytesize.Words(f.GetMemTotalBytes()),
-		GPU:       f.GetGpuModel(),
 		Disks:     []string{},
 		LastHeard: when(n.GetLastHeard()),
 		Builds:    n.GetBuilds(),
 		Problems:  []checkRow{},
 		Devices:   []deviceRow{},
 	}
+	if n.GetState() == pb.NodeState_NODE_STATE_PENDING {
+		return row
+	}
+	row.System = nodeWords(f.GetOs()) + "/" + nodeWords(f.GetArch())
 	if f.GetOsVersion() != "" {
-		row.System += " " + f.GetOsVersion()
+		row.System += " " + nodeWords(f.GetOsVersion())
 	}
 	if f.GetCpuModel() != "" {
-		row.CPU += ", " + f.GetCpuModel()
+		row.CPU += ", " + nodeWords(f.GetCpuModel())
 	}
+	row.GPU = nodeWords(f.GetGpuModel())
 	measured := map[string]*pb.DiskMeasurement{} // by mount; none for a disk not read
 	if u != nil {
 		row.CPU += fmt.Sprintf(", %.0f%% used", u.GetCpuPercent())
@@ -122,20 +133,24 @@ func nodeRowOf(n *pb.Node) nodeRow {
 		if m := measured[d.GetMount()]; m != nil {
 			size = usedOf(m.GetUsedBytes(), m.GetTotalBytes())
 		}
-		row.Disks = append(row.Disks, d.GetMount()+": "+size)
+		row.Disks = append(row.Disks, nodeWords(d.GetMount())+": "+size)
 	}
 	for _, c := range n.GetChecks() {
 		if !c.GetOk() {
-			row.Problems = append(row.Problems, checkRow{Check: c.GetName(), Found: cleanLine(c.GetFound()), Fix: cleanLine(c.GetFix()), Note: c.GetNote(), Containers: c.GetContainers()})
+			problem := checkRow{Check: nodeWords(c.GetName()), Found: nodeWords(c.GetFound()), Fix: nodeWords(c.GetFix()), Note: c.GetNote()}
+			for _, name := range c.GetContainers() {
+				problem.Containers = append(problem.Containers, nodeWords(name))
+			}
+			row.Problems = append(row.Problems, problem)
 		}
 	}
 	for _, d := range n.GetDevices() {
 		if d.GetShare() == "" && d.GetDevice().GetRefused() != "" {
 			continue
 		}
-		r := deviceRow{Share: d.GetShare(), UsedBy: d.GetUsedBy(), Note: d.GetNote()}
+		r := deviceRow{Share: d.GetShare(), UsedBy: d.GetUsedBy(), Note: nodeWords(d.GetNote())}
 		if device := d.GetDevice(); device != nil {
-			r.Kind, r.Name, r.Path = enumword.Plain(device.GetKind()), cleanLine(device.GetName()), device.GetPath()
+			r.Kind, r.Name, r.Path = enumword.Plain(device.GetKind()), nodeWords(device.GetName()), nodeWords(device.GetPath())
 		}
 		row.Devices = append(row.Devices, r)
 	}

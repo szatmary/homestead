@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -44,7 +45,7 @@ type containerLogsIn struct {
 type containerLogsOut struct {
 	Note      string   `json:"note"`
 	Lines     []logRow `json:"lines"`
-	More      bool     `json:"more" jsonschema:"there may be older lines, which before gives"`
+	More      bool     `json:"more" jsonschema:"there may be older lines, and before gives them"`
 	Before    string   `json:"before,omitempty" jsonschema:"what to send as before for the older lines"`
 	Truncated string   `json:"truncated,omitempty" jsonschema:"what was left out to keep the answer short"`
 }
@@ -107,6 +108,21 @@ func (s *server) containerLogs(ctx context.Context, in containerLogsIn) (contain
 	left := room(resultLimit)
 	kept := fitNewest(&left, rows)
 	cut := len(rows) - len(kept)
+	if cut > 0 && !more && in.Before == "" {
+		// before gives only lines that are kept, and these may not be.
+		w, err := s.container(ctx, in.Name)
+		if err != nil {
+			return containerLogsOut{}, err
+		}
+		if !w.GetFields().GetKeepLogs() {
+			out := containerLogsOut{Note: readNote, Lines: kept, Truncated: shortened("newest", len(kept), len(rows), "lines")}
+			out.Truncated += fmt.Sprintf(" before can't give the others, as %s doesn't keep its logs (KeepLogs=yes).", in.Name)
+			if slices.ContainsFunc(lines, func(l *pb.LogLine) bool { return l.GetNodeId() != lines[0].GetNodeId() }) {
+				out.Truncated += " Give node to read one node's lines alone."
+			}
+			return out, nil
+		}
+	}
 	// The next answer, of the lines before the oldest time here, would skip
 	// what was cut of that time: leave the rest of it to that answer too,
 	// unless that is all there is.

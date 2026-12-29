@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -117,12 +118,14 @@ type readRecipeFileIn struct {
 	Name   string `json:"name" jsonschema:"the recipe's name"`
 	Path   string `json:"path" jsonschema:"the file's path, as list_recipe_files gives it"`
 	Commit string `json:"commit,omitempty" jsonschema:"a commit, in hex; the newest of main by default"`
+	Offset int    `json:"offset,omitempty" jsonschema:"where to go on in a long file: an earlier answer's next_offset, with the same commit"`
 }
 
 type readRecipeFileOut struct {
-	Note      string `json:"note"`
-	Text      string `json:"text"`
-	Truncated string `json:"truncated,omitempty" jsonschema:"what was left out to keep the answer short"`
+	Note       string `json:"note"`
+	Text       string `json:"text"`
+	NextOffset int    `json:"next_offset,omitempty" jsonschema:"what to send as offset for the rest"`
+	Truncated  string `json:"truncated,omitempty" jsonschema:"what was left out to keep the answer short"`
 }
 
 func (s *server) readRecipeFile(ctx context.Context, in readRecipeFileIn) (readRecipeFileOut, error) {
@@ -134,10 +137,14 @@ func (s *server) readRecipeFile(ctx context.Context, in readRecipeFileIn) (readR
 		return readRecipeFileOut{}, fmt.Errorf("%s can't be shown: it isn't text, or is over 256 KiB", in.Path)
 	}
 	whole := cleanText(resp.GetText())
-	text, cut := cutText(whole, resultLimit)
+	if in.Offset < 0 || in.Offset > len(whole) || in.Offset < len(whole) && !utf8.RuneStart(whole[in.Offset]) {
+		return readRecipeFileOut{}, fmt.Errorf("offset is %d, and must be the next_offset of an earlier answer for this file and commit", in.Offset)
+	}
+	text, cut := cutText(whole[in.Offset:], resultLimit)
 	out := readRecipeFileOut{Note: readNote, Text: text}
 	if cut {
-		out.Truncated = fmt.Sprintf("Only the first %d of %d bytes fit in this answer.", len(text), len(whole))
+		out.NextOffset = in.Offset + len(text)
+		out.Truncated = fmt.Sprintf("Only bytes %d to %d of %d bytes fit in this answer: call again with offset %d for the rest.", in.Offset, out.NextOffset, len(whole), out.NextOffset)
 	}
 	return out, nil
 }
