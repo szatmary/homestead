@@ -594,14 +594,6 @@ func (e *editor) add(after int, text string) { e.insert[after] = append(e.insert
 // edit returns m's file changed to hold f.
 func (m *model) edit(f Fields) []byte {
 	e := newEditor(m.lines)
-	m.editHomestead(e, f)
-	if m.fields.KeepLogs && !f.KeepLogs {
-		e.removeFromHomestead(m.homestead.keepLogs)
-	}
-	if m.fields.Group != "" && f.Group == "" {
-		e.removeFromHomestead(m.homestead.group)
-	}
-
 	// checkFile guarantees the file has its Image= line.
 	imageAt := m.image
 	if m.fields.Image != f.Image {
@@ -644,6 +636,16 @@ func (m *model) edit(f Fields) []byte {
 	// A secret file the form leaves as the file has it keeps its line as
 	// written, without mode= as pasted, say: the rows compare as read.
 	editRows(e, m.fileAt, m.fields.SecretFiles, f.SecretFiles, secretFileLine, max(lastOr(m.envAt, imageAt), lastOr(m.fileAt, imageAt)))
+
+	// Last, as a new [Homestead] section goes after the lines added at the end
+	// of [Container].
+	m.editHomestead(e, f)
+	if m.fields.KeepLogs && !f.KeepLogs {
+		e.removeFromHomestead(m.homestead.keepLogs)
+	}
+	if m.fields.Group != "" && f.Group == "" {
+		e.removeFromHomestead(m.homestead.group)
+	}
 
 	return e.assemble(len(m.lines) == 0 || m.lines[len(m.lines)-1].eol != nil)
 }
