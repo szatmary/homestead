@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"connectrpc.com/connect/v2/connectproto"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -635,12 +638,26 @@ func TestNodeRemoveForce(t *testing.T) {
 	}
 }
 
+// noRecipes is the services' RecipeService of a cluster with no recipe.
+type noRecipes struct {
+	pbconnect.UnimplementedRecipeServiceHandler
+}
+
+func (noRecipes) List(context.Context, *pb.RecipeServiceListRequest) (*pb.RecipeServiceListResponse, error) {
+	return &pb.RecipeServiceListResponse{}, nil
+}
+
 // secret set reads the value from standard input, and it is never shown: not
 // on success, and not when the cluster refuses the name or the value's size,
 // which the cluster's message says.
 func TestSecretSetReadsStdin(t *testing.T) {
 	c := newCluster(t, noGPU)
-	c.n.cfg.Services.(*servicestest.Supervisor).ServeKV(t)
+	rpc := connect.NewServer()
+	pbconnect.RegisterKVServiceHandler(rpc, servicestest.NewKV())
+	pbconnect.RegisterRecipeServiceHandler(rpc, noRecipes{}) // secret rm asks whether a recipe uses it
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpc)
+	c.n.cfg.Services.(*servicestest.Supervisor).Serve(t, mux)
 	random := make([]byte, 16)
 	if _, err := rand.Read(random); err != nil {
 		t.Fatal(err)
