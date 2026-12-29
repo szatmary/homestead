@@ -280,6 +280,17 @@ describe("Image updates", () => {
     await vi.waitFor(async () => expect(await groups()).toEqual(["app1"]));
   });
 
+  it("doesn't call a container on an older tag up to date beside the latest", async () => {
+    const images = [
+      { repository: "team/app", tag: "2.0", usedBy: ["app2"] },
+      { repository: "team/app", tag: "1.0", usedBy: ["app1"] },
+    ];
+    const list = () => create(ImagesServiceListResponseSchema, { images });
+    renderApps([app("app1", { state: CURRENT }), app("app2", { state: CURRENT })], { images: { list } });
+    const users = await screen.findByRole("list", { name: "team/app:2.0 is used by" });
+    expect(within(users).getAllByRole("listitem").map((g) => g.textContent?.trim())).toEqual(["app2 Up to date", "app1"]);
+  });
+
   it("says why an update failed, and offers it again", async () => {
     const imageChange = { state: ImageChange_State.FAILED, error: "node-b: no space left" };
     renderApps([app("app1", { state: UPDATE_AVAILABLE }, { imageChange })]);

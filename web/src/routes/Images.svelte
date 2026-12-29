@@ -139,7 +139,7 @@
             </td>
             <!-- An image from elsewhere, or not built yet, has no size or time. -->
             <td colspan={latest ? 1 : 3}>
-              <ImageUsers image={name} names={usedBy} {view} onupdate={(w) => (updating = w)} />
+              <ImageUsers image={name} names={usedBy} older={latest ? usedBy.filter((user) => !latest.usedBy.includes(user)) : []} {view} onupdate={(w) => (updating = w)} />
             </td>
             {#if latest}
               <td class="fixed">{bytes(latest.sizeBytes)}</td>

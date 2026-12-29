@@ -2,18 +2,22 @@
      stands the same together, with how, and an Update for each that has a
      newer image. -->
 <script lang="ts">
-  import { checkedLines, downloading, updateAvailable, type Line } from "../lib/imageupdates";
+  import { checkedLines, downloading, updateAvailable, updateLines, type Line } from "../lib/imageupdates";
   import { workloadHref } from "../lib/route";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";
 
   let {
     image,
     names,
+    older,
     view,
     onupdate,
   }: {
     image: string;
     names: readonly string[]; // of the containers
+    // Those of names on an older tag than image's: the check is of their own
+    // tag, and "Up to date" beside a later one would mislead.
+    older: readonly string[];
     view: HeldView | undefined;
     onupdate: (workload: HeldWorkload) => void;
   } = $props();
@@ -28,7 +32,7 @@
     const byLines = new Map<string, Group>();
     for (const name of names) {
       const w = view?.workloads.find((w) => w.name === name);
-      const lines = w === undefined ? [] : checkedLines(w);
+      const lines = w === undefined ? [] : older.includes(name) ? updateLines(w) : checkedLines(w);
       const key = JSON.stringify(lines);
       let group = byLines.get(key);
       if (group === undefined) {
