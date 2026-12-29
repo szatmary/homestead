@@ -381,6 +381,42 @@ func TestUpdateKeepsWhatItIsntGiven(t *testing.T) {
 	want("Shows", "/srv/films", false)
 }
 
+// A name that another folder takes while a folder is checked is refused.
+func TestSaveRefusesANameTakenDuringItsCheck(t *testing.T) {
+	n, s, checker, hub := sharesFixture(t)
+	checker.during = func() {
+		checker.during = nil
+		save(t, s, media(hub))
+	}
+	_, err := s.Save(t.Context(), media(hub))
+	wantCode(t, "Save", err, connect.CodeAlreadyExists, "a network folder is already named Media")
+	if got, err := records.Shares(n.st); err != nil || len(got) != 1 {
+		t.Errorf("shares = %v, %v; want the first alone", got, err)
+	}
+}
+
+// A folder that moves to another node while its new path is checked has that
+// path checked there too.
+func TestUpdateChecksThePathOnTheNodeItMovedTo(t *testing.T) {
+	n, s, checker, hub := sharesFixture(t)
+	id := save(t, s, media(hub))
+	checker.during = func() {
+		checker.during = nil
+		if _, err := s.Update(t.Context(), &pb.NetworkFoldersServiceUpdateRequest{Id: id, NodeId: new(n.id.String())}); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := s.Update(t.Context(), &pb.NetworkFoldersServiceUpdateRequest{Id: id, Path: new("/srv/films")}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{hub.String() + ":/srv/media", hub.String() + ":/srv/films", n.id.String() + ":/srv/media", n.id.String() + ":/srv/films"}; !slices.Equal(checker.checked, want) {
+		t.Errorf("checked %v, want %v", checker.checked, want)
+	}
+	if stored := n.storedShare(t, id); stored.Node() != n.id || stored.GetPath() != "/srv/films" {
+		t.Errorf("stored %v, want /srv/films on this node", stored)
+	}
+}
+
 // A read-only share's folder is checked as any share's; the share is
 // stored read only, and the view says so.
 func TestSaveStoresAReadOnlyShare(t *testing.T) {

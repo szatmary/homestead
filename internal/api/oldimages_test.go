@@ -215,3 +215,29 @@ func TestRemoveOldTags(t *testing.T) {
 	}
 	left("1.0", "4.0")
 }
+
+// A tag that another deletes once RemoveOldTags has listed them is named as
+// not found, as the request writes it, and those after it are deleted.
+func TestRemoveOldTagsPassesOverOneDeletedMeanwhile(t *testing.T) {
+	reg := newRegistryFake()
+	for i, tag := range []string{"1.0", "2.0", "3.0"} {
+		reg.put(t, "team/app", tag, registry.OCIManifest, imageOf(blob("config "+tag, 10)))
+		reg.pushed["team/app:"+tag] = start.Add(time.Duration(i) * time.Hour)
+	}
+	s := imagesFixture(t, &http.Client{Transport: handlerTransport{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			reg.mu.Lock()
+			delete(reg.tags["team/app"], "1.0")
+			reg.mu.Unlock()
+		}
+		reg.ServeHTTP(w, r)
+	})}})
+	gone := registry.ClusterHost + "/team/app:1.0"
+	resp, err := s.RemoveOldTags(t.Context(), &pb.ImagesServiceRemoveOldTagsRequest{Tags: []string{gone, "team/app:2.0"}})
+	if err != nil || !slices.Equal(resp.GetNotFound(), []string{gone}) {
+		t.Errorf("RemoveOldTags = %v, %v; want %s alone not found", resp, err, gone)
+	}
+	if got := slices.Sorted(maps.Keys(reg.tags["team/app"])); !slices.Equal(got, []string{"3.0"}) {
+		t.Errorf("the tags left = %q, want 3.0", got)
+	}
+}
