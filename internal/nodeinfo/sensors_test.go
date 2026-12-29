@@ -34,8 +34,7 @@ func TestSysfsSensors(t *testing.T) {
 		want  Sensors
 	}{
 		"nothing": {},
-		// An Intel board: its GPU, on the CPU's chip, has the CPU's
-		// temperature. The drive that gives no temperature is left out, and
+		// An Intel board: its GPU has no sensor of its own. The drive that gives no temperature is left out, and
 		// so is the fan with no tachometer.
 		"intel": {
 			files: map[string]string{
@@ -59,7 +58,7 @@ func TestSysfsSensors(t *testing.T) {
 				"class/thermal/thermal_zone0/type":         "acpitz",
 				"class/thermal/thermal_zone0/temp":         "39000",
 			},
-			want: Sensors{CPUCelsius: new(47.6), GPUCelsius: new(47.6), Drives: []DriveTemperature{{"sda", 27.5}, {"sdb", 32}}},
+			want: Sensors{CPUCelsius: new(47.6), Drives: []DriveTemperature{{"sda", 27.5}, {"sdb", 32}}},
 		},
 		// A Rockchip board, whose fan is stopped.
 		"rockchip": {
@@ -94,6 +93,26 @@ func TestSysfsSensors(t *testing.T) {
 	}
 }
 
+// The GPU's temperature is its source's, else its own sensor's; the CPU's
+// stands in only for a GPU that is on the CPU's chip.
+func TestGPUTemperature(t *testing.T) {
+	cpu, own, sources := new(50.0), new(60.0), new(70.0)
+	for name, c := range map[string]struct {
+		sensors Sensors
+		gpu     GPUReading
+		want    *float64
+	}{
+		"the source's":           {Sensors{CPUCelsius: cpu, GPUCelsius: own}, GPUReading{Celsius: sources}, sources},
+		"its own sensor's":       {Sensors{CPUCelsius: cpu, GPUCelsius: own}, GPUReading{OnCPU: true}, own},
+		"the CPU's":              {Sensors{CPUCelsius: cpu}, GPUReading{OnCPU: true}, cpu},
+		"none, on its own board": {Sensors{CPUCelsius: cpu}, GPUReading{}, nil},
+	} {
+		if got := gpuTemperature(c.gpu, c.sensors); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // An Intel GPU's use is the share of the time between two readings that it
 // was awake: none for the first reading, nor after the counter went back.
 func TestIntelSource(t *testing.T) {
@@ -117,7 +136,7 @@ func TestIntelSource(t *testing.T) {
 		if err := os.WriteFile(s.counter, []byte(step.counter+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := s.Read(context.Background()); err != nil || !reflect.DeepEqual(got, step.want) {
+		if got, err := s.Read(context.Background()); err != nil || !reflect.DeepEqual(got, GPUReading{GPUUsage: step.want, OnCPU: true}) {
 			t.Fatalf("at counter %s: %+v, %v; want %+v", step.counter, got, err, step.want)
 		}
 	}

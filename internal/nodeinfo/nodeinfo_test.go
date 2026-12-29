@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/google/uuid"
 	"github.com/shirou/gopsutil/v4/disk"
@@ -36,7 +37,7 @@ func TestParseNvidiaSMI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := GPUUsage{Available: true, Percent: 37, MemUsed: new(uint64(2048 << 20)), Celsius: new(61.0)}
+	want := GPUReading{GPUUsage: GPUUsage{Available: true, Percent: 37, MemUsed: new(uint64(2048 << 20))}, Celsius: new(61.0)}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
@@ -49,7 +50,7 @@ func TestParseNvidiaSMISharedMemory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (GPUUsage{Available: true, Percent: 96, Celsius: new(38.0)}); !reflect.DeepEqual(got, want) {
+	if want := (GPUReading{GPUUsage: GPUUsage{Available: true, Percent: 96}, Celsius: new(38.0)}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, want %+v", got, want)
 	}
 	if _, err := parseNvidiaSMI([]byte("[N/A], 10, 38\n")); err == nil {
@@ -69,6 +70,21 @@ func TestParseNvidiaSMISharedMemory(t *testing.T) {
 	}
 	if got.Celsius != nil {
 		t.Fatalf("temperature of [N/A] = %v, want none", *got.Celsius)
+	}
+}
+
+// A temperature that nvidia-smi words in a way of its own is lost alone, and
+// the reading says why.
+func TestParseNvidiaSMIUnexpectedTemperature(t *testing.T) {
+	got, err := parseNvidiaSMI([]byte("37, 2048, [Unknown Error]\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (GPUUsage{Available: true, Percent: 37, MemUsed: new(uint64(2048 << 20))}); !reflect.DeepEqual(got.GPUUsage, want) {
+		t.Errorf("use and memory = %+v, want %+v", got.GPUUsage, want)
+	}
+	if got.Celsius != nil || got.CelsiusErr == nil || !strings.Contains(got.CelsiusErr.Error(), "[Unknown Error]") {
+		t.Errorf("temperature = %v, %v; want none, and an error with its text", got.Celsius, got.CelsiusErr)
 	}
 }
 
@@ -135,13 +151,13 @@ func TestParseAMD(t *testing.T) {
 
 type failingGPU struct{}
 
-func (failingGPU) Read(context.Context) (GPUUsage, error) {
-	return GPUUsage{}, errors.New("gpu exploded")
+func (failingGPU) Read(context.Context) (GPUReading, error) {
+	return GPUReading{}, errors.New("gpu exploded")
 }
 
-type fixedGPU struct{ usage GPUUsage }
+type fixedGPU struct{ reading GPUReading }
 
-func (g fixedGPU) Read(context.Context) (GPUUsage, error) { return g.usage, nil }
+func (g fixedGPU) Read(context.Context) (GPUReading, error) { return g.reading, nil }
 
 // A GPU that cannot be read never fails a sample: the sample reports it
 // unavailable, and says why.
@@ -170,11 +186,11 @@ func TestSamplerSurvivesFailingGPU(t *testing.T) {
 
 type flakyGPU struct{ fail bool }
 
-func (g *flakyGPU) Read(context.Context) (GPUUsage, error) {
+func (g *flakyGPU) Read(context.Context) (GPUReading, error) {
 	if g.fail {
-		return GPUUsage{}, errors.New("gpu exploded")
+		return GPUReading{}, errors.New("gpu exploded")
 	}
-	return GPUUsage{Available: true, Percent: 7}, nil
+	return GPUReading{GPUUsage: GPUUsage{Available: true, Percent: 7}}, nil
 }
 
 func TestSamplerReportsGPURecovery(t *testing.T) {
@@ -198,7 +214,7 @@ func TestSamplerReportsGPURecovery(t *testing.T) {
 // disk; measureDisks is tested on fixed partitions below.
 func TestSamplerStampsClock(t *testing.T) {
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	s := NewSampler(fixedGPU{GPUUsage{Available: true, Percent: 3}}, clock.NewFake(now))
+	s := NewSampler(fixedGPU{GPUReading{GPUUsage: GPUUsage{Available: true, Percent: 3}}}, clock.NewFake(now))
 	u, unreadable, err := s.Sample(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +237,7 @@ func TestHistoryCapsAt720(t *testing.T) {
 	id := uuid.New()
 	base := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	for i := range historyLen + 5 {
-		h.Add(id, Usage{At: base.Add(time.Duration(i) * SampleInterval)})
+		h.Add(id, Sample{Usage: Usage{At: base.Add(time.Duration(i) * SampleInterval)}})
 	}
 	got := h.Get(id)
 	if len(got) != historyLen {
@@ -239,8 +255,8 @@ func TestHistoryDropsDuplicateTimestamp(t *testing.T) {
 	h := NewHistory()
 	id := uuid.New()
 	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	h.Add(id, Usage{At: at, CPUPercent: 1})
-	h.Add(id, Usage{At: at, CPUPercent: 2})
+	h.Add(id, Sample{Usage: Usage{At: at, CPUPercent: 1}})
+	h.Add(id, Sample{Usage: Usage{At: at, CPUPercent: 2}})
 	got := h.Get(id)
 	if len(got) != 1 || got[0].CPUPercent != 1 {
 		t.Fatalf("got %+v, want only the first sample", got)
@@ -254,8 +270,8 @@ func TestHistoryDropsAnOlderSample(t *testing.T) {
 	h := NewHistory()
 	id := uuid.New()
 	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	h.Add(id, Usage{At: at.Add(SampleInterval), CPUPercent: 2})
-	h.Add(id, Usage{At: at, CPUPercent: 1})
+	h.Add(id, Sample{Usage: Usage{At: at.Add(SampleInterval), CPUPercent: 2}})
+	h.Add(id, Sample{Usage: Usage{At: at, CPUPercent: 1}})
 	if got := h.Get(id); len(got) != 1 || got[0].CPUPercent != 2 {
 		t.Fatalf("got %+v, want only the newer sample", got)
 	}
@@ -270,7 +286,7 @@ func TestHistoryAddAtCapacityDoesNotAllocate(t *testing.T) {
 	base := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 	next := 0
 	add := func() {
-		h.Add(id, Usage{At: base.Add(time.Duration(next) * SampleInterval)})
+		h.Add(id, Sample{Usage: Usage{At: base.Add(time.Duration(next) * SampleInterval)}})
 		next++
 	}
 	for range historyLen {
@@ -288,7 +304,7 @@ func TestHistoryAddAtCapacityDoesNotAllocate(t *testing.T) {
 func TestHistoryGetDoesNotShareDisks(t *testing.T) {
 	h := NewHistory()
 	id := uuid.New()
-	h.Add(id, Usage{At: time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC), Disks: []DiskUsage{{Mount: "/", Used: 1, Total: 2}}})
+	h.Add(id, Sample{Usage: Usage{At: time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC), Disks: []DiskUsage{{Mount: "/", Used: 1, Total: 2}}}})
 
 	h.Get(id)[0].Disks[0].Used = 99
 
@@ -297,12 +313,97 @@ func TestHistoryGetDoesNotShareDisks(t *testing.T) {
 	}
 }
 
+// The details are the latest sample's alone: a sample without a reading that
+// the one before it had has none, and a sample that is dropped changes nothing.
+func TestHistoryKeepsTheLatestDetails(t *testing.T) {
+	h := NewHistory()
+	id := uuid.New()
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	details := func(name string) Details {
+		return Details{
+			MemCache:    new(uint64(5)),
+			Sensors:     Sensors{CPUCelsius: new(47.5), FanRPM: []uint32{900}, Drives: []DriveTemperature{{Name: name, Celsius: 30}}},
+			Pools:       []Pool{{Name: name, Health: "ONLINE"}},
+			DiskDetails: map[string]DiskDetails{"/": {Pool: name}},
+		}
+	}
+	h.Add(id, Sample{Usage{At: at}, details("first")})
+	h.Add(id, Sample{Usage{At: at.Add(SampleInterval)}, details("second")})
+	h.Add(id, Sample{Usage{At: at}, details("late")})
+	got, _ := h.Latest(id)
+	if !reflect.DeepEqual(got.Details, details("second")) {
+		t.Fatalf("details = %+v, want the second sample's", got.Details)
+	}
+	got.Sensors.FanRPM[0], got.Sensors.Drives[0].Name, got.Pools[0].Name = 0, "changed", "changed"
+	got.DiskDetails["/"] = DiskDetails{Pool: "changed"}
+	if again, _ := h.Latest(id); !reflect.DeepEqual(again.Details, details("second")) {
+		t.Fatal("Latest returned the history's own details")
+	}
+	h.Add(id, Sample{Usage: Usage{At: at.Add(2 * SampleInterval)}})
+	if got, _ := h.Latest(id); !reflect.DeepEqual(got.Details, Details{}) {
+		t.Fatalf("details after a sample without any = %+v, want none", got.Details)
+	}
+}
+
+// Every node keeps an hour of every node's samples, and the smallest has
+// 512 MB: what one sample costs of that is held to these sizes.
+func TestHistoryEntriesStaySmall(t *testing.T) {
+	if size := unsafe.Sizeof(Usage{}); size > 88 {
+		t.Errorf("a Usage is %d bytes, want at most 88: a reading that only the latest sample needs belongs in Details", size)
+	}
+	if size := unsafe.Sizeof(DiskUsage{}); size > 40 {
+		t.Errorf("a DiskUsage is %d bytes, want at most 40: a reading that only the latest sample needs belongs in DiskDetails", size)
+	}
+}
+
+// BenchmarkHistoryHour reports the memory that one node's hour of samples
+// holds, for a node with four disks, four drives, two pools and two fans.
+func BenchmarkHistoryHour(b *testing.B) {
+	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	node := uuid.New()
+	sample := func(i int) Sample {
+		s := Sample{
+			Usage{At: at.Add(time.Duration(i) * SampleInterval), GPU: GPUUsage{Available: true, MemUsed: new(uint64(i))}},
+			Details{
+				MemCache: new(uint64(i)), MemZFSCache: new(uint64(i)),
+				Sensors:     Sensors{CPUCelsius: new(float64(i)), GPUCelsius: new(float64(i)), FanRPM: make([]uint32, 2), Drives: make([]DriveTemperature, 4)},
+				DiskDetails: map[string]DiskDetails{},
+			},
+		}
+		for range 2 {
+			s.Pools = append(s.Pools, Pool{Size: new(uint64(i)), Allocated: new(uint64(i))})
+		}
+		for _, mount := range []string{"/", "/a", "/b", "/c"} {
+			s.Disks = append(s.Disks, DiskUsage{Mount: mount})
+			s.DiskDetails[mount] = DiskDetails{Free: new(uint64(i))}
+		}
+		return s
+	}
+	heap := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	var held uint64
+	for b.Loop() {
+		before := heap()
+		h := NewHistory()
+		for i := range historyLen {
+			h.Add(node, sample(i))
+		}
+		held = heap() - before
+		runtime.KeepAlive(h)
+	}
+	b.ReportMetric(float64(held), "B/hour")
+}
+
 func TestHistoryLatestIsTheNewestSampleCopied(t *testing.T) {
 	h := NewHistory()
 	a, b := uuid.New(), uuid.New()
 	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	h.Add(a, Usage{At: at, CPUPercent: 1})
-	h.Add(a, Usage{At: at.Add(SampleInterval), CPUPercent: 2, Disks: []DiskUsage{{Mount: "/", Used: 1, Total: 2}}})
+	h.Add(a, Sample{Usage: Usage{At: at, CPUPercent: 1}})
+	h.Add(a, Sample{Usage: Usage{At: at.Add(SampleInterval), CPUPercent: 2, Disks: []DiskUsage{{Mount: "/", Used: 1, Total: 2}}}})
 
 	got, ok := h.Latest(a)
 	if !ok || !got.At.Equal(at.Add(SampleInterval)) || got.CPUPercent != 2 {
@@ -321,8 +422,8 @@ func TestHistoryForgetDropsTheNodesSamples(t *testing.T) {
 	h := NewHistory()
 	a, b := uuid.New(), uuid.New()
 	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	h.Add(a, Usage{At: at})
-	h.Add(b, Usage{At: at})
+	h.Add(a, Sample{Usage: Usage{At: at}})
+	h.Add(b, Sample{Usage: Usage{At: at}})
 	h.Forget(a)
 	if got := h.Get(a); len(got) != 0 {
 		t.Fatalf("a's samples after Forget = %+v, want none", got)
@@ -336,7 +437,7 @@ func TestHistoryIsPerNodeAndGetCopies(t *testing.T) {
 	h := NewHistory()
 	a, b := uuid.New(), uuid.New()
 	at := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
-	h.Add(a, Usage{At: at})
+	h.Add(a, Sample{Usage: Usage{At: at}})
 	if got := h.Get(b); len(got) != 0 {
 		t.Fatalf("unknown node has history: %+v", got)
 	}
@@ -432,7 +533,7 @@ func usageOf(table map[string]error) func(string) (*disk.UsageStat, error) {
 
 // measured is the reading that usageOf gives of the disk at mount.
 func measured(mount string) DiskUsage {
-	return DiskUsage{Mount: mount, Available: true, Used: 1, Total: 3, Free: new(uint64(1))}
+	return DiskUsage{Mount: mount, Available: true, Used: 1, Total: 3}
 }
 
 func TestMeasureDisksSkipsVanishedMount(t *testing.T) {
@@ -442,10 +543,10 @@ func TestMeasureDisksSkipsVanishedMount(t *testing.T) {
 		partition("/dev/sdc1", "/mnt/gone"),  // first mount of sdc1 vanished...
 		partition("/dev/sdc1", "/mnt/sdc"),   // ...so its next mount is measured
 	}
-	got, unreadable := measureDisks(parts, usageOf(map[string]error{"/": nil, "/mnt/sdc": nil}))
+	got := measureDisks(parts, usageOf(map[string]error{"/": nil, "/mnt/sdc": nil}))
 	want := []DiskUsage{measured("/"), measured("/mnt/sdc")}
-	if !reflect.DeepEqual(got, want) || len(unreadable) != 0 {
-		t.Fatalf("disks = %+v, unreadable %v; want %+v, and none unreadable", got, unreadable, want)
+	if !reflect.DeepEqual(got.usage, want) || len(got.unreadable) != 0 {
+		t.Fatalf("disks = %+v, unreadable %v; want %+v, and none unreadable", got.usage, got.unreadable, want)
 	}
 }
 
@@ -453,21 +554,35 @@ func TestMeasureDisksSkipsVanishedMount(t *testing.T) {
 // other disks are measured.
 func TestMeasureDisksReportsAnUnreadableDiskUnavailable(t *testing.T) {
 	parts := []disk.PartitionStat{partition("/dev/sda1", "/"), partition("/dev/sdb1", "/data"), partition("/dev/sdc1", "/backup")}
-	got, unreadable := measureDisks(parts, usageOf(map[string]error{"/": nil, "/data": syscall.EIO, "/backup": nil}))
+	got := measureDisks(parts, usageOf(map[string]error{"/": nil, "/data": syscall.EIO, "/backup": nil}))
 	want := []DiskUsage{measured("/"), {Mount: "/data"}, measured("/backup")}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("disks = %+v, want %+v", got, want)
+	if !reflect.DeepEqual(got.usage, want) {
+		t.Fatalf("disks = %+v, want %+v", got.usage, want)
 	}
-	if err := unreadable["/data"]; len(unreadable) != 1 || !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "/data") {
-		t.Fatalf("unreadable = %v, want EIO naming /data", unreadable)
+	if err := got.unreadable["/data"]; len(got.unreadable) != 1 || !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "/data") {
+		t.Fatalf("unreadable = %v, want EIO naming /data", got.unreadable)
 	}
 }
 
 func TestMeasureDisksOncePerDevice(t *testing.T) {
 	parts := []disk.PartitionStat{partition("/dev/sda1", "/"), partition("/dev/sda1", "/bind")}
-	got, _ := measureDisks(parts, usageOf(map[string]error{"/": nil, "/bind": nil}))
+	got := measureDisks(parts, usageOf(map[string]error{"/": nil, "/bind": nil})).usage
 	if len(got) != 1 || got[0].Mount != "/" {
 		t.Fatalf("disks = %+v; want only /", got)
+	}
+}
+
+// What an ordinary user can write is known of a disk that was measured, and
+// the pool of any ZFS disk.
+func TestMeasureDisksDetails(t *testing.T) {
+	zfs := func(device, mount string) disk.PartitionStat {
+		return disk.PartitionStat{Device: device, Mountpoint: mount, Fstype: "zfs"}
+	}
+	parts := []disk.PartitionStat{partition("/dev/sda1", "/"), zfs("pool1/data", "/data"), zfs("pool2", "/backup")}
+	got := measureDisks(parts, usageOf(map[string]error{"/": nil, "/data": nil, "/backup": syscall.EIO})).details
+	want := map[string]DiskDetails{"/": {Free: new(uint64(1))}, "/data": {Free: new(uint64(1)), Pool: "pool1"}, "/backup": {Pool: "pool2"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("details = %+v, want %+v", got, want)
 	}
 }
 

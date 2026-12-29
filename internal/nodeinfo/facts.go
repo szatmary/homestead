@@ -61,7 +61,7 @@ func readFacts(ctx context.Context, log *slog.Logger, dataDir string, queryGPUMo
 	if vm.Total == 0 {
 		return nil, fmt.Errorf("total memory is zero")
 	}
-	disks, unreadable, err := listDisks()
+	disks, err := listDisks()
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func readFacts(ctx context.Context, log *slog.Logger, dataDir string, queryGPUMo
 		Cores:                uint32(cores),
 		Arch:                 runtime.GOARCH,
 		MemBytes:             vm.Total,
-		Disks:                diskFacts(disks, unreadable, log),
+		Disks:                diskFacts(disks.usage, disks.unreadable, log),
 		GpuModel:             gpu,
 		Battery:              battery,
 		Wired:                wired,

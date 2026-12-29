@@ -1606,15 +1606,16 @@ export type Usage = Message<"homestead.v1.Usage"> & {
   /**
    * Each of these is absent when the sender has no such reading, as one
    * built before the field has none.
-   *
-   * the page cache, which mem_used does not count
+   * The page cache. On Linux it includes tmpfs and shared memory, which
+   * mem_used counts too; on a Mac it is the file pages, and mem_used counts
+   * those that are active.
    *
    * @generated from field: optional uint64 mem_cache = 6;
    */
   memCache?: bigint | undefined;
 
   /**
-   * ZFS's own cache, which mem_used counts
+   * ZFS's own cache, all of which mem_used counts
    *
    * @generated from field: optional uint64 mem_zfs_cache = 7;
    */

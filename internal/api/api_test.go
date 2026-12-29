@@ -321,29 +321,34 @@ func TestUsageOfReportsAnUnavailableDisk(t *testing.T) {
 
 // Every reading a node may lack is carried when it has it, and left absent,
 // never zero, when it does not.
-func TestUsageOfKeepsAbsentReadingsAbsent(t *testing.T) {
+func TestSampleOfKeepsAbsentReadingsAbsent(t *testing.T) {
 	at := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	none := &pb.NodeUsage{At: timestamppb.New(at), Gpu: gpuOf(nodeinfo.GPUUsage{})}
-	if got := usageOf(nodeinfo.Usage{At: at}); !proto.Equal(got, none) {
+	if got := sampleOf(nodeinfo.Sample{Usage: nodeinfo.Usage{At: at}}); !proto.Equal(got, none) {
 		t.Errorf("a sample without the readings = %v, want %v", got, none)
 	}
-	got := usageOf(nodeinfo.Usage{
-		At:          at,
-		Disks:       []nodeinfo.DiskUsage{{Mount: "/pool1", Available: true, Used: 1, Total: 3, Free: new(uint64(1)), Pool: "pool1"}},
-		MemCache:    new(uint64(5)),
-		MemZFSCache: new(uint64(0)),
-		Sensors: nodeinfo.Sensors{
-			CPUCelsius: new(47.5), GPUCelsius: new(41.0), FanRPM: []uint32{0},
-			Drives: []nodeinfo.DriveTemperature{{Name: "sda", Celsius: 32}},
+	got := sampleOf(nodeinfo.Sample{
+		Usage: nodeinfo.Usage{
+			At:    at,
+			Disks: []nodeinfo.DiskUsage{{Mount: "/pool1", Available: true, Used: 1, Total: 3}, {Mount: "/pool2"}},
 		},
-		Pools:            []nodeinfo.Pool{{Name: "pool1", Size: new(uint64(9)), Allocated: new(uint64(0)), Health: "DEGRADED"}, {Name: "pool2", Health: "FAULTED"}},
-		PoolsUnavailable: true,
+		Details: nodeinfo.Details{
+			MemCache:    new(uint64(5)),
+			MemZFSCache: new(uint64(0)),
+			Sensors: nodeinfo.Sensors{
+				CPUCelsius: new(47.5), GPUCelsius: new(41.0), FanRPM: []uint32{0},
+				Drives: []nodeinfo.DriveTemperature{{Name: "sda", Celsius: 32}},
+			},
+			Pools:            []nodeinfo.Pool{{Name: "pool1", Size: new(uint64(9)), Allocated: new(uint64(0)), Health: "DEGRADED"}, {Name: "pool2", Health: "FAULTED"}},
+			PoolsUnavailable: true,
+			DiskDetails:      map[string]nodeinfo.DiskDetails{"/pool1": {Free: new(uint64(1)), Pool: "pool1"}, "/pool2": {Pool: "pool2"}},
+		},
 	})
 	want := &pb.NodeUsage{
 		At: timestamppb.New(at), Gpu: gpuOf(nodeinfo.GPUUsage{}),
 		Disks: []*pb.NodeDiskUsage{{Mount: "/pool1", ZfsPool: "pool1", Reading: &pb.NodeDiskUsage_Measured{
 			Measured: &pb.DiskMeasurement{UsedBytes: 1, TotalBytes: 3, FreeBytes: new(uint64(1))},
-		}}},
+		}}, {Mount: "/pool2", ZfsPool: "pool2", Reading: &pb.NodeDiskUsage_Unavailable{Unavailable: &emptypb.Empty{}}}},
 		MemCacheBytes: new(uint64(5)), MemZfsCacheBytes: new(uint64(0)),
 		CpuCelsius: new(47.5), GpuCelsius: new(41.0), FanRpm: []uint32{0},
 		Drives:              []*pb.DriveTemperature{{Name: "sda", Celsius: 32}},
@@ -351,7 +356,7 @@ func TestUsageOfKeepsAbsentReadingsAbsent(t *testing.T) {
 		ZfsPoolsUnavailable: true,
 	}
 	if !proto.Equal(got, want) {
-		t.Errorf("usageOf =\n%v\nwant\n%v", got, want)
+		t.Errorf("sampleOf =\n%v\nwant\n%v", got, want)
 	}
 }
 

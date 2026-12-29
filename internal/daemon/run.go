@@ -581,7 +581,7 @@ func (c *Core) heartbeatStatus() membership.Status {
 
 // SelfReport is this node's own Report, as its heartbeats carry it
 // (heartbeatStatus); before its first usage sample, which they wait for, it
-// has no usage: the zero Usage.
+// has no usage: the zero Sample.
 func (c *Core) SelfReport() membership.Report {
 	s := c.requireMember("SelfReport").selfStatus()
 	if u, ok := c.history.Latest(c.id.ID); ok {
@@ -704,8 +704,9 @@ func (c *Core) sampleUsage(ctx context.Context) error {
 }
 
 // unreadableLog logs what this node's usage samples cannot read: the GPU,
-// each disk, by mount, and each of the other readings, by name. Each is logged when it starts failing, or fails
-// in a new way, and when it is read again; never at every sample.
+// each disk, by mount, and each of the other readings, by name. Each is
+// logged when it starts failing, or fails in a new way, and when it is read
+// again; never at every sample.
 type unreadableLog struct {
 	gpu   *failurelog.Log[struct{}]
 	disks *failurelog.Log[string]
@@ -728,31 +729,25 @@ func (l *unreadableLog) settle(u nodeinfo.Unreadable) {
 		l.gpu.Recovered(struct{}{}, "gpu usage available again")
 	}
 	l.disks.Settle(u.Disks, "disk usage unavailable", "disk usage available again")
-	other := map[string]error{}
-	for name, err := range map[string]error{"memory caches": u.Caches, "sensors": u.Sensors, "zfs pools": u.Pools} {
-		if err != nil {
-			other[name] = err
-		}
-	}
-	l.other.Settle(other, "reading unavailable", "reading available again")
+	l.other.Settle(u.Other, "reading unavailable", "reading available again")
 }
 
-// setUsage keeps u, this node's latest usage sample, in its history: the
+// setUsage keeps s, this node's latest usage sample, in its history: the
 // first makes sampled happen.
-func (c *Core) setUsage(u nodeinfo.Usage) {
-	c.history.Add(c.id.ID, u)
+func (c *Core) setUsage(s nodeinfo.Sample) {
+	c.history.Add(c.id.ID, s)
 	c.sampled.happened()
 }
 
 // latestUsage is this node's latest usage sample. Its one caller, the
 // heartbeats, waits for the first (sampled), so a node with none is a
 // programming error, and latestUsage panics.
-func (c *Core) latestUsage() nodeinfo.Usage {
-	u, ok := c.history.Latest(c.id.ID)
+func (c *Core) latestUsage() nodeinfo.Sample {
+	s, ok := c.history.Latest(c.id.ID)
 	if !ok {
 		panic("daemon: this node's latest usage sample was asked for before Run took its first")
 	}
-	return u
+	return s
 }
 
 // event is something that happens once in a Core's life, which callers wait

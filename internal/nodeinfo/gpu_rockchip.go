@@ -16,12 +16,13 @@ func rockchipLoads(sysRoot string) []string {
 
 type rockchipSource struct{ load string }
 
-func (s rockchipSource) Read(context.Context) (GPUUsage, error) {
+func (s rockchipSource) Read(context.Context) (GPUReading, error) {
 	load, err := readLine(s.load)
 	if err != nil {
-		return GPUUsage{}, err
+		return GPUReading{}, err
 	}
-	return parseRockchip(load)
+	usage, err := parseRockchip(load)
+	return GPUReading{GPUUsage: usage}, err
 }
 
 // parseRockchip parses a devfreq load such as "7@300000000Hz": 7% busy, at

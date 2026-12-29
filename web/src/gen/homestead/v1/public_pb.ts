@@ -1110,16 +1110,18 @@ export type NodeUsage = Message<"homestead.v1.NodeUsage"> & {
   gpu?: GpuUsage | undefined;
 
   /**
-   * Memory that holds the page cache, which the system gives back when a
-   * program needs it. mem_used_bytes does not count it.
+   * Memory that holds the page cache, most of which the system gives back
+   * when a program needs it. It overlaps mem_used_bytes, so the two don't add
+   * up: on Linux both count tmpfs and shared memory, and on a Mac both count
+   * the file pages in active use.
    *
    * @generated from field: optional uint64 mem_cache_bytes = 6;
    */
   memCacheBytes?: bigint | undefined;
 
   /**
-   * Memory that holds ZFS's own cache, which it also gives back. Unlike the
-   * page cache, mem_used_bytes counts it.
+   * Memory that holds ZFS's own cache, which it also gives back.
+   * mem_used_bytes counts all of it.
    *
    * @generated from field: optional uint64 mem_zfs_cache_bytes = 7;
    */
@@ -1278,7 +1280,7 @@ export type NodeDiskUsage = Message<"homestead.v1.NodeDiskUsage"> & {
   } | { case: undefined; value?: undefined };
 
   /**
-   * the ZFS pool it is in; empty for a filesystem that is not ZFS
+   * the ZFS pool it is in; empty for a filesystem that is not ZFS, and in History's samples
    *
    * @generated from field: string zfs_pool = 6;
    */
@@ -1315,7 +1317,7 @@ export type DiskMeasurement = Message<"homestead.v1.DiskMeasurement"> & {
   /**
    * What an ordinary user can still write. Less than total less used where
    * the filesystem keeps space for root, as ext4 does. Absent from a node
-   * built before the field.
+   * built before the field, and in History's samples.
    *
    * @generated from field: optional uint64 free_bytes = 3;
    */
@@ -1732,7 +1734,9 @@ export type NodesServiceHistoryResponse = Message<"homestead.v1.NodesServiceHist
    * The node's samples, oldest first: one per 5 seconds, at most 720, which
    * is an hour. Empty when the answering node holds none, as for a PENDING
    * node; samples are kept in memory and lost when the answering node
-   * restarts.
+   * restarts. A sample here has its time, the CPU, the memory in use, the used
+   * and total space of each disk, and the GPU's use and memory; every other
+   * reading is of the latest sample alone, in Node.usage, and is left out.
    *
    * @generated from field: repeated homestead.v1.NodeUsage samples = 1;
    */

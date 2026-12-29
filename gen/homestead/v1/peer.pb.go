@@ -2994,8 +2994,11 @@ type Usage struct {
 	Gpu        *GPUUsage              `protobuf:"bytes,5,opt,name=gpu,proto3" json:"gpu,omitempty"`
 	// Each of these is absent when the sender has no such reading, as one
 	// built before the field has none.
-	MemCache         *uint64           `protobuf:"varint,6,opt,name=mem_cache,json=memCache,proto3,oneof" json:"mem_cache,omitempty"`            // the page cache, which mem_used does not count
-	MemZfsCache      *uint64           `protobuf:"varint,7,opt,name=mem_zfs_cache,json=memZfsCache,proto3,oneof" json:"mem_zfs_cache,omitempty"` // ZFS's own cache, which mem_used counts
+	// The page cache. On Linux it includes tmpfs and shared memory, which
+	// mem_used counts too; on a Mac it is the file pages, and mem_used counts
+	// those that are active.
+	MemCache         *uint64           `protobuf:"varint,6,opt,name=mem_cache,json=memCache,proto3,oneof" json:"mem_cache,omitempty"`
+	MemZfsCache      *uint64           `protobuf:"varint,7,opt,name=mem_zfs_cache,json=memZfsCache,proto3,oneof" json:"mem_zfs_cache,omitempty"` // ZFS's own cache, all of which mem_used counts
 	CpuCelsius       *float64          `protobuf:"fixed64,8,opt,name=cpu_celsius,json=cpuCelsius,proto3,oneof" json:"cpu_celsius,omitempty"`
 	GpuCelsius       *float64          `protobuf:"fixed64,9,opt,name=gpu_celsius,json=gpuCelsius,proto3,oneof" json:"gpu_celsius,omitempty"`
 	FanRpm           []uint32          `protobuf:"varint,10,rep,packed,name=fan_rpm,json=fanRpm,proto3" json:"fan_rpm,omitempty"`

@@ -554,13 +554,16 @@ message NodeUsage {
 
   // The readings from here on are absent, or empty, when the node has no such
   // reading: the machine has no such sensor, or runs a build from before the
-  // field. Absent is never a reading of zero.
+  // field. Absent is never a reading of zero. Only a node's latest sample has
+  // them: History's samples have none.
 
-  // Memory that holds the page cache, which the system gives back when a
-  // program needs it. mem_used_bytes does not count it.
+  // Memory that holds the page cache, most of which the system gives back
+  // when a program needs it. It overlaps mem_used_bytes, so the two don't add
+  // up: on Linux both count tmpfs and shared memory, and on a Mac both count
+  // the file pages in active use.
   optional uint64 mem_cache_bytes = 6;
-  // Memory that holds ZFS's own cache, which it also gives back. Unlike the
-  // page cache, mem_used_bytes counts it.
+  // Memory that holds ZFS's own cache, which it also gives back.
+  // mem_used_bytes counts all of it.
   optional uint64 mem_zfs_cache_bytes = 7;
   optional double cpu_celsius = 8; // the CPU's temperature
   optional double gpu_celsius = 9; // the GPU's temperature; the CPU's for an Intel GPU on the same chip, which has no sensor of its own
@@ -599,7 +602,7 @@ message NodeDiskUsage {
     google.protobuf.Empty unavailable = 4;
     DiskMeasurement measured = 5; // what the sample read
   }
-  string zfs_pool = 6; // the ZFS pool it is in; empty for a filesystem that is not ZFS
+  string zfs_pool = 6; // the ZFS pool it is in; empty for a filesystem that is not ZFS, and in History's samples
 }
 
 // DiskMeasurement is a disk reading.
@@ -608,7 +611,7 @@ message DiskMeasurement {
   uint64 total_bytes = 2; // the filesystem's size
   // What an ordinary user can still write. Less than total less used where
   // the filesystem keeps space for root, as ext4 does. Absent from a node
-  // built before the field.
+  // built before the field, and in History's samples.
   optional uint64 free_bytes = 3;
 }
 
@@ -705,7 +708,9 @@ message NodesServiceHistoryResponse {
   // The node's samples, oldest first: one per 5 seconds, at most 720, which
   // is an hour. Empty when the answering node holds none, as for a PENDING
   // node; samples are kept in memory and lost when the answering node
-  // restarts.
+  // restarts. A sample here has its time, the CPU, the memory in use, the used
+  // and total space of each disk, and the GPU's use and memory; every other
+  // reading is of the latest sample alone, in Node.usage, and is left out.
   repeated NodeUsage samples = 1;
 }
 

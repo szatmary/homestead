@@ -58,7 +58,7 @@ func (noNetwork) DialContext(context.Context, string, string) (net.Conn, error) 
 
 type noGPU struct{}
 
-func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
+func (noGPU) Read(context.Context) (nodeinfo.GPUReading, error) { return nodeinfo.GPUReading{}, nil }
 
 // noRegistry is an image registry these tests never reach: they run no
 // container.

@@ -489,12 +489,12 @@ func TestInitOnAListenerWithNoPortFails(t *testing.T) {
 // ends: a usage sample that takes its time, as a GPU's may.
 type gatedGPU struct{ open chan struct{} }
 
-func (g gatedGPU) Read(ctx context.Context) (nodeinfo.GPUUsage, error) {
+func (g gatedGPU) Read(ctx context.Context) (nodeinfo.GPUReading, error) {
 	select {
 	case <-g.open:
-		return nodeinfo.GPUUsage{}, nil
+		return nodeinfo.GPUReading{}, nil
 	case <-ctx.Done():
-		return nodeinfo.GPUUsage{}, ctx.Err()
+		return nodeinfo.GPUReading{}, ctx.Err()
 	}
 }
 

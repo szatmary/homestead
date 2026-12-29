@@ -1083,8 +1083,8 @@ func TestWatchReportsASkewedPairOfOtherNodes(t *testing.T) {
 // gpuReading is a machine whose GPU reads as reading.
 type gpuReading nodeinfo.GPUUsage
 
-func (g gpuReading) Read(context.Context) (nodeinfo.GPUUsage, error) {
-	return nodeinfo.GPUUsage(g), nil
+func (g gpuReading) Read(context.Context) (nodeinfo.GPUReading, error) {
+	return nodeinfo.GPUReading{GPUUsage: nodeinfo.GPUUsage(g)}, nil
 }
 
 // A node with no GPU reading has its GPU reported unavailable, a value of its

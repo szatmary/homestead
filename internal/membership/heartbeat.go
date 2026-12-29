@@ -64,7 +64,7 @@ type Report struct {
 	// Leader is the node the sender believes leads, or uuid.Nil for none.
 	Leader uuid.UUID
 	// Usage is the node's latest usage sample.
-	Usage nodeinfo.Usage
+	Usage nodeinfo.Sample
 	// Resyncing says the node's own latest stamp is more than skewLimit
 	// ahead of its wall clock, and it is re-syncing its store (spec section
 	// 12, "A clock that was ahead"). Its peers treat it as skewed until a
@@ -341,28 +341,29 @@ func encodeOptionalTime(t time.Time) *timestamppb.Timestamp {
 	return timestamppb.New(t)
 }
 
-func encodeUsage(u nodeinfo.Usage) *pb.Usage {
+func encodeUsage(s nodeinfo.Sample) *pb.Usage {
 	m := &pb.Usage{
-		At:         timestamppb.New(u.At),
-		CpuPercent: u.CPUPercent,
-		MemUsed:    u.MemUsed,
-		Gpu:        &pb.GPUUsage{Available: u.GPU.Available, Percent: u.GPU.Percent, MemUsed: u.GPU.MemUsed},
+		At:         timestamppb.New(s.At),
+		CpuPercent: s.CPUPercent,
+		MemUsed:    s.MemUsed,
+		Gpu:        &pb.GPUUsage{Available: s.GPU.Available, Percent: s.GPU.Percent, MemUsed: s.GPU.MemUsed},
 
-		MemCache:         u.MemCache,
-		MemZfsCache:      u.MemZFSCache,
-		CpuCelsius:       u.Sensors.CPUCelsius,
-		GpuCelsius:       u.Sensors.GPUCelsius,
-		FanRpm:           u.Sensors.FanRPM,
-		PoolsUnavailable: u.PoolsUnavailable,
+		MemCache:         s.MemCache,
+		MemZfsCache:      s.MemZFSCache,
+		CpuCelsius:       s.Sensors.CPUCelsius,
+		GpuCelsius:       s.Sensors.GPUCelsius,
+		FanRpm:           s.Sensors.FanRPM,
+		PoolsUnavailable: s.PoolsUnavailable,
 	}
-	for _, d := range u.Sensors.Drives {
+	for _, d := range s.Sensors.Drives {
 		m.Drives = append(m.Drives, &pb.HeartbeatDrive{Name: d.Name, Celsius: d.Celsius})
 	}
-	for _, p := range u.Pools {
+	for _, p := range s.Pools {
 		m.Pools = append(m.Pools, &pb.HeartbeatPool{Name: p.Name, Size: p.Size, Allocated: p.Allocated, Health: p.Health})
 	}
-	for _, d := range u.Disks {
-		m.Disks = append(m.Disks, &pb.DiskUsage{Mount: d.Mount, Available: d.Available, Used: d.Used, Total: d.Total, Free: d.Free, ZfsPool: d.Pool})
+	for _, d := range s.Disks {
+		details := s.DiskDetails[d.Mount]
+		m.Disks = append(m.Disks, &pb.DiskUsage{Mount: d.Mount, Available: d.Available, Used: d.Used, Total: d.Total, Free: details.Free, ZfsPool: details.Pool})
 	}
 	return m
 }
@@ -571,42 +572,48 @@ func decodeWorkloadState(s pb.WorkloadState) (workload.State, error) {
 	return 0, fmt.Errorf("%v is not a state a node reports", s)
 }
 
-func decodeUsage(m *pb.Usage) (nodeinfo.Usage, error) {
+func decodeUsage(m *pb.Usage) (nodeinfo.Sample, error) {
 	if m == nil {
-		return nodeinfo.Usage{}, fieldError("usage", errors.New("missing"))
+		return nodeinfo.Sample{}, fieldError("usage", errors.New("missing"))
 	}
 	at, err := decodeTime(m.GetAt())
 	if err != nil {
-		return nodeinfo.Usage{}, fieldError("usage.at", err)
+		return nodeinfo.Sample{}, fieldError("usage.at", err)
 	}
 	gpu := m.GetGpu()
 	if gpu == nil {
-		return nodeinfo.Usage{}, fieldError("usage.gpu", errors.New("missing"))
+		return nodeinfo.Sample{}, fieldError("usage.gpu", errors.New("missing"))
 	}
-	u := nodeinfo.Usage{
-		At:          at,
-		CPUPercent:  m.GetCpuPercent(),
-		MemUsed:     m.GetMemUsed(),
-		GPU:         nodeinfo.GPUUsage{Available: gpu.GetAvailable(), Percent: gpu.GetPercent(), MemUsed: gpu.MemUsed},
-		MemCache:    m.MemCache,
-		MemZFSCache: m.MemZfsCache,
-		Sensors: nodeinfo.Sensors{
-			CPUCelsius: m.CpuCelsius,
-			GPUCelsius: m.GpuCelsius,
-			FanRPM:     m.GetFanRpm(),
+	s := nodeinfo.Sample{
+		Usage: nodeinfo.Usage{
+			At:         at,
+			CPUPercent: m.GetCpuPercent(),
+			MemUsed:    m.GetMemUsed(),
+			GPU:        nodeinfo.GPUUsage{Available: gpu.GetAvailable(), Percent: gpu.GetPercent(), MemUsed: gpu.MemUsed},
 		},
-		PoolsUnavailable: m.GetPoolsUnavailable(),
+		Details: nodeinfo.Details{
+			MemCache:    m.MemCache,
+			MemZFSCache: m.MemZfsCache,
+			Sensors: nodeinfo.Sensors{
+				CPUCelsius: m.CpuCelsius,
+				GPUCelsius: m.GpuCelsius,
+				FanRPM:     m.GetFanRpm(),
+			},
+			PoolsUnavailable: m.GetPoolsUnavailable(),
+			DiskDetails:      make(map[string]nodeinfo.DiskDetails, len(m.GetDisks())),
+		},
 	}
 	for _, d := range m.GetDrives() {
-		u.Sensors.Drives = append(u.Sensors.Drives, nodeinfo.DriveTemperature{Name: d.GetName(), Celsius: d.GetCelsius()})
+		s.Sensors.Drives = append(s.Sensors.Drives, nodeinfo.DriveTemperature{Name: d.GetName(), Celsius: d.GetCelsius()})
 	}
 	for _, p := range m.GetPools() {
-		u.Pools = append(u.Pools, nodeinfo.Pool{Name: p.GetName(), Size: p.Size, Allocated: p.Allocated, Health: p.GetHealth()})
+		s.Pools = append(s.Pools, nodeinfo.Pool{Name: p.GetName(), Size: p.Size, Allocated: p.Allocated, Health: p.GetHealth()})
 	}
 	for _, d := range m.GetDisks() {
-		u.Disks = append(u.Disks, nodeinfo.DiskUsage{Mount: d.GetMount(), Available: d.GetAvailable(), Used: d.GetUsed(), Total: d.GetTotal(), Free: d.Free, Pool: d.GetZfsPool()})
+		s.Disks = append(s.Disks, nodeinfo.DiskUsage{Mount: d.GetMount(), Available: d.GetAvailable(), Used: d.GetUsed(), Total: d.GetTotal()})
+		s.DiskDetails[d.GetMount()] = nodeinfo.DiskDetails{Free: d.Free, Pool: d.GetZfsPool()}
 	}
-	return u, nil
+	return s, nil
 }
 
 func decodeTime(ts *timestamppb.Timestamp) (time.Time, error) {

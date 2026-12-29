@@ -134,4 +134,8 @@ func TestUnreadableLogLogsEachFailureOnce(t *testing.T) {
 	lines.Want(t, "INFO gpu usage available again", "INFO disk usage available again mount=/data")
 	l.settle(nodeinfo.Unreadable{Disks: map[string]error{}})
 	lines.Want(t)
+	l.settle(nodeinfo.Unreadable{Other: map[string]error{"zfs pools": errors.New("zpool failed")}})
+	lines.Want(t, "ERROR reading unavailable reading=zfs pools err=zpool failed")
+	l.settle(nodeinfo.Unreadable{})
+	lines.Want(t, "INFO reading available again reading=zfs pools")
 }

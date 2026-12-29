@@ -1,7 +1,6 @@
 package nodeinfo
 
 import (
-	"slices"
 	"sync"
 
 	"github.com/google/uuid"
@@ -10,48 +9,60 @@ import (
 // historyLen is how many samples are kept per node.
 const historyLen = 720
 
-// History keeps the most recent historyLen samples for each node. Each node's
-// buffer is allocated once at full size, so adding a sample never reallocates.
+// History keeps, for each node, the Usage of its most recent historyLen
+// samples, and the Details of the latest alone.
 type History struct {
-	mu      sync.Mutex
-	samples map[uuid.UUID][]Usage
+	mu    sync.Mutex
+	nodes map[uuid.UUID]*nodeHistory
+}
+
+// nodeHistory is what a History keeps of one node, once it has a sample.
+type nodeHistory struct {
+	// usage is oldest first, and never empty. Its buffer is allocated once at
+	// full size, so adding a sample never reallocates.
+	usage  []Usage
+	latest Details // of the last of usage
 }
 
 func NewHistory() *History {
-	return &History{samples: map[uuid.UUID][]Usage{}}
+	return &History{nodes: map[uuid.UUID]*nodeHistory{}}
 }
 
-// Add appends u to the node's history, dropping it when its At is not after
+// Add appends s to the node's history, dropping it when its At is not after
 // the newest sample's: a repeated report of the same sample, or an older one
 // that arrived late, as a heartbeat's reply and an inbound heartbeat can. So
 // the history stays in order, and Latest never goes backwards. Once the
-// history is full, the oldest sample makes room. The history keeps u's
-// slices; the caller must not change them afterwards.
-func (h *History) Add(node uuid.UUID, u Usage) {
+// history is full, the oldest sample makes room. The history keeps s's
+// slices and map; the caller must not change them afterwards.
+func (h *History) Add(node uuid.UUID, s Sample) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s := h.samples[node]
-	if n := len(s); n > 0 && !u.At.After(s[n-1].At) {
+	n := h.nodes[node]
+	switch {
+	case n == nil:
+		n = &nodeHistory{usage: make([]Usage, 0, historyLen)}
+		h.nodes[node] = n
+	case !s.At.After(n.usage[len(n.usage)-1].At):
 		return
+	case len(n.usage) == historyLen:
+		copy(n.usage, n.usage[1:])
+		n.usage = n.usage[:historyLen-1]
 	}
-	switch len(s) {
-	case 0:
-		s = make([]Usage, 0, historyLen)
-	case historyLen:
-		copy(s, s[1:])
-		s = s[:historyLen-1]
-	}
-	h.samples[node] = append(s, u)
+	n.usage = append(n.usage, s.Usage)
+	n.latest = s.Details
 }
 
-// Get returns a copy of the node's samples, oldest first. The copy shares no
+// Get returns a copy of the Usage of the node's samples, oldest first. The copy shares no
 // memory with the history.
 func (h *History) Get(node uuid.UUID) []Usage {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s := h.samples[node]
-	out := make([]Usage, len(s))
-	for i, u := range s {
+	n := h.nodes[node]
+	if n == nil {
+		return nil
+	}
+	out := make([]Usage, len(n.usage))
+	for i, u := range n.usage {
 		out[i] = u.clone()
 	}
 	return out
@@ -60,14 +71,14 @@ func (h *History) Get(node uuid.UUID) []Usage {
 // Latest returns a copy of the node's newest sample, and ok false if the
 // history holds none of the node's. The copy shares no memory with the
 // history.
-func (h *History) Latest(node uuid.UUID) (u Usage, ok bool) {
+func (h *History) Latest(node uuid.UUID) (s Sample, ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	s := h.samples[node]
-	if len(s) == 0 {
-		return Usage{}, false
+	n := h.nodes[node]
+	if n == nil {
+		return Sample{}, false
 	}
-	return s[len(s)-1].clone(), true
+	return Sample{n.usage[len(n.usage)-1], n.latest}.Clone(), true
 }
 
 // Forget drops every sample of the node, as when it is removed from the
@@ -75,14 +86,5 @@ func (h *History) Latest(node uuid.UUID) (u Usage, ok bool) {
 func (h *History) Forget(node uuid.UUID) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	delete(h.samples, node)
-}
-
-// clone returns u with slices of its own.
-func (u Usage) clone() Usage {
-	u.Disks = slices.Clone(u.Disks)
-	u.Sensors.FanRPM = slices.Clone(u.Sensors.FanRPM)
-	u.Sensors.Drives = slices.Clone(u.Sensors.Drives)
-	u.Pools = slices.Clone(u.Pools)
-	return u
+	delete(h.nodes, node)
 }

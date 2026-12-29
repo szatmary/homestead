@@ -46,9 +46,6 @@ func sysfsSensors(sysRoot string) Sensors {
 		s.CPUCelsius = zoneTemperature(sysRoot, cpuZones)
 	}
 	s.GPUCelsius = firstTemperature(monitors, gpuDrivers)
-	if s.GPUCelsius == nil && len(intelIdleCounters(sysRoot)) > 0 {
-		s.GPUCelsius = s.CPUCelsius
-	}
 	for _, driver := range driveDrivers {
 		for _, dir := range monitors[driver] {
 			if c := milliCelsius(filepath.Join(dir, "temp1_input")); c != nil {

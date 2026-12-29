@@ -135,7 +135,7 @@ func TestSelfReportCarriesVersion(t *testing.T) {
 
 type noGPU struct{}
 
-func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
+func (noGPU) Read(context.Context) (nodeinfo.GPUReading, error) { return nodeinfo.GPUReading{}, nil }
 
 // newCore returns the Core for dir, closed when the test ends.
 func newCore(t *testing.T, dir string, c clock.Clock) *Core {

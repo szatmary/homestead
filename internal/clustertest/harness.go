@@ -701,7 +701,7 @@ func (c *nodeClock) After(d time.Duration) <-chan time.Time { return c.fake.Afte
 // noGPU is a machine with no GPU.
 type noGPU struct{}
 
-func (noGPU) Read(context.Context) (nodeinfo.GPUUsage, error) { return nodeinfo.GPUUsage{}, nil }
+func (noGPU) Read(context.Context) (nodeinfo.GPUReading, error) { return nodeinfo.GPUReading{}, nil }
 
 // everyImage is the image registry the machines reach, but the cluster's
 // own, which each daemon reads itself: it publishes every image for Linux on both CPU types the machines

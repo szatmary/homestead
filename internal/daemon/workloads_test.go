@@ -303,10 +303,10 @@ func TestHeartbeatCarriesChecksAndStatuses(t *testing.T) {
 		writeWorkload(t, core, "hello", examples.Hello())
 		writeAssignment(t, core, "hello", core.ID())
 		synctest.Wait()
-		if self := core.SelfReport(); !reflect.DeepEqual(self.Usage, nodeinfo.Usage{}) {
+		if self := core.SelfReport(); !reflect.DeepEqual(self.Usage, nodeinfo.Sample{}) {
 			t.Errorf("before the first usage sample, SelfReport has the usage %+v, want none", self.Usage)
 		}
-		core.setUsage(nodeinfo.Usage{At: start, CPUPercent: 7})
+		core.setUsage(nodeinfo.Sample{Usage: nodeinfo.Usage{At: start, CPUPercent: 7}})
 
 		hb := core.heartbeatStatus()
 		if want := slices.Concat(workloadtest.CanRun, noLowPorts, servicesRunning); !reflect.DeepEqual(hb.Checks, want) {

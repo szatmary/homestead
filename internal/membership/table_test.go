@@ -676,7 +676,7 @@ func TestObserveAddsUsageToHistory(t *testing.T) {
 	tb := NewTable(self, clk, everyone, history)
 	sample := func(at time.Time, cpu float64) Heartbeat {
 		hb := heartbeat(a, idle, clk.Now())
-		hb.Usage = nodeinfo.Usage{At: at, CPUPercent: cpu}
+		hb.Usage = nodeinfo.Sample{Usage: nodeinfo.Usage{At: at, CPUPercent: cpu}}
 		return hb
 	}
 	tb.Observe(sample(start, 1))
@@ -694,7 +694,7 @@ func TestObserveAddsUsageToHistory(t *testing.T) {
 	// This node's own samples, which its daemon adds, are not the table's:
 	// they stay when the table forgets this node, as when its own record
 	// leaves the member view.
-	history.Add(self, nodeinfo.Usage{At: start})
+	history.Add(self, nodeinfo.Sample{Usage: nodeinfo.Usage{At: start}})
 	tb.Forget(self)
 	if got := history.Get(self); len(got) != 1 {
 		t.Fatalf("this node's history after the table forgets it = %+v, want its one sample", got)
@@ -883,10 +883,11 @@ func TestPeersAreCopies(t *testing.T) {
 	p, _ := tb.Peer(a)
 	p.Peers[0].Addr = "changed"
 	p.Usage.Disks[0].Mount = "changed"
+	p.Usage.Pools[0].Name = "changed"
 	connected := tb.Connected()
 	connected[0].Peers[0].Addr = "changed"
 	again, _ := tb.Peer(a)
-	if again.Peers[0].Addr != "10.0.0.2:7443" || again.Usage.Disks[0].Mount != "/" {
+	if again.Peers[0].Addr != "10.0.0.2:7443" || again.Usage.Disks[0].Mount != "/" || again.Usage.Pools[0].Name != "pool1" {
 		t.Fatalf("changing a returned Peer changed the table: %+v", again)
 	}
 }

@@ -12,21 +12,22 @@ import (
 type amdSource struct{}
 
 // Read reads the first amdgpu card's busy percentage and VRAM use.
-func (amdSource) Read(context.Context) (GPUUsage, error) {
+func (amdSource) Read(context.Context) (GPUReading, error) {
 	files := amdBusyFiles()
 	if len(files) == 0 {
-		return GPUUsage{}, fmt.Errorf("no /sys/class/drm/card*/device/gpu_busy_percent file")
+		return GPUReading{}, fmt.Errorf("no /sys/class/drm/card*/device/gpu_busy_percent file")
 	}
 	dir := filepath.Dir(files[0])
 	busy, err := os.ReadFile(files[0])
 	if err != nil {
-		return GPUUsage{}, err
+		return GPUReading{}, err
 	}
 	mem, err := os.ReadFile(filepath.Join(dir, "mem_info_vram_used"))
 	if err != nil {
-		return GPUUsage{}, err
+		return GPUReading{}, err
 	}
-	return parseAMD(busy, mem)
+	usage, err := parseAMD(busy, mem)
+	return GPUReading{GPUUsage: usage}, err
 }
 
 // parseAMD parses gpu_busy_percent (percent) and mem_info_vram_used (bytes).

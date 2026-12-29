@@ -69,8 +69,8 @@ type node struct {
 // gpuReading is a machine whose GPU reads as it says.
 type gpuReading nodeinfo.GPUUsage
 
-func (g gpuReading) Read(context.Context) (nodeinfo.GPUUsage, error) {
-	return nodeinfo.GPUUsage(g), nil
+func (g gpuReading) Read(context.Context) (nodeinfo.GPUReading, error) {
+	return nodeinfo.GPUReading{GPUUsage: nodeinfo.GPUUsage(g)}, nil
 }
 
 // noGPU is a machine with no GPU.

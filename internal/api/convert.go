@@ -37,26 +37,40 @@ func factsOf(f *pb.Facts) *pb.NodeFacts {
 	return out
 }
 
-// usageOf returns u, a usage sample, as the API reports it.
+// sampleOf returns s, a node's latest usage sample, whole, as the API reports
+// it. A reading that the sample lacks is absent, never zero.
+func sampleOf(s nodeinfo.Sample) *pb.NodeUsage {
+	out := usageOf(s.Usage)
+	out.MemCacheBytes = s.MemCache
+	out.MemZfsCacheBytes = s.MemZFSCache
+	out.CpuCelsius = s.Sensors.CPUCelsius
+	out.GpuCelsius = s.Sensors.GPUCelsius
+	out.FanRpm = s.Sensors.FanRPM
+	out.ZfsPoolsUnavailable = s.PoolsUnavailable
+	for _, d := range s.Sensors.Drives {
+		out.Drives = append(out.Drives, &pb.DriveTemperature{Name: d.Name, Celsius: d.Celsius})
+	}
+	for _, p := range s.Pools {
+		out.ZfsPools = append(out.ZfsPools, &pb.ZfsPool{Name: p.Name, SizeBytes: p.Size, AllocatedBytes: p.Allocated, Health: p.Health})
+	}
+	for _, d := range out.Disks {
+		details := s.DiskDetails[d.GetMount()]
+		d.ZfsPool = details.Pool
+		if m := d.GetMeasured(); m != nil {
+			m.FreeBytes = details.Free
+		}
+	}
+	return out
+}
+
+// usageOf returns u, a usage sample as the history keeps it, as the API
+// reports it.
 func usageOf(u nodeinfo.Usage) *pb.NodeUsage {
 	out := &pb.NodeUsage{
 		At:           timestamppb.New(u.At),
 		CpuPercent:   u.CPUPercent,
 		MemUsedBytes: u.MemUsed,
 		Gpu:          gpuOf(u.GPU),
-
-		MemCacheBytes:       u.MemCache,
-		MemZfsCacheBytes:    u.MemZFSCache,
-		CpuCelsius:          u.Sensors.CPUCelsius,
-		GpuCelsius:          u.Sensors.GPUCelsius,
-		FanRpm:              u.Sensors.FanRPM,
-		ZfsPoolsUnavailable: u.PoolsUnavailable,
-	}
-	for _, d := range u.Sensors.Drives {
-		out.Drives = append(out.Drives, &pb.DriveTemperature{Name: d.Name, Celsius: d.Celsius})
-	}
-	for _, p := range u.Pools {
-		out.ZfsPools = append(out.ZfsPools, &pb.ZfsPool{Name: p.Name, SizeBytes: p.Size, AllocatedBytes: p.Allocated, Health: p.Health})
 	}
 	for _, d := range u.Disks {
 		out.Disks = append(out.Disks, diskOf(d))
@@ -69,10 +83,10 @@ func usageOf(u nodeinfo.Usage) *pb.NodeUsage {
 // of zero.
 func diskOf(d nodeinfo.DiskUsage) *pb.NodeDiskUsage {
 	if !d.Available {
-		return &pb.NodeDiskUsage{Mount: d.Mount, ZfsPool: d.Pool, Reading: &pb.NodeDiskUsage_Unavailable{Unavailable: &emptypb.Empty{}}}
+		return &pb.NodeDiskUsage{Mount: d.Mount, Reading: &pb.NodeDiskUsage_Unavailable{Unavailable: &emptypb.Empty{}}}
 	}
-	measured := &pb.DiskMeasurement{UsedBytes: d.Used, TotalBytes: d.Total, FreeBytes: d.Free}
-	return &pb.NodeDiskUsage{Mount: d.Mount, ZfsPool: d.Pool, Reading: &pb.NodeDiskUsage_Measured{Measured: measured}}
+	measured := &pb.DiskMeasurement{UsedBytes: d.Used, TotalBytes: d.Total}
+	return &pb.NodeDiskUsage{Mount: d.Mount, Reading: &pb.NodeDiskUsage_Measured{Measured: measured}}
 }
 
 // gpuOf returns g, a sample's GPU reading, as the API reports it: a sample

@@ -27,25 +27,27 @@ type intelSource struct {
 	lastIdle uint64
 }
 
-// Read is unavailable the first time, when there is no earlier reading to
+// Read has no use the first time, when there is no earlier reading to
 // compare with, and after the counter went back, as it does on a reset.
-func (s *intelSource) Read(context.Context) (GPUUsage, error) {
+func (s *intelSource) Read(context.Context) (GPUReading, error) {
 	idle, err := readUint(s.counter)
 	if err != nil {
-		return GPUUsage{}, err
+		return GPUReading{}, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	reading := GPUReading{OnCPU: true}
 	at, lastAt, lastIdle := s.now(), s.lastAt, s.lastIdle
 	s.lastAt, s.lastIdle = at, idle
 	elapsed := at.Sub(lastAt)
 	if lastAt.IsZero() || elapsed <= 0 || idle < lastIdle {
-		return GPUUsage{}, nil
+		return reading, nil
 	}
 	idled := time.Duration(idle-lastIdle) * time.Millisecond
 	// The counter and the clock are read a moment apart, so the idle time can
 	// come out a little longer than the time that passed.
-	return GPUUsage{Available: true, Percent: max(0, 100*(1-float64(idled)/float64(elapsed)))}, nil
+	reading.Available, reading.Percent = true, max(0, 100*(1-float64(idled)/float64(elapsed)))
+	return reading, nil
 }
 
 // mustGlob is the paths that match pattern, sorted.

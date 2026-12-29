@@ -17,8 +17,22 @@ type DiskUsage struct {
 	Mount       string
 	Available   bool
 	Used, Total uint64
-	Free        *uint64 // what an ordinary user can still write; nil from a node that does not report it
-	Pool        string  // the ZFS pool it is in; empty if it is not ZFS
+}
+
+// DiskDetails are the readings of one mounted filesystem that only a node's
+// latest sample has.
+type DiskDetails struct {
+	Free *uint64 // what an ordinary user can still write; nil when it was not read, or from a node that does not report it
+	Pool string  // the ZFS pool it is in; empty if it is not ZFS
+}
+
+// diskReadings are what one sample reads of the machine's disks: the space
+// on each, the details of each, by mount, and why the space on each that is
+// unavailable could not be read, by mount.
+type diskReadings struct {
+	usage      []DiskUsage
+	details    map[string]DiskDetails
+	unreadable map[string]error
 }
 
 // realFilesystems are the local, disk-backed filesystem types we report.
@@ -56,25 +70,23 @@ func isReportableDisk(p disk.PartitionStat) bool {
 	return !strings.HasPrefix(p.Mountpoint, macSystemVolumes) || p.Mountpoint == macDataVolume
 }
 
-// listDisks returns the reportable filesystems, one per backing device, and
-// why the space on each that is unavailable could not be read, by mount.
-func listDisks() ([]DiskUsage, map[string]error, error) {
+// listDisks reads the reportable filesystems, one per backing device.
+func listDisks() (diskReadings, error) {
 	parts, err := disk.Partitions(false)
 	if err != nil {
-		return nil, nil, fmt.Errorf("listing partitions: %w", err)
+		return diskReadings{}, fmt.Errorf("listing partitions: %w", err)
 	}
-	disks, unreadable := measureDisks(parts, disk.Usage)
-	return disks, unreadable, nil
+	return measureDisks(parts, disk.Usage), nil
 }
 
 // measureDisks reads, with usage, the space on each reportable partition in
 // parts, once per backing device. A mount point that no longer exists was
 // unmounted after parts was listed and is left out. A disk whose space
-// cannot be read otherwise is unavailable, and unreadable holds why, by
-// mount: it never stops the other disks being read.
-func measureDisks(parts []disk.PartitionStat, usage func(mount string) (*disk.UsageStat, error)) (disks []DiskUsage, unreadable map[string]error) {
+// cannot be read otherwise is unavailable: it never stops the other disks
+// being read.
+func measureDisks(parts []disk.PartitionStat, usage func(mount string) (*disk.UsageStat, error)) diskReadings {
 	seen := map[string]bool{}
-	unreadable = map[string]error{}
+	r := diskReadings{details: map[string]DiskDetails{}, unreadable: map[string]error{}}
 	for _, p := range parts {
 		if !isReportableDisk(p) || seen[p.Device] {
 			continue
@@ -85,11 +97,13 @@ func measureDisks(parts []disk.PartitionStat, usage func(mount string) (*disk.Us
 		}
 		seen[p.Device] = true
 		if err != nil {
-			unreadable[p.Mountpoint] = fmt.Errorf("disk usage of %s: %w", p.Mountpoint, err)
-			disks = append(disks, DiskUsage{Mount: p.Mountpoint, Pool: poolOf(p)})
+			r.unreadable[p.Mountpoint] = fmt.Errorf("disk usage of %s: %w", p.Mountpoint, err)
+			r.usage = append(r.usage, DiskUsage{Mount: p.Mountpoint})
+			r.details[p.Mountpoint] = DiskDetails{Pool: poolOf(p)}
 			continue
 		}
-		disks = append(disks, DiskUsage{Mount: p.Mountpoint, Available: true, Used: u.Used, Total: u.Total, Free: &u.Free, Pool: poolOf(p)})
+		r.usage = append(r.usage, DiskUsage{Mount: p.Mountpoint, Available: true, Used: u.Used, Total: u.Total})
+		r.details[p.Mountpoint] = DiskDetails{Free: new(u.Free), Pool: poolOf(p)}
 	}
-	return disks, unreadable
+	return r
 }

@@ -17,12 +17,13 @@ var (
 // or an Intel GPU.
 type macSource struct{}
 
-func (macSource) Read(ctx context.Context) (GPUUsage, error) {
+func (macSource) Read(ctx context.Context) (GPUReading, error) {
 	out, err := ioregAccelerator(ctx)
 	if err != nil {
-		return GPUUsage{}, err
+		return GPUReading{}, err
 	}
-	return parseIoreg(out)
+	usage, err := parseIoreg(out)
+	return GPUReading{GPUUsage: usage}, err
 }
 
 func ioregAccelerator(ctx context.Context) ([]byte, error) {

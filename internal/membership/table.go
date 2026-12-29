@@ -123,7 +123,7 @@ func (e *entry) peer() Peer {
 	hb := e.hb
 	hb.Peers = slices.Clone(hb.Peers)
 	hb.SkewedPeers = slices.Clone(hb.SkewedPeers)
-	hb.Usage.Disks = slices.Clone(hb.Usage.Disks)
+	hb.Usage = hb.Usage.Clone()
 	hb.Checks = slices.Clone(hb.Checks)
 	hb.Workloads = slices.Clone(hb.Workloads)
 	hb.Devices = slices.Clone(hb.Devices)

@@ -208,8 +208,8 @@ func (s nodesService) nodeOf(rec *pb.NodeRecord, sight sight, leader string) (*p
 	if port, ok := sight.ports[id]; ok {
 		n.Address = "https://" + localAddress(rec.GetHostname(), port)
 	}
-	if u, ok := s.history.Latest(id); ok {
-		n.Usage = usageOf(u)
+	if latest, ok := s.history.Latest(id); ok {
+		n.Usage = sampleOf(latest)
 	}
 	n.Leader = n.GetId() == leader
 	n.Ranked = records.IsReplicator(rec)

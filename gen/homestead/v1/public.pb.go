@@ -2181,11 +2181,13 @@ type NodeUsage struct {
 	MemUsedBytes uint64                 `protobuf:"varint,3,opt,name=mem_used_bytes,json=memUsedBytes,proto3" json:"mem_used_bytes,omitempty"` // memory in use, of NodeFacts.mem_total_bytes
 	Disks        []*NodeDiskUsage       `protobuf:"bytes,4,rep,name=disks,proto3" json:"disks,omitempty"`                                      // space on each disk; empty when the node reports no disk
 	Gpu          *GpuUsage              `protobuf:"bytes,5,opt,name=gpu,proto3" json:"gpu,omitempty"`                                          // always set: unavailable is a value of its own
-	// Memory that holds the page cache, which the system gives back when a
-	// program needs it. mem_used_bytes does not count it.
+	// Memory that holds the page cache, most of which the system gives back
+	// when a program needs it. It overlaps mem_used_bytes, so the two don't add
+	// up: on Linux both count tmpfs and shared memory, and on a Mac both count
+	// the file pages in active use.
 	MemCacheBytes *uint64 `protobuf:"varint,6,opt,name=mem_cache_bytes,json=memCacheBytes,proto3,oneof" json:"mem_cache_bytes,omitempty"`
-	// Memory that holds ZFS's own cache, which it also gives back. Unlike the
-	// page cache, mem_used_bytes counts it.
+	// Memory that holds ZFS's own cache, which it also gives back.
+	// mem_used_bytes counts all of it.
 	MemZfsCacheBytes    *uint64             `protobuf:"varint,7,opt,name=mem_zfs_cache_bytes,json=memZfsCacheBytes,proto3,oneof" json:"mem_zfs_cache_bytes,omitempty"`
 	CpuCelsius          *float64            `protobuf:"fixed64,8,opt,name=cpu_celsius,json=cpuCelsius,proto3,oneof" json:"cpu_celsius,omitempty"`                        // the CPU's temperature
 	GpuCelsius          *float64            `protobuf:"fixed64,9,opt,name=gpu_celsius,json=gpuCelsius,proto3,oneof" json:"gpu_celsius,omitempty"`                        // the GPU's temperature; the CPU's for an Intel GPU on the same chip, which has no sensor of its own
@@ -2453,7 +2455,7 @@ type NodeDiskUsage struct {
 	//	*NodeDiskUsage_Unavailable
 	//	*NodeDiskUsage_Measured
 	Reading       isNodeDiskUsage_Reading `protobuf_oneof:"reading"`
-	ZfsPool       string                  `protobuf:"bytes,6,opt,name=zfs_pool,json=zfsPool,proto3" json:"zfs_pool,omitempty"` // the ZFS pool it is in; empty for a filesystem that is not ZFS
+	ZfsPool       string                  `protobuf:"bytes,6,opt,name=zfs_pool,json=zfsPool,proto3" json:"zfs_pool,omitempty"` // the ZFS pool it is in; empty for a filesystem that is not ZFS, and in History's samples
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2552,7 +2554,7 @@ type DiskMeasurement struct {
 	TotalBytes uint64                 `protobuf:"varint,2,opt,name=total_bytes,json=totalBytes,proto3" json:"total_bytes,omitempty"` // the filesystem's size
 	// What an ordinary user can still write. Less than total less used where
 	// the filesystem keeps space for root, as ext4 does. Absent from a node
-	// built before the field.
+	// built before the field, and in History's samples.
 	FreeBytes     *uint64 `protobuf:"varint,3,opt,name=free_bytes,json=freeBytes,proto3,oneof" json:"free_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3445,7 +3447,9 @@ type NodesServiceHistoryResponse struct {
 	// The node's samples, oldest first: one per 5 seconds, at most 720, which
 	// is an hour. Empty when the answering node holds none, as for a PENDING
 	// node; samples are kept in memory and lost when the answering node
-	// restarts.
+	// restarts. A sample here has its time, the CPU, the memory in use, the used
+	// and total space of each disk, and the GPU's use and memory; every other
+	// reading is of the latest sample alone, in Node.usage, and is left out.
 	Samples       []*NodeUsage `protobuf:"bytes,1,rep,name=samples,proto3" json:"samples,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

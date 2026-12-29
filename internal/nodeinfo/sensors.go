@@ -5,9 +5,22 @@ package nodeinfo
 // never a reading of zero.
 type Sensors struct {
 	CPUCelsius *float64
-	GPUCelsius *float64 // the CPU's, for an Intel GPU, which is on its chip and has no sensor
+	GPUCelsius *float64 // see gpuTemperature
 	FanRPM     []uint32 // one for each fan that reports its speed; 0 is a fan that is stopped
 	Drives     []DriveTemperature
+}
+
+// gpuTemperature is the temperature of the GPU that was read as gpu, on a
+// machine whose sensors read as sensors: the source's own, else the GPU's
+// sensor's, else, for a GPU on the CPU's chip, the CPU's.
+func gpuTemperature(gpu GPUReading, sensors Sensors) *float64 {
+	switch {
+	case gpu.Celsius != nil:
+		return gpu.Celsius
+	case sensors.GPUCelsius == nil && gpu.OnCPU:
+		return sensors.CPUCelsius
+	}
+	return sensors.GPUCelsius
 }
 
 // DriveTemperature is the temperature of one physical drive.

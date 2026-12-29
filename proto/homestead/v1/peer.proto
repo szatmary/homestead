@@ -631,8 +631,11 @@ message Usage {
   GPUUsage gpu = 5;
   // Each of these is absent when the sender has no such reading, as one
   // built before the field has none.
-  optional uint64 mem_cache = 6; // the page cache, which mem_used does not count
-  optional uint64 mem_zfs_cache = 7; // ZFS's own cache, which mem_used counts
+  // The page cache. On Linux it includes tmpfs and shared memory, which
+  // mem_used counts too; on a Mac it is the file pages, and mem_used counts
+  // those that are active.
+  optional uint64 mem_cache = 6;
+  optional uint64 mem_zfs_cache = 7; // ZFS's own cache, all of which mem_used counts
   optional double cpu_celsius = 8;
   optional double gpu_celsius = 9;
   repeated uint32 fan_rpm = 10;
