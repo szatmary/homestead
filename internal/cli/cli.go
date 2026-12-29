@@ -27,9 +27,10 @@
 //     settings.go: the remote commands: nodes and node, secret, workload, image,
 //     token, ssh-key, setting;
 //   - recipes.go: the image recipes;
+//   - mcp.go: homestead mcp, which serves an assistant the cluster's tools;
 //   - nodelist.go: how nodes shows the cluster's nodes;
 //   - show.go: what status and nodes show alike;
-//   - enum.go: how the tool names the values of the protos' enums.
+//   - enum.go: the flags whose value is one of the protos' enums.
 package cli
 
 import (
@@ -90,6 +91,10 @@ Remote commands call the cluster's API with the token that login saves.
                                        trust the cluster at URL, https://HOST[:PORT]
                                        (port 7443 by default), once its CA is
                                        confirmed, and log in to it
+  homestead mcp [--read-only]          serve the cluster's tools to an AI assistant, over
+                                       standard input and output (MCP), which starts
+                                       this command; --read-only offers only those that
+                                       change nothing
   homestead nodes                      list the nodes, with their role, state and usage
   homestead node approve ID [--priority PRIORITY]
                                        admit a pending node; PRIORITY is prefer, normal,
@@ -157,6 +162,9 @@ type Env struct {
 	// a command that needs the login, which fails with its error when it
 	// names none.
 	ConfigDir string
+	// Version returns the binary's Homestead version, which homestead mcp
+	// tells an assistant.
+	Version func() (string, error)
 	// Dialer opens every connection the tool makes: to the local socket, and
 	// to the cluster.
 	Dialer transport.Dialer
@@ -316,6 +324,7 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"secret-file":    c.secretFile,
 
 		"login":            c.login,
+		"mcp":              c.mcp,
 		"nodes":            c.nodes,
 		"node approve":     c.approveNode,
 		"node reject":      c.rejectNode,

@@ -10,6 +10,7 @@ import (
 	"text/tabwriter"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/enumword"
 )
 
 // The recipe commands, which call RecipesService: recipe list, recipe
@@ -40,7 +41,7 @@ func (c *invocation) listRecipes(args []string) error {
 	for _, recipe := range resp.GetRecipes() {
 		state, tag := "-", "-"
 		if build := recipe.GetLastBuild(); build != nil {
-			state = word(build.GetState())
+			state = enumword.Of(build.GetState())
 			if build.GetTag() != "" {
 				tag = build.GetTag()
 			}
@@ -143,7 +144,7 @@ func buildFailed(build *pb.RecipeBuild) error {
 	if build.GetError() != "" {
 		return errors.New(build.GetError())
 	}
-	return fmt.Errorf("the build is %s", word(build.GetState()))
+	return fmt.Errorf("the build is %s", enumword.Of(build.GetState()))
 }
 
 // cancelRecipe is `homestead recipe cancel NAME`: it ends the recipe's build

@@ -28,6 +28,7 @@ type remoteCluster struct {
 	url       string
 	hasToken  bool // false for a login to an open cluster
 	client    *http.Client
+	conn      *connect.Client // what the services below call over
 	nodes     pbconnect.NodesServiceClient
 	secrets   pbconnect.SecretsServiceClient
 	workloads pbconnect.WorkloadsServiceClient
@@ -53,6 +54,7 @@ func (c *invocation) connect() (*remoteCluster, error) {
 		url:       cfg.URL,
 		hasToken:  cfg.Token != "",
 		client:    client,
+		conn:      conn,
 		nodes:     pbconnect.NewNodesServiceClient(conn),
 		secrets:   pbconnect.NewSecretsServiceClient(conn),
 		workloads: pbconnect.NewWorkloadsServiceClient(conn),

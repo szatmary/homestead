@@ -3829,7 +3829,8 @@ export type WorkloadsServiceFieldsFromFileResponse = Message<"homestead.v1.Workl
   /**
    * The lines taken out of the file, as Homestead refuses them, in line
    * order: each at its line in the file as sent, its message the line's text
-   * and what became of it, such as "Volume=data:/config: moved to Folders".
+   * and what became of it, such as "Volume=data:/config: moved to Folders";
+   * of an Environment= line, the key alone, as no problem shows a value.
    * A section Homestead refuses goes whole, with one entry, at its header.
    *
    * @generated from field: repeated homestead.v1.WorkloadProblem left_out = 5;

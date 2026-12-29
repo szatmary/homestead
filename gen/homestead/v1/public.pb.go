@@ -7496,7 +7496,8 @@ type WorkloadsServiceFieldsFromFileResponse struct {
 	Ignored  []*WorkloadProblem     `protobuf:"bytes,4,rep,name=ignored,proto3" json:"ignored,omitempty"`   // lines Homestead ignores, with the note for each, in line order; the file is stored as written
 	// The lines taken out of the file, as Homestead refuses them, in line
 	// order: each at its line in the file as sent, its message the line's text
-	// and what became of it, such as "Volume=data:/config: moved to Folders".
+	// and what became of it, such as "Volume=data:/config: moved to Folders";
+	// of an Environment= line, the key alone, as no problem shows a value.
 	// A section Homestead refuses goes whole, with one entry, at its header.
 	LeftOut []*WorkloadProblem `protobuf:"bytes,5,rep,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`
 	// The file without the lines left_out lists, with a LocalFolder= line in

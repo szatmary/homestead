@@ -7,6 +7,7 @@ import (
 	"text/tabwriter"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/enumword"
 )
 
 // gib is a gibibyte, the unit nodes shows memory in.
@@ -47,12 +48,12 @@ func printNodes(w io.Writer, snapshot *pb.ClusterSnapshot) error {
 		}
 		priority, builds := "-", "-"
 		if n.GetState() == pb.NodeState_NODE_STATE_APPROVED {
-			priority, builds = word(n.GetPriority()), "no"
+			priority, builds = enumword.Of(n.GetPriority()), "no"
 			if n.GetBuilds() {
 				builds = "yes"
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", n.GetName(), n.GetId(), word(n.GetState()), role, priority, builds, cpu, mem, gpu, notesOf(n))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", n.GetName(), n.GetId(), enumword.Of(n.GetState()), role, priority, builds, cpu, mem, gpu, notesOf(n))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -112,7 +113,7 @@ func usageOf(n *pb.Node) (cpu, mem, gpu string, err error) {
 // dialog shows; for an approved one, what keeps it from its full standing.
 func notesOf(n *pb.Node) string {
 	if n.GetState() == pb.NodeState_NODE_STATE_PENDING {
-		return fmt.Sprintf("join code %s, suggested priority %s", n.GetJoinCode(), word(n.GetDefaultPriority()))
+		return fmt.Sprintf("join code %s, suggested priority %s", n.GetJoinCode(), enumword.Of(n.GetDefaultPriority()))
 	}
 	var notes []string
 	switch {

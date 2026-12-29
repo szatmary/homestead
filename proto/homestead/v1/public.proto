@@ -1450,7 +1450,8 @@ message WorkloadsServiceFieldsFromFileResponse {
   repeated WorkloadProblem ignored = 4; // lines Homestead ignores, with the note for each, in line order; the file is stored as written
   // The lines taken out of the file, as Homestead refuses them, in line
   // order: each at its line in the file as sent, its message the line's text
-  // and what became of it, such as "Volume=data:/config: moved to Folders".
+  // and what became of it, such as "Volume=data:/config: moved to Folders";
+  // of an Environment= line, the key alone, as no problem shows a value.
   // A section Homestead refuses goes whole, with one entry, at its header.
   repeated WorkloadProblem left_out = 5;
   // The file without the lines left_out lists, with a LocalFolder= line in

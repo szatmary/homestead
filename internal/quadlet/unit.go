@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 // bom is the UTF-8 byte order mark some editors put before the first line.
@@ -31,11 +32,36 @@ type line struct {
 	section string // the section it is in; for a header, the section it opens
 	key     string // for an assignment
 	value   string // for an assignment: continuations joined, trimmed
+	valueAt int    // for an assignment: where value starts in the text of parts, joined
+	parts   []part // where the line's text is in raw
+}
+
+// part is a run of a logical line's text, its physical lines trimmed and
+// joined, that stands whole in the line's raw bytes. The space that joins
+// two physical lines is in no part.
+type part struct {
+	text int // where it starts in the text
+	raw  int // where it starts in raw
+	size int // in bytes
+}
+
+// rawAt returns where the byte at offset of the line's value stands in raw.
+// It must not be a space that joins two physical lines.
+func (l line) rawAt(offset int) int {
+	offset += l.valueAt
+	for _, p := range l.parts {
+		if offset >= p.text && offset < p.text+p.size {
+			return p.raw + offset - p.text
+		}
+	}
+	panic(fmt.Sprintf("quadlet: byte %d of the text of line %d is none of the file's", offset, l.number))
 }
 
 // parse splits file into logical lines by systemd's unit syntax. Lines it
 // cannot parse are reported as problems and kept in the result as blank
-// lines, so the result still joins back to file.
+// lines, so the result still joins back to file. A problem doesn't repeat
+// such a line: it may be the rest of a variable's value, which a line break
+// cut.
 func parse(file []byte) ([]line, Problems) {
 	var (
 		lines    []line
@@ -68,6 +94,7 @@ func parse(file []byte) ([]line, Problems) {
 				problems = append(problems, Problem{number, "a UTF-8 byte order mark is only allowed at the start of the file"})
 			}
 			content := strings.TrimSpace(string(physical))
+			contentAt := len(l.raw) - len(bytes.TrimLeftFunc(physical, unicode.IsSpace))
 			if l.span > 1 && isComment(content) {
 				// systemd skips a comment line inside a continuation.
 				if len(rest) > 0 {
@@ -77,9 +104,12 @@ func parse(file []byte) ([]line, Problems) {
 			}
 			if !isComment(content) && endsInContinuation(content) && len(rest) > 0 {
 				// systemd replaces the backslash with a space.
-				text.WriteString(strings.TrimSuffix(content, `\`) + " ")
+				content = strings.TrimSuffix(content, `\`)
+				l.parts = append(l.parts, part{text.Len(), contentAt, len(content)})
+				text.WriteString(content + " ")
 				continue
 			}
+			l.parts = append(l.parts, part{text.Len(), contentAt, len(content)})
 			text.WriteString(content)
 			break
 		}
@@ -98,7 +128,7 @@ func parse(file []byte) ([]line, Problems) {
 		case content[0] == '[':
 			name, ok := strings.CutSuffix(content, "]")
 			if !ok || len(name) < 2 {
-				problems = append(problems, Problem{l.number, fmt.Sprintf("%q is not a section header: expected [Name]", content)})
+				problems = append(problems, Problem{l.number, "not a section header: expected [Name]"})
 				break
 			}
 			l.kind = kindHeader
@@ -110,13 +140,14 @@ func parse(file []byte) ([]line, Problems) {
 			key = strings.TrimSpace(key)
 			switch {
 			case !ok || key == "":
-				problems = append(problems, Problem{l.number, fmt.Sprintf("%q is not a Key=Value line", content)})
+				problems = append(problems, Problem{l.number, "not a Key=Value line"})
 			case !inFile:
 				problems = append(problems, Problem{l.number, fmt.Sprintf("%s= is outside any section: put it under a [Section] header", key)})
 			default:
 				l.kind = kindAssignment
 				l.key = key
 				l.value = strings.TrimSpace(value)
+				l.valueAt = len(content) - len(strings.TrimLeftFunc(value, unicode.IsSpace))
 			}
 		}
 		lines = append(lines, l)

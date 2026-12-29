@@ -65,7 +65,9 @@ func run(args []string) int {
 		command = commands[args[0]]
 	}
 	if command == nil {
-		return cli.Run(args, os.Stdin, os.Stdout, os.Stderr, cli.ProcessEnv(discovery.NewDialer()))
+		env := cli.ProcessEnv(discovery.NewDialer())
+		env.Version = func() (string, error) { return versionFrom(debug.ReadBuildInfo()) }
+		return cli.Run(args, os.Stdin, os.Stdout, os.Stderr, env)
 	}
 	return cli.Exit(command(args[1:]), os.Stderr)
 }

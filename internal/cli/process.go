@@ -23,8 +23,8 @@ import (
 // directory, which a command asks os.UserConfigDir for when it needs it,
 // whether standard input is a terminal, whether this is Linux, whether this
 // is root, and how homestead fix runs commands, writes files and looks at
-// the machine. Both binaries run the tool with it: homestead, and
-// homestead-fix, which runs homestead fix alone.
+// the machine. Both binaries run the tool with it: homestead, which adds its
+// Version, and homestead-fix, which runs homestead fix alone.
 func ProcessEnv(dialer transport.Dialer) Env {
 	record := rootfix.Record{Dir: rootfix.RecordDir, Owner: 0}
 	return Env{
