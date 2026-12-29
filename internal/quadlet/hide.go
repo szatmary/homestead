@@ -159,8 +159,6 @@ func environmentOf(file []byte) (environmentFile, Problems) {
 		}
 		var spans []span
 		for _, w := range words {
-			// A word starts and ends with a byte of the file, never with
-			// the space that joins two physical lines.
 			in := span{at + l.rawAt(w.start), at + l.rawAt(w.end-1) + 1}
 			spans = append(spans, in)
 			e.holes = append(e.holes, hole{span: in, line: l.number, section: l.section, shown: w.env.Key + "=" + Hidden, env: w.env})
@@ -171,7 +169,7 @@ func environmentOf(file []byte) (environmentFile, Problems) {
 			c = span{at + c.start, at + c.end}
 			// A comment between the lines of a value is hidden with it.
 			if !slices.ContainsFunc(spans, func(w span) bool { return w.start < c.start && c.end < w.end }) {
-				comments = append(comments, commentLine{c, l.section, l.kind == kindAssignment && l.key == environmentKey})
+				comments = append(comments, commentLine{c, l.section, l.setsVariables()})
 			}
 		}
 		at += len(l.raw)
@@ -207,16 +205,16 @@ func commentHoles(file []byte, comments []commentLine) []hole {
 		h := hole{span: first.span, line: 1 + bytes.Count(file[:first.start], []byte("\n")), section: first.section, comment: true}
 		text := string(file[first.start+len(prefix) : first.end])
 		var value strings.Builder
-		for endsInContinuation(text) {
-			value.WriteString(strings.TrimSuffix(text, `\`) + " ")
-			text = ""
-			if i+1 < len(comments) && bytes.Count(file[h.end:comments[i+1].start], []byte("\n")) == 1 {
-				i++
-				h.end = comments[i].end
-				text = strings.TrimLeftFunc(string(file[comments[i].start:h.end]), isCommentMark)
+		for {
+			line, continued := strings.CutSuffix(text, `\`)
+			value.WriteString(line)
+			if !continued || i+1 == len(comments) || bytes.Count(file[h.end:comments[i+1].start], []byte("\n")) != 1 {
+				break
 			}
+			i++
+			h.end = comments[i].end
+			text = strings.TrimLeftFunc(string(file[comments[i].start:h.end]), isCommentMark)
 		}
-		value.WriteString(text)
 		words, err := environmentWords(value.String())
 		switch {
 		case err != nil:
@@ -348,10 +346,17 @@ func (e environmentFile) commentFor(c comment, nth, count int) (string, error) {
 	return "", fmt.Errorf("the comment stands for a stored one, and [%s] of the stored file has %d that are shown so, not %d: keep as many, or delete them all", c.section, len(all), count)
 }
 
-// environment returns the words of l if it is an Environment= line, in any
-// section, and none otherwise.
+// setsVariables says whether l is an Environment= line, in any section, or was
+// meant as one: Quadlet knows no key with a no-break space at its end, and
+// what follows is a value all the same.
+func (l line) setsVariables() bool {
+	return l.kind == kindAssignment && strings.TrimSpace(l.key) == environmentKey
+}
+
+// environment returns the words of l if it sets variables, and none
+// otherwise.
 func (l line) environment() ([]environmentWord, error) {
-	if l.kind != kindAssignment || l.key != environmentKey {
+	if !l.setsVariables() {
 		return nil, nil
 	}
 	words, err := environmentWords(l.value)

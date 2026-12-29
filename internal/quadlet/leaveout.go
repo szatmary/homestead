@@ -64,7 +64,7 @@ func leaveOut(lines []line, refused []refusal) ([]byte, Problems) {
 		l := lines[r.at]
 		e.remove[r.at] = true
 		text := l.key + "=" + l.value
-		if l.key == environmentKey {
+		if l.setsVariables() {
 			text = l.key + "="
 		}
 		note := r.reason

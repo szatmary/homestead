@@ -14,7 +14,8 @@ func TestHideAndRestore(t *testing.T) {
 		{"several on a line", "[Container]\nEnvironment=A=s3cret  B=s3cret2\tC=\n", "[Container]\nEnvironment=A=<hidden>  B=<hidden>\tC=<hidden>\n"},
 		{"quotes", "[Container]\nEnvironment=\"A=s3cret \\\"x\\\" 'y'\" B='s3cret 2' 'C=s3cret'\n", "[Container]\nEnvironment=A=<hidden> B=<hidden> C=<hidden>\n"},
 		{"escapes", "[Container]\nEnvironment=A=s3cret\\x20\\s\\\\ B=\\141s3cret\n", "[Container]\nEnvironment=A=<hidden> B=<hidden>\n"},
-		{"beyond ASCII", "[Container]\nEnvironment=A=s3crét→ B=\u00a0C=s3cret\n", "[Container]\nEnvironment=A=<hidden> B=<hidden>\u00a0C=<hidden>\n"},
+		{"beyond ASCII", "[Container]\nEnvironment=A=s3crét→ B=\u00a0C=s3cret\n", "[Container]\nEnvironment=A=<hidden> B=<hidden>\n"},
+		{"continued without a space", "[Container]\nEnvironment=A=x\\\n  s3cret=y\n# Environment=A=x\\\n#s3cret=y\n", "[Container]\nEnvironment=A=<hidden>\n# Environment=A=<hidden>\n"},
 		{"continued between", "[Container]\nEnvironment=A=s3cret \\\n  B=s3cret2 \\\n# note\n  C=s3cret3\nImage=a/b:1\n", "[Container]\nEnvironment=A=<hidden> \\\n  B=<hidden> \\\n# note\n  C=<hidden>\nImage=a/b:1\n"},
 		{"continued within", "[Container]\nEnvironment=\"A=s3cret \\\n # note\n  more s3cret\" B=s3cret\n", "[Container]\nEnvironment=A=<hidden> B=<hidden>\n"},
 		{"continued at once", "[Container]\nEnvironment= \\\n  A=s3cret\n", "[Container]\nEnvironment= \\\n  A=<hidden>\n"},
@@ -133,6 +134,7 @@ func TestProblemsShowNoValue(t *testing.T) {
 		"Environment=A=s3cret\\n\n",
 		"[Service]\nEnvironment=A=s3cret\n",
 		"[Other]\nEnvironment=A=s3cret\n",
+		"Environment\u00a0=A=s3cret\n",
 		"Secret=pw,type=env,target=A\nEnvironment=A=s3cret\n",
 	} {
 		file := []byte(image + lines)

@@ -70,7 +70,7 @@ func TestCommentInsideContinuationIsSkipped(t *testing.T) {
 		t.Fatal(problems)
 	}
 	a := lines[1]
-	if a.value != "x  y" || a.span != 3 || string(a.raw) != "A=x \\\n# note\ny\n" {
+	if a.value != "x y" || a.span != 3 || string(a.raw) != "A=x \\\n# note\ny\n" {
 		t.Errorf("A line = %+v (value %q)", a, a.value)
 	}
 	if lines[2].key != "B" || lines[2].number != 5 {
@@ -78,27 +78,28 @@ func TestCommentInsideContinuationIsSkipped(t *testing.T) {
 	}
 }
 
-func TestEscapedBackslashDoesNotContinue(t *testing.T) {
+// Quadlet looks at the last backslash alone.
+func TestEscapedBackslashContinues(t *testing.T) {
 	lines, problems := parse([]byte("[S]\nA=x\\\\\nB=1\nC=y\\\nz\n"))
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	if len(lines) != 4 || lines[1].value != `x\\` || lines[2].key != "B" || lines[3].value != "y z" {
+	if len(lines) != 3 || lines[1].value != `x\B=1` || lines[2].value != "yz" {
 		t.Errorf("lines = %+v", lines)
 	}
 }
 
-// A backslash that continues a line is replaced by a space, as systemd
-// replaces it: the lines are never run together.
-func TestContinuationJoinsWithASpace(t *testing.T) {
+// A backslash that continues a line leaves nothing in its place, as in
+// Quadlet, where systemd would put a space.
+func TestContinuationJoinsWithNothing(t *testing.T) {
 	lines, problems := parse([]byte("[Container]\nImage=docker.io/library/\\\nbusybox\nEnvironment=A=1\\\nB=2\n"))
 	if len(problems) != 0 {
 		t.Fatal(problems)
 	}
-	if got := lines[1].value; got != "docker.io/library/ busybox" {
-		t.Errorf("Image = %q, want the two lines joined by a space", got)
+	if got := lines[1].value; got != "docker.io/library/busybox" {
+		t.Errorf("Image = %q, want the two lines joined by nothing", got)
 	}
-	if got := lines[2].value; got != "A=1 B=2" {
-		t.Errorf("Environment = %q, want the two lines joined by a space", got)
+	if got := lines[2].value; got != "A=1B=2" {
+		t.Errorf("Environment = %q, want the two lines joined by nothing", got)
 	}
 }
