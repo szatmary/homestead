@@ -1,15 +1,20 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"sync"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/szatmary/homestead/internal/auth"
+	"github.com/szatmary/homestead/internal/mcpserver"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -51,7 +56,7 @@ type mcpServers func(client *connect.Client, write bool) http.Handler
 // node that serves no MCP pays nothing for it.
 func mcpHandler(c Cluster, a *auth.Service, log *slog.Logger, forwarded http.Handler, servers mcpServers) http.Handler {
 	client := connect.NewClient(connecthttp.NewTransport(inProcess{}, "http://homestead"))
-	h := &mcp{
+	h := &mcpNode{
 		auth:      a,
 		log:       log,
 		forwarded: forwarded,
@@ -69,15 +74,15 @@ func mcpHandler(c Cluster, a *auth.Service, log *slog.Logger, forwarded http.Han
 	})
 }
 
-// mcp serves MCP on a node that holds a store, as mcpHandler says.
-type mcp struct {
+// mcpNode serves MCP on a node that holds a store, as mcpHandler says.
+type mcpNode struct {
 	auth        *auth.Service
 	log         *slog.Logger
 	forwarded   http.Handler
 	read, write func() http.Handler
 }
 
-func (m *mcp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (m *mcpNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r.Header.Del("Cookie")
 	server, ok := m.serverFor(w, r)
 	if !ok {
@@ -101,7 +106,7 @@ func (m *mcp) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // serverFor returns the server that offers the tools r's caller may use, or
 // answers r and returns false: 401 if it has no valid token, and 403 if its
 // token allows no reads.
-func (m *mcp) serverFor(w http.ResponseWriter, r *http.Request) (http.Handler, bool) {
+func (m *mcpNode) serverFor(w http.ResponseWriter, r *http.Request) (http.Handler, bool) {
 	set, err := m.auth.PasswordSet()
 	if err != nil {
 		failed(w, r, m.log, err)
@@ -127,6 +132,62 @@ func (m *mcp) serverFor(w http.ResponseWriter, r *http.Request) (http.Handler, b
 	w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
 	http.Error(w, "api: MCP needs a token of the read or write scope", http.StatusForbidden)
 	return nil, false
+}
+
+// newMCPServers returns what builds the MCP servers (mcpserver.New) of
+// Homestead's build version, over HTTP. Each request is served on its own,
+// whichever node it comes to, so a client starts nothing that a change of
+// leader could end; and answered with one JSON message, as no tool tells of
+// its progress.
+//
+// The SDK would refuse a request that comes to a loopback address for a Host
+// that isn't one, against DNS rebinding, which TLS stops here (mcpHandler):
+// that is off, as a machine's own name often means its loopback address on
+// the machine itself.
+func newMCPServers(version string, log *slog.Logger) mcpServers {
+	return func(client *connect.Client, write bool) http.Handler {
+		access := mcpserver.ReadOnly
+		if write {
+			access = mcpserver.ReadWrite
+		}
+		server := mcpserver.New(client, version, access)
+		server.AddReceivingMiddleware(withinRequest(log))
+		return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+			Stateless:                    true,
+			JSONResponse:                 true,
+			PropagateRequestCancellation: true,
+			DisableLocalhostProtection:   true,
+			Logger:                       log,
+		})
+	}
+}
+
+// withinRequest keeps the handling of each MCP message within the HTTP
+// request that brought it, as net/http's server keeps a handler's:
+//   - its context ends when the request does. The SDK ends it so for the
+//     2026-07-28 protocol alone, as an older one could give the answer to a
+//     later request, which a stateless server can't;
+//   - a panic fails the message alone, and is logged: the SDK runs it in a
+//     goroutine of its own, where it would end the daemon.
+func withinRequest(log *slog.Logger) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (result mcp.Result, err error) {
+			c, ok := callsOf(ctx)
+			if !ok {
+				return nil, fmt.Errorf("api: the MCP message %s is part of no request", method)
+			}
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			defer context.AfterFunc(c.ctx, cancel)()
+			defer func() {
+				if p := recover(); p != nil {
+					log.Error("an MCP message's handler panicked", "method", method, "panic", p, "stack", string(debug.Stack()))
+					result, err = nil, errors.New(internalError)
+				}
+			}()
+			return next(ctx, method, req)
+		}
+	}
 }
 
 // mcpAnswer notes whether an answer was begun: the MCP server returns

@@ -195,6 +195,8 @@ type Config struct {
 	Registry *http.Client
 	// Recipes reaches the image recipes and their builds: RecipesService.
 	Recipes Recipes
+	// Version is this build of Homestead, which the MCP server says it is.
+	Version string
 	// Log is where a call that fails for a reason no caller is told is
 	// logged, and a call that could not be forwarded to the leader.
 	Log *slog.Logger
@@ -216,7 +218,8 @@ type Config struct {
 const maxRequestBytes = 1 << 20
 
 // Mount serves the public API on mux, each of its services under its path,
-// behind Forwarder. It panics, naming the field, if a field of cfg.Errors is
+// behind Forwarder, and MCP, whose tools call it, at MCPPath (mcpHandler). It
+// panics, naming the field, if a field of cfg.Errors is
 // nil: errors.Is matches a nil target only to a nil error, so the error the
 // field stands for would be answered as Internal.
 func Mount(mux *http.ServeMux, cfg Config) {
@@ -243,6 +246,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	for i := range all.Len() {
 		mux.Handle("/"+string(all.Get(i).FullName())+"/", forwarded)
 	}
+	mux.Handle(MCPPath, mcpHandler(cfg.Node, cfg.Auth, cfg.Log, forwarded, newMCPServers(cfg.Version, cfg.Log)))
 }
 
 // mustBeSet panics, naming the field, if a field of errs is nil.

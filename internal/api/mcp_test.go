@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +13,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect/v2"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
@@ -181,6 +184,33 @@ func TestMCPRequestCutShortIsUnavailable(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodPost, MCPPath, nil))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("got %d %q, want 503", w.Code, w.Body)
+	}
+}
+
+// The handling of an MCP message ends with its HTTP request, whatever
+// protocol the message is of, and a panic in it fails that message alone.
+func TestMCPMessageStaysWithinItsRequest(t *testing.T) {
+	var logged bytes.Buffer
+	within := withinRequest(slog.New(slog.NewTextHandler(&logged, nil)))
+	ctx, end := callsTo(t, nil, slog.New(slog.DiscardHandler))
+
+	_, err := within(func(context.Context, string, mcp.Request) (mcp.Result, error) { panic("the tool's bug") })(ctx, "tools/call", nil)
+	if err == nil || err.Error() != internalError {
+		t.Errorf("a message whose handler panics = %v, want %q", err, internalError)
+	}
+	if line := logged.String(); !strings.Contains(line, "level=ERROR") || !strings.Contains(line, "the tool's bug") {
+		t.Errorf("the node logged %q, want the panic", line)
+	}
+
+	// The SDK's context of a message of an older protocol keeps the
+	// request's values, and doesn't end with it.
+	go end()
+	_, err = within(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})(context.WithoutCancel(ctx), "tools/call", nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("a message whose request ended = %v, want canceled", err)
 	}
 }
 

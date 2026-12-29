@@ -49,6 +49,7 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
 		KeptLogs:        c.readKeptLogs,
 		Registry:        images,
 		Recipes:         apiRecipes{c},
+		Version:         c.cfg.Version,
 		Log:             c.cfg.Log,
 	})
 }
