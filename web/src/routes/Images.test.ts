@@ -1,21 +1,35 @@
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
+  ImageChange_State,
+  ImageCheck_State,
+  ImageCheckSchema,
+  ImagesServiceCheckResponseSchema,
   ImagesServiceListResponseSchema,
   OtherImageSchema,
   ClusterCopySchema,
   ClusterCopyState,
+  WorkloadSchema,
+  WorkloadsServiceWatchResponseSchema,
+  type ImagesServiceCheckResponse,
   type ImagesServiceListResponse,
   type ImagesServiceRemoveRequest,
   type ClusterCopy,
+  type Workload,
+  type WorkloadsServiceUpdateImageRequest,
+  type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
+import { WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { dateTime } from "../lib/format";
+import { held } from "../testing/dialog";
+import { Feed } from "../testing/feed";
 import { fixtureTransport, type FixtureOverrides } from "../testing/fixtures";
+import { container, viewOf } from "../testing/workloads";
 
 // Two nodes' copies of the registry's folder: node-a's in the state a,
 // node-b's in the state b.
@@ -161,6 +175,115 @@ describe("Images", () => {
     expect(rows()).toEqual([["team/new", ""]]);
     expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
     expect(screen.queryByText(/in the registry$/)).toBeNull();
+  });
+});
+
+describe("Image updates", () => {
+  const { CURRENT, UPDATE_AVAILABLE, FIXED, UNKNOWN } = ImageCheck_State;
+  const NGINX = "docker.io/library/nginx:latest";
+  type Check = Partial<{ state: ImageCheck_State; version: string; newVersion: string; error: string }>;
+
+  // A running container of NGINX, checked as check says; not checked if it is
+  // undefined.
+  function app(name: string, check?: Check, more: MessageInitShape<typeof WorkloadSchema> = {}): Workload {
+    const imageCheck = check === undefined ? undefined : create(ImageCheckSchema, { container: name, image: NGINX, ...check });
+    return container(name, NGINX, [WorkloadState.RUNNING], { imageCheck, ...more });
+  }
+
+  // Shows the tab with one image, NGINX, that the containers use, and returns
+  // the feed that takes later views.
+  function renderApps(apps: Workload[], overrides: Pick<FixtureOverrides, "images" | "workloads"> = {}) {
+    location.hash = "#/images";
+    const feed = new Feed<WorkloadsServiceWatchResponse>();
+    const show = (...now: Workload[]) => feed.push(create(WorkloadsServiceWatchResponseSchema, { view: viewOf(...now) }));
+    show(...apps);
+    const listed = create(ImagesServiceListResponseSchema, { others: [{ name: NGINX, usedBy: apps.map((w) => w.name) }] });
+    const transport = fixtureTransport(undefined, {
+      images: { list: () => listed, ...overrides.images },
+      workloads: { watch: (_req, ctx) => feed.serve(ctx.signal), ...overrides.workloads },
+    });
+    render(App, { props: { clients: createClients(transport) } });
+    return { show };
+  }
+
+  // The words of each group of containers that stand the same: their names,
+  // how, and the buttons.
+  async function groups(): Promise<string[]> {
+    const list = await screen.findByRole("list", { name: `${NGINX} is used by` });
+    return within(list)
+      .getAllByRole("listitem")
+      .map((g) => [...g.querySelectorAll("a, p, button")].map((el) => el.textContent?.trim()).join(" "));
+  }
+
+  it("checks as the tab opens, and lists the images before the answer", async () => {
+    const answer = held<ImagesServiceCheckResponse>();
+    const check = vi.fn(() => answer.promise);
+    renderApps([app("app1")], { images: { check } });
+    expect(await screen.findByRole("link", { name: "app1" })).toBeTruthy();
+    expect(screen.getByText("Checking for updates…")).toBeTruthy();
+    expect(check).toHaveBeenCalledTimes(1);
+    answer.resolve(create(ImagesServiceCheckResponseSchema));
+    await vi.waitFor(() => expect(screen.queryByText("Checking for updates…")).toBeNull());
+  });
+
+  it("says why the check failed, beside the images", async () => {
+    renderApps([app("app1")], {
+      images: {
+        check: () => {
+          throw new ConnectError("node-b didn't answer", Code.Unavailable);
+        },
+      },
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe("Can't check for updates now. (node-b didn't answer)");
+    expect(screen.getByRole("link", { name: "app1" })).toBeTruthy();
+  });
+
+  it.each<[string, Check | undefined, string]>([
+    ["both versions", { state: UPDATE_AVAILABLE, version: "1.2", newVersion: "1.3" }, "app1 Update available 1.2 → 1.3 Update app1"],
+    ["one version", { state: UPDATE_AVAILABLE, newVersion: "1.3" }, "app1 Update available Update app1"],
+    ["one version twice", { state: UPDATE_AVAILABLE, version: "1.2", newVersion: "1.2" }, "app1 Update available Update app1"],
+    [
+      "a version that couldn't be read",
+      { state: UPDATE_AVAILABLE, error: "a version: not found" },
+      "app1 Update available a version: not found Update app1",
+    ],
+    ["the image it runs", { state: CURRENT }, "app1 Up to date"],
+    ["what can't be told", { state: UNKNOWN, error: "node-b didn't answer" }, "app1 Unknown: node-b didn't answer"],
+    ["a digest", { state: FIXED }, "app1"],
+    ["no check", undefined, "app1"],
+  ])("says how a container stands with %s", async (_, check, words) => {
+    renderApps([app("app1", check)]);
+    expect(await groups()).toEqual([words]);
+  });
+
+  it("has a button for each container with an update, those that stand the same together", async () => {
+    renderApps([app("app1", { state: UPDATE_AVAILABLE }), app("app2", { state: CURRENT }), app("app3", { state: UPDATE_AVAILABLE })]);
+    expect(await groups()).toEqual(["app1 app3 Update available Update app1 Update app3", "app2 Up to date"]);
+  });
+
+  it("asks first, naming what restarts, then updates, and follows the watch to the end", async () => {
+    const updateImage = vi.fn((_req: WorkloadsServiceUpdateImageRequest) => ({}));
+    const available = { state: UPDATE_AVAILABLE, version: "1.2", newVersion: "1.3" };
+    const { show } = renderApps([app("app1", available)], { workloads: { updateImage } });
+    await fireEvent.click(await screen.findByRole("button", { name: "Update app1" }));
+    const dialog = screen.getByRole("dialog", { name: "Update app1?" });
+    expect(within(dialog).getByText("1.2 → 1.3")).toBeTruthy();
+    expect(dialog.textContent).toContain("Restarts app1 once downloaded");
+    expect(updateImage).not.toHaveBeenCalled();
+    await fireEvent.click(within(dialog).getByRole("button", { name: "Update" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(updateImage.mock.calls[0]?.[0]).toMatchObject({ name: "app1" });
+
+    show(app("app1", available, { imageChange: { state: ImageChange_State.DOWNLOADING } }));
+    await vi.waitFor(async () => expect(await groups()).toEqual(["app1 Downloading"]));
+    show(app("app1"));
+    await vi.waitFor(async () => expect(await groups()).toEqual(["app1"]));
+  });
+
+  it("says why an update failed, and offers it again", async () => {
+    const imageChange = { state: ImageChange_State.FAILED, error: "node-b: no space left" };
+    renderApps([app("app1", { state: UPDATE_AVAILABLE }, { imageChange })]);
+    expect(await groups()).toEqual(["app1 Image not changed: node-b: no space left Update available Update app1"]);
   });
 });
 

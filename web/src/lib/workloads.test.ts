@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   NetworkFolderSchema,
   ClusterCopyState,
+  ImageChange_State,
   WorkloadFieldsSchema,
   WorkloadSchema,
   WorkloadsServiceWatchResponseSchema,
@@ -179,6 +180,16 @@ describe("the contract", () => {
       "two rows for one node",
       [hello({ nodes: [onNode(1, WorkloadState.RUNNING), onNode(1, WorkloadState.FAILED)] })],
       "hello has two rows for node id-1",
+    ],
+    [
+      "an UNSPECIFIED state of an image check",
+      [hello({ imageCheck: { container: "hello", image: "busybox" } })],
+      "the state of hello's image check is UNSPECIFIED",
+    ],
+    [
+      "an UNSPECIFIED state of an image change",
+      [hello({ imageChange: { state: ImageChange_State.UNSPECIFIED } })],
+      "the state of hello's image change is UNSPECIFIED",
     ],
     [
       "an UNSPECIFIED state of a copy of a Cluster folder",

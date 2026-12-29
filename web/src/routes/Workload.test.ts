@@ -7,6 +7,8 @@ import {
   NetworkFolderSchema,
   NodesServiceWatchResponseSchema,
   ClusterCopyState,
+  ImageChange_State,
+  ImageCheck_State,
   WorkloadFieldsSchema,
   WorkloadSchema,
   WorkloadsServiceLogsResponseSchema,
@@ -807,6 +809,107 @@ describe("Workload", () => {
       await screen.findByRole("table");
       await fireEvent.click(button("Restart"));
       expect((await screen.findByRole("alert")).textContent).toBe("web is stopped");
+    });
+  });
+
+  describe("its image's updates", () => {
+    const HEX = "3f9c2a1b7d0e4c8a9b1f2e3d4c5b6a7980716253a4b5c6d7e8f90a1b2c3d4e5f";
+    const RUNS = `docker.io/traefik/whoami@sha256:${HEX}`;
+    const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
+    const available = { container: "app1", image: IMAGE, state: ImageCheck_State.UPDATE_AVAILABLE, version: "1.2", newVersion: "1.3" };
+
+    function app1(more: MessageInitShape<typeof WorkloadSchema> = {}): Workload {
+      return container("app1", IMAGE, [RUNNING], { fields: copiesOf(IMAGE, 1), ...more });
+    }
+
+    it("shows the file's image, and shortly the one an update had it run", async () => {
+      renderPage(viewOf(app1({ runningImage: RUNS })), "#/containers/app1");
+      const digest = await screen.findByText("3f9c2a1b7d0e");
+      expect(digest.title).toBe(RUNS);
+      expect(digest.closest("p")?.textContent?.replace(/\s+/g, " ").trim()).toBe(`${IMAGE} runs 3f9c2a1b7d0e`);
+    });
+
+    it.each([
+      ["never checked", {}],
+      ["up to date", { imageCheck: { ...available, state: ImageCheck_State.CURRENT } }],
+      ["one that can't be told", { imageCheck: { ...available, state: ImageCheck_State.UNKNOWN, error: "no answer" } }],
+    ])("offers nothing for an image %s with none before it", async (_, more) => {
+      renderPage(viewOf(app1(more)), "#/containers/app1");
+      await screen.findByRole("table");
+      expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Go back" })).toBeNull();
+      expect(screen.queryByText(/^Update available|^Up to date|^Unknown/)).toBeNull();
+    });
+
+    it("updates once confirmed, naming the containers on its network that restart too", async () => {
+      const updateImage = vi.fn((_req: { name: string }) => ({}));
+      const network = (value: string) => [{ line: 4, section: "Container", key: "Network", value }];
+      renderPage(
+        viewOf(app1({ imageCheck: available }), container("app2", IMAGE, [RUNNING], { fileOnly: network("app1.container") }), container("app3", IMAGE, [RUNNING])),
+        "#/containers/app1",
+        { updateImage },
+      );
+      expect(await screen.findByText("Update available 1.2 → 1.3")).toBeTruthy();
+      await fireEvent.click(button("Update"));
+      const dialog = screen.getByRole("dialog", { name: "Update app1?" });
+      expect(within(dialog).getByText(sentence("Restarts app1, app2 once downloaded"))).toBeTruthy();
+      expect(updateImage).not.toHaveBeenCalled();
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Update" }));
+      await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(updateImage.mock.calls[0]?.[0]).toMatchObject({ name: "app1" });
+    });
+
+    it("goes back once confirmed, saying the data is not changed back", async () => {
+      const goBack = vi.fn((_req: { name: string }) => ({}));
+      renderPage(viewOf(app1({ runningImage: RUNS, canGoBack: true })), "#/containers/app1", { goBack });
+      await fireEvent.click(await screen.findByRole("button", { name: "Go back" }));
+      const dialog = screen.getByRole("dialog", { name: "Go back to app1's previous image?" });
+      expect(within(dialog).getByText(sentence("Restarts app1 once downloaded"))).toBeTruthy();
+      expect(within(dialog).getByText("The app's data is not changed back")).toBeTruthy();
+      expect(goBack).not.toHaveBeenCalled();
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Go back" }));
+      await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(goBack.mock.calls[0]?.[0]).toMatchObject({ name: "app1" });
+    });
+
+    it("says that a stopped container stays stopped", async () => {
+      renderPage(viewOf(app1({ imageCheck: available, stopped: true })), "#/containers/app1");
+      await fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText("Stays stopped")).toBeTruthy();
+      expect(dialog.textContent).not.toContain("Restarts");
+    });
+
+    it("greys both out while the nodes download, saying so", async () => {
+      const imageChange = { state: ImageChange_State.DOWNLOADING };
+      renderPage(viewOf(app1({ imageCheck: available, canGoBack: true, imageChange })), "#/containers/app1");
+      const why = await screen.findByText("Downloading");
+      expect(screen.queryByText(/^Update available/)).toBeNull();
+      for (const name of ["Update", "Go back"]) {
+        expect(button(name).disabled).toBe(true);
+        expect(document.getElementById(button(name).getAttribute("aria-describedby") ?? "")?.contains(why)).toBe(true);
+      }
+    });
+
+    it("says why the last change failed, and offers it again", async () => {
+      const imageChange = { state: ImageChange_State.FAILED, error: "node-2: no space left" };
+      renderPage(viewOf(app1({ imageCheck: available, imageChange })), "#/containers/app1");
+      expect(await screen.findByText("Image not changed: node-2: no space left")).toBeTruthy();
+      expect(button("Update").disabled).toBe(false);
+    });
+
+    it("shows in the dialog why a change was refused, and stays", async () => {
+      renderPage(viewOf(app1({ imageCheck: available })), "#/containers/app1", {
+        updateImage: () => {
+          throw new ConnectError("registry.example.com didn't answer", Code.Unavailable);
+        },
+      });
+      await fireEvent.click(await screen.findByRole("button", { name: "Update" }));
+      const dialog = screen.getByRole("dialog");
+      await fireEvent.click(within(dialog).getByRole("button", { name: "Update" }));
+      expect((await within(dialog).findByRole("alert")).textContent).toBe(
+        "Can't change the image now. (registry.example.com didn't answer)",
+      );
     });
   });
 

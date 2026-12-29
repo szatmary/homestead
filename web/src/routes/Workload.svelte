@@ -1,4 +1,5 @@
-<!-- One container's page (spec §6.8, §5.10): its image, the image's
+<!-- One container's page (spec §6.8, §5.10): its image, the one an update had
+     it run, whether there is a newer one, with Update and Go back; the image's
      platforms, and how many of its copies run, with why no more are placed
      while fewer are than it wants, and where a copy goes if its node goes down;
      Stop, Start and Restart; a row for each node it is assigned, with its state, how long it has been
@@ -11,12 +12,14 @@
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
+  import ImageName from "../components/ImageName.svelte";
   import LogView from "../components/LogView.svelte";
   import MoveCopyDialog from "../components/MoveCopyDialog.svelte";
   import NoContainer from "../components/NoContainer.svelte";
   import RunButtons from "../components/RunButtons.svelte";
   import RemoveWorkloadDialog from "../components/RemoveWorkloadDialog.svelte";
   import SetSecretDialog from "../components/SetSecretDialog.svelte";
+  import UpdateImageDialog from "../components/UpdateImageDialog.svelte";
   import WorkloadFile from "../components/WorkloadFile.svelte";
   import WorkloadSettings from "../components/WorkloadSettings.svelte";
   import {
@@ -27,7 +30,8 @@
   } from "../gen/homestead/v1/public_pb";
   import { WorkloadState } from "../gen/homestead/v1/records_pb";
   import { secretsOf, secretUsers, startedWith } from "../lib/definition";
-  import { dateTime, platformText, secondsUntil, clusterCopyStateName, upFor, workloadStateName } from "../lib/format";
+  import { dateTime, platformText, shortDigest, secondsUntil, clusterCopyStateName, upFor, workloadStateName } from "../lib/format";
+  import { downloading, updateAvailable, updateLines } from "../lib/imageupdates";
   import { errorText } from "../lib/outcomes";
   import type { ClusterStore } from "../lib/state.svelte";
   import WebLinks from "../components/WebLinks.svelte";
@@ -69,6 +73,9 @@
   let removing = $state.raw<HeldWorkload | null>(null);
   // The row of the copy to move, as it was when the user opened the dialog.
   let moving = $state.raw<WorkloadOnNode | null>(null);
+  // The change of image to confirm, with the container as it was when the user
+  // opened the dialog.
+  let changing = $state.raw<{ to: "newest" | "previous"; workload: HeldWorkload } | null>(null);
   // The secret whose value the user is setting.
   let setting = $state<string | null>(null);
 
@@ -115,7 +122,17 @@
   <div class="head">
     <div>
       <h1><bdi>{workload.name}</bdi></h1>
-      <p class="image"><bdi>{fields.image}</bdi></p>
+      <p class="image">
+        <ImageName image={fields.image} />
+        {#if workload.runningImage}
+          <span class="runs">runs <code title={workload.runningImage}>{shortDigest(workload.runningImage)}</code></span>
+        {/if}
+      </p>
+      <div id="image-update" aria-live="polite">
+        {#each updateLines(workload) as line}
+          <p class:why={line.warn}><bdi>{line.text}</bdi></p>
+        {/each}
+      </div>
       {#if workload.platformsRead}
         <p class="image platforms">
           Platforms
@@ -133,6 +150,8 @@
       {#if goesDown !== ""}<p class="hint">{goesDown}</p>{/if}
     </div>
     <div class="buttons">
+      {#if updateAvailable(workload)}{@render changeImage("Update", "newest", workload)}{/if}
+      {#if workload.canGoBack}{@render changeImage("Go back", "previous", workload)}{/if}
       <RunButtons {name} stopped={workload.stopped} {workloads} />
       <button type="button" aria-expanded={showLogs} onclick={() => (showLogs = !showLogs)}>Logs</button>
       <button type="button" class="danger" onclick={() => (removing = workload)}>Remove…</button>
@@ -213,6 +232,19 @@
   <WorkloadFile {workload} />
 {/if}
 
+{#snippet changeImage(label: string, to: "newest" | "previous", workload: HeldWorkload)}
+  <button
+    type="button"
+    disabled={downloading(workload)}
+    aria-describedby="image-update"
+    onclick={() => (changing = { to, workload })}>{label}</button
+  >
+{/snippet}
+
+{#if changing !== null && view !== undefined}
+  <UpdateImageDialog {...changing} {view} {workloads} onclose={() => (changing = null)} />
+{/if}
+
 {#if moving}
   <MoveCopyDialog {name} on={moving} {workloads} onclose={() => (moving = null)} />
 {/if}
@@ -261,6 +293,10 @@
 
   .image {
     color: var(--muted);
+  }
+
+  .runs {
+    white-space: nowrap;
   }
 
   .buttons {

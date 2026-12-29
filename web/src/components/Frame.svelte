@@ -114,7 +114,7 @@
         <Workload view={workloads.view} workloads={clients.workloads} secrets={clients.secrets} {store} name={route.name} />
       {/key}
     {:else if route.page === "images"}
-      <Images images={clients.images} />
+      <Images images={clients.images} workloads={clients.workloads} view={workloads.view} />
     {:else if route.page === "image"}
       {#key route.repository}
         <Image images={clients.images} recipes={clients.recipes} repository={route.repository} />

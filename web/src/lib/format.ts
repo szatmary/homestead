@@ -448,3 +448,11 @@ export function priorityName(p: Priority): string {
       throw new Error("priorityName: UNSPECIFIED is not a priority a node can hold");
   }
 }
+
+// The start of the digest that image, "<name>@sha256:<hex>", names: enough to
+// tell two images apart.
+export function shortDigest(image: string): string {
+  const hex = /@[a-z0-9]+:([0-9a-f]{12})/.exec(image)?.[1];
+  if (hex === undefined) throw new RangeError(`shortDigest: ${image} names no digest`);
+  return hex;
+}

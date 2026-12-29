@@ -50,6 +50,10 @@ homestead workload update app1
 homestead workload back app1
 ```
 
+On the web page, the Images tab checks as it opens, and has an Update for each
+container with a newer image. A container's page has Update, once a check found
+one, and Go back.
+
 - `image check` asks each registry, and each connected node, and lists every
   container as `current`, `update available`, `fixed` (its file names a
   digest, which never changes) or `unknown`, with the reason. It gives the
