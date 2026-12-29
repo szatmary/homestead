@@ -28,6 +28,9 @@ func (s stubRecipes) follow(send func(*pb.BuildEvent) error) error {
 
 func (s stubRecipes) Build(_ context.Context, req *pb.RecipesServiceBuildRequest, stream pbconnect.RecipesServiceBuildServerStream) error {
 	s.calls.add(strings.TrimSpace("Build " + req.GetName() + " " + req.GetGitTag()))
+	if err := stream.Send(&pb.BuildEvent{Event: &pb.BuildEvent_Queued{Queued: &pb.RecipeBuild{State: pb.RecipeBuild_STATE_RUNNING}}}); err != nil {
+		return err
+	}
 	return s.follow(stream.Send)
 }
 

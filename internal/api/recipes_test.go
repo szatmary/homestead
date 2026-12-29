@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -17,6 +20,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/recipes"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
@@ -69,14 +73,18 @@ func (s *recipeServicesStub) Delete(_ context.Context, req *pb.RecipesServiceDel
 	return &pb.RecipesServiceDeleteResponse{}, nil
 }
 
-// stubRecipes is Recipes over a stub, running no build.
-type stubRecipes struct{ client pbconnect.RecipeServiceClient }
+// stubRecipes is Recipes over a stub, whose builds, if any, are queued in
+// builds.
+type stubRecipes struct {
+	client pbconnect.RecipeServiceClient
+	builds *recipes.Builds
+}
 
 func (s stubRecipes) Services() (pbconnect.RecipeServiceClient, error) { return s.client, nil }
 func (stubRecipes) Current(string) (*recipes.Build, bool)              { return nil, false }
 func (stubRecipes) Cancel(context.Context, string) (bool, error)       { return false, nil }
-func (stubRecipes) Queue(string, string, string) (*recipes.Build, error) {
-	panic("no build is queued here")
+func (s stubRecipes) Queue(name, ref, commit string) (*recipes.Build, error) {
+	return s.builds.Queue(name, ref, commit), nil
 }
 
 // recipesFixture is a RecipesService on a node whose hostname is node-a,
@@ -109,7 +117,7 @@ func recipesOver(t *testing.T, stub *recipeServicesStub) stubRecipes {
 	connecthttp.Mount(mux, rpc)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	return stubRecipes{pbconnect.NewRecipeServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL)))}
+	return stubRecipes{client: pbconnect.NewRecipeServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL)))}
 }
 
 // Deploy moves every container of the repository, at another tag or a digest,
@@ -266,16 +274,21 @@ func (l *logStream) Send(e *pb.BuildEvent) error {
 	return nil
 }
 
-func TestLogReadsInterrupted(t *testing.T) {
-	s := recipesFixture(t, &recipeServicesStub{states: []*pb.RecipeState{{Name: "app", LastBuild: running()}}})
+// servedRecipes serves s, and returns its client.
+func servedRecipes(t *testing.T, s recipesService) pbconnect.RecipesServiceClient {
+	t.Helper()
 	rpc := connect.NewServer()
 	pbconnect.RegisterRecipesServiceHandler(rpc, s)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpc)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
-	stream, err := pbconnect.NewRecipesServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL))).
-		Log(t.Context(), &pb.RecipesServiceLogRequest{Name: "app"})
+	return pbconnect.NewRecipesServiceClient(connect.NewClient(connecthttp.NewTransport(server.Client(), server.URL)))
+}
+
+func TestLogReadsInterrupted(t *testing.T) {
+	s := recipesFixture(t, &recipeServicesStub{states: []*pb.RecipeState{{Name: "app", LastBuild: running()}}})
+	stream, err := servedRecipes(t, s).Log(t.Context(), &pb.RecipesServiceLogRequest{Name: "app"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,6 +304,48 @@ func TestLogReadsInterrupted(t *testing.T) {
 	if string(got.events[0].GetOutput()) != "STEP 1/1\n" || got.events[1].GetBuild().GetState() != pb.RecipeBuild_STATE_INTERRUPTED {
 		t.Errorf("Log = %v, want the log, and the build interrupted", got.events)
 	}
+}
+
+// slowFetch is a Repository whose Fetch waits for release, and then fails.
+type slowFetch struct {
+	recipes.Repository
+	release chan struct{}
+	ended   chan error // whether the build was cancelled as Fetch ended
+}
+
+func (f slowFetch) Fetch(ctx context.Context, _ string) error {
+	<-f.release
+	f.ended <- ctx.Err()
+	return errors.New("no answer")
+}
+
+func (slowFetch) Save(context.Context, string, *pb.RecipeBuild, []byte) error { return nil }
+
+// Build says at once that the build is queued, before it has any output, and
+// the build goes on once the caller went away.
+func TestBuildSaysItIsQueued(t *testing.T) {
+	s := recipesFixture(t, &recipeServicesStub{states: []*pb.RecipeState{{Name: "app", Source: &pb.RecipeSource{Url: "https://git.example/app"}}}})
+	fetch := slowFetch{release: make(chan struct{}), ended: make(chan error, 1)}
+	builds := recipes.New(t.Context(), recipes.Config{Repos: fetch, Clock: clock.Real(), Log: slog.New(slog.DiscardHandler)})
+	s.recipes = stubRecipes{client: s.recipes.(stubRecipes).client, builds: builds}
+	client := servedRecipes(t, s)
+	ctx, leave := context.WithTimeout(t.Context(), 10*time.Second)
+	defer leave()
+	stream, err := client.Build(ctx, &pb.RecipesServiceBuildRequest{Name: "app", GitTag: "v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := stream.Receive()
+	if err != nil || first.GetQueued().GetRef() != "refs/tags/v1" || first.GetQueued().GetState() != pb.RecipeBuild_STATE_RUNNING {
+		t.Errorf("the first message of Build = %v, %v, want the build queued", first, err)
+	}
+	leave()
+	_ = stream.Close()
+	close(fetch.release)
+	if err := <-fetch.ended; err != nil {
+		t.Errorf("the build ended with its caller: %v", err)
+	}
+	builds.Wait()
 }
 
 func TestSetSourceRefusesBadURLs(t *testing.T) {
