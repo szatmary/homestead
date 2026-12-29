@@ -34,7 +34,7 @@ var mcpCalls = []struct {
 	args   func(app string) map[string]any
 	says   string
 }{
-	{"list_nodes", false, noArgs, `"leader":true`},  // any node that holds the store answers it
+	{"list_nodes", false, noArgs, `"leader":true`}, // any node that holds the store answers it
 	{"list_recipes", false, noArgs, `"recipes":[`}, // the leader alone answers it
 	{"create_recipe", true, func(app string) map[string]any { return map[string]any{"name": app} }, `{`},
 }
