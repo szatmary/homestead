@@ -9,6 +9,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/enumword"
 )
 
 // The node commands (spec §5), which call NodesService: nodes, node approve,
@@ -68,7 +69,7 @@ func (c *invocation) approveNode(args []string) error {
 	}
 	node := got.GetNode()
 	if node.GetState() != pb.NodeState_NODE_STATE_PENDING {
-		return fmt.Errorf("node %s, %q, is %s, not pending: only a pending node is approved", id, node.GetName(), word(node.GetState()))
+		return fmt.Errorf("node %s, %q, is %s, not pending: only a pending node is approved", id, node.GetName(), enumword.Of(node.GetState()))
 	}
 	if !priority.set {
 		priority.value = node.GetDefaultPriority()
@@ -76,7 +77,7 @@ func (c *invocation) approveNode(args []string) error {
 	if _, err := r.nodes.Approve(ctx, &pb.NodesServiceApproveRequest{Id: id, Priority: priority.value}); err != nil {
 		return r.fail(err)
 	}
-	fmt.Fprintf(c.out, "Approved node %s, %q, at priority %s.\n", id, node.GetName(), word(priority.value))
+	fmt.Fprintf(c.out, "Approved node %s, %q, at priority %s.\n", id, node.GetName(), enumword.Of(priority.value))
 	return nil
 }
 

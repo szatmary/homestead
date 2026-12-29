@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/enumword"
 	"github.com/szatmary/homestead/internal/quadlet"
 )
 
@@ -119,7 +120,7 @@ func runningSummary(w *pb.Workload) string {
 		if w.GetStopped() && n.GetState() == pb.WorkloadState_WORKLOAD_STATE_STOPPED {
 			continue
 		}
-		fmt.Fprintf(&s, "; %s: %s", n.GetNodeName(), plain(n.GetState()))
+		fmt.Fprintf(&s, "; %s: %s", n.GetNodeName(), enumword.Plain(n.GetState()))
 		if n.GetDetail() != "" {
 			fmt.Fprintf(&s, " (%s)", n.GetDetail())
 		}

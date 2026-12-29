@@ -13,6 +13,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/enumword"
 	"github.com/szatmary/homestead/internal/hostfolder"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/rootfix"
@@ -427,7 +428,7 @@ func (c *invocation) checkAgain(d *daemonClient, grants []folderGrant) error {
 			case pb.ShareFolderProblem_SHARE_FOLDER_PROBLEM_CANT_WRITE:
 				words, ok = "Homestead still can't write there", false
 			default:
-				words, ok = "still can't be used: "+plain(p), false
+				words, ok = "still can't be used: "+enumword.Plain(p), false
 			}
 		}
 		fmt.Fprintf(c.out, "%s: %s: %s\n", doctor.ShareFoldersCheck, g.path, words)

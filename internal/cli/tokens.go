@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/enumword"
 )
 
 // The token commands (spec §5), which call TokenService: token create,
@@ -36,7 +37,7 @@ func (c *invocation) createToken(args []string) error {
 		return r.fail(err)
 	}
 	token := resp.GetToken()
-	fmt.Fprintf(c.out, "Token %q, id %s, scope %s. It is shown only this once:\n%s\n", token.GetName(), token.GetId(), word(token.GetScope()), resp.GetPlaintext())
+	fmt.Fprintf(c.out, "Token %q, id %s, scope %s. It is shown only this once:\n%s\n", token.GetName(), token.GetId(), enumword.Of(token.GetScope()), resp.GetPlaintext())
 	return nil
 }
 
@@ -58,7 +59,7 @@ func (c *invocation) listTokens(args []string) error {
 	tw := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tNAME\tSCOPE\tCREATED")
 	for _, t := range resp.GetTokens() {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.GetId(), t.GetName(), word(t.GetScope()), localTime(t.GetCreated().AsTime()))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", t.GetId(), t.GetName(), enumword.Of(t.GetScope()), localTime(t.GetCreated().AsTime()))
 	}
 	return tw.Flush()
 }
