@@ -169,15 +169,18 @@ func (s stubRecipes) File(context.Context, *pb.RecipesServiceFileRequest) (*pb.R
 }
 
 func (s stubRecipes) Log(ctx context.Context, _ *pb.RecipesServiceLogRequest, stream pbconnect.RecipesServiceLogServerStream) error {
-	if s.err != nil {
-		return s.err
+	// All read before the first Send: a caller that has gone away doesn't
+	// wait for the rest, and its test may change them.
+	build, building, err := s.build, s.building, s.err
+	if err != nil {
+		return err
 	}
-	for _, e := range s.build {
+	for _, e := range build {
 		if err := stream.Send(e); err != nil {
 			return err
 		}
 	}
-	if s.building {
+	if building {
 		<-ctx.Done()
 		return connect.NewError(connect.CodeCanceled, "the caller went away")
 	}
