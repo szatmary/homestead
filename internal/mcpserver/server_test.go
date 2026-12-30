@@ -31,6 +31,7 @@ var readCalls = map[string]map[string]any{
 	"list_images":          {},
 	"list_old_images":      {},
 	"check_images":         {},
+	"list_jobs":            {},
 	"list_recipes":         {},
 	"list_recipe_files":    {"name": "team/app"},
 	"read_recipe_file":     {"name": "team/app", "path": "Containerfile"},

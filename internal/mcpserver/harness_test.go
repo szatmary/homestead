@@ -42,6 +42,7 @@ type stubCluster struct {
 	images    *pb.ImagesServiceListResponse
 	oldImages *pb.ImagesServiceListOldResponse
 	checks    []*pb.ImageCheck
+	jobs      []*pb.Job
 
 	recipes  []*pb.Recipe
 	files    *pb.RecipesServiceFilesResponse
@@ -70,6 +71,10 @@ type (
 	stubImages struct {
 		*stubCluster
 		pbconnect.UnimplementedImagesServiceHandler
+	}
+	stubJobs struct {
+		*stubCluster
+		pbconnect.UnimplementedJobsServiceHandler
 	}
 	stubRecipes struct {
 		*stubCluster
@@ -179,12 +184,17 @@ func (s stubRecipes) Log(ctx context.Context, _ *pb.RecipesServiceLogRequest, st
 	return nil
 }
 
+func (s stubJobs) List(context.Context, *pb.JobsServiceListRequest) (*pb.JobsServiceListResponse, error) {
+	return &pb.JobsServiceListResponse{Jobs: s.jobs}, s.err
+}
+
 // handler serves s's API.
 func (s *stubCluster) handler() http.Handler {
 	rpc := connect.NewServer()
 	pbconnect.RegisterNodesServiceHandler(rpc, stubNodes{stubCluster: s})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, stubWorkloads{stubCluster: s})
 	pbconnect.RegisterSecretsServiceHandler(rpc, stubSecrets{stubCluster: s})
+	pbconnect.RegisterJobsServiceHandler(rpc, stubJobs{stubCluster: s})
 	pbconnect.RegisterImagesServiceHandler(rpc, stubImages{stubCluster: s})
 	pbconnect.RegisterRecipesServiceHandler(rpc, stubRecipes{stubCluster: s})
 	pbconnect.RegisterNetworkFoldersServiceHandler(rpc, stubFolders{stubCluster: s})
@@ -326,6 +336,11 @@ func newStubCluster() *stubCluster {
 	running := &pb.RecipeBuild{Commit: "abc123", Ref: "refs/heads/main", State: pb.RecipeBuild_STATE_RUNNING, Started: at("2026-01-02T03:04:05Z")}
 	built := &pb.RecipeBuild{Commit: "abc123", Ref: "refs/heads/main", Tag: "abc123", State: pb.RecipeBuild_STATE_BUILT, Started: at("2026-01-02T03:04:05Z"), Finished: at("2026-01-02T03:05:05Z"), Platforms: []string{"linux/arm64"}}
 	return &stubCluster{
+		jobs: []*pb.Job{
+			{Name: "check-images", Schedule: "0 4 * * *", Zone: "Europe/Paris", Procedure: "ImagesService/Check", NextRun: at("2026-01-03T03:00:00Z"),
+				LastRun: &pb.JobRun{Due: at("2026-01-02T03:00:00Z"), Started: at("2026-01-02T03:00:00Z"), Finished: at("2026-01-02T03:00:05Z"), Result: pb.JobRun_RESULT_DONE, Detail: "3 image updates"}},
+			{Name: "nightly", Schedule: "0 1 * * *", Zone: "UTC", Procedure: "WorkloadsService/Restart", Request: `{"name":"app1"}`, Paused: true},
+		},
 		nodes: []*pb.Node{
 			{Id: idA, Name: "node-a", State: approved, Connected: true, Leader: true, Facts: facts, Builds: true,
 				Usage: &pb.NodeUsage{CpuPercent: 12.4, MemUsedBytes: 1e9, Gpu: &pb.GpuUsage{}, Disks: []*pb.NodeDiskUsage{

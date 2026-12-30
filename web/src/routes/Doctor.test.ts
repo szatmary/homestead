@@ -14,6 +14,7 @@ import {
   type ImagesServiceRemoveOldTagsRequest,
   type Node,
 } from "../gen/homestead/v1/public_pb";
+import { ImageCheck_State } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import {
   eligibleNode,
@@ -23,13 +24,20 @@ import {
   fixtureTransport,
   leaderNode,
   snapshotThenHold,
+  viewThenHold,
 } from "../testing/fixtures";
+import { container, viewOf } from "../testing/workloads";
 
-function renderDoctor(snapshot: ClusterSnapshot = fixtureSnapshot(), images: FixtureOverrides["images"] = { listOld: () => ({}) }) {
+function renderDoctor(
+  snapshot: ClusterSnapshot = fixtureSnapshot(),
+  images: FixtureOverrides["images"] = { listOld: () => ({}) },
+  workloads: FixtureOverrides["workloads"] = {},
+) {
   location.hash = "#/doctor";
   const transport = fixtureTransport(undefined, {
     nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) },
     images,
+    workloads,
   });
   render(App, { props: { clients: createClients(transport) } });
 }
@@ -279,5 +287,34 @@ describe("Doctor, old images", () => {
     });
     expect(await screen.findByText("Can't reach the old images now. (no leader)")).toBeTruthy();
     expect(within(garage()).getByText("not installed")).toBeTruthy();
+  });
+});
+
+describe("Doctor's image updates", () => {
+  const ok = () => withChecks(leaderNode(), [create(DoctorCheckSchema, { name: "Podman", ok: true, found: "5.4.2" })]);
+  const checked = (name: string, state: ImageCheck_State) =>
+    container(name, `registry.example.com/team/${name}:1`, [], { imageCheck: { state } });
+  const renderUpdates = (...states: ImageCheck_State[]) =>
+    renderDoctor(snapshotOf(ok()), undefined, {
+      watch: (_req, ctx) => viewThenHold(viewOf(...states.map((s, i) => checked(`app${i + 1}`, s))), ctx.signal),
+    });
+  const UPDATE = ImageCheck_State.UPDATE_AVAILABLE;
+
+  it("counts the containers with one, linking to Images", async () => {
+    renderUpdates(UPDATE, UPDATE, ImageCheck_State.CURRENT, UPDATE);
+    const link = await screen.findByRole("link", { name: "3 image updates" });
+    expect(link.getAttribute("href")).toBe("#/images");
+    expect(screen.queryByText("Nothing to change.")).toBeNull();
+  });
+
+  it("says one in the singular", async () => {
+    renderUpdates(UPDATE);
+    expect(await screen.findByRole("link", { name: "1 image update" })).toBeTruthy();
+  });
+
+  it("says nothing of none", async () => {
+    renderUpdates(ImageCheck_State.CURRENT, ImageCheck_State.UNKNOWN);
+    expect(await screen.findByText("Nothing to change.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /image update/ })).toBeNull();
   });
 });

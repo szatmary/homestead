@@ -219,6 +219,26 @@ func (s stubRecipes) Deploy(_ context.Context, req *pb.RecipesServiceDeployReque
 	return &pb.RecipesServiceDeployResponse{Containers: s.writes.changed}, s.writes.take(req)
 }
 
+func (s stubJobs) Set(_ context.Context, req *pb.JobsServiceSetRequest) (*pb.JobsServiceSetResponse, error) {
+	return &pb.JobsServiceSetResponse{Job: s.jobs[0]}, s.writes.take(req)
+}
+
+func (s stubJobs) Remove(_ context.Context, req *pb.JobsServiceRemoveRequest) (*pb.JobsServiceRemoveResponse, error) {
+	return &pb.JobsServiceRemoveResponse{}, s.writes.take(req)
+}
+
+func (s stubJobs) Pause(_ context.Context, req *pb.JobsServicePauseRequest) (*pb.JobsServicePauseResponse, error) {
+	return &pb.JobsServicePauseResponse{Job: s.jobs[1]}, s.writes.take(req)
+}
+
+func (s stubJobs) Resume(_ context.Context, req *pb.JobsServiceResumeRequest) (*pb.JobsServiceResumeResponse, error) {
+	return &pb.JobsServiceResumeResponse{Job: s.jobs[0]}, s.writes.take(req)
+}
+
+func (s stubJobs) Run(_ context.Context, req *pb.JobsServiceRunRequest) (*pb.JobsServiceRunResponse, error) {
+	return &pb.JobsServiceRunResponse{Job: s.jobs[0]}, s.writes.take(req)
+}
+
 // shortProcedures returns procedures as Service/Method, sorted, each once.
 func shortProcedures(procedures []string) []string {
 	var short []string

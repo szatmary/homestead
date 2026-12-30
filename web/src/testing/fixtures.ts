@@ -21,6 +21,8 @@ import {
   ImagesService,
   ImagesServiceListOldResponseSchema,
   ImagesServiceListResponseSchema,
+  JobSchema,
+  JobsService,
   NodeDeviceSchema,
   NodeDiskSchema,
   NodeDiskUsageSchema,
@@ -46,6 +48,7 @@ import {
   type GpuUsage,
   type ImagesServiceListOldResponse,
   type ImagesServiceListResponse,
+  type Job,
   type Node,
   type NodeDevice,
   type NodesServiceWatchResponse,
@@ -55,7 +58,7 @@ import {
   type WorkloadsView,
   type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
-import { DeviceKind, DiskEncryption, NodeState, Priority } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, DiskEncryption, JobRun_Result, NodeState, Priority } from "../gen/homestead/v1/records_pb";
 
 export const LEADER_ID = "3f2a8c1e-5b7d-4e9f-a1c3-6d8e0f2b4a71";
 export const ELIGIBLE_ID = "8b4d2f6a-1c3e-4a5b-9d7f-2e4c6a8b0d13";
@@ -399,11 +402,36 @@ export interface FixtureOverrides {
   secrets?: Partial<ServiceImpl<typeof SecretsService>>;
   images?: Partial<ServiceImpl<typeof ImagesService>>;
   recipes?: Partial<ServiceImpl<typeof RecipesService>>;
+  jobs?: Partial<ServiceImpl<typeof JobsService>>;
 }
 
 function untilAborted(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return Promise.resolve();
   return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+}
+
+// The scheduled jobs: the daily check, which found updates, and a paused
+// restart that has not run.
+export function fixtureJobs(): Job[] {
+  const at = (hours: number) => timestampFromDate(new Date(NOW.getTime() + hours * 3_600_000));
+  return [
+    create(JobSchema, {
+      name: "check-images",
+      schedule: "0 4 * * *",
+      zone: "Europe/Paris",
+      procedure: "ImagesService/Check",
+      nextRun: at(17),
+      lastRun: { due: at(-6), started: at(-6), finished: at(-6), result: JobRun_Result.DONE, detail: "3 image updates" },
+    }),
+    create(JobSchema, {
+      name: "nightly-restart",
+      schedule: "30 1 * * 0",
+      zone: "Europe/Paris",
+      procedure: "WorkloadsService/Restart",
+      request: '{"name":"db"}',
+      paused: true,
+    }),
+  ];
 }
 
 // A Watch stream: the snapshot, then nothing until the caller ends it.
@@ -666,6 +694,29 @@ export function fixtureTransport(
         return {};
       },
       ...overrides.images,
+    });
+    service(JobsService, {
+      list: () => {
+        session();
+        return { jobs: fixtureJobs() };
+      },
+      pause: () => {
+        session();
+        return {};
+      },
+      resume: () => {
+        session();
+        return {};
+      },
+      remove: () => {
+        session();
+        return {};
+      },
+      run: () => {
+        session();
+        return {};
+      },
+      ...overrides.jobs,
     });
     service(RecipesService, {
       list: () => {

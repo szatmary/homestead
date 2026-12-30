@@ -24,8 +24,9 @@
 //     saved token, over a client that trusts only the saved CA, and the
 //     errors that every call of it shares;
 //   - nodes.go, secrets.go, workloads.go, folders.go, devices.go, images.go,
-//     tokens.go, sshkeys.go, settings.go: the remote commands: nodes and node,
-//     secret, workload, folder, device, image, token, ssh-key, setting;
+//     tokens.go, sshkeys.go, settings.go, jobs.go: the remote commands: nodes
+//     and node, secret, workload, folder, device, image, token, ssh-key,
+//     setting, job;
 //   - follow.go: how workload update and back follow a change to its end;
 //   - recipes.go: the image recipes;
 //   - mcp.go: homestead mcp, which serves an assistant the cluster's tools;
@@ -179,6 +180,16 @@ Remote commands call the cluster's API with the token that login saves.
   homestead setting list               show the cluster's settings
   homestead setting set [--git-port PORT] [--services-port PORT] [--registry-port PORT]
                                        the port every node takes git over SSH on
+  homestead job list                   list the scheduled jobs, with when each runs
+                                       next and how its last run went
+  homestead job set NAME --at "0 4 * * *" [--zone ZONE] PROCEDURE [REQUEST-JSON]
+                                       have the cluster call PROCEDURE, as
+                                       images/check, at those times (cron's five
+                                       fields) in ZONE, by default this machine's
+  homestead job rm NAME                delete a job
+  homestead job pause NAME             stop a job from running, until job resume
+  homestead job resume NAME            let a paused job run again
+  homestead job run NAME               make a job's call now
 `
 
 // Env is what Run takes from the process it runs in.
@@ -209,6 +220,8 @@ type Env struct {
 	// Linux says that this machine runs Linux; otherwise it is a Mac, on
 	// which homestead fix fixes Podman and network folders alone.
 	Linux bool
+	// LookupEnv is os.LookupEnv: job set reads TZ through it.
+	LookupEnv func(key string) (string, bool)
 	// Root says that the tool runs as root, which homestead fix needs.
 	Root bool
 	// Run runs a command, an argument list, writing its output to out, and
@@ -219,7 +232,8 @@ type Env struct {
 	// homestead fix looks at the machine: it reads /etc/os-release, the
 	// lowest port a process without root may listen on, the devices, the
 	// rules file and the mounts, and looks for Podman, newuidmap, setfacl
-	// and nvidia-ctk; on a Mac, for Podman at rootfix.MacPodmanPath.
+	// and nvidia-ctk; on a Mac, for Podman at rootfix.MacPodmanPath. job set
+	// reads the /etc/localtime link from it.
 	FS       fs.FS
 	ACL      func(path string) ([]byte, error)
 	LookPath func(program string) (string, error)
@@ -402,6 +416,12 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"ssh-key add":      c.addSSHKey,
 		"ssh-key list":     c.listSSHKeys,
 		"ssh-key rm":       c.removeSSHKey,
+		"job list":         c.listJobs,
+		"job set":          c.setJob,
+		"job rm":           c.removeJob,
+		"job pause":        c.pauseJob,
+		"job resume":       c.resumeJob,
+		"job run":          c.runJob,
 	}
 }
 

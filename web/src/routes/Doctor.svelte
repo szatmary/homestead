@@ -4,18 +4,28 @@
      fix, as where to set something, as plain text. Then the old images the
      node keeps, which take space and which nothing uses. Last, the
      registry's (public.proto, ImagesService.ListOld). A node with neither is
-     left out, and what passed, or is only a note, is never shown. -->
+     left out, and what passed, or is only a note, is never shown. Above them,
+     one line counts the containers that have a newer image. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
   import OldImages from "../components/OldImages.svelte";
   import type { ImagesService, ImagesServiceListOldResponse, OldImage } from "../gen/homestead/v1/public_pb";
   import { problemsOf } from "../lib/doctor";
+  import { updateAvailable } from "../lib/imageupdates";
   import { errorText, OLD_IMAGES } from "../lib/outcomes";
   import { nodeHref } from "../lib/route";
   import type { ClusterStore } from "../lib/state.svelte";
+  import type { HeldView } from "../lib/workloads.svelte";
 
-  let { store, images }: { store: ClusterStore; images: Client<typeof ImagesService> } = $props();
+  // view is undefined until the first view arrives.
+  let {
+    store,
+    images,
+    view,
+  }: { store: ClusterStore; images: Client<typeof ImagesService>; view: HeldView | undefined } = $props();
+
+  const updates = $derived(view?.workloads.filter(updateAvailable).length ?? 0);
 
   let old = $state.raw<ImagesServiceListOldResponse | null>(null);
   let oldError = $state<string | null>(null);
@@ -71,7 +81,13 @@
   const registry = $derived(old !== null && (old.registry.length > 0 || old.registryError !== ""));
   // Nothing to change, once every node has said what it checked.
   const clear = $derived(
-    old !== null && !oldError && nodes.length === 0 && !registry && store.approved.every((n) => !n.connected || n.checks.length > 0),
+    old !== null &&
+      !oldError &&
+      view !== undefined &&
+      updates === 0 &&
+      nodes.length === 0 &&
+      !registry &&
+      store.approved.every((n) => !n.connected || n.checks.length > 0),
   );
 </script>
 
@@ -79,6 +95,7 @@
 {#if oldError}<p class="error" role="alert"><bdi>{oldError}</bdi></p>{/if}
 
 {#if clear}<p class="hint">Nothing to change.</p>{/if}
+{#if updates > 0}<p><a href="#/images">{updates} image update{updates === 1 ? "" : "s"}</a></p>{/if}
 
 {#each nodes as { node, problems, old: here } (node.id)}
   <section class="node" aria-labelledby={`doctor-${node.id}`}>

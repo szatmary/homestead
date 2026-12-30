@@ -35,6 +35,7 @@ func ProcessEnv(dialer transport.Dialer) Env {
 		IsTerminal:      term.IsTerminal(int(os.Stdin.Fd())),
 		Linux:           runtime.GOOS == "linux",
 		Root:            os.Geteuid() == 0,
+		LookupEnv:       os.LookupEnv,
 		Run:             runCommand,
 		FS:              os.DirFS("/"),
 		ACL:             devices.ReadACL,

@@ -122,7 +122,7 @@
     {:else if route.page === "storage"}
       <Storage view={workloads.view} />
     {:else if route.page === "doctor"}
-      <Doctor {store} images={clients.images} />
+      <Doctor {store} images={clients.images} view={workloads.view} />
     {:else if route.page === "settings"}
       <Settings {clients} {open} {session} />
     {:else}

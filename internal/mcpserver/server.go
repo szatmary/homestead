@@ -27,6 +27,8 @@
 //   - logs.go: container_logs;
 //   - cluster.go: list_network_folders, list_secrets, list_images,
 //     list_old_images and check_images;
+//   - jobs.go: list_jobs, set_job, remove_job, pause_job, resume_job and
+//     run_job;
 //   - recipes.go: list_recipes, list_recipe_files, read_recipe_file and
 //     build_log, and how a build is followed for a while;
 //   - writes.go: how a tool that writes is described;
@@ -94,6 +96,7 @@ type server struct {
 	images    pbconnect.ImagesServiceClient
 	recipes   pbconnect.RecipesServiceClient
 	folders   pbconnect.NetworkFoldersServiceClient
+	jobs      pbconnect.JobsServiceClient
 	logWait   time.Duration // how long build_log follows a build that runs
 	buildWait time.Duration // how long build_recipe does
 }
@@ -115,6 +118,7 @@ func newServer(conn *connect.Client, version string, access Access, logWait, bui
 		images:    pbconnect.NewImagesServiceClient(conn),
 		recipes:   pbconnect.NewRecipesServiceClient(conn),
 		folders:   pbconnect.NewNetworkFoldersServiceClient(conn),
+		jobs:      pbconnect.NewJobsServiceClient(conn),
 		logWait:   logWait,
 		buildWait: buildWait,
 	}
@@ -140,6 +144,7 @@ func newServer(conn *connect.Client, version string, access Access, logWait, bui
 	s.addLogTools(m)
 	s.addClusterTools(m)
 	s.addRecipeTools(m)
+	s.addJobTools(m)
 	if access == ReadWrite {
 		s.addWriteTools(m)
 	}

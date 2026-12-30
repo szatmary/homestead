@@ -155,6 +155,8 @@ macOS. Windows is not a goal for now.
   network folders, and Cluster folders.
 - [Recipes](docs/recipes.md): git repositories the cluster builds your images from.
 - [Registry](docs/registry.md): pushing your own images, and running them.
+- [Jobs](docs/jobs.md): calls the cluster makes at set times, as a daily check
+  for newer images.
 - [API](docs/api.md): calling the API from scripts.
 - [Assistants](docs/mcp.md): connecting an assistant, such as Claude, over MCP.
 - [Security](SECURITY.md): what Homestead protects, what it doesn't yet, and
