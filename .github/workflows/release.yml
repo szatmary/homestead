@@ -1,4 +1,6 @@
-# Publishes a release when a version tag, such as v0.1.0, is pushed. The
+# Publishes a release when a version tag, such as v0.1.0, is pushed, once
+# every check of ci.yml passes. A tag with a hyphen, such as v0.2.0-rc1, is a
+# pre-release, which the newest release's address below never leads to. The
 # release holds what make release builds:
 #   - an archive of each system's programs;
 #   - SHA256SUMS, their checksums;
@@ -15,7 +17,11 @@ permissions:
   contents: write
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: checks
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -45,4 +51,9 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "Homestead $GITHUB_REF_NAME" --generate-notes bin/release/*
+        run: |
+          case $GITHUB_REF_NAME in
+          *-*) kind=--prerelease ;;
+          *) kind=--latest ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" "$kind" --verify-tag --title "Homestead $GITHUB_REF_NAME" --generate-notes bin/release/*

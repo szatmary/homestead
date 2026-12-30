@@ -80,13 +80,20 @@ parse() {
 platform() {
 	os=$(uname -s)
 	arch=$(uname -m)
+	# A 32-bit system can run on a 64-bit kernel, and an Intel shell on Apple
+	# silicon.
+	if [ "$os" = Linux ] && [ "$(getconf LONG_BIT)" = 32 ]; then
+		arch="32-bit $arch"
+	elif [ "$os" = Darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+		arch=arm64
+	fi
 	case $os/$arch in
 	Linux/aarch64) system=linux-arm64 ;;
 	Linux/x86_64) system=linux-amd64 ;;
 	Darwin/arm64) system=darwin-arm64 ;;
 	Darwin/x86_64) system=darwin-amd64 ;;
-	Linux/armv6l | Linux/armv7l)
-		fail "this machine runs 32-bit Linux ($arch), and Homestead needs 64-bit: on a Raspberry Pi, install the 64-bit Raspberry Pi OS"
+	"Linux/32-bit "*)
+		fail "this machine runs 32-bit Linux, and Homestead needs 64-bit: on a Raspberry Pi, install the 64-bit Raspberry Pi OS"
 		;;
 	*) fail "Homestead runs on Linux and macOS, on arm64 or amd64, not on $os ($arch)" ;;
 	esac
@@ -104,6 +111,21 @@ platform() {
 		log=/Library/Logs/Homestead/homestead.log
 		;;
 	esac
+}
+
+# check_machine refuses a machine that Homestead's daemon would not run on: its
+# name must be one that <name>.local can hold, and root alone may change the
+# folder of its programs. Homebrew on an Intel Mac lets a group change it.
+check_machine() {
+	name=$(uname -n)
+	name=${name%.local}
+	case $name in
+	"" | -* | *- | *[!A-Za-z0-9-]*)
+		fail "this machine's name, $name, must be only letters, digits and hyphens, with no dots: rename it, then run the installer again"
+		;;
+	esac
+	open=$(find /usr /usr/local "$bin_dir" -prune \( -perm -020 -o -perm -002 \) 2>/dev/null | tr '\n' ' ')
+	[ -z "$open" ] || fail "accounts other than root's can change the folder Homestead's programs go in: run sudo chmod go-w $open, then the installer again"
 }
 
 # check_service refuses a machine whose service runs a homestead elsewhere:
@@ -189,8 +211,7 @@ enter_cluster() {
 	as_root "$bin" fix --yes </dev/null || fail "Homestead is installed, but this machine lacks what is named above: set that right, then run the installer again"
 	if ! $join; then
 		as_root "$bin" init
-		name=$(uname -n)
-		say "Open https://${name%%.*}.local:7443 now, and set a password there: until then, anyone on this network can manage the cluster."
+		say "Open https://$name.local:7443 now, and set a password there: until then, anyone on this network can manage the cluster."
 	elif [ -n "$address" ]; then
 		as_root "$bin" join "$address"
 	else
@@ -206,6 +227,7 @@ main() {
 	if [ "$(id -u)" -ne 0 ] && ! command -v sudo >/dev/null 2>&1; then
 		fail "run the installer as root, or install sudo"
 	fi
+	check_machine
 	check_service
 
 	# Not in /tmp, which many systems keep in memory.
