@@ -532,7 +532,7 @@ func TestMCPBuildGoesOnWithoutItsCall(t *testing.T) {
 				_, err := m.request("tools/call", map[string]any{"name": "build_recipe", "arguments": args})
 				left <- err
 			}()
-			synctest.Wait()
+			c.Eventually(func() bool { return starts.Load() == build }, fmt.Sprintf("build %d doesn't start", build))
 			cancel()
 			if err := <-left; !errors.Is(err, context.Canceled) {
 				t.Errorf("the call cancelled through the %s = %v, want it cancelled while the build runs", at.name, err)

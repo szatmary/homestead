@@ -479,9 +479,16 @@ func TestHeartbeatSaysHowLongTheServicesAreSilent(t *testing.T) {
 		t.Errorf("a minute after the feed began, with no answer, the report says the services are silent for %v, want 1m0s", got)
 	}
 
-	serveClusterFoldersServices(t, core, &clusterFoldersServices{})
+	services := &clusterFoldersServices{}
+	serveClusterFoldersServices(t, core, services)
 	core.wakeClusterFoldersFeed()
 	waitUntil(t, "the report says the services answer", func() bool { return silent() == 0 })
+	// The minute called for a round too: once one fails, no answer is to come.
+	services.failing.Store(true)
+	core.wakeClusterFoldersFeed()
+	waitUntil(t, "a round of the feed fails again", func() bool {
+		return slices.ContainsFunc(lines.Take(), func(line string) bool { return strings.HasPrefix(line, "WARN telling the services") })
+	})
 	fake.Advance(time.Second)
 	if got := silent(); got != time.Second {
 		t.Errorf("a second after their last answer, the report says the services are silent for %v, want 1s", got)

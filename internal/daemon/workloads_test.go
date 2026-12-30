@@ -747,9 +747,9 @@ func TestReloadWorkloadsFiltersByAssignment(t *testing.T) {
 // The local socket's Ports lists the host ports that the node's containers
 // publish, as the reconciler has them: none before the node is a member.
 func TestLocalPorts(t *testing.T) {
-	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	l := localService{&Daemon{state: Uninitialized}}
 	ports := func() []uint32 {
-		resp, err := r.client.Ports(t.Context(), &pb.LocalServicePortsRequest{})
+		resp, err := l.Ports(t.Context(), &pb.LocalServicePortsRequest{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -758,8 +758,10 @@ func TestLocalPorts(t *testing.T) {
 	if got := ports(); len(got) != 0 {
 		t.Errorf("an uninitialized node lists the ports %v, want none", got)
 	}
-	r.initialized(t)
-	r.member(t).reconciler.SetList([]workload.Spec{
+	// Nothing runs the core, which would give the reconciler its own list.
+	core, _ := bootstrapped(t, clock.NewFake(time.Now()))
+	l.d.state, l.d.core = Member, core
+	core.reconciler.SetList([]workload.Spec{
 		{Name: "web", Ports: []quadlet.HostPort{{Port: 8088, Proto: "tcp"}, {Port: 80, Proto: "tcp"}}},
 		{Name: "other", Ports: []quadlet.HostPort{{Port: 80, Proto: "udp"}}},
 	})
@@ -771,9 +773,9 @@ func TestLocalPorts(t *testing.T) {
 // The local socket's Devices lists the shares that the node's containers
 // name, each once, for the fix: none before the node is a member.
 func TestLocalDevicesListsShares(t *testing.T) {
-	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
+	l := localService{&Daemon{state: Uninitialized}}
 	shares := func() []devices.Share {
-		resp, err := r.client.Devices(t.Context(), &pb.LocalServiceDevicesRequest{})
+		resp, err := l.Devices(t.Context(), &pb.LocalServiceDevicesRequest{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -790,11 +792,13 @@ func TestLocalDevicesListsShares(t *testing.T) {
 	if got := shares(); len(got) != 0 {
 		t.Errorf("an uninitialized node lists the shares %+v, want none", got)
 	}
-	r.initialized(t)
-	node := r.member(t).ID()
+	// Nothing runs the core, which would give the reconciler its own list.
+	core, _ := bootstrapped(t, clock.NewFake(time.Now()))
+	l.d.state, l.d.core = Member, core
+	node := core.ID()
 	gpu := devices.Share{Name: "gpu", Node: node, Path: "pci0000:00/0000:00:02.0", Many: true}
 	sdr := devices.Share{Name: "sdr", Node: node, Vendor: "0bda", Product: "2838", Serial: "00000001"}
-	r.member(t).reconciler.SetList([]workload.Spec{
+	core.reconciler.SetList([]workload.Spec{
 		{Name: "mediaserver", Devices: []devices.Share{gpu}},
 		{Name: "adsb", Devices: []devices.Share{sdr, gpu}},
 	})

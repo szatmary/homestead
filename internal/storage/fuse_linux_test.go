@@ -364,7 +364,10 @@ func TestSharedFolderShowsChangesAfterItsTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	listAndStat(t, mnt, dir, []string{"pilot.mkv", "season 1"})
-	if err := errors.Join(os.WriteFile(at("pilot.mkv"), []byte("recut"), 0o644), os.Remove(at("season 1")), os.Mkdir(at("season 2"), 0o755)); err != nil {
+	// Made before the other goes, so that it isn't given its inode number, as
+	// ext4 gives it: to the kernel it is then the same folder renamed, which it
+	// looks up once more.
+	if err := errors.Join(os.WriteFile(at("pilot.mkv"), []byte("recut"), 0o644), os.Mkdir(at("season 2"), 0o755), os.Remove(at("season 1"))); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(sharedEntryTimeout + 100*time.Millisecond)
