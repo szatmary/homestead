@@ -57,6 +57,39 @@ type calls struct {
 	running sync.WaitGroup
 }
 
+// clusterCaller is the caller address of a call the cluster makes of itself,
+// in place of a network address: no handler of an allow-listed job procedure
+// reads it, and no attempt is counted by it.
+const clusterCaller = "cluster"
+
+// clusterCallKey marks a context as part of a call the cluster makes of itself
+// in this process: the job runner's (newClusterCalls). authorize lets such a
+// call through with no credential, as the cluster itself. The mark is set only
+// here, on a context of the runner's own; it never comes from the network, nor
+// crosses to another node, so nothing from outside may take that identity.
+type clusterCallKey struct{}
+
+func withClusterCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, clusterCallKey{}, true)
+}
+
+// isClusterCall reports whether ctx is part of a call the cluster makes of
+// itself (withClusterCall).
+func isClusterCall(ctx context.Context) bool {
+	v, _ := ctx.Value(clusterCallKey{}).(bool)
+	return v
+}
+
+// newClusterCalls returns the calls that the cluster makes of itself in this
+// process, as the job runner does, through handler, the public API behind
+// Forwarder: with no caller from the network and no credential, authorized as
+// the cluster (authorize). The caller ends them with end once its work is
+// done, as a request's handler does.
+func newClusterCalls(handler http.Handler, log *slog.Logger) *calls {
+	ctx, cancel := context.WithCancel(withClusterCall(context.WithValue(context.Background(), http.ServerContextKey, new(http.Server))))
+	return &calls{handler: handler, log: log, caller: clusterCaller, ctx: ctx, cancel: cancel}
+}
+
 // newCalls returns the calls that answering r, which Forwarder served, makes
 // of handler.
 func newCalls(r *http.Request, handler http.Handler, log *slog.Logger) (*calls, error) {

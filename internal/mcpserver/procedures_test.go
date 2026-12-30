@@ -95,6 +95,16 @@ var procedures = map[string]procedure{
 	"RecipesService/Cancel":    {tools: "cancel_build"},
 	"RecipesService/Delete":    {why: "the design has no tool for it: a recipe's history can't be brought back"},
 	"RecipesService/Deploy":    {tools: "deploy_recipe"},
+
+	// The scheduler's MCP tools (list_jobs, set_job, remove_job, pause_job,
+	// resume_job, run_job) are added with the command-line tool in the
+	// scheduler's second task; until then no tool calls these.
+	"JobsService/List":   {why: "its tool, list_jobs, is added with the command-line tool"},
+	"JobsService/Set":    {why: "its tool, set_job, is added with the command-line tool"},
+	"JobsService/Remove": {why: "its tool, remove_job, is added with the command-line tool"},
+	"JobsService/Pause":  {why: "its tool, pause_job, is added with the command-line tool"},
+	"JobsService/Resume": {why: "its tool, resume_job, is added with the command-line tool"},
+	"JobsService/Run":    {why: "its tool, run_job, is added with the command-line tool"},
 }
 
 // TestEveryProcedureIsDecided holds procedures against the API.

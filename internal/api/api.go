@@ -204,6 +204,10 @@ type Config struct {
 	// changes: ImagesService.Check, and WorkloadsService's UpdateImage and
 	// GoBack. The node runs its Run beside the API.
 	ImageUpdates *ImageUpdates
+	// Jobs runs the cluster's scheduled jobs on the leader, and serves
+	// JobsService. The node runs its Run beside the API. Mount gives it the way
+	// to make a job's call in this process (setCaller).
+	Jobs *Jobs
 	// Registry makes this node's own calls of the cluster's registry, which
 	// need no login: whatever host a call's URL names, it goes to the
 	// services in charge of the registry's folder. ImagesService reads and
@@ -260,9 +264,15 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterImagesServiceHandler(rpc, images)
 	pbconnect.RegisterRecipesServiceHandler(rpc, recipesService{node: cfg.Node, recipes: cfg.Recipes, holdsClusterName: cfg.HoldsClusterName, images: images, workloads: workloads, secrets: secrets})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloads)
+	pbconnect.RegisterJobsServiceHandler(rpc, jobsService{node: cfg.Node, jobs: cfg.Jobs})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
 	forwarded := Forwarder(cfg.Node, cfg.Log, services)
+	// The job runner makes a job's call through the public API behind
+	// Forwarder, as the cluster itself (newClusterCalls).
+	if cfg.Jobs != nil {
+		cfg.Jobs.setCaller(forwarded, cfg.Log)
+	}
 	all := pb.File_homestead_v1_public_proto.Services()
 	for i := range all.Len() {
 		mux.Handle("/"+string(all.Get(i).FullName())+"/", forwarded)

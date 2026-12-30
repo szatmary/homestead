@@ -280,3 +280,23 @@ A container can also get a secret as a read-only file: the file's line
 - A path can't be a folder's, a mount's or another secret file's, above
   any of them, or inside a Network folder. Inside a Local or Cluster folder,
   or inside a mount, is fine.
+
+### JobsService: scheduled jobs
+
+A stored call the leader makes on a cron schedule, read in the job's IANA time
+zone: [Jobs](jobs.md).
+
+| Method              | Access | Does                                                                            |
+| ------------------- | ------ | ------------------------------------------------------------------------------- |
+| `JobsService/List`   | read   | Returns every job, with its next run and last run.                             |
+| `JobsService/Set`    | write  | Makes a job, or replaces it; refuses a schedule that never comes.              |
+| `JobsService/Remove` | write  | Deletes a job.                                                                  |
+| `JobsService/Pause`  | write  | Stops a job from running until Resume.                                          |
+| `JobsService/Resume` | write  | Lets a paused job run again, from its next time.                               |
+| `JobsService/Run`    | write  | Makes a job's call now, whatever its schedule.                                 |
+
+A job may call only an allow-listed procedure: `ImagesService/Check` and
+`RemoveOldTags`; `WorkloadsService/UpdateImage`, `GoBack`, `Restart`, `Stop`
+and `Start`; and `RecipesService/Build` and `Deploy`. None changes a login,
+token, node or job, and none carries a secret's value in its request, which
+the job's record keeps in the clear.

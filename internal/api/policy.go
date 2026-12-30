@@ -151,4 +151,13 @@ var Policies = map[string]Policy{
 	pbconnect.WorkloadsServiceListProcedure:           {Access: AccessRead},
 	pbconnect.WorkloadsServiceWatchProcedure:          {Access: AccessRead},
 	pbconnect.WorkloadsServiceLogsProcedure:           {Access: AccessRead},
+
+	// The leader runs the jobs and writes their records; List is read on any
+	// store holder.
+	pbconnect.JobsServiceListProcedure:   {Access: AccessRead},
+	pbconnect.JobsServiceSetProcedure:    {Access: AccessWrite, Mutates: true},
+	pbconnect.JobsServiceRemoveProcedure: {Access: AccessWrite, Mutates: true},
+	pbconnect.JobsServicePauseProcedure:  {Access: AccessWrite, Mutates: true},
+	pbconnect.JobsServiceResumeProcedure: {Access: AccessWrite, Mutates: true},
+	pbconnect.JobsServiceRunProcedure:    {Access: AccessWrite, Mutates: true},
 }

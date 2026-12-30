@@ -30,9 +30,10 @@ func newInterceptor(a *auth.Service) connect.ServerInterceptor {
 // authorize returns nil if the caller of the call whose context ctx is has
 // the access that procedure's policy states (Policies): anyone has
 // AccessNone, and every access while no admin password is set, as the
-// cluster is open then; any other access, only the caller the call's cookie
-// or token proves, whom a authenticates now, and whose session or scope
-// allows it.
+// cluster is open then; a call the cluster makes of itself in this process
+// (isClusterCall), whatever its access; any other access, only the caller the
+// call's cookie or token proves, whom a authenticates now, and whose session
+// or scope allows it.
 // A call that MakesToken, while the cluster is open, is
 // FailedPrecondition. A call with no valid credential is Unauthenticated,
 // and one whose caller the access does not allow, PermissionDenied. A
@@ -44,6 +45,12 @@ func authorize(ctx context.Context, a *auth.Service, procedure string) error {
 	case !ok || policy.Access == 0:
 		return fmt.Errorf("api: %s has no access policy, so no caller may call it", procedure)
 	case policy.Access == AccessNone:
+		return nil
+	case isClusterCall(ctx):
+		// A call the cluster makes of itself in this process (the job runner),
+		// which no network request can be: it runs as the cluster, with every
+		// access. The job runner calls only allow-listed procedures, and never
+		// one that MakesToken.
 		return nil
 	}
 	set, err := a.PasswordSet()
