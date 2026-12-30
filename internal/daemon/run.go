@@ -142,7 +142,8 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks, ctx := newTaskGroup(ctx)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.heartbeatClient, c.heartbeatStatus, c.cfg.Log)
 	images := c.imageUpdates(h)
-	port := c.newPortServer(ctx, c.handler(runner, h, images), c.enterRegistry(originLoopback))
+	jobs := c.jobs(h)
+	port := c.newPortServer(ctx, c.handler(runner, h, images, jobs), c.enterRegistry(originLoopback))
 	// A store holder knows the loopback port's number already, and serves it
 	// before the node says it listens.
 	pulls := c.pullsListener(port.pulls)
@@ -192,6 +193,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("recipe builds", func() error { return c.runRecipeBuilds(ctx) })
 		tasks.start("the leader's own work", func() error { return c.runLeadWork(ctx) })
 		tasks.start("the states of images", func() error { return images.Run(ctx) })
+		tasks.start("the scheduler", func() error { return jobs.Run(ctx) })
 		tasks.start("the secret store's sweep", func() error { return c.newKVSweep(h.store).run(ctx) })
 		tasks.start("the kept logs' sweep", func() error { return c.newLogSweep().run(ctx) })
 		tasks.start("the platform reader", func() error { return c.runPlatformReader(ctx) })
@@ -310,10 +312,10 @@ func (c *Core) awaitPort(ctx context.Context) error {
 // runner is the heartbeat runner, which answers Heartbeat, h the store this
 // node holds, or nil on a worker, and images what the API updates the
 // containers' images with.
-func (c *Core) handler(runner *membership.Runner, h *holding, images *api.ImageUpdates) http.Handler {
+func (c *Core) handler(runner *membership.Runner, h *holding, images *api.ImageUpdates, jobs *api.Jobs) http.Handler {
 	publicMux := http.NewServeMux()
 	c.joins.Mount(publicMux)
-	c.mountAPI(publicMux, h, images)
+	c.mountAPI(publicMux, h, images, jobs)
 	publicMux.Handle("/v2/", c.enterRegistry(originPublic))
 	publicMux.Handle("/", webPage)
 

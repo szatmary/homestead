@@ -25,8 +25,9 @@ var apiErrors = api.Errors{
 
 // mountAPI serves the public API, and MCP (api.Mount), on mux, the public mux
 // of a run of this node's tasks that holds h, the store this node holds, or
-// nil on a worker, and images.
-func (c *Core) mountAPI(mux *http.ServeMux, h *holding, images *api.ImageUpdates) {
+// nil on a worker, and images and jobs, the leader's image updates and
+// scheduled-job runner.
+func (c *Core) mountAPI(mux *http.ServeMux, h *holding, images *api.ImageUpdates, jobs *api.Jobs) {
 	// Each of the API's calls of the registry is bounded as a read of an
 	// image is: a copy in charge that stops answering holds one up no
 	// longer.
@@ -44,6 +45,7 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding, images *api.ImageUpdates
 		BrowseShareFolder: c.browseShareFolder,
 		ImageFolders:      imageRegistries{c}.Folders,
 		ImageUpdates:      images,
+		Jobs:              jobs,
 		Logs:              c.logs,
 		OldImages:         c.oldImages,
 		RemoveOldImages:   c.removeOldImages,
