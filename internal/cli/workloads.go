@@ -2,10 +2,8 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,9 +16,10 @@ import (
 	"github.com/szatmary/homestead/internal/quadlet"
 )
 
-// The workload commands, which call WorkloadsService: workload add, file, list,
-// remove, stop, start, restart, update and back. A workload is a container, which the
-// cluster runs as a number of copies, or on every node that can run it.
+// The workload commands, which call WorkloadsService: workload add, file,
+// list, remove, stop, start, restart, update and back. A workload is a
+// container, which the cluster runs as a number of copies, or on every node
+// that can run it.
 
 // versionLine begins the first line that `workload file` prints, before the
 // file: the version of the container that the file was read at.
@@ -321,48 +320,9 @@ func (c *invocation) changeImage(command string, args []string, done string, beg
 		return r.fail(err)
 	}
 	fmt.Fprintf(c.out, "Downloading %s\n", image)
-	for {
-		// A Watch may end at any time, as when another node leads: the next
-		// begins with how things stand.
-		changed, err := r.watchImage(command, name, image)
-		if err != nil {
-			return err
-		}
-		if changed {
-			fmt.Fprintf(c.out, done, name)
-			return nil
-		}
+	if err := c.followImage(r, name, image); err != nil {
+		return err
 	}
-}
-
-// watchImage watches the container called name until it runs image, which
-// command began, and reports that it does; false if the Watch ended first. A
-// change that failed, or was dropped, is an error.
-func (r *remoteCluster) watchImage(command, name, image string) (changed bool, err error) {
-	unknown := func(err error) error { return fmt.Errorf("how it ended isn't known: %w", r.fail(err)) }
-	stream, err := r.workloads.Watch(context.Background(), &pb.WorkloadsServiceWatchRequest{})
-	if err != nil {
-		return false, unknown(err)
-	}
-	defer func() { err = errors.Join(err, stream.Close()) }()
-	for {
-		m, err := stream.Receive()
-		if errors.Is(err, io.EOF) {
-			return false, nil
-		}
-		if err != nil {
-			return false, unknown(err)
-		}
-		w := workloadIn(m.GetView(), name)
-		switch change := w.GetImageChange(); {
-		case w == nil:
-			return false, fmt.Errorf("%s was removed", name)
-		case w.GetRunningImage() == image:
-			return true, nil
-		case change.GetState() == pb.ImageChange_STATE_FAILED:
-			return false, fmt.Errorf("%s didn't change: %s", name, change.GetError())
-		case change == nil:
-			return false, fmt.Errorf(`%s didn't change: the cluster's leader did, which drops a download: run "homestead %s %s" again`, name, command, name)
-		}
-	}
+	fmt.Fprintf(c.out, done, name)
+	return nil
 }

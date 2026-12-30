@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 
@@ -25,8 +26,8 @@ type stubWorkloads struct {
 	err     error // what Update and Restart answer, when not nil
 	// ignored are the lines Create and Update report as ignored.
 	ignored []*pb.WorkloadProblem
-	// watched are the views each Watch sends, in turn, before it ends: with
-	// err once there are no more.
+	// watched are the views each Watch sends, in turn, before it ends: a nil
+	// one, or one past the last, ends with err instead.
 	watched [][]*pb.Workload
 }
 
@@ -46,14 +47,24 @@ func (s stubWorkloads) GoBack(_ context.Context, req *pb.WorkloadsServiceGoBackR
 	return &pb.WorkloadsServiceGoBackResponse{Image: newImage}, nil
 }
 
-// Watch sends one of watched, a later call the next, and ends.
-func (s stubWorkloads) Watch(_ context.Context, _ *pb.WorkloadsServiceWatchRequest, stream pbconnect.WorkloadsServiceWatchServerStream) error {
+// Watch sends one of watched, a later call the next. It ends then if that
+// showed a download, and goes on otherwise, as a node's does.
+func (s stubWorkloads) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatchRequest, stream pbconnect.WorkloadsServiceWatchServerStream) error {
 	s.calls.add("Watch")
 	n := strings.Count(s.calls.String(), "Watch")
-	if n > len(s.watched) {
+	if n > len(s.watched) || s.watched[n-1] == nil {
 		return s.err
 	}
-	return stream.Send(&pb.WorkloadsServiceWatchResponse{View: &pb.WorkloadsView{Workloads: s.watched[n-1]}})
+	if err := stream.Send(&pb.WorkloadsServiceWatchResponse{View: &pb.WorkloadsView{Workloads: s.watched[n-1]}}); err != nil {
+		return err
+	}
+	for _, w := range s.watched[n-1] {
+		if w.GetImageChange().GetState() == pb.ImageChange_STATE_DOWNLOADING {
+			return nil
+		}
+	}
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 // newImage is the image that the stub's UpdateImage and GoBack begin to.
@@ -217,40 +228,63 @@ func TestWorkloadFileAndBack(t *testing.T) {
 	}
 }
 
-// workload update and workload back follow the change to its end, over a
-// Watch that ends too, and fail as it does.
+// workload update and workload back follow the change to its end, over
+// Watches that end, or have no answer, too, and fail as it does. A node may
+// show how the container was before the change, the last one's failure too: it
+// is believed once it says so again after a pause, or showed the download.
 func TestWorkloadUpdateAndBack(t *testing.T) {
 	const old = "registry.example.com/team/app@sha256:11"
 	view := func(running string, change *pb.ImageChange) []*pb.Workload {
 		return []*pb.Workload{{Name: "other"}, {Name: "hello", RunningImage: running, ImageChange: change}}
 	}
 	downloading := view(old, &pb.ImageChange{State: pb.ImageChange_STATE_DOWNLOADING})
-	failed := view(old, &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: "node-a: no space left"})
+	failed := view(old, &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: "node-a: no \x1b[31mspace left"})
+	unchanged, changed := view(old, nil), view(newImage, nil)
 	for _, tc := range []struct{ command, call, done string }{
 		{"update", "UpdateImage hello", "Updated container hello.\n"},
 		{"back", "GoBack hello", "Container hello is back on its previous image.\n"},
 	} {
-		run := func(w stubWorkloads) (result, *calls) {
+		run := func(w stubWorkloads) (r result, calls *calls, pauses int) {
 			u, calls := workloadUser(t, w)
-			return u.run("", "workload", tc.command, "hello"), calls
-		}
-		r, calls := run(stubWorkloads{watched: [][]*pb.Workload{downloading, view(newImage, nil)}})
-		if want := "Downloading " + newImage + "\n" + tc.done; r.code != 0 || r.stdout != want {
-			t.Errorf("workload %s = %v, want stdout %q", tc.command, r, want)
-		}
-		if want := tc.call + ", Watch, Watch"; calls.String() != want {
-			t.Errorf("workload %s made the calls %q, want %q", tc.command, calls, want)
+			u.env.Sleep = func(time.Duration) { pauses++ }
+			r = u.run("", "workload", tc.command, "hello")
+			return r, calls, pauses
 		}
 		lost := connect.NewError(connect.CodeUnavailable, "no leader is known")
-		for says, w := range map[string]stubWorkloads{
-			"up to date": {err: connect.NewError(connect.CodeFailedPrecondition, "up to date")},
-			"hello didn't change: node-a: no space left": {watched: [][]*pb.Workload{downloading, failed}},
-			"hello was removed":                          {watched: [][]*pb.Workload{downloading, {}}},
-			"hello didn't change: the cluster's leader did, which drops a download: run \"homestead workload " + tc.command + " hello\" again": {watched: [][]*pb.Workload{downloading, view(old, nil)}},
-			"how it ended isn't known: the cluster can't do this now: no leader is known":                                                      {watched: [][]*pb.Workload{downloading}, err: lost},
+		began := "Downloading " + newImage + "\n"
+		for _, w := range []struct {
+			watched [][]*pb.Workload
+			says    string
+		}{
+			{[][]*pb.Workload{changed}, ""},
+			{[][]*pb.Workload{downloading, changed}, ""},
+			{[][]*pb.Workload{downloading, nil, nil, changed}, "No answer from the cluster: trying again\n"},
+			{[][]*pb.Workload{failed, downloading, changed}, ""},
+			{[][]*pb.Workload{unchanged, changed}, ""},
 		} {
-			if r, _ := run(w); r.code != 1 || r.stderr != "homestead: "+says+"\n" {
-				t.Errorf("workload %s = %v, want exit 1, saying %q", tc.command, r, says)
+			r, calls, pauses := run(stubWorkloads{watched: w.watched, err: lost})
+			if want := began + w.says + tc.done; r.code != 0 || r.stdout != want {
+				t.Errorf("workload %s = %v, want stdout %q", tc.command, r, want)
+			}
+			if want := tc.call + strings.Repeat(", Watch", len(w.watched)); calls.String() != want || pauses != len(w.watched)-1 {
+				t.Errorf("workload %s made the calls %q, with %d pauses, want %q, with one between two", tc.command, calls, pauses, want)
+			}
+		}
+		for _, w := range []struct {
+			says    string
+			watched [][]*pb.Workload
+			err     error
+		}{
+			{"up to date", nil, connect.NewError(connect.CodeFailedPrecondition, "up to date")},
+			{"hello didn't change: node-a: no [31mspace left", [][]*pb.Workload{downloading, failed}, nil},
+			{"hello didn't change: node-a: no [31mspace left", [][]*pb.Workload{failed, failed}, nil},
+			{"hello was removed", [][]*pb.Workload{downloading, {}}, nil},
+			{"hello didn't change: it was changed again meanwhile", [][]*pb.Workload{downloading, unchanged}, nil},
+			{"hello didn't change: it was changed again meanwhile", [][]*pb.Workload{unchanged, unchanged}, nil},
+			{"how it ended isn't known: broken", [][]*pb.Workload{downloading}, connect.NewError(connect.CodeInternal, "broken")},
+		} {
+			if r, _, _ := run(stubWorkloads{watched: w.watched, err: w.err}); r.code != 1 || r.stderr != "homestead: "+w.says+"\n" {
+				t.Errorf("workload %s = %v, want exit 1, saying %q", tc.command, r, w.says)
 			}
 		}
 	}

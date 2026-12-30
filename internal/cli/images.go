@@ -11,6 +11,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/bytesize"
 	"github.com/szatmary/homestead/internal/enumword"
+	"github.com/szatmary/homestead/internal/printable"
 	"github.com/szatmary/homestead/internal/registry"
 )
 
@@ -80,7 +81,7 @@ func (c *invocation) checkImages(args []string) error {
 // an update, and why it can't tell more.
 func checkSummary(check *pb.ImageCheck) string {
 	var more []string
-	switch was, is := check.GetVersion(), check.GetNewVersion(); {
+	switch was, is := printable.Text(check.GetVersion()), printable.Text(check.GetNewVersion()); {
 	case was != "" && is != "":
 		more = append(more, was+" to "+is)
 	case is != "":
@@ -88,8 +89,8 @@ func checkSummary(check *pb.ImageCheck) string {
 	case was != "":
 		more = append(more, "from "+was)
 	}
-	if check.GetError() != "" {
-		more = append(more, check.GetError())
+	if why := printable.Text(check.GetError()); why != "" {
+		more = append(more, why)
 	}
 	summary := enumword.Plain(check.GetState())
 	if len(more) > 0 {

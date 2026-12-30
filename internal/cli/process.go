@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"golang.org/x/term"
 
@@ -29,6 +30,7 @@ func ProcessEnv(dialer transport.Dialer) Env {
 	record := rootfix.Record{Dir: rootfix.RecordDir, Owner: 0}
 	return Env{
 		DataDir:         nodefiles.DefaultDir(),
+		Sleep:           time.Sleep,
 		Dialer:          dialer,
 		IsTerminal:      term.IsTerminal(int(os.Stdin.Fd())),
 		Linux:           runtime.GOOS == "linux",

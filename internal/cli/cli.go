@@ -26,6 +26,7 @@
 //   - nodes.go, secrets.go, workloads.go, folders.go, devices.go, images.go,
 //     tokens.go, sshkeys.go, settings.go: the remote commands: nodes and node,
 //     secret, workload, folder, device, image, token, ssh-key, setting;
+//   - follow.go: how workload update and back follow a change to its end;
 //   - recipes.go: the image recipes;
 //   - mcp.go: homestead mcp, which serves an assistant the cluster's tools;
 //   - nodelist.go: how nodes shows the cluster's nodes;
@@ -42,6 +43,7 @@ import (
 	"io"
 	"io/fs"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect/v2"
 
@@ -195,6 +197,9 @@ type Env struct {
 	// cmd/homestead, so that homestead-fix, which runs as root by this
 	// package, holds nothing of the MCP SDK.
 	MCP func(conn *connect.Client, readOnly bool, in io.Reader, out io.Writer) error
+	// Sleep is time.Sleep: how the commands that follow a change wait before
+	// they ask the cluster again.
+	Sleep func(time.Duration)
 	// Dialer opens every connection the tool makes: to the local socket, and
 	// to the cluster.
 	Dialer transport.Dialer

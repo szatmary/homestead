@@ -59,21 +59,22 @@ func imagesUser(t *testing.T, s stubImages) (*user, *calls) {
 }
 
 // image check prints a row for each container, with how it stands, the
-// versions of an update if both are labelled, and why it can't tell.
+// versions of an update if both are labelled, and why it can't tell, all safe
+// to show in a terminal.
 func TestImageCheck(t *testing.T) {
 	u, calls := imagesUser(t, stubImages{checks: []*pb.ImageCheck{
 		{Container: "app1", Image: "team/app:1", State: pb.ImageCheck_STATE_CURRENT},
-		{Container: "app2", Image: "team/app:2", State: pb.ImageCheck_STATE_UPDATE_AVAILABLE, Version: "2.0", NewVersion: "2.1"},
+		{Container: "app2", Image: "team/app:2", State: pb.ImageCheck_STATE_UPDATE_AVAILABLE, Version: "2.0\x1b", NewVersion: "2.1\u202e"},
 		{Container: "app3", Image: "team/app:3", State: pb.ImageCheck_STATE_UPDATE_AVAILABLE, NewVersion: "3.1", Error: "a version: no answer"},
 		{Container: "app4", Image: "team/app@sha256:44", State: pb.ImageCheck_STATE_FIXED},
-		{Container: "app5", Image: "team/app:5", State: pb.ImageCheck_STATE_UNKNOWN, Error: "node-a: no answer"},
+		{Container: "app5", Image: "team/app:5", State: pb.ImageCheck_STATE_UNKNOWN, Error: "node-a: \x1b[31mno answer"},
 	}})
 	want := "CONTAINER  IMAGE               STATE\n" +
 		"app1       team/app:1          current\n" +
 		"app2       team/app:2          update available (2.0 to 2.1)\n" +
 		"app3       team/app:3          update available (to 3.1; a version: no answer)\n" +
 		"app4       team/app@sha256:44  fixed\n" +
-		"app5       team/app:5          unknown (node-a: no answer)\n"
+		"app5       team/app:5          unknown (node-a: [31mno answer)\n"
 	if r := u.succeeds(t, "", "image", "check"); r.stdout != want {
 		t.Errorf("image check = %q, want %q", r.stdout, want)
 	}
