@@ -172,6 +172,26 @@ func TestStoredLocalZoneIsNeverRead(t *testing.T) {
 	}
 }
 
+// A job whose zone this node can't load is skipped: it does not run, and the
+// jobs beside it do.
+func TestScanSkipsAZoneThatCannotLoad(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := newFakeNode(t)
+		caller := &recordingCaller{}
+		j := newTestJobs(n, caller.call)
+		made := n.clk.Now().Add(-90 * time.Second)
+		storeJob(t, n, "lost", "* * * * *", made, func(r *pb.JobRecord) { r.Zone = "Nowhere/Nowhere" })
+		storeJob(t, n, "plain", "* * * * *", made, nil)
+		if _, err := j.scan(); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if caller.count() != 1 || lastRun(t, n, "lost") != nil || lastRun(t, n, "plain") == nil {
+			t.Errorf("%d calls, lost's run %v, plain's run %v; want only plain run", caller.count(), lastRun(t, n, "lost"), lastRun(t, n, "plain"))
+		}
+	})
+}
+
 // Set makes a job, with its next run, and replacing one keeps its created time,
 // clears its last run and resumes it.
 func TestJobsServiceSetMakesAndReplaces(t *testing.T) {

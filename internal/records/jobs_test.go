@@ -44,7 +44,8 @@ func TestCheckJob(t *testing.T) {
 		"a bad schedule":    {r: with(func(rec *pb.JobRecord) { rec.Schedule = "@daily" }), wantErr: "schedule"},
 		"no zone":           {r: with(func(rec *pb.JobRecord) { rec.Zone = "" }), wantErr: "name an IANA time zone"},
 		"the reader's zone": {r: with(func(rec *pb.JobRecord) { rec.Zone = "Local" }), wantErr: "name an IANA time zone"},
-		"an unknown zone":   {r: with(func(rec *pb.JobRecord) { rec.Zone = "Nowhere/Nowhere" }), wantErr: "Nowhere/Nowhere"},
+		// The leader skips a job whose zone it can't load: replication takes it.
+		"an unknown zone":   {r: with(func(rec *pb.JobRecord) { rec.Zone = "Nowhere/Nowhere" })},
 		"no procedure":      {r: with(func(rec *pb.JobRecord) { rec.Procedure = "" }), wantErr: "names no procedure"},
 		"no created":        {r: with(func(rec *pb.JobRecord) { rec.Created = nil }), wantErr: "created time"},
 		"no changed":        {r: with(func(rec *pb.JobRecord) { rec.Changed = nil }), wantErr: "changed time"},
