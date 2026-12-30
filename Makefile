@@ -35,13 +35,17 @@ cross: web
 	cp bin/linux-arm64/homestead bin/darwin-arm64/homestead-linux
 	cp bin/linux-amd64/homestead bin/darwin-amd64/homestead-linux
 
-# A release's files, in bin/release: an archive of each system's programs,
-# their checksums, and the installer, set to download from RELEASE_URL.
+# A release's files, in bin/release: an archive of each system's programs and
+# the licenses, the archives' checksums, and the installer, set to download
+# from RELEASE_URL.
 release: cross
 	@test -n "$(RELEASE_URL)" || { echo "usage: make release RELEASE_URL=<where its files will be>" >&2; exit 2; }
-	mkdir -p bin/release
+	mkdir -p bin/release bin/licenses
+	cp LICENSE bin/licenses/
+	scripts/third-party-licenses.sh $(SYSTEMS) > bin/licenses/THIRD_PARTY_LICENSES
 	set -e; for system in $(SYSTEMS); do \
-		COPYFILE_DISABLE=1 tar -czf bin/release/homestead-$$system.tar.gz -C bin/$$system $$(ls bin/$$system); \
+		COPYFILE_DISABLE=1 tar -czf bin/release/homestead-$$system.tar.gz \
+			-C $(CURDIR)/bin/$$system $$(ls bin/$$system) -C $(CURDIR)/bin/licenses LICENSE THIRD_PARTY_LICENSES; \
 	done
 	cd bin/release && shasum -a 256 $(SYSTEMS:%=homestead-%.tar.gz) > SHA256SUMS
 	sed 's|^release_url=$$|release_url=$(RELEASE_URL)|' install.sh > bin/release/install.sh

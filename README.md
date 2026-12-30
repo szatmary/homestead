@@ -13,8 +13,7 @@ minutes, or wait for it if you said so, and the web page says why.
 
 ## Status
 
-**Early.** There is no release yet: to try it, build it from source
-([Installing](#installing)). It works today:
+**Early:** a later release may need the cluster set up again. It works today:
 
 - Machines find each other on the local network, and join once you approve
   them on the web page.
@@ -46,9 +45,8 @@ Not yet:
 
 ## Installing
 
-There is no release yet, so for now [build it from source](#from-source).
-Once there is one, a single command installs Homestead, and the same command
-updates it.
+A single command installs Homestead, and the same command updates it. You can
+also [build it from source](#from-source).
 
 Read [SECURITY.md](SECURITY.md) first. It says what Homestead protects
 today, and what it doesn't yet.
@@ -209,4 +207,6 @@ make remote-test HOST=pi  # cross-compile the tests and run them on a Linux mach
 
 ## License
 
-No license has been chosen yet.
+Homestead is under the [Apache License 2.0](LICENSE). A release's archives
+also hold the licenses of the code by others built into it, in
+`THIRD_PARTY_LICENSES`.
