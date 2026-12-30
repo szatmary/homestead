@@ -3,10 +3,14 @@
 package storage
 
 import (
+	"bufio"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -157,6 +161,69 @@ func TestSyncRemountsAMountThatEnded(t *testing.T) {
 	}
 }
 
+// holder is another process that holds a file open, and writes to it, as a
+// container does. The test's own process serves the mounts, so it must hold
+// no file open on one as it starts fusermount3: the new process closes the
+// file before it runs, and waits for the mount's server, which can't answer
+// if Go is stopping the test's process for a garbage collection meanwhile.
+type holder struct {
+	cmd     *exec.Cmd
+	in      io.WriteCloser
+	answers *bufio.Reader
+}
+
+// holdOpen has a holder open the file at path, made if there is none.
+func holdOpen(t *testing.T, path string) *holder {
+	t.Helper()
+	cmd := exec.Command("sh", "-c", `exec 3<>"$1" || exit
+echo ok
+while IFS= read -r text; do
+	if printf %s "$text" >&3; then echo ok; else echo failed; fi
+done`, "sh", path)
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	h := &holder{cmd: cmd, in: in, answers: bufio.NewReader(out)}
+	t.Cleanup(func() { _ = h.close() }) // for a test that ends before it closes it
+	if err := h.answer(); err != nil {
+		t.Fatalf("holding %s open: %v", path, err)
+	}
+	return h
+}
+
+// answer returns the outcome of what h did last.
+func (h *holder) answer() error {
+	line, err := h.answers.ReadString('\n')
+	if err != nil {
+		return err
+	}
+	if line != "ok\n" {
+		return fmt.Errorf("the holder says %q", line)
+	}
+	return nil
+}
+
+// write has h write text, which holds no newline, after what it wrote.
+func (h *holder) write(text string) error {
+	if _, err := io.WriteString(h.in, text+"\n"); err != nil {
+		return err
+	}
+	return h.answer()
+}
+
+// close has h close the file, and end.
+func (h *holder) close() error {
+	return errors.Join(h.in.Close(), h.cmd.Wait())
+}
+
 // A mount left out is RELEASING while anything still uses it, then gone, with
 // its mount point. Its folder stays.
 func TestSyncReleasesAfterUnmount(t *testing.T) {
@@ -164,10 +231,7 @@ func TestSyncReleasesAfterUnmount(t *testing.T) {
 	dir := shortDir(t)
 	client := runClient(t, dir, failingDialer{})
 	waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, localMount("/data"))
-	open, err := os.Open(writeThrough(t, dir))
-	if err != nil {
-		t.Fatal(err)
-	}
+	open := holdOpen(t, writeThrough(t, dir))
 
 	if got := status(t, syncMounts(t, client)); got.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING {
 		t.Fatalf("Sync without the mount reported %v, want it RELEASING", got)
@@ -180,7 +244,7 @@ func TestSyncReleasesAfterUnmount(t *testing.T) {
 	if got := status(t, syncMounts(t, client)); got.GetState() != pb.StorageMountState_STORAGE_MOUNT_STATE_RELEASING {
 		t.Errorf("with a file still open, the mount is %v, want it RELEASING", got)
 	}
-	if err := open.Close(); err != nil {
+	if err := open.close(); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, "the mount is gone", func() bool { return len(syncMounts(t, client)) == 0 })
@@ -316,18 +380,11 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 	client := runClient(t, s.a.dir, &net.Dialer{})
 	mount := s.onMedia("web")
 	first := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_READY, mount).GetReadySince().AsTime()
-	held, err := os.OpenFile(filepath.Join(nodefiles.ShareMountPoint(testRunDir(s.a.dir), mediaID), "held"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
+	held := holdOpen(t, filepath.Join(nodefiles.ShareMountPoint(testRunDir(s.a.dir), mediaID), "held"))
 
 	s.port.stop()
 	written := make(chan error, 1)
-	go func() {
-		_, err := held.Write([]byte("across"))
-		written <- err
-	}()
+	go func() { written <- held.write("across") }()
 	time.Sleep(2 * retryPause)
 	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, s.server)
 	if err := <-written; err != nil {
@@ -339,7 +396,7 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 	}
 
 	s.restart(t, s.media())
-	if _, err := held.Write([]byte(" and on")); err != nil {
+	if err := held.write(" and on"); err != nil {
 		t.Fatalf("a write as the node's server had restarted: %v", err)
 	}
 	wantInFolder(t, s.folder, "held", "across and on")
@@ -352,7 +409,7 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 	s.server.bootID = func() (string, error) { return "another boot", nil }
 	s.server.SetView(s.media())
 	s.port = s.cluster.serveAt(t, s.port.addr, s.hub, s.server)
-	if _, err := held.Write([]byte(" lost")); err == nil {
+	if err := held.write(" lost"); err == nil {
 		t.Fatal("a write in the session from before the reboot succeeded")
 	}
 	got := waitState(t, client, pb.StorageMountState_STORAGE_MOUNT_STATE_FAILED, mount)
@@ -360,8 +417,9 @@ func TestShareMountedAfreshAfterItsNodeComesBack(t *testing.T) {
 	if got.GetDetail() != "lost the connection to hub1" || !slices.EqualFunc(got.GetShares(), want, func(a, b *pb.StorageShareProblem) bool { return proto.Equal(a, b) }) {
 		t.Errorf("after the node rebooted, the mount is %q, %v; want \"lost the connection to hub1\", %v", got.GetDetail(), got.GetShares(), want)
 	}
-	// The session is gone, so its release fails: the error is the break's.
-	_ = held.Close()
+	if err := held.close(); err != nil {
+		t.Fatal(err)
+	}
 
 	eventually(t, "the mount is READY anew", func() bool {
 		got := status(t, syncMounts(t, client, mount))
