@@ -212,7 +212,7 @@ func TestWorkloadFileAndBack(t *testing.T) {
 		}
 	}
 	for code, says := range map[connect.Code]string{
-		connect.CodeAborted:         "homestead: the cluster's words\n",
+		connect.CodeAborted:         "homestead: hello changed since you got this file: print it again with \"homestead workload file hello\", redo your changes there, and add that\n",
 		connect.CodeNotFound:        "homestead: the cluster's words: to add it, take out the file's first line, its version\n",
 		connect.CodeInvalidArgument: "homestead: the cluster's words\nLines are counted without the file's first, its version.\n",
 	} {
@@ -278,6 +278,7 @@ func TestWorkloadUpdateAndBack(t *testing.T) {
 			{"up to date", nil, connect.NewError(connect.CodeFailedPrecondition, "up to date")},
 			{"hello didn't change: node-a: no [31mspace left", [][]*pb.Workload{downloading, failed}, nil},
 			{"hello didn't change: node-a: no [31mspace left", [][]*pb.Workload{failed, failed}, nil},
+			{"hello didn't change: one two three", [][]*pb.Workload{downloading, view(old, &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: "one\ntwo\nthree"})}, nil},
 			{"hello was removed", [][]*pb.Workload{downloading, {}}, nil},
 			{"hello didn't change: it was changed again meanwhile", [][]*pb.Workload{downloading, unchanged}, nil},
 			{"hello didn't change: it was changed again meanwhile", [][]*pb.Workload{unchanged, unchanged}, nil},
@@ -286,6 +287,35 @@ func TestWorkloadUpdateAndBack(t *testing.T) {
 			if r, _, _ := run(stubWorkloads{watched: w.watched, err: w.err}); r.code != 1 || r.stderr != "homestead: "+w.says+"\n" {
 				t.Errorf("workload %s = %v, want exit 1, saying %q", tc.command, r, w.says)
 			}
+		}
+	}
+}
+
+// A byte-order mark before the version line is ignored: the file still
+// replaces its container at that version, and the version line is not stored.
+// A version line anywhere but first is refused before anything is sent.
+func TestWorkloadAddVersionLinePlacement(t *testing.T) {
+	w := stubWorkloads{listed: []*pb.Workload{{Name: "hello", Version: "v7", File: whoami}}}
+	versioned := "# homestead: version v7\n" + whoami
+	u, calls := workloadUser(t, w)
+	r := u.succeeds(t, "", "workload", "add", definition(t, "hello.container", "\ufeff"+versioned))
+	if want := "Replaced container hello.\n"; r.stdout != want {
+		t.Errorf("workload add of a file with a BOM = %v, want stdout %q", r, want)
+	}
+	if want := fmt.Sprintf("Update hello v7 %q", whoami); calls.String() != want {
+		t.Errorf("a BOM made the calls %q, want %q, the version line not stored", calls, want)
+	}
+	for what, file := range map[string]string{
+		"a comment above the version line": "# a note\n" + versioned,
+		"a second version line":            versioned + "# homestead: version v8\n",
+	} {
+		u, calls := workloadUser(t, w)
+		r := u.run("", "workload", "add", definition(t, "hello.container", file))
+		if r.code != 1 || !strings.Contains(r.stderr, "the version line must stay first") {
+			t.Errorf("workload add with %s = %v, want exit 1 saying the version line must stay first", what, r)
+		}
+		if calls.String() != "" {
+			t.Errorf("%s: calls = %q, want none sent", what, calls)
 		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/printable"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -112,9 +113,11 @@ func (r *remoteCluster) fail(err error) error {
 // it, by the codes that hold for every call of public.proto: for
 // Unavailable, that the cluster can't do it now, with the server's message,
 // which says why, as that no leader is known; and the server's own message
-// for any other code. A call that got no answer either reached no server,
-// or reached one that is not a node of the cluster whose CA the client
-// trusts.
+// for any other code. The server's message goes through printable.Line: it
+// may carry a registry's or a node's own words, with control characters or
+// line breaks, which belong on one safe line in a terminal. A call that got
+// no answer either reached no server, or reached one that is not a node of
+// the cluster whose CA the client trusts.
 func callError(base string, err error) error {
 	a, ok := answer(err)
 	if !ok {
@@ -124,7 +127,7 @@ func callError(base string, err error) error {
 		return fmt.Errorf("no answer from the cluster at %s: %w", base, err)
 	}
 	if a.Code() == connect.CodeUnavailable {
-		return fmt.Errorf("the cluster can't do this now: %s", a.Message())
+		return fmt.Errorf("the cluster can't do this now: %s", printable.Line(a.Message()))
 	}
-	return errors.New(a.Message())
+	return errors.New(printable.Line(a.Message()))
 }

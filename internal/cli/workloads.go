@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -24,6 +25,10 @@ import (
 // versionLine begins the first line that `workload file` prints, before the
 // file: the version of the container that the file was read at.
 const versionLine = "# homestead: version "
+
+// bom is the byte-order mark some editors and browsers put at a file's start;
+// takeVersion ignores a leading one when it looks for the version line.
+const bom = "\ufeff"
 
 // workloadFile is `homestead workload file NAME`: it prints the container's
 // file, under a line that names its version, for addWorkload to replace it at.
@@ -69,14 +74,33 @@ func workloadIn(v *pb.WorkloadsView, name string) *pb.Workload {
 }
 
 // takeVersion returns file without its first line, if that is the one
-// workloadFile printed, and the version it names; "" if it isn't.
-func takeVersion(file string) (version, rest string) {
-	first, after, _ := strings.Cut(file, "\n")
-	version, ok := strings.CutPrefix(strings.TrimSuffix(first, "\r"), versionLine)
-	if !ok {
-		return "", file
+// workloadFile printed, and the version it names; "" if it isn't. A leading
+// byte-order mark is ignored, so a file a browser saved still replaces its
+// container at the right version. A version line anywhere but first is an
+// error: left in the stored file, it would make `file` print two, so it must
+// stay where workloadFile puts it.
+func takeVersion(file string) (version, rest string, err error) {
+	first, after, _ := strings.Cut(strings.TrimPrefix(file, bom), "\n")
+	if v, ok := strings.CutPrefix(strings.TrimSuffix(first, "\r"), versionLine); ok {
+		if hasVersionLine(after) {
+			return "", "", errors.New("the version line must stay first")
+		}
+		return v, after, nil
 	}
-	return version, after
+	if hasVersionLine(file) {
+		return "", "", errors.New("the version line must stay first")
+	}
+	return "", file, nil
+}
+
+// hasVersionLine reports whether any line of s is a version line.
+func hasVersionLine(s string) bool {
+	for _, line := range strings.Split(s, "\n") {
+		if strings.HasPrefix(strings.TrimSuffix(line, "\r"), versionLine) {
+			return true
+		}
+	}
+	return false
 }
 
 // addWorkload is `homestead workload add FILE [--replace]`: it runs the
@@ -100,7 +124,10 @@ func (c *invocation) addWorkload(args []string) error {
 	if err != nil {
 		return err
 	}
-	version, file := takeVersion(string(read))
+	version, file, err := takeVersion(string(read))
+	if err != nil {
+		return err
+	}
 	r, err := c.connect()
 	if err != nil {
 		return err
@@ -142,6 +169,8 @@ func (c *invocation) replaceWorkload(r *remoteCluster, name, version, file strin
 			return fmt.Errorf("%s: to add it, take out the file's first line, its version", a.Message())
 		case connect.CodeInvalidArgument:
 			return fmt.Errorf("%s\nLines are counted without the file's first, its version.", a.Message())
+		case connect.CodeAborted:
+			return fmt.Errorf("%s changed since you got this file: print it again with %q, redo your changes there, and add that", name, "homestead workload file "+name)
 		}
 	}
 	if err != nil {

@@ -14,3 +14,17 @@ func TestText(t *testing.T) {
 		}
 	}
 }
+
+func TestLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"node-a: no space left\non the device": "node-a: no space left on the device",
+		"one\ttwo":                              "one two",
+		"  spaced  out  ":                       "spaced out",
+		"line one\n\nline two":                  "line one line two",
+		"node-a: no \x1b[31mspace left":         "node-a: no [31mspace left",
+	} {
+		if got := Line(in); got != want {
+			t.Errorf("Line(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

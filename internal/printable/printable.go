@@ -17,3 +17,12 @@ func Text(s string) string {
 		return c
 	}, s))
 }
+
+// Line returns s as one line safe to show in a terminal: each run of
+// whitespace, a line break included, becomes a single space, and Text then
+// removes what else doesn't belong. A multi-line message another machine
+// gave, such as a Podman error, so reads as one line, its lines spaced apart
+// rather than run together, which Text alone would do, dropping the breaks.
+func Line(s string) string {
+	return Text(strings.Join(strings.Fields(s), " "))
+}

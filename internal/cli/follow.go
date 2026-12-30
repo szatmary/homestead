@@ -112,7 +112,7 @@ func (f *imageFollower) look(w *pb.Workload) followed {
 	}
 	why := "it was changed again meanwhile"
 	if change != nil {
-		why = printable.Text(change.GetError())
+		why = printable.Line(change.GetError())
 	}
 	f.failure = fmt.Errorf("%s didn't change: %s", f.name, why)
 	return followEnded
