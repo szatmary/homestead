@@ -10,9 +10,10 @@ import "homestead/v1/records.proto";
 // node serves it on its one port, as Connect and as JSON over HTTPS. Its
 // messages are its own: it takes only the NodeState, Priority, WorkloadState,
 // Failover, DiskEncryption and DeviceKind enums, the Device and LogLine
-// messages, which a node reports as it reads them, and the ImageChange and
-// ImageCheck messages, which the leader stores as it gives them, from
-// records.proto, so that replication can change without changing this API.
+// messages, which a node reports as it reads them, the ImageChange and
+// ImageCheck messages, which the leader stores as it gives them, and the
+// JobRun message, which it stores as a job runs, from records.proto, so that
+// replication can change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call is
 // allowed with no credential, and the web page says so, and offers to set one
@@ -1852,3 +1853,98 @@ message RecipesServiceDeleteRequest {
 }
 
 message RecipesServiceDeleteResponse {}
+
+// JobsService keeps the cluster's scheduled jobs: a stored call the leader
+// makes on a cron schedule. The schedule is cron's five fields, read in the
+// job's IANA time zone, never the leader's. A job may call only an allow-listed
+// procedure (Set), one that changes no login, token, node or job and whose
+// request holds no secret value, as the job's record keeps the request in the
+// clear. The leader writes the start of each run before it makes the call, and
+// keeps only the last run. A new cluster has no jobs.
+service JobsService {
+  // List returns every job, by name. Access: read.
+  rpc List(JobsServiceListRequest) returns (JobsServiceListResponse);
+  // Set makes the job name, or replaces it: a job of the name already is made
+  // anew, which clears its last run and resumes it. No run is made for a time
+  // already past. Access: write. InvalidArgument, saying what is wrong and
+  // where, for a bad name, a schedule that is not cron's five fields or that
+  // never comes, a zone the build does not know, a procedure that is not on the
+  // allow-list, or a request that is not that procedure's.
+  rpc Set(JobsServiceSetRequest) returns (JobsServiceSetResponse);
+  // Remove deletes the job name. Access: write. NotFound when there is no such
+  // job.
+  rpc Remove(JobsServiceRemoveRequest) returns (JobsServiceRemoveResponse);
+  // Pause stops the job from running until Resume, which makes no run for a
+  // time passed while it was paused. Access: write. NotFound when there is no
+  // such job.
+  rpc Pause(JobsServicePauseRequest) returns (JobsServicePauseResponse);
+  // Resume lets a paused job run again, from the next scheduled time. Access:
+  // write. NotFound when there is no such job.
+  rpc Resume(JobsServiceResumeRequest) returns (JobsServiceResumeResponse);
+  // Run makes the job's call now, whatever its schedule, and returns once the
+  // run has begun. Access: write. NotFound when there is no such job;
+  // FailedPrecondition "running" when a run of it is already under way.
+  rpc Run(JobsServiceRunRequest) returns (JobsServiceRunResponse);
+}
+
+// Job is a scheduled job, as JobsService reports it.
+message Job {
+  string name = 1;
+  string schedule = 2; // cron's five fields
+  string zone = 3; // an IANA time zone name
+  string procedure = 4; // as "ImagesService/Check"
+  string request = 5; // the procedure's request, as protojson; empty for an empty request
+  bool paused = 6;
+  google.protobuf.Timestamp created = 7;
+  google.protobuf.Timestamp changed = 8; // when it was last made or changed
+  JobRun last_run = 9; // the last run, if there has been one
+  google.protobuf.Timestamp next_run = 10; // the next scheduled time; unset while paused, or when none comes within eight years
+}
+
+message JobsServiceListRequest {}
+
+message JobsServiceListResponse {
+  repeated Job jobs = 1; // by name
+}
+
+message JobsServiceSetRequest {
+  string name = 1;
+  string schedule = 2;
+  string zone = 3;
+  string procedure = 4;
+  string request = 5; // as protojson; empty for an empty request
+}
+
+message JobsServiceSetResponse {
+  Job job = 1;
+}
+
+message JobsServiceRemoveRequest {
+  string name = 1;
+}
+
+message JobsServiceRemoveResponse {}
+
+message JobsServicePauseRequest {
+  string name = 1;
+}
+
+message JobsServicePauseResponse {
+  Job job = 1;
+}
+
+message JobsServiceResumeRequest {
+  string name = 1;
+}
+
+message JobsServiceResumeResponse {
+  Job job = 1;
+}
+
+message JobsServiceRunRequest {
+  string name = 1;
+}
+
+message JobsServiceRunResponse {
+  Job job = 1;
+}

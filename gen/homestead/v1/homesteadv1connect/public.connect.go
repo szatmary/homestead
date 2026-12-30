@@ -36,6 +36,8 @@ const (
 	WorkloadsServiceName = "homestead.v1.WorkloadsService"
 	// RecipesServiceName is the fully-qualified name of the RecipesService service.
 	RecipesServiceName = "homestead.v1.RecipesService"
+	// JobsServiceName is the fully-qualified name of the JobsService service.
+	JobsServiceName = "homestead.v1.JobsService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -178,6 +180,18 @@ const (
 	RecipesServiceDeleteProcedure = "/homestead.v1.RecipesService/Delete"
 	// RecipesServiceDeployProcedure is the procedure name of the RecipesService's Deploy RPC.
 	RecipesServiceDeployProcedure = "/homestead.v1.RecipesService/Deploy"
+	// JobsServiceListProcedure is the procedure name of the JobsService's List RPC.
+	JobsServiceListProcedure = "/homestead.v1.JobsService/List"
+	// JobsServiceSetProcedure is the procedure name of the JobsService's Set RPC.
+	JobsServiceSetProcedure = "/homestead.v1.JobsService/Set"
+	// JobsServiceRemoveProcedure is the procedure name of the JobsService's Remove RPC.
+	JobsServiceRemoveProcedure = "/homestead.v1.JobsService/Remove"
+	// JobsServicePauseProcedure is the procedure name of the JobsService's Pause RPC.
+	JobsServicePauseProcedure = "/homestead.v1.JobsService/Pause"
+	// JobsServiceResumeProcedure is the procedure name of the JobsService's Resume RPC.
+	JobsServiceResumeProcedure = "/homestead.v1.JobsService/Resume"
+	// JobsServiceRunProcedure is the procedure name of the JobsService's Run RPC.
+	JobsServiceRunProcedure = "/homestead.v1.JobsService/Run"
 )
 
 var (
@@ -3664,6 +3678,278 @@ func (h recipesServiceHandler) deploy(ctx context.Context, _ connect.Spec, strea
 		return err
 	}
 	res, err := h.svc.Deploy(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	jobsServiceListSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("JobsService").Methods().ByName("List"),
+			Procedure:  JobsServiceListProcedure,
+		}
+	})
+	jobsServiceSetSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("JobsService").Methods().ByName("Set"),
+			Procedure:  JobsServiceSetProcedure,
+		}
+	})
+	jobsServiceRemoveSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("JobsService").Methods().ByName("Remove"),
+			Procedure:  JobsServiceRemoveProcedure,
+		}
+	})
+	jobsServicePauseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("JobsService").Methods().ByName("Pause"),
+			Procedure:  JobsServicePauseProcedure,
+		}
+	})
+	jobsServiceResumeSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("JobsService").Methods().ByName("Resume"),
+			Procedure:  JobsServiceResumeProcedure,
+		}
+	})
+	jobsServiceRunSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("JobsService").Methods().ByName("Run"),
+			Procedure:  JobsServiceRunProcedure,
+		}
+	})
+)
+
+// JobsServiceClient is a client for the homestead.v1.JobsService service.
+type JobsServiceClient interface {
+	// List returns every job, by name. Access: read.
+	List(context.Context, *v1.JobsServiceListRequest) (*v1.JobsServiceListResponse, error)
+	// Set makes the job name, or replaces it: a job of the name already is made
+	// anew, which clears its last run and resumes it. No run is made for a time
+	// already past. Access: write. InvalidArgument, saying what is wrong and
+	// where, for a bad name, a schedule that is not cron's five fields or that
+	// never comes, a zone the build does not know, a procedure that is not on the
+	// allow-list, or a request that is not that procedure's.
+	Set(context.Context, *v1.JobsServiceSetRequest) (*v1.JobsServiceSetResponse, error)
+	// Remove deletes the job name. Access: write. NotFound when there is no such
+	// job.
+	Remove(context.Context, *v1.JobsServiceRemoveRequest) (*v1.JobsServiceRemoveResponse, error)
+	// Pause stops the job from running until Resume, which makes no run for a
+	// time passed while it was paused. Access: write. NotFound when there is no
+	// such job.
+	Pause(context.Context, *v1.JobsServicePauseRequest) (*v1.JobsServicePauseResponse, error)
+	// Resume lets a paused job run again, from the next scheduled time. Access:
+	// write. NotFound when there is no such job.
+	Resume(context.Context, *v1.JobsServiceResumeRequest) (*v1.JobsServiceResumeResponse, error)
+	// Run makes the job's call now, whatever its schedule, and returns once the
+	// run has begun. Access: write. NotFound when there is no such job;
+	// FailedPrecondition "running" when a run of it is already under way.
+	Run(context.Context, *v1.JobsServiceRunRequest) (*v1.JobsServiceRunResponse, error)
+}
+
+// NewJobsServiceClient constructs a client for the homestead.v1.JobsService service. Multiple
+// service clients may share a single connect.Client.
+func NewJobsServiceClient(client *connect.Client) JobsServiceClient {
+	return &jobsServiceClient{client: client}
+}
+
+// JobsServiceHandler is an implementation of the homestead.v1.JobsService service.
+type JobsServiceHandler interface {
+	// List returns every job, by name. Access: read.
+	List(context.Context, *v1.JobsServiceListRequest) (*v1.JobsServiceListResponse, error)
+	// Set makes the job name, or replaces it: a job of the name already is made
+	// anew, which clears its last run and resumes it. No run is made for a time
+	// already past. Access: write. InvalidArgument, saying what is wrong and
+	// where, for a bad name, a schedule that is not cron's five fields or that
+	// never comes, a zone the build does not know, a procedure that is not on the
+	// allow-list, or a request that is not that procedure's.
+	Set(context.Context, *v1.JobsServiceSetRequest) (*v1.JobsServiceSetResponse, error)
+	// Remove deletes the job name. Access: write. NotFound when there is no such
+	// job.
+	Remove(context.Context, *v1.JobsServiceRemoveRequest) (*v1.JobsServiceRemoveResponse, error)
+	// Pause stops the job from running until Resume, which makes no run for a
+	// time passed while it was paused. Access: write. NotFound when there is no
+	// such job.
+	Pause(context.Context, *v1.JobsServicePauseRequest) (*v1.JobsServicePauseResponse, error)
+	// Resume lets a paused job run again, from the next scheduled time. Access:
+	// write. NotFound when there is no such job.
+	Resume(context.Context, *v1.JobsServiceResumeRequest) (*v1.JobsServiceResumeResponse, error)
+	// Run makes the job's call now, whatever its schedule, and returns once the
+	// run has begun. Access: write. NotFound when there is no such job;
+	// FailedPrecondition "running" when a run of it is already under way.
+	Run(context.Context, *v1.JobsServiceRunRequest) (*v1.JobsServiceRunResponse, error)
+}
+
+// RegisterJobsServiceHandler registers svc as the homestead.v1.JobsService implementation on
+// server.
+func RegisterJobsServiceHandler(server *connect.Server, svc JobsServiceHandler) {
+	adapter := jobsServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: jobsServiceListSpec(), Handler: adapter.list},
+		connect.Method{Spec: jobsServiceSetSpec(), Handler: adapter.set},
+		connect.Method{Spec: jobsServiceRemoveSpec(), Handler: adapter.remove},
+		connect.Method{Spec: jobsServicePauseSpec(), Handler: adapter.pause},
+		connect.Method{Spec: jobsServiceResumeSpec(), Handler: adapter.resume},
+		connect.Method{Spec: jobsServiceRunSpec(), Handler: adapter.run},
+	)
+}
+
+// UnimplementedJobsServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedJobsServiceHandler struct{}
+
+func (UnimplementedJobsServiceHandler) List(context.Context, *v1.JobsServiceListRequest) (*v1.JobsServiceListResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.JobsService.List is not implemented")
+}
+
+func (UnimplementedJobsServiceHandler) Set(context.Context, *v1.JobsServiceSetRequest) (*v1.JobsServiceSetResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.JobsService.Set is not implemented")
+}
+
+func (UnimplementedJobsServiceHandler) Remove(context.Context, *v1.JobsServiceRemoveRequest) (*v1.JobsServiceRemoveResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.JobsService.Remove is not implemented")
+}
+
+func (UnimplementedJobsServiceHandler) Pause(context.Context, *v1.JobsServicePauseRequest) (*v1.JobsServicePauseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.JobsService.Pause is not implemented")
+}
+
+func (UnimplementedJobsServiceHandler) Resume(context.Context, *v1.JobsServiceResumeRequest) (*v1.JobsServiceResumeResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.JobsService.Resume is not implemented")
+}
+
+func (UnimplementedJobsServiceHandler) Run(context.Context, *v1.JobsServiceRunRequest) (*v1.JobsServiceRunResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.JobsService.Run is not implemented")
+}
+
+type jobsServiceClient struct {
+	client *connect.Client
+}
+
+func (c *jobsServiceClient) List(ctx context.Context, req *v1.JobsServiceListRequest) (*v1.JobsServiceListResponse, error) {
+	var res v1.JobsServiceListResponse
+	if err := c.client.CallUnary(ctx, jobsServiceListSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *jobsServiceClient) Set(ctx context.Context, req *v1.JobsServiceSetRequest) (*v1.JobsServiceSetResponse, error) {
+	var res v1.JobsServiceSetResponse
+	if err := c.client.CallUnary(ctx, jobsServiceSetSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *jobsServiceClient) Remove(ctx context.Context, req *v1.JobsServiceRemoveRequest) (*v1.JobsServiceRemoveResponse, error) {
+	var res v1.JobsServiceRemoveResponse
+	if err := c.client.CallUnary(ctx, jobsServiceRemoveSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *jobsServiceClient) Pause(ctx context.Context, req *v1.JobsServicePauseRequest) (*v1.JobsServicePauseResponse, error) {
+	var res v1.JobsServicePauseResponse
+	if err := c.client.CallUnary(ctx, jobsServicePauseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *jobsServiceClient) Resume(ctx context.Context, req *v1.JobsServiceResumeRequest) (*v1.JobsServiceResumeResponse, error) {
+	var res v1.JobsServiceResumeResponse
+	if err := c.client.CallUnary(ctx, jobsServiceResumeSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *jobsServiceClient) Run(ctx context.Context, req *v1.JobsServiceRunRequest) (*v1.JobsServiceRunResponse, error) {
+	var res v1.JobsServiceRunResponse
+	if err := c.client.CallUnary(ctx, jobsServiceRunSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type jobsServiceHandler struct{ svc JobsServiceHandler }
+
+func (h jobsServiceHandler) list(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.JobsServiceListRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.List(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h jobsServiceHandler) set(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.JobsServiceSetRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Set(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h jobsServiceHandler) remove(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.JobsServiceRemoveRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Remove(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h jobsServiceHandler) pause(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.JobsServicePauseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Pause(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h jobsServiceHandler) resume(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.JobsServiceResumeRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Resume(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h jobsServiceHandler) run(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.JobsServiceRunRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Run(ctx, &req)
 	if err != nil {
 		return err
 	}

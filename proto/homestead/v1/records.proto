@@ -257,6 +257,38 @@ message ImageCheck {
   google.protobuf.Timestamp checked_at = 7;
 }
 
+// JobRecord is a call the leader makes on a cron schedule, stored under the
+// job's name. Only the leader writes it, and a new cluster has none. The
+// request is kept in the clear, so a job may not call one whose request holds
+// a secret's value.
+message JobRecord {
+  string schedule = 1; // cron's five fields: minute, hour, day of month, month, day of week
+  string zone = 2; // the IANA time zone name the schedule is read in; the leader's own zone is never used
+  string procedure = 3; // the call to make, as "ImagesService/Check"
+  string request = 4; // its request, as protojson; empty for an empty request
+  bool paused = 5; // the job does not run while it is paused
+  google.protobuf.Timestamp created = 6; // when the job was first made
+  google.protobuf.Timestamp changed = 7; // when it was last made or changed; no run is made for a scheduled time before it
+  JobRun last_run = 8; // the last run, if there has been one; only the last is kept
+}
+
+// JobRun is one run of a job, or, with MISSED, a scheduled time no leader ran.
+message JobRun {
+  enum Result {
+    RESULT_UNSPECIFIED = 0;
+    RESULT_RUNNING = 1; // the call was begun and has not finished
+    RESULT_DONE = 2; // the call returned without an error
+    RESULT_FAILED = 3; // the call returned an error; detail says what
+    RESULT_INTERRUPTED = 4; // a leader change cut the run off; it is not repeated
+    RESULT_MISSED = 5; // no leader ran the scheduled time within an hour of it
+  }
+  google.protobuf.Timestamp due = 1; // the scheduled time it is for
+  google.protobuf.Timestamp started = 2; // when the call was begun; unset for MISSED
+  google.protobuf.Timestamp finished = 3; // when it ended; unset while RUNNING, and for MISSED
+  Result result = 4; // never UNSPECIFIED
+  string detail = 5; // one line: the error, or a word on what the call did (Check's "3 image updates"); empty otherwise
+}
+
 // AssignmentRecord is where one container runs, stored under the container's
 // name. Only the leader writes it, and it is deleted with its container.
 message AssignmentRecord {
