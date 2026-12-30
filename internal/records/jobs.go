@@ -69,8 +69,8 @@ func CheckJobName(name string) error {
 }
 
 // Zone returns the location of the IANA time zone name, the one a job's
-// schedule is read in. It refuses an empty name and "Local", which would mean
-// the zone of whichever node reads the schedule, and a name it can't load.
+// schedule is read in. It refuses what checkZoneName refuses, and a name it
+// can't load.
 func Zone(name string) (*time.Location, error) {
 	if err := checkZoneName(name); err != nil {
 		return nil, err
@@ -82,10 +82,11 @@ func Zone(name string) (*time.Location, error) {
 	return zone, nil
 }
 
-// checkZoneName refuses the two names that are no zone on any node: an empty
-// one, and "Local".
+// checkZoneName refuses an empty name, and "Local" and "localtime", which would
+// mean the zone of whichever node reads the schedule: Go takes "Local" so, and
+// a system's zone files may link "localtime" to the machine's own zone.
 func checkZoneName(name string) error {
-	if name == "" || name == "Local" {
+	if name == "" || name == "Local" || name == "localtime" {
 		return errors.New(`zone: name an IANA time zone, as "America/Los_Angeles"`)
 	}
 	return nil
@@ -108,10 +109,10 @@ func checkedJob(r store.Record) (Job, error) {
 
 // checkJob applies Check's rules of job records to rec, stored under name: its
 // name follows CheckJobName; its schedule is cron's five fields; its zone is
-// not empty or "Local" (whether it loads depends on a node's zone tables, and
-// Check must answer alike on every node, so the leader skips a job whose zone
-// it can't load); it names a procedure; it carries the times it was created and
-// changed; and its last run, if it has one, has a result and a due time, and
+// one checkZoneName accepts (whether it loads depends on a node's zone tables,
+// and Check must answer alike on every node, so the leader skips a job whose
+// zone it can't load); it names a procedure; it carries the times it was
+// created and changed; and its last run, if it has one, has a result and a due time, and
 // is finished exactly when its result is not RUNNING or MISSED.
 func checkJob(name string, rec *pb.JobRecord) error {
 	if err := CheckJobName(name); err != nil {

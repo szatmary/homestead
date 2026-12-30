@@ -1,6 +1,7 @@
 package records
 
 import (
+	"strings"
 	"testing"
 	"time"
 	_ "time/tzdata"
@@ -40,10 +41,11 @@ func TestCheckJob(t *testing.T) {
 		})},
 		"a deleted one": {r: store.Record{Key: store.Key{Kind: store.KindJob, ID: "check-images"}, Deleted: true}},
 
-		"a bad name":        {r: capitals, wantErr: "Check-Images"},
-		"a bad schedule":    {r: with(func(rec *pb.JobRecord) { rec.Schedule = "@daily" }), wantErr: "schedule"},
-		"no zone":           {r: with(func(rec *pb.JobRecord) { rec.Zone = "" }), wantErr: "name an IANA time zone"},
-		"the reader's zone": {r: with(func(rec *pb.JobRecord) { rec.Zone = "Local" }), wantErr: "name an IANA time zone"},
+		"a bad name":             {r: capitals, wantErr: "Check-Images"},
+		"a bad schedule":         {r: with(func(rec *pb.JobRecord) { rec.Schedule = "@daily" }), wantErr: "schedule"},
+		"no zone":                {r: with(func(rec *pb.JobRecord) { rec.Zone = "" }), wantErr: "name an IANA time zone"},
+		"the reader's zone":      {r: with(func(rec *pb.JobRecord) { rec.Zone = "Local" }), wantErr: "name an IANA time zone"},
+		"the reader's localtime": {r: with(func(rec *pb.JobRecord) { rec.Zone = "localtime" }), wantErr: "name an IANA time zone"},
 		// The leader skips a job whose zone it can't load: replication takes it.
 		"an unknown zone":   {r: with(func(rec *pb.JobRecord) { rec.Zone = "Nowhere/Nowhere" })},
 		"no procedure":      {r: with(func(rec *pb.JobRecord) { rec.Procedure = "" }), wantErr: "names no procedure"},
@@ -64,10 +66,15 @@ func TestCheckJob(t *testing.T) {
 }
 
 func TestZone(t *testing.T) {
-	for _, name := range []string{"", "Local", "Nowhere/Nowhere"} {
-		if zone, err := Zone(name); err == nil {
-			t.Errorf("Zone(%q) = %v; want an error", name, zone)
+	// The machine-local names are refused by name: whether "localtime" would
+	// load differs from one system to the next.
+	for _, name := range []string{"", "Local", "localtime"} {
+		if zone, err := Zone(name); err == nil || !strings.Contains(err.Error(), "name an IANA time zone") {
+			t.Errorf("Zone(%q) = %v, %v; want it refused by name", name, zone, err)
 		}
+	}
+	if zone, err := Zone("Nowhere/Nowhere"); err == nil {
+		t.Errorf("Zone(Nowhere/Nowhere) = %v; want an error", zone)
 	}
 	zone, err := Zone("America/New_York")
 	if err != nil || zone == nil || zone.String() != "America/New_York" {

@@ -142,6 +142,7 @@ func TestJobsServiceSetErrors(t *testing.T) {
 		"a schedule that never comes": {with(func(r *pb.JobsServiceSetRequest) { r.Schedule = "0 0 31 2 *" }), "schedule"},
 		"no zone":                     {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "" }), "zone"},
 		"the leader's zone":           {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "Local" }), "zone"},
+		"the leader's localtime":      {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "localtime" }), "zone"},
 		"an unknown zone":             {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "Mars/Olympus" }), "zone"},
 		"a procedure off the list":    {with(func(r *pb.JobsServiceSetRequest) { r.Procedure = "NodesService/Remove" }), "procedure"},
 		"a request that doesn't parse": {with(func(r *pb.JobsServiceSetRequest) {
@@ -155,20 +156,22 @@ func TestJobsServiceSetErrors(t *testing.T) {
 	}
 }
 
-// A stored zone of "Local" would be the leader's own: neither the runner nor
-// the listing reads a schedule in it.
+// A stored zone of "Local" or "localtime" would be the leader's own: neither
+// the runner nor the listing reads a schedule in it.
 func TestStoredLocalZoneIsNeverRead(t *testing.T) {
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
-	job := records.Job{Name: "j", Rec: &pb.JobRecord{
-		Schedule: "0 4 * * *",
-		Zone:     "Local",
-		Changed:  timestamppb.New(now.Add(-48 * time.Hour)),
-	}}
-	if due, hasDue, _, hasNext, err := occurrences(job, now); err == nil {
-		t.Errorf("occurrences = due %v (%t), next %t, no error; want an error", due, hasDue, hasNext)
-	}
-	if next := nextRun(job, now); next != nil {
-		t.Errorf("nextRun = %v; want none", next.AsTime())
+	for _, zone := range []string{"Local", "localtime"} {
+		job := records.Job{Name: "j", Rec: &pb.JobRecord{
+			Schedule: "0 4 * * *",
+			Zone:     zone,
+			Changed:  timestamppb.New(now.Add(-48 * time.Hour)),
+		}}
+		if due, hasDue, _, hasNext, err := occurrences(job, now); err == nil {
+			t.Errorf("%s: occurrences = due %v (%t), next %t, no error; want an error", zone, due, hasDue, hasNext)
+		}
+		if next := nextRun(job, now); next != nil {
+			t.Errorf("%s: nextRun = %v; want none", zone, next.AsTime())
+		}
 	}
 }
 
