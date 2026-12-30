@@ -556,7 +556,7 @@ func (s workloadsService) Watch(ctx context.Context, _ *pb.WorkloadsServiceWatch
 			}
 			sent = v
 		}
-		if woken, err := wake.wait(ctx); !woken || err != nil {
+		if woken, _, err := wake.wait(ctx); !woken || err != nil {
 			return err
 		}
 		if err := authorize(ctx, s.auth, pbconnect.WorkloadsServiceWatchProcedure); err != nil {

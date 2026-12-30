@@ -48,7 +48,7 @@ func (s nodesService) Watch(ctx context.Context, _ *pb.NodesServiceWatchRequest,
 		return err
 	}
 	for {
-		if woken, err := wake.wait(ctx); !woken || err != nil {
+		if woken, _, err := wake.wait(ctx); !woken || err != nil {
 			return err
 		}
 		if err := authorize(ctx, s.auth, pbconnect.NodesServiceWatchProcedure); err != nil {
@@ -94,17 +94,22 @@ func newWaiter(node Node, kinds map[store.Kind]bool, peers bool) (w *waiter, sto
 
 // wait returns once a reason to read the view again has come, and every
 // reason already pending with it, so that a burst of records costs one view.
-// woken is false when ctx ended first.
-func (w *waiter) wait(ctx context.Context) (woken bool, err error) {
-	for woken := false; !woken; {
+// woken is false when ctx ended first. stored reports whether a record of a
+// kind in kinds was among the reasons, as against a tick or a change of the
+// peers alone: a caller that settles only for a stored record tells them
+// apart by it.
+func (w *waiter) wait(ctx context.Context) (woken, stored bool, err error) {
+	for !woken {
 		select {
 		case <-ctx.Done():
-			return false, nil
+			return false, false, nil
 		case r, ok := <-w.stored:
 			if !ok {
-				return false, errStoreClosed
+				return false, false, errStoreClosed
 			}
-			woken = w.kinds[r.Key.Kind]
+			if w.kinds[r.Key.Kind] {
+				woken, stored = true, true
+			}
 		case <-w.changed:
 			w.changed = w.table.OnChange()
 			woken = true
@@ -114,15 +119,18 @@ func (w *waiter) wait(ctx context.Context) (woken bool, err error) {
 	}
 	for {
 		select {
-		case _, ok := <-w.stored:
+		case r, ok := <-w.stored:
 			if !ok {
-				return false, errStoreClosed
+				return false, false, errStoreClosed
+			}
+			if w.kinds[r.Key.Kind] {
+				stored = true
 			}
 		case <-w.changed:
 			w.changed = w.table.OnChange()
 		case <-w.tick.C():
 		default:
-			return true, nil
+			return true, stored, nil
 		}
 	}
 }

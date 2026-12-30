@@ -48,6 +48,9 @@ type ImageUpdates struct {
 
 	mu       sync.Mutex
 	underWay map[fileImage]bool // what this node changes the image of now
+
+	versionsMu sync.Mutex
+	versions   map[string]string // the version of each repository@digest, read once
 }
 
 // fileImage is a container, by its name and its creation, with the image its
@@ -65,6 +68,11 @@ func fileImageOf(w records.Workload) fileImage {
 
 // errReplaced ends a change of a container's image.
 var errReplaced = errors.New("the container was removed, or its file names another image")
+
+// errImageChanged refuses a change whose container's running image moved
+// between its start and the write that begins it, as a concurrent change
+// finishing would: the image chosen was chosen from the old one.
+var errImageChanged = errors.New("the container's image changed as this began; try again")
 
 // same returns the container w as st holds it now, if it is still the one it
 // was, and its file still names w's image; errReplaced otherwise.
@@ -133,12 +141,21 @@ func (u *ImageUpdates) begin(ctx context.Context, name string, choose func(conte
 	if image, err = registry.WithDigest(w.Image, to.pin.GetDigest()); err != nil {
 		return "", err
 	}
-	err = u.write(w, func(_ records.Workload, state *pb.ImageStateRecord) (*pb.ImagePin, error) {
+	err = u.write(w, func(now records.Workload, state *pb.ImageStateRecord) (*pb.ImagePin, error) {
+		// A change that finished between the read above and here moved the pin,
+		// and the one chosen was chosen from the old one: refuse, as a check
+		// does, rather than take the container back to where it no longer is.
+		if now.RunImage() != w.RunImage() {
+			return nil, errImageChanged
+		}
 		state.Change, state.Downloads = &pb.ImageChange{State: pb.ImageChange_STATE_DOWNLOADING}, image
 		return nil, nil
 	})
 	if errors.Is(err, errReplaced) {
 		return "", connect.NewError(connect.CodeAborted, errReplaced.Error())
+	}
+	if errors.Is(err, errImageChanged) {
+		return "", connect.NewError(connect.CodeAborted, errImageChanged.Error())
 	}
 	if err != nil {
 		return "", err
@@ -418,24 +435,38 @@ func (u *ImageUpdates) whileSame(ctx context.Context, w records.Workload, do fun
 }
 
 // Run keeps the image-state records true while this node leads (settle), until
-// ctx ends: at once, after each change of a container, and every
-// membership.Interval, which finds that the node has come to lead.
+// ctx ends. It settles when it comes to lead, when a container changes, and
+// when a settle failed, to try again; never on a quiet tick, which is only how
+// it finds it has come to lead. settle walks every state and container file: on
+// a Pi Zero, doing that every membership.Interval for nothing would burn the
+// node's memory and CPU floor.
 func (u *ImageUpdates) Run(ctx context.Context) error {
 	failures := failurelog.New[struct{}](u.Log, slog.LevelError, "")
 	wake, stop := newWaiter(u.Node, map[store.Kind]bool{store.KindWorkload: true}, false)
 	defer stop()
+	settled := false // this node leads, and its states are kept
+	changed := false // a container changed since the last settle
 	for {
-		if u.Node.IsLeader() {
-			switch err := u.settle(); {
+		switch {
+		case !u.Node.IsLeader():
+			settled = false
+		case settled && !changed:
+			// A quiet tick while already settled: nothing to walk.
+		default:
+			err := u.settle()
+			settled = err == nil // a node that lost the lead settles again when it leads anew
+			switch {
 			case err == nil, u.notLeading(err):
 				failures.Recovered(struct{}{}, "the states of the containers' images are kept again")
 			default:
 				failures.Failed(struct{}{}, "the states of the containers' images can't be kept", err)
 			}
 		}
-		if woken, err := wake.wait(ctx); !woken || err != nil {
+		woken, stored, err := wake.wait(ctx)
+		if !woken || err != nil {
 			return err
 		}
+		changed = stored
 	}
 }
 

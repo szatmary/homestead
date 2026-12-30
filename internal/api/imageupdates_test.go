@@ -23,6 +23,7 @@ import (
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // imagesFake is the images of the registries, and of the nodes: an
@@ -780,14 +781,18 @@ func TestCheck(t *testing.T) {
 		t.Errorf("the check of behind = %v, want it from 1.0 to 1.1, now", c)
 	}
 	slices.Sort(u.f.reads)
+	// The versions of behind's digests were read and cached by earlier checks,
+	// so this one reads only the tags' digests again (versionAt caches them).
 	if want := []string{
 		"digest down.example.com/app:latest", "digest " + nginx + ":latest", "digest " + appImage + ":latest",
-		"version " + nginx + "@" + sha("4"), "version " + nginx + "@" + sha("5"),
 	}; !slices.Equal(u.f.reads, want) {
-		t.Errorf("a check reads %q, want %q", u.f.reads, want)
+		t.Errorf("a repeated check reads %q, want only the tags' digests", u.f.reads)
 	}
 
-	u.f.down[nginx+"@"+sha("4")] = errors.New("it is gone")
+	// A version read that fails shows, for a digest not read before: node-b's
+	// copy moves to one whose version can't be read.
+	u.runsOn(u.b, "behind", sha("7"))
+	u.f.down[nginx+"@"+sha("7")] = errors.New("it is gone")
 	if c := u.checked("behind"); c.GetState() != pb.ImageCheck_STATE_UPDATE_AVAILABLE || c.GetNewVersion() != "1.1" || c.GetError() != "a version: it is gone" {
 		t.Errorf("the check of behind, a version of which can't be read, = %v", c)
 	}
@@ -920,6 +925,130 @@ func TestTheCheckAnUpdateLeaves(t *testing.T) {
 	}); c != nil {
 		t.Errorf("an update that a check overtook leaves %v, want none", c)
 	}
+}
+
+// A change that finishes between an update's start and the write that begins
+// it moves the pin, so the image the update chose was chosen from the old one:
+// it is refused, rather than take the container to an image it no longer runs.
+func TestAnUpdateWhoseImageMovedAsItBegan(t *testing.T) {
+	u := newUpdatesFixture(t)
+	u.f.asked = func() {
+		u.f.asked = nil // a change finishes once, as this one reads the registry
+		w := u.record("app1")
+		value, err := w.WithRun(func(rec *pb.WorkloadRecord) error {
+			rec.Pin = &pb.ImagePin{Image: w.Image, Digest: sha("2"), Previous: sha("1")}
+			return nil
+		})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := u.n.Write(records.WorkloadKey("app1"), value); err != nil {
+			t.Error(err)
+		}
+	}
+	_, err := u.update("app1")
+	wantCode(t, "an update whose image moved as it began", err, connect.CodeAborted, "the container's image changed as this began")
+	if n := len(u.n.updates.underWay); n > 0 {
+		t.Errorf("%d updates are under way once it was refused", n)
+	}
+}
+
+// A digest's version never changes, so a check reads it once: a later check
+// takes the cached one, and reads only a digest it hasn't seen.
+func TestAVersionIsReadOncePerDigest(t *testing.T) {
+	u := newUpdatesFixture(t)
+	u.runs("app1", sha("1")) // behind: the tag names sha2
+	u.f.versions[appImage+"@"+sha("1")] = "1.0"
+	u.f.versions[appImage+"@"+sha("2")] = "2.0"
+	versionsRead := func() []string {
+		var read []string
+		for _, r := range u.f.reads {
+			if strings.HasPrefix(r, "version ") {
+				read = append(read, r)
+			}
+		}
+		return read
+	}
+
+	u.f.reads = nil
+	if c := u.checked("app1"); c.GetVersion() != "1.0" || c.GetNewVersion() != "2.0" {
+		t.Fatalf("the first check of app1 = %v, want from 1.0 to 2.0", c)
+	}
+	if want := []string{"version " + appImage + "@" + sha("1"), "version " + appImage + "@" + sha("2")}; !slices.Equal(slices.Sorted(slices.Values(versionsRead())), want) {
+		t.Errorf("the first check read the versions %q, want both digests' %q", versionsRead(), want)
+	}
+
+	u.f.reads = nil
+	if c := u.checked("app1"); c.GetVersion() != "1.0" || c.GetNewVersion() != "2.0" {
+		t.Errorf("a repeated check of app1 = %v, want from 1.0 to 2.0 still", c)
+	}
+	if read := versionsRead(); len(read) > 0 {
+		t.Errorf("a repeated check read the versions %q, want them all taken from the cache", read)
+	}
+
+	// A newer digest's version is read; the cached ones stay.
+	u.f.tags[appImage+":latest"] = sha("3")
+	u.f.versions[appImage+"@"+sha("3")] = "3.0"
+	u.f.reads = nil
+	if c := u.checked("app1"); c.GetNewVersion() != "3.0" {
+		t.Errorf("the new version = %q, want 3.0", c.GetNewVersion())
+	}
+	if want := []string{"version " + appImage + "@" + sha("3")}; !slices.Equal(versionsRead(), want) {
+		t.Errorf("the check read the versions %q, want only the new digest's %q", versionsRead(), want)
+	}
+}
+
+// Run settles when it comes to lead, and when a container changes, but not on a
+// quiet tick: walking every state and file for nothing would burn a small
+// node's floor.
+func TestRunSettlesOnlyWhenThereIsReason(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		u := newUpdatesFixture(t)
+		ghost := func(name string) {
+			t.Helper()
+			rec := &pb.ImageStateRecord{Created: timestamppb.New(u.n.clk.Now()), Image: appImage + ":latest", Check: &pb.ImageCheck{Container: name, Image: appImage + ":latest", State: pb.ImageCheck_STATE_CURRENT}}
+			value, err := proto.Marshal(rec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := u.n.Write(store.Key{Kind: store.KindImageState, ID: name}, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		has := func(name string) bool {
+			t.Helper()
+			synctest.Wait()
+			for _, s := range u.states() {
+				if s.Name == name {
+					return true
+				}
+			}
+			return false
+		}
+		ghost("ghostone") // an orphan state no container counts for
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan error, 1)
+		go func() { ended <- u.n.updates.Run(ctx) }()
+		if has("ghostone") {
+			t.Error("coming to lead, Run didn't settle an orphan state")
+		}
+		ghost("ghosttwo") // a state's write is of no workload: it wakes nothing
+		for range 3 {
+			u.n.clk.Advance(membership.Interval)
+		}
+		if !has("ghosttwo") {
+			t.Error("a quiet tick made Run re-walk and settle")
+		}
+		create(t, u.s, "app2", appFile) // a container changes
+		if has("ghosttwo") {
+			t.Error("a container change didn't make Run settle")
+		}
+		cancel()
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 func newTestUpdates(n *fakeNode) *ImageUpdates {

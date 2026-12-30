@@ -71,12 +71,34 @@ func (u *ImageUpdates) nodeDigests(ctx context.Context, n copyNode) (map[string]
 // reference.
 type imageAt struct{ image, digest string }
 
+// versionAt reads the version of the image at a digest, once ever: a digest's
+// version never changes, so it is cached by repository@digest and read again
+// for no later check. A failed read is not cached: the next check tries it
+// again. Without this, every open of the Images tab would read the version of
+// each old and new image, which counts against the registry's anonymous pull
+// limit, and against the nodes' real downloads once the scheduler checks daily.
 func (u *ImageUpdates) versionAt(ctx context.Context, i imageAt) (string, error) {
 	ref, err := registry.WithDigest(i.image, i.digest)
 	if err != nil {
 		return "", err
 	}
-	return u.Registry.Version(ctx, ref)
+	u.versionsMu.Lock()
+	version, cached := u.versions[ref]
+	u.versionsMu.Unlock()
+	if cached {
+		return version, nil
+	}
+	version, err = u.Registry.Version(ctx, ref)
+	if err != nil {
+		return "", err
+	}
+	u.versionsMu.Lock()
+	if u.versions == nil {
+		u.versions = map[string]string{}
+	}
+	u.versions[ref] = version
+	u.versionsMu.Unlock()
+	return version, nil
 }
 
 // check finds which containers have a newer image, as ImagesService.Check
