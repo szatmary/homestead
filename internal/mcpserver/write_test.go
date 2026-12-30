@@ -357,7 +357,7 @@ func TestBuildRecipe(t *testing.T) {
 	last := c.recipes[0].LastBuild
 	mine := proto.CloneOf(last)
 	mine.Queued, mine.Started = at("2026-01-02T03:04:07Z"), nil
-	c.writes.queued = mine
+	c.writes.queues(mine)
 	last.Queued = at("2026-01-02T03:04:04Z")
 	out = answer[buildRecipeOut](t, s, "build_recipe", args)
 	if out.Build.State != "queued" || out.Build.Queued != "2026-01-02T03:04:07Z" || out.Ahead == nil || out.Ahead.Queued != "2026-01-02T03:04:04Z" || !strings.Contains(out.Next, "commit abc123, queued 2026-01-02T03:04:07Z") {
@@ -390,12 +390,12 @@ func TestBuildRecipe(t *testing.T) {
 	if out = answer[buildRecipeOut](t, s, "build_recipe", args); out.Build.State != "running" || out.Build.Commit != "abc123" || out.Ahead != nil {
 		t.Errorf("a build that was fetched = %+v", out)
 	}
-	c.writes.queued = nil
+	c.writes.queues(nil)
 
 	// An older leader queues the build, and says nothing, or begins with its
 	// output.
 	for _, first := range []*pb.BuildEvent{nil, c.build[0]} {
-		c.writes.older = func(ctx context.Context, stream pbconnect.RecipesServiceBuildServerStream) error {
+		c.writes.answerAsOlder(func(ctx context.Context, stream pbconnect.RecipesServiceBuildServerStream) error {
 			if first != nil {
 				if err := stream.Send(first); err != nil {
 					return err
@@ -403,7 +403,7 @@ func TestBuildRecipe(t *testing.T) {
 			}
 			<-ctx.Done()
 			return ctx.Err()
-		}
+		})
 		began := time.Now()
 		got := s.fails(t, "build_recipe", args)
 		if waited := time.Since(began); waited > 10*time.Second {
@@ -412,7 +412,7 @@ func TestBuildRecipe(t *testing.T) {
 		wantIn(t, "a build an older leader queued", got, "may be running")
 		wantIn(t, "a build an older leader queued", got, "look with build_log or list_recipes before you ask for it again")
 	}
-	c.writes.older = nil
+	c.writes.answerAsOlder(nil)
 
 	// A refusal is the API's, and a call that breaks later leaves a build.
 	c.writes.answerBuilds(func(context.Context, pbconnect.RecipesServiceBuildServerStream) error {
@@ -468,14 +468,14 @@ func TestBuildRecipeWaitsOnce(t *testing.T) {
 	t.Parallel()
 	const wait = 3 * time.Second
 	c := newStubCluster()
-	c.writes.older = func(ctx context.Context, stream pbconnect.RecipesServiceBuildServerStream) error {
+	c.writes.answerAsOlder(func(ctx context.Context, stream pbconnect.RecipesServiceBuildServerStream) error {
 		time.Sleep(wait * 2 / 3)
 		if err := stream.Send(&pb.BuildEvent{Event: &pb.BuildEvent_Queued{Queued: c.recipes[0].GetLastBuild()}}); err != nil {
 			return err
 		}
 		<-ctx.Done()
 		return ctx.Err()
-	}
+	})
 	s := c.connected(t, ReadWrite, wait)
 	began := time.Now()
 	answer[buildRecipeOut](t, s, "build_recipe", map[string]any{"name": "team/app"})

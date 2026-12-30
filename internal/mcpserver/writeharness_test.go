@@ -46,6 +46,21 @@ func (w *stubWrites) answerBuilds(h buildHandler) {
 	w.build = h
 }
 
+// queues has Build queue build from now on, or, with nil, the recipe's last.
+func (w *stubWrites) queues(build *pb.RecipeBuild) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.queued = build
+}
+
+// answerAsOlder has h give all of Build's answer from now on, as an older
+// leader does; nil ends that.
+func (w *stubWrites) answerAsOlder(h buildHandler) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.older = h
+}
+
 // recorded is api, with the procedures called kept.
 func (w *stubWrites) recorded(api http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {

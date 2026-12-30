@@ -1140,13 +1140,15 @@ func TestLeaveLogsNoWarning(t *testing.T) {
 				c.Advance(oneRound)
 				c.Eventually(leads(leader, leader, member), "the first node does not lead")
 
+				// A handshake its peer dropped as it joined may have been logged.
+				before := len(member.logged(slog.LevelWarn, ""))
 				if forced, err := member.Core.Leave(t.Context(), false, false); err != nil || forced {
 					t.Fatalf("leaving = forced %v, %v; want the cluster to record the removal, and no error", forced, err)
 				}
 				if err := c.stoppedOnItsOwn(member); !errors.Is(err, daemon.ErrNodeRemoved) {
 					t.Fatalf("the node that left stopped with %v, want daemon.ErrNodeRemoved", err)
 				}
-				if warned := member.logged(slog.LevelWarn, ""); len(warned) != 0 {
+				if warned := member.logged(slog.LevelWarn, "")[before:]; len(warned) != 0 {
 					t.Errorf("the node that left logged at Warn:\n%s", strings.Join(warned, "\n"))
 				}
 				if ended := member.logged(slog.LevelInfo, "no longer a member"); len(ended) != 1 {
