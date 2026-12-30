@@ -476,6 +476,12 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     its name is a token's name; its public_key is one public key, with no
 //     comment or options; and it is stored under the hex SHA-256 of the key.
 //
+//   - job: its value is at most 16 KiB (maxJobRecordBytes) and decodes; it is
+//     stored under its name, which follows CheckJobName; its schedule is cron's
+//     five fields (schedule.Parse); it names a time zone and a procedure; it
+//     carries the times it was created and changed; and its last run, if it has
+//     one, has a result and a due time.
+//
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {
 	if err := checkSticky(r); err != nil {
@@ -514,6 +520,8 @@ func Check(r store.Record) error {
 		_, err = CheckedClusterFolders(r)
 	case store.KindSSHKey:
 		_, err = checkedSSHKey(r)
+	case store.KindJob:
+		_, err = checkedJob(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}
