@@ -194,8 +194,8 @@ func (j *Jobs) Run(ctx context.Context) error {
 	defer unsubscribe()
 	tick := j.Node.Clock().NewTicker(membership.Interval)
 	defer tick.Stop()
-	settled := false            // this node leads, and the runs it found are settled
-	var wait <-chan time.Time   // fires at the earliest job's next time
+	settled := false          // this node leads, and the runs it found are settled
+	var wait <-chan time.Time // fires at the earliest job's next time
 	for {
 		switch {
 		case !j.Node.IsLeader():

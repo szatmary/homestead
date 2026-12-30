@@ -137,13 +137,13 @@ func TestJobsServiceSetErrors(t *testing.T) {
 		req  *pb.JobsServiceSetRequest
 		want string
 	}{
-		"a bad name":        {with(func(r *pb.JobsServiceSetRequest) { r.Name = "Bad Name" }), "name"},
-		"a bad schedule":    {with(func(r *pb.JobsServiceSetRequest) { r.Schedule = "@daily" }), "schedule"},
+		"a bad name":                  {with(func(r *pb.JobsServiceSetRequest) { r.Name = "Bad Name" }), "name"},
+		"a bad schedule":              {with(func(r *pb.JobsServiceSetRequest) { r.Schedule = "@daily" }), "schedule"},
 		"a schedule that never comes": {with(func(r *pb.JobsServiceSetRequest) { r.Schedule = "0 0 31 2 *" }), "schedule"},
-		"no zone":           {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "" }), "zone"},
-		"the leader's zone":  {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "Local" }), "zone"},
-		"an unknown zone":   {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "Mars/Olympus" }), "zone"},
-		"a procedure off the list": {with(func(r *pb.JobsServiceSetRequest) { r.Procedure = "NodesService/Remove" }), "procedure"},
+		"no zone":                     {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "" }), "zone"},
+		"the leader's zone":           {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "Local" }), "zone"},
+		"an unknown zone":             {with(func(r *pb.JobsServiceSetRequest) { r.Zone = "Mars/Olympus" }), "zone"},
+		"a procedure off the list":    {with(func(r *pb.JobsServiceSetRequest) { r.Procedure = "NodesService/Remove" }), "procedure"},
 		"a request that doesn't parse": {with(func(r *pb.JobsServiceSetRequest) {
 			r.Procedure, r.Request = "WorkloadsService/Restart", `{"nonsense":true}`
 		}), "request"},

@@ -30,10 +30,12 @@ func TestCheckJob(t *testing.T) {
 	capitals.Key.ID = "Check-Images"
 	done := &pb.JobRun{Due: ts(10), Started: ts(11), Finished: ts(12), Result: pb.JobRun_RESULT_DONE}
 	runCheckCases(t, map[string]checkCase{
-		"a plain job":   {r: with(func(*pb.JobRecord) {})},
-		"a done run":    {r: with(func(rec *pb.JobRecord) { rec.LastRun = done })},
-		"a missed run":  {r: with(func(rec *pb.JobRecord) { rec.LastRun = &pb.JobRun{Due: ts(10), Result: pb.JobRun_RESULT_MISSED} })},
-		"a running run": {r: with(func(rec *pb.JobRecord) { rec.LastRun = &pb.JobRun{Due: ts(10), Started: ts(11), Result: pb.JobRun_RESULT_RUNNING} })},
+		"a plain job":  {r: with(func(*pb.JobRecord) {})},
+		"a done run":   {r: with(func(rec *pb.JobRecord) { rec.LastRun = done })},
+		"a missed run": {r: with(func(rec *pb.JobRecord) { rec.LastRun = &pb.JobRun{Due: ts(10), Result: pb.JobRun_RESULT_MISSED} })},
+		"a running run": {r: with(func(rec *pb.JobRecord) {
+			rec.LastRun = &pb.JobRun{Due: ts(10), Started: ts(11), Result: pb.JobRun_RESULT_RUNNING}
+		})},
 		"a deleted one": {r: store.Record{Key: store.Key{Kind: store.KindJob, ID: "check-images"}, Deleted: true}},
 
 		"a bad name":        {r: capitals, wantErr: "Check-Images"},
