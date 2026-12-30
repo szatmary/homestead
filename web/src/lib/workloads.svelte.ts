@@ -6,8 +6,6 @@
 import type { Client } from "@connectrpc/connect";
 import {
   ClusterCopyState,
-  ImageChange_State,
-  ImageCheck_State,
   type NetworkFolder,
   type Workload,
   type WorkloadFields,
@@ -15,7 +13,7 @@ import {
   type WorkloadsServiceWatchResponse,
   type WorkloadsView,
 } from "../gen/homestead/v1/public_pb";
-import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, ImageChange_State, ImageCheck_State, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { contractError, required } from "./api";
 import { WatchLoop } from "./watch";
 

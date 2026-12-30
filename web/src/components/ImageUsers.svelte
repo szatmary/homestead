@@ -2,7 +2,7 @@
      stands the same together, with how, and an Update for each that has a
      newer image. -->
 <script lang="ts">
-  import { ImageCheck_State } from "../gen/homestead/v1/public_pb";
+  import { ImageCheck_State } from "../gen/homestead/v1/records_pb";
   import { checkedLines, downloading, updateAvailable, type Line } from "../lib/imageupdates";
   import { workloadHref } from "../lib/route";
   import type { HeldView, HeldWorkload } from "../lib/workloads.svelte";

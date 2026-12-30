@@ -5,25 +5,22 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
-  ImageChange_State,
-  ImageCheck_State,
-  ImageCheckSchema,
-  ImagesServiceCheckResponseSchema,
-  ImagesServiceListResponseSchema,
-  OtherImageSchema,
+  type ClusterCopy,
   ClusterCopySchema,
   ClusterCopyState,
-  WorkloadSchema,
-  WorkloadsServiceWatchResponseSchema,
   type ImagesServiceCheckResponse,
+  ImagesServiceCheckResponseSchema,
   type ImagesServiceListResponse,
+  ImagesServiceListResponseSchema,
   type ImagesServiceRemoveRequest,
-  type ClusterCopy,
+  OtherImageSchema,
   type Workload,
+  WorkloadSchema,
   type WorkloadsServiceUpdateImageRequest,
   type WorkloadsServiceWatchResponse,
+  WorkloadsServiceWatchResponseSchema,
 } from "../gen/homestead/v1/public_pb";
-import { WorkloadState } from "../gen/homestead/v1/records_pb";
+import { ImageChange_State, ImageCheck_State, ImageCheckSchema, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { dateTime } from "../lib/format";
 import { held } from "../testing/dialog";

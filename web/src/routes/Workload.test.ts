@@ -4,25 +4,29 @@ import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App.svelte";
 import {
-  NetworkFolderSchema,
-  NodesServiceWatchResponseSchema,
   ClusterCopyState,
-  ImageChange_State,
-  ImageCheck_State,
+  NetworkFolderSchema,
+  type NodesServiceWatchResponse,
+  NodesServiceWatchResponseSchema,
+  type SecretsServiceSetRequest,
+  type Workload,
   WorkloadFieldsSchema,
   WorkloadSchema,
-  WorkloadsServiceLogsResponseSchema,
-  WorkloadsServiceWatchResponseSchema,
-  WorkloadsViewSchema,
-  type NodesServiceWatchResponse,
-  type SecretsServiceSetRequest,
   type WorkloadsServiceLogsResponse,
+  WorkloadsServiceLogsResponseSchema,
   type WorkloadsServiceMoveRequest,
   type WorkloadsServiceWatchResponse,
-  type Workload,
+  WorkloadsServiceWatchResponseSchema,
   type WorkloadsView,
+  WorkloadsViewSchema,
 } from "../gen/homestead/v1/public_pb";
-import { Failover, LogSource, WorkloadState } from "../gen/homestead/v1/records_pb";
+import {
+  Failover,
+  ImageChange_State,
+  ImageCheck_State,
+  LogSource,
+  WorkloadState,
+} from "../gen/homestead/v1/records_pb";
 import { createClients } from "../lib/api";
 import { held, sentence } from "../testing/dialog";
 import { Feed } from "../testing/feed";

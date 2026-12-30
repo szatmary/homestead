@@ -3,7 +3,8 @@
 // UpdateImage or GoBack goes. Both come with the containers' view, so what is
 // shown follows an update wherever it was asked for.
 
-import { ImageChange_State, ImageCheck_State, type ImageCheck, type Workload } from "../gen/homestead/v1/public_pb";
+import { type Workload } from "../gen/homestead/v1/public_pb";
+import { ImageChange_State, type ImageCheck, ImageCheck_State } from "../gen/homestead/v1/records_pb";
 
 export interface Line {
   text: string;

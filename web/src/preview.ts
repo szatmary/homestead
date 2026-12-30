@@ -19,15 +19,13 @@ import { mount } from "svelte";
 import App from "./App.svelte";
 import {
   ClusterCopyState,
-  ImageChange_State,
-  ImageCheck_State,
   ImagesServiceListResponseSchema,
   OtherImageSchema,
   WorkloadFieldsSchema,
-  WorkloadsServiceLogsResponseSchema,
   type WorkloadsServiceLogsRequest,
+  WorkloadsServiceLogsResponseSchema,
 } from "./gen/homestead/v1/public_pb";
-import { Failover, LogSource, WorkloadState } from "./gen/homestead/v1/records_pb";
+import { Failover, ImageChange_State, ImageCheck_State, LogSource, WorkloadState } from "./gen/homestead/v1/records_pb";
 import { createClients } from "./lib/api";
 import { fixtureImages, fixtureTransport, LEADER_ID, viewThenHold, WORKER_ID, type FixtureStart } from "./testing/fixtures";
 import { container, onNode, viewOf } from "./testing/workloads";

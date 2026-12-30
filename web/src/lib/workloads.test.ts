@@ -2,18 +2,17 @@ import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  NetworkFolderSchema,
   ClusterCopyState,
-  ImageChange_State,
+  type NetworkFolder,
+  NetworkFolderSchema,
+  type Workload,
   WorkloadFieldsSchema,
   WorkloadSchema,
+  type WorkloadsServiceWatchResponse,
   WorkloadsServiceWatchResponseSchema,
   WorkloadsViewSchema,
-  type NetworkFolder,
-  type Workload,
-  type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
-import { Failover, WorkloadState } from "../gen/homestead/v1/records_pb";
+import { Failover, ImageChange_State, WorkloadState } from "../gen/homestead/v1/records_pb";
 import { Feed } from "../testing/feed";
 import { fixtureTransport, LEADER_ID } from "../testing/fixtures";
 import { container, NOT_READ, onNode } from "../testing/workloads";
