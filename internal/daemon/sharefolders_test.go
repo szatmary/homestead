@@ -289,9 +289,12 @@ func TestShareProblemClearsWithinAHeartbeat(t *testing.T) {
 	running.Go(func() { core.folders.watchShares(ctx) })
 	t.Cleanup(func() { cancel(); running.Wait() })
 	want := []membership.ShareProblem{{Share: mediaID, Problem: needsFix}}
-	settles(t, "the share's problem shows", func() bool { return slices.Equal(core.SelfReport().Shares, want) })
-	if len(core.folders.shareProblems()) != 1 {
-		t.Fatalf("the storage-client's share problems = %v, want its answer's", core.folders.shareProblems())
+	// The folder's check and the storage-client's answer each show it alone.
+	settles(t, "the folder's check and the storage-client both report the problem", func() bool {
+		return len(core.shareFolders.problems()) == 1 && len(core.folders.shareProblems()) == 1
+	})
+	if got := core.SelfReport().Shares; !slices.Equal(got, want) {
+		t.Fatalf("the node's report of its shares = %v, want %v", got, want)
 	}
 
 	if err := os.Chmod(locked, 0o700); err != nil {
