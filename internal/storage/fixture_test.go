@@ -229,13 +229,12 @@ func (n *testNode) h3Client() *http.Client {
 // onCall returns a wrap for serveWith that hands each Call of op, once
 // decoded, to handle, with the ShareService's handler, next; every other
 // request goes to next.
-func onCall(t *testing.T, op pb.FileOp, handle func(w http.ResponseWriter, req *http.Request, next http.Handler)) func(http.Handler) http.Handler {
+func onCall(op pb.FileOp, handle func(w http.ResponseWriter, req *http.Request, next http.Handler)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			body, err := io.ReadAll(req.Body)
 			if err != nil {
-				t.Error(err)
-				return
+				return // the port stopped as the request came in: it is lost
 			}
 			req.Body = io.NopCloser(bytes.NewReader(body))
 			var call pb.ShareServiceCallRequest

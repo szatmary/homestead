@@ -127,7 +127,7 @@ func TestRemoteShareRunsACallOnceAcrossALostAnswer(t *testing.T) {
 	ran, stopped := make(chan struct{}), make(chan struct{})
 	var first sync.Once
 	s.port.stop()
-	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(t, pb.FileOp_FILE_OP_RENAME, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
+	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(pb.FileOp_FILE_OP_RENAME, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
 		lose := false
 		first.Do(func() { lose = true })
 		if !lose {
@@ -203,7 +203,7 @@ func TestRemoteShareWaitsForASlowCall(t *testing.T) {
 	s := newShareTest(t)
 	var sent atomic.Int32
 	s.port.stop()
-	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(t, pb.FileOp_FILE_OP_FSYNC, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
+	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(pb.FileOp_FILE_OP_FSYNC, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
 		sent.Add(1)
 		time.Sleep(slow)
 		next.ServeHTTP(w, req)
@@ -226,7 +226,7 @@ func TestRemoteShareWaitsForASlowCall(t *testing.T) {
 func TestRemoteShareRenewsItsRetriesOnceTheNodeAnswers(t *testing.T) {
 	s := newShareTest(t)
 	held, release := make(chan struct{}, 8), make(chan struct{})
-	hold := onCall(t, pb.FileOp_FILE_OP_FSYNC, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
+	hold := onCall(pb.FileOp_FILE_OP_FSYNC, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
 		held <- struct{}{}
 		select {
 		case <-release:

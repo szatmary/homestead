@@ -341,7 +341,7 @@ func (s *shareTest) loseAnswer(t *testing.T, op pb.FileOp) (ran chan struct{}) {
 	ran = make(chan struct{})
 	var once sync.Once
 	s.port.stop()
-	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(t, op, func(_ http.ResponseWriter, req *http.Request, next http.Handler) {
+	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(op, func(_ http.ResponseWriter, req *http.Request, next http.Handler) {
 		next.ServeHTTP(httptest.NewRecorder(), req)
 		once.Do(func() { close(ran) })
 		<-req.Context().Done()
@@ -457,7 +457,7 @@ func TestResumeAgainAsItResumes(t *testing.T) {
 	s.server = s.newServer()
 	s.server.SetView(s.media())
 	var opens atomic.Int32
-	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(t, pb.FileOp_FILE_OP_OPEN, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
+	s.port = s.cluster.serveWith(t, s.port.addr, s.hub, s.server, onCall(pb.FileOp_FILE_OP_OPEN, func(w http.ResponseWriter, req *http.Request, next http.Handler) {
 		if opens.Add(1) == 2 { // one file is open again, and the other isn't
 			s.server.SetView(nil)
 			s.server.SetView(s.media())
