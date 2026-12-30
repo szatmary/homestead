@@ -203,7 +203,7 @@ func runDaemon(args []string) (err error) {
 		Engine:        engine,
 		WebProbe:      workload.ProbeHTTP,
 		Podman:        runner,
-		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https"},
+		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https", Log: log},
 		StorageClient: storage.NewLocalClient(dataDir),
 		FixHelper:     daemon.RunFixHelper,
 		Services:      supervisor,

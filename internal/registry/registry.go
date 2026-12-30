@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -50,6 +51,10 @@ type Client struct {
 	HTTP *http.Client
 	// Scheme is "https"; tests serve a registry over "http".
 	Scheme string
+	// Log, when set, records the cause of a transport failure, which the error
+	// the caller gets leaves out: it may hold an IP, a DNS server or a node's
+	// address, and belongs only in the node's own log.
+	Log *slog.Logger
 }
 
 // repository is where one image's manifests and blobs are in its registry,
@@ -256,9 +261,12 @@ func (s *session) ask(ctx context.Context, method, rawURL, accept string) (*http
 	return nil, err
 }
 
-// do sends one request, with the bearer token when there is one. Its error
-// names the host asked, and no URL: a registry may redirect to one whose query
-// is a credential, which http.Client's error would hold.
+// do sends one request, with the bearer token when there is one. A transport
+// failure is turned into transportError's, which names the host asked and a
+// short reason, no URL and no cause: a registry may redirect to a URL whose
+// query is a credential, and a dial or lookup error can hold an IP, a DNS
+// server or a node's address, none of which belongs in an error a read token
+// is shown.
 func (s *session) do(ctx context.Context, method, rawURL, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
@@ -270,14 +278,40 @@ func (s *session) do(ctx context.Context, method, rawURL, accept string) (*http.
 	}
 	resp, err := s.client.HTTP.Do(req)
 	if u, ok := errors.AsType[*url.Error](err); ok {
-		err = u.Err
-		// http.Client quotes a Location it can't read, in an error of no type.
-		if strings.Contains(err.Error(), "Location header") {
-			err = errors.New("it redirected to no valid URL")
-		}
-		err = fmt.Errorf("%s: %w", req.URL.Host, err)
+		err = s.client.transportError(req.URL.Host, u)
 	}
 	return resp, err
+}
+
+// transportError returns the error a transport failure gives the caller: the
+// host asked, and a short reason. The cause, which may give an IP, a DNS
+// server or a node's address away, is logged, not returned. A read the caller
+// stopped is no failure: its error wraps context.Canceled, and is not logged.
+func (c *Client) transportError(host string, cause *url.Error) error {
+	if errors.Is(cause.Err, context.Canceled) {
+		return fmt.Errorf("%s: %w", host, context.Canceled)
+	}
+	reason := "no answer"
+	switch {
+	case strings.Contains(cause.Err.Error(), "Location header"):
+		// http.Client quotes a Location it can't read, in an error of no type.
+		reason = "it redirected to no valid URL"
+	case isTimeout(cause.Err):
+		reason = "timed out"
+	}
+	if c.Log != nil {
+		c.Log.Info("a registry read failed", "host", host, "reason", reason, "cause", cause)
+	}
+	return fmt.Errorf("%s: %s", host, reason)
+}
+
+// isTimeout reports whether err is a deadline or a network timeout.
+func isTimeout(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // challengeParam matches one key="value" parameter of a WWW-Authenticate header.

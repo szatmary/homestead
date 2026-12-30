@@ -381,7 +381,7 @@ func (c *Core) registryFailed(w http.ResponseWriter, err error) {
 // registryClient, for an image of it, and Config.Registry for any other.
 func (c *Core) imagesOf(image string) imageReader {
 	if _, ok := registry.ClusterRepository(image); ok {
-		return &registry.Client{HTTP: c.registryClient(), Scheme: "https"}
+		return &registry.Client{HTTP: c.registryClient(), Scheme: "https", Log: c.cfg.Log}
 	}
 	return c.cfg.Registry
 }
