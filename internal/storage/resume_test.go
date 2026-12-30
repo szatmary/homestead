@@ -32,10 +32,13 @@ func (s *shareTest) media() ShareView {
 }
 
 // die stops hub1's server, as its process dies: its port closes, and then
-// every file it has open.
+// every file it has open. It returns once its clients have had time to learn
+// that their connections ended: a call sent over one may have run, and fails
+// if it can't be repeated.
 func (s *shareTest) die() {
 	s.port.stop()
 	s.server.SetView(nil)
+	time.Sleep(retryPause / 2)
 }
 
 // restart replaces hub1's server by a new one, which serves view, as its
@@ -390,8 +393,8 @@ func TestUnknownCallGetsEIO(t *testing.T) {
 	}
 }
 
-// A call that never reached the server that died, made before or after it
-// did, is run once by the next.
+// A call made once the server's death is known, before the next one is there
+// or after, is run once by that one.
 func TestUnsentCallRunsOnce(t *testing.T) {
 	for _, away := range []time.Duration{0, 2 * retryPause} {
 		t.Run("away for "+away.String(), func(t *testing.T) {
@@ -401,9 +404,6 @@ func TestUnsentCallRunsOnce(t *testing.T) {
 			s.die()
 			if away == 0 {
 				s.start(t, s.media())
-			} else {
-				// The connection's end is known before the call is made.
-				time.Sleep(retryPause / 2)
 			}
 			done := make(chan *pb.FileCallResponse, 1)
 			go func() {
