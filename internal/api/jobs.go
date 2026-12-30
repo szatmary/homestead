@@ -296,7 +296,7 @@ func occurrences(job records.Job, now time.Time) (due time.Time, hasDue bool, ne
 	if err != nil {
 		return time.Time{}, false, time.Time{}, false, err
 	}
-	zone, err := time.LoadLocation(job.Rec.GetZone())
+	zone, err := records.Zone(job.Rec.GetZone())
 	if err != nil {
 		return time.Time{}, false, time.Time{}, false, err
 	}
@@ -495,7 +495,7 @@ func (s jobsService) Set(_ context.Context, req *pb.JobsServiceSetRequest) (*pb.
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "schedule: "+err.Error())
 	}
-	zone, err := loadZone(req.GetZone())
+	zone, err := records.Zone(req.GetZone())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
@@ -613,20 +613,6 @@ func jobNotFound(name string) error {
 	return connect.NewError(connect.CodeNotFound, fmt.Sprintf("there is no job %q", name))
 }
 
-// loadZone returns the location of the IANA time zone name, refusing an empty
-// name and "Local", which would mean the leader's own zone: a job names the
-// zone its schedule is read in.
-func loadZone(name string) (*time.Location, error) {
-	if name == "" || name == "Local" {
-		return nil, fmt.Errorf("zone: name an IANA time zone, as \"America/Los_Angeles\"")
-	}
-	zone, err := time.LoadLocation(name)
-	if err != nil {
-		return nil, fmt.Errorf("zone %q: %v", name, err)
-	}
-	return zone, nil
-}
-
 // jobProto returns job as the API reports it, with its next time at now.
 func jobProto(job records.Job, now time.Time) *pb.Job {
 	return &pb.Job{
@@ -653,7 +639,7 @@ func nextRun(job records.Job, now time.Time) *timestamppb.Timestamp {
 	if err != nil {
 		return nil
 	}
-	zone, err := time.LoadLocation(job.Rec.GetZone())
+	zone, err := records.Zone(job.Rec.GetZone())
 	if err != nil {
 		return nil
 	}

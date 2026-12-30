@@ -155,6 +155,23 @@ func TestJobsServiceSetErrors(t *testing.T) {
 	}
 }
 
+// A stored zone of "Local" would be the leader's own: neither the runner nor
+// the listing reads a schedule in it.
+func TestStoredLocalZoneIsNeverRead(t *testing.T) {
+	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	job := records.Job{Name: "j", Rec: &pb.JobRecord{
+		Schedule: "0 4 * * *",
+		Zone:     "Local",
+		Changed:  timestamppb.New(now.Add(-48 * time.Hour)),
+	}}
+	if due, hasDue, _, hasNext, err := occurrences(job, now); err == nil {
+		t.Errorf("occurrences = due %v (%t), next %t, no error; want an error", due, hasDue, hasNext)
+	}
+	if next := nextRun(job, now); next != nil {
+		t.Errorf("nextRun = %v; want none", next.AsTime())
+	}
+}
+
 // Set makes a job, with its next run, and replacing one keeps its created time,
 // clears its last run and resumes it.
 func TestJobsServiceSetMakesAndReplaces(t *testing.T) {

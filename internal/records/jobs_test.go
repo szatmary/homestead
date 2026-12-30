@@ -3,6 +3,7 @@ package records
 import (
 	"testing"
 	"time"
+	_ "time/tzdata"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -31,6 +32,7 @@ func TestCheckJob(t *testing.T) {
 	done := &pb.JobRun{Due: ts(10), Started: ts(11), Finished: ts(12), Result: pb.JobRun_RESULT_DONE}
 	runCheckCases(t, map[string]checkCase{
 		"a plain job":  {r: with(func(*pb.JobRecord) {})},
+		"another zone": {r: with(func(rec *pb.JobRecord) { rec.Zone = "Europe/Paris" })},
 		"a done run":   {r: with(func(rec *pb.JobRecord) { rec.LastRun = done })},
 		"a missed run": {r: with(func(rec *pb.JobRecord) { rec.LastRun = &pb.JobRun{Due: ts(10), Result: pb.JobRun_RESULT_MISSED} })},
 		"a running run": {r: with(func(rec *pb.JobRecord) {
@@ -40,7 +42,9 @@ func TestCheckJob(t *testing.T) {
 
 		"a bad name":        {r: capitals, wantErr: "Check-Images"},
 		"a bad schedule":    {r: with(func(rec *pb.JobRecord) { rec.Schedule = "@daily" }), wantErr: "schedule"},
-		"no zone":           {r: with(func(rec *pb.JobRecord) { rec.Zone = "" }), wantErr: "names no time zone"},
+		"no zone":           {r: with(func(rec *pb.JobRecord) { rec.Zone = "" }), wantErr: "name an IANA time zone"},
+		"the reader's zone": {r: with(func(rec *pb.JobRecord) { rec.Zone = "Local" }), wantErr: "name an IANA time zone"},
+		"an unknown zone":   {r: with(func(rec *pb.JobRecord) { rec.Zone = "Nowhere/Nowhere" }), wantErr: "Nowhere/Nowhere"},
 		"no procedure":      {r: with(func(rec *pb.JobRecord) { rec.Procedure = "" }), wantErr: "names no procedure"},
 		"no created":        {r: with(func(rec *pb.JobRecord) { rec.Created = nil }), wantErr: "created time"},
 		"no changed":        {r: with(func(rec *pb.JobRecord) { rec.Changed = nil }), wantErr: "changed time"},
@@ -56,6 +60,18 @@ func TestCheckJob(t *testing.T) {
 		}), wantErr: "finish time"},
 		"a value that won't parse": {r: store.Record{Key: store.Key{Kind: store.KindJob, ID: "check-images"}, Value: []byte{0xff, 0xff, 0xff}}, wantErr: "decode job record"},
 	})
+}
+
+func TestZone(t *testing.T) {
+	for _, name := range []string{"", "Local", "Nowhere/Nowhere"} {
+		if zone, err := Zone(name); err == nil {
+			t.Errorf("Zone(%q) = %v; want an error", name, zone)
+		}
+	}
+	zone, err := Zone("America/New_York")
+	if err != nil || zone == nil || zone.String() != "America/New_York" {
+		t.Errorf("Zone(America/New_York) = %v, %v; want that zone", zone, err)
+	}
 }
 
 func TestCheckJobName(t *testing.T) {

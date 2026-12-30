@@ -3,6 +3,7 @@ package records
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -67,6 +68,20 @@ func CheckJobName(name string) error {
 	return nil
 }
 
+// Zone returns the location of the IANA time zone name, the one a job's
+// schedule is read in. It refuses an empty name and "Local", which would mean
+// the zone of whichever node reads the schedule, and a name it can't load.
+func Zone(name string) (*time.Location, error) {
+	if name == "" || name == "Local" {
+		return nil, errors.New(`zone: name an IANA time zone, as "America/Los_Angeles"`)
+	}
+	zone, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, fmt.Errorf("zone %q: %w", name, err)
+	}
+	return zone, nil
+}
+
 // checkedJob decodes r, a live job record, and returns it if it passes Check.
 func checkedJob(r store.Record) (Job, error) {
 	if err := checkEncodedSize(r, maxJobRecordBytes); err != nil {
@@ -83,9 +98,8 @@ func checkedJob(r store.Record) (Job, error) {
 }
 
 // checkJob applies Check's rules of job records to rec, stored under name: its
-// name follows CheckJobName; its schedule is cron's five fields (the zone a
-// build may not know is left to the leader, which skips a job whose zone it
-// can't find); it names a procedure; it carries the times it was created and
+// name follows CheckJobName; its schedule is cron's five fields; its zone is
+// one Zone accepts; it names a procedure; it carries the times it was created and
 // changed; and its last run, if it has one, has a result and a due time, and
 // is finished exactly when its result is not RUNNING or MISSED.
 func checkJob(name string, rec *pb.JobRecord) error {
@@ -95,8 +109,8 @@ func checkJob(name string, rec *pb.JobRecord) error {
 	if _, err := schedule.Parse(rec.GetSchedule()); err != nil {
 		return fmt.Errorf("schedule: %w", err)
 	}
-	if rec.GetZone() == "" {
-		return errors.New("it names no time zone")
+	if _, err := Zone(rec.GetZone()); err != nil {
+		return err
 	}
 	if rec.GetProcedure() == "" {
 		return errors.New("it names no procedure")
