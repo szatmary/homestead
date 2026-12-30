@@ -75,6 +75,25 @@ one, and Go back.
 - If the leader changes, or restarts, during the download, the update ends as
   `interrupted`. Run it again. The command follows it through such a change.
 
+What an update costs, and to know before you run one:
+
+- Every container that shares the updated one's network restarts with it.
+- `Updated container X.`, and a success exit, come when the pin is written,
+  before any node restarts the container. A new image that crashes on start
+  still reports success. Check `homestead workload list` after.
+- Ctrl-C stops the command waiting, not the update: it goes on in the cluster.
+  Run `homestead workload list` to see where it got to.
+- Each update leaves one more image on each node's disk: the one it runs and
+  the one to go back to. A large image is gigabytes. The **Doctor** lists the
+  images no container keeps, to delete ([Registry](registry.md)).
+- A tag that names one image, such as `:1.2`, never shows an update. A moving
+  tag, such as `latest`, is what gets one.
+- A registry may delete an image an hour after its tag moves off it. A node
+  that doesn't have that image then can't go back to it, and can't take the
+  container over from a node that is gone while it is pinned, so `Failover=stay`
+  can't move it. The cluster's own registry keeps pinned images
+  ([Registry](registry.md)); another registry makes no such promise.
+
 ## `[Homestead]` keys
 
 | Key              | Does                                                                    | Example                                                      | Default                  |
