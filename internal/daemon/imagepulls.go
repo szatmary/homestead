@@ -53,7 +53,8 @@ func (c *Core) imageDigests(ctx context.Context, node uuid.UUID) (map[string][]s
 }
 
 // pullImageHere downloads image on this node. Its error is the caller's
-// answer, as PeerService.PullImage states it.
+// answer, as PeerService.PullImage states it: Podman's words, without the URLs
+// in them.
 func (c *Core) pullImageHere(ctx context.Context, image string) error {
 	if err := registry.CheckReference(image); err != nil {
 		return connect.NewError(connect.CodeInvalidArgument, err.Error()).WithCause(err)
@@ -65,7 +66,7 @@ func (c *Core) pullImageHere(ctx context.Context, image string) error {
 	case ctx.Err() != nil:
 		return connect.NewError(connect.CodeUnavailable, "the download was stopped").WithCause(err)
 	}
-	return connect.NewError(connect.CodeAborted, err.Error()).WithCause(err)
+	return connect.NewError(connect.CodeAborted, registry.WithoutURLs(err.Error())).WithCause(err)
 }
 
 func (c *Core) imageDigestsHere(ctx context.Context) (map[string][]string, error) {

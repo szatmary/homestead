@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect/v2"
@@ -40,6 +41,12 @@ func TestPullImage(t *testing.T) {
 		err := core.pullImage(t.Context(), on.ID(), pulledImage)
 		if e, ok := errors.AsType[*connect.Error](err); !ok || e.Code() != connect.CodeAborted || e.Message() != "Error: no space left on device" {
 			t.Errorf("a download that fails = %v, want Aborted with Podman's words", err)
+		}
+		e.During("PullImage "+pulledImage, func(context.Context) error {
+			return errors.New(`Error: Get "https://cdn.example.net/blob?sig=sekrit": EOF`)
+		})
+		if err := core.pullImage(t.Context(), on.ID(), pulledImage); connect.CodeOf(err) != connect.CodeAborted || !strings.HasSuffix(err.Error(), `Error: Get "cdn.example.net": EOF`) {
+			t.Errorf("a download that fails at a signed URL = %v, want Aborted, with the URL's host alone", err)
 		}
 		if err := core.pullImage(t.Context(), on.ID(), "app:1"); connect.CodeOf(err) != connect.CodeInvalidArgument {
 			t.Errorf("a download of an image with no registry = %v, want InvalidArgument", err)

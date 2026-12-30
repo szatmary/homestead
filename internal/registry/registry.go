@@ -226,8 +226,9 @@ func (s *session) get(ctx context.Context, rawURL, accept string) ([]byte, strin
 var ErrNotFound = errors.New("the registry has no such image")
 
 // ask sends a request and returns the answer, which is 200 OK: any other is
-// an error, a 404 one that wraps ErrNotFound. When the registry answers 401 with a bearer challenge, it fetches
-// a token and retries once. The caller closes the answer's body.
+// an error, a 404 one that wraps ErrNotFound. When the registry answers 401
+// with a bearer challenge, it fetches a token and retries once. The caller
+// closes the answer's body.
 func (s *session) ask(ctx context.Context, method, rawURL, accept string) (*http.Response, error) {
 	resp, err := s.do(ctx, method, rawURL, accept)
 	if err != nil {
@@ -255,7 +256,9 @@ func (s *session) ask(ctx context.Context, method, rawURL, accept string) (*http
 	return nil, err
 }
 
-// do sends one request, with the bearer token when there is one.
+// do sends one request, with the bearer token when there is one. Its error
+// names the host asked, and no URL: a registry may redirect to one whose query
+// is a credential, which http.Client's error would hold.
 func (s *session) do(ctx context.Context, method, rawURL, accept string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
@@ -265,17 +268,27 @@ func (s *session) do(ctx context.Context, method, rawURL, accept string) (*http.
 	if s.token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.token)
 	}
-	return s.client.HTTP.Do(req)
+	resp, err := s.client.HTTP.Do(req)
+	if u, ok := errors.AsType[*url.Error](err); ok {
+		err = u.Err
+		// http.Client quotes a Location it can't read, in an error of no type.
+		if strings.Contains(err.Error(), "Location header") {
+			err = errors.New("it redirected to no valid URL")
+		}
+		err = fmt.Errorf("%s: %w", req.URL.Host, err)
+	}
+	return resp, err
 }
 
 // challengeParam matches one key="value" parameter of a WWW-Authenticate header.
 var challengeParam = regexp.MustCompile(`(\w+)="([^"]*)"`)
 
-// fetchToken answers a bearer challenge by asking its realm for an anonymous token.
+// fetchToken answers a bearer challenge by asking its realm for an anonymous
+// token. Its errors leave out the realm's query, as do's do.
 func (s *session) fetchToken(ctx context.Context, challenge string) (string, error) {
 	scheme, params, _ := strings.Cut(challenge, " ")
 	if !strings.EqualFold(scheme, "Bearer") {
-		return "", fmt.Errorf("the registry asked for authentication %q, and only a bearer token is supported", challenge)
+		return "", fmt.Errorf("the registry asked for authentication by %q, and only a bearer token is supported", scheme)
 	}
 	values := map[string]string{}
 	for _, m := range challengeParam.FindAllStringSubmatch(params, -1) {
@@ -283,12 +296,13 @@ func (s *session) fetchToken(ctx context.Context, challenge string) (string, err
 	}
 	realm := values["realm"]
 	if realm == "" {
-		return "", fmt.Errorf("the bearer challenge %q names no realm", challenge)
+		return "", errors.New("the bearer challenge names no realm")
 	}
 	u, err := url.Parse(realm)
 	if err != nil {
-		return "", fmt.Errorf("the token realm %q is not a URL: %w", realm, err)
+		return "", errors.New("the token realm is not a URL")
 	}
+	from := (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
 	q := u.Query()
 	for _, k := range []string{"service", "scope"} {
 		if v, ok := values[k]; ok {
@@ -298,13 +312,13 @@ func (s *session) fetchToken(ctx context.Context, challenge string) (string, err
 	u.RawQuery = q.Encode()
 	resp, err := s.do(ctx, http.MethodGet, u.String(), "application/json")
 	if err != nil {
-		return "", fmt.Errorf("asking %s for a token: %w", realm, err)
+		return "", fmt.Errorf("asking %s for a token: %w", from, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s answered %s to the token request", realm, resp.Status)
+		return "", fmt.Errorf("%s answered %s to the token request", from, resp.Status)
 	}
-	body, err := readBounded(resp.Body, realm)
+	body, err := readBounded(resp.Body, from)
 	if err != nil {
 		return "", err
 	}
@@ -313,7 +327,7 @@ func (s *session) fetchToken(ctx context.Context, challenge string) (string, err
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.Unmarshal(body, &t); err != nil {
-		return "", fmt.Errorf("decoding the token response from %s: %w", realm, err)
+		return "", fmt.Errorf("decoding the token response from %s: %w", from, err)
 	}
 	switch {
 	case t.Token != "":
@@ -321,7 +335,7 @@ func (s *session) fetchToken(ctx context.Context, challenge string) (string, err
 	case t.AccessToken != "":
 		return t.AccessToken, nil
 	}
-	return "", fmt.Errorf("the token response from %s carries no token", realm)
+	return "", fmt.Errorf("the token response from %s carries no token", from)
 }
 
 // readBounded reads all of r, refusing a body larger than maxBody. what names
