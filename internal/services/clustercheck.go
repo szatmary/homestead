@@ -16,8 +16,8 @@ import (
 )
 
 // The checks of what SetClusterFolders names (services.proto): each folder, and
-// the folders of each container, which must agree, and each creation of a
-// container removed with its data, and each pinned image.
+// the folders of each container, which must agree, each creation of a container
+// removed with its data, and each pinned image.
 
 // toldClusterFolders is what a SetClusterFoldersRequest names, checked.
 type toldClusterFolders struct {

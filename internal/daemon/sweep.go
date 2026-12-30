@@ -76,7 +76,7 @@ func (s *sweep[K]) run(ctx context.Context) error {
 // before they reached the others, or the other side of a split, may be still
 // to come. A thing whose delete fails is kept, for the next sweep to delete.
 func (s *sweep[K]) once(ctx context.Context) error {
-	if err := s.c.checkLeading(); err != nil {
+	if err := s.c.CheckLeading(); err != nil {
 		s.unnamed = nil
 		return err
 	}

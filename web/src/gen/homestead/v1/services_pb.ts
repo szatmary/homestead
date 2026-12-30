@@ -108,10 +108,10 @@ export type SetClusterFoldersRequest = Message<"homestead.v1.SetClusterFoldersRe
 
   /**
    * The images of the cluster's registry that a container runs by their
-   * digest, or can go back to: the services in charge of the registry's
-   * folder keep each, though no tag names it. As the services take charge of
-   * the folder by this call alone, they never sweep the registry without
-   * knowing them.
+   * digest, can go back to, or downloads for an update: the services in
+   * charge of the registry's folder keep each, though no tag names it. As the
+   * services take charge of the folder by this call alone, they never sweep
+   * the registry without knowing them.
    *
    * @generated from field: repeated homestead.v1.ServicesPinnedImage pinned_images = 4;
    */

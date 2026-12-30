@@ -454,6 +454,13 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     its nodes none twice; each unplaced node has a reason; and each of
 //     its devices is a share that devices.ShareFromProto takes.
 //
+//   - imagestate: its value is at most 256 KiB (maxImageStateRecordBytes)
+//     and decodes; it is stored under its name, which follows
+//     quadlet.CheckWorkloadName; it carries the time its container was
+//     created, and an image; its change is DOWNLOADING, and then downloads
+//     names a digest, or FAILED, with an error, and then downloads is empty,
+//     as it is with no change; and its check has a state.
+//
 //   - erase: its value is at most 1 KiB (maxEraseRecordBytes) and decodes;
 //     it is stored under a name that follows quadlet.CheckName.
 //
@@ -495,6 +502,8 @@ func Check(r store.Record) error {
 		_, err = CheckedWorkload(r)
 	case store.KindAssignment:
 		_, err = CheckedAssignment(r)
+	case store.KindImageState:
+		_, err = CheckedImageState(r)
 	case store.KindErase:
 		_, err = CheckedErase(r)
 	case store.KindDevice:

@@ -313,7 +313,7 @@ func (c *Core) handOff(ctx context.Context, change nodeUpdate) error {
 		c.handoff.Unlock()
 		wake(c.roleDue)
 	}()
-	if err := c.checkLeading(); err != nil {
+	if err := c.CheckLeading(); err != nil {
 		return err
 	}
 	h, due, err := c.changeDue(c.id.ID, change)

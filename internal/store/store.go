@@ -32,6 +32,10 @@ const (
 	// KindAssignment is the kind of a container's assignment: the nodes it
 	// runs on, stored under its name and written only by the leader.
 	KindAssignment Kind = "assignment"
+	// KindImageState is the kind of what the leader does about a container's
+	// image, and what it found out, stored under the container's name and
+	// written only by the leader.
+	KindImageState Kind = "imagestate"
 	// KindErase is the kind of the mark that has a removed container's
 	// Local folders, and copies of its Cluster folders, deleted, stored
 	// under the container's name.
@@ -50,7 +54,7 @@ const (
 	KindSSHKey Kind = "sshkey"
 )
 
-var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindErase, KindDevice, KindShare, KindClusterFolders, KindSSHKey}
+var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindImageState, KindErase, KindDevice, KindShare, KindClusterFolders, KindSSHKey}
 
 // errSuperseded is returned by Put, Delete and WriteBatch when the stored
 // record wins against the new one, because it is sticky or carries a later

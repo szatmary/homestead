@@ -217,7 +217,7 @@ type placementInput struct {
 // that finds it leading since the last that found it not, or since the
 // placer's run began.
 func (c *Core) readPlacementInput() (placementInput, error) {
-	if err := c.checkLeading(); err != nil {
+	if err := c.CheckLeading(); err != nil {
 		c.forgetLeading()
 		return placementInput{}, err
 	}

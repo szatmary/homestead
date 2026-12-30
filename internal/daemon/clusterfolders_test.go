@@ -595,7 +595,8 @@ func TestServicesAreToldTheClusterFolders(t *testing.T) {
 }
 
 // The services are told the images of the cluster's registry that containers
-// run by their digest or can go back to: by a pin that counts, or by the file.
+// run by their digest or can go back to, by a pin that counts, or by the file,
+// and those that an update under way downloads.
 // A digest that the registry can't hold isn't told, as the services would
 // refuse the call.
 func TestServicesAreToldThePinnedImages(t *testing.T) {
@@ -624,6 +625,24 @@ func TestServicesAreToldThePinnedImages(t *testing.T) {
 	write("app4", app+"@"+digest("d"), nil)
 	write("app5", app+"@sha256:ab", nil)
 	write("app6", "registry.example.com/team/app:1", &pb.ImagePin{Image: "registry.example.com/team/app:1", Digest: digest("e")})
+	// An update of app2 downloads f; one of app7, which is no container, counts
+	// for nothing.
+	downloads := func(name string, created time.Time, digest string) {
+		t.Helper()
+		state := records.ImageState{Name: name, Rec: &pb.ImageStateRecord{
+			Created: timestamppb.New(created), Image: app + ":latest",
+			Change: &pb.ImageChange{State: pb.ImageChange_STATE_DOWNLOADING}, Downloads: app + "@" + digest,
+		}}
+		rec, err := state.Record()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := core.Write(rec.Key, rec.Value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	downloads("app2", workloadNamed(t, core, "app2").Created, digest("f"))
+	downloads("app7", start, digest("9"))
 	services := &clusterFoldersServices{}
 	serveClusterFoldersServices(t, core, services)
 	if err := core.feedServices(t.Context()); err != nil {
@@ -633,7 +652,7 @@ func TestServicesAreToldThePinnedImages(t *testing.T) {
 	for _, p := range services.last(t).GetPinnedImages() {
 		got = append(got, p.GetRepository()+"@"+p.GetDigest())
 	}
-	if want := []string{"team/app@" + digest("a"), "team/app@" + digest("b"), "team/app@" + digest("d")}; !slices.Equal(got, want) {
+	if want := []string{"team/app@" + digest("a"), "team/app@" + digest("b"), "team/app@" + digest("d"), "team/app@" + digest("f")}; !slices.Equal(got, want) {
 		t.Errorf("the services were told the pinned images %q, want %q", got, want)
 	}
 }

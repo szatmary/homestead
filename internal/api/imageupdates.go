@@ -5,16 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // ImageReader reads what an image is from its registry, as registry.Client
@@ -25,54 +28,55 @@ type ImageReader interface {
 	Platforms(ctx context.Context, image string) ([]registry.Platform, error)
 }
 
-// imageUpdates runs the changes of the containers' images, UpdateImage's and
-// GoBack's, and the checks for newer ones (imagechecks.go), and holds what the
-// leader alone knows of them, in memory. ImagesService and WorkloadsService
-// share it.
-type imageUpdates struct {
-	node     Node
-	registry ImageReader // Config.Images
-	// digests and pull are Config.ImageDigests and Config.PullImage.
-	digests func(ctx context.Context, node uuid.UUID) (map[string][]string, error)
-	pull    func(ctx context.Context, node uuid.UUID, image string) error
-	errs    Errors
-	log     *slog.Logger
+// ImageUpdates runs the changes of the containers' images, UpdateImage's and
+// GoBack's, and the checks for newer ones (imagechecks.go), on the node that
+// leads. How each stands is in the container's image-state record, which every
+// node that holds the store shows. The node runs Run beside the API, which
+// ImagesService and WorkloadsService share one with.
+type ImageUpdates struct {
+	Node Node
+	// Registry reads what a container's image is from its registry, whichever
+	// it is; Digests has node say, by container, the digests of the image each
+	// of its containers was made from; and Pull has node download image,
+	// however long that takes, unless it has it. Their errors are in words for
+	// the caller.
+	Registry ImageReader
+	Digests  func(ctx context.Context, node uuid.UUID) (map[string][]string, error)
+	Pull     func(ctx context.Context, node uuid.UUID, image string) error
+	Errors   Errors
+	Log      *slog.Logger
 
-	mu sync.Mutex
-	// underWay holds the containers whose image is being changed, by name,
-	// each with the image its nodes download; "" until they begin to.
-	underWay map[string]string
-	failed   map[string]failedChange   // by container: its last change, if it failed
-	checks   map[string]containerCheck // by container: what the last check found
+	mu       sync.Mutex
+	underWay map[fileImage]bool // what this node changes the image of now
 }
 
-// containerImage is what a failure and a check are of: a container, by its creation,
-// with the image its file names and the one it runs. Each is shown only while
-// the container's are these still.
-type containerImage struct {
-	created     int64 // in nanoseconds
-	image, runs string
+// fileImage is a container, by its name and its creation, with the image its
+// file names: a change of its image is of all three, and ends once the
+// container's are others.
+type fileImage struct {
+	name    string
+	created int64 // in nanoseconds
+	image   string
 }
 
-func imageNow(w records.Workload) containerImage {
-	return containerImage{created: w.Created.UnixNano(), image: w.Image, runs: w.RunImage()}
+func fileImageOf(w records.Workload) fileImage {
+	return fileImage{name: w.Name, created: w.Created.UnixNano(), image: w.Image}
 }
 
-type failedChange struct {
-	of     containerImage
-	reason string
-}
+// errReplaced ends a change of a container's image.
+var errReplaced = errors.New("the container was removed, or its file names another image")
 
-type containerCheck struct {
-	of    containerImage
-	check *pb.ImageCheck
-}
-
-func newImageUpdates(cfg Config) *imageUpdates {
-	return &imageUpdates{
-		node: cfg.Node, registry: cfg.Images, digests: cfg.ImageDigests, pull: cfg.PullImage, errs: cfg.Errors, log: cfg.Log,
-		underWay: map[string]string{}, failed: map[string]failedChange{}, checks: map[string]containerCheck{},
+// same returns the container w as st holds it now, if it is still the one it
+// was, and its file still names w's image; errReplaced otherwise.
+func same(st *store.Store, w records.Workload) (records.Workload, error) {
+	now, ok, err := records.WorkloadNamed(st, w.Name)
+	if err != nil {
+		return records.Workload{}, err
 	}
+	if !ok || fileImageOf(now) != fileImageOf(w) {
+		return records.Workload{}, errReplaced
+	}
+	return now, nil
 }
 
 // UpdateImage has the container run the image its file's tag names now, as
@@ -95,112 +99,167 @@ func (s workloadsService) GoBack(ctx context.Context, req *pb.WorkloadsServiceGo
 	return &pb.WorkloadsServiceGoBackResponse{Image: image}, nil
 }
 
+// chosenImage is the image a change has a container run.
+type chosenImage struct {
+	pin *pb.ImagePin
+	// newest is when the registry said that the file's tag names it; zero if
+	// it wasn't asked.
+	newest time.Time
+}
+
 // begin begins a change of the image of the container name, to the one that
 // choose picks, and returns that image. The change runs on by itself (change),
 // as long as this node leads, whatever becomes of ctx.
-func (u *imageUpdates) begin(ctx context.Context, name string, choose func(context.Context, records.Workload) (*pb.ImagePin, error)) (image string, err error) {
-	if !u.reserve(name) {
-		return "", connect.NewError(connect.CodeFailedPrecondition, "updating")
-	}
-	defer func() {
-		if err != nil {
-			u.release(name)
-		}
-	}()
-	w, ok, err := records.WorkloadNamed(u.node.Store(), name)
+func (u *ImageUpdates) begin(ctx context.Context, name string, choose func(context.Context, records.Workload) (chosenImage, error)) (image string, err error) {
+	w, ok, err := records.WorkloadNamed(u.Node.Store(), name)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
 		return "", noContainer(name)
 	}
-	pin, err := choose(ctx, w)
+	if !u.reserve(w) {
+		return "", connect.NewError(connect.CodeFailedPrecondition, "updating")
+	}
+	defer func() {
+		if err != nil {
+			u.release(w)
+		}
+	}()
+	to, err := choose(ctx, w)
 	if err != nil {
 		return "", err
 	}
-	if image, err = registry.WithDigest(w.Image, pin.GetDigest()); err != nil {
+	if image, err = registry.WithDigest(w.Image, to.pin.GetDigest()); err != nil {
 		return "", err
 	}
-	u.downloading(name, image)
-	if err := u.node.WhileLeading(func(ctx context.Context) {
-		defer u.release(name)
-		u.change(ctx, w, pin, image)
+	err = u.write(w, func(_ records.Workload, state *pb.ImageStateRecord) (*pb.ImagePin, error) {
+		state.Change, state.Downloads = &pb.ImageChange{State: pb.ImageChange_STATE_DOWNLOADING}, image
+		return nil, nil
+	})
+	if errors.Is(err, errReplaced) {
+		return "", connect.NewError(connect.CodeAborted, errReplaced.Error())
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := u.Node.WhileLeading(func(ctx context.Context) {
+		defer u.release(w)
+		u.change(ctx, w, to, image)
 	}); err != nil {
 		return "", err
 	}
 	return image, nil
 }
 
-// reserve takes the container name for one change of its image, until release;
-// false if another has it.
-func (u *imageUpdates) reserve(name string) bool {
+// reserve takes w, with the image its file names, for one change, until
+// release; false if another has it.
+func (u *ImageUpdates) reserve(w records.Workload) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if _, taken := u.underWay[name]; taken {
+	if u.underWay[fileImageOf(w)] {
 		return false
 	}
-	u.underWay[name] = ""
+	if u.underWay == nil {
+		u.underWay = map[fileImage]bool{}
+	}
+	u.underWay[fileImageOf(w)] = true
 	return true
 }
 
-func (u *imageUpdates) release(name string) {
+func (u *ImageUpdates) release(w records.Workload) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	delete(u.underWay, name)
+	delete(u.underWay, fileImageOf(w))
 }
 
-// downloading notes that the nodes download image for the container name, whose
-// last change is no longer the one that failed.
-func (u *imageUpdates) downloading(name, image string) {
+func (u *ImageUpdates) changing(w records.Workload) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.underWay[name] = image
-	delete(u.failed, name)
+	return u.underWay[fileImageOf(w)]
+}
+
+// write makes edit to the image-state record of w, in one write under the
+// node's write lock, if w is still the same (same), and errReplaced otherwise.
+// edit is given w as it is now, and returns the pin the same write gives it;
+// nil leaves the one it has.
+func (u *ImageUpdates) write(w records.Workload, edit func(now records.Workload, state *pb.ImageStateRecord) (*pb.ImagePin, error)) error {
+	_, err := u.Node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
+		now, err := same(st, w)
+		if err != nil {
+			return nil, err
+		}
+		state, err := records.ImageStateOf(st, now)
+		if err != nil {
+			return nil, err
+		}
+		pin, err := edit(now, state.Rec)
+		if err != nil {
+			return nil, err
+		}
+		rec, err := state.Record()
+		if err != nil || pin == nil {
+			return []store.Record{rec}, err
+		}
+		value, err := now.WithRun(func(rec *pb.WorkloadRecord) error {
+			rec.Pin = pin
+			return nil
+		})
+		if err != nil || value == nil {
+			return []store.Record{rec}, err
+		}
+		// The pin comes first: a node that takes the records in turn never has
+		// the change ended, and no pin.
+		return []store.Record{{Key: records.WorkloadKey(now.Name), Value: value}, rec}, nil
+	})
+	return err
 }
 
 // before is the pin that takes w back to the image it ran before, from which
 // it can go back to the one it runs now.
-func before(_ context.Context, w records.Workload) (*pb.ImagePin, error) {
+func before(_ context.Context, w records.Workload) (chosenImage, error) {
 	previous, ok := registry.DigestIn(w.PreviousImage())
 	if !ok {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "nothing to go back to")
+		return chosenImage{}, connect.NewError(connect.CodeFailedPrecondition, "nothing to go back to")
 	}
 	now, _ := registry.DigestIn(w.RunImage())
-	return &pb.ImagePin{Image: w.Image, Digest: previous, Previous: now}, nil
+	return chosenImage{pin: &pb.ImagePin{Image: w.Image, Digest: previous, Previous: now}}, nil
 }
 
 // newest is the pin that has w run what its file's tag names now. The image it
 // can go back to is the one it is pinned to; or, before its first update, the
 // one a connected node runs, none if it runs on none.
-func (u *imageUpdates) newest(ctx context.Context, w records.Workload) (*pb.ImagePin, error) {
+func (u *ImageUpdates) newest(ctx context.Context, w records.Workload) (chosenImage, error) {
 	if _, fixed := registry.DigestIn(w.Image); fixed {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, "its file names a digest")
+		return chosenImage{}, connect.NewError(connect.CodeFailedPrecondition, "its file names a digest")
 	}
-	digest, err := u.registry.Digest(ctx, w.Image)
+	read := u.Node.Clock().Now()
+	digest, err := u.Registry.Digest(ctx, w.Image)
 	if err != nil {
-		return nil, unreachable(err)
+		return chosenImage{}, unreachable(err)
 	}
+	to := chosenImage{pin: &pb.ImagePin{Image: w.Image, Digest: digest}, newest: read}
 	if now, pinned := pinnedTo(w); pinned {
 		if now == digest {
-			return nil, errUpToDate
+			return chosenImage{}, errUpToDate
 		}
-		return &pb.ImagePin{Image: w.Image, Digest: digest, Previous: now}, nil
+		to.pin.Previous = now
+		return to, nil
 	}
 	copies, err := u.copies(ctx, w.Name)
 	if err != nil {
-		return nil, err
+		return chosenImage{}, err
 	}
-	pin := &pb.ImagePin{Image: w.Image, Digest: digest}
 	behind := slices.IndexFunc(copies, func(digests []string) bool { return !slices.Contains(digests, digest) })
 	switch {
 	case behind < 0 && len(copies) > 0:
-		return nil, errUpToDate
+		return chosenImage{}, errUpToDate
 	case behind >= 0 && len(copies[behind]) > 0:
-		if pin.Previous, err = u.wholeImage(ctx, w.Image, copies[behind]); err != nil {
-			return nil, err
+		if to.pin.Previous, err = u.wholeImage(ctx, w.Image, copies[behind]); err != nil {
+			return chosenImage{}, err
 		}
 	}
-	return pin, nil
+	return to, nil
 }
 
 var errUpToDate = connect.NewError(connect.CodeFailedPrecondition, "up to date")
@@ -216,7 +275,7 @@ func pinnedTo(w records.Workload) (digest string, ok bool) {
 
 // copies returns the digests of the image that each copy of the container name
 // on a connected node was made from. A node that can't say which is an error.
-func (u *imageUpdates) copies(ctx context.Context, name string) ([][]string, error) {
+func (u *ImageUpdates) copies(ctx context.Context, name string) ([][]string, error) {
 	nodes, err := u.nodesOf(name)
 	if err != nil {
 		return nil, err
@@ -239,7 +298,7 @@ func (u *imageUpdates) copies(ctx context.Context, name string) ([][]string, err
 // for: a node that pulled an index gives its digest, and that of its own
 // platform's image, which no other type of node can run. If the registry has
 // none of them any more, it is the first.
-func (u *imageUpdates) wholeImage(ctx context.Context, image string, digests []string) (string, error) {
+func (u *ImageUpdates) wholeImage(ctx context.Context, image string, digests []string) (string, error) {
 	if len(digests) == 1 {
 		return digests[0], nil
 	}
@@ -249,7 +308,7 @@ func (u *imageUpdates) wholeImage(ctx context.Context, image string, digests []s
 		if err != nil {
 			return "", err
 		}
-		platforms, err := u.registry.Platforms(ctx, ref)
+		platforms, err := u.Registry.Platforms(ctx, ref)
 		switch {
 		case errors.Is(err, registry.ErrNotFound):
 			continue
@@ -263,48 +322,171 @@ func (u *imageUpdates) wholeImage(ctx context.Context, image string, digests []s
 	return whole, nil
 }
 
-// change has the nodes of w download image, and then pins w to it: the old
-// image runs until then, and if a download fails, nothing changes. ctx ends as
-// this node stops leading, which drops the change.
-func (u *imageUpdates) change(ctx context.Context, w records.Workload, pin *pb.ImagePin, image string) {
-	err := u.download(ctx, w.Name, image)
+// change has the nodes of w download image, and then pins w to it, to's: the
+// old image runs until then, and if a download fails, nothing changes. ctx
+// ends as this node stops leading, which drops the change: the next leader
+// says so (settle).
+func (u *ImageUpdates) change(ctx context.Context, w records.Workload, to chosenImage, image string) {
+	err := u.whileSame(ctx, w, func(ctx context.Context) error { return u.download(ctx, w.Name, image) })
 	if err == nil {
-		err = u.pinTo(w, pin)
+		err = u.write(w, func(now records.Workload, state *pb.ImageStateRecord) (*pb.ImagePin, error) {
+			state.Change, state.Downloads = nil, ""
+			state.Check, state.Newest = checkOf(now, to, state)
+			return to.pin, nil
+		})
+	}
+	unchanged := func(level slog.Level, why error) {
+		u.Log.Log(ctx, level, "a container's image didn't change", "container", w.Name, "image", image, "err", why)
 	}
 	switch {
 	case err == nil:
-		u.log.Info("a container's image changed", "container", w.Name, "image", image)
-		u.mu.Lock()
-		delete(u.checks, w.Name)
-		u.mu.Unlock()
-	case ctx.Err() != nil, errors.Is(err, u.errs.NotLeader), errors.Is(err, u.errs.NoLeader):
-		u.log.Info("a container's image didn't change: this node no longer leads", "container", w.Name, "image", image)
+		u.Log.Info("a container's image changed", "container", w.Name, "image", image)
+	case ctx.Err() != nil, errors.Is(err, errReplaced), u.notLeading(err):
+		unchanged(slog.LevelInfo, err)
 	default:
-		u.log.Warn("a container's image didn't change", "container", w.Name, "image", image, "err", err)
-		if err := u.fail(w, words(err)); err != nil {
-			u.log.Error("why a container's image didn't change can't be shown", "container", w.Name, "err", err)
+		unchanged(slog.LevelWarn, err)
+		reason := records.Text(words(err))
+		if err := u.write(w, func(_ records.Workload, state *pb.ImageStateRecord) (*pb.ImagePin, error) {
+			state.Change, state.Downloads = &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: reason}, ""
+			return nil, nil
+		}); err != nil && !errors.Is(err, errReplaced) && !u.notLeading(err) {
+			u.Log.Error("why a container's image didn't change can't be stored", "container", w.Name, "err", err)
 		}
 	}
 }
 
-// fail keeps reason, why the change of w's image failed, with the container as
-// it is now, unless it was removed since.
-func (u *imageUpdates) fail(w records.Workload, reason string) error {
-	now, ok, err := records.WorkloadNamed(u.node.Store(), w.Name)
-	if err != nil || !ok || !now.Created.Equal(w.Created) {
+// notLeading reports whether err is a write's on a node that doesn't lead.
+func (u *ImageUpdates) notLeading(err error) bool {
+	return errors.Is(err, u.Errors.NotLeader) || errors.Is(err, u.Errors.NoLeader)
+}
+
+// checkOf returns the check of w, and the digest its tag names, once a change
+// to to is made, state being its record until then. An update's makes it
+// current, at the version that a check read of the same image; none is known
+// after a GoBack, or if a check has found a newer image since the update
+// began.
+func checkOf(w records.Workload, to chosenImage, state *pb.ImageStateRecord) (check *pb.ImageCheck, newest string) {
+	digest, was := to.pin.GetDigest(), state.GetCheck()
+	switch {
+	case to.newest.IsZero():
+		return nil, ""
+	case state.GetNewest() != "" && state.GetNewest() != digest && was.GetCheckedAt().AsTime().After(to.newest):
+		return nil, ""
+	}
+	check = &pb.ImageCheck{Container: w.Name, Image: w.Image, State: pb.ImageCheck_STATE_CURRENT, CheckedAt: timestamppb.New(to.newest)}
+	if state.GetNewest() == digest {
+		check.Version = was.GetNewVersion()
+	}
+	return check, digest
+}
+
+// whileSame runs do, with a context that ends, by errReplaced, once w is
+// removed, or its file names another image (same). Its error is why the
+// context ended, if it did, and otherwise do's.
+func (u *ImageUpdates) whileSame(ctx context.Context, w records.Workload, do func(context.Context) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	stored, unsubscribe := u.Node.Store().Subscribe()
+	var watch sync.WaitGroup
+	watch.Go(func() {
+		for {
+			if _, err := same(u.Node.Store(), w); err != nil {
+				cancel(err)
+				return
+			}
+			for changed := false; !changed; {
+				select {
+				case <-ctx.Done():
+					return
+				case r, ok := <-stored:
+					if !ok {
+						cancel(errStoreClosed)
+						return
+					}
+					changed = r.Key == records.WorkloadKey(w.Name)
+				}
+			}
+		}
+	})
+	err := do(ctx)
+	if ended := context.Cause(ctx); ended != nil {
+		err = ended
+	}
+	cancel(nil)
+	watch.Wait()
+	unsubscribe()
+	return err
+}
+
+// Run keeps the image-state records true while this node leads (settle), until
+// ctx ends: at once, after each change of a container, and every
+// membership.Interval, which finds that the node has come to lead.
+func (u *ImageUpdates) Run(ctx context.Context) error {
+	failures := failurelog.New[struct{}](u.Log, slog.LevelError, "")
+	wake, stop := newWaiter(u.Node, map[store.Kind]bool{store.KindWorkload: true}, false)
+	defer stop()
+	for {
+		if u.Node.IsLeader() {
+			switch err := u.settle(); {
+			case err == nil, u.notLeading(err):
+				failures.Recovered(struct{}{}, "the states of the containers' images are kept again")
+			default:
+				failures.Failed(struct{}{}, "the states of the containers' images can't be kept", err)
+			}
+		}
+		if woken, err := wake.wait(ctx); !woken || err != nil {
+			return err
+		}
+	}
+}
+
+// settle deletes each image-state record that counts for no container, and has
+// each change that this node doesn't make, one that an earlier leader or run
+// left, be one that failed, "interrupted". It takes the write lock only for
+// records there are to write.
+func (u *ImageUpdates) settle() error {
+	recs, err := u.unsettled(u.Node.Store())
+	if err != nil || len(recs) == 0 {
 		return err
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.failed[w.Name] = failedChange{of: imageNow(now), reason: reason}
-	return nil
+	_, err = u.Node.WriteRecords(u.unsettled)
+	return err
+}
+
+// unsettled returns the records that settle writes over those in st.
+func (u *ImageUpdates) unsettled(st *store.Store) ([]store.Record, error) {
+	states, err := records.ImageStates(st)
+	if err != nil || len(states) == 0 {
+		return nil, err
+	}
+	ws, err := records.Workloads(st)
+	if err != nil {
+		return nil, err
+	}
+	var recs []store.Record
+	for _, state := range states {
+		i := slices.IndexFunc(ws, state.Of)
+		switch {
+		case i < 0:
+			state.Rec.Change, state.Rec.Check = nil, nil
+		case state.Rec.GetChange().GetState() == pb.ImageChange_STATE_DOWNLOADING && !u.changing(ws[i]):
+			state.Rec.Change, state.Rec.Downloads = &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: "interrupted"}, ""
+		default:
+			continue
+		}
+		rec, err := state.Record()
+		if err != nil {
+			return nil, err
+		}
+		recs = append(recs, rec)
+	}
+	return recs, nil
 }
 
 // download has each connected node of the container name download image, all at
 // once, and returns once all have it, those that the container comes to
 // meanwhile too. The first download that fails ends the others, and its error
 // names the node.
-func (u *imageUpdates) download(ctx context.Context, name, image string) error {
+func (u *ImageUpdates) download(ctx context.Context, name, image string) error {
 	has := map[copyNode]bool{}
 	for {
 		nodes, err := u.nodesOf(name)
@@ -324,34 +506,19 @@ func (u *imageUpdates) download(ctx context.Context, name, image string) error {
 	}
 }
 
-func (u *imageUpdates) pullOnEach(ctx context.Context, nodes []copyNode, image string) error {
+func (u *ImageUpdates) pullOnEach(ctx context.Context, nodes []copyNode, image string) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	var wg sync.WaitGroup
 	for _, n := range nodes {
 		wg.Go(func() {
-			if err := u.pull(ctx, n.id, image); err != nil {
+			if err := u.Pull(ctx, n.id, image); err != nil {
 				cancel(fmt.Errorf("%s: %s", n.name, words(err)))
 			}
 		})
 	}
 	wg.Wait()
 	return context.Cause(ctx)
-}
-
-// pinTo writes pin into the record of w, whose definition it leaves, if the
-// container is still the one it was, and its file still names w's image.
-func (u *imageUpdates) pinTo(w records.Workload, pin *pb.ImagePin) error {
-	return changeRun(u.node, w.Name, func(now records.Workload, rec *pb.WorkloadRecord) error {
-		switch {
-		case !now.Created.Equal(w.Created):
-			return noContainer(w.Name)
-		case now.Image != w.Image:
-			return errors.New("its file names another image")
-		}
-		rec.Pin = pin
-		return nil
-	})
 }
 
 // copyNode is a node a container is assigned to.
@@ -362,19 +529,19 @@ type copyNode struct {
 
 // nodesOf returns the connected nodes that the container name is assigned to,
 // sorted by name.
-func (u *imageUpdates) nodesOf(name string) ([]copyNode, error) {
+func (u *ImageUpdates) nodesOf(name string) ([]copyNode, error) {
 	all, err := u.assigned()
 	return all[name], err
 }
 
 // assigned returns the connected nodes that each container is assigned to,
 // sorted by name, by the container's name.
-func (u *imageUpdates) assigned() (map[string][]copyNode, error) {
-	nodes, err := connectedNodes(u.node)
+func (u *ImageUpdates) assigned() (map[string][]copyNode, error) {
+	nodes, err := connectedNodes(u.Node)
 	if err != nil {
 		return nil, err
 	}
-	assignments, err := records.Assignments(u.node.Store())
+	assignments, err := records.Assignments(u.Node.Store())
 	if err != nil {
 		return nil, err
 	}
@@ -413,49 +580,4 @@ func connectedNodes(node Node) ([]copyNode, error) {
 	}
 	slices.SortFunc(nodes, func(a, b copyNode) int { return nodeOrder(a.name, a.id.String(), b.name, b.id.String()) })
 	return nodes, nil
-}
-
-// downloads returns the images that nodes download for changes under way,
-// by their containers' names.
-func (u *imageUpdates) downloads() map[string]string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	downloads := maps.Clone(u.underWay)
-	maps.DeleteFunc(downloads, func(_, image string) bool { return image == "" })
-	return downloads
-}
-
-// imageStates is what the leader alone knows of the containers' images at one
-// moment.
-type imageStates struct {
-	downloads map[string]string
-	failed    map[string]failedChange
-	checks    map[string]containerCheck
-}
-
-// states returns what this node knows of the containers' images: nothing
-// unless it leads. Read before the store, it goes with the records: a change
-// that ends in between shows as under way, and never as neither under way nor
-// made.
-func (u *imageUpdates) states() imageStates {
-	if !u.node.IsLeader() {
-		return imageStates{}
-	}
-	downloads := u.downloads()
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	return imageStates{downloads: downloads, failed: maps.Clone(u.failed), checks: maps.Clone(u.checks)}
-}
-
-// show adds to out, w as the API reports it, what s knows of its image.
-func (s imageStates) show(out *pb.Workload, w records.Workload) {
-	of := imageNow(w)
-	if c, ok := s.checks[w.Name]; ok && c.of == of {
-		out.ImageCheck = c.check
-	}
-	if _, ok := s.downloads[w.Name]; ok {
-		out.ImageChange = &pb.ImageChange{State: pb.ImageChange_STATE_DOWNLOADING}
-	} else if f, ok := s.failed[w.Name]; ok && f.of == of {
-		out.ImageChange = &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: f.reason}
-	}
 }

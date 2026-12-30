@@ -209,6 +209,54 @@ message ImagePin {
   string previous = 3; // the digest it ran before; empty when there is none to go back to
 }
 
+// ImageStateRecord is what the leader does about the image of one container,
+// and what it found out, stored under the container's name. Only the leader
+// writes it, and it is deleted with its container. It counts only for the
+// container created at created, and while image is its file's Image=: a
+// container made again under the name has none of it, nor has another image.
+message ImageStateRecord {
+  ImageChange change = 1; // the UpdateImage or GoBack under way, or the last one, if it failed; unset otherwise
+  ImageCheck check = 2; // as Workload.image_check gives it
+  google.protobuf.Timestamp created = 3; // when the container was created
+  string image = 4; // its file's Image=
+  string downloads = 5; // the image its nodes download, by its digest, while change is DOWNLOADING; empty otherwise
+  string newest = 6; // the digest the tag named as check was made; empty if it wasn't read
+}
+
+// ImageChange is an UpdateImage or a GoBack that isn't done.
+message ImageChange {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_DOWNLOADING = 1; // nodes download the image; the container runs as before
+    STATE_FAILED = 2; // nothing changed; error says why
+  }
+  State state = 1; // never UNSPECIFIED
+  string error = 2; // in a few words; empty unless FAILED
+}
+
+// ImageCheck is whether a container runs the image its file's tag names now.
+message ImageCheck {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_CURRENT = 1; // every copy that answered runs it
+    STATE_UPDATE_AVAILABLE = 2; // the tag names another image: WorkloadsService.UpdateImage gets it
+    STATE_FIXED = 3; // the file names a digest, which never changes
+    STATE_UNKNOWN = 4; // error says why
+  }
+  string container = 1;
+  string image = 2; // as its file names it
+  State state = 3; // never UNSPECIFIED
+  // With UPDATE_AVAILABLE, the versions that the makers of the image it runs
+  // and of the new one labelled them with; each empty if they didn't. Once an
+  // UpdateImage made that CURRENT, version is the new one's.
+  string version = 4;
+  string new_version = 5;
+  // Why the state is UNKNOWN, or, with UPDATE_AVAILABLE, why a version
+  // couldn't be read; in a few words. Empty otherwise.
+  string error = 6;
+  google.protobuf.Timestamp checked_at = 7;
+}
+
 // AssignmentRecord is where one container runs, stored under the container's
 // name. Only the leader writes it, and it is deleted with its container.
 message AssignmentRecord {

@@ -82,7 +82,7 @@ var errNotKept = errors.New("daemon: the node runs no such container with its lo
 // says. Only the leader does: any other node returns ErrNotLeader or
 // ErrNoLeader.
 func (c *Core) keepLog(ctx context.Context, node uuid.UUID, req *pb.KeepLogRequest) error {
-	if err := c.checkLeading(); err != nil {
+	if err := c.CheckLeading(); err != nil {
 		return err
 	}
 	owner := req.GetOwner()

@@ -12,47 +12,57 @@ import (
 	"github.com/szatmary/homestead/internal/store"
 )
 
+// apiErrors are this package's errors that the API answers with a code.
+var apiErrors = api.Errors{
+	NoLeader:           ErrNoLeader,
+	NotLeader:          ErrNotLeader,
+	InvalidChange:      errInvalidChange,
+	NotApproved:        errNotApproved,
+	LastEligible:       ErrLastEligible,
+	HandoffTimeout:     ErrHandoffTimeout,
+	HandoffUnconfirmed: ErrHandoffUnconfirmed,
+}
+
 // mountAPI serves the public API, and MCP (api.Mount), on mux, the public mux
 // of a run of this node's tasks that holds h, the store this node holds, or
-// nil on a worker.
-func (c *Core) mountAPI(mux *http.ServeMux, h *holding) {
+// nil on a worker, and images.
+func (c *Core) mountAPI(mux *http.ServeMux, h *holding, images *api.ImageUpdates) {
 	// Each of the API's calls of the registry is bounded as a read of an
 	// image is: a copy in charge that stops answering holds one up no
 	// longer.
-	images := c.registryClient()
-	images.Timeout = registryTimeout
+	own := c.registryClient()
+	own.Timeout = registryTimeout
 	api.Mount(mux, api.Config{
-		Node:    apiNode{Core: c, holds: h != nil},
-		Auth:    c.auth,
-		Joins:   c.joins,
-		History: c.history,
-		Errors: api.Errors{
-			NoLeader:           ErrNoLeader,
-			NotLeader:          ErrNotLeader,
-			InvalidChange:      errInvalidChange,
-			NotApproved:        errNotApproved,
-			LastEligible:       ErrLastEligible,
-			HandoffTimeout:     ErrHandoffTimeout,
-			HandoffUnconfirmed: ErrHandoffUnconfirmed,
-		},
+		Node:              apiNode{Core: c, holds: h != nil},
+		Auth:              c.auth,
+		Joins:             c.joins,
+		History:           c.history,
+		Errors:            apiErrors,
 		DataDir:           c.cfg.DataDir,
 		Port:              c.port,
 		CheckShareFolder:  c.checkShareFolder,
 		BrowseShareFolder: c.browseShareFolder,
 		ImageFolders:      imageRegistries{c}.Folders,
-		Images:            imageRegistries{c},
-		ImageDigests:      c.imageDigests,
-		PullImage:         c.pullImage,
+		ImageUpdates:      images,
 		Logs:              c.logs,
 		OldImages:         c.oldImages,
 		RemoveOldImages:   c.removeOldImages,
 		KeptLogs:          c.readKeptLogs,
-		Registry:          images,
+		Registry:          own,
 		Recipes:           apiRecipes{c},
 		HoldsClusterName:  c.holdsClusterName.Load,
 		Version:           c.cfg.Version,
 		Log:               c.cfg.Log,
 	})
+}
+
+// imageUpdates returns what checks and changes the containers' images in a run
+// of this node's tasks that holds h, or nil on a worker, where it runs none.
+func (c *Core) imageUpdates(h *holding) *api.ImageUpdates {
+	return &api.ImageUpdates{
+		Node: apiNode{Core: c, holds: h != nil}, Registry: imageRegistries{c}, Digests: c.imageDigests, Pull: c.pullImage,
+		Errors: apiErrors, Log: c.cfg.Log,
+	}
 }
 
 // imageRegistries reads each image from its registry (imagesOf), within

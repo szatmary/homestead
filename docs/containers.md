@@ -68,7 +68,8 @@ homestead workload back app1
 - A container that was stopped at its first update has no image to go back to.
 - The file doesn't change. To run another tag, edit `Image=`: that drops the
   updated image, and the one before it.
-- A change of leader drops an update that still downloads. Run it again.
+- If the leader changes, or restarts, during the download, the update ends as
+  `interrupted`. Run it again. The command follows it through such a change.
 
 ## `[Homestead]` keys
 

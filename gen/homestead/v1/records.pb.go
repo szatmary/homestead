@@ -495,6 +495,110 @@ func (LogMark) EnumDescriptor() ([]byte, []int) {
 	return file_homestead_v1_records_proto_rawDescGZIP(), []int{7}
 }
 
+type ImageChange_State int32
+
+const (
+	ImageChange_STATE_UNSPECIFIED ImageChange_State = 0
+	ImageChange_STATE_DOWNLOADING ImageChange_State = 1 // nodes download the image; the container runs as before
+	ImageChange_STATE_FAILED      ImageChange_State = 2 // nothing changed; error says why
+)
+
+// Enum value maps for ImageChange_State.
+var (
+	ImageChange_State_name = map[int32]string{
+		0: "STATE_UNSPECIFIED",
+		1: "STATE_DOWNLOADING",
+		2: "STATE_FAILED",
+	}
+	ImageChange_State_value = map[string]int32{
+		"STATE_UNSPECIFIED": 0,
+		"STATE_DOWNLOADING": 1,
+		"STATE_FAILED":      2,
+	}
+)
+
+func (x ImageChange_State) Enum() *ImageChange_State {
+	p := new(ImageChange_State)
+	*p = x
+	return p
+}
+
+func (x ImageChange_State) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ImageChange_State) Descriptor() protoreflect.EnumDescriptor {
+	return file_homestead_v1_records_proto_enumTypes[8].Descriptor()
+}
+
+func (ImageChange_State) Type() protoreflect.EnumType {
+	return &file_homestead_v1_records_proto_enumTypes[8]
+}
+
+func (x ImageChange_State) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ImageChange_State.Descriptor instead.
+func (ImageChange_State) EnumDescriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{15, 0}
+}
+
+type ImageCheck_State int32
+
+const (
+	ImageCheck_STATE_UNSPECIFIED      ImageCheck_State = 0
+	ImageCheck_STATE_CURRENT          ImageCheck_State = 1 // every copy that answered runs it
+	ImageCheck_STATE_UPDATE_AVAILABLE ImageCheck_State = 2 // the tag names another image: WorkloadsService.UpdateImage gets it
+	ImageCheck_STATE_FIXED            ImageCheck_State = 3 // the file names a digest, which never changes
+	ImageCheck_STATE_UNKNOWN          ImageCheck_State = 4 // error says why
+)
+
+// Enum value maps for ImageCheck_State.
+var (
+	ImageCheck_State_name = map[int32]string{
+		0: "STATE_UNSPECIFIED",
+		1: "STATE_CURRENT",
+		2: "STATE_UPDATE_AVAILABLE",
+		3: "STATE_FIXED",
+		4: "STATE_UNKNOWN",
+	}
+	ImageCheck_State_value = map[string]int32{
+		"STATE_UNSPECIFIED":      0,
+		"STATE_CURRENT":          1,
+		"STATE_UPDATE_AVAILABLE": 2,
+		"STATE_FIXED":            3,
+		"STATE_UNKNOWN":          4,
+	}
+)
+
+func (x ImageCheck_State) Enum() *ImageCheck_State {
+	p := new(ImageCheck_State)
+	*p = x
+	return p
+}
+
+func (x ImageCheck_State) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ImageCheck_State) Descriptor() protoreflect.EnumDescriptor {
+	return file_homestead_v1_records_proto_enumTypes[9].Descriptor()
+}
+
+func (ImageCheck_State) Type() protoreflect.EnumType {
+	return &file_homestead_v1_records_proto_enumTypes[9]
+}
+
+func (x ImageCheck_State) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ImageCheck_State.Descriptor instead.
+func (ImageCheck_State) EnumDescriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{16, 0}
+}
+
 type Disk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Mount         string                 `protobuf:"bytes,1,opt,name=mount,proto3" json:"mount,omitempty"`
@@ -1582,6 +1686,246 @@ func (x *ImagePin) GetPrevious() string {
 	return ""
 }
 
+// ImageStateRecord is what the leader does about the image of one container,
+// and what it found out, stored under the container's name. Only the leader
+// writes it, and it is deleted with its container. It counts only for the
+// container created at created, and while image is its file's Image=: a
+// container made again under the name has none of it, nor has another image.
+type ImageStateRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Change        *ImageChange           `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`       // the UpdateImage or GoBack under way, or the last one, if it failed; unset otherwise
+	Check         *ImageCheck            `protobuf:"bytes,2,opt,name=check,proto3" json:"check,omitempty"`         // as Workload.image_check gives it
+	Created       *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created,proto3" json:"created,omitempty"`     // when the container was created
+	Image         string                 `protobuf:"bytes,4,opt,name=image,proto3" json:"image,omitempty"`         // its file's Image=
+	Downloads     string                 `protobuf:"bytes,5,opt,name=downloads,proto3" json:"downloads,omitempty"` // the image its nodes download, by its digest, while change is DOWNLOADING; empty otherwise
+	Newest        string                 `protobuf:"bytes,6,opt,name=newest,proto3" json:"newest,omitempty"`       // the digest the tag named as check was made; empty if it wasn't read
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageStateRecord) Reset() {
+	*x = ImageStateRecord{}
+	mi := &file_homestead_v1_records_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageStateRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageStateRecord) ProtoMessage() {}
+
+func (x *ImageStateRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageStateRecord.ProtoReflect.Descriptor instead.
+func (*ImageStateRecord) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ImageStateRecord) GetChange() *ImageChange {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
+func (x *ImageStateRecord) GetCheck() *ImageCheck {
+	if x != nil {
+		return x.Check
+	}
+	return nil
+}
+
+func (x *ImageStateRecord) GetCreated() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Created
+	}
+	return nil
+}
+
+func (x *ImageStateRecord) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *ImageStateRecord) GetDownloads() string {
+	if x != nil {
+		return x.Downloads
+	}
+	return ""
+}
+
+func (x *ImageStateRecord) GetNewest() string {
+	if x != nil {
+		return x.Newest
+	}
+	return ""
+}
+
+// ImageChange is an UpdateImage or a GoBack that isn't done.
+type ImageChange struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         ImageChange_State      `protobuf:"varint,1,opt,name=state,proto3,enum=homestead.v1.ImageChange_State" json:"state,omitempty"` // never UNSPECIFIED
+	Error         string                 `protobuf:"bytes,2,opt,name=error,proto3" json:"error,omitempty"`                                      // in a few words; empty unless FAILED
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageChange) Reset() {
+	*x = ImageChange{}
+	mi := &file_homestead_v1_records_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageChange) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageChange) ProtoMessage() {}
+
+func (x *ImageChange) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageChange.ProtoReflect.Descriptor instead.
+func (*ImageChange) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *ImageChange) GetState() ImageChange_State {
+	if x != nil {
+		return x.State
+	}
+	return ImageChange_STATE_UNSPECIFIED
+}
+
+func (x *ImageChange) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+// ImageCheck is whether a container runs the image its file's tag names now.
+type ImageCheck struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Container string                 `protobuf:"bytes,1,opt,name=container,proto3" json:"container,omitempty"`
+	Image     string                 `protobuf:"bytes,2,opt,name=image,proto3" json:"image,omitempty"`                                     // as its file names it
+	State     ImageCheck_State       `protobuf:"varint,3,opt,name=state,proto3,enum=homestead.v1.ImageCheck_State" json:"state,omitempty"` // never UNSPECIFIED
+	// With UPDATE_AVAILABLE, the versions that the makers of the image it runs
+	// and of the new one labelled them with; each empty if they didn't. Once an
+	// UpdateImage made that CURRENT, version is the new one's.
+	Version    string `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
+	NewVersion string `protobuf:"bytes,5,opt,name=new_version,json=newVersion,proto3" json:"new_version,omitempty"`
+	// Why the state is UNKNOWN, or, with UPDATE_AVAILABLE, why a version
+	// couldn't be read; in a few words. Empty otherwise.
+	Error         string                 `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
+	CheckedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=checked_at,json=checkedAt,proto3" json:"checked_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ImageCheck) Reset() {
+	*x = ImageCheck{}
+	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ImageCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ImageCheck) ProtoMessage() {}
+
+func (x *ImageCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ImageCheck.ProtoReflect.Descriptor instead.
+func (*ImageCheck) Descriptor() ([]byte, []int) {
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ImageCheck) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *ImageCheck) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *ImageCheck) GetState() ImageCheck_State {
+	if x != nil {
+		return x.State
+	}
+	return ImageCheck_STATE_UNSPECIFIED
+}
+
+func (x *ImageCheck) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *ImageCheck) GetNewVersion() string {
+	if x != nil {
+		return x.NewVersion
+	}
+	return ""
+}
+
+func (x *ImageCheck) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *ImageCheck) GetCheckedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CheckedAt
+	}
+	return nil
+}
+
 // AssignmentRecord is where one container runs, stored under the container's
 // name. Only the leader writes it, and it is deleted with its container.
 type AssignmentRecord struct {
@@ -1610,7 +1954,7 @@ type AssignmentRecord struct {
 
 func (x *AssignmentRecord) Reset() {
 	*x = AssignmentRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[14]
+	mi := &file_homestead_v1_records_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1622,7 +1966,7 @@ func (x *AssignmentRecord) String() string {
 func (*AssignmentRecord) ProtoMessage() {}
 
 func (x *AssignmentRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[14]
+	mi := &file_homestead_v1_records_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1635,7 +1979,7 @@ func (x *AssignmentRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignmentRecord.ProtoReflect.Descriptor instead.
 func (*AssignmentRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{14}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *AssignmentRecord) GetNodes() []string {
@@ -1719,7 +2063,7 @@ type NodeIDs struct {
 
 func (x *NodeIDs) Reset() {
 	*x = NodeIDs{}
-	mi := &file_homestead_v1_records_proto_msgTypes[15]
+	mi := &file_homestead_v1_records_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1731,7 +2075,7 @@ func (x *NodeIDs) String() string {
 func (*NodeIDs) ProtoMessage() {}
 
 func (x *NodeIDs) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[15]
+	mi := &file_homestead_v1_records_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1744,7 +2088,7 @@ func (x *NodeIDs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeIDs.ProtoReflect.Descriptor instead.
 func (*NodeIDs) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{15}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *NodeIDs) GetIds() []string {
@@ -1765,7 +2109,7 @@ type DeviceNode struct {
 
 func (x *DeviceNode) Reset() {
 	*x = DeviceNode{}
-	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	mi := &file_homestead_v1_records_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1777,7 +2121,7 @@ func (x *DeviceNode) String() string {
 func (*DeviceNode) ProtoMessage() {}
 
 func (x *DeviceNode) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[16]
+	mi := &file_homestead_v1_records_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1790,7 +2134,7 @@ func (x *DeviceNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceNode.ProtoReflect.Descriptor instead.
 func (*DeviceNode) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{16}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *DeviceNode) GetPath() string {
@@ -1827,7 +2171,7 @@ type Device struct {
 
 func (x *Device) Reset() {
 	*x = Device{}
-	mi := &file_homestead_v1_records_proto_msgTypes[17]
+	mi := &file_homestead_v1_records_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1839,7 +2183,7 @@ func (x *Device) String() string {
 func (*Device) ProtoMessage() {}
 
 func (x *Device) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[17]
+	mi := &file_homestead_v1_records_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1852,7 +2196,7 @@ func (x *Device) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Device.ProtoReflect.Descriptor instead.
 func (*Device) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{17}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *Device) GetKind() DeviceKind {
@@ -1953,7 +2297,7 @@ type DeviceRecord struct {
 
 func (x *DeviceRecord) Reset() {
 	*x = DeviceRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[18]
+	mi := &file_homestead_v1_records_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1965,7 +2309,7 @@ func (x *DeviceRecord) String() string {
 func (*DeviceRecord) ProtoMessage() {}
 
 func (x *DeviceRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[18]
+	mi := &file_homestead_v1_records_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1978,7 +2322,7 @@ func (x *DeviceRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceRecord.ProtoReflect.Descriptor instead.
 func (*DeviceRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{18}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *DeviceRecord) GetName() string {
@@ -2053,7 +2397,7 @@ type EraseRecord struct {
 
 func (x *EraseRecord) Reset() {
 	*x = EraseRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[19]
+	mi := &file_homestead_v1_records_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2065,7 +2409,7 @@ func (x *EraseRecord) String() string {
 func (*EraseRecord) ProtoMessage() {}
 
 func (x *EraseRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[19]
+	mi := &file_homestead_v1_records_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2078,7 +2422,7 @@ func (x *EraseRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EraseRecord.ProtoReflect.Descriptor instead.
 func (*EraseRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{19}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *EraseRecord) GetCreated() *timestamppb.Timestamp {
@@ -2103,7 +2447,7 @@ type ShareRecord struct {
 
 func (x *ShareRecord) Reset() {
 	*x = ShareRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[20]
+	mi := &file_homestead_v1_records_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2115,7 +2459,7 @@ func (x *ShareRecord) String() string {
 func (*ShareRecord) ProtoMessage() {}
 
 func (x *ShareRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[20]
+	mi := &file_homestead_v1_records_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2128,7 +2472,7 @@ func (x *ShareRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ShareRecord.ProtoReflect.Descriptor instead.
 func (*ShareRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{20}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ShareRecord) GetName() string {
@@ -2179,7 +2523,7 @@ type ClusterFoldersRecord struct {
 
 func (x *ClusterFoldersRecord) Reset() {
 	*x = ClusterFoldersRecord{}
-	mi := &file_homestead_v1_records_proto_msgTypes[21]
+	mi := &file_homestead_v1_records_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2191,7 +2535,7 @@ func (x *ClusterFoldersRecord) String() string {
 func (*ClusterFoldersRecord) ProtoMessage() {}
 
 func (x *ClusterFoldersRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[21]
+	mi := &file_homestead_v1_records_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2204,7 +2548,7 @@ func (x *ClusterFoldersRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClusterFoldersRecord.ProtoReflect.Descriptor instead.
 func (*ClusterFoldersRecord) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{21}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ClusterFoldersRecord) GetOwner() string {
@@ -2241,7 +2585,7 @@ type Platform struct {
 
 func (x *Platform) Reset() {
 	*x = Platform{}
-	mi := &file_homestead_v1_records_proto_msgTypes[22]
+	mi := &file_homestead_v1_records_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2253,7 +2597,7 @@ func (x *Platform) String() string {
 func (*Platform) ProtoMessage() {}
 
 func (x *Platform) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[22]
+	mi := &file_homestead_v1_records_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2266,7 +2610,7 @@ func (x *Platform) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Platform.ProtoReflect.Descriptor instead.
 func (*Platform) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{22}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Platform) GetOs() string {
@@ -2302,7 +2646,7 @@ type Unplaced struct {
 
 func (x *Unplaced) Reset() {
 	*x = Unplaced{}
-	mi := &file_homestead_v1_records_proto_msgTypes[23]
+	mi := &file_homestead_v1_records_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2314,7 +2658,7 @@ func (x *Unplaced) String() string {
 func (*Unplaced) ProtoMessage() {}
 
 func (x *Unplaced) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[23]
+	mi := &file_homestead_v1_records_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2327,7 +2671,7 @@ func (x *Unplaced) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Unplaced.ProtoReflect.Descriptor instead.
 func (*Unplaced) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{23}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Unplaced) GetNodeId() string {
@@ -2362,7 +2706,7 @@ type LogLine struct {
 
 func (x *LogLine) Reset() {
 	*x = LogLine{}
-	mi := &file_homestead_v1_records_proto_msgTypes[24]
+	mi := &file_homestead_v1_records_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2374,7 +2718,7 @@ func (x *LogLine) String() string {
 func (*LogLine) ProtoMessage() {}
 
 func (x *LogLine) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[24]
+	mi := &file_homestead_v1_records_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2387,7 +2731,7 @@ func (x *LogLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogLine.ProtoReflect.Descriptor instead.
 func (*LogLine) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{24}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *LogLine) GetSource() LogSource {
@@ -2437,7 +2781,7 @@ type LogOwner struct {
 
 func (x *LogOwner) Reset() {
 	*x = LogOwner{}
-	mi := &file_homestead_v1_records_proto_msgTypes[25]
+	mi := &file_homestead_v1_records_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2449,7 +2793,7 @@ func (x *LogOwner) String() string {
 func (*LogOwner) ProtoMessage() {}
 
 func (x *LogOwner) ProtoReflect() protoreflect.Message {
-	mi := &file_homestead_v1_records_proto_msgTypes[25]
+	mi := &file_homestead_v1_records_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2462,7 +2806,7 @@ func (x *LogOwner) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LogOwner.ProtoReflect.Descriptor instead.
 func (*LogOwner) Descriptor() ([]byte, []int) {
-	return file_homestead_v1_records_proto_rawDescGZIP(), []int{25}
+	return file_homestead_v1_records_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *LogOwner) GetContainer() string {
@@ -2575,7 +2919,38 @@ const file_homestead_v1_records_proto_rawDesc = "" +
 	"\bImagePin\x12\x14\n" +
 	"\x05image\x18\x01 \x01(\tR\x05image\x12\x16\n" +
 	"\x06digest\x18\x02 \x01(\tR\x06digest\x12\x1a\n" +
-	"\bprevious\x18\x03 \x01(\tR\bprevious\"\xf6\x03\n" +
+	"\bprevious\x18\x03 \x01(\tR\bprevious\"\xf7\x01\n" +
+	"\x10ImageStateRecord\x121\n" +
+	"\x06change\x18\x01 \x01(\v2\x19.homestead.v1.ImageChangeR\x06change\x12.\n" +
+	"\x05check\x18\x02 \x01(\v2\x18.homestead.v1.ImageCheckR\x05check\x124\n" +
+	"\acreated\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\acreated\x12\x14\n" +
+	"\x05image\x18\x04 \x01(\tR\x05image\x12\x1c\n" +
+	"\tdownloads\x18\x05 \x01(\tR\tdownloads\x12\x16\n" +
+	"\x06newest\x18\x06 \x01(\tR\x06newest\"\xa3\x01\n" +
+	"\vImageChange\x125\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x1f.homestead.v1.ImageChange.StateR\x05state\x12\x14\n" +
+	"\x05error\x18\x02 \x01(\tR\x05error\"G\n" +
+	"\x05State\x12\x15\n" +
+	"\x11STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11STATE_DOWNLOADING\x10\x01\x12\x10\n" +
+	"\fSTATE_FAILED\x10\x02\"\xf5\x02\n" +
+	"\n" +
+	"ImageCheck\x12\x1c\n" +
+	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
+	"\x05image\x18\x02 \x01(\tR\x05image\x124\n" +
+	"\x05state\x18\x03 \x01(\x0e2\x1e.homestead.v1.ImageCheck.StateR\x05state\x12\x18\n" +
+	"\aversion\x18\x04 \x01(\tR\aversion\x12\x1f\n" +
+	"\vnew_version\x18\x05 \x01(\tR\n" +
+	"newVersion\x12\x14\n" +
+	"\x05error\x18\x06 \x01(\tR\x05error\x129\n" +
+	"\n" +
+	"checked_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcheckedAt\"q\n" +
+	"\x05State\x12\x15\n" +
+	"\x11STATE_UNSPECIFIED\x10\x00\x12\x11\n" +
+	"\rSTATE_CURRENT\x10\x01\x12\x1a\n" +
+	"\x16STATE_UPDATE_AVAILABLE\x10\x02\x12\x0f\n" +
+	"\vSTATE_FIXED\x10\x03\x12\x11\n" +
+	"\rSTATE_UNKNOWN\x10\x04\"\xf6\x03\n" +
 	"\x10AssignmentRecord\x12\x14\n" +
 	"\x05nodes\x18\x01 \x03(\tR\x05nodes\x124\n" +
 	"\tplatforms\x18\x02 \x03(\v2\x16.homestead.v1.PlatformR\tplatforms\x12'\n" +
@@ -2716,8 +3091,8 @@ func file_homestead_v1_records_proto_rawDescGZIP() []byte {
 	return file_homestead_v1_records_proto_rawDescData
 }
 
-var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_homestead_v1_records_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
+var file_homestead_v1_records_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_homestead_v1_records_proto_goTypes = []any{
 	(NodeState)(0),                // 0: homestead.v1.NodeState
 	(Priority)(0),                 // 1: homestead.v1.Priority
@@ -2727,67 +3102,78 @@ var file_homestead_v1_records_proto_goTypes = []any{
 	(DeviceKind)(0),               // 5: homestead.v1.DeviceKind
 	(LogSource)(0),                // 6: homestead.v1.LogSource
 	(LogMark)(0),                  // 7: homestead.v1.LogMark
-	(*Disk)(nil),                  // 8: homestead.v1.Disk
-	(*Facts)(nil),                 // 9: homestead.v1.Facts
-	(*NodeRecord)(nil),            // 10: homestead.v1.NodeRecord
-	(*PodmanCheck)(nil),           // 11: homestead.v1.PodmanCheck
-	(*SecretRecord)(nil),          // 12: homestead.v1.SecretRecord
-	(*KeyWrapRecord)(nil),         // 13: homestead.v1.KeyWrapRecord
-	(*TokenRecord)(nil),           // 14: homestead.v1.TokenRecord
-	(*SSHKeyRecord)(nil),          // 15: homestead.v1.SSHKeyRecord
-	(*SessionRecord)(nil),         // 16: homestead.v1.SessionRecord
-	(*ClusterSettings)(nil),       // 17: homestead.v1.ClusterSettings
-	(*SettingRecord)(nil),         // 18: homestead.v1.SettingRecord
-	(*Stamp)(nil),                 // 19: homestead.v1.Stamp
-	(*WorkloadRecord)(nil),        // 20: homestead.v1.WorkloadRecord
-	(*ImagePin)(nil),              // 21: homestead.v1.ImagePin
-	(*AssignmentRecord)(nil),      // 22: homestead.v1.AssignmentRecord
-	(*NodeIDs)(nil),               // 23: homestead.v1.NodeIDs
-	(*DeviceNode)(nil),            // 24: homestead.v1.DeviceNode
-	(*Device)(nil),                // 25: homestead.v1.Device
-	(*DeviceRecord)(nil),          // 26: homestead.v1.DeviceRecord
-	(*EraseRecord)(nil),           // 27: homestead.v1.EraseRecord
-	(*ShareRecord)(nil),           // 28: homestead.v1.ShareRecord
-	(*ClusterFoldersRecord)(nil),  // 29: homestead.v1.ClusterFoldersRecord
-	(*Platform)(nil),              // 30: homestead.v1.Platform
-	(*Unplaced)(nil),              // 31: homestead.v1.Unplaced
-	(*LogLine)(nil),               // 32: homestead.v1.LogLine
-	(*LogOwner)(nil),              // 33: homestead.v1.LogOwner
-	(*timestamppb.Timestamp)(nil), // 34: google.protobuf.Timestamp
+	(ImageChange_State)(0),        // 8: homestead.v1.ImageChange.State
+	(ImageCheck_State)(0),         // 9: homestead.v1.ImageCheck.State
+	(*Disk)(nil),                  // 10: homestead.v1.Disk
+	(*Facts)(nil),                 // 11: homestead.v1.Facts
+	(*NodeRecord)(nil),            // 12: homestead.v1.NodeRecord
+	(*PodmanCheck)(nil),           // 13: homestead.v1.PodmanCheck
+	(*SecretRecord)(nil),          // 14: homestead.v1.SecretRecord
+	(*KeyWrapRecord)(nil),         // 15: homestead.v1.KeyWrapRecord
+	(*TokenRecord)(nil),           // 16: homestead.v1.TokenRecord
+	(*SSHKeyRecord)(nil),          // 17: homestead.v1.SSHKeyRecord
+	(*SessionRecord)(nil),         // 18: homestead.v1.SessionRecord
+	(*ClusterSettings)(nil),       // 19: homestead.v1.ClusterSettings
+	(*SettingRecord)(nil),         // 20: homestead.v1.SettingRecord
+	(*Stamp)(nil),                 // 21: homestead.v1.Stamp
+	(*WorkloadRecord)(nil),        // 22: homestead.v1.WorkloadRecord
+	(*ImagePin)(nil),              // 23: homestead.v1.ImagePin
+	(*ImageStateRecord)(nil),      // 24: homestead.v1.ImageStateRecord
+	(*ImageChange)(nil),           // 25: homestead.v1.ImageChange
+	(*ImageCheck)(nil),            // 26: homestead.v1.ImageCheck
+	(*AssignmentRecord)(nil),      // 27: homestead.v1.AssignmentRecord
+	(*NodeIDs)(nil),               // 28: homestead.v1.NodeIDs
+	(*DeviceNode)(nil),            // 29: homestead.v1.DeviceNode
+	(*Device)(nil),                // 30: homestead.v1.Device
+	(*DeviceRecord)(nil),          // 31: homestead.v1.DeviceRecord
+	(*EraseRecord)(nil),           // 32: homestead.v1.EraseRecord
+	(*ShareRecord)(nil),           // 33: homestead.v1.ShareRecord
+	(*ClusterFoldersRecord)(nil),  // 34: homestead.v1.ClusterFoldersRecord
+	(*Platform)(nil),              // 35: homestead.v1.Platform
+	(*Unplaced)(nil),              // 36: homestead.v1.Unplaced
+	(*LogLine)(nil),               // 37: homestead.v1.LogLine
+	(*LogOwner)(nil),              // 38: homestead.v1.LogOwner
+	(*timestamppb.Timestamp)(nil), // 39: google.protobuf.Timestamp
 }
 var file_homestead_v1_records_proto_depIdxs = []int32{
-	8,  // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
+	10, // 0: homestead.v1.Facts.disks:type_name -> homestead.v1.Disk
 	3,  // 1: homestead.v1.Facts.disk_encryption:type_name -> homestead.v1.DiskEncryption
 	0,  // 2: homestead.v1.NodeRecord.state:type_name -> homestead.v1.NodeState
 	1,  // 3: homestead.v1.NodeRecord.priority:type_name -> homestead.v1.Priority
-	9,  // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
-	34, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
-	34, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
-	11, // 7: homestead.v1.NodeRecord.pending_podman:type_name -> homestead.v1.PodmanCheck
-	34, // 8: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
-	34, // 9: homestead.v1.SSHKeyRecord.created:type_name -> google.protobuf.Timestamp
-	34, // 10: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
-	34, // 11: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
-	19, // 12: homestead.v1.WorkloadRecord.restarted:type_name -> homestead.v1.Stamp
-	21, // 13: homestead.v1.WorkloadRecord.pin:type_name -> homestead.v1.ImagePin
-	30, // 14: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
-	34, // 15: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
-	34, // 16: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
-	31, // 17: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
-	26, // 18: homestead.v1.AssignmentRecord.devices:type_name -> homestead.v1.DeviceRecord
-	23, // 19: homestead.v1.AssignmentRecord.spares:type_name -> homestead.v1.NodeIDs
-	5,  // 20: homestead.v1.Device.kind:type_name -> homestead.v1.DeviceKind
-	24, // 21: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
-	34, // 22: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
-	6,  // 23: homestead.v1.LogLine.source:type_name -> homestead.v1.LogSource
-	34, // 24: homestead.v1.LogLine.time:type_name -> google.protobuf.Timestamp
-	7,  // 25: homestead.v1.LogLine.mark:type_name -> homestead.v1.LogMark
-	34, // 26: homestead.v1.LogOwner.created:type_name -> google.protobuf.Timestamp
-	27, // [27:27] is the sub-list for method output_type
-	27, // [27:27] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	11, // 4: homestead.v1.NodeRecord.facts:type_name -> homestead.v1.Facts
+	39, // 5: homestead.v1.NodeRecord.pending_since:type_name -> google.protobuf.Timestamp
+	39, // 6: homestead.v1.NodeRecord.removed_at:type_name -> google.protobuf.Timestamp
+	13, // 7: homestead.v1.NodeRecord.pending_podman:type_name -> homestead.v1.PodmanCheck
+	39, // 8: homestead.v1.TokenRecord.created:type_name -> google.protobuf.Timestamp
+	39, // 9: homestead.v1.SSHKeyRecord.created:type_name -> google.protobuf.Timestamp
+	39, // 10: homestead.v1.SessionRecord.expires:type_name -> google.protobuf.Timestamp
+	39, // 11: homestead.v1.WorkloadRecord.created:type_name -> google.protobuf.Timestamp
+	21, // 12: homestead.v1.WorkloadRecord.restarted:type_name -> homestead.v1.Stamp
+	23, // 13: homestead.v1.WorkloadRecord.pin:type_name -> homestead.v1.ImagePin
+	25, // 14: homestead.v1.ImageStateRecord.change:type_name -> homestead.v1.ImageChange
+	26, // 15: homestead.v1.ImageStateRecord.check:type_name -> homestead.v1.ImageCheck
+	39, // 16: homestead.v1.ImageStateRecord.created:type_name -> google.protobuf.Timestamp
+	8,  // 17: homestead.v1.ImageChange.state:type_name -> homestead.v1.ImageChange.State
+	9,  // 18: homestead.v1.ImageCheck.state:type_name -> homestead.v1.ImageCheck.State
+	39, // 19: homestead.v1.ImageCheck.checked_at:type_name -> google.protobuf.Timestamp
+	35, // 20: homestead.v1.AssignmentRecord.platforms:type_name -> homestead.v1.Platform
+	39, // 21: homestead.v1.AssignmentRecord.platforms_read:type_name -> google.protobuf.Timestamp
+	39, // 22: homestead.v1.AssignmentRecord.platforms_tried:type_name -> google.protobuf.Timestamp
+	36, // 23: homestead.v1.AssignmentRecord.unplaced:type_name -> homestead.v1.Unplaced
+	31, // 24: homestead.v1.AssignmentRecord.devices:type_name -> homestead.v1.DeviceRecord
+	28, // 25: homestead.v1.AssignmentRecord.spares:type_name -> homestead.v1.NodeIDs
+	5,  // 26: homestead.v1.Device.kind:type_name -> homestead.v1.DeviceKind
+	29, // 27: homestead.v1.Device.nodes:type_name -> homestead.v1.DeviceNode
+	39, // 28: homestead.v1.EraseRecord.created:type_name -> google.protobuf.Timestamp
+	6,  // 29: homestead.v1.LogLine.source:type_name -> homestead.v1.LogSource
+	39, // 30: homestead.v1.LogLine.time:type_name -> google.protobuf.Timestamp
+	7,  // 31: homestead.v1.LogLine.mark:type_name -> homestead.v1.LogMark
+	39, // 32: homestead.v1.LogOwner.created:type_name -> google.protobuf.Timestamp
+	33, // [33:33] is the sub-list for method output_type
+	33, // [33:33] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_homestead_v1_records_proto_init() }
@@ -2802,8 +3188,8 @@ func file_homestead_v1_records_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_homestead_v1_records_proto_rawDesc), len(file_homestead_v1_records_proto_rawDesc)),
-			NumEnums:      8,
-			NumMessages:   26,
+			NumEnums:      10,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

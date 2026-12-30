@@ -48,8 +48,9 @@ func (c *Core) removeOldImages(ctx context.Context, node uuid.UUID, keep, ids []
 	return resp.GetNotFound(), nil
 }
 
-// imagesCallFailed is err, of a call of node about its images, as the API's caller hears it:
-// node's own answer as it gave it, and otherwise that it doesn't answer.
+// imagesCallFailed is err, of a call of node about its images, as the API's
+// caller hears it: node's own answer as it gave it, and otherwise that it
+// doesn't answer.
 func (c *Core) imagesCallFailed(node uuid.UUID, err error) error {
 	if answer, ok := answerOf(err); ok {
 		return answer

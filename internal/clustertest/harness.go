@@ -704,8 +704,9 @@ type noGPU struct{}
 func (noGPU) Read(context.Context) (nodeinfo.GPUReading, error) { return nodeinfo.GPUReading{}, nil }
 
 // everyImage is the image registry the machines reach, but the cluster's
-// own, which each daemon reads itself: it publishes every image for Linux on both CPU types the machines
-// have (tierFacts), each image names imageFolders, and each tag, newestDigest.
+// own, which each daemon reads itself: it publishes every image for Linux on
+// both CPU types the machines have (tierFacts), each image names imageFolders,
+// and each tag, newestDigest.
 type everyImage struct{}
 
 // imageFolders are the folders every image names.

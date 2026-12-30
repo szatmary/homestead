@@ -1426,7 +1426,7 @@ func (*SecretValueLost) Descriptor() ([]byte, []int) {
 
 type OldImagesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Keep          []string               `protobuf:"bytes,1,rep,name=keep,proto3" json:"keep,omitempty"` // the images that the cluster's containers run, and those they can go back to, which aren't old
+	Keep          []string               `protobuf:"bytes,1,rep,name=keep,proto3" json:"keep,omitempty"` // the images that the cluster's containers run, can go back to, or download for an update, which aren't old
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

@@ -217,7 +217,7 @@ func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) (hlc.S
 // it wrote, in order, even when bringing the state up to date fails: the
 // records are written then.
 func (c *Core) writeAll(next func(*store.Store) ([]store.Record, error)) ([]hlc.Stamp, error) {
-	if err := c.checkLeading(); err != nil {
+	if err := c.CheckLeading(); err != nil {
 		return nil, err
 	}
 	c.writeMu.Lock()
@@ -283,9 +283,9 @@ func (c *Core) releaseFor(compacting bool) *holding {
 	return c.held.Swap(nil)
 }
 
-// checkLeading returns nil if this node leads, and ErrNoLeader or
+// CheckLeading returns nil if this node leads, and ErrNoLeader or
 // ErrNotLeader otherwise.
-func (c *Core) checkLeading() error {
+func (c *Core) CheckLeading() error {
 	leader, ok := c.Leader()
 	switch {
 	case !ok:

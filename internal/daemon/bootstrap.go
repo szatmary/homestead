@@ -184,7 +184,7 @@ func (c *Core) foundingRecords(id *nodefiles.Identity, auth authorities, fingerp
 // returns them with both CA certificates. Only the leader issues
 // certificates, with the CA keys it opens from the store (spec §9).
 func (c *Core) IssueCerts(id uuid.UUID, hostname string) (nodefiles.Certs, error) {
-	if err := c.requireMember("IssueCerts").checkLeading(); err != nil {
+	if err := c.requireMember("IssueCerts").CheckLeading(); err != nil {
 		return nodefiles.Certs{}, err
 	}
 	h := c.heldStore("IssueCerts") // a node that leads holds a store

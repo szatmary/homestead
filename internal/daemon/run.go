@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
+	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
@@ -140,7 +141,8 @@ func (c *Core) runRole(ctx context.Context) error {
 	// slow.
 	tasks, ctx := newTaskGroup(ctx)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.heartbeatClient, c.heartbeatStatus, c.cfg.Log)
-	port := c.newPortServer(ctx, c.handler(runner, h), c.enterRegistry(originLoopback))
+	images := c.imageUpdates(h)
+	port := c.newPortServer(ctx, c.handler(runner, h, images), c.enterRegistry(originLoopback))
 	// A store holder knows the loopback port's number already, and serves it
 	// before the node says it listens.
 	pulls := c.pullsListener(port.pulls)
@@ -189,6 +191,7 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("the placer", func() error { return c.runPlacer(ctx) })
 		tasks.start("recipe builds", func() error { return c.runRecipeBuilds(ctx) })
 		tasks.start("the leader's own work", func() error { return c.runLeadWork(ctx) })
+		tasks.start("the states of images", func() error { return images.Run(ctx) })
 		tasks.start("the secret store's sweep", func() error { return c.newKVSweep(h.store).run(ctx) })
 		tasks.start("the kept logs' sweep", func() error { return c.newLogSweep().run(ctx) })
 		tasks.start("the platform reader", func() error { return c.runPlatformReader(ctx) })
@@ -304,12 +307,13 @@ func (c *Core) awaitPort(ctx context.Context) error {
 // a request for that path only if it names it exactly: a path that cleans
 // to it is redirected to it, and comes back as a call of its own.
 //
-// runner is the heartbeat runner, which answers Heartbeat, and h the store
-// this node holds, or nil on a worker.
-func (c *Core) handler(runner *membership.Runner, h *holding) http.Handler {
+// runner is the heartbeat runner, which answers Heartbeat, h the store this
+// node holds, or nil on a worker, and images what the API updates the
+// containers' images with.
+func (c *Core) handler(runner *membership.Runner, h *holding, images *api.ImageUpdates) http.Handler {
 	publicMux := http.NewServeMux()
 	c.joins.Mount(publicMux)
-	c.mountAPI(publicMux, h)
+	c.mountAPI(publicMux, h, images)
 	publicMux.Handle("/v2/", c.enterRegistry(originPublic))
 	publicMux.Handle("/", webPage)
 
@@ -509,8 +513,9 @@ func (r *workRun) stop() {
 
 // storePeerService is PeerService as a node that holds a store serves it:
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
-// Members, SecretValue, Leave, MoveClusterFoldersOff, and IssueSetupCode; Log and
-// KeepLog; BuildImage; OldImages, RemoveOldImages, PullImage and ImageDigests; GitSSH; and RecipePushed.
+// Members, SecretValue, Leave, MoveClusterFoldersOff, and IssueSetupCode; Log
+// and KeepLog; BuildImage; OldImages, RemoveOldImages, PullImage and
+// ImageDigests; GitSSH; and RecipePushed.
 type storePeerService struct {
 	peerLogs
 	peerBuilds
@@ -630,10 +635,10 @@ func (c *Core) selfStatus() membership.Status {
 // until ctx ends. It wakes housekeeping after each change to a node record
 // or a key wrap; the placer after each change to a workload, node,
 // assignment or device record; and the feed of the services' Cluster
-// folders after each change to a workload, node, assignment, cluster-folders or
-// erase record (wakeClusterFoldersFeed). A record it cannot take
-// in is an error: the node's member view, keyring, or probation period would
-// no longer match its store.
+// folders after each change to a workload, node, assignment, cluster-folders,
+// erase or image-state record (wakeClusterFoldersFeed). A record it cannot
+// take in is an error: the node's member view, keyring, or probation period
+// would no longer match its store.
 func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error {
 	for {
 		select {
@@ -658,7 +663,7 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 				c.wakeClusterFoldersFeed()
 			case store.KindDevice:
 				c.wakePlacer()
-			case store.KindClusterFolders, store.KindErase:
+			case store.KindClusterFolders, store.KindErase, store.KindImageState:
 				c.wakeClusterFoldersFeed()
 			}
 		}

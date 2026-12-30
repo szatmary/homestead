@@ -713,7 +713,7 @@ export const SecretValueLostSchema: GenMessage<SecretValueLost> = /*@__PURE__*/
  */
 export type OldImagesRequest = Message<"homestead.v1.OldImagesRequest"> & {
   /**
-   * the images that the cluster's containers run, and those they can go back to, which aren't old
+   * the images that the cluster's containers run, can go back to, or download for an update, which aren't old
    *
    * @generated from field: repeated string keep = 1;
    */

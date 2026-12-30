@@ -77,10 +77,10 @@ message SetClusterFoldersRequest {
   repeated ServicesClusterFolder folders = 2; // each (container, path) once
   repeated ServicesErased erased = 3; // each (container, created) once
   // The images of the cluster's registry that a container runs by their
-  // digest, or can go back to: the services in charge of the registry's
-  // folder keep each, though no tag names it. As the services take charge of
-  // the folder by this call alone, they never sweep the registry without
-  // knowing them.
+  // digest, can go back to, or downloads for an update: the services in
+  // charge of the registry's folder keep each, though no tag names it. As the
+  // services take charge of the folder by this call alone, they never sweep
+  // the registry without knowing them.
   repeated ServicesPinnedImage pinned_images = 4;
 }
 

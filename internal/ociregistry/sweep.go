@@ -9,7 +9,7 @@ import (
 )
 
 // Pinned is an image that a sweep keeps, though no tag names it: one a
-// container runs by its digest, or can go back to.
+// container runs by its digest, can go back to, or downloads for an update.
 type Pinned struct {
 	Repository string // as CheckName takes it
 	Digest     string // of its manifest or index, as CheckDigest takes it

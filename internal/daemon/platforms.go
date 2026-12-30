@@ -5,15 +5,14 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/api"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
 )
 
@@ -48,10 +47,6 @@ const (
 	// platformsRetry is how long after a read that failed an image is read
 	// again (spec §5.3).
 	platformsRetry = 10 * time.Minute
-	// maxPlatformsError is the most bytes of an assignment record's
-	// platforms_error: a registry's answer, which the error may hold, can be
-	// any length, and the record at most 64 KiB.
-	maxPlatformsError = 1 << 10
 )
 
 // platformsRead is a finished read of an image's platforms.
@@ -175,7 +170,7 @@ func (c *Core) runPlatformReader(ctx context.Context) error {
 // any image is wanted (placeAll). A read that ctx ends is no answer from the
 // registry, and is handed to no pass.
 func (c *Core) readWantedPlatforms(ctx context.Context) {
-	for ctx.Err() == nil && c.checkLeading() == nil {
+	for ctx.Err() == nil && c.CheckLeading() == nil {
 		image, ok := c.platformReads.next()
 		if !ok {
 			return
@@ -246,26 +241,9 @@ func nextPlatforms(image string, current *pb.AssignmentRecord, read *platformsRe
 	if current.GetPlatformsImage() == image {
 		rec.Platforms, rec.PlatformsRead = current.GetPlatforms(), current.GetPlatformsRead()
 	}
-	rec.PlatformsError = platformsError(image, read.err)
+	// A registry's answer, which the error may hold, can be anything.
+	rec.PlatformsError = records.Text(fmt.Sprintf("can't read the image's platforms from %s: %v", registry.Host(image), read.err))
 	return rec
-}
-
-// platformsError returns the platforms_error of a read of image that failed
-// with err. A registry's answer, which err may hold, can be anything, so it
-// is made valid UTF-8, which a protobuf string must be, each bad sequence
-// replaced by U+FFFD, and cut to at most maxPlatformsError bytes, at the
-// start of a character: a record that did not marshal, or was too large,
-// would stop every pass at its container.
-func platformsError(image string, err error) string {
-	msg := strings.ToValidUTF8(fmt.Sprintf("can't read the image's platforms from %s: %v", registry.Host(image), err), "\uFFFD")
-	if len(msg) <= maxPlatformsError {
-		return msg
-	}
-	cut := maxPlatformsError
-	for !utf8.RuneStart(msg[cut]) {
-		cut--
-	}
-	return msg[:cut]
 }
 
 // platformsFrom returns the platforms of an assignment record as Place takes

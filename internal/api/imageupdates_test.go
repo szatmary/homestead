@@ -11,9 +11,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/membership"
@@ -34,6 +38,8 @@ type imagesFake struct {
 	copies    map[uuid.UUID]map[string][]string // the digests of each container's image
 	away      map[uuid.UUID]error               // why a node doesn't answer
 	pulls     []string                          // the downloads begun, as "node reference"
+	// asked is called as a tag's digest is read, unless nil.
+	asked func()
 	// download is what a download does; it works at once if nil.
 	download func(ctx context.Context, node uuid.UUID) error
 }
@@ -59,6 +65,9 @@ func (f *imagesFake) Digest(_ context.Context, image string) (string, error) {
 	ref, err := f.read("digest", image)
 	if err != nil {
 		return "", err
+	}
+	if f.asked != nil {
+		f.asked()
 	}
 	if f.tags[ref] == "" {
 		return "", fmt.Errorf("%s: %w", image, registry.ErrNotFound)
@@ -450,23 +459,20 @@ func TestAFailedDownloadChangesNothing(t *testing.T) {
 	}
 }
 
-// What is done to a container while its image downloads holds: a file of
-// another image is pinned to nothing, any other edit stays beside the pin, and
-// a container removed, or made anew, isn't changed.
+// What is done to a container while its image downloads holds. An edit that
+// keeps the image stays beside the pin. A file of another image, and a
+// container removed, or made anew, end the download: nothing is pinned, or
+// shown of it, and another update can begin at once.
 func TestAChangeDuringAnUpdate(t *testing.T) {
-	during := func(t *testing.T, do func(u *updatesFixture)) *updatesFixture {
-		u := newUpdatesFixture(t)
-		begun, finish := u.held()
+	begin := func(t *testing.T) (u *updatesFixture, begun <-chan uuid.UUID, finish chan<- error) {
+		u = newUpdatesFixture(t)
+		begun, finish = u.held()
 		if _, err := u.update("app1"); err != nil {
 			t.Fatal(err)
 		}
 		<-begun
 		<-begun
-		do(u)
-		finish <- nil
-		finish <- nil
-		u.n.work.Wait()
-		return u
+		return u, begun, finish
 	}
 	edit := func(u *updatesFixture, file string) {
 		t.Helper()
@@ -481,42 +487,70 @@ func TestAChangeDuringAnUpdate(t *testing.T) {
 		}
 	}
 	t.Run("another image", func(t *testing.T) {
-		u := during(t, func(u *updatesFixture) { edit(u, "[Container]\nImage="+appImage+":other\n") })
-		u.wantFailed("its file names another image")
+		u, _, _ := begin(t)
+		edit(u, "[Container]\nImage="+appImage+":other\n")
+		u.n.work.Wait() // the download ends by itself
+		u.wantImage("", "")
+		if c := u.shown("app1").GetImageChange(); c != nil {
+			t.Errorf("app1 shows the change %v, of its old image", c)
+		}
 	})
 	t.Run("another edit", func(t *testing.T) {
+		u, _, finish := begin(t)
 		edited := appFile + "Environment=GREETING=hello\n"
-		u := during(t, func(u *updatesFixture) { edit(u, edited) })
+		edit(u, edited)
+		finish <- nil
+		finish <- nil
+		u.n.work.Wait()
 		u.wantImage(sha("2"), sha("1"))
 		if got := u.shown("app1").GetFile(); got != edited {
 			t.Errorf("the file is %q, want the edit's", got)
 		}
 	})
 	t.Run("made anew", func(t *testing.T) {
-		u := during(t, func(u *updatesFixture) {
-			remove(u)
-			u.n.clk.Advance(1)
-			create(t, u.s, "app1", appFile)
-		})
-		u.wantImage("", "")
-		if c := u.shown("app1").GetImageChange(); c != nil {
-			t.Errorf("the new container shows the old one's change, %v", c)
-		}
-	})
-	t.Run("removed", func(t *testing.T) {
-		u := during(t, remove)
-		if ws := list(t, u.s).GetWorkloads(); len(ws) > 0 {
-			t.Errorf("the containers = %v, want none", ws)
-		}
-	})
-	t.Run("moved", func(t *testing.T) {
+		// The new container's update begins, and works, before the old one's
+		// downloads end.
 		u := newUpdatesFixture(t)
-		begun, finish := u.held()
+		begun, end := make(chan bool, 2), make(chan struct{})
+		u.f.download = func(context.Context, uuid.UUID) error {
+			begun <- true
+			<-end
+			return nil
+		}
 		if _, err := u.update("app1"); err != nil {
 			t.Fatal(err)
 		}
 		<-begun
 		<-begun
+		remove(u)
+		u.n.clk.Advance(1)
+		create(t, u.s, "app1", appFile)
+		if c := u.shown("app1").GetImageChange(); c != nil {
+			t.Errorf("the new container shows the old one's change, %v", c)
+		}
+		u.f.mu.Lock()
+		u.f.download, u.f.tags[appImage+":latest"] = nil, sha("3")
+		u.f.mu.Unlock()
+		if _, err := u.update("app1"); err != nil {
+			t.Fatal(err)
+		}
+		for u.record("app1").PreviousImage() == "" {
+			time.Sleep(time.Millisecond)
+		}
+		close(end)
+		u.n.work.Wait()
+		u.wantImage(sha("3"), sha("1"))
+	})
+	t.Run("removed", func(t *testing.T) {
+		u, _, _ := begin(t)
+		remove(u)
+		u.n.work.Wait()
+		if ws := list(t, u.s).GetWorkloads(); len(ws) > 0 {
+			t.Errorf("the containers = %v, want none", ws)
+		}
+	})
+	t.Run("a node back", func(t *testing.T) {
+		u, begun, finish := begin(t)
 		u.n.hear(u.c, membership.Report{})
 		finish <- nil
 		finish <- nil
@@ -552,24 +586,121 @@ func TestGoBack(t *testing.T) {
 	u.wantImage(sha("2"), sha("1"))
 }
 
-// An update ends as its node stops leading, and changes nothing: what the
-// node knew of it, it no longer shows.
+// An update ends as its node stops leading, and changes nothing. The node that
+// leads next finds that it was interrupted, and one that it makes itself isn't.
 func TestLosingTheLeadStopsAnUpdate(t *testing.T) {
 	u := newUpdatesFixture(t)
-	begun, _ := u.held()
+	begun, finish := u.held()
 	if _, err := u.update("app1"); err != nil {
 		t.Fatal(err)
 	}
 	<-begun
 	<-begun
+	settle := func() {
+		t.Helper()
+		if err := u.n.updates.settle(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	settle()
+	if c := u.shown("app1").GetImageChange(); c.GetState() != pb.ImageChange_STATE_DOWNLOADING {
+		t.Errorf("the leader's own update is %v, want it under way", c)
+	}
 	u.n.lose()
 	u.n.work.Wait()
-	u.wantImage("", "")
-	if c := u.shown("app1").GetImageChange(); c != nil {
-		t.Errorf("a node that doesn't lead shows the change %v", c)
+	if c := u.shown("app1").GetImageChange(); c.GetState() != pb.ImageChange_STATE_DOWNLOADING {
+		t.Errorf("before another node leads, the update is %v, want it as it was", c)
 	}
-	if n := len(u.n.updates.failed) + len(u.n.updates.underWay); n > 0 {
-		t.Errorf("%d updates failed, or are under way, want none", n)
+	u.n.lead()
+	u.n.updates = newTestUpdates(u.n) // another node's
+	u.s.updates = u.n.updates
+	settle()
+	u.wantFailed("interrupted")
+	if _, err := u.update("app1"); err != nil {
+		t.Fatal(err)
+	}
+	finish <- nil
+	finish <- nil
+	u.n.work.Wait()
+	u.wantImage(sha("2"), sha("1"))
+}
+
+// states returns the image-state records in the store, whether they count or
+// not.
+func (u *updatesFixture) states() []records.ImageState {
+	u.t.Helper()
+	states, err := records.ImageStates(u.n.st)
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	return states
+}
+
+// While its node leads, Run deletes the state of an image as its container is
+// removed, or comes to name another image, and leaves every other.
+func TestTheStateOfAnImageGoesWithItsContainer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		u := newUpdatesFixture(t)
+		create(t, u.s, "app2", appFile)
+		create(t, u.s, "app3", appFile)
+		u.checked("app1")
+		ctx, cancel := context.WithCancel(t.Context())
+		ended := make(chan error, 1)
+		go func() { ended <- u.n.updates.Run(ctx) }()
+		names := func(want ...string) {
+			t.Helper()
+			synctest.Wait()
+			var got []string
+			for _, s := range u.states() {
+				got = append(got, s.Name)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("the states are of %q, want %q", got, want)
+			}
+		}
+		writes := u.n.writesMade()
+		names("app1", "app2", "app3")
+		if n := u.n.writesMade() - writes; n > 0 {
+			t.Errorf("Run made %d writes with nothing to write", n)
+		}
+		if err := u.n.Delete(records.WorkloadKey("app1")); err != nil {
+			t.Fatal(err)
+		}
+		names("app2", "app3")
+		if _, err := u.s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "app2", Version: u.record("app2").Version(), Source: fileSource("[Container]\nImage=" + appImage + ":other\n")}); err != nil {
+			t.Fatal(err)
+		}
+		names("app3")
+		cancel()
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// A node that doesn't lead refuses what the leader alone can answer, with the
+// error of a write, though the call was sent to it as the leader; and a check
+// whose node loses the lead meanwhile stores nothing, and says so.
+func TestOnlyTheLeaderChecksImages(t *testing.T) {
+	u := newUpdatesFixture(t)
+	u.f.asked = u.n.lose
+	if _, err := u.images.Check(t.Context(), &pb.ImagesServiceCheckRequest{}); !errors.Is(err, errNotLeading) {
+		t.Errorf("a check whose node lost the lead = %v, want the error of a write", err)
+	}
+	if states := u.states(); len(states) > 0 {
+		t.Errorf("a check whose node lost the lead stored %v", states)
+	}
+	u.f.reads = nil
+	_, check := u.images.Check(t.Context(), &pb.ImagesServiceCheckRequest{})
+	_, list := u.images.ListOld(t.Context(), &pb.ImagesServiceListOldRequest{})
+	_, remove := u.images.RemoveOld(t.Context(), &pb.ImagesServiceRemoveOldRequest{NodeId: u.b.String(), Ids: []string{"a"}})
+	for call, err := range map[string]error{"Check": check, "ListOld": list, "RemoveOld": remove} {
+		if !errors.Is(err, errNotLeading) {
+			t.Errorf("%s on a node that doesn't lead = %v, want the error of a write", call, err)
+		}
+	}
+	if len(u.f.reads) > 0 {
+		t.Errorf("a node that doesn't lead reads %q", u.f.reads)
 	}
 }
 
@@ -685,18 +816,28 @@ func TestCheckOfAPinnedContainer(t *testing.T) {
 	u.wantCheck("app1", pb.ImageCheck_STATE_UPDATE_AVAILABLE, "")
 }
 
-// The leader shows what its last check found with each container, until the
-// container's image changes, by an update or a file; and a check whose caller
-// goes away finds nothing.
+// Every node shows what the last check found of each container, which one write
+// stored, until the container's image changes; a check whose caller goes away
+// finds nothing. An update that works leaves its container current, as the
+// registry said when it was asked, at the version a check read; a GoBack, and
+// a file of another image, leave nothing.
 func TestTheLastCheckIsShown(t *testing.T) {
 	u := newUpdatesFixture(t)
+	u.f.versions[appImage+"@"+sha("2")] = "2.0"
+	create(t, u.s, "app2", appFile)
 	if c := u.shown("app1").GetImageCheck(); c != nil {
 		t.Errorf("before any check, app1 shows %v", c)
 	}
+	writes := u.n.writesMade()
 	u.checked("app1")
-	if c := u.shown("app1").GetImageCheck(); c.GetState() != pb.ImageCheck_STATE_UPDATE_AVAILABLE {
+	if n := u.n.writesMade() - writes; n != 1 {
+		t.Errorf("a check of two containers made %d writes, want 1", n)
+	}
+	u.n.lose() // a follower's store has it too
+	if c := u.shown("app1").GetImageCheck(); c.GetState() != pb.ImageCheck_STATE_UPDATE_AVAILABLE || c.GetNewVersion() != "2.0" {
 		t.Errorf("app1 shows %v, want the check's UPDATE_AVAILABLE", c)
 	}
+	u.n.lead()
 	stopped, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := u.images.Check(stopped, &pb.ImagesServiceCheckRequest{}); connect.CodeOf(err) != connect.CodeCanceled {
@@ -705,13 +846,35 @@ func TestTheLastCheckIsShown(t *testing.T) {
 	if u.shown("app1").GetImageCheck() == nil {
 		t.Error("a check that was stopped took away the last one's result")
 	}
+
+	u.n.clk.Advance(time.Second)
+	read := u.n.clk.Now()
+	begun, finish := u.held()
 	if _, err := u.update("app1"); err != nil {
+		t.Fatal(err)
+	}
+	<-begun
+	<-begun
+	if c := u.shown("app1").GetImageCheck(); c.GetState() != pb.ImageCheck_STATE_UPDATE_AVAILABLE {
+		t.Errorf("during the update, app1 shows %v, want the last check's", c)
+	}
+	u.n.clk.Advance(time.Second)
+	finish <- nil
+	finish <- nil
+	u.n.work.Wait()
+	want := &pb.ImageCheck{Container: "app1", Image: appImage + ":latest", State: pb.ImageCheck_STATE_CURRENT, Version: "2.0", CheckedAt: timestamppb.New(read)}
+	if c := u.shown("app1").GetImageCheck(); !proto.Equal(c, want) {
+		t.Errorf("once updated, app1 shows %v, want %v", c, want)
+	}
+	u.f.download = nil
+	if _, err := u.goBack("app1"); err != nil {
 		t.Fatal(err)
 	}
 	u.n.work.Wait()
 	if c := u.shown("app1").GetImageCheck(); c != nil {
-		t.Errorf("once updated, app1 shows %v, want no check", c)
+		t.Errorf("once back, app1 shows %v, want no check", c)
 	}
+
 	u.checked("app1")
 	if _, err := u.s.Update(t.Context(), &pb.WorkloadsServiceUpdateRequest{Name: "app1", Version: u.shown("app1").GetVersion(), Source: fileSource("[Container]\nImage=" + appImage + ":other\n")}); err != nil {
 		t.Fatal(err)
@@ -721,9 +884,47 @@ func TestTheLastCheckIsShown(t *testing.T) {
 	}
 }
 
-func newTestUpdates(n *fakeNode) *imageUpdates {
-	return newImageUpdates(Config{
-		Node: n, Images: n.images, ImageDigests: n.images.digestsOn, PullImage: n.images.pull,
+// An update knows no version of an image that no check read, and doesn't call
+// its container current once a check found a newer image during its download.
+func TestTheCheckAnUpdateLeaves(t *testing.T) {
+	u := newUpdatesFixture(t)
+	begun, finish := u.held()
+	update := func(during func()) *pb.ImageCheck {
+		t.Helper()
+		if _, err := u.update("app1"); err != nil {
+			t.Fatal(err)
+		}
+		<-begun
+		<-begun
+		during()
+		finish <- nil
+		finish <- nil
+		u.n.work.Wait()
+		return u.shown("app1").GetImageCheck()
+	}
+	if c := update(func() {}); c.GetState() != pb.ImageCheck_STATE_CURRENT || c.GetVersion() != "" {
+		t.Errorf("an update with no check before it leaves %v, want CURRENT with no version", c)
+	}
+	u.f.tags[appImage+":latest"] = sha("3")
+	u.f.versions[appImage+"@"+sha("3")] = "3.0"
+	u.checked("app1")
+	u.f.tags[appImage+":latest"] = sha("4")
+	if c := update(func() {}); c.GetState() != pb.ImageCheck_STATE_CURRENT || c.GetVersion() != "" {
+		t.Errorf("an update to another image than the check's leaves %v, want CURRENT with no version", c)
+	}
+	u.f.tags[appImage+":latest"] = sha("5")
+	if c := update(func() {
+		u.n.clk.Advance(time.Second)
+		u.f.tags[appImage+":latest"] = sha("6")
+		u.checked("app1")
+	}); c != nil {
+		t.Errorf("an update that a check overtook leaves %v, want none", c)
+	}
+}
+
+func newTestUpdates(n *fakeNode) *ImageUpdates {
+	return &ImageUpdates{
+		Node: n, Registry: n.images, Digests: n.images.digestsOn, Pull: n.images.pull,
 		Errors: Errors{NotLeader: errNotLeading, NoLeader: errNoneLeads}, Log: slog.New(slog.DiscardHandler),
-	})
+	}
 }

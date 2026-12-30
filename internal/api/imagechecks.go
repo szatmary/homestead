@@ -3,6 +3,7 @@ package api
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/store"
 )
 
 // nodeImagesLimit is how long a node's answer about its images is waited for:
@@ -59,30 +61,34 @@ func readEach[K comparable, V any](ctx context.Context, keys []K, read func(cont
 
 // nodeDigests asks n for the digests of its containers' images, for
 // nodeImagesLimit.
-func (u *imageUpdates) nodeDigests(ctx context.Context, n copyNode) (map[string][]string, error) {
+func (u *ImageUpdates) nodeDigests(ctx context.Context, n copyNode) (map[string][]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, nodeImagesLimit)
 	defer cancel()
-	return u.digests(ctx, n.id)
+	return u.Digests(ctx, n.id)
 }
 
 // imageAt is the image of a digest, in the repository of image, a canonical
 // reference.
 type imageAt struct{ image, digest string }
 
-func (u *imageUpdates) versionAt(ctx context.Context, i imageAt) (string, error) {
+func (u *ImageUpdates) versionAt(ctx context.Context, i imageAt) (string, error) {
 	ref, err := registry.WithDigest(i.image, i.digest)
 	if err != nil {
 		return "", err
 	}
-	return u.registry.Version(ctx, ref)
+	return u.Registry.Version(ctx, ref)
 }
 
 // check finds which containers have a newer image, as ImagesService.Check
-// states, and keeps what it found, for states. It needs no caller. It asks
-// every registry and every node at once, and each once for one image,
-// however the files write it.
-func (u *imageUpdates) check(ctx context.Context) ([]*pb.ImageCheck, error) {
-	ws, err := records.Workloads(u.node.Store())
+// states, and stores what it found, with the containers whose image is still
+// the one it looked at, in one write. It needs no caller. It asks every
+// registry and every node at once, and each once for one image, however the
+// files write it. A node that doesn't lead finds and stores nothing.
+func (u *ImageUpdates) check(ctx context.Context) ([]*pb.ImageCheck, error) {
+	if err := u.Node.CheckLeading(); err != nil {
+		return nil, err
+	}
+	ws, err := records.Workloads(u.Node.Store())
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +112,7 @@ func (u *imageUpdates) check(ctx context.Context) ([]*pb.ImageCheck, error) {
 	var onNodes map[copyNode]answer[map[string][]string]
 	var wg sync.WaitGroup
 	wg.Go(func() { onNodes = readEach(ctx, nodes, u.nodeDigests) })
-	newest := readEach(ctx, tags, u.registry.Digest)
+	newest := readEach(ctx, tags, u.Registry.Digest)
 	wg.Wait()
 
 	found := make([]finding, len(ws))
@@ -130,27 +136,48 @@ func (u *imageUpdates) check(ctx context.Context) ([]*pb.ImageCheck, error) {
 		return nil, connect.NewError(connect.CodeCanceled, "the check was stopped").WithCause(err)
 	}
 
-	at := timestamppb.New(u.node.Clock().Now())
+	at := timestamppb.New(u.Node.Clock().Now())
 	checks := make([]*pb.ImageCheck, len(ws))
-	kept := map[string]containerCheck{}
 	for i, w := range ws {
 		f := found[i]
-		c := &pb.ImageCheck{Container: w.Name, Image: w.Image, State: f.state, Error: f.reason, CheckedAt: at}
+		c := &pb.ImageCheck{Container: w.Name, Image: w.Image, State: f.state, Error: records.Text(f.reason), CheckedAt: at}
 		if f.state == pb.ImageCheck_STATE_UPDATE_AVAILABLE {
 			was, is := version[imageAt{refs[w.Name], f.runs}], version[imageAt{refs[w.Name], f.newest}]
-			c.Version, c.NewVersion = was.value, is.value
+			c.Version, c.NewVersion = records.Text(was.value), records.Text(is.value)
 			for _, v := range []answer[string]{was, is} {
 				if v.err != nil {
-					c.Error = "a version: " + words(v.err)
+					c.Error = records.Text("a version: " + words(v.err))
 				}
 			}
 		}
 		checks[i] = c
-		kept[w.Name] = containerCheck{of: imageNow(w), check: c}
 	}
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	u.checks = kept
+	_, err = u.Node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
+		var recs []store.Record
+		for i, w := range ws {
+			now, err := same(st, w)
+			if errors.Is(err, errReplaced) || err == nil && now.RunImage() != w.RunImage() {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			state, err := records.ImageStateOf(st, now)
+			if err != nil {
+				return nil, err
+			}
+			state.Rec.Check, state.Rec.Newest = checks[i], newest[refs[w.Name]].value
+			rec, err := state.Record()
+			if err != nil {
+				return nil, err
+			}
+			recs = append(recs, rec)
+		}
+		return recs, nil
+	})
+	if err != nil {
+		return nil, err
+	}
 	return checks, nil
 }
 

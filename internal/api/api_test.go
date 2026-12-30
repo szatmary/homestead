@@ -88,8 +88,8 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 		"/homestead.v1.WorkloadsService/FieldsFromFile": read,
 		"/homestead.v1.WorkloadsService/FileFromFields": read,
 		"/homestead.v1.WorkloadsService/ImageFolders":   {Access: AccessWrite},
-		"/homestead.v1.WorkloadsService/List":           {Access: AccessRead, LeaderKnows: true},
-		"/homestead.v1.WorkloadsService/Watch":          {Access: AccessRead, LeaderKnows: true},
+		"/homestead.v1.WorkloadsService/List":           read,
+		"/homestead.v1.WorkloadsService/Watch":          read,
 		"/homestead.v1.WorkloadsService/Logs":           read,
 	}
 	defined := map[string]bool{}
@@ -241,43 +241,6 @@ func TestStoreHolderForwardsOnlyWrites(t *testing.T) {
 		t.Fatalf("of a read and a write, the node served %d and forwarded %d; want one each", served, forwarded)
 	}
 }
-
-// A node that doesn't lead forwards a call the leader knows more of while it
-// knows the leader, and serves it itself otherwise; the leader serves it.
-func TestTheLeaderAnswersWhatItKnowsMoreOf(t *testing.T) {
-	leader := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "the leader's") }))
-	t.Cleanup(leader.Close)
-	known := leaderAt{holds: true, client: leader.Client(), url: leader.URL}
-	for what, c := range map[string]struct {
-		cluster Cluster
-		want    string
-	}{
-		"a follower":                    {known, "the leader's"},
-		"a follower that knows no lead": {noLeader{known}, "its own"},
-		"the leader":                    {leads{known}, "its own"},
-	} {
-		node := Forwarder(c.cluster, slog.New(slog.DiscardHandler), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "its own") }))
-		for _, procedure := range []string{pbconnect.WorkloadsServiceListProcedure, pbconnect.WorkloadsServiceWatchProcedure} {
-			req := httptest.NewRequest(http.MethodPost, procedure, nil)
-			req.RemoteAddr = "192.0.2.7:40000"
-			resp := httptest.NewRecorder()
-			node.ServeHTTP(resp, req)
-			if got := resp.Body.String(); got != c.want {
-				t.Errorf("%s answers %s with %s answer, want %s", what, procedure, got, c.want)
-			}
-		}
-	}
-}
-
-// noLeader is a node that knows no leader, and leads is the leader.
-type (
-	noLeader struct{ leaderAt }
-	leads    struct{ leaderAt }
-)
-
-func (noLeader) LeaderClient() (*http.Client, string, bool) { return nil, "", false }
-func (leads) IsLeader() bool                                { return true }
-func (leads) LeaderClient() (*http.Client, string, bool)    { return nil, "", false }
 
 // The address a caller's attempts are counted by is its IP address without
 // the port: an IPv4 address as it is, and an IPv6 address as its /64, which

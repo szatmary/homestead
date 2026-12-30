@@ -77,7 +77,7 @@ type fakeNode struct {
 	report   membership.Report
 
 	images  *imagesFake
-	updates *imageUpdates   // which every service of the node shares
+	updates *ImageUpdates   // which every service of the node shares
 	work    sync.WaitGroup  // what WhileLeading runs
 	leading context.Context // ends as the node stops leading, by lose
 	lose    context.CancelFunc
@@ -93,7 +93,7 @@ func newFakeNode(t *testing.T) *fakeNode {
 	id, clk := uuid.New(), clock.NewFake(start)
 	n := &fakeNode{id: id, st: st, stamp: hlc.New(id, clk, hlc.Stamp{}), clk: clk, kv: map[string][]byte{}, images: newImagesFake()}
 	n.updates = newTestUpdates(n)
-	n.leading, n.lose = context.WithCancel(context.Background())
+	n.lead()
 	t.Cleanup(func() {
 		n.lose()
 		n.work.Wait()
@@ -125,12 +125,14 @@ func (n *fakeNode) IsLeader() bool            { return n.leading.Err() == nil }
 func (n *fakeNode) Leader() (uuid.UUID, bool) { return n.id, true }
 func (n *fakeNode) Eligible() bool            { return true }
 
-// LeaderClient knows another leader once this node leads no more.
-func (n *fakeNode) LeaderClient() (*http.Client, string, bool) {
-	if n.IsLeader() {
-		return nil, "", false
+// lead has the node lead, until lose.
+func (n *fakeNode) lead() { n.leading, n.lose = context.WithCancel(context.Background()) }
+
+func (n *fakeNode) CheckLeading() error {
+	if !n.IsLeader() {
+		return errNotLeading
 	}
-	return http.DefaultClient, "https://node-b.example.com", true
+	return nil
 }
 
 func (n *fakeNode) WhileLeading(work func(context.Context)) error {
@@ -1346,30 +1348,23 @@ func TestWatchSendsOnWorkloadWrite(t *testing.T) {
 		t.Fatalf("the view after the assignment = %v, want a row for this node", v)
 	}
 
+	// So does what the leader stores of its image.
+	stored, _, _ := records.WorkloadNamed(n.st, "hello")
+	if err := n.updates.write(stored, func(_ records.Workload, state *pb.ImageStateRecord) (*pb.ImagePin, error) {
+		state.Change = &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: "no space left"}
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if v := receive(); v.GetWorkloads()[0].GetImageChange().GetError() != "no space left" {
+		t.Fatalf("the view after an update failed = %v, want it to say so", v)
+	}
+
 	// A change of a node's state is seen at the next tick.
 	n.setReport(membership.Report{Workloads: []workload.Status{{Name: "hello", State: workload.StateRunning, RunningSince: start}}})
 	n.clk.Advance(membership.Interval)
 	if v := receive(); v.GetWorkloads()[0].GetNodes()[0].GetState() != pb.WorkloadState_WORKLOAD_STATE_RUNNING {
 		t.Fatalf("the view after the node reported = %v, want hello running on this node", v)
-	}
-}
-
-// Watch ends, with no error, once another node leads.
-func TestWatchEndsOnceAnotherNodeLeads(t *testing.T) {
-	n := newFakeNode(t)
-	client, _ := serve(t, n)
-	stream, err := client.Watch(t.Context(), &pb.WorkloadsServiceWatchRequest{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stream.Close()
-	if _, err := stream.Receive(); err != nil {
-		t.Fatal(err)
-	}
-	n.lose()
-	n.clk.Advance(membership.Interval)
-	if m, err := stream.Receive(); !errors.Is(err, io.EOF) {
-		t.Errorf("once another node leads, Watch gives %v, %v; want its end", m, err)
 	}
 }
 

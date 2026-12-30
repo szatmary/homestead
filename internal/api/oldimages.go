@@ -18,6 +18,9 @@ import (
 // ListOld asks every connected node for its old images at once, and reads
 // the registry's, as public.proto states.
 func (s imagesService) ListOld(ctx context.Context, _ *pb.ImagesServiceListOldRequest) (*pb.ImagesServiceListOldResponse, error) {
+	if err := s.node.CheckLeading(); err != nil {
+		return nil, err
+	}
 	keep, err := s.keptImages()
 	if err != nil {
 		return nil, err
@@ -60,22 +63,22 @@ func (s imagesService) ListOld(ctx context.Context, _ *pb.ImagesServiceListOldRe
 	return resp, nil
 }
 
-// keptImages returns the images the nodes keep for the containers, by their
-// canonical references (registry.Canonical), sorted: the one each runs, and
-// the one it can go back to. The tag in the file of a container that an
-// update pinned isn't one: on a node, it goes on naming the image from before
-// the first update. The image an update under way downloads is one, which
-// nothing runs until every node has it.
+// keptImages returns the images the nodes keep for the containers
+// (records.KeptImages), by their canonical references (registry.Canonical),
+// sorted.
 func (s imagesService) keptImages() ([]string, error) {
-	// Read before the records, as one that ends in between is in them.
-	downloads := s.updates.downloads()
+	// Read before the containers: an update that ends in between is in them.
+	states, err := records.ImageStates(s.node.Store())
+	if err != nil {
+		return nil, err
+	}
 	all, err := records.Workloads(s.node.Store())
 	if err != nil {
 		return nil, err
 	}
 	var kept []string
 	for _, w := range all {
-		refs, err := canonicalImages(w, w.RunImage(), w.PreviousImage(), downloads[w.Name])
+		refs, err := canonicalImages(w, records.KeptImages(w, states)...)
 		if err != nil {
 			return nil, err
 		}
@@ -109,6 +112,9 @@ func words(err error) string {
 // RemoveOld has the node a request names delete old images, as public.proto
 // states.
 func (s imagesService) RemoveOld(ctx context.Context, req *pb.ImagesServiceRemoveOldRequest) (*pb.ImagesServiceRemoveOldResponse, error) {
+	if err := s.node.CheckLeading(); err != nil {
+		return nil, err
+	}
 	node, err := uuid.Parse(req.GetNodeId())
 	if err != nil {
 		return nil, connect.Errorf(connect.CodeInvalidArgument, "%q is no node's ID", req.GetNodeId())

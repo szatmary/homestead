@@ -147,8 +147,14 @@ func (c *Core) feedServices(ctx context.Context) error {
 // services delete. A folder whose copy in charge keeps no copy, as on a node
 // made a worker since, is left out: the leader moves its charge
 // (pickCopyInCharge), and the services would refuse it. It names the images
-// of the cluster's registry that the containers pin too (pinnedImages).
+// of the cluster's registry that the containers pin, or download, too
+// (pinnedImages).
 func (c *Core) clusterFolders(s *store.Store) (*pb.SetClusterFoldersRequest, error) {
+	// Read before the containers: an update that ends in between is in them.
+	images, err := records.ImageStates(s)
+	if err != nil {
+		return nil, fmt.Errorf("daemon: load the image-state records: %w", err)
+	}
 	ws, err := records.Workloads(s)
 	if err != nil {
 		return nil, fmt.Errorf("daemon: load the workload records: %w", err)
@@ -200,18 +206,18 @@ func (c *Core) clusterFolders(s *store.Store) (*pb.SetClusterFoldersRequest, err
 	for _, e := range erased {
 		req.Erased = append(req.Erased, &pb.ServicesErased{Container: e.Name, Created: timestamppb.New(e.Created)})
 	}
-	req.PinnedImages = pinnedImages(ws)
+	req.PinnedImages = pinnedImages(ws, images)
 	return req, nil
 }
 
-// pinnedImages returns the images of the cluster's registry that ws, the
-// containers, run by their digest or can go back to, sorted, each once: the
-// registry's sweep keeps them. A file may name what the registry can't hold,
-// which there is nothing to keep of.
-func pinnedImages(ws []records.Workload) []*pb.ServicesPinnedImage {
+// pinnedImages returns the images of the cluster's registry that are kept for
+// ws, the containers (records.KeptImages), and named by their digest, sorted,
+// each once: the registry's sweep keeps them, whatever its tags name. A file
+// may name what the registry can't hold, which there is nothing to keep of.
+func pinnedImages(ws []records.Workload, states []records.ImageState) []*pb.ServicesPinnedImage {
 	var pinned []*pb.ServicesPinnedImage
 	for _, w := range ws {
-		for _, image := range []string{w.RunImage(), w.PreviousImage()} {
+		for _, image := range records.KeptImages(w, states) {
 			repo, ours := registry.ClusterRepository(image)
 			digest, ok := registry.DigestIn(image)
 			if !ours || !ok || ociregistry.CheckName(repo) != nil || ociregistry.CheckDigest(digest) != nil {

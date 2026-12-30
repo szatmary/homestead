@@ -71,6 +71,9 @@ type Node interface {
 	CACertificates() (caPEM, webCAPEM []byte)
 	Store() *store.Store
 	Table() *membership.Table
+	// CheckLeading returns nil if this node leads, and otherwise the error a
+	// write gives: Errors.NotLeader or NoLeader.
+	CheckLeading() error
 	// Write and Delete write a record of any kind but a node record, only if
 	// it passes records.Check and this node leads.
 	Write(k store.Key, value []byte) error
@@ -197,15 +200,10 @@ type Config struct {
 	// with its code, as ImagesService.RemoveOld states them.
 	OldImages       func(ctx context.Context, node uuid.UUID, keep []string) ([]*pb.OldImage, error)
 	RemoveOldImages func(ctx context.Context, node uuid.UUID, keep, ids []string) (notFound []string, err error)
-	// Images reads what a container's image is from its registry, whichever
-	// it is; ImageDigests has node say, by container, the digests of the image
-	// each of its containers was made from; and PullImage has node download
-	// image, however long that takes, unless it has it. Their errors are in
-	// words for the caller: ImagesService.Check, and WorkloadsService's
-	// UpdateImage and GoBack.
-	Images       ImageReader
-	ImageDigests func(ctx context.Context, node uuid.UUID) (map[string][]string, error)
-	PullImage    func(ctx context.Context, node uuid.UUID, image string) error
+	// ImageUpdates runs the checks of the containers' images, and their
+	// changes: ImagesService.Check, and WorkloadsService's UpdateImage and
+	// GoBack. The node runs its Run beside the API.
+	ImageUpdates *ImageUpdates
 	// Registry makes this node's own calls of the cluster's registry, which
 	// need no login: whatever host a call's URL names, it goes to the
 	// services in charge of the registry's folder. ImagesService reads and
@@ -257,9 +255,8 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	secrets := newRecipeSecrets(cfg.Recipes)
 	pbconnect.RegisterSecretsServiceHandler(rpc, secretsService{node: cfg.Node, secrets: secrets})
 	pbconnect.RegisterNetworkFoldersServiceHandler(rpc, networkFoldersService{node: cfg.Node, checkFolder: cfg.CheckShareFolder, browseFolder: cfg.BrowseShareFolder})
-	updates := newImageUpdates(cfg)
-	images := imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port, recipes: cfg.Recipes, oldImages: cfg.OldImages, removeOldImages: cfg.RemoveOldImages, updates: updates}
-	workloads := workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log, secrets: secrets, updates: updates}
+	images := imagesService{node: cfg.Node, registry: cfg.Registry, port: cfg.Port, recipes: cfg.Recipes, oldImages: cfg.OldImages, removeOldImages: cfg.RemoveOldImages, updates: cfg.ImageUpdates}
+	workloads := workloadsService{node: cfg.Node, auth: cfg.Auth, dataDirs: nodefiles.OwnDirs(cfg.DataDir), imageFolders: cfg.ImageFolders, logs: cfg.Logs, readKept: cfg.KeptLogs, log: cfg.Log, secrets: secrets, updates: cfg.ImageUpdates}
 	pbconnect.RegisterImagesServiceHandler(rpc, images)
 	pbconnect.RegisterRecipesServiceHandler(rpc, recipesService{node: cfg.Node, recipes: cfg.Recipes, holdsClusterName: cfg.HoldsClusterName, images: images, workloads: workloads, secrets: secrets})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloads)

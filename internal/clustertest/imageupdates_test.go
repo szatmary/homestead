@@ -9,13 +9,15 @@ import (
 	"testing/synctest"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/membership"
 )
 
 // An update asked of a follower is the leader's: it has every node download
 // the image, a worker too, and once all have it, each runs it by its digest.
-// The follower's List and the leader's say the same of it meanwhile, a check's
-// result too. One whose download fails on the worker changes nothing, and says
-// which node, and why.
+// The follower's List, from its own store, and the leader's say the same of it
+// meanwhile, a check's result too. One whose download fails on the worker
+// changes nothing, and says which node, and why; one whose leader stops is
+// "interrupted" once another leads.
 func TestUpdateImageAcrossTheCluster(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := New(t)
@@ -95,8 +97,27 @@ func TestUpdateImageAcrossTheCluster(t *testing.T) {
 				t.Errorf("%s's engine was called %q, want the image downloaded first", n.Name, calls)
 			}
 		}
-		if got := shown(atFollower); got.GetRunningImage() != updated || !got.GetCanGoBack() || got.GetImageChange() != nil || got.GetImageCheck() != nil {
+		if got := shown(atFollower); got.GetRunningImage() != updated || !got.GetCanGoBack() || got.GetImageChange() != nil || got.GetImageCheck().GetState() != pb.ImageCheck_STATE_CURRENT {
 			t.Errorf("once updated, the follower shows %v", got)
+		}
+
+		worker.engine.During("PullImage "+image+"@"+old, func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		})
+		if _, err := atFollower.workloads.GoBack(t.Context(), &pb.WorkloadsServiceGoBackRequest{Name: "app1"}); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := change().GetState(); got != pb.ImageChange_STATE_DOWNLOADING {
+			t.Fatalf("during the GoBack, the follower shows the change %v", got)
+		}
+		c.Stop(leader)
+		c.Advance(membership.DownAfter + twoRounds)
+		c.Eventually(leads(follower, follower, worker), "the follower does not lead")
+		c.Eventually(func() bool { return change().GetState() == pb.ImageChange_STATE_FAILED }, "the change the old leader dropped has no end")
+		if got := shown(atFollower); got.GetImageChange().GetError() != "interrupted" || got.GetRunningImage() != updated {
+			t.Errorf("once another node leads, it shows %v, want the change interrupted, and nothing changed", got)
 		}
 	})
 }

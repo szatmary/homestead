@@ -77,10 +77,10 @@ Image=registry.homestead.internal/team/app:1.0
 - The **Images** tab lists the latest tag of each image, by when it was
   pushed. Click one for its history: every tag, with the containers that
   use it. Then come the images your containers use from other registries,
-  which have no size or history here. A size is that of the image's configuration and layers,
-  compressed, as pushed. An image built for
-  several platforms counts each platform's. The size in all counts a layer
-  that two images share once.
+  which have no size or history here. A size is that of the image's
+  configuration and layers, compressed, as pushed. An image built for several
+  platforms counts each platform's. The size in all counts a layer that two
+  images share once.
 - `homestead image list` prints every tag.
 - **Remove** on the image's page, or `homestead image rm team/app:1.0`, deletes a
   tag. The command takes the name a container file uses too,
@@ -93,12 +93,17 @@ Image=registry.homestead.internal/team/app:1.0
   first of them perhaps hours before the last, then the manifest that
   names them. A registry pushed to at least hourly frees nothing until a
   quiet hour comes. An upload left unfinished is deleted after 24 hours.
+- **The first `workload back` of a container may fail** if its tag was pushed
+  again since: before the first update the registry doesn't know that a
+  container runs the old image, and may have deleted it. Going back then works
+  only on nodes that still have the image.
 - A node that pulled the image keeps it. The **Doctor** lists the old images
   on each connected node: those no container there was made from, running or
   not, and that no container runs or can go back to. It lists the registry's
   too: the tags before the latest that no container's definition names, and
-  that no container runs or can go back to. Delete them there. Nothing deletes them by itself. Images share layers, so deleting
-  several can free less than their sizes add up to.
+  that no container runs or can go back to. Delete them there. Nothing deletes
+  them by itself. Images share layers, so deleting several can free less than
+  their sizes add up to.
 - **An old image may be your own.** On a node, one you pulled or built by
   hand as the `homestead` account, and run no container from, is listed too.
 - Scripts list and delete images through the API's `ImagesService`

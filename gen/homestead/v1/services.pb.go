@@ -144,10 +144,10 @@ type SetClusterFoldersRequest struct {
 	Folders  []*ServicesClusterFolder `protobuf:"bytes,2,rep,name=folders,proto3" json:"folders,omitempty"`                   // each (container, path) once
 	Erased   []*ServicesErased        `protobuf:"bytes,3,rep,name=erased,proto3" json:"erased,omitempty"`                     // each (container, created) once
 	// The images of the cluster's registry that a container runs by their
-	// digest, or can go back to: the services in charge of the registry's
-	// folder keep each, though no tag names it. As the services take charge of
-	// the folder by this call alone, they never sweep the registry without
-	// knowing them.
+	// digest, can go back to, or downloads for an update: the services in
+	// charge of the registry's folder keep each, though no tag names it. As the
+	// services take charge of the folder by this call alone, they never sweep
+	// the registry without knowing them.
 	PinnedImages  []*ServicesPinnedImage `protobuf:"bytes,4,rep,name=pinned_images,json=pinnedImages,proto3" json:"pinned_images,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

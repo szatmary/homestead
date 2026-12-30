@@ -2066,10 +2066,9 @@ type ImagesServiceClient interface {
 	RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error)
 	// Check finds which containers have a newer image: it asks each registry
 	// which image the containers' tags name now, and each connected node which
-	// its containers run. It downloads no image. The leader answers, and keeps
-	// the answer in memory, as Workload.image_check, until the next. What
-	// can't be told of a container says why, and hides nothing else. Access:
-	// read.
+	// its containers run. It downloads no image. The leader answers, and stores
+	// the answer, as Workload.image_check, until the next. What can't be told
+	// of a container says why, and hides nothing else. Access: read.
 	Check(context.Context, *v1.ImagesServiceCheckRequest) (*v1.ImagesServiceCheckResponse, error)
 }
 
@@ -2124,10 +2123,9 @@ type ImagesServiceHandler interface {
 	RemoveOldTags(context.Context, *v1.ImagesServiceRemoveOldTagsRequest) (*v1.ImagesServiceRemoveOldTagsResponse, error)
 	// Check finds which containers have a newer image: it asks each registry
 	// which image the containers' tags name now, and each connected node which
-	// its containers run. It downloads no image. The leader answers, and keeps
-	// the answer in memory, as Workload.image_check, until the next. What
-	// can't be told of a container says why, and hides nothing else. Access:
-	// read.
+	// its containers run. It downloads no image. The leader answers, and stores
+	// the answer, as Workload.image_check, until the next. What can't be told
+	// of a container says why, and hides nothing else. Access: read.
 	Check(context.Context, *v1.ImagesServiceCheckRequest) (*v1.ImagesServiceCheckResponse, error)
 }
 
@@ -2462,13 +2460,15 @@ type WorkloadsServiceClient interface {
 	// while the old one runs, and once all have it, each restarts its copy with
 	// it. A node that is away gets it when it is back, and a stopped container
 	// stays stopped. If a download fails, nothing changes, and
-	// Workload.image_change says why. A change of leader drops an update that
-	// still downloads, and nothing changes: call again. The file stays as it
-	// is; one that comes to name another image runs that. Access: write.
+	// Workload.image_change says why; it says "interrupted" when the leader
+	// changed, or restarted, during the download: call again. The file stays as
+	// it is; one that comes to name another image runs that, and ends an update
+	// under way, as the container's removal does. Access: write.
 	// NotFound when no container has the name; FailedPrecondition, "up to
 	// date"; "updating", while an UpdateImage or a GoBack is under way; or "its
-	// file names a digest"; Unavailable, saying why, when the registry or a
-	// connected node of the container's doesn't answer.
+	// file names a digest"; Aborted when the container is removed, or its file
+	// changes to another image, as it begins; Unavailable, saying why, when the
+	// registry or a connected node of the container's doesn't answer.
 	UpdateImage(context.Context, *v1.WorkloadsServiceUpdateImageRequest) (*v1.WorkloadsServiceUpdateImageResponse, error)
 	// GoBack has a container run the image it ran before its last UpdateImage
 	// or GoBack, by the same steps: called twice, it ends where it began. It
@@ -2504,17 +2504,14 @@ type WorkloadsServiceClient interface {
 	// the image names no registry host and repository; FailedPrecondition,
 	// saying why, when its registry can't be read.
 	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
-	// List returns every container, ordered by name. The leader answers, or,
-	// while none is known, the node called, without what the leader alone
-	// knows: image_change and image_check. Access: read.
+	// List returns every container, ordered by name. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
 	// Watch streams the containers and the network folders: the first message is
 	// the whole view, and each later one the whole view again, sent only when it
 	// differs from the last one sent. It is checked every few seconds and as a
-	// container, a node, a token or a session is stored. The leader answers, as
-	// it does List, and the stream ends once another node leads. Access: read.
-	// Like NodesService's, the stream may end at any time, and the caller calls
-	// Watch again.
+	// container, a node, a token or a session is stored. Access: read. Like
+	// NodesService's, the stream may end at any time, and the caller calls Watch
+	// again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest) (WorkloadsServiceWatchClientStream, error)
 	// Logs streams what a container prints, and what Podman says as it runs it,
 	// from one of the nodes it is assigned to, or from all of them. First come
@@ -2653,13 +2650,15 @@ type WorkloadsServiceHandler interface {
 	// while the old one runs, and once all have it, each restarts its copy with
 	// it. A node that is away gets it when it is back, and a stopped container
 	// stays stopped. If a download fails, nothing changes, and
-	// Workload.image_change says why. A change of leader drops an update that
-	// still downloads, and nothing changes: call again. The file stays as it
-	// is; one that comes to name another image runs that. Access: write.
+	// Workload.image_change says why; it says "interrupted" when the leader
+	// changed, or restarted, during the download: call again. The file stays as
+	// it is; one that comes to name another image runs that, and ends an update
+	// under way, as the container's removal does. Access: write.
 	// NotFound when no container has the name; FailedPrecondition, "up to
 	// date"; "updating", while an UpdateImage or a GoBack is under way; or "its
-	// file names a digest"; Unavailable, saying why, when the registry or a
-	// connected node of the container's doesn't answer.
+	// file names a digest"; Aborted when the container is removed, or its file
+	// changes to another image, as it begins; Unavailable, saying why, when the
+	// registry or a connected node of the container's doesn't answer.
 	UpdateImage(context.Context, *v1.WorkloadsServiceUpdateImageRequest) (*v1.WorkloadsServiceUpdateImageResponse, error)
 	// GoBack has a container run the image it ran before its last UpdateImage
 	// or GoBack, by the same steps: called twice, it ends where it began. It
@@ -2695,17 +2694,14 @@ type WorkloadsServiceHandler interface {
 	// the image names no registry host and repository; FailedPrecondition,
 	// saying why, when its registry can't be read.
 	ImageFolders(context.Context, *v1.WorkloadsServiceImageFoldersRequest) (*v1.WorkloadsServiceImageFoldersResponse, error)
-	// List returns every container, ordered by name. The leader answers, or,
-	// while none is known, the node called, without what the leader alone
-	// knows: image_change and image_check. Access: read.
+	// List returns every container, ordered by name. Access: read.
 	List(context.Context, *v1.WorkloadsServiceListRequest) (*v1.WorkloadsServiceListResponse, error)
 	// Watch streams the containers and the network folders: the first message is
 	// the whole view, and each later one the whole view again, sent only when it
 	// differs from the last one sent. It is checked every few seconds and as a
-	// container, a node, a token or a session is stored. The leader answers, as
-	// it does List, and the stream ends once another node leads. Access: read.
-	// Like NodesService's, the stream may end at any time, and the caller calls
-	// Watch again.
+	// container, a node, a token or a session is stored. Access: read. Like
+	// NodesService's, the stream may end at any time, and the caller calls Watch
+	// again.
 	Watch(context.Context, *v1.WorkloadsServiceWatchRequest, WorkloadsServiceWatchServerStream) error
 	// Logs streams what a container prints, and what Podman says as it runs it,
 	// from one of the nodes it is assigned to, or from all of them. First come
