@@ -232,6 +232,8 @@ main() {
 
 	# Not in /tmp, which many systems keep in memory.
 	tmp=$(mktemp -d /var/tmp/homestead.XXXXXX)
+	trap 'rm -rf "$tmp"' EXIT
+	trap 'exit 1' HUP INT TERM
 	download
 
 	say "The installer will:"
