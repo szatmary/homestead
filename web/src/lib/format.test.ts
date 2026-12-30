@@ -42,6 +42,7 @@ import {
   role,
   scopeName,
   secondsUntil,
+  shortDigest,
   clusterCopyStateName,
   unknownNode,
   upFor,
@@ -464,5 +465,15 @@ describe("problemText", () => {
     expect(problemText(create(WorkloadProblemSchema, { line: 0, message: "a container needs an image" }))).toBe(
       "a container needs an image",
     );
+  });
+});
+
+describe("shortDigest", () => {
+  it("is the digest's first 12 hex digits", () => {
+    expect(shortDigest(`registry.example.com:5000/team/app@sha256:${"0123456789abcdef".repeat(4)}`)).toBe("0123456789ab");
+  });
+
+  it("refuses an image that names no digest", () => {
+    expect(() => shortDigest("registry.example.com/team/app:1.2")).toThrow("names no digest");
   });
 });

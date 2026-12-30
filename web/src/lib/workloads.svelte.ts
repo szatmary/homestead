@@ -6,6 +6,8 @@
 import type { Client } from "@connectrpc/connect";
 import {
   ClusterCopyState,
+  ImageChange_State,
+  ImageCheck_State,
   type NetworkFolder,
   type Workload,
   type WorkloadFields,
@@ -126,6 +128,12 @@ function checkedWorkload(w: Workload): HeldWorkload {
     if (c.state === ClusterCopyState.UNSPECIFIED) {
       throw contractError(`the state of ${w.name}'s copy of ${c.folder} on node ${c.nodeId} is UNSPECIFIED`);
     }
+  }
+  if (w.imageCheck?.state === ImageCheck_State.UNSPECIFIED) {
+    throw contractError(`the state of ${w.name}'s image check is UNSPECIFIED`);
+  }
+  if (w.imageChange?.state === ImageChange_State.UNSPECIFIED) {
+    throw contractError(`the state of ${w.name}'s image change is UNSPECIFIED`);
   }
   return { ...w, fields };
 }

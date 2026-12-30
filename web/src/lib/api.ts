@@ -47,6 +47,13 @@ export const UNARY_TIMEOUT_MS = 60_000;
 // minutes) and then for a leader's hand-off.
 export const REMOVE_TIMEOUT_MS = 300_000;
 
+// How long the page waits for the answer of ImagesService.Check, and of
+// WorkloadsService.UpdateImage and GoBack: two minutes, longer than their
+// reads of the registries take one after another at the most, each up to 30
+// seconds (daemon, registryTimeout), and the nodes' answers, 20 (api,
+// nodeImagesLimit).
+export const IMAGE_TIMEOUT_MS = 120_000;
+
 export function createClients(transport: Transport): Clients {
   const listeners = new Set<() => void>();
   const watched = reportingUnauthenticated(boundingUnary(transport), () => {

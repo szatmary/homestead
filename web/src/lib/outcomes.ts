@@ -4,7 +4,7 @@
 
 import { Code, ConnectError } from "@connectrpc/connect";
 import { NotMovedSchema } from "../gen/homestead/v1/public_pb";
-import { REMOVE_TIMEOUT_MS, UNARY_TIMEOUT_MS } from "./api";
+import { IMAGE_TIMEOUT_MS, REMOVE_TIMEOUT_MS, UNARY_TIMEOUT_MS } from "./api";
 
 // What a code means for one call: in words, or, for a code that has two
 // meanings, told apart by the error's details, the words for the error.
@@ -73,6 +73,13 @@ export const TOKEN_CREATE: Meanings = {
 // leader known: the cluster's message says which.
 export const IMAGES_LIST: Meanings = {
   [Code.Unavailable]: "Can't reach the images now.",
+};
+
+// ImagesService.Check. What a registry or a node doesn't answer is in its
+// answer; its Unavailable is no leader known.
+export const IMAGES_CHECK: Meanings = {
+  [Code.Unavailable]: "Can't check for updates now.",
+  [Code.DeadlineExceeded]: "Can't check for updates now.",
 };
 
 export const IMAGE_REMOVE: Meanings = {
@@ -145,6 +152,15 @@ const CONTAINER_GONE = "No container has this name any more; it may have been re
 // message says that the container is stopped.
 export const RUN_WORKLOAD: Meanings = {
   [Code.NotFound]: CONTAINER_GONE,
+};
+
+// WorkloadsService.UpdateImage and GoBack. Their FailedPrecondition message
+// says why; their Unavailable is a registry or a node that doesn't answer, or
+// no leader known: the cluster's message says which.
+export const CHANGE_IMAGE: Meanings = {
+  [Code.NotFound]: CONTAINER_GONE,
+  [Code.Unavailable]: "Can't change the image now.",
+  [Code.DeadlineExceeded]: noAnswerWithin(IMAGE_TIMEOUT_MS),
 };
 
 // WorkloadsService.Move. Its FailedPrecondition message says why: the

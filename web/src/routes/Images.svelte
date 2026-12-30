@@ -2,7 +2,9 @@
      ImagesService), each by its latest tag alone, how many it has before
      that, and a link to its page, which shows them all; a recipe with no
      image yet too; and the images containers use from elsewhere, which have
-     no page, size or time; each with the containers that use it, at any tag.
+     no page, size or time; each with the containers that use it, at any tag,
+     whether each has an update, and an Update for one that does: it checks as
+     it opens, and the containers' view brings what the check finds.
      Then the registry's size in all, which counts a layer two images share once, marked "not synced"
      while a copy of the registry's folder isn't in sync, as a push the copy
      in charge alone holds. Then,
@@ -10,6 +12,8 @@
      answered, and to run it. -->
 <script lang="ts">
   import ImageName from "../components/ImageName.svelte";
+  import ImageUsers from "../components/ImageUsers.svelte";
+  import UpdateImageDialog from "../components/UpdateImageDialog.svelte";
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
   import {
@@ -17,16 +21,33 @@
     type Image,
     type ImagesService,
     type ImagesServiceListResponse,
+    type WorkloadsService,
   } from "../gen/homestead/v1/public_pb";
+  import { IMAGE_TIMEOUT_MS } from "../lib/api";
+  import { Call } from "../lib/call.svelte";
   import { bytes, dateTime } from "../lib/format";
-  import { errorText, IMAGES_LIST } from "../lib/outcomes";
-  import { imageHref, workloadHref } from "../lib/route";
+  import { errorText, IMAGES_CHECK, IMAGES_LIST } from "../lib/outcomes";
+  import { imageHref } from "../lib/route";
+  import type { HeldView } from "../lib/workloads.svelte";
 
-  let { images }: { images: Client<typeof ImagesService> } = $props();
+  // view is undefined until the first view arrives.
+  let {
+    images,
+    workloads,
+    view,
+  }: {
+    images: Client<typeof ImagesService>;
+    workloads: Client<typeof WorkloadsService>;
+    view: HeldView | undefined;
+  } = $props();
 
   const uid = $props.id();
   let listed = $state.raw<ImagesServiceListResponse | null>(null);
   let listError = $state<string | null>(null);
+  const check = new Call(IMAGES_CHECK);
+  let checked = $state(false); // it has answered
+  // The container to update, once its Update is pressed.
+  let updating = $state<string | null>(null);
   const notSynced = $derived(listed !== null && listed.clusterCopies.some((c) => c.state !== ClusterCopyState.IN_SYNC));
 
   interface Row {
@@ -83,12 +104,18 @@
 
   onMount(() => {
     void load();
+    void check.run(
+      () => images.check({}, { timeoutMs: IMAGE_TIMEOUT_MS }),
+      () => (checked = true),
+    );
   });
 </script>
 
 <h1>Images</h1>
 
 {#if listError}<p class="error" role="alert"><bdi>{listError}</bdi></p>{/if}
+<div role="status">{#if check.running}<p class="hint">Checking for updates…</p>{/if}</div>
+{#if check.error}<p class="error" role="alert"><bdi>{check.error}</bdi></p>{/if}
 {#if listed === null}
   {#if !listError}<p class="hint">Loading…</p>{/if}
 {:else}
@@ -111,11 +138,21 @@
               {#if href}<a {href}><ImageName image={name} /></a>{:else}<ImageName image={name} />{/if}
               {#if older > 0}<span class="hint">+{older} older</span>{/if}
             </td>
-            <td>
-              {#each usedBy as container, i (container)}{#if i > 0}{", "}{/if}<a href={workloadHref(container)}>{container}</a>{/each}
+            <!-- An image from elsewhere, or not built yet, has no size or time. -->
+            <td colspan={latest ? 1 : 3}>
+              <ImageUsers
+                image={name}
+                names={usedBy}
+                older={latest ? usedBy.filter((user) => !latest.usedBy.includes(user)) : []}
+                {checked}
+                {view}
+                onupdate={(container) => (updating = container)}
+              />
             </td>
-            <td class="fixed">{#if latest}{bytes(latest.sizeBytes)}{/if}</td>
-            <td class="fixed">{#if latest?.pushedAt}{dateTime(latest.pushedAt)}{/if}</td>
+            {#if latest}
+              <td class="fixed">{bytes(latest.sizeBytes)}</td>
+              <td class="fixed">{#if latest.pushedAt}{dateTime(latest.pushedAt)}{/if}</td>
+            {/if}
           </tr>
         {/each}
       </tbody>
@@ -172,6 +209,10 @@
   </details>
 {/if}
 
+{#if updating !== null && view !== undefined}
+  <UpdateImageDialog to="newest" name={updating} {view} {workloads} onclose={() => (updating = null)} />
+{/if}
+
 <style>
   table {
     width: 100%;
@@ -182,6 +223,7 @@
   td {
     padding: 0.4rem 0.5rem;
     text-align: left;
+    vertical-align: top;
     border-bottom: 1px solid var(--border);
     overflow-wrap: anywhere;
   }
@@ -201,6 +243,11 @@
     .fixed {
       overflow-wrap: normal;
       white-space: normal;
+    }
+
+    /* The rest is the containers', whose names then fit. */
+    th:first-child {
+      width: 30%;
     }
   }
 

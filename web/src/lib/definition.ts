@@ -57,14 +57,14 @@ function networkOf(w: HeldWorkload): string | undefined {
   return values.find((value) => value.endsWith(".container"))?.slice(0, -".container".length);
 }
 
-// The containers that the nodes start again once those of users get a new
-// value, and that can't start while it is missing, in the order of workloads:
-// users, and the containers on the network of one. None is stopped, nor on
-// the network of a stopped one. A node starts no container on the network of one
-// that itself uses another's, or that is not in its group (internal/workload,
-// networkProblem).
-export function startedWith(workloads: readonly HeldWorkload[], users: readonly HeldWorkload[]): HeldWorkload[] {
-  const starting = users.filter((w) => !w.stopped);
+// The containers that the nodes start again once those of changed get a
+// secret's new value or another image, and that can't start while a value is
+// missing, in the order of workloads: changed, and the containers on the
+// network of one. None is stopped, nor on the network of a stopped one. A node
+// starts no container on the network of one that itself uses another's, or
+// that is not in its group (internal/workload, networkProblem).
+export function startedWith(workloads: readonly HeldWorkload[], changed: readonly HeldWorkload[]): HeldWorkload[] {
+  const starting = changed.filter((w) => !w.stopped);
   const owners = new Map(starting.filter((w) => networkOf(w) === undefined).map((w) => [w.name, w]));
   return workloads.filter((w) => {
     if (w.stopped) return false;
