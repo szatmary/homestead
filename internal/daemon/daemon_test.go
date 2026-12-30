@@ -561,31 +561,21 @@ func (r *running) systemFoldersInCharge(t *testing.T) {
 }
 
 // Init and Join on a member are refused, naming the state, and leave every
-// file as it was (Review Focus 4).
-func TestInitWhenMemberRefused(t *testing.T) {
-	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
-	r.initialized(t)
-	r.systemFoldersInCharge(t)
-	before := dirHash(t, r.cfg.DataDir)
-	_, err := r.client.Init(t.Context(), &pb.LocalServiceInitRequest{})
+// file as it was (Review Focus 4). Nothing runs the member, which would
+// write files of its own meanwhile.
+func TestInitAndJoinWhenMemberRefused(t *testing.T) {
+	core, dir := bootstrapped(t, clock.NewFake(time.Now()))
+	l := localService{&Daemon{cfg: core.cfg, state: Member, core: core}}
+	before := dirHash(t, dir)
+	_, err := l.Init(t.Context(), &pb.LocalServiceInitRequest{})
 	refused(t, "Init on a member", err, Member)
-	if after := dirHash(t, r.cfg.DataDir); after != before {
-		t.Error("a refused Init changed the node's files")
-	}
-}
-
-func TestJoinWhenMemberRefused(t *testing.T) {
-	r := startDaemon(t, daemonConfig(t, shortDir(t), "node", clock.NewFake(time.Now())))
-	r.initialized(t)
-	r.systemFoldersInCharge(t)
-	before := dirHash(t, r.cfg.DataDir)
-	msgs, err := joined(t.Context(), r.client, freeAddr(t))
+	err = localError(l.d.join(t.Context(), freeAddr(t), func(msg *pb.LocalServiceJoinResponse) error {
+		t.Errorf("a refused Join sent %v", msg)
+		return nil
+	}))
 	refused(t, "Join on a member", err, Member)
-	if len(msgs) != 0 {
-		t.Errorf("a refused Join sent %v", msgs)
-	}
-	if after := dirHash(t, r.cfg.DataDir); after != before {
-		t.Error("a refused Join changed the node's files")
+	if after := dirHash(t, dir); after != before {
+		t.Error("a refused Init or Join changed the node's files")
 	}
 }
 
