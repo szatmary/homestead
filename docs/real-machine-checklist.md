@@ -33,8 +33,9 @@ a real machine, network or user.
   it; until then expect the browser's one-time warning.
 - **Binaries.** From a clean checkout, `make cross` builds the page, then
   two static binaries (`CGO_ENABLED=0`), `homestead` and `homestead-fix`,
-  for each system, in `bin/linux-arm64`, `bin/linux-amd64` and
-  `bin/darwin-arm64`. Copy both of a machine's to the same folder on it.
+  for each system, in `bin/linux-arm64`, `bin/linux-amd64`,
+  `bin/darwin-arm64` and `bin/darwin-amd64`. A Mac's folder holds
+  `homestead-linux` too. Copy all of a machine's to the same folder on it.
 - **Root.** `install`, `uninstall` and `fix` run as root: prefix them with
   `sudo`. The other local commands (`init`, `join`, `leave`, `status`,
   `reset-password`) reach the daemon through its local socket, which only
@@ -110,9 +111,10 @@ To remove a node for good, run `homestead leave` (step 23) before
 ### Install
 
 1. **Build.** `make cross`. Passed when it ends with no error and each of
-   `bin/linux-arm64`, `bin/linux-amd64` and `bin/darwin-arm64` holds
-   `homestead` and `homestead-fix`.
-2. **Install on each machine.** Copy both binaries to a root-owned directory,
+   `bin/linux-arm64`, `bin/linux-amd64`, `bin/darwin-arm64` and
+   `bin/darwin-amd64` holds `homestead` and `homestead-fix`, and the two
+   `darwin` ones `homestead-linux`.
+2. **Install on each machine.** Copy its binaries to a root-owned directory,
    for example `/usr/local/bin`, then `sudo homestead install`. Passed when
    it prints nothing and exits 0, and:
    - Linux: `systemctl is-active homestead.service` prints `active`, and

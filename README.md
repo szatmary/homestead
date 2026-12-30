@@ -14,7 +14,7 @@ minutes, or wait for it if you said so, and the web page says why.
 ## Status
 
 **Early.** There is no release yet: to try it, build it from source
-([Trying it](#trying-it)). It works today:
+([Installing](#installing)). It works today:
 
 - Machines find each other on the local network, and join once you approve
   them on the web page.
@@ -44,42 +44,24 @@ Not yet:
 - plain programs outside containers;
 - a shell on any node.
 
-## Trying it
+## Installing
+
+There is no release yet, so for now [build it from source](#from-source).
+Once there is one, a single command installs Homestead, and the same command
+updates it.
 
 Read [SECURITY.md](SECURITY.md) first. It says what Homestead protects
 today, and what it doesn't yet.
 
-You need Go 1.27 or later and npm. Build both binaries:
+1. **Start the cluster.** On the first machine:
 
-```sh
-make build    # bin/homestead and bin/homestead-fix
-```
+   ```sh
+   curl -fsSL https://github.com/szatmary/homestead/releases/latest/download/install.sh | sh
+   ```
 
-`make cross` builds them for each system instead, in `bin/linux-arm64`,
-`bin/linux-amd64` and `bin/darwin-arm64`. For an Intel Mac, build with
-`GOOS=darwin GOARCH=amd64`.
-
-Copy the two binaries to each machine. A Mac also needs
-`homestead-linux`: the Linux build of `homestead` for the Mac's CPU,
-renamed. That is `bin/linux-arm64/homestead` on Apple silicon, and
-`bin/linux-amd64/homestead` on an Intel Mac. A Mac with **Store CA** on
-runs the cluster's services from it, in Podman's Linux VM.
-
-There, in the folder that holds them, install them side by side, and start
-the service:
-
-```sh
-sudo install -m 0755 homestead homestead-fix /usr/local/bin/
-sudo install -m 0755 homestead-linux /usr/local/bin/   # on a Mac
-sudo homestead install
-```
-
-`homestead install` makes the `homestead` account, and runs Homestead as a
-system service that starts at boot.
-
-1. **Start the cluster:** on the first machine, run `sudo homestead fix`,
-   then `sudo homestead init`. The first machine needs Podman, and
-   `homestead fix` installs it.
+   The installer says what it will do, and waits for RETURN. It checks its
+   download, puts Homestead in `/usr/local/bin`, runs it as a system service,
+   installs Podman if it is missing, and starts a cluster.
 2. **Set the admin password at once.** Open
    `https://<machine>.local:7443`, and set it there. Until you do, anyone
    on your network can manage the cluster.
@@ -88,9 +70,15 @@ system service that starts at boot.
    - The browser must make a post-quantum key exchange: Chrome 158,
      Chromium 150 or Safari 26.
    - `https://homestead.local:7443` reaches whichever machine leads.
-3. **Add the other machines:** on each, run `sudo homestead join`. It
-   prints a six-digit code. Approve the machine on the web page when it
-   shows the same code.
+3. **Add the other machines.** On each:
+
+   ```sh
+   curl -fsSL https://github.com/szatmary/homestead/releases/latest/download/install.sh | sh -s -- --join
+   ```
+
+   It prints a six-digit code. Approve the machine on the web page when it
+   shows the same code. A machine on another network needs a member's
+   address: `--join HOST:7443`.
 4. **Say what to run:** the web page shows the cluster, and starts, stops
    and removes things. To define them, log in with `homestead login`, then
    use the command line, or an assistant ([Assistants](docs/mcp.md)):
@@ -103,6 +91,13 @@ system service that starts at boot.
    - a node's name or priority: `homestead node set ID`, with the ID
      `homestead nodes` lists.
 
+**To update,** run the installer again on every machine. A machine in a
+cluster stays in it, and its containers keep running. Update them all
+together: machines on different releases may not understand each other.
+
+**To remove a machine,** run `sudo homestead leave`, then
+`sudo homestead uninstall`, which says what it left and how to remove that.
+
 Containers run on Linux machines with systemd and Podman 4.9 or later. The
 Doctor tab says what a machine lacks. `sudo homestead fix` installs Podman
 on Debian 13, Raspberry Pi OS 13, Ubuntu 24.04 and Fedora 40. On another
@@ -112,6 +107,22 @@ A machine with **Store CA** on needs Podman too, a Mac included: it runs
 the cluster's services, which keep the Cluster folders, in a Podman
 container. On a Mac, `sudo homestead fix` installs Podman 5, and Homestead
 makes Podman's Linux VM, which takes 2 GB of memory while it runs.
+
+### From source
+
+You need Go 1.27 or later and npm. `make cross` builds every program for each
+system, in `bin/linux-arm64`, `bin/linux-amd64`, `bin/darwin-arm64` (Apple
+silicon) and `bin/darwin-amd64` (Intel). Copy all the files of a machine's
+folder to it, and there, in the folder that holds them:
+
+```sh
+sudo install -m 0755 homestead* /usr/local/bin/
+sudo homestead install    # the system service; run it again to update
+sudo homestead fix        # Podman, if it is missing
+```
+
+Then run `sudo homestead init` on the first machine, and
+`sudo homestead join` on each other one, and go on from step 2 above.
 
 ## How it works
 
@@ -169,7 +180,8 @@ changing a `.proto` file.
 
 ```sh
 make build                # both binaries, with the web page, in bin/
-make cross                # both binaries for each system, in bin/<os>-<arch>/
+make cross                # every program for each system, in bin/<os>-<arch>/
+make release RELEASE_URL=URL  # a release's files, in bin/release/, to download from URL
 make test                 # the Go tests
 make e2e                  # the web page end to end, against real daemons
 make gen                  # regenerate gen/ and web/src/gen/ from proto/

@@ -1,0 +1,48 @@
+# Publishes a release when a version tag, such as v0.1.0, is pushed. The
+# release holds what make release builds:
+#   - an archive of each system's programs;
+#   - SHA256SUMS, their checksums;
+#   - install.sh, the installer, set to install this release.
+# https://github.com/szatmary/homestead/releases/latest/download/install.sh
+# is then the newest release's installer (README.md, "Installing").
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      # The whole history and its tags, from which go build stamps the
+      # programs' version: the tag.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Build the release
+        run: make release RELEASE_URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+
+      - name: Check that each program is this release
+        run: |
+          for program in bin/linux-*/* bin/darwin-*/*; do
+            go version -m "$program" | grep -E "^[[:space:]]+mod[[:space:]]+github.com/szatmary/homestead[[:space:]]+$GITHUB_REF_NAME([[:space:]]|$)"
+          done
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "Homestead $GITHUB_REF_NAME" --generate-notes bin/release/*

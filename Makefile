@@ -1,6 +1,6 @@
 BUF = github.com/bufbuild/buf/cmd/buf@v1.75.0
 
-.PHONY: gen web build test e2e cross remote-test
+.PHONY: gen web build test e2e cross release remote-test
 
 gen:
 	go run $(BUF) generate
@@ -22,11 +22,30 @@ test:
 e2e: build
 	cd web && npx playwright test
 
-# Both binaries for each system, in a folder of its own: bin/OS-ARCH.
+# The systems a release is built for, as OS-ARCH.
+SYSTEMS = linux-arm64 linux-amd64 darwin-arm64 darwin-amd64
+
+# Every program for each system, in a folder of its own: bin/OS-ARCH. A Mac's
+# holds homestead-linux too, the Linux build for its CPU, which runs the
+# cluster's services in Podman's Linux VM.
 cross: web
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o bin/linux-arm64/ ./cmd/...
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/linux-amd64/ ./cmd/...
-	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o bin/darwin-arm64/ ./cmd/...
+	set -e; for system in $(SYSTEMS); do \
+		CGO_ENABLED=0 GOOS=$${system%-*} GOARCH=$${system#*-} go build -o bin/$$system/ ./cmd/...; \
+	done
+	cp bin/linux-arm64/homestead bin/darwin-arm64/homestead-linux
+	cp bin/linux-amd64/homestead bin/darwin-amd64/homestead-linux
+
+# A release's files, in bin/release: an archive of each system's programs,
+# their checksums, and the installer, set to download from RELEASE_URL.
+release: cross
+	@test -n "$(RELEASE_URL)" || { echo "usage: make release RELEASE_URL=<where its files will be>" >&2; exit 2; }
+	mkdir -p bin/release
+	set -e; for system in $(SYSTEMS); do \
+		COPYFILE_DISABLE=1 tar -czf bin/release/homestead-$$system.tar.gz -C bin/$$system $$(ls bin/$$system); \
+	done
+	cd bin/release && shasum -a 256 $(SYSTEMS:%=homestead-%.tar.gz) > SHA256SUMS
+	sed 's|^release_url=$$|release_url=$(RELEASE_URL)|' install.sh > bin/release/install.sh
+	grep -qxF 'release_url=$(RELEASE_URL)' bin/release/install.sh
 
 # Run the test suite on a Linux machine over SSH: make remote-test HOST=<ssh host> [ARCH=amd64]
 remote-test:
