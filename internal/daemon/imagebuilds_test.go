@@ -22,9 +22,8 @@ func TestPeerBuildImageOnAndByAWorker(t *testing.T) {
 			return err
 		}
 		defer stream.Close()
-		if err := stream.Send(&pb.BuildImageRequest{Part: &pb.BuildImageRequest_Image{Image: &pb.ImageBuild{Repository: "team/app", Tag: "1.0"}}}); err != nil {
-			t.Fatal(err)
-		}
+		// It fails if the refusal is here already, which Receive returns.
+		_ = stream.Send(&pb.BuildImageRequest{Part: &pb.BuildImageRequest_Image{Image: &pb.ImageBuild{Repository: "team/app", Tag: "1.0"}}})
 		_, err = stream.Receive()
 		return err
 	}
