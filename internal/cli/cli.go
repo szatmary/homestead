@@ -27,6 +27,8 @@
 //     tokens.go, sshkeys.go, settings.go, jobs.go: the remote commands: nodes
 //     and node, secret, workload, folder, device, image, token, ssh-key,
 //     setting, job;
+//   - updates.go: homestead update, which updates Homestead itself and follows
+//     the update to its end, and update check, status and stop;
 //   - follow.go: how workload update and back follow a change to its end;
 //   - recipes.go: the image recipes;
 //   - mcp.go: homestead mcp, which serves an assistant the cluster's tools;
@@ -190,6 +192,12 @@ Remote commands call the cluster's API with the token that login saves.
   homestead job pause NAME             stop a job from running, until job resume
   homestead job resume NAME            let a paused job run again
   homestead job run NAME               make a job's call now
+  homestead update [VERSION]           update Homestead on every machine, one at a
+                                       time, to the newest release or VERSION, as
+                                       v0.2.0, and follow it to its end
+  homestead update check               look for a newer release; change nothing
+  homestead update status              show how the last update went
+  homestead update stop                update no further machine
 `
 
 // Env is what Run takes from the process it runs in.
@@ -211,6 +219,8 @@ type Env struct {
 	// Sleep is time.Sleep: how the commands that follow a change wait before
 	// they ask the cluster again.
 	Sleep func(time.Duration)
+	// Now is time.Now: update tells by it how long the cluster gave no answer.
+	Now func() time.Time
 	// Dialer opens every connection the tool makes: to the local socket, and
 	// to the cluster.
 	Dialer transport.Dialer
@@ -422,6 +432,10 @@ func (c *invocation) commands() map[string]func(args []string) error {
 		"job pause":        c.pauseJob,
 		"job resume":       c.resumeJob,
 		"job run":          c.runJob,
+		"update":           c.update,
+		"update check":     c.checkUpdate,
+		"update status":    c.updateStatus,
+		"update stop":      c.stopUpdate,
 	}
 }
 

@@ -32,6 +32,7 @@ func ProcessEnv(dialer transport.Dialer) Env {
 	return Env{
 		DataDir:         nodefiles.DefaultDir(),
 		Sleep:           time.Sleep,
+		Now:             time.Now,
 		Dialer:          dialer,
 		IsTerminal:      term.IsTerminal(int(os.Stdin.Fd())),
 		Linux:           runtime.GOOS == "linux",

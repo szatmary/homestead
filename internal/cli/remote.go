@@ -40,6 +40,7 @@ type remoteCluster struct {
 	sshKeys   pbconnect.SSHKeyServiceClient
 	settings  pbconnect.SettingsServiceClient
 	jobs      pbconnect.JobsServiceClient
+	updates   pbconnect.UpdatesServiceClient
 }
 
 // connect returns the cluster of the saved login.
@@ -68,6 +69,7 @@ func (c *invocation) connect() (*remoteCluster, error) {
 		sshKeys:   pbconnect.NewSSHKeyServiceClient(conn),
 		settings:  pbconnect.NewSettingsServiceClient(conn),
 		jobs:      pbconnect.NewJobsServiceClient(conn),
+		updates:   pbconnect.NewUpdatesServiceClient(conn),
 	}, nil
 }
 
