@@ -209,6 +209,7 @@ func runDaemon(args []string) (err error) {
 		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https", Log: log},
 		StorageClient: storage.NewLocalClient(dataDir),
 		FixHelper:     daemon.RunFixHelper,
+		Releases:      release.GitHub(),
 		Services:      supervisor,
 		Log:           log,
 	})

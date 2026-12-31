@@ -62,6 +62,8 @@ const (
 	PeerServicePullImageProcedure = "/homestead.v1.PeerService/PullImage"
 	// PeerServiceImageDigestsProcedure is the procedure name of the PeerService's ImageDigests RPC.
 	PeerServiceImageDigestsProcedure = "/homestead.v1.PeerService/ImageDigests"
+	// PeerServiceInstallReleaseProcedure is the procedure name of the PeerService's InstallRelease RPC.
+	PeerServiceInstallReleaseProcedure = "/homestead.v1.PeerService/InstallRelease"
 	// PeerServiceGitSSHProcedure is the procedure name of the PeerService's GitSSH RPC.
 	PeerServiceGitSSHProcedure = "/homestead.v1.PeerService/GitSSH"
 	// PeerServiceRecipePushedProcedure is the procedure name of the PeerService's RecipePushed RPC.
@@ -198,6 +200,13 @@ var (
 			StreamType: connect.StreamTypeUnary,
 			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("ImageDigests"),
 			Procedure:  PeerServiceImageDigestsProcedure,
+		}
+	})
+	peerServiceInstallReleaseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeServer,
+			Schema:     v1.File_homestead_v1_peer_proto.Services().ByName("PeerService").Methods().ByName("InstallRelease"),
+			Procedure:  PeerServiceInstallReleaseProcedure,
 		}
 	})
 	peerServiceGitSSHSpec = sync.OnceValue(func() connect.Spec {
@@ -369,6 +378,23 @@ type PeerServiceClient interface {
 	//   the node stops the download                            Unavailable
 	PullImage(context.Context, *v1.PullImageRequest) (*v1.PullImageResponse, error)
 	ImageDigests(context.Context, *v1.ImageDigestsRequest) (*v1.ImageDigestsResponse, error)
+	// InstallRelease has the responder download a release of Homestead, check it,
+	// and have its root helper install it, which restarts the responder: a call
+	// that goes well mostly ends with the connection. Each state is sent as it
+	// begins, the install's before the helper runs. A call while the release is
+	// installed already follows that install, and starts no other; the install
+	// goes on without its callers. The call ends well at once if the responder
+	// runs the release, or a later one. Only the leader, as the responder sees
+	// it, is answered: any other is PermissionDenied.
+	//
+	//   Refusal                                                Code
+	//   the version is none                                    InvalidArgument
+	//   the download, the check or the install failed: why,    Aborted
+	//     in a few words
+	//   with installing, no install runs: the responder came   FailedPrecondition
+	//     back on the release it ran before
+	//   the node stops, or installs another release            Unavailable
+	InstallRelease(context.Context, *v1.InstallReleaseRequest) (PeerServiceInstallReleaseClientStream, error)
 	// GitSSH carries the bytes of an SSH connection to the responder, which
 	// serves git over it from its copy in charge of the recipes: the requests
 	// are what the SSH client sent, and the responses what the responder
@@ -483,6 +509,27 @@ func (s PeerServiceBuildImageClientStream) Receive() (*v1.BuildImageResponse, er
 // Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
 // stream abandoned before io.EOF.
 func (s PeerServiceBuildImageClientStream) Close() error {
+	return s.stream.Close()
+}
+
+// PeerServiceInstallReleaseClientStream is the client stream for the PeerService's InstallRelease
+// RPC.
+type PeerServiceInstallReleaseClientStream struct {
+	stream connect.ClientStream
+}
+
+// Receive returns the next response message from the server.
+func (s PeerServiceInstallReleaseClientStream) Receive() (*v1.InstallReleaseResponse, error) {
+	var res v1.InstallReleaseResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s PeerServiceInstallReleaseClientStream) Close() error {
 	return s.stream.Close()
 }
 
@@ -675,6 +722,23 @@ type PeerServiceHandler interface {
 	//   the node stops the download                            Unavailable
 	PullImage(context.Context, *v1.PullImageRequest) (*v1.PullImageResponse, error)
 	ImageDigests(context.Context, *v1.ImageDigestsRequest) (*v1.ImageDigestsResponse, error)
+	// InstallRelease has the responder download a release of Homestead, check it,
+	// and have its root helper install it, which restarts the responder: a call
+	// that goes well mostly ends with the connection. Each state is sent as it
+	// begins, the install's before the helper runs. A call while the release is
+	// installed already follows that install, and starts no other; the install
+	// goes on without its callers. The call ends well at once if the responder
+	// runs the release, or a later one. Only the leader, as the responder sees
+	// it, is answered: any other is PermissionDenied.
+	//
+	//   Refusal                                                Code
+	//   the version is none                                    InvalidArgument
+	//   the download, the check or the install failed: why,    Aborted
+	//     in a few words
+	//   with installing, no install runs: the responder came   FailedPrecondition
+	//     back on the release it ran before
+	//   the node stops, or installs another release            Unavailable
+	InstallRelease(context.Context, *v1.InstallReleaseRequest, PeerServiceInstallReleaseServerStream) error
 	// GitSSH carries the bytes of an SSH connection to the responder, which
 	// serves git over it from its copy in charge of the recipes: the requests
 	// are what the SSH client sent, and the responses what the responder
@@ -712,6 +776,7 @@ func RegisterPeerServiceHandler(server *connect.Server, svc PeerServiceHandler) 
 		connect.Method{Spec: peerServiceRemoveOldImagesSpec(), Handler: adapter.removeOldImages},
 		connect.Method{Spec: peerServicePullImageSpec(), Handler: adapter.pullImage},
 		connect.Method{Spec: peerServiceImageDigestsSpec(), Handler: adapter.imageDigests},
+		connect.Method{Spec: peerServiceInstallReleaseSpec(), Handler: adapter.installRelease},
 		connect.Method{Spec: peerServiceGitSSHSpec(), Handler: adapter.gitSSH},
 		connect.Method{Spec: peerServiceRecipePushedSpec(), Handler: adapter.recipePushed},
 	)
@@ -783,6 +848,22 @@ func (s PeerServiceBuildImageServerStream) SendHeaders() error {
 
 // Send sends a response message to the client.
 func (s PeerServiceBuildImageServerStream) Send(res *v1.BuildImageResponse) error {
+	return s.stream.Send(res)
+}
+
+// PeerServiceInstallReleaseServerStream is the server stream for the PeerService's InstallRelease
+// RPC.
+type PeerServiceInstallReleaseServerStream struct {
+	stream connect.ServerStream
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s PeerServiceInstallReleaseServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s PeerServiceInstallReleaseServerStream) Send(res *v1.InstallReleaseResponse) error {
 	return s.stream.Send(res)
 }
 
@@ -879,6 +960,10 @@ func (UnimplementedPeerServiceHandler) PullImage(context.Context, *v1.PullImageR
 
 func (UnimplementedPeerServiceHandler) ImageDigests(context.Context, *v1.ImageDigestsRequest) (*v1.ImageDigestsResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.ImageDigests is not implemented")
+}
+
+func (UnimplementedPeerServiceHandler) InstallRelease(context.Context, *v1.InstallReleaseRequest, PeerServiceInstallReleaseServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "homestead.v1.PeerService.InstallRelease is not implemented")
 }
 
 func (UnimplementedPeerServiceHandler) GitSSH(context.Context, PeerServiceGitSSHServerStream) error {
@@ -1027,6 +1112,14 @@ func (c *peerServiceClient) ImageDigests(ctx context.Context, req *v1.ImageDiges
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *peerServiceClient) InstallRelease(ctx context.Context, req *v1.InstallReleaseRequest) (PeerServiceInstallReleaseClientStream, error) {
+	stream, err := c.client.CallServerStream(ctx, peerServiceInstallReleaseSpec(), req)
+	if err != nil {
+		return PeerServiceInstallReleaseClientStream{}, err
+	}
+	return PeerServiceInstallReleaseClientStream{stream: stream}, nil
 }
 
 func (c *peerServiceClient) GitSSH(ctx context.Context) (PeerServiceGitSSHClientStream, error) {
@@ -1229,6 +1322,14 @@ func (h peerServiceHandler) imageDigests(ctx context.Context, _ connect.Spec, st
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h peerServiceHandler) installRelease(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.InstallReleaseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	return h.svc.InstallRelease(ctx, &req, PeerServiceInstallReleaseServerStream{stream: stream})
 }
 
 func (h peerServiceHandler) gitSSH(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

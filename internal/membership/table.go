@@ -544,18 +544,24 @@ func (t *Table) CheckLevel(id uuid.UUID) error {
 	return nil
 }
 
-// DataLevels returns the data level each connected peer reports.
-func (t *Table) DataLevels() map[uuid.UUID]uint32 {
+// Release is what a node's heartbeats say of the release it runs.
+type Release struct {
+	Version   string // Report.Version
+	DataLevel uint32 // Report.DataLevel
+}
+
+// Releases returns the release each connected peer reports.
+func (t *Table) Releases() map[uuid.UUID]Release {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.clock.Now()
-	levels := map[uuid.UUID]uint32{}
+	releases := map[uuid.UUID]Release{}
 	for id, e := range t.peers {
 		if e.connected(now) {
-			levels[id] = e.hb.DataLevel
+			releases[id] = Release{Version: e.hb.Version, DataLevel: e.hb.DataLevel}
 		}
 	}
-	return levels
+	return releases
 }
 
 // KnownAddrs returns the address of every peer that has one, in order of

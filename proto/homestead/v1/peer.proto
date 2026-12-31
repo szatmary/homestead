@@ -189,6 +189,24 @@ service PeerService {
   rpc PullImage(PullImageRequest) returns (PullImageResponse);
   rpc ImageDigests(ImageDigestsRequest) returns (ImageDigestsResponse);
 
+  // InstallRelease has the responder download a release of Homestead, check it,
+  // and have its root helper install it, which restarts the responder: a call
+  // that goes well mostly ends with the connection. Each state is sent as it
+  // begins, the install's before the helper runs. A call while the release is
+  // installed already follows that install, and starts no other; the install
+  // goes on without its callers. The call ends well at once if the responder
+  // runs the release, or a later one. Only the leader, as the responder sees
+  // it, is answered: any other is PermissionDenied.
+  //
+  //   Refusal                                                Code
+  //   the version is none                                    InvalidArgument
+  //   the download, the check or the install failed: why,    Aborted
+  //     in a few words
+  //   with installing, no install runs: the responder came   FailedPrecondition
+  //     back on the release it ran before
+  //   the node stops, or installs another release            Unavailable
+  rpc InstallRelease(InstallReleaseRequest) returns (stream InstallReleaseResponse);
+
   // GitSSH carries the bytes of an SSH connection to the responder, which
   // serves git over it from its copy in charge of the recipes: the requests
   // are what the SSH client sent, and the responses what the responder
@@ -482,6 +500,20 @@ message PullImageRequest {
 
 message PullImageResponse {}
 
+message InstallReleaseRequest {
+  string version = 1; // the release, as "v0.2.0"
+  // Whether the caller knows that the responder's helper was started for it:
+  // no install is begun then, only one that runs is followed.
+  bool installing = 2;
+  // How long the download may take, from now; the responder begins no install
+  // after it.
+  google.protobuf.Duration within = 3;
+}
+
+message InstallReleaseResponse {
+  NodeUpdateState state = 1; // DOWNLOADING or INSTALLING
+}
+
 message ImageDigestsRequest {}
 
 message ImageDigestsResponse {
@@ -539,7 +571,7 @@ message ReplicateResponse {
 
 // Record is one versioned store record.
 message Record {
-  string kind = 1; // the store kind: node, secret, keywrap, token, session, setting, workload, assignment, erase, device, share or synced
+  string kind = 1; // the store kind: node, secret, keywrap, token, session, setting, workload, assignment, erase, device, share, synced or update
   string id = 2; // never empty
   bytes value = 3; // the record's protobuf encoding; empty for a deleted record
   Stamp stamp = 4;

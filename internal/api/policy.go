@@ -160,4 +160,10 @@ var Policies = map[string]Policy{
 	pbconnect.JobsServicePauseProcedure:  {Access: AccessWrite, Mutates: true},
 	pbconnect.JobsServiceResumeProcedure: {Access: AccessWrite, Mutates: true},
 	pbconnect.JobsServiceRunProcedure:    {Access: AccessWrite, Mutates: true},
+	// The leader runs the update, and only its memory holds the newest
+	// release found.
+	pbconnect.UpdatesServiceStatusProcedure: {Access: AccessRead, Mutates: true},
+	pbconnect.UpdatesServiceCheckProcedure:  {Access: AccessWrite, Mutates: true},
+	pbconnect.UpdatesServiceStartProcedure:  {Access: AccessWrite, Mutates: true},
+	pbconnect.UpdatesServiceStopProcedure:   {Access: AccessWrite, Mutates: true},
 }

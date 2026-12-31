@@ -33,6 +33,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
+	"github.com/szatmary/homestead/internal/release/releasetest"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/storage"
@@ -74,6 +75,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Podman:        &imagebuildtest.Podman{},
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     noFixHelper,
+		Releases:      releasetest.None(),
 		Services:      servicestest.New(),
 		Log:           slog.New(slog.DiscardHandler),
 	}

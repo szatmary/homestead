@@ -38,6 +38,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/release/releasetest"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/transport"
@@ -142,6 +143,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		Podman:        &imagebuildtest.Podman{},
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
+		Releases:      releasetest.None(),
 		Services:      servicestest.New(),
 		Log:           slog.New(slog.DiscardHandler),
 	}

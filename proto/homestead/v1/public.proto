@@ -9,11 +9,11 @@ import "homestead/v1/records.proto";
 // The public API: what browsers, the command-line tool and scripts call. Every
 // node serves it on its one port, as Connect and as JSON over HTTPS. Its
 // messages are its own: it takes only the NodeState, Priority, WorkloadState,
-// Failover, DiskEncryption and DeviceKind enums, the Device and LogLine
-// messages, which a node reports as it reads them, the ImageChange and
-// ImageCheck messages, which the leader stores as it gives them, and the
-// JobRun message, which it stores as a job runs, from records.proto, so that
-// replication can change without changing this API.
+// Failover, DiskEncryption, DeviceKind, UpdateState and NodeUpdateState enums,
+// the Device and LogLine messages, which a node reports as it reads them, the
+// ImageChange and ImageCheck messages, which the leader stores as it gives
+// them, and the JobRun message, which it stores as a job runs, from
+// records.proto, so that replication can change without changing this API.
 //
 // Access. While no admin password is set, the cluster is open: every call is
 // allowed with no credential, and the web page says so, and offers to set one
@@ -1949,4 +1949,93 @@ message JobsServiceRunRequest {
 
 message JobsServiceRunResponse {
   Job job = 1;
+}
+
+// UpdatesService updates Homestead itself on the cluster's nodes to a release
+// of https://github.com/szatmary/homestead/releases, one node at a time: those
+// that may not lead, then the others, and the leader last. The leader begins a
+// node only once the one before is back: on the release, connected, with its
+// store in step if it may lead, and with the containers that ran on it running
+// again. A node has 10 minutes. The first that fails stops the update, and
+// those not begun stay on the release they run. A release is taken only if
+// Homestead's release key signed it. Nothing is updated unless Start is called.
+// The leader answers.
+service UpdatesService {
+  // Status returns the newest release, as the last Check found it, and the
+  // last update that was started. Access: read.
+  rpc Status(UpdatesServiceStatusRequest) returns (UpdatesServiceStatusResponse);
+  // Check looks for the newest release: it downloads the few kilobytes that
+  // describe it, and changes nothing. Pre-releases are left out. Access: write.
+  // Unavailable when the releases can't be reached; Aborted for a release
+  // that isn't signed or can't be read.
+  rpc Check(UpdatesServiceCheckRequest) returns (UpdatesServiceCheckResponse);
+  // Start begins the update of every node to a release, and returns before the
+  // first node changes. A node that runs it already, or a later one, is left as
+  // it is, so Start after a failure carries on. Access: write.
+  // FailedPrecondition while an update runs, when a member runs a later
+  // release or one the release can't share a cluster with, and when a member
+  // is too old for the record of an update, naming the member; NotFound for a
+  // release that there isn't; InvalidArgument for a version that is none; and
+  // as Check.
+  rpc Start(UpdatesServiceStartRequest) returns (UpdatesServiceStartResponse);
+  // Stop has no further node begun, one that is off now included. The node
+  // that is being updated finishes. Access: write. FailedPrecondition when no
+  // update runs, or waits for a node that is off.
+  rpc Stop(UpdatesServiceStopRequest) returns (UpdatesServiceStopResponse);
+}
+
+// UpdateStatus is what there is to update to, and how the last update went.
+message UpdateStatus {
+  // The newest release, as the leader last found it, and when it last looked:
+  // in a Check, or a Start with no version. Only its memory holds them, so
+  // both are unset until a new leader looks.
+  string newest = 1;
+  google.protobuf.Timestamp checked = 2;
+  string check_error = 3; // why it found none then, in a few words; newest is what it found before, if it did
+  bool available = 4; // newest is later than what some member runs
+  Update update = 5; // the last that was started; unset if none was
+}
+
+// Update is the update of the cluster to one release.
+message Update {
+  string version = 1;
+  UpdateState state = 2;
+  string detail = 3; // why it is STOPPED, or which nodes a DONE one waits for, in a few words; empty otherwise
+  google.protobuf.Timestamp started = 4;
+  repeated UpdateNode nodes = 5; // in the order of NodesService.List
+}
+
+// UpdateNode is one node's part of an Update.
+message UpdateNode {
+  string node_id = 1;
+  string name = 2;
+  NodeUpdateState state = 3;
+  string detail = 4; // what it failed with, or is waited for, in a few words; may be empty
+  string version = 5; // the release it runs, as it last reported it; empty if it never did
+}
+
+message UpdatesServiceStatusRequest {}
+
+message UpdatesServiceStatusResponse {
+  UpdateStatus status = 1;
+}
+
+message UpdatesServiceCheckRequest {}
+
+message UpdatesServiceCheckResponse {
+  UpdateStatus status = 1;
+}
+
+message UpdatesServiceStartRequest {
+  string version = 1; // as "v0.2.0", which may be a pre-release; empty for the newest release, which never is
+}
+
+message UpdatesServiceStartResponse {
+  UpdateStatus status = 1;
+}
+
+message UpdatesServiceStopRequest {}
+
+message UpdatesServiceStopResponse {
+  UpdateStatus status = 1;
 }

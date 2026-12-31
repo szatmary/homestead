@@ -15,7 +15,6 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
-	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/join"
 	"github.com/szatmary/homestead/internal/membership"
@@ -73,6 +72,11 @@ func (c *Core) Run(ctx context.Context) (err error) {
 			err = errors.Join(err, fmt.Errorf("daemon: close the QUIC client: %w", closeErr))
 		}
 	}()
+	endInstalls, err := c.installs.open(ctx)
+	if err != nil {
+		return fmt.Errorf("daemon: run: clear what an install left: %w", err)
+	}
+	defer endInstalls()
 	if c.listensOnLoopback() {
 		c.cfg.Log.Info("this node neither announces itself nor claims the cluster's name on the local network, because its port listens on loopback only, which nothing there reaches: it browses for its peers", "listen", c.cfg.ListenAddr)
 	}
@@ -142,9 +146,8 @@ func (c *Core) runRole(ctx context.Context) error {
 	tasks, ctx := newTaskGroup(ctx)
 	c.table.PresumeLevel(c.cfg.DataLevel)
 	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.heartbeatClient, c.heartbeatStatus, c.hearLevel, c.cfg.Log)
-	images := c.imageUpdates(h)
-	jobs := c.jobs(h)
-	port := c.newPortServer(ctx, c.handler(runner, h, images, jobs), c.enterRegistry(originLoopback))
+	work := leaderWork{images: c.imageUpdates(h), jobs: c.jobs(h), updates: c.updates(h)}
+	port := c.newPortServer(ctx, c.handler(runner, h, work), c.enterRegistry(originLoopback))
 	// A store holder knows the loopback port's number already, and serves it
 	// before the node says it listens.
 	pulls := c.pullsListener(port.pulls)
@@ -193,8 +196,9 @@ func (c *Core) runRole(ctx context.Context) error {
 		tasks.start("the placer", func() error { return c.runPlacer(ctx) })
 		tasks.start("recipe builds", func() error { return c.runRecipeBuilds(ctx) })
 		tasks.start("the leader's own work", func() error { return c.runLeadWork(ctx) })
-		tasks.start("the states of images", func() error { return images.Run(ctx) })
-		tasks.start("the scheduler", func() error { return jobs.Run(ctx) })
+		tasks.start("the states of images", func() error { return work.images.Run(ctx) })
+		tasks.start("the scheduler", func() error { return work.jobs.Run(ctx) })
+		tasks.start("the update of Homestead", func() error { return work.updates.Run(ctx) })
 		tasks.start("the secret store's sweep", func() error { return c.newKVSweep(h.store).run(ctx) })
 		tasks.start("the kept logs' sweep", func() error { return c.newLogSweep().run(ctx) })
 		tasks.start("the platform reader", func() error { return c.runPlatformReader(ctx) })
@@ -311,12 +315,12 @@ func (c *Core) awaitPort(ctx context.Context) error {
 // to it is redirected to it, and comes back as a call of its own.
 //
 // runner is the heartbeat runner, which answers Heartbeat, h the store this
-// node holds, or nil on a worker, and images what the API updates the
-// containers' images with.
-func (c *Core) handler(runner *membership.Runner, h *holding, images *api.ImageUpdates, jobs *api.Jobs) http.Handler {
+// node holds, or nil on a worker, and work what the API starts and shows of
+// the leader's work.
+func (c *Core) handler(runner *membership.Runner, h *holding, work leaderWork) http.Handler {
 	publicMux := http.NewServeMux()
 	c.joins.Mount(publicMux)
-	c.mountAPI(publicMux, h, images, jobs)
+	c.mountAPI(publicMux, h, work)
 	publicMux.Handle("/v2/", c.enterRegistry(originPublic))
 	publicMux.Handle("/", webPage)
 
@@ -400,12 +404,13 @@ func (c *Core) heartbeatReady(ctx context.Context) bool {
 // (storePeerService).
 func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.PeerServiceHandler {
 	if h == nil {
-		return workerPeerService{peerLogs: peerLogs{c}, peerBuilds: peerBuilds{c}, peerImages: peerImages{c}, id: c.id.ID, runner: runner, joins: c.joins}
+		return workerPeerService{peerLogs: peerLogs{c}, peerBuilds: peerBuilds{c}, peerImages: peerImages{c}, peerUpdates: peerUpdates{c}, id: c.id.ID, runner: runner, joins: c.joins}
 	}
 	return storePeerService{
 		peerLogs:    peerLogs{c},
 		peerBuilds:  peerBuilds{c},
 		peerImages:  peerImages{c},
+		peerUpdates: peerUpdates{c},
 		peerGit:     peerGit{c},
 		peerRecipes: peerRecipes{c},
 		Server:      replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed, c.table.CheckLevel),
@@ -518,11 +523,12 @@ func (r *workRun) stop() {
 // replication's calls, the Runner's heartbeat, join.Server's RenewCert,
 // Members, SecretValue, Leave, MoveClusterFoldersOff, and IssueSetupCode; Log
 // and KeepLog; BuildImage; OldImages, RemoveOldImages, PullImage and
-// ImageDigests; GitSSH; and RecipePushed.
+// ImageDigests; InstallRelease; GitSSH; and RecipePushed.
 type storePeerService struct {
 	peerLogs
 	peerBuilds
 	peerImages
+	peerUpdates
 	peerGit
 	peerRecipes
 	*replication.Server

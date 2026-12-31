@@ -265,11 +265,12 @@ func sameMember(a, b nodefiles.Member) bool {
 // (peerLogs). It holds no store, so it refuses the calls that carry store
 // records, Members and SecretValue, with FailedPrecondition. It builds
 // images (peerBuilds), as a worker may be a build machine, and lists, deletes
-// and downloads its images (peerImages).
+// and downloads its images (peerImages), and installs a release (peerUpdates).
 type workerPeerService struct {
 	peerLogs
 	peerBuilds
 	peerImages
+	peerUpdates
 	id     uuid.UUID
 	runner *membership.Runner
 	joins  *join.Server

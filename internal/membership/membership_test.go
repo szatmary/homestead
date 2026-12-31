@@ -302,6 +302,10 @@ func (clientFunc) ImageDigests(context.Context, *pb.ImageDigestsRequest) (*pb.Im
 	panic("membership test: a Runner sends only heartbeats, but it called ImageDigests")
 }
 
+func (clientFunc) InstallRelease(context.Context, *pb.InstallReleaseRequest) (pbconnect.PeerServiceInstallReleaseClientStream, error) {
+	panic("membership test: a Runner sends only heartbeats, but it called InstallRelease")
+}
+
 func (clientFunc) GitSSH(context.Context) (pbconnect.PeerServiceGitSSHClientStream, error) {
 	panic("membership test: a Runner sends only heartbeats, but it called GitSSH")
 }

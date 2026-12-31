@@ -487,6 +487,11 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //     carries the times it was created and changed; and its last run, if it has
 //     one, has a result and a due time.
 //
+//   - update: its value is at most 256 KiB (maxUpdateRecordBytes) and decodes;
+//     it is stored under "cluster"; it names a release and a state, and carries
+//     the time it was started; and it holds each node once, by a canonical
+//     UUID, with a state, at most one of them under way.
+//
 // A record of an unknown kind is refused.
 func Check(r store.Record) error {
 	if err := checkSticky(r); err != nil {
@@ -527,6 +532,8 @@ func Check(r store.Record) error {
 		_, err = checkedSSHKey(r)
 	case store.KindJob:
 		_, err = checkedJob(r)
+	case store.KindUpdate:
+		_, err = checkedUpdate(r)
 	default:
 		err = fmt.Errorf("records: %s record %q: no rules for its kind", r.Key.Kind, r.Key.ID)
 	}

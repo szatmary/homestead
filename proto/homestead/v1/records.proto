@@ -102,6 +102,10 @@ message NodeRecord {
   // The leader writes it as the node's heartbeats change it. 0 for v0.1.0,
   // which reports none.
   uint32 data_level = 15;
+  // The release the node runs, as it last reported it and as the leader wrote
+  // it with data_level: what an update starts from for a node that is off.
+  // Empty until the leader has heard it.
+  string version = 16;
 }
 
 // PodmanCheck is a joining node's Doctor check of Podman, as it reports it
@@ -292,6 +296,47 @@ message JobRun {
   google.protobuf.Timestamp finished = 3; // when it ended; unset while RUNNING, and for MISSED
   Result result = 4; // never UNSPECIFIED
   string detail = 5; // one line: the error, or a word on what the call did (Check's "3 image updates"); empty otherwise
+}
+
+// UpdateState is whether the cluster is being updated.
+enum UpdateState {
+  UPDATE_STATE_UNSPECIFIED = 0;
+  UPDATE_STATE_RUNNING = 1; // its nodes are updated, one after the other
+  UPDATE_STATE_DONE = 2; // no node that is on is left; one that is OFF is updated as it returns
+  UPDATE_STATE_STOPPED = 3; // no further node is begun: one failed, or a person stopped it
+}
+
+// NodeUpdateState is how far an update is with one node.
+enum NodeUpdateState {
+  NODE_UPDATE_STATE_UNSPECIFIED = 0;
+  NODE_UPDATE_STATE_WAITING = 1; // its turn hasn't come
+  NODE_UPDATE_STATE_DOWNLOADING = 2; // it downloads the release
+  NODE_UPDATE_STATE_INSTALLING = 3; // its install was begun, and it isn't back yet
+  NODE_UPDATE_STATE_DONE = 4; // it is back on the release, or a later one
+  NODE_UPDATE_STATE_FAILED = 5; // it isn't, or something on it doesn't work
+  NODE_UPDATE_STATE_OFF = 6; // it was off as its turn came; it is updated as it returns
+}
+
+// UpdateRecord is the cluster's update to one release: the last that was
+// started, stored under "cluster". Only the leader writes it. It holds what a
+// new leader needs to carry on. While an update runs, leaders of both releases
+// read it and write it: docs/compatibility.md says what may change in it.
+message UpdateRecord {
+  string version = 1; // the release
+  UpdateState state = 2; // never UNSPECIFIED
+  string reason = 3; // why it is STOPPED, in a few words; empty otherwise
+  google.protobuf.Timestamp started = 4;
+  repeated NodeUpdate nodes = 5; // the members as it was started, each once; one removed since is taken out
+}
+
+// NodeUpdate is one node's part of an UpdateRecord. At most one node is
+// DOWNLOADING or INSTALLING.
+message NodeUpdate {
+  string id = 1; // canonical UUID text
+  NodeUpdateState state = 2; // never UNSPECIFIED
+  string detail = 3; // why it FAILED, in a few words; empty otherwise
+  google.protobuf.Timestamp started = 4; // when its turn came, which its time limit counts from; unset before
+  repeated string containers = 5; // the containers that ran on it as its turn came, which must run again
 }
 
 // AssignmentRecord is where one container runs, stored under the container's

@@ -18,6 +18,8 @@
 //     networkfolders.go, images.go, recipes.go, workloads.go: one service each;
 //   - imageupdates.go: the changes of the containers' images, which the leader
 //     runs, and imagechecks.go: the checks for newer ones;
+//   - updates.go: the update of Homestead itself, and updaterun.go: how the
+//     leader takes the cluster through it, node by node;
 //   - secretusers.go: what uses a secret, so that none in use is deleted;
 //   - view.go: the cluster as a node sees it, which NodesService reports;
 //   - watch.go: NodesService.Watch, and the events between two views;
@@ -29,6 +31,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"reflect"
@@ -153,6 +156,12 @@ type Errors struct {
 	HandoffUnconfirmed error
 }
 
+// notLeading reports whether err is a write's on a node that doesn't lead, or
+// no longer does.
+func (errs Errors) notLeading(err error) bool {
+	return errors.Is(err, errs.NotLeader) || errors.Is(err, errs.NoLeader)
+}
+
 // Config is what Mount serves the API with.
 type Config struct {
 	Node Node
@@ -208,6 +217,9 @@ type Config struct {
 	// JobsService. The node runs its Run beside the API. Mount gives it the way
 	// to make a job's call in this process (setCaller).
 	Jobs *Jobs
+	// Updates updates Homestead itself across the cluster, on the leader, and
+	// serves UpdatesService. The node runs its Run beside the API.
+	Updates *Updates
 	// Registry makes this node's own calls of the cluster's registry, which
 	// need no login: whatever host a call's URL names, it goes to the
 	// services in charge of the registry's folder. ImagesService reads and
@@ -265,6 +277,7 @@ func Mount(mux *http.ServeMux, cfg Config) {
 	pbconnect.RegisterRecipesServiceHandler(rpc, recipesService{node: cfg.Node, recipes: cfg.Recipes, holdsClusterName: cfg.HoldsClusterName, images: images, workloads: workloads, secrets: secrets})
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, workloads)
 	pbconnect.RegisterJobsServiceHandler(rpc, jobsService{node: cfg.Node, jobs: cfg.Jobs})
+	pbconnect.RegisterUpdatesServiceHandler(rpc, updatesService{updates: cfg.Updates})
 	services := http.NewServeMux()
 	connecthttp.Mount(services, rpc, connecthttp.WithReadMaxBytes(maxRequestBytes))
 	forwarded := Forwarder(cfg.Node, cfg.Log, services)

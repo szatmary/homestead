@@ -25,9 +25,8 @@ var apiErrors = api.Errors{
 
 // mountAPI serves the public API, and MCP (api.Mount), on mux, the public mux
 // of a run of this node's tasks that holds h, the store this node holds, or
-// nil on a worker, and images and jobs, the leader's image updates and
-// scheduled-job runner.
-func (c *Core) mountAPI(mux *http.ServeMux, h *holding, images *api.ImageUpdates, jobs *api.Jobs) {
+// nil on a worker, and work.
+func (c *Core) mountAPI(mux *http.ServeMux, h *holding, work leaderWork) {
 	// Each of the API's calls of the registry is bounded as a read of an
 	// image is: a copy in charge that stops answering holds one up no
 	// longer.
@@ -44,8 +43,9 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding, images *api.ImageUpdates
 		CheckShareFolder:  c.checkShareFolder,
 		BrowseShareFolder: c.browseShareFolder,
 		ImageFolders:      imageRegistries{c}.Folders,
-		ImageUpdates:      images,
-		Jobs:              jobs,
+		ImageUpdates:      work.images,
+		Jobs:              work.jobs,
+		Updates:           work.updates,
 		Logs:              c.logs,
 		OldImages:         c.oldImages,
 		RemoveOldImages:   c.removeOldImages,
@@ -56,6 +56,14 @@ func (c *Core) mountAPI(mux *http.ServeMux, h *holding, images *api.ImageUpdates
 		Version:           c.cfg.Version,
 		Log:               c.cfg.Log,
 	})
+}
+
+// leaderWork is what the leader runs beside the public API, and the API starts
+// and shows, in one run of this node's tasks.
+type leaderWork struct {
+	images  *api.ImageUpdates
+	jobs    *api.Jobs
+	updates *api.Updates
 }
 
 // imageUpdates returns what checks and changes the containers' images in a run

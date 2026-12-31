@@ -81,7 +81,7 @@ func decode(text []byte) (Manifest, error) {
 // archive, or with a checksum that is no SHA-256 in lowercase hex.
 func (m Manifest) check() error {
 	for _, v := range []string{m.Version, m.Oldest} {
-		if err := checkVersion(v); err != nil {
+		if err := CheckVersion(v); err != nil {
 			return fmt.Errorf("%s: %w", ManifestName, err)
 		}
 	}
@@ -102,7 +102,7 @@ func (m Manifest) check() error {
 // than v0.1.0 and older than v0.1.1. What follows a plus sign, as in +dirty,
 // has no part in it. A version it can't read, as (devel), is an error.
 func Compare(a, b string) (int, error) {
-	if err := errors.Join(checkVersion(a), checkVersion(b)); err != nil {
+	if err := errors.Join(CheckVersion(a), CheckVersion(b)); err != nil {
 		return 0, err
 	}
 	return semver.Compare(a, b), nil
@@ -111,9 +111,9 @@ func Compare(a, b string) (int, error) {
 // maxVersion is the most bytes of a version: pages, records and errors show it.
 const maxVersion = 128
 
-// checkVersion refuses a version that is too long, or isn't whole, as v0.2.0
+// CheckVersion refuses a version that is too long, or isn't whole, as v0.2.0
 // is and v0.2, which semver takes, isn't.
-func checkVersion(v string) error {
+func CheckVersion(v string) error {
 	if len(v) > maxVersion {
 		return errors.New("the version is too long")
 	}

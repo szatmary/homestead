@@ -33,7 +33,7 @@ const OldestRelease = "v0.1.0"
 const SettingDataLevel = "data-level"
 
 // kindLevels is the data level each kind needs that v0.1.0 doesn't know.
-var kindLevels = map[store.Kind]uint32{}
+var kindLevels = map[store.Kind]uint32{store.KindUpdate: 1}
 
 // LevelOf returns the data level that the records of kind need: 0 for every
 // kind of v0.1.0's.

@@ -38,6 +38,8 @@ const (
 	RecipesServiceName = "homestead.v1.RecipesService"
 	// JobsServiceName is the fully-qualified name of the JobsService service.
 	JobsServiceName = "homestead.v1.JobsService"
+	// UpdatesServiceName is the fully-qualified name of the UpdatesService service.
+	UpdatesServiceName = "homestead.v1.UpdatesService"
 )
 
 // These constants are the procedure names of the RPCs defined in this package. They're exposed at
@@ -192,6 +194,14 @@ const (
 	JobsServiceResumeProcedure = "/homestead.v1.JobsService/Resume"
 	// JobsServiceRunProcedure is the procedure name of the JobsService's Run RPC.
 	JobsServiceRunProcedure = "/homestead.v1.JobsService/Run"
+	// UpdatesServiceStatusProcedure is the procedure name of the UpdatesService's Status RPC.
+	UpdatesServiceStatusProcedure = "/homestead.v1.UpdatesService/Status"
+	// UpdatesServiceCheckProcedure is the procedure name of the UpdatesService's Check RPC.
+	UpdatesServiceCheckProcedure = "/homestead.v1.UpdatesService/Check"
+	// UpdatesServiceStartProcedure is the procedure name of the UpdatesService's Start RPC.
+	UpdatesServiceStartProcedure = "/homestead.v1.UpdatesService/Start"
+	// UpdatesServiceStopProcedure is the procedure name of the UpdatesService's Stop RPC.
+	UpdatesServiceStopProcedure = "/homestead.v1.UpdatesService/Stop"
 )
 
 var (
@@ -3954,6 +3964,210 @@ func (h jobsServiceHandler) run(ctx context.Context, _ connect.Spec, stream conn
 		return err
 	}
 	res, err := h.svc.Run(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+var (
+	updatesServiceStatusSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("UpdatesService").Methods().ByName("Status"),
+			Procedure:  UpdatesServiceStatusProcedure,
+		}
+	})
+	updatesServiceCheckSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("UpdatesService").Methods().ByName("Check"),
+			Procedure:  UpdatesServiceCheckProcedure,
+		}
+	})
+	updatesServiceStartSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("UpdatesService").Methods().ByName("Start"),
+			Procedure:  UpdatesServiceStartProcedure,
+		}
+	})
+	updatesServiceStopSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_homestead_v1_public_proto.Services().ByName("UpdatesService").Methods().ByName("Stop"),
+			Procedure:  UpdatesServiceStopProcedure,
+		}
+	})
+)
+
+// UpdatesServiceClient is a client for the homestead.v1.UpdatesService service.
+type UpdatesServiceClient interface {
+	// Status returns the newest release, as the last Check found it, and the
+	// last update that was started. Access: read.
+	Status(context.Context, *v1.UpdatesServiceStatusRequest) (*v1.UpdatesServiceStatusResponse, error)
+	// Check looks for the newest release: it downloads the few kilobytes that
+	// describe it, and changes nothing. Pre-releases are left out. Access: write.
+	// Unavailable when the releases can't be reached; Aborted for a release
+	// that isn't signed or can't be read.
+	Check(context.Context, *v1.UpdatesServiceCheckRequest) (*v1.UpdatesServiceCheckResponse, error)
+	// Start begins the update of every node to a release, and returns before the
+	// first node changes. A node that runs it already, or a later one, is left as
+	// it is, so Start after a failure carries on. Access: write.
+	// FailedPrecondition while an update runs, when a member runs a later
+	// release or one the release can't share a cluster with, and when a member
+	// is too old for the record of an update, naming the member; NotFound for a
+	// release that there isn't; InvalidArgument for a version that is none; and
+	// as Check.
+	Start(context.Context, *v1.UpdatesServiceStartRequest) (*v1.UpdatesServiceStartResponse, error)
+	// Stop has no further node begun, one that is off now included. The node
+	// that is being updated finishes. Access: write. FailedPrecondition when no
+	// update runs, or waits for a node that is off.
+	Stop(context.Context, *v1.UpdatesServiceStopRequest) (*v1.UpdatesServiceStopResponse, error)
+}
+
+// NewUpdatesServiceClient constructs a client for the homestead.v1.UpdatesService service. Multiple
+// service clients may share a single connect.Client.
+func NewUpdatesServiceClient(client *connect.Client) UpdatesServiceClient {
+	return &updatesServiceClient{client: client}
+}
+
+// UpdatesServiceHandler is an implementation of the homestead.v1.UpdatesService service.
+type UpdatesServiceHandler interface {
+	// Status returns the newest release, as the last Check found it, and the
+	// last update that was started. Access: read.
+	Status(context.Context, *v1.UpdatesServiceStatusRequest) (*v1.UpdatesServiceStatusResponse, error)
+	// Check looks for the newest release: it downloads the few kilobytes that
+	// describe it, and changes nothing. Pre-releases are left out. Access: write.
+	// Unavailable when the releases can't be reached; Aborted for a release
+	// that isn't signed or can't be read.
+	Check(context.Context, *v1.UpdatesServiceCheckRequest) (*v1.UpdatesServiceCheckResponse, error)
+	// Start begins the update of every node to a release, and returns before the
+	// first node changes. A node that runs it already, or a later one, is left as
+	// it is, so Start after a failure carries on. Access: write.
+	// FailedPrecondition while an update runs, when a member runs a later
+	// release or one the release can't share a cluster with, and when a member
+	// is too old for the record of an update, naming the member; NotFound for a
+	// release that there isn't; InvalidArgument for a version that is none; and
+	// as Check.
+	Start(context.Context, *v1.UpdatesServiceStartRequest) (*v1.UpdatesServiceStartResponse, error)
+	// Stop has no further node begun, one that is off now included. The node
+	// that is being updated finishes. Access: write. FailedPrecondition when no
+	// update runs, or waits for a node that is off.
+	Stop(context.Context, *v1.UpdatesServiceStopRequest) (*v1.UpdatesServiceStopResponse, error)
+}
+
+// RegisterUpdatesServiceHandler registers svc as the homestead.v1.UpdatesService implementation on
+// server.
+func RegisterUpdatesServiceHandler(server *connect.Server, svc UpdatesServiceHandler) {
+	adapter := updatesServiceHandler{svc: svc}
+	server.Register(
+		connect.Method{Spec: updatesServiceStatusSpec(), Handler: adapter.status},
+		connect.Method{Spec: updatesServiceCheckSpec(), Handler: adapter.check},
+		connect.Method{Spec: updatesServiceStartSpec(), Handler: adapter.start},
+		connect.Method{Spec: updatesServiceStopSpec(), Handler: adapter.stop},
+	)
+}
+
+// UnimplementedUpdatesServiceHandler returns CodeUnimplemented from all methods.
+type UnimplementedUpdatesServiceHandler struct{}
+
+func (UnimplementedUpdatesServiceHandler) Status(context.Context, *v1.UpdatesServiceStatusRequest) (*v1.UpdatesServiceStatusResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.UpdatesService.Status is not implemented")
+}
+
+func (UnimplementedUpdatesServiceHandler) Check(context.Context, *v1.UpdatesServiceCheckRequest) (*v1.UpdatesServiceCheckResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.UpdatesService.Check is not implemented")
+}
+
+func (UnimplementedUpdatesServiceHandler) Start(context.Context, *v1.UpdatesServiceStartRequest) (*v1.UpdatesServiceStartResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.UpdatesService.Start is not implemented")
+}
+
+func (UnimplementedUpdatesServiceHandler) Stop(context.Context, *v1.UpdatesServiceStopRequest) (*v1.UpdatesServiceStopResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "homestead.v1.UpdatesService.Stop is not implemented")
+}
+
+type updatesServiceClient struct {
+	client *connect.Client
+}
+
+func (c *updatesServiceClient) Status(ctx context.Context, req *v1.UpdatesServiceStatusRequest) (*v1.UpdatesServiceStatusResponse, error) {
+	var res v1.UpdatesServiceStatusResponse
+	if err := c.client.CallUnary(ctx, updatesServiceStatusSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *updatesServiceClient) Check(ctx context.Context, req *v1.UpdatesServiceCheckRequest) (*v1.UpdatesServiceCheckResponse, error) {
+	var res v1.UpdatesServiceCheckResponse
+	if err := c.client.CallUnary(ctx, updatesServiceCheckSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *updatesServiceClient) Start(ctx context.Context, req *v1.UpdatesServiceStartRequest) (*v1.UpdatesServiceStartResponse, error) {
+	var res v1.UpdatesServiceStartResponse
+	if err := c.client.CallUnary(ctx, updatesServiceStartSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *updatesServiceClient) Stop(ctx context.Context, req *v1.UpdatesServiceStopRequest) (*v1.UpdatesServiceStopResponse, error) {
+	var res v1.UpdatesServiceStopResponse
+	if err := c.client.CallUnary(ctx, updatesServiceStopSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+type updatesServiceHandler struct{ svc UpdatesServiceHandler }
+
+func (h updatesServiceHandler) status(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdatesServiceStatusRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Status(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h updatesServiceHandler) check(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdatesServiceCheckRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Check(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h updatesServiceHandler) start(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdatesServiceStartRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Start(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h updatesServiceHandler) stop(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdatesServiceStopRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.Stop(ctx, &req)
 	if err != nil {
 		return err
 	}

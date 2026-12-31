@@ -82,6 +82,8 @@
 //   - sharefolders.go: the check of the folders of the shares this node
 //     keeps, once a heartbeat, for its heartbeats and the Doctor;
 //   - fixes.go: root's jobs on this node, which the fix helper does;
+//   - updates.go: installing a release of Homestead on this node, which the
+//     fix helper does too, and asking another node to;
 //   - datalevel.go: the cluster's data level, which holds back what a member
 //     of an older release would refuse;
 //   - tls.go: this node's certificates, and the peer checks, for the
@@ -120,6 +122,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/podmancmd"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/release"
 	"github.com/szatmary/homestead/internal/secrets"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
@@ -197,6 +200,10 @@ type Config struct {
 	// (fixes.go), and returns the last of its output, and its failure.
 	// The daemon passes RunFixHelper; tests pass their own.
 	FixHelper func() ([]byte, error)
+	// Releases finds the releases of Homestead, and downloads one to be
+	// installed (updates.go). The daemon passes release.GitHub's; tests pass
+	// their own.
+	Releases *release.Fetcher
 	// Services keeps the node's services container (services.go). The
 	// daemon passes a *servicesctl.Supervisor; tests pass one in memory
 	// (servicestest).
@@ -230,6 +237,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"Registry", cfg.Registry == nil},
 		{"StorageClient", cfg.StorageClient == nil},
 		{"FixHelper", cfg.FixHelper == nil},
+		{"Releases", cfg.Releases == nil},
 		{"Services", cfg.Services == nil},
 		{"Log", cfg.Log == nil},
 	} {
@@ -535,6 +543,9 @@ type Core struct {
 	doctorDue chan struct{}
 	// fixes runs the fix helper, root's jobs on this node (fixes.go).
 	fixes *rootFixes
+
+	// installs runs the installs of releases on this node (updates.go).
+	installs *installs
 	// deviceList is this node's devices, as the latest read that worked
 	// found them, which the heartbeats carry: none before the first
 	// (readDevices). deviceReads logs the reads that fail.
@@ -609,6 +620,7 @@ func NewCore(cfg Config) (*Core, error) {
 	c.logsToKeep.due = make(chan struct{}, 1)
 	c.doctorDue = make(chan struct{}, 1)
 	c.fixes = newRootFixes(cfg.FixHelper, cfg.Log)
+	c.installs = &installs{core: c}
 	id, err := nodefiles.LoadIdentity(cfg.DataDir)
 	if errors.Is(err, nodefiles.ErrNoIdentity) {
 		return c, nil

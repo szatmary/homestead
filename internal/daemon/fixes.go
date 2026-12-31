@@ -45,7 +45,8 @@ import (
 //
 // The daemon waits for a run, and never kills it: a process without root
 // can't signal one that is root, and the helper ends itself at its own
-// time limit, 10 minutes. A run that fails puts a few words from the
+// time limit, 10 minutes. None runs while a release is installed, by the same
+// helper (updates.go). A run that fails puts a few words from the
 // helper's last line after what each failure it was for found (annotate),
 // whose row still offers `sudo homestead fix`; or, for a run that was for
 // no failure, as one that only took back what a deleted share had, on a
@@ -116,24 +117,51 @@ func fixStateOf(checks []doctor.Check, shares []records.Share, ports []uint16, d
 	return s
 }
 
-// rootFixes is the runs of the fix helper on this node.
-type rootFixes struct {
-	run func() ([]byte, error) // runs the helper: Config.FixHelper
-	log *slog.Logger
+// helperSlot is the one place of a run of the fix helper on this node, which
+// root's jobs and the installs of releases (updates.go) share: the helper does
+// one or the other, by what is staged as it runs.
+type helperSlot chan struct{}
 
-	mu      sync.Mutex
-	running bool
-	ran     bool      // a run started since the daemon did
-	last    fixState  // what the last run was for
-	failed  []failure // the failures the last run was for, if it failed
-	words   string    // what it failed with, in a few words, until none of failed fails, if it was for some
+// tryTake takes the slot if it is free.
+func (s helperSlot) tryTake() bool {
+	select {
+	case s <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+// take takes the slot once it is free; false if ctx ends first.
+func (s helperSlot) take(ctx context.Context) bool {
+	select {
+	case s <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (s helperSlot) free() { <-s }
+
+// rootFixes is the runs of the fix helper for root's jobs on this node.
+type rootFixes struct {
+	run  func() ([]byte, error) // runs the helper: Config.FixHelper
+	log  *slog.Logger
+	slot helperSlot
+
+	mu     sync.Mutex
+	ran    bool      // a run started since the daemon did
+	last   fixState  // what the last run was for
+	failed []failure // the failures the last run was for, if it failed
+	words  string    // what it failed with, in a few words, until none of failed fails, if it was for some
 }
 
 func newRootFixes(run func() ([]byte, error), log *slog.Logger) *rootFixes {
-	return &rootFixes{run: run, log: log}
+	return &rootFixes{run: run, log: log, slot: make(helperSlot, 1)}
 }
 
-// start starts a run for state, unless one runs, or state is not due: the
+// start starts a run for state, unless the helper runs, or state is not due: the
 // first state, a state whose failures aren't the last run's and are some,
 // or whose inputs aren't the last run's. Once the run ends, it calls
 // after. It returns a channel that closes once after returns; nil if no
@@ -147,15 +175,16 @@ func (f *rootFixes) start(state fixState, after func()) <-chan struct{} {
 		f.failed, f.words, f.last.failures = nil, "", nil
 	}
 	due := !f.ran || !state.equal(f.last) && (len(state.failures) > 0 || state.inputs != f.last.inputs)
-	if f.running || !due {
+	if !due || !f.slot.tryTake() {
 		return nil
 	}
-	f.running, f.ran, f.last = true, true, state
+	f.ran, f.last = true, state
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		out, err := f.run()
 		f.finish(state, out, err)
+		f.slot.free()
 		after()
 	}()
 	return done
@@ -170,7 +199,7 @@ func (f *rootFixes) finish(state fixState, out []byte, err error) {
 		words = fixWords(out, err)
 	}
 	f.mu.Lock()
-	f.running, f.failed, f.words = false, nil, words
+	f.failed, f.words = nil, words
 	if err != nil {
 		f.failed = state.failures
 	}

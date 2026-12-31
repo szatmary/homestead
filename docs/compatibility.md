@@ -98,6 +98,25 @@ release's `homestead install --put --not-older-than VERSION`, from a folder in
 `/usr/local/bin`. So every later release must take those flags, and mean the
 same by them.
 
+## The record of an update
+
+While a cluster is updated, one record holds how far the update is
+(`UpdateRecord`), and leaders of both releases read it and write it: the leader
+is updated last, and the next one, on the new release, finishes. A machine that
+was off is updated weeks later by a leader of the new release. So in
+`UpdateRecord` and `NodeUpdate`:
+
+- Add only fields that work when they are absent. An older leader keeps them,
+  but doesn't set them.
+- A new state is a value that an older build refuses, and needs a higher data
+  level. The level rises only once every machine is updated, so no update to
+  the release that adds one can use it.
+
+The same holds for `PeerService.InstallRelease`, which a leader calls on
+machines of the older release: a request that an older machine takes for
+another, or an answer that means something else, breaks the update to the
+release that changes it.
+
 ## What CI checks
 
 - `make breaking` compares `proto/` with the tag that

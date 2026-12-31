@@ -75,6 +75,17 @@ func (f *Fetcher) Stage(ctx context.Context, version, system, dataDir string) er
 	return nil
 }
 
+// Staged reports whether the stage folder of the daemon whose data directory is
+// dataDir holds a release: homestead-fix takes it out as it begins to install
+// it.
+func Staged(dataDir string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(StageDir(dataDir), ManifestName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ClearStage removes the stage folder of the daemon whose data directory is
 // dataDir, if there is one.
 func ClearStage(dataDir string) error {
@@ -149,7 +160,7 @@ func (f *Fetcher) archive(ctx context.Context, version, name, sum, path string) 
 // release returns the manifest of the release version, with its file and its
 // signature's.
 func (f *Fetcher) release(ctx context.Context, version string) (m Manifest, manifest, sig []byte, err error) {
-	if err := checkVersion(version); err != nil {
+	if err := CheckVersion(version); err != nil {
 		return Manifest{}, nil, nil, err
 	}
 	m, manifest, sig, err = f.manifest(ctx, tagFolder(version))

@@ -46,7 +46,7 @@ type jobProcedure struct {
 
 // jobProcedures is the allow-list of procedures a job may call, by the short
 // name a job's record holds, as "ImagesService/Check". None makes or changes a
-// login, token, node or job, and none holds a secret's value in its request,
+// login, a token, a job or who is a member, and none holds a secret's value in its request,
 // which the record keeps in the clear. It is checked when a job is made (Set)
 // and again as it runs (the caller).
 var jobProcedures = map[string]jobProcedure{
@@ -87,6 +87,16 @@ var jobProcedures = map[string]jobProcedure{
 	"RecipesService/Deploy": {
 		request:  func() proto.Message { return &pb.RecipesServiceDeployRequest{} },
 		response: func() proto.Message { return &pb.RecipesServiceDeployResponse{} },
+	},
+	"UpdatesService/Check": {
+		request:  func() proto.Message { return &pb.UpdatesServiceCheckRequest{} },
+		response: func() proto.Message { return &pb.UpdatesServiceCheckResponse{} },
+		detail:   updateCheckDetail,
+	},
+	"UpdatesService/Start": {
+		request:  func() proto.Message { return &pb.UpdatesServiceStartRequest{} },
+		response: func() proto.Message { return &pb.UpdatesServiceStartResponse{} },
+		detail:   updateStartDetail,
 	},
 }
 
@@ -320,7 +330,7 @@ func occurrences(job records.Job, now time.Time) (due time.Time, hasDue bool, ne
 func (j *Jobs) run(job records.Job, due, now time.Time) {
 	if err := j.writeRun(job.Name, &pb.JobRun{Due: timestamppb.New(due), Started: timestamppb.New(now), Result: pb.JobRun_RESULT_RUNNING}); err != nil {
 		j.finish(job.Name)
-		if !j.notLeading(err) {
+		if !j.Errors.notLeading(err) {
 			j.Log.Error("a job's run can't be begun", "job", job.Name, "err", err)
 		}
 		return
@@ -338,7 +348,7 @@ func (j *Jobs) run(job records.Job, due, now time.Time) {
 		} else {
 			run.Result, run.Detail = pb.JobRun_RESULT_DONE, records.Text(detail)
 		}
-		if err := j.writeRun(job.Name, run); err != nil && !j.notLeading(err) {
+		if err := j.writeRun(job.Name, run); err != nil && !j.Errors.notLeading(err) {
 			j.Log.Error("a job's result can't be stored", "job", job.Name, "err", err)
 		}
 	}); err != nil {
@@ -350,7 +360,7 @@ func (j *Jobs) run(job records.Job, due, now time.Time) {
 // lateLimit of it.
 func (j *Jobs) missed(job records.Job, due time.Time) {
 	run := &pb.JobRun{Due: timestamppb.New(due), Result: pb.JobRun_RESULT_MISSED}
-	if err := j.writeRun(job.Name, run); err != nil && !j.notLeading(err) {
+	if err := j.writeRun(job.Name, run); err != nil && !j.Errors.notLeading(err) {
 		j.Log.Error("a job's missed run can't be stored", "job", job.Name, "err", err)
 	}
 }
@@ -456,12 +466,6 @@ func (j *Jobs) isRunning(name string) bool {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.running[name]
-}
-
-// notLeading reports whether err is a write's on a node that no longer leads,
-// which the runner expects as a term ends, and does not log.
-func (j *Jobs) notLeading(err error) bool {
-	return errors.Is(err, j.Errors.NotLeader) || errors.Is(err, j.Errors.NoLeader)
 }
 
 // jobsService is JobsService: it keeps the cluster's jobs, and begins a run

@@ -171,6 +171,10 @@ func (peerService) ImageDigests(context.Context, *pb.ImageDigestsRequest) (*pb.I
 	return nil, connect.NewError(connect.CodeUnimplemented, "replication tests keep no images")
 }
 
+func (peerService) InstallRelease(context.Context, *pb.InstallReleaseRequest, pbconnect.PeerServiceInstallReleaseServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "replication tests install no release")
+}
+
 func (peerService) Log(context.Context, *pb.PeerLogRequest, pbconnect.PeerServiceLogServerStream) error {
 	return connect.NewError(connect.CodeUnimplemented, "replication tests run no containers")
 }

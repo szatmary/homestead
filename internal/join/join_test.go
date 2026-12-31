@@ -33,6 +33,7 @@ import (
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/release/releasetest"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/storage"
 	"github.com/szatmary/homestead/internal/store"
@@ -112,6 +113,7 @@ func newLeaderWith(t *testing.T, log slog.Handler, services *servicestest.Superv
 		Podman:        &imagebuildtest.Podman{},
 		StorageClient: storage.NewLocalClient(dir),
 		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
+		Releases:      releasetest.None(),
 		Services:      services,
 		Log:           slog.New(log),
 	})

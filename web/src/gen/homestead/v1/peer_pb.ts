@@ -8,7 +8,7 @@ import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_duration, file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import type { OldImage } from "./public_pb";
 import { file_homestead_v1_public } from "./public_pb";
-import type { ClusterSettings, Device, DiskEncryption, LogLine, LogOwner, Stamp, WorkloadState } from "./records_pb";
+import type { ClusterSettings, Device, DiskEncryption, LogLine, LogOwner, NodeUpdateState, Stamp, WorkloadState } from "./records_pb";
 import { file_homestead_v1_records } from "./records_pb";
 import type { MirrorEntry, MirrorHold, MirrorOp } from "./storage_pb";
 import { file_homestead_v1_storage } from "./storage_pb";
@@ -18,7 +18,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file homestead/v1/peer.proto.
  */
 export const file_homestead_v1_peer: GenFile = /*@__PURE__*/
-  fileDesc("Chdob21lc3RlYWQvdjEvcGVlci5wcm90bxIMaG9tZXN0ZWFkLnYxIr4BChlNaXJyb3JTZXJ2aWNlQXBwbHlSZXF1ZXN0EhEKCWNvbnRhaW5lchgBIAEoCRIOCgZmb2xkZXIYAiABKAkSIwoDb3BzGAMgAygLMhYuaG9tZXN0ZWFkLnYxLk1pcnJvck9wEhIKCmdlbmVyYXRpb24YBCABKAQSDgoGbG9nX2lkGAUgASgMEhIKCmZyb21fZW1wdHkYBiABKAgSEgoKbG9nX251bWJlchgHIAEoBBINCgVmaXJzdBgIIAEoBCJUChtNaXJyb3JTZXJ2aWNlTGlzdGluZ1JlcXVlc3QSEQoJY29udGFpbmVyGAEgASgJEg4KBmZvbGRlchgCIAEoCRISCgpnZW5lcmF0aW9uGAMgASgEImQKHE1pcnJvclNlcnZpY2VMaXN0aW5nUmVzcG9uc2USKgoHZW50cmllcxgBIAMoCzIZLmhvbWVzdGVhZC52MS5NaXJyb3JFbnRyeRIYChBsaXN0ZWRfdW5peF9uYW5vGAIgASgDIk0KGk1pcnJvclNlcnZpY2VCbG9ja3NSZXF1ZXN0EhEKCWNvbnRhaW5lchgBIAEoCRIOCgZmb2xkZXIYAiABKAkSDAoEcGF0aBgDIAEoCSItChtNaXJyb3JTZXJ2aWNlQmxvY2tzUmVzcG9uc2USDgoGc2hhMjU2GAEgAygMIloKGE1pcnJvclNlcnZpY2VSZWFkUmVxdWVzdBIRCgljb250YWluZXIYASABKAkSDgoGZm9sZGVyGAIgASgJEgwKBHBhdGgYAyABKAkSDQoFYmxvY2sYBCABKAQiKQoZTWlycm9yU2VydmljZVJlYWRSZXNwb25zZRIMCgRkYXRhGAEgASgMIlEKGE1pcnJvclNlcnZpY2VIb2xkUmVxdWVzdBIRCgljb250YWluZXIYASABKAkSDgoGZm9sZGVyGAIgASgJEhIKCmdlbmVyYXRpb24YAyABKAQiQwoZTWlycm9yU2VydmljZUhvbGRSZXNwb25zZRImCgRoZWxkGAEgASgLMhguaG9tZXN0ZWFkLnYxLk1pcnJvckhvbGQieQoXTWlycm9yU2VydmljZUxvZ1JlcXVlc3QSEQoJY29udGFpbmVyGAEgASgJEg4KBmZvbGRlchgCIAEoCRInCgVhZnRlchgDIAEoCzIYLmhvbWVzdGVhZC52MS5NaXJyb3JIb2xkEhIKCmdlbmVyYXRpb24YBCABKAQiPwoYTWlycm9yU2VydmljZUxvZ1Jlc3BvbnNlEiMKA29wcxgBIAMoCzIWLmhvbWVzdGVhZC52MS5NaXJyb3JPcCItChpNaXJyb3JTZXJ2aWNlQXBwbHlSZXNwb25zZRIPCgdhcHBsaWVkGAEgASgEIh0KDExlYXZlUmVxdWVzdBINCgVmb3JjZRgBIAEoCCIPCg1MZWF2ZVJlc3BvbnNlIh4KHE1vdmVDbHVzdGVyRm9sZGVyc09mZlJlcXVlc3QiHwodTW92ZUNsdXN0ZXJGb2xkZXJzT2ZmUmVzcG9uc2UiFwoVSXNzdWVTZXR1cENvZGVSZXF1ZXN0IiwKFklzc3VlU2V0dXBDb2RlUmVzcG9uc2USEgoKc2V0dXBfY29kZRgBIAEoCSIkChBSZW5ld0NlcnRSZXF1ZXN0EhAKCGhvc3RuYW1lGAEgASgJIkAKEVJlbmV3Q2VydFJlc3BvbnNlEhUKDW5vZGVfY2VydF9wZW0YASABKAwSFAoMd2ViX2NlcnRfcGVtGAIgASgMIjMKCU5vdExlYWRlchIRCglsZWFkZXJfaWQYASABKAkSEwoLbGVhZGVyX2FkZHIYAiABKAkiEAoOTWVtYmVyc1JlcXVlc3QiqwMKD01lbWJlcnNSZXNwb25zZRIlCgdtZW1iZXJzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBInCgl3b3JrbG9hZHMYAiADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEikKC2Fzc2lnbm1lbnRzGAMgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBIjCgVlcmFzZRgFIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSJAoGc2hhcmVzGAcgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBItCg9jbHVzdGVyX2ZvbGRlcnMYCCADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEjUKEHNlY3JldF92YWx1ZV9pZHMYCiADKAsyGy5ob21lc3RlYWQudjEuU2VjcmV0VmFsdWVJRBIvCghzZXR0aW5ncxgLIAEoCzIdLmhvbWVzdGVhZC52MS5DbHVzdGVyU2V0dGluZ3MSEgoKZGF0YV9sZXZlbBgMIAEoDUoECAQQBUoECAYQB0oECAkQClIGcGFpcmVkUg1zZWNyZXRfdmFsdWVzIi8KDVNlY3JldFZhbHVlSUQSDAoEbmFtZRgBIAEoCRIQCgh2YWx1ZV9pZBgCIAEoCSIiChJTZWNyZXRWYWx1ZVJlcXVlc3QSDAoEbmFtZRgBIAEoCSI2ChNTZWNyZXRWYWx1ZVJlc3BvbnNlEg0KBXZhbHVlGAEgASgMEhAKCHZhbHVlX2lkGAIgASgJIhEKD1NlY3JldFZhbHVlTG9zdCIgChBPbGRJbWFnZXNSZXF1ZXN0EgwKBGtlZXAYASADKAkiOwoRT2xkSW1hZ2VzUmVzcG9uc2USJgoGaW1hZ2VzGAEgAygLMhYuaG9tZXN0ZWFkLnYxLk9sZEltYWdlIjMKFlJlbW92ZU9sZEltYWdlc1JlcXVlc3QSDAoEa2VlcBgBIAMoCRILCgNpZHMYAiADKAkiLAoXUmVtb3ZlT2xkSW1hZ2VzUmVzcG9uc2USEQoJbm90X2ZvdW5kGAEgAygJIiEKEFB1bGxJbWFnZVJlcXVlc3QSDQoFaW1hZ2UYASABKAkiEwoRUHVsbEltYWdlUmVzcG9uc2UiFQoTSW1hZ2VEaWdlc3RzUmVxdWVzdCJIChRJbWFnZURpZ2VzdHNSZXNwb25zZRIwCgpjb250YWluZXJzGAEgAygLMhwuaG9tZXN0ZWFkLnYxLkNvbnRhaW5lckltYWdlIi8KDkNvbnRhaW5lckltYWdlEgwKBG5hbWUYASABKAkSDwoHZGlnZXN0cxgCIAMoCSI8Cg5QZWVyTG9nUmVxdWVzdBIMCgRuYW1lGAEgASgJEgwKBHRhaWwYAiABKA0SDgoGZm9sbG93GAMgASgIIjcKD1BlZXJMb2dSZXNwb25zZRIkCgVsaW5lcxgBIAMoCzIVLmhvbWVzdGVhZC52MS5Mb2dMaW5lImwKDktlZXBMb2dSZXF1ZXN0EiUKBW93bmVyGAEgASgLMhYuaG9tZXN0ZWFkLnYxLkxvZ093bmVyEiQKBWxpbmVzGAIgAygLMhUuaG9tZXN0ZWFkLnYxLkxvZ0xpbmUSDQoFYWdhaW4YAyABKAgiEQoPS2VlcExvZ1Jlc3BvbnNlIjkKDE1lcmdlUmVxdWVzdBIpCgZkaWdlc3QYASADKAsyGS5ob21lc3RlYWQudjEuRGlnZXN0RW50cnkiYQoNTWVyZ2VSZXNwb25zZRIlCgdyZWNvcmRzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBIpCgZkaWdlc3QYAiADKAsyGS5ob21lc3RlYWQudjEuRGlnZXN0RW50cnkiOwoSUHVzaFJlY29yZHNSZXF1ZXN0EiUKB3JlY29yZHMYASADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkIhUKE1B1c2hSZWNvcmRzUmVzcG9uc2UiPQoQUmVwbGljYXRlUmVxdWVzdBIpCgZkaWdlc3QYASADKAsyGS5ob21lc3RlYWQudjEuRGlnZXN0RW50cnkiOgoRUmVwbGljYXRlUmVzcG9uc2USJQoHcmVjb3JkcxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQidgoGUmVjb3JkEgwKBGtpbmQYASABKAkSCgoCaWQYAiABKAkSDQoFdmFsdWUYAyABKAwSIgoFc3RhbXAYBCABKAsyEy5ob21lc3RlYWQudjEuU3RhbXASDwoHZGVsZXRlZBgFIAEoCBIOCgZzdGlja3kYBiABKAgiWwoLRGlnZXN0RW50cnkSDAoEa2luZBgBIAEoCRIKCgJpZBgCIAEoCRIiCgVzdGFtcBgDIAEoCzITLmhvbWVzdGVhZC52MS5TdGFtcBIOCgZzdGlja3kYBCABKAgiPgoQSGVhcnRiZWF0UmVxdWVzdBIqCgloZWFydGJlYXQYASABKAsyFy5ob21lc3RlYWQudjEuSGVhcnRiZWF0Ij8KEUhlYXJ0YmVhdFJlc3BvbnNlEioKCWhlYXJ0YmVhdBgBIAEoCzIXLmhvbWVzdGVhZC52MS5IZWFydGJlYXQipwUKCUhlYXJ0YmVhdBIMCgRmcm9tGAEgASgJEgwKBHRpZXIYAiABKA0SEAoIZWxpZ2libGUYAyABKAgSDgoGbGVhZGVyGAQgASgJEigKBHdhbGwYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiIKBXVzYWdlGAYgASgLMhMuaG9tZXN0ZWFkLnYxLlVzYWdlEiUKBXBlZXJzGAcgAygLMhYuaG9tZXN0ZWFkLnYxLlBlZXJBZGRyEhEKCXJlc3luY2luZxgIIAEoCBIUCgxza2V3ZWRfcGVlcnMYCSADKAkSDAoEcG9ydBgKIAEoDRIsCgZjaGVja3MYCyADKAsyHC5ob21lc3RlYWQudjEuSGVhcnRiZWF0Q2hlY2sSMgoJd29ya2xvYWRzGAwgAygLMh8uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFdvcmtsb2FkEg8KB3ZlcnNpb24YDSABKAkSNQoPZGlza19lbmNyeXB0aW9uGA4gASgOMhwuaG9tZXN0ZWFkLnYxLkRpc2tFbmNyeXB0aW9uEh4KFmRpc2tfZW5jcnlwdGlvbl9yZWFzb24YDyABKAkSJQoHZGV2aWNlcxgQIAMoCzIULmhvbWVzdGVhZC52MS5EZXZpY2USLAoGc2hhcmVzGBEgAygLMhwuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFNoYXJlEi4KB21pcnJvcnMYEiADKAsyHS5ob21lc3RlYWQudjEuSGVhcnRiZWF0TWlycm9yEjYKE3NlcnZpY2VzX3NpbGVudF9mb3IYEyABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24SEgoKZGF0YV9sZXZlbBgUIAEoDRIVCg1jbHVzdGVyX2xldmVsGBUgASgNIrkBCg9IZWFydGJlYXRNaXJyb3ISEQoJY29udGFpbmVyGAEgASgJEg4KBmZvbGRlchgCIAEoCRISCgpnZW5lcmF0aW9uGAMgASgEEg8KB2FwcGxpZWQYBCABKAQSEgoKbm90X3N5bmNlZBgFIAEoCBIQCghvd25lcl9pZBgGIAEoCRIPCgdkaWZmZXJzGAcgASgIEhIKCmxvZ19udW1iZXIYCCABKAQSEwoLY2F0Y2hpbmdfdXAYCSABKAgiMwoOSGVhcnRiZWF0U2hhcmUSEAoIc2hhcmVfaWQYASABKAkSDwoHcHJvYmxlbRgCIAEoCSKGAQoOSGVhcnRiZWF0Q2hlY2sSDAoEbmFtZRgBIAEoCRIKCgJvaxgCIAEoCBINCgVmb3VuZBgDIAEoCRILCgNmaXgYBCABKAkSDAoEbm90ZRgFIAEoCBISCgpjb250YWluZXJzGAcgAygJEhEKCWNvbnRhaW5lZBgIIAEoCEoECAYQB1IDcnVuIvsBChFIZWFydGJlYXRXb3JrbG9hZBIMCgRuYW1lGAEgASgJEioKBXN0YXRlGAIgASgOMhsuaG9tZXN0ZWFkLnYxLldvcmtsb2FkU3RhdGUSDgoGZGV0YWlsGAMgASgJEjEKDXJ1bm5pbmdfc2luY2UYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHJlc3RhcnRzGAUgASgNEi4KCm5leHRfc3RhcnQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEicKA3dlYhgHIAMoCzIaLmhvbWVzdGVhZC52MS5IZWFydGJlYXRXZWIiOQoMSGVhcnRiZWF0V2ViEgwKBHBvcnQYASABKA0SDQoFaHR0cHMYAiABKAgSDAoEcGF0aBgDIAEoCSIkCghQZWVyQWRkchIKCgJpZBgBIAEoCRIMCgRhZGRyGAIgASgJItEDCgVVc2FnZRImCgJhdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLY3B1X3BlcmNlbnQYAiABKAESEAoIbWVtX3VzZWQYAyABKAQSJgoFZGlza3MYBCADKAsyFy5ob21lc3RlYWQudjEuRGlza1VzYWdlEiMKA2dwdRgFIAEoCzIWLmhvbWVzdGVhZC52MS5HUFVVc2FnZRIWCgltZW1fY2FjaGUYBiABKARIAIgBARIaCg1tZW1femZzX2NhY2hlGAcgASgESAGIAQESGAoLY3B1X2NlbHNpdXMYCCABKAFIAogBARIYCgtncHVfY2Vsc2l1cxgJIAEoAUgDiAEBEg8KB2Zhbl9ycG0YCiADKA0SLAoGZHJpdmVzGAsgAygLMhwuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdERyaXZlEioKBXBvb2xzGAwgAygLMhsuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFBvb2wSGQoRcG9vbHNfdW5hdmFpbGFibGUYDSABKAhCDAoKX21lbV9jYWNoZUIQCg5fbWVtX3pmc19jYWNoZUIOCgxfY3B1X2NlbHNpdXNCDgoMX2dwdV9jZWxzaXVzIi8KDkhlYXJ0YmVhdERyaXZlEgwKBG5hbWUYASABKAkSDwoHY2Vsc2l1cxgCIAEoASJvCg1IZWFydGJlYXRQb29sEgwKBG5hbWUYASABKAkSEQoEc2l6ZRgCIAEoBEgAiAEBEhYKCWFsbG9jYXRlZBgDIAEoBEgBiAEBEg4KBmhlYWx0aBgEIAEoCUIHCgVfc2l6ZUIMCgpfYWxsb2NhdGVkIngKCURpc2tVc2FnZRINCgVtb3VudBgBIAEoCRIMCgR1c2VkGAIgASgEEg0KBXRvdGFsGAMgASgEEhEKCWF2YWlsYWJsZRgEIAEoCBIRCgRmcmVlGAUgASgESACIAQESEAoIemZzX3Bvb2wYBiABKAlCBwoFX2ZyZWUiUgoIR1BVVXNhZ2USEQoJYXZhaWxhYmxlGAEgASgIEg8KB3BlcmNlbnQYAiABKAESFQoIbWVtX3VzZWQYAyABKARIAIgBAUILCglfbWVtX3VzZWQiHQoNR2l0U1NIUmVxdWVzdBIMCgRkYXRhGAEgASgMIh4KDkdpdFNTSFJlc3BvbnNlEgwKBGRhdGEYASABKAwiQAoTUmVjaXBlUHVzaGVkUmVxdWVzdBIMCgRuYW1lGAEgASgJEgsKA3JlZhgCIAEoCRIOCgZjb21taXQYAyABKAkiFgoUUmVjaXBlUHVzaGVkUmVzcG9uc2UiPwoKSW1hZ2VCdWlsZBISCgpyZXBvc2l0b3J5GAEgASgJEgsKA3RhZxgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCSJVChFCdWlsZEltYWdlUmVxdWVzdBIpCgVpbWFnZRgBIAEoCzIYLmhvbWVzdGVhZC52MS5JbWFnZUJ1aWxkSAASDQoDdGFyGAIgASgMSABCBgoEcGFydCJAChJCdWlsZEltYWdlUmVzcG9uc2USEAoGb3V0cHV0GAEgASgMSAASEAoGZGlnZXN0GAIgASgJSABCBgoEcGFydDKUDAoLUGVlclNlcnZpY2USTAoJSGVhcnRiZWF0Eh4uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFJlcXVlc3QaHy5ob21lc3RlYWQudjEuSGVhcnRiZWF0UmVzcG9uc2USQAoFTWVyZ2USGi5ob21lc3RlYWQudjEuTWVyZ2VSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLk1lcmdlUmVzcG9uc2USUgoLUHVzaFJlY29yZHMSIC5ob21lc3RlYWQudjEuUHVzaFJlY29yZHNSZXF1ZXN0GiEuaG9tZXN0ZWFkLnYxLlB1c2hSZWNvcmRzUmVzcG9uc2USTgoJUmVwbGljYXRlEh4uaG9tZXN0ZWFkLnYxLlJlcGxpY2F0ZVJlcXVlc3QaHy5ob21lc3RlYWQudjEuUmVwbGljYXRlUmVzcG9uc2UwARJMCglSZW5ld0NlcnQSHi5ob21lc3RlYWQudjEuUmVuZXdDZXJ0UmVxdWVzdBofLmhvbWVzdGVhZC52MS5SZW5ld0NlcnRSZXNwb25zZRJICgdNZW1iZXJzEhwuaG9tZXN0ZWFkLnYxLk1lbWJlcnNSZXF1ZXN0Gh0uaG9tZXN0ZWFkLnYxLk1lbWJlcnNSZXNwb25zZTABElIKC1NlY3JldFZhbHVlEiAuaG9tZXN0ZWFkLnYxLlNlY3JldFZhbHVlUmVxdWVzdBohLmhvbWVzdGVhZC52MS5TZWNyZXRWYWx1ZVJlc3BvbnNlEkAKBUxlYXZlEhouaG9tZXN0ZWFkLnYxLkxlYXZlUmVxdWVzdBobLmhvbWVzdGVhZC52MS5MZWF2ZVJlc3BvbnNlEnAKFU1vdmVDbHVzdGVyRm9sZGVyc09mZhIqLmhvbWVzdGVhZC52MS5Nb3ZlQ2x1c3RlckZvbGRlcnNPZmZSZXF1ZXN0GisuaG9tZXN0ZWFkLnYxLk1vdmVDbHVzdGVyRm9sZGVyc09mZlJlc3BvbnNlElsKDklzc3VlU2V0dXBDb2RlEiMuaG9tZXN0ZWFkLnYxLklzc3VlU2V0dXBDb2RlUmVxdWVzdBokLmhvbWVzdGVhZC52MS5Jc3N1ZVNldHVwQ29kZVJlc3BvbnNlEkQKA0xvZxIcLmhvbWVzdGVhZC52MS5QZWVyTG9nUmVxdWVzdBodLmhvbWVzdGVhZC52MS5QZWVyTG9nUmVzcG9uc2UwARJGCgdLZWVwTG9nEhwuaG9tZXN0ZWFkLnYxLktlZXBMb2dSZXF1ZXN0Gh0uaG9tZXN0ZWFkLnYxLktlZXBMb2dSZXNwb25zZRJTCgpCdWlsZEltYWdlEh8uaG9tZXN0ZWFkLnYxLkJ1aWxkSW1hZ2VSZXF1ZXN0GiAuaG9tZXN0ZWFkLnYxLkJ1aWxkSW1hZ2VSZXNwb25zZSgBMAESTAoJT2xkSW1hZ2VzEh4uaG9tZXN0ZWFkLnYxLk9sZEltYWdlc1JlcXVlc3QaHy5ob21lc3RlYWQudjEuT2xkSW1hZ2VzUmVzcG9uc2USXgoPUmVtb3ZlT2xkSW1hZ2VzEiQuaG9tZXN0ZWFkLnYxLlJlbW92ZU9sZEltYWdlc1JlcXVlc3QaJS5ob21lc3RlYWQudjEuUmVtb3ZlT2xkSW1hZ2VzUmVzcG9uc2USTAoJUHVsbEltYWdlEh4uaG9tZXN0ZWFkLnYxLlB1bGxJbWFnZVJlcXVlc3QaHy5ob21lc3RlYWQudjEuUHVsbEltYWdlUmVzcG9uc2USVQoMSW1hZ2VEaWdlc3RzEiEuaG9tZXN0ZWFkLnYxLkltYWdlRGlnZXN0c1JlcXVlc3QaIi5ob21lc3RlYWQudjEuSW1hZ2VEaWdlc3RzUmVzcG9uc2USRwoGR2l0U1NIEhsuaG9tZXN0ZWFkLnYxLkdpdFNTSFJlcXVlc3QaHC5ob21lc3RlYWQudjEuR2l0U1NIUmVzcG9uc2UoATABElUKDFJlY2lwZVB1c2hlZBIhLmhvbWVzdGVhZC52MS5SZWNpcGVQdXNoZWRSZXF1ZXN0GiIuaG9tZXN0ZWFkLnYxLlJlY2lwZVB1c2hlZFJlc3BvbnNlMsAECg1NaXJyb3JTZXJ2aWNlEl4KBUFwcGx5EicuaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VBcHBseVJlcXVlc3QaKC5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUFwcGx5UmVzcG9uc2UoATABEmIKB0xpc3RpbmcSKS5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUxpc3RpbmdSZXF1ZXN0GiouaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VMaXN0aW5nUmVzcG9uc2UwARJfCgZCbG9ja3MSKC5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUJsb2Nrc1JlcXVlc3QaKS5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUJsb2Nrc1Jlc3BvbnNlMAESVwoEUmVhZBImLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlUmVhZFJlcXVlc3QaJy5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZVJlYWRSZXNwb25zZRJZCgRIb2xkEiYuaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VIb2xkUmVxdWVzdBonLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlSG9sZFJlc3BvbnNlMAESVgoDTG9nEiUuaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VMb2dSZXF1ZXN0GiYuaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VMb2dSZXNwb25zZTABQqoBChBjb20uaG9tZXN0ZWFkLnYxQglQZWVyUHJvdG9QAVo6Z2l0aHViLmNvbS9zemF0bWFyeS9ob21lc3RlYWQvZ2VuL2hvbWVzdGVhZC92MTtob21lc3RlYWR2MaICA0hYWKoCDEhvbWVzdGVhZC5WMcoCDEhvbWVzdGVhZFxWMeICGEhvbWVzdGVhZFxWMVxHUEJNZXRhZGF0YeoCDUhvbWVzdGVhZDo6VjFiBnByb3RvMw", [file_google_protobuf_duration, file_google_protobuf_timestamp, file_homestead_v1_public, file_homestead_v1_records, file_homestead_v1_storage]);
+  fileDesc("Chdob21lc3RlYWQvdjEvcGVlci5wcm90bxIMaG9tZXN0ZWFkLnYxIr4BChlNaXJyb3JTZXJ2aWNlQXBwbHlSZXF1ZXN0EhEKCWNvbnRhaW5lchgBIAEoCRIOCgZmb2xkZXIYAiABKAkSIwoDb3BzGAMgAygLMhYuaG9tZXN0ZWFkLnYxLk1pcnJvck9wEhIKCmdlbmVyYXRpb24YBCABKAQSDgoGbG9nX2lkGAUgASgMEhIKCmZyb21fZW1wdHkYBiABKAgSEgoKbG9nX251bWJlchgHIAEoBBINCgVmaXJzdBgIIAEoBCJUChtNaXJyb3JTZXJ2aWNlTGlzdGluZ1JlcXVlc3QSEQoJY29udGFpbmVyGAEgASgJEg4KBmZvbGRlchgCIAEoCRISCgpnZW5lcmF0aW9uGAMgASgEImQKHE1pcnJvclNlcnZpY2VMaXN0aW5nUmVzcG9uc2USKgoHZW50cmllcxgBIAMoCzIZLmhvbWVzdGVhZC52MS5NaXJyb3JFbnRyeRIYChBsaXN0ZWRfdW5peF9uYW5vGAIgASgDIk0KGk1pcnJvclNlcnZpY2VCbG9ja3NSZXF1ZXN0EhEKCWNvbnRhaW5lchgBIAEoCRIOCgZmb2xkZXIYAiABKAkSDAoEcGF0aBgDIAEoCSItChtNaXJyb3JTZXJ2aWNlQmxvY2tzUmVzcG9uc2USDgoGc2hhMjU2GAEgAygMIloKGE1pcnJvclNlcnZpY2VSZWFkUmVxdWVzdBIRCgljb250YWluZXIYASABKAkSDgoGZm9sZGVyGAIgASgJEgwKBHBhdGgYAyABKAkSDQoFYmxvY2sYBCABKAQiKQoZTWlycm9yU2VydmljZVJlYWRSZXNwb25zZRIMCgRkYXRhGAEgASgMIlEKGE1pcnJvclNlcnZpY2VIb2xkUmVxdWVzdBIRCgljb250YWluZXIYASABKAkSDgoGZm9sZGVyGAIgASgJEhIKCmdlbmVyYXRpb24YAyABKAQiQwoZTWlycm9yU2VydmljZUhvbGRSZXNwb25zZRImCgRoZWxkGAEgASgLMhguaG9tZXN0ZWFkLnYxLk1pcnJvckhvbGQieQoXTWlycm9yU2VydmljZUxvZ1JlcXVlc3QSEQoJY29udGFpbmVyGAEgASgJEg4KBmZvbGRlchgCIAEoCRInCgVhZnRlchgDIAEoCzIYLmhvbWVzdGVhZC52MS5NaXJyb3JIb2xkEhIKCmdlbmVyYXRpb24YBCABKAQiPwoYTWlycm9yU2VydmljZUxvZ1Jlc3BvbnNlEiMKA29wcxgBIAMoCzIWLmhvbWVzdGVhZC52MS5NaXJyb3JPcCItChpNaXJyb3JTZXJ2aWNlQXBwbHlSZXNwb25zZRIPCgdhcHBsaWVkGAEgASgEIh0KDExlYXZlUmVxdWVzdBINCgVmb3JjZRgBIAEoCCIPCg1MZWF2ZVJlc3BvbnNlIh4KHE1vdmVDbHVzdGVyRm9sZGVyc09mZlJlcXVlc3QiHwodTW92ZUNsdXN0ZXJGb2xkZXJzT2ZmUmVzcG9uc2UiFwoVSXNzdWVTZXR1cENvZGVSZXF1ZXN0IiwKFklzc3VlU2V0dXBDb2RlUmVzcG9uc2USEgoKc2V0dXBfY29kZRgBIAEoCSIkChBSZW5ld0NlcnRSZXF1ZXN0EhAKCGhvc3RuYW1lGAEgASgJIkAKEVJlbmV3Q2VydFJlc3BvbnNlEhUKDW5vZGVfY2VydF9wZW0YASABKAwSFAoMd2ViX2NlcnRfcGVtGAIgASgMIjMKCU5vdExlYWRlchIRCglsZWFkZXJfaWQYASABKAkSEwoLbGVhZGVyX2FkZHIYAiABKAkiEAoOTWVtYmVyc1JlcXVlc3QiqwMKD01lbWJlcnNSZXNwb25zZRIlCgdtZW1iZXJzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBInCgl3b3JrbG9hZHMYAiADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEikKC2Fzc2lnbm1lbnRzGAMgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBIjCgVlcmFzZRgFIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQSJAoGc2hhcmVzGAcgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBItCg9jbHVzdGVyX2ZvbGRlcnMYCCADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkEjUKEHNlY3JldF92YWx1ZV9pZHMYCiADKAsyGy5ob21lc3RlYWQudjEuU2VjcmV0VmFsdWVJRBIvCghzZXR0aW5ncxgLIAEoCzIdLmhvbWVzdGVhZC52MS5DbHVzdGVyU2V0dGluZ3MSEgoKZGF0YV9sZXZlbBgMIAEoDUoECAQQBUoECAYQB0oECAkQClIGcGFpcmVkUg1zZWNyZXRfdmFsdWVzIi8KDVNlY3JldFZhbHVlSUQSDAoEbmFtZRgBIAEoCRIQCgh2YWx1ZV9pZBgCIAEoCSIiChJTZWNyZXRWYWx1ZVJlcXVlc3QSDAoEbmFtZRgBIAEoCSI2ChNTZWNyZXRWYWx1ZVJlc3BvbnNlEg0KBXZhbHVlGAEgASgMEhAKCHZhbHVlX2lkGAIgASgJIhEKD1NlY3JldFZhbHVlTG9zdCIgChBPbGRJbWFnZXNSZXF1ZXN0EgwKBGtlZXAYASADKAkiOwoRT2xkSW1hZ2VzUmVzcG9uc2USJgoGaW1hZ2VzGAEgAygLMhYuaG9tZXN0ZWFkLnYxLk9sZEltYWdlIjMKFlJlbW92ZU9sZEltYWdlc1JlcXVlc3QSDAoEa2VlcBgBIAMoCRILCgNpZHMYAiADKAkiLAoXUmVtb3ZlT2xkSW1hZ2VzUmVzcG9uc2USEQoJbm90X2ZvdW5kGAEgAygJIiEKEFB1bGxJbWFnZVJlcXVlc3QSDQoFaW1hZ2UYASABKAkiEwoRUHVsbEltYWdlUmVzcG9uc2UiZwoVSW5zdGFsbFJlbGVhc2VSZXF1ZXN0Eg8KB3ZlcnNpb24YASABKAkSEgoKaW5zdGFsbGluZxgCIAEoCBIpCgZ3aXRoaW4YAyABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24iRgoWSW5zdGFsbFJlbGVhc2VSZXNwb25zZRIsCgVzdGF0ZRgBIAEoDjIdLmhvbWVzdGVhZC52MS5Ob2RlVXBkYXRlU3RhdGUiFQoTSW1hZ2VEaWdlc3RzUmVxdWVzdCJIChRJbWFnZURpZ2VzdHNSZXNwb25zZRIwCgpjb250YWluZXJzGAEgAygLMhwuaG9tZXN0ZWFkLnYxLkNvbnRhaW5lckltYWdlIi8KDkNvbnRhaW5lckltYWdlEgwKBG5hbWUYASABKAkSDwoHZGlnZXN0cxgCIAMoCSI8Cg5QZWVyTG9nUmVxdWVzdBIMCgRuYW1lGAEgASgJEgwKBHRhaWwYAiABKA0SDgoGZm9sbG93GAMgASgIIjcKD1BlZXJMb2dSZXNwb25zZRIkCgVsaW5lcxgBIAMoCzIVLmhvbWVzdGVhZC52MS5Mb2dMaW5lImwKDktlZXBMb2dSZXF1ZXN0EiUKBW93bmVyGAEgASgLMhYuaG9tZXN0ZWFkLnYxLkxvZ093bmVyEiQKBWxpbmVzGAIgAygLMhUuaG9tZXN0ZWFkLnYxLkxvZ0xpbmUSDQoFYWdhaW4YAyABKAgiEQoPS2VlcExvZ1Jlc3BvbnNlIjkKDE1lcmdlUmVxdWVzdBIpCgZkaWdlc3QYASADKAsyGS5ob21lc3RlYWQudjEuRGlnZXN0RW50cnkiYQoNTWVyZ2VSZXNwb25zZRIlCgdyZWNvcmRzGAEgAygLMhQuaG9tZXN0ZWFkLnYxLlJlY29yZBIpCgZkaWdlc3QYAiADKAsyGS5ob21lc3RlYWQudjEuRGlnZXN0RW50cnkiOwoSUHVzaFJlY29yZHNSZXF1ZXN0EiUKB3JlY29yZHMYASADKAsyFC5ob21lc3RlYWQudjEuUmVjb3JkIhUKE1B1c2hSZWNvcmRzUmVzcG9uc2UiPQoQUmVwbGljYXRlUmVxdWVzdBIpCgZkaWdlc3QYASADKAsyGS5ob21lc3RlYWQudjEuRGlnZXN0RW50cnkiOgoRUmVwbGljYXRlUmVzcG9uc2USJQoHcmVjb3JkcxgBIAMoCzIULmhvbWVzdGVhZC52MS5SZWNvcmQidgoGUmVjb3JkEgwKBGtpbmQYASABKAkSCgoCaWQYAiABKAkSDQoFdmFsdWUYAyABKAwSIgoFc3RhbXAYBCABKAsyEy5ob21lc3RlYWQudjEuU3RhbXASDwoHZGVsZXRlZBgFIAEoCBIOCgZzdGlja3kYBiABKAgiWwoLRGlnZXN0RW50cnkSDAoEa2luZBgBIAEoCRIKCgJpZBgCIAEoCRIiCgVzdGFtcBgDIAEoCzITLmhvbWVzdGVhZC52MS5TdGFtcBIOCgZzdGlja3kYBCABKAgiPgoQSGVhcnRiZWF0UmVxdWVzdBIqCgloZWFydGJlYXQYASABKAsyFy5ob21lc3RlYWQudjEuSGVhcnRiZWF0Ij8KEUhlYXJ0YmVhdFJlc3BvbnNlEioKCWhlYXJ0YmVhdBgBIAEoCzIXLmhvbWVzdGVhZC52MS5IZWFydGJlYXQipwUKCUhlYXJ0YmVhdBIMCgRmcm9tGAEgASgJEgwKBHRpZXIYAiABKA0SEAoIZWxpZ2libGUYAyABKAgSDgoGbGVhZGVyGAQgASgJEigKBHdhbGwYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiIKBXVzYWdlGAYgASgLMhMuaG9tZXN0ZWFkLnYxLlVzYWdlEiUKBXBlZXJzGAcgAygLMhYuaG9tZXN0ZWFkLnYxLlBlZXJBZGRyEhEKCXJlc3luY2luZxgIIAEoCBIUCgxza2V3ZWRfcGVlcnMYCSADKAkSDAoEcG9ydBgKIAEoDRIsCgZjaGVja3MYCyADKAsyHC5ob21lc3RlYWQudjEuSGVhcnRiZWF0Q2hlY2sSMgoJd29ya2xvYWRzGAwgAygLMh8uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFdvcmtsb2FkEg8KB3ZlcnNpb24YDSABKAkSNQoPZGlza19lbmNyeXB0aW9uGA4gASgOMhwuaG9tZXN0ZWFkLnYxLkRpc2tFbmNyeXB0aW9uEh4KFmRpc2tfZW5jcnlwdGlvbl9yZWFzb24YDyABKAkSJQoHZGV2aWNlcxgQIAMoCzIULmhvbWVzdGVhZC52MS5EZXZpY2USLAoGc2hhcmVzGBEgAygLMhwuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFNoYXJlEi4KB21pcnJvcnMYEiADKAsyHS5ob21lc3RlYWQudjEuSGVhcnRiZWF0TWlycm9yEjYKE3NlcnZpY2VzX3NpbGVudF9mb3IYEyABKAsyGS5nb29nbGUucHJvdG9idWYuRHVyYXRpb24SEgoKZGF0YV9sZXZlbBgUIAEoDRIVCg1jbHVzdGVyX2xldmVsGBUgASgNIrkBCg9IZWFydGJlYXRNaXJyb3ISEQoJY29udGFpbmVyGAEgASgJEg4KBmZvbGRlchgCIAEoCRISCgpnZW5lcmF0aW9uGAMgASgEEg8KB2FwcGxpZWQYBCABKAQSEgoKbm90X3N5bmNlZBgFIAEoCBIQCghvd25lcl9pZBgGIAEoCRIPCgdkaWZmZXJzGAcgASgIEhIKCmxvZ19udW1iZXIYCCABKAQSEwoLY2F0Y2hpbmdfdXAYCSABKAgiMwoOSGVhcnRiZWF0U2hhcmUSEAoIc2hhcmVfaWQYASABKAkSDwoHcHJvYmxlbRgCIAEoCSKGAQoOSGVhcnRiZWF0Q2hlY2sSDAoEbmFtZRgBIAEoCRIKCgJvaxgCIAEoCBINCgVmb3VuZBgDIAEoCRILCgNmaXgYBCABKAkSDAoEbm90ZRgFIAEoCBISCgpjb250YWluZXJzGAcgAygJEhEKCWNvbnRhaW5lZBgIIAEoCEoECAYQB1IDcnVuIvsBChFIZWFydGJlYXRXb3JrbG9hZBIMCgRuYW1lGAEgASgJEioKBXN0YXRlGAIgASgOMhsuaG9tZXN0ZWFkLnYxLldvcmtsb2FkU3RhdGUSDgoGZGV0YWlsGAMgASgJEjEKDXJ1bm5pbmdfc2luY2UYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhAKCHJlc3RhcnRzGAUgASgNEi4KCm5leHRfc3RhcnQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEicKA3dlYhgHIAMoCzIaLmhvbWVzdGVhZC52MS5IZWFydGJlYXRXZWIiOQoMSGVhcnRiZWF0V2ViEgwKBHBvcnQYASABKA0SDQoFaHR0cHMYAiABKAgSDAoEcGF0aBgDIAEoCSIkCghQZWVyQWRkchIKCgJpZBgBIAEoCRIMCgRhZGRyGAIgASgJItEDCgVVc2FnZRImCgJhdBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoLY3B1X3BlcmNlbnQYAiABKAESEAoIbWVtX3VzZWQYAyABKAQSJgoFZGlza3MYBCADKAsyFy5ob21lc3RlYWQudjEuRGlza1VzYWdlEiMKA2dwdRgFIAEoCzIWLmhvbWVzdGVhZC52MS5HUFVVc2FnZRIWCgltZW1fY2FjaGUYBiABKARIAIgBARIaCg1tZW1femZzX2NhY2hlGAcgASgESAGIAQESGAoLY3B1X2NlbHNpdXMYCCABKAFIAogBARIYCgtncHVfY2Vsc2l1cxgJIAEoAUgDiAEBEg8KB2Zhbl9ycG0YCiADKA0SLAoGZHJpdmVzGAsgAygLMhwuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdERyaXZlEioKBXBvb2xzGAwgAygLMhsuaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFBvb2wSGQoRcG9vbHNfdW5hdmFpbGFibGUYDSABKAhCDAoKX21lbV9jYWNoZUIQCg5fbWVtX3pmc19jYWNoZUIOCgxfY3B1X2NlbHNpdXNCDgoMX2dwdV9jZWxzaXVzIi8KDkhlYXJ0YmVhdERyaXZlEgwKBG5hbWUYASABKAkSDwoHY2Vsc2l1cxgCIAEoASJvCg1IZWFydGJlYXRQb29sEgwKBG5hbWUYASABKAkSEQoEc2l6ZRgCIAEoBEgAiAEBEhYKCWFsbG9jYXRlZBgDIAEoBEgBiAEBEg4KBmhlYWx0aBgEIAEoCUIHCgVfc2l6ZUIMCgpfYWxsb2NhdGVkIngKCURpc2tVc2FnZRINCgVtb3VudBgBIAEoCRIMCgR1c2VkGAIgASgEEg0KBXRvdGFsGAMgASgEEhEKCWF2YWlsYWJsZRgEIAEoCBIRCgRmcmVlGAUgASgESACIAQESEAoIemZzX3Bvb2wYBiABKAlCBwoFX2ZyZWUiUgoIR1BVVXNhZ2USEQoJYXZhaWxhYmxlGAEgASgIEg8KB3BlcmNlbnQYAiABKAESFQoIbWVtX3VzZWQYAyABKARIAIgBAUILCglfbWVtX3VzZWQiHQoNR2l0U1NIUmVxdWVzdBIMCgRkYXRhGAEgASgMIh4KDkdpdFNTSFJlc3BvbnNlEgwKBGRhdGEYASABKAwiQAoTUmVjaXBlUHVzaGVkUmVxdWVzdBIMCgRuYW1lGAEgASgJEgsKA3JlZhgCIAEoCRIOCgZjb21taXQYAyABKAkiFgoUUmVjaXBlUHVzaGVkUmVzcG9uc2UiPwoKSW1hZ2VCdWlsZBISCgpyZXBvc2l0b3J5GAEgASgJEgsKA3RhZxgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCSJVChFCdWlsZEltYWdlUmVxdWVzdBIpCgVpbWFnZRgBIAEoCzIYLmhvbWVzdGVhZC52MS5JbWFnZUJ1aWxkSAASDQoDdGFyGAIgASgMSABCBgoEcGFydCJAChJCdWlsZEltYWdlUmVzcG9uc2USEAoGb3V0cHV0GAEgASgMSAASEAoGZGlnZXN0GAIgASgJSABCBgoEcGFydDLzDAoLUGVlclNlcnZpY2USTAoJSGVhcnRiZWF0Eh4uaG9tZXN0ZWFkLnYxLkhlYXJ0YmVhdFJlcXVlc3QaHy5ob21lc3RlYWQudjEuSGVhcnRiZWF0UmVzcG9uc2USQAoFTWVyZ2USGi5ob21lc3RlYWQudjEuTWVyZ2VSZXF1ZXN0GhsuaG9tZXN0ZWFkLnYxLk1lcmdlUmVzcG9uc2USUgoLUHVzaFJlY29yZHMSIC5ob21lc3RlYWQudjEuUHVzaFJlY29yZHNSZXF1ZXN0GiEuaG9tZXN0ZWFkLnYxLlB1c2hSZWNvcmRzUmVzcG9uc2USTgoJUmVwbGljYXRlEh4uaG9tZXN0ZWFkLnYxLlJlcGxpY2F0ZVJlcXVlc3QaHy5ob21lc3RlYWQudjEuUmVwbGljYXRlUmVzcG9uc2UwARJMCglSZW5ld0NlcnQSHi5ob21lc3RlYWQudjEuUmVuZXdDZXJ0UmVxdWVzdBofLmhvbWVzdGVhZC52MS5SZW5ld0NlcnRSZXNwb25zZRJICgdNZW1iZXJzEhwuaG9tZXN0ZWFkLnYxLk1lbWJlcnNSZXF1ZXN0Gh0uaG9tZXN0ZWFkLnYxLk1lbWJlcnNSZXNwb25zZTABElIKC1NlY3JldFZhbHVlEiAuaG9tZXN0ZWFkLnYxLlNlY3JldFZhbHVlUmVxdWVzdBohLmhvbWVzdGVhZC52MS5TZWNyZXRWYWx1ZVJlc3BvbnNlEkAKBUxlYXZlEhouaG9tZXN0ZWFkLnYxLkxlYXZlUmVxdWVzdBobLmhvbWVzdGVhZC52MS5MZWF2ZVJlc3BvbnNlEnAKFU1vdmVDbHVzdGVyRm9sZGVyc09mZhIqLmhvbWVzdGVhZC52MS5Nb3ZlQ2x1c3RlckZvbGRlcnNPZmZSZXF1ZXN0GisuaG9tZXN0ZWFkLnYxLk1vdmVDbHVzdGVyRm9sZGVyc09mZlJlc3BvbnNlElsKDklzc3VlU2V0dXBDb2RlEiMuaG9tZXN0ZWFkLnYxLklzc3VlU2V0dXBDb2RlUmVxdWVzdBokLmhvbWVzdGVhZC52MS5Jc3N1ZVNldHVwQ29kZVJlc3BvbnNlEkQKA0xvZxIcLmhvbWVzdGVhZC52MS5QZWVyTG9nUmVxdWVzdBodLmhvbWVzdGVhZC52MS5QZWVyTG9nUmVzcG9uc2UwARJGCgdLZWVwTG9nEhwuaG9tZXN0ZWFkLnYxLktlZXBMb2dSZXF1ZXN0Gh0uaG9tZXN0ZWFkLnYxLktlZXBMb2dSZXNwb25zZRJTCgpCdWlsZEltYWdlEh8uaG9tZXN0ZWFkLnYxLkJ1aWxkSW1hZ2VSZXF1ZXN0GiAuaG9tZXN0ZWFkLnYxLkJ1aWxkSW1hZ2VSZXNwb25zZSgBMAESTAoJT2xkSW1hZ2VzEh4uaG9tZXN0ZWFkLnYxLk9sZEltYWdlc1JlcXVlc3QaHy5ob21lc3RlYWQudjEuT2xkSW1hZ2VzUmVzcG9uc2USXgoPUmVtb3ZlT2xkSW1hZ2VzEiQuaG9tZXN0ZWFkLnYxLlJlbW92ZU9sZEltYWdlc1JlcXVlc3QaJS5ob21lc3RlYWQudjEuUmVtb3ZlT2xkSW1hZ2VzUmVzcG9uc2USTAoJUHVsbEltYWdlEh4uaG9tZXN0ZWFkLnYxLlB1bGxJbWFnZVJlcXVlc3QaHy5ob21lc3RlYWQudjEuUHVsbEltYWdlUmVzcG9uc2USVQoMSW1hZ2VEaWdlc3RzEiEuaG9tZXN0ZWFkLnYxLkltYWdlRGlnZXN0c1JlcXVlc3QaIi5ob21lc3RlYWQudjEuSW1hZ2VEaWdlc3RzUmVzcG9uc2USXQoOSW5zdGFsbFJlbGVhc2USIy5ob21lc3RlYWQudjEuSW5zdGFsbFJlbGVhc2VSZXF1ZXN0GiQuaG9tZXN0ZWFkLnYxLkluc3RhbGxSZWxlYXNlUmVzcG9uc2UwARJHCgZHaXRTU0gSGy5ob21lc3RlYWQudjEuR2l0U1NIUmVxdWVzdBocLmhvbWVzdGVhZC52MS5HaXRTU0hSZXNwb25zZSgBMAESVQoMUmVjaXBlUHVzaGVkEiEuaG9tZXN0ZWFkLnYxLlJlY2lwZVB1c2hlZFJlcXVlc3QaIi5ob21lc3RlYWQudjEuUmVjaXBlUHVzaGVkUmVzcG9uc2UywAQKDU1pcnJvclNlcnZpY2USXgoFQXBwbHkSJy5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUFwcGx5UmVxdWVzdBooLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlQXBwbHlSZXNwb25zZSgBMAESYgoHTGlzdGluZxIpLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlTGlzdGluZ1JlcXVlc3QaKi5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUxpc3RpbmdSZXNwb25zZTABEl8KBkJsb2NrcxIoLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlQmxvY2tzUmVxdWVzdBopLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlQmxvY2tzUmVzcG9uc2UwARJXCgRSZWFkEiYuaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VSZWFkUmVxdWVzdBonLmhvbWVzdGVhZC52MS5NaXJyb3JTZXJ2aWNlUmVhZFJlc3BvbnNlElkKBEhvbGQSJi5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUhvbGRSZXF1ZXN0GicuaG9tZXN0ZWFkLnYxLk1pcnJvclNlcnZpY2VIb2xkUmVzcG9uc2UwARJWCgNMb2cSJS5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUxvZ1JlcXVlc3QaJi5ob21lc3RlYWQudjEuTWlycm9yU2VydmljZUxvZ1Jlc3BvbnNlMAFCqgEKEGNvbS5ob21lc3RlYWQudjFCCVBlZXJQcm90b1ABWjpnaXRodWIuY29tL3N6YXRtYXJ5L2hvbWVzdGVhZC9nZW4vaG9tZXN0ZWFkL3YxO2hvbWVzdGVhZHYxogIDSFhYqgIMSG9tZXN0ZWFkLlYxygIMSG9tZXN0ZWFkXFYx4gIYSG9tZXN0ZWFkXFYxXEdQQk1ldGFkYXRh6gINSG9tZXN0ZWFkOjpWMWIGcHJvdG8z", [file_google_protobuf_duration, file_google_protobuf_timestamp, file_homestead_v1_public, file_homestead_v1_records, file_homestead_v1_storage]);
 
 /**
  * @generated from message homestead.v1.MirrorServiceApplyRequest
@@ -831,6 +831,60 @@ export const PullImageResponseSchema: GenMessage<PullImageResponse> = /*@__PURE_
   messageDesc(file_homestead_v1_peer, 32);
 
 /**
+ * @generated from message homestead.v1.InstallReleaseRequest
+ */
+export type InstallReleaseRequest = Message<"homestead.v1.InstallReleaseRequest"> & {
+  /**
+   * the release, as "v0.2.0"
+   *
+   * @generated from field: string version = 1;
+   */
+  version: string;
+
+  /**
+   * Whether the caller knows that the responder's helper was started for it:
+   * no install is begun then, only one that runs is followed.
+   *
+   * @generated from field: bool installing = 2;
+   */
+  installing: boolean;
+
+  /**
+   * How long the download may take, from now; the responder begins no install
+   * after it.
+   *
+   * @generated from field: google.protobuf.Duration within = 3;
+   */
+  within?: Duration | undefined;
+};
+
+/**
+ * Describes the message homestead.v1.InstallReleaseRequest.
+ * Use `create(InstallReleaseRequestSchema)` to create a new message.
+ */
+export const InstallReleaseRequestSchema: GenMessage<InstallReleaseRequest> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 33);
+
+/**
+ * @generated from message homestead.v1.InstallReleaseResponse
+ */
+export type InstallReleaseResponse = Message<"homestead.v1.InstallReleaseResponse"> & {
+  /**
+   * DOWNLOADING or INSTALLING
+   *
+   * @generated from field: homestead.v1.NodeUpdateState state = 1;
+   */
+  state: NodeUpdateState;
+};
+
+/**
+ * Describes the message homestead.v1.InstallReleaseResponse.
+ * Use `create(InstallReleaseResponseSchema)` to create a new message.
+ */
+export const InstallReleaseResponseSchema: GenMessage<InstallReleaseResponse> = /*@__PURE__*/
+  messageDesc(file_homestead_v1_peer, 34);
+
+/**
  * @generated from message homestead.v1.ImageDigestsRequest
  */
 export type ImageDigestsRequest = Message<"homestead.v1.ImageDigestsRequest"> & {
@@ -841,7 +895,7 @@ export type ImageDigestsRequest = Message<"homestead.v1.ImageDigestsRequest"> & 
  * Use `create(ImageDigestsRequestSchema)` to create a new message.
  */
 export const ImageDigestsRequestSchema: GenMessage<ImageDigestsRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 33);
+  messageDesc(file_homestead_v1_peer, 35);
 
 /**
  * @generated from message homestead.v1.ImageDigestsResponse
@@ -860,7 +914,7 @@ export type ImageDigestsResponse = Message<"homestead.v1.ImageDigestsResponse"> 
  * Use `create(ImageDigestsResponseSchema)` to create a new message.
  */
 export const ImageDigestsResponseSchema: GenMessage<ImageDigestsResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 34);
+  messageDesc(file_homestead_v1_peer, 36);
 
 /**
  * ContainerImage is the image a container was made from.
@@ -889,7 +943,7 @@ export type ContainerImage = Message<"homestead.v1.ContainerImage"> & {
  * Use `create(ContainerImageSchema)` to create a new message.
  */
 export const ContainerImageSchema: GenMessage<ContainerImage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 35);
+  messageDesc(file_homestead_v1_peer, 37);
 
 /**
  * @generated from message homestead.v1.PeerLogRequest
@@ -922,7 +976,7 @@ export type PeerLogRequest = Message<"homestead.v1.PeerLogRequest"> & {
  * Use `create(PeerLogRequestSchema)` to create a new message.
  */
 export const PeerLogRequestSchema: GenMessage<PeerLogRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 36);
+  messageDesc(file_homestead_v1_peer, 38);
 
 /**
  * @generated from message homestead.v1.PeerLogResponse
@@ -941,7 +995,7 @@ export type PeerLogResponse = Message<"homestead.v1.PeerLogResponse"> & {
  * Use `create(PeerLogResponseSchema)` to create a new message.
  */
 export const PeerLogResponseSchema: GenMessage<PeerLogResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 37);
+  messageDesc(file_homestead_v1_peer, 39);
 
 /**
  * @generated from message homestead.v1.KeepLogRequest
@@ -974,7 +1028,7 @@ export type KeepLogRequest = Message<"homestead.v1.KeepLogRequest"> & {
  * Use `create(KeepLogRequestSchema)` to create a new message.
  */
 export const KeepLogRequestSchema: GenMessage<KeepLogRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 38);
+  messageDesc(file_homestead_v1_peer, 40);
 
 /**
  * @generated from message homestead.v1.KeepLogResponse
@@ -987,7 +1041,7 @@ export type KeepLogResponse = Message<"homestead.v1.KeepLogResponse"> & {
  * Use `create(KeepLogResponseSchema)` to create a new message.
  */
 export const KeepLogResponseSchema: GenMessage<KeepLogResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 39);
+  messageDesc(file_homestead_v1_peer, 41);
 
 /**
  * @generated from message homestead.v1.MergeRequest
@@ -1006,7 +1060,7 @@ export type MergeRequest = Message<"homestead.v1.MergeRequest"> & {
  * Use `create(MergeRequestSchema)` to create a new message.
  */
 export const MergeRequestSchema: GenMessage<MergeRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 40);
+  messageDesc(file_homestead_v1_peer, 42);
 
 /**
  * @generated from message homestead.v1.MergeResponse
@@ -1032,7 +1086,7 @@ export type MergeResponse = Message<"homestead.v1.MergeResponse"> & {
  * Use `create(MergeResponseSchema)` to create a new message.
  */
 export const MergeResponseSchema: GenMessage<MergeResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 41);
+  messageDesc(file_homestead_v1_peer, 43);
 
 /**
  * @generated from message homestead.v1.PushRecordsRequest
@@ -1051,7 +1105,7 @@ export type PushRecordsRequest = Message<"homestead.v1.PushRecordsRequest"> & {
  * Use `create(PushRecordsRequestSchema)` to create a new message.
  */
 export const PushRecordsRequestSchema: GenMessage<PushRecordsRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 42);
+  messageDesc(file_homestead_v1_peer, 44);
 
 /**
  * @generated from message homestead.v1.PushRecordsResponse
@@ -1064,7 +1118,7 @@ export type PushRecordsResponse = Message<"homestead.v1.PushRecordsResponse"> & 
  * Use `create(PushRecordsResponseSchema)` to create a new message.
  */
 export const PushRecordsResponseSchema: GenMessage<PushRecordsResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 43);
+  messageDesc(file_homestead_v1_peer, 45);
 
 /**
  * @generated from message homestead.v1.ReplicateRequest
@@ -1083,7 +1137,7 @@ export type ReplicateRequest = Message<"homestead.v1.ReplicateRequest"> & {
  * Use `create(ReplicateRequestSchema)` to create a new message.
  */
 export const ReplicateRequestSchema: GenMessage<ReplicateRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 44);
+  messageDesc(file_homestead_v1_peer, 46);
 
 /**
  * @generated from message homestead.v1.ReplicateResponse
@@ -1102,7 +1156,7 @@ export type ReplicateResponse = Message<"homestead.v1.ReplicateResponse"> & {
  * Use `create(ReplicateResponseSchema)` to create a new message.
  */
 export const ReplicateResponseSchema: GenMessage<ReplicateResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 45);
+  messageDesc(file_homestead_v1_peer, 47);
 
 /**
  * Record is one versioned store record.
@@ -1111,7 +1165,7 @@ export const ReplicateResponseSchema: GenMessage<ReplicateResponse> = /*@__PURE_
  */
 export type Record = Message<"homestead.v1.Record"> & {
   /**
-   * the store kind: node, secret, keywrap, token, session, setting, workload, assignment, erase, device, share or synced
+   * the store kind: node, secret, keywrap, token, session, setting, workload, assignment, erase, device, share, synced or update
    *
    * @generated from field: string kind = 1;
    */
@@ -1156,7 +1210,7 @@ export type Record = Message<"homestead.v1.Record"> & {
  * Use `create(RecordSchema)` to create a new message.
  */
 export const RecordSchema: GenMessage<Record> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 46);
+  messageDesc(file_homestead_v1_peer, 48);
 
 /**
  * DigestEntry names a record and its version, without its value.
@@ -1190,7 +1244,7 @@ export type DigestEntry = Message<"homestead.v1.DigestEntry"> & {
  * Use `create(DigestEntrySchema)` to create a new message.
  */
 export const DigestEntrySchema: GenMessage<DigestEntry> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 47);
+  messageDesc(file_homestead_v1_peer, 49);
 
 /**
  * @generated from message homestead.v1.HeartbeatRequest
@@ -1207,7 +1261,7 @@ export type HeartbeatRequest = Message<"homestead.v1.HeartbeatRequest"> & {
  * Use `create(HeartbeatRequestSchema)` to create a new message.
  */
 export const HeartbeatRequestSchema: GenMessage<HeartbeatRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 48);
+  messageDesc(file_homestead_v1_peer, 50);
 
 /**
  * @generated from message homestead.v1.HeartbeatResponse
@@ -1224,7 +1278,7 @@ export type HeartbeatResponse = Message<"homestead.v1.HeartbeatResponse"> & {
  * Use `create(HeartbeatResponseSchema)` to create a new message.
  */
 export const HeartbeatResponseSchema: GenMessage<HeartbeatResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 49);
+  messageDesc(file_homestead_v1_peer, 51);
 
 /**
  * Heartbeat is what a node says about itself every two seconds. It never
@@ -1400,7 +1454,7 @@ export type Heartbeat = Message<"homestead.v1.Heartbeat"> & {
  * Use `create(HeartbeatSchema)` to create a new message.
  */
 export const HeartbeatSchema: GenMessage<Heartbeat> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 50);
+  messageDesc(file_homestead_v1_peer, 52);
 
 /**
  * HeartbeatMirror is how far the sender's copy of a Cluster folder has come:
@@ -1482,7 +1536,7 @@ export type HeartbeatMirror = Message<"homestead.v1.HeartbeatMirror"> & {
  * Use `create(HeartbeatMirrorSchema)` to create a new message.
  */
 export const HeartbeatMirrorSchema: GenMessage<HeartbeatMirror> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 51);
+  messageDesc(file_homestead_v1_peer, 53);
 
 /**
  * HeartbeatShare is why the sender can't use a share now.
@@ -1510,7 +1564,7 @@ export type HeartbeatShare = Message<"homestead.v1.HeartbeatShare"> & {
  * Use `create(HeartbeatShareSchema)` to create a new message.
  */
 export const HeartbeatShareSchema: GenMessage<HeartbeatShare> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 52);
+  messageDesc(file_homestead_v1_peer, 54);
 
 /**
  * HeartbeatCheck is one Doctor check on the sender.
@@ -1567,7 +1621,7 @@ export type HeartbeatCheck = Message<"homestead.v1.HeartbeatCheck"> & {
  * Use `create(HeartbeatCheckSchema)` to create a new message.
  */
 export const HeartbeatCheckSchema: GenMessage<HeartbeatCheck> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 53);
+  messageDesc(file_homestead_v1_peer, 55);
 
 /**
  * HeartbeatWorkload is the sender's report of one of its containers.
@@ -1628,7 +1682,7 @@ export type HeartbeatWorkload = Message<"homestead.v1.HeartbeatWorkload"> & {
  * Use `create(HeartbeatWorkloadSchema)` to create a new message.
  */
 export const HeartbeatWorkloadSchema: GenMessage<HeartbeatWorkload> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 54);
+  messageDesc(file_homestead_v1_peer, 56);
 
 /**
  * HeartbeatWeb is a web page a container serves on its node.
@@ -1663,7 +1717,7 @@ export type HeartbeatWeb = Message<"homestead.v1.HeartbeatWeb"> & {
  * Use `create(HeartbeatWebSchema)` to create a new message.
  */
 export const HeartbeatWebSchema: GenMessage<HeartbeatWeb> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 55);
+  messageDesc(file_homestead_v1_peer, 57);
 
 /**
  * @generated from message homestead.v1.PeerAddr
@@ -1689,7 +1743,7 @@ export type PeerAddr = Message<"homestead.v1.PeerAddr"> & {
  * Use `create(PeerAddrSchema)` to create a new message.
  */
 export const PeerAddrSchema: GenMessage<PeerAddr> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 56);
+  messageDesc(file_homestead_v1_peer, 58);
 
 /**
  * @generated from message homestead.v1.Usage
@@ -1776,7 +1830,7 @@ export type Usage = Message<"homestead.v1.Usage"> & {
  * Use `create(UsageSchema)` to create a new message.
  */
 export const UsageSchema: GenMessage<Usage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 57);
+  messageDesc(file_homestead_v1_peer, 59);
 
 /**
  * HeartbeatDrive is the temperature of one of the sender's drives.
@@ -1802,7 +1856,7 @@ export type HeartbeatDrive = Message<"homestead.v1.HeartbeatDrive"> & {
  * Use `create(HeartbeatDriveSchema)` to create a new message.
  */
 export const HeartbeatDriveSchema: GenMessage<HeartbeatDrive> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 58);
+  messageDesc(file_homestead_v1_peer, 60);
 
 /**
  * HeartbeatPool is one of the sender's ZFS pools.
@@ -1840,7 +1894,7 @@ export type HeartbeatPool = Message<"homestead.v1.HeartbeatPool"> & {
  * Use `create(HeartbeatPoolSchema)` to create a new message.
  */
 export const HeartbeatPoolSchema: GenMessage<HeartbeatPool> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 59);
+  messageDesc(file_homestead_v1_peer, 61);
 
 /**
  * @generated from message homestead.v1.DiskUsage
@@ -1889,7 +1943,7 @@ export type DiskUsage = Message<"homestead.v1.DiskUsage"> & {
  * Use `create(DiskUsageSchema)` to create a new message.
  */
 export const DiskUsageSchema: GenMessage<DiskUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 60);
+  messageDesc(file_homestead_v1_peer, 62);
 
 /**
  * @generated from message homestead.v1.GPUUsage
@@ -1919,7 +1973,7 @@ export type GPUUsage = Message<"homestead.v1.GPUUsage"> & {
  * Use `create(GPUUsageSchema)` to create a new message.
  */
 export const GPUUsageSchema: GenMessage<GPUUsage> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 61);
+  messageDesc(file_homestead_v1_peer, 63);
 
 /**
  * @generated from message homestead.v1.GitSSHRequest
@@ -1936,7 +1990,7 @@ export type GitSSHRequest = Message<"homestead.v1.GitSSHRequest"> & {
  * Use `create(GitSSHRequestSchema)` to create a new message.
  */
 export const GitSSHRequestSchema: GenMessage<GitSSHRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 62);
+  messageDesc(file_homestead_v1_peer, 64);
 
 /**
  * @generated from message homestead.v1.GitSSHResponse
@@ -1953,7 +2007,7 @@ export type GitSSHResponse = Message<"homestead.v1.GitSSHResponse"> & {
  * Use `create(GitSSHResponseSchema)` to create a new message.
  */
 export const GitSSHResponseSchema: GenMessage<GitSSHResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 63);
+  messageDesc(file_homestead_v1_peer, 65);
 
 /**
  * @generated from message homestead.v1.RecipePushedRequest
@@ -1986,7 +2040,7 @@ export type RecipePushedRequest = Message<"homestead.v1.RecipePushedRequest"> & 
  * Use `create(RecipePushedRequestSchema)` to create a new message.
  */
 export const RecipePushedRequestSchema: GenMessage<RecipePushedRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 64);
+  messageDesc(file_homestead_v1_peer, 66);
 
 /**
  * @generated from message homestead.v1.RecipePushedResponse
@@ -1999,7 +2053,7 @@ export type RecipePushedResponse = Message<"homestead.v1.RecipePushedResponse"> 
  * Use `create(RecipePushedResponseSchema)` to create a new message.
  */
 export const RecipePushedResponseSchema: GenMessage<RecipePushedResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 65);
+  messageDesc(file_homestead_v1_peer, 67);
 
 /**
  * ImageBuild is the image that BuildImage builds.
@@ -2032,7 +2086,7 @@ export type ImageBuild = Message<"homestead.v1.ImageBuild"> & {
  * Use `create(ImageBuildSchema)` to create a new message.
  */
 export const ImageBuildSchema: GenMessage<ImageBuild> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 66);
+  messageDesc(file_homestead_v1_peer, 68);
 
 /**
  * @generated from message homestead.v1.BuildImageRequest
@@ -2065,7 +2119,7 @@ export type BuildImageRequest = Message<"homestead.v1.BuildImageRequest"> & {
  * Use `create(BuildImageRequestSchema)` to create a new message.
  */
 export const BuildImageRequestSchema: GenMessage<BuildImageRequest> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 67);
+  messageDesc(file_homestead_v1_peer, 69);
 
 /**
  * @generated from message homestead.v1.BuildImageResponse
@@ -2098,7 +2152,7 @@ export type BuildImageResponse = Message<"homestead.v1.BuildImageResponse"> & {
  * Use `create(BuildImageResponseSchema)` to create a new message.
  */
 export const BuildImageResponseSchema: GenMessage<BuildImageResponse> = /*@__PURE__*/
-  messageDesc(file_homestead_v1_peer, 68);
+  messageDesc(file_homestead_v1_peer, 70);
 
 /**
  * PeerService is called by cluster nodes only. It is served behind
@@ -2392,6 +2446,31 @@ export const PeerService: GenService<{
     methodKind: "unary";
     input: typeof ImageDigestsRequestSchema;
     output: typeof ImageDigestsResponseSchema;
+  },
+  /**
+   * InstallRelease has the responder download a release of Homestead, check it,
+   * and have its root helper install it, which restarts the responder: a call
+   * that goes well mostly ends with the connection. Each state is sent as it
+   * begins, the install's before the helper runs. A call while the release is
+   * installed already follows that install, and starts no other; the install
+   * goes on without its callers. The call ends well at once if the responder
+   * runs the release, or a later one. Only the leader, as the responder sees
+   * it, is answered: any other is PermissionDenied.
+   *
+   *   Refusal                                                Code
+   *   the version is none                                    InvalidArgument
+   *   the download, the check or the install failed: why,    Aborted
+   *     in a few words
+   *   with installing, no install runs: the responder came   FailedPrecondition
+   *     back on the release it ran before
+   *   the node stops, or installs another release            Unavailable
+   *
+   * @generated from rpc homestead.v1.PeerService.InstallRelease
+   */
+  installRelease: {
+    methodKind: "server_streaming";
+    input: typeof InstallReleaseRequestSchema;
+    output: typeof InstallReleaseResponseSchema;
   },
   /**
    * GitSSH carries the bytes of an SSH connection to the responder, which

@@ -55,9 +55,12 @@ const (
 	// KindJob is the kind of a scheduled job: a call the leader makes on a cron
 	// schedule, stored under the job's name and written only by the leader.
 	KindJob Kind = "job"
+	// KindUpdate is the kind of the update of Homestead itself across the
+	// cluster, stored under "cluster" and written only by the leader.
+	KindUpdate Kind = "update"
 )
 
-var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindImageState, KindErase, KindDevice, KindShare, KindClusterFolders, KindSSHKey, KindJob}
+var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindImageState, KindErase, KindDevice, KindShare, KindClusterFolders, KindSSHKey, KindJob, KindUpdate}
 
 // errSuperseded is returned by Put, Delete and WriteBatch when the stored
 // record wins against the new one, because it is sticky or carries a later

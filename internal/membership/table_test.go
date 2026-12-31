@@ -338,16 +338,18 @@ func TestLastInStep(t *testing.T) {
 	want(a, clk.Now(), 10)
 }
 
-// DataLevels are what the connected peers report.
-func TestDataLevels(t *testing.T) {
+// Releases are what the connected peers report.
+func TestReleases(t *testing.T) {
 	clk := clock.NewFake(start)
 	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
 	tb.Observe(heartbeat(c, atLevel(1, idle), clk.Now()))
 	clk.Advance(DownAfter + time.Millisecond)
 	tb.Observe(heartbeat(a, atLevel(2, idle), clk.Now()))
-	tb.Observe(heartbeat(b, idle, clk.Now()))
-	if got, want := tb.DataLevels(), map[uuid.UUID]uint32{a: 2, b: 0}; !maps.Equal(got, want) {
-		t.Errorf("DataLevels = %v, want %v: c is down", got, want)
+	older := idle
+	older.Version = "v0.1.0"
+	tb.Observe(heartbeat(b, older, clk.Now()))
+	if got, want := tb.Releases(), map[uuid.UUID]Release{a: {DataLevel: 2}, b: {Version: "v0.1.0"}}; !maps.Equal(got, want) {
+		t.Errorf("Releases = %v, want %v: c is down", got, want)
 	}
 }
 

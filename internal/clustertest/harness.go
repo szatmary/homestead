@@ -42,6 +42,8 @@ import (
 	"github.com/szatmary/homestead/internal/rank"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/release"
+	"github.com/szatmary/homestead/internal/release/releasetest"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
 	"github.com/szatmary/homestead/internal/workload/workloadtest"
@@ -108,6 +110,12 @@ type Node struct {
 	// (daemon.Config.DataLevel): this build's, unless the test has the node
 	// run another release (newOlderNode).
 	dataLevel uint32
+	// version is the release the node runs (daemon.Config.Version), releases
+	// where it finds others, and fixHelper what its root helper does: by
+	// default testVersion, none, and nothing (updates_test.go).
+	version   string
+	releases  *release.Fetcher
+	fixHelper func() ([]byte, error)
 	// pullsAddr is the address of the node's loopback port, at which its
 	// machine pulls the cluster's images (the registry-port setting): a
 	// loopback address of its own, as the in-memory network has one
@@ -311,6 +319,9 @@ func (c *Cluster) newNode(tier int) *Node {
 		log:      &nodeLog{t: c.t},
 
 		dataLevel: records.DataLevel,
+		version:   testVersion,
+		releases:  releasetest.None(),
+		fixHelper: func() ([]byte, error) { return nil, nil }, // a test node has no root's jobs
 	}
 	n.engine = workloadtest.New(n.clock)
 	n.podman = &imagebuildtest.Podman{Out: imagebuildtest.Layout}
@@ -362,7 +373,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		ListenAddr:    net.JoinHostPort(n.listenHost, fmt.Sprint(transport.DefaultPort)),
 		Hostname:      n.hostname,
 		Facts:         n.facts,
-		Version:       testVersion,
+		Version:       n.version,
 		DataLevel:     n.dataLevel,
 		Clock:         n.clock,
 		Dialer:        c.net.dialer(n.addr),
@@ -375,7 +386,8 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Registry:      everyImage{},
 		Podman:        n.podman,
 		StorageClient: n.storage.client(),
-		FixHelper:     func() ([]byte, error) { return nil, nil }, // a test node has no root's jobs
+		FixHelper:     n.fixHelper,
+		Releases:      n.releases,
 		Services:      n.services,
 		Log:           n.logger(),
 	}

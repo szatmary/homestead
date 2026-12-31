@@ -297,6 +297,26 @@ zone: [Jobs](jobs.md).
 
 A job may call only an allow-listed procedure: `ImagesService/Check` and
 `RemoveOldTags`; `WorkloadsService/UpdateImage`, `GoBack`, `Restart`, `Stop`
-and `Start`; and `RecipesService/Build` and `Deploy`. None changes a login,
-token, node or job, and none carries a secret's value in its request, which
-the job's record keeps in the clear.
+and `Start`; `RecipesService/Build` and `Deploy`; and `UpdatesService/Check`
+and `Start`. None changes a login, a token, a job or who is a member, and none
+carries a secret's value in its request, which the job's record keeps in the
+clear.
+
+### UpdatesService: updates of Homestead
+
+Updates Homestead itself on every node, one at a time, to a release that
+Homestead's release key signed. The leader does it, itself last. Nothing is
+updated unless Start is called.
+
+| Method                  | Access | Does                                                                                          |
+| ----------------------- | ------ | --------------------------------------------------------------------------------------------- |
+| `UpdatesService/Status` | read   | Returns the newest release found, and how far the last update is with each node.              |
+| `UpdatesService/Check`  | write  | Looks for the newest release, and changes nothing.                                            |
+| `UpdatesService/Start`  | write  | Begins the update to a release, or to the newest. After a failure it carries on.              |
+| `UpdatesService/Stop`   | write  | Has no further node begun. The one being updated finishes.                                    |
+
+A node has 10 minutes to come back: on the release, connected, its store in
+step if it may lead, and the containers that ran on it running. The first that
+doesn't stops the update. One that is off is passed over, and updated as it
+returns. Its state is one of `WAITING`, `DOWNLOADING`, `INSTALLING`, `DONE`,
+`FAILED` and `OFF`, after `NODE_UPDATE_STATE_`.

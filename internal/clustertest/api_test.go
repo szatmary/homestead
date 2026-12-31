@@ -61,6 +61,7 @@ type publicAPI struct {
 	recipes   pbconnect.RecipesServiceClient
 	sshKeys   pbconnect.SSHKeyServiceClient
 	settings  pbconnect.SettingsServiceClient
+	updates   pbconnect.UpdatesServiceClient
 }
 
 // publicAPI returns n's public API as the caller at address from calls it,
@@ -91,6 +92,7 @@ func apiAt(client *http.Client, baseURL string) publicAPI {
 		recipes:   pbconnect.NewRecipesServiceClient(conn),
 		sshKeys:   pbconnect.NewSSHKeyServiceClient(conn),
 		settings:  pbconnect.NewSettingsServiceClient(conn),
+		updates:   pbconnect.NewUpdatesServiceClient(conn),
 	}
 }
 

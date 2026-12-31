@@ -3,6 +3,8 @@ package records
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/szatmary/homestead/internal/printable"
 )
 
 // maxText is the most bytes that Text returns.
@@ -23,3 +25,7 @@ func Text(s string) string {
 	}
 	return s[:cut]
 }
+
+// Line is Text for what is to be shown as it is: one line, with no control
+// character (printable.Line).
+func Line(s string) string { return printable.Line(Text(s)) }

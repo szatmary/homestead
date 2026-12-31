@@ -10,13 +10,15 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/store"
 )
 
 // The cluster's data level (records.ClusterLevel) as this node keeps it. Each
 // node reports the level its build understands in its heartbeats. The leader
-// writes a member's to its node record when it changes, and raises the
+// writes a member's to its node record when it changes, with the release it runs,
+// which an update asks of one that is off (api.Updates), and raises the
 // cluster's to the lowest among the approved members, those switched off
 // included, as they last reported (keepLevel). Once the level is raised, a
 // member that reports a lower one, as a machine set back to an older release
@@ -56,12 +58,12 @@ func (c *Core) reloadLevel() error {
 }
 
 // keepLevel is the leader's housekeeping of the cluster's data level, over s,
-// the store this node holds: it records the level that each connected member
-// reports, and its own, in their node records (recordLevels); raises the
+// the store this node holds: it records the release that each connected member
+// reports, and its own, in their node records (recordReleases); raises the
 // cluster's level (raiseLevel); and makes the Doctor's check of the members
 // that hold it back (checkReleases).
 func (c *Core) keepLevel(s *store.Store) error {
-	if err := c.recordLevels(s); err != nil {
+	if err := c.recordReleases(s); err != nil {
 		return err
 	}
 	if err := c.raiseLevel(); err != nil {
@@ -70,13 +72,13 @@ func (c *Core) keepLevel(s *store.Store) error {
 	return c.checkReleases(s)
 }
 
-// recordLevels writes, to the node record of each APPROVED member that is
-// connected, and of this node, the data level it reports, if the record
-// holds another. A member that is not connected keeps the level it last
+// recordReleases writes, to the node record of each APPROVED member that is
+// connected, and of this node, the version and the data level it reports, if
+// the record holds others. A member that is not connected keeps those it last
 // reported.
-func (c *Core) recordLevels(s *store.Store) error {
-	reported := c.table.DataLevels()
-	reported[c.id.ID] = c.cfg.DataLevel
+func (c *Core) recordReleases(s *store.Store) error {
+	reported := c.table.Releases()
+	reported[c.id.ID] = membership.Release{Version: c.cfg.Version, DataLevel: c.cfg.DataLevel}
 	nodes, err := records.Nodes(s)
 	if err != nil {
 		return err
@@ -86,20 +88,21 @@ func (c *Core) recordLevels(s *store.Store) error {
 		if err != nil {
 			return fmt.Errorf("daemon: the node record of %q: %w", n.GetId(), err)
 		}
-		level, known := reported[id]
-		if !known || n.GetState() != pb.NodeState_NODE_STATE_APPROVED || n.GetDataLevel() == level {
+		r, known := reported[id]
+		version := records.Line(r.Version)
+		if !known || n.GetState() != pb.NodeState_NODE_STATE_APPROVED || n.GetDataLevel() == r.DataLevel && n.GetVersion() == version {
 			continue
 		}
 		err = c.UpdateNode(id, func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
 			if current.GetState() == pb.NodeState_NODE_STATE_APPROVED { // it may have been removed since
-				current.DataLevel = level
+				current.Version, current.DataLevel = version, r.DataLevel
 			}
 			return current, nil
 		})
 		if err != nil {
-			return fmt.Errorf("daemon: record the data level of node %s: %w", id, err)
+			return fmt.Errorf("daemon: record the release of node %s: %w", id, err)
 		}
-		c.cfg.Log.Info("a member reports another data level", "node", id, "name", n.GetName(), "level", level)
+		c.cfg.Log.Info("a member reports another release", "node", id, "name", n.GetName(), "version", version, "level", r.DataLevel)
 	}
 	return nil
 }

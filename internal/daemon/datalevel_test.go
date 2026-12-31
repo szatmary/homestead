@@ -52,6 +52,40 @@ func recordedLevel(t *testing.T, core *Core, id uuid.UUID) uint32 {
 	return rec.GetDataLevel()
 }
 
+// The leader records the release each member reports, as plain text whatever
+// it is, and keeps that of one that is off.
+func TestLeaderRecordsReleases(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	peer, silent := approve(t, core, pb.NodeState_NODE_STATE_APPROVED), approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+	recorded := func(id uuid.UUID) string {
+		rec, ok, err := records.Node(core.Store(), id)
+		if err != nil || !ok {
+			t.Fatalf("the record of node %s: %v, %v", id, ok, err)
+		}
+		return rec.GetVersion()
+	}
+	report := func(version string) {
+		core.Table().Observe(membership.Heartbeat{From: peer.ID, Wall: fake.Now(), Report: membership.Report{Tier: 2, Version: version, DataLevel: 1}})
+		keepLevel(t, core)
+	}
+	report("v0.1.0")
+	for id, want := range map[uuid.UUID]string{core.ID(): testVersion, peer.ID: "v0.1.0", silent.ID: ""} {
+		if got := recorded(id); got != want {
+			t.Errorf("the record of %s holds the release %q, want %q", id, got, want)
+		}
+	}
+	report("v0.2.0\x1b[2J")
+	if got := recorded(peer.ID); got != "v0.2.0[2J" {
+		t.Errorf("the record holds %q", got)
+	}
+	fake.Advance(membership.DownAfter + time.Second)
+	keepLevel(t, core)
+	if got := recorded(peer.ID); got != "v0.2.0[2J" {
+		t.Errorf("once it is off, the record holds %q", got)
+	}
+}
+
 // The leader records the level each member reports, and raises the cluster's
 // once every member, those switched off included, has reported it. It never
 // lowers it: a member set back to an older release is a failure of the

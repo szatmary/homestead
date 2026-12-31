@@ -97,6 +97,10 @@ func TestEveryProcedureHasAPolicy(t *testing.T) {
 		"/homestead.v1.JobsService/Pause":               write,
 		"/homestead.v1.JobsService/Resume":              write,
 		"/homestead.v1.JobsService/Run":                 write,
+		"/homestead.v1.UpdatesService/Status":           {Access: AccessRead, Mutates: true},
+		"/homestead.v1.UpdatesService/Check":            write,
+		"/homestead.v1.UpdatesService/Start":            write,
+		"/homestead.v1.UpdatesService/Stop":             write,
 	}
 	defined := map[string]bool{}
 	services := pb.File_homestead_v1_public_proto.Services()

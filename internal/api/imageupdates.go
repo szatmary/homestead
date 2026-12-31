@@ -358,7 +358,7 @@ func (u *ImageUpdates) change(ctx context.Context, w records.Workload, to chosen
 	switch {
 	case err == nil:
 		u.Log.Info("a container's image changed", "container", w.Name, "image", image)
-	case ctx.Err() != nil, errors.Is(err, errReplaced), u.notLeading(err):
+	case ctx.Err() != nil, errors.Is(err, errReplaced), u.Errors.notLeading(err):
 		unchanged(slog.LevelInfo, err)
 	default:
 		unchanged(slog.LevelWarn, err)
@@ -366,15 +366,10 @@ func (u *ImageUpdates) change(ctx context.Context, w records.Workload, to chosen
 		if err := u.write(w, func(_ records.Workload, state *pb.ImageStateRecord) (*pb.ImagePin, error) {
 			state.Change, state.Downloads = &pb.ImageChange{State: pb.ImageChange_STATE_FAILED, Error: reason}, ""
 			return nil, nil
-		}); err != nil && !errors.Is(err, errReplaced) && !u.notLeading(err) {
+		}); err != nil && !errors.Is(err, errReplaced) && !u.Errors.notLeading(err) {
 			u.Log.Error("why a container's image didn't change can't be stored", "container", w.Name, "err", err)
 		}
 	}
-}
-
-// notLeading reports whether err is a write's on a node that doesn't lead.
-func (u *ImageUpdates) notLeading(err error) bool {
-	return errors.Is(err, u.Errors.NotLeader) || errors.Is(err, u.Errors.NoLeader)
 }
 
 // checkOf returns the check of w, and the digest its tag names, once a change
@@ -456,7 +451,7 @@ func (u *ImageUpdates) Run(ctx context.Context) error {
 			err := u.settle()
 			settled = err == nil // a node that lost the lead settles again when it leads anew
 			switch {
-			case err == nil, u.notLeading(err):
+			case err == nil, u.Errors.notLeading(err):
 				failures.Recovered(struct{}{}, "the states of the containers' images are kept again")
 			default:
 				failures.Failed(struct{}{}, "the states of the containers' images can't be kept", err)
