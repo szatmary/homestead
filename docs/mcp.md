@@ -123,6 +123,7 @@ These only read:
 | `check_images` | Which containers have a newer image. Downloads none. |
 | `list_recipes`, `list_recipe_files`, `read_recipe_file`, `build_log` | The image recipes, their files, and the last build's output. |
 | `list_jobs` | The [scheduled jobs](jobs.md), with each one's next and last run. |
+| `get_update` | Whether there is a newer release of Homestead itself, and how the last [update](updating.md) went. |
 
 These change the cluster:
 
@@ -137,6 +138,7 @@ These change the cluster:
 | `remove_old_images` | Deletes images that nothing uses. |
 | `update_node` | Renames a node, or says whether it builds images. |
 | `set_job`, `remove_job`, `pause_job`, `resume_job`, `run_job` | Makes, deletes, pauses, resumes or runs a [scheduled job](jobs.md). |
+| `check_update`, `start_update`, `stop_update` | Looks for a newer release of Homestead itself, starts the [update](updating.md) of every node, or stops it. |
 
 Each call is a call of the [API](api.md), and is allowed or refused as that
 is.
@@ -196,7 +198,7 @@ follow what it reads.
   does.
 - Have your assistant ask before it uses a tool that changes something.
   Homestead marks which do, and marks `remove_container`,
-  `remove_network_folder`, `unshare_device`, `remove_old_images` and
-  `set_job` as needing a person, but it is the assistant's program that asks. The others
-  can lose something too: `update_container` can delete a secret, if the
-  call names it. The token is the only limit Homestead enforces.
+  `remove_network_folder`, `unshare_device`, `remove_old_images`, `set_job`
+  and `start_update` as needing a person, but it is the assistant's program
+  that asks. The others can lose something too: `update_container` can delete a
+  secret, if the call names it. The token is the only limit Homestead enforces.

@@ -45,7 +45,7 @@ Not yet:
 
 ## Installing
 
-A single command installs Homestead, and the same command updates it. You can
+A single command installs Homestead, and another updates it everywhere. You can
 also [build it from source](#from-source).
 
 Read [SECURITY.md](SECURITY.md) first. It says what Homestead protects
@@ -89,11 +89,15 @@ today, and what it doesn't yet.
    - a node's name or priority: `homestead node set ID`, with the ID
      `homestead nodes` lists.
 
-**To update,** run the installer again on every machine. A machine in a
-cluster stays in it, and its containers keep running. You can update them
-one at a time: machines on different releases work together. What a new
-release adds waits until every machine is updated, those switched off
-included.
+**To update,** run `homestead update`, or press **Update** on the web page's
+Nodes tab. It updates one machine at a time, and stops if one fails. Your
+containers keep running ([Updating](docs/updating.md)).
+
+v0.1.0 can't do that yet: go from it to the next release by running the
+installer again on every machine, once. A machine in a cluster stays in it, and
+its containers keep running. Machines on different releases work together, but
+what a new release adds waits until every machine is updated, those switched
+off included.
 
 **To remove a machine,** run `sudo homestead leave`, then
 `sudo homestead uninstall`, which says what it left and how to remove that.
@@ -168,6 +172,7 @@ macOS. Windows is not a goal for now.
 - [Registry](docs/registry.md): pushing your own images, and running them.
 - [Jobs](docs/jobs.md): calls the cluster makes at set times, as a daily check
   for newer images.
+- [Updating](docs/updating.md): new releases of Homestead, on every machine.
 - [API](docs/api.md): calling the API from scripts.
 - [Assistants](docs/mcp.md): connecting an assistant, such as Claude, over MCP.
 - [Security](SECURITY.md): what Homestead protects, what it doesn't yet, and

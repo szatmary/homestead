@@ -17,7 +17,7 @@ func (s *server) addUpdateTools(m *mcp.Server) {
 
 func (s *server) addUpdateWriteTools(m *mcp.Server) {
 	add(m, writes("check_update", "Look now for a newer release of Homestead itself, at github.com. It installs nothing.", hints{again: true, outside: true}), s.checkUpdate)
-	add(m, writes("start_update", "Update Homestead itself on every node, one at a time. Containers keep running, but each node's daemon restarts, so calls may fail for a while. Nothing brings the old release back. It returns as the update begins: get_update shows how it goes. The first node that fails stops it, and start_update then tries again. Ask the person first.", hints{destroys: true, outside: true, person: true}), s.startUpdate)
+	add(m, writes("start_update", "Update Homestead itself on every node, one at a time. Containers keep running, but each node's daemon restarts, so calls may fail for a while. There is no automatic way back. It returns as the update begins: get_update shows how it goes. The first node that fails stops it, and start_update then tries again. Ask the person first.", hints{destroys: true, outside: true, person: true}), s.startUpdate)
 	add(m, writes("stop_update", "Have an update of Homestead begin no further node, one it waits for because it is off included. The node being updated finishes.", hints{destroys: true, again: true}), s.stopUpdate)
 }
 
