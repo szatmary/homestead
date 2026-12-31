@@ -23,7 +23,7 @@ on:
   push:
     branches: ["**"]
   pull_request:
-  # release.yml, before it publishes a tag.
+  # release.yml, for a tag, before its release is signed and published.
   workflow_call:
 
 permissions:

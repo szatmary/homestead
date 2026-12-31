@@ -117,15 +117,14 @@ func TestVerifyRefusesAManifestItCantUse(t *testing.T) {
 	}
 }
 
-// The keys built in, if any, can be read; with none, no release verifies.
+// A release has a key built in, and each can be read: with none, it could
+// install no other.
 func TestBuiltInKeys(t *testing.T) {
-	keys, err := BuiltIn()
-	if len(publicKeys) == 0 {
-		if !errors.Is(err, ErrNoKey) {
-			t.Errorf("BuiltIn with no key = %v, %v; want ErrNoKey", keys, err)
-		}
-	} else if err != nil || len(keys) != len(publicKeys) {
-		t.Errorf("BuiltIn = %d keys, %v; want %d", len(keys), err, len(publicKeys))
+	if keys, err := BuiltIn(); err != nil || len(keys) == 0 || len(keys) != len(publicKeys) {
+		t.Errorf("BuiltIn = %d keys, %v; want the %d in keys.go, at least one", len(keys), err, len(publicKeys))
+	}
+	if _, err := decodeKeys(nil); !errors.Is(err, ErrNoKey) {
+		t.Errorf("no key built in = %v, want ErrNoKey", err)
 	}
 	if _, err := Verify(signed(t, newKey(t))); err == nil {
 		t.Error("the built-in keys take a release that another key signed")

@@ -207,9 +207,4 @@ func TestRunRefuses(t *testing.T) {
 			t.Errorf("run %q = %v, want the usage", args, err)
 		}
 	}
-	if _, err := release.BuiltIn(); errors.Is(err, release.ErrNoKey) {
-		if err := run([]string{"manifest", releaseIn(t, "v0.2.0")}, &bytes.Buffer{}); !errors.Is(err, release.ErrNoKey) {
-			t.Errorf("a manifest with no key built in = %v, want ErrNoKey", err)
-		}
-	}
 }
