@@ -433,7 +433,7 @@ func TestUninstallOfWhatIsNotInstalled(t *testing.T) {
 // updateCommand is the command that InstallUpdate has the homestead at program
 // install itself with.
 const updateCommand = "systemd-run --quiet --wait --collect --no-ask-password --unit=homestead-update" +
-	" --setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin %s install --put --not-older-than %s"
+	" --setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin --property=RuntimeMaxSec=900 %s install --put --not-older-than %s"
 
 // An update whose install systemd still runs, though the homestead-fix that
 // started it is gone, keeps the folder it runs from, and no other starts. An

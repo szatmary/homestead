@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,13 @@ const rootGroup = "root"
 // updateUnit is the systemd unit that homestead install runs in as
 // homestead-fix updates Homestead.
 const updateUnit = "homestead-update"
+
+// updateLimit is how long that install may take before systemd ends it: an
+// install that hangs would refuse every later update until a reboot
+// (installRuns). It is longer than homestead-fix gives the install (its limit,
+// 10 minutes), so that systemd ends only one that the helper no longer waits
+// for.
+const updateLimit = 15 * time.Minute
 
 const (
 	// managerPoll and managerWait are how often, and for how long, install
@@ -113,11 +121,13 @@ func (h Host) serviceBinary(context.Context) (string, error) {
 // the daemon runs, and the systemd-run that waits. The install, a child of
 // systemd's in another unit, goes on. Nor can the account hold it up there:
 // homestead-fix runs in a control group that whoever started it may own, and
-// freeze. What the install prints is in the journal. Its PATH is the helper's
-// own, without systemd's /usr/local/sbin and /usr/local/bin.
+// freeze. systemd ends one that runs past updateLimit. What the install prints
+// is in the journal. Its PATH is the helper's own, without systemd's
+// /usr/local/sbin and /usr/local/bin.
 func (h Host) runInstall(ctx context.Context, program string, args ...string) ([]byte, error) {
 	out, err := h.Run(ctx, "systemd-run", append([]string{"--quiet", "--wait", "--collect", "--no-ask-password",
-		"--unit=" + updateUnit, "--setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin", program}, args...)...)
+		"--unit=" + updateUnit, "--setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+		"--property=RuntimeMaxSec=" + strconv.Itoa(int(updateLimit/time.Second)), program}, args...)...)
 	if err != nil {
 		err = fmt.Errorf("see journalctl -u %s: %w", updateUnit, err)
 	}
