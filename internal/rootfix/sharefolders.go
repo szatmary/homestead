@@ -437,13 +437,17 @@ func (w *walker) elsewhere(e entry) bool {
 	return e.mnt != w.top.mnt
 }
 
+// openUntrusted are the flags to open for reading what another account may
+// have put there: never following a link, never blocking on it, nor making it
+// the terminal.
+const openUntrusted = unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC
+
 // open opens name, in the folder open as parent, at path, which was want,
-// with flags: never following a link, never blocking on it, nor making it
-// the terminal. It returns the descriptor, and what it is now, which must
-// be what it was, a file still with one link: otherwise it changed, which
-// open counts. ok is false if open returns nothing.
+// with openUntrusted and flags. It returns the descriptor, and what it is
+// now, which must be what it was, a file still with one link: otherwise it
+// changed, which open counts. ok is false if open returns nothing.
 func (w *walker) open(parent int, name, path string, want entry, flags int) (fd int, got entry, ok bool) {
-	fd, err := unix.Openat(parent, name, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_NOCTTY|unix.O_CLOEXEC|flags, 0)
+	fd, err := unix.Openat(parent, name, openUntrusted|flags, 0)
 	switch {
 	case errors.Is(err, unix.ENOENT):
 		return -1, entry{}, false

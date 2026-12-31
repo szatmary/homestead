@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -100,6 +101,14 @@ func (r *runner) command(ctx context.Context, args []string, out io.Writer) erro
 	r.group = 0
 	r.mu.Unlock()
 	return err
+}
+
+// output runs the command name with args, as command does, and returns what it
+// printed, stdout and stderr: service.Host's Run.
+func (r *runner) output(ctx context.Context, name string, args ...string) ([]byte, error) {
+	var out bytes.Buffer
+	err := r.command(ctx, append([]string{name}, args...), &out)
+	return out.Bytes(), err
 }
 
 // writer returns w, written to one write at a time, until the run ends:

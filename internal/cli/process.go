@@ -27,7 +27,7 @@ import (
 // the machine. Both binaries run the tool with it: homestead, which adds its
 // Version, and homestead-fix, which runs homestead fix alone.
 func ProcessEnv(dialer transport.Dialer) Env {
-	record := rootfix.Record{Dir: rootfix.RecordDir, Owner: 0}
+	record := rootfix.Record{Folder: rootfix.Folder{Dir: rootfix.RecordDir, Owner: 0}}
 	return Env{
 		DataDir:         nodefiles.DefaultDir(),
 		Sleep:           time.Sleep,

@@ -29,6 +29,13 @@ const HelperPath = "/usr/local/libexec/" + helperName
 // reach.
 const fuseConfPath = "/etc/fuse.conf"
 
+// rootGroup is root's group.
+const rootGroup = "root"
+
+// updateUnit is the systemd unit that homestead install runs in as
+// homestead-fix updates Homestead.
+const updateUnit = "homestead-update"
+
 const (
 	// managerPoll and managerWait are how often, and for how long, install
 	// asks whether the account's systemd user manager runs.
@@ -76,6 +83,42 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 		return err
 	}
 	return h.run(ctx, "systemctl", "restart", unitName)
+}
+
+// serviceBinary returns the program that the unit runs: the first word of its
+// one ExecStart line, as Install writes it.
+func (h Host) serviceBinary(context.Context) (string, error) {
+	text, err := os.ReadFile(h.path(unitPath))
+	if err != nil {
+		return "", fmt.Errorf("service: read %s: %w", unitPath, err)
+	}
+	var runs []string
+	for line := range strings.Lines(string(text)) {
+		if command, ok := strings.CutPrefix(line, "ExecStart="); ok {
+			program, _, _ := strings.Cut(strings.TrimSpace(command), " ")
+			runs = append(runs, program)
+		}
+	}
+	if len(runs) != 1 {
+		return "", fmt.Errorf("service: %s has %d ExecStart lines, not one", unitPath, len(runs))
+	}
+	return runs[0], nil
+}
+
+// runInstall runs homestead install in a unit of its own, updateUnit, and
+// waits for it. The daemon's unit has systemd's default KillMode, so
+// restarting it kills all that runs in it: homestead-fix, which the daemon
+// runs, and the systemd-run that waits. The install, a child of systemd's in
+// another unit, goes on. A second one at once fails, as the unit is there.
+// What the install prints is in the journal. Its PATH is the helper's own,
+// without systemd's /usr/local/sbin and /usr/local/bin.
+func (h Host) runInstall(ctx context.Context) ([]byte, error) {
+	out, err := h.Run(ctx, "systemd-run", "--quiet", "--wait", "--collect", "--no-ask-password",
+		"--unit="+updateUnit, "--setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin", installedBinary, "install")
+	if err != nil {
+		err = fmt.Errorf("see journalctl -u %s: %w", updateUnit, err)
+	}
+	return out, err
 }
 
 // allowOtherFUSE adds the line user_allow_other to /etc/fuse.conf, unless

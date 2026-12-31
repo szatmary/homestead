@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/szatmary/homestead/internal/doctor"
@@ -19,6 +20,9 @@ const unitPath = "/Library/LaunchDaemons/" + label + ".plist"
 // runs it from: the Mac's folder for privileged helpers, which only root
 // may change.
 const HelperPath = "/Library/PrivilegedHelperTools/" + helperName
+
+// rootGroup is root's group.
+const rootGroup = "wheel"
 
 // notLoaded is launchctl bootout's exit status for a service that launchd
 // has not loaded: 3, "No such process".
@@ -75,6 +79,25 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 		return err
 	}
 	return h.run(ctx, "launchctl", "bootstrap", "system", unitPath)
+}
+
+// serviceBinary returns the program that the plist runs, the first of its
+// ProgramArguments.
+func (h Host) serviceBinary(ctx context.Context) (string, error) {
+	out, err := h.Run(ctx, "plutil", "-extract", "ProgramArguments.0", "raw", "-o", "-", h.path(unitPath))
+	if err != nil {
+		return "", fmt.Errorf("service: read %s: %w: %s", unitPath, err, bytes.TrimSpace(out))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// runInstall runs homestead install, and waits for it. When a job stops,
+// launchd kills what is left of the job's process group, and nothing else
+// (launchd.plist(5), AbandonProcessGroup). homestead-fix, which the daemon
+// runs, has left that group for a session of its own, so it and the install
+// go on as the install stops the daemon and starts it again.
+func (h Host) runInstall(ctx context.Context) ([]byte, error) {
+	return h.Run(ctx, installedBinary, "install")
 }
 
 // bootout boots the daemon out of launchd's system domain, and waits until

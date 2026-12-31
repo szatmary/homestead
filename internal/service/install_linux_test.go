@@ -390,3 +390,18 @@ func TestUninstallOfWhatIsNotInstalled(t *testing.T) {
 		t.Errorf("Uninstall = %v, ran %q; want it to say the service is not installed, and run nothing", err, f.commands)
 	}
 }
+
+// installAgainCommand is the command InstallAgain runs.
+const installAgainCommand = "systemd-run --quiet --wait --collect --no-ask-password --unit=homestead-update" +
+	" --setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/homestead install"
+
+// A unit with no one ExecStart line tells nothing of what the service runs.
+func TestCheckUpdatableWantsOneExecStart(t *testing.T) {
+	for _, text := range []string{"[Service]\n", "ExecStart=/usr/local/bin/homestead daemon\nExecStart=/opt/homestead daemon\n"} {
+		h := newUpdatableHost(t)
+		h.unit(t, text)
+		if err := h.CheckUpdatable(context.Background()); err == nil || !strings.Contains(err.Error(), "ExecStart lines, not one") {
+			t.Errorf("CheckUpdatable with the unit %q = %v", text, err)
+		}
+	}
+}

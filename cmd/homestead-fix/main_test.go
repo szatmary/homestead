@@ -60,3 +60,36 @@ func TestFinishSaysWhatFailedLast(t *testing.T) {
 		}
 	}
 }
+
+// A staged release is installed in place of the fixes, and one that can't be
+// is an error, with no fix run; with none staged, the fixes run.
+func TestRootJobs(t *testing.T) {
+	refused, broken := errors.New("not signed"), errors.New("no podman")
+	for _, tc := range []struct {
+		staged     bool
+		installErr error
+		fixErr     error
+		fixes      bool
+		want       error
+	}{
+		{staged: true},
+		{staged: true, installErr: refused, want: refused},
+		{staged: false, installErr: refused, want: refused},
+		{fixes: true},
+		{fixErr: broken, fixes: true, want: broken},
+	} {
+		fixed := false
+		err := rootJobs(func() (bool, error) { return tc.staged, tc.installErr }, func() error { fixed = true; return tc.fixErr })
+		if err != tc.want || fixed != tc.fixes {
+			t.Errorf("%+v: rootJobs = %v, fixes run: %v", tc, err, fixed)
+		}
+	}
+}
+
+// A command's output is what it printed on both, with its failure.
+func TestRunnerOutput(t *testing.T) {
+	out, err := new(runner).output(t.Context(), "sh", "-c", "echo one; echo two >&2; exit 3")
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 3 || string(out) != "one\ntwo\n" {
+		t.Errorf("output = %q, %v", out, err)
+	}
+}

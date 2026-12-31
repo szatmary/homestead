@@ -425,3 +425,6 @@ func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
 		}
 	}
 }
+
+// installAgainCommand is the command InstallAgain runs.
+const installAgainCommand = "/usr/local/bin/homestead install"

@@ -261,6 +261,9 @@ environment variable or as a read-only file.
   them. One of those jobs gives the account write access to any folder
   outside the system's own, users' home folders included.
 
+  Another installs a release of Homestead that the daemon downloaded, but
+  only one signed with Homestead's release key.
+
   **Treat a daemon that has been taken over as root on most machines.**
   These are its ways up:
   - a user's home folder, through `~/.ssh` for example, gives that
@@ -342,7 +345,9 @@ environment variable or as a read-only file.
         every container on the machine;
     - write access to the folders of the machine's writable network folders;
     - on ZFS, setting the dataset's `acltype` to POSIX ACLs. This holds for
-      the whole dataset, not just the network folder.
+      the whole dataset, not just the network folder;
+    - installing a release that the daemon put in the folder `update` of its
+      data directory. While a release is there, it does none of the others.
   - **How it starts:** it builds every command in its own code. It takes no
     arguments.
     - It replaces its environment before it does anything.
@@ -357,6 +362,24 @@ environment variable or as a read-only file.
       /opt, or a Mac's /Library and /private), a folder inside one, or one
       that holds one. Nor does it open Homestead's own folder or /dev.
       Each is told by what it is on disk, not by its path.
+  - **How it installs a release:** it trusts nothing in that folder, which
+    the daemon can change at any time.
+    - Each release has a manifest, `release.json`, with the checksum of every
+      archive, signed with ML-DSA-65. The public key is built into
+      `homestead-fix`. The private key is on the maintainer's Mac, not on
+      GitHub, so someone who takes over the GitHub account can't sign.
+    - It does nothing until the manifest's signature holds.
+    - It copies the archive to its own folder, which only root can enter, and
+      checks and unpacks that copy. It follows no link.
+    - It refuses a release older than the one installed. A daemon taken over
+      can still choose any newer signed one, a pre-release included.
+    - It refuses a machine whose service runs a program outside
+      `/usr/local/bin`, or where an account other than root can change that
+      folder.
+    - The signature says that the maintainer published those files. GitHub
+      builds them, so it doesn't prove what they were built from.
+    - `install.sh` doesn't check the signature: it checks the archive against
+      the release's `SHA256SUMS`, which come from the same place.
   - **How it grants:** through the open folder, never by path:
     - each folder and file in it is opened in the one above it;
     - a symbolic link is never followed;

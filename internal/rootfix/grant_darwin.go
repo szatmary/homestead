@@ -9,7 +9,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// RecordDir is the folder of root's Record, where a Mac keeps a system
+// RecordDir is root's own Folder, where a Mac keeps a system
 // program's state.
 const RecordDir = "/var/db/homestead-fix"
 

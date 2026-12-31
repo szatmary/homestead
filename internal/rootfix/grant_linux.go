@@ -8,7 +8,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// RecordDir is the folder of root's Record, where Linux keeps a program's state.
+// RecordDir is root's own Folder, where Linux keeps a program's state.
 const RecordDir = "/var/lib/homestead-fix"
 
 // errNoMountID is the failure of a kernel that gives no mount ID, by which
