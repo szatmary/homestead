@@ -19,8 +19,10 @@ import (
 )
 
 const (
-	// BuilderImage is Buildah's own image, for each CPU type.
-	BuilderImage = "quay.io/buildah/stable@sha256:50124839f55e07941d6561c5461889ab6d6509abb941fdee3224d53d56c0c92d"
+	// BuilderImage is Buildah's own image, for each CPU type: the digest of
+	// the tag v1.46.1-immutable. Buildah's other tags move to a new build
+	// every few days, and quay.io deletes the build that no tag names.
+	BuilderImage = "quay.io/buildah/stable@sha256:12132e724a8a5c7e6970c3fced03f3db6c8077d9afa08803df274df4cf3de846"
 	// containerName names the container of the node's one build.
 	containerName = "homestead-build"
 	// srcDir is where the folder to build is copied in the container: a
