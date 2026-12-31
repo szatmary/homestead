@@ -395,7 +395,9 @@ type installCall struct {
 
 // keepCall has a call of Install under way while the node under way in rec, if
 // one is, is on and runs an older release, and no other call. It returns once
-// the call has begun.
+// the call has begun. The node hears of it only once another holds rec
+// (Confirm): should this node die, and that one be restarting, the next leader
+// still knows whose turn it is.
 func (u *Updates) keepCall(rec *pb.UpdateRecord, all machines) error {
 	n := nodeUnderWay(rec)
 	if n == nil {
@@ -422,14 +424,18 @@ func (u *Updates) keepCall(rec *pb.UpdateRecord, all machines) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	call := &installCall{turn: turn, cancel: cancel}
-	within := downloadLimit - u.Node.Clock().Now().Sub(n.GetStarted().AsTime())
 	installing := n.GetState() == pb.NodeUpdateState_NODE_UPDATE_STATE_INSTALLING
 	if err := u.Node.WhileLeading(func(leading context.Context) {
 		defer cancel()
 		defer context.AfterFunc(leading, cancel)()
-		u.install(ctx, turn, m.name, func() error {
-			return u.Install(ctx, node, turn.version, installing, within, func(s pb.NodeUpdateState) error { return u.begun(turn, s) })
-		})
+		if err := u.Confirm(ctx, node); err == nil {
+			within := downloadLimit - u.Node.Clock().Now().Sub(n.GetStarted().AsTime())
+			u.install(ctx, turn, m.name, func() error {
+				return u.Install(ctx, node, turn.version, installing, within, func(s pb.NodeUpdateState) error { return u.begun(turn, s) })
+			})
+		} else if ctx.Err() == nil {
+			u.Log.Info("no other node is known to hold the record of the update yet", "err", err) // the next step tries again
+		}
 		u.callMu.Lock()
 		defer u.callMu.Unlock()
 		if u.call == call {

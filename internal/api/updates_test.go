@@ -71,6 +71,7 @@ type updateCluster struct {
 	mu       sync.Mutex
 	installs []string // each call, as "node-b v0.2.0", with " again" for one that only follows
 	install  func(ctx context.Context, name string, begun func(pb.NodeUpdateState) error) error
+	confirm  func(node string) error // nil if it is confirmed at once
 }
 
 // newUpdateCluster is the leader node-a, the other leader-eligible node-b, and
@@ -103,7 +104,7 @@ func newUpdateCluster(t *testing.T) *updateCluster {
 	}
 	c.setLevel("1")
 	c.updates = &Updates{
-		Node: n, Releases: c.releases, Install: c.Install,
+		Node: n, Releases: c.releases, Install: c.Install, Confirm: c.Confirm,
 		Errors: Errors{NotLeader: errNotLeading, NoLeader: errNoneLeads}, Log: slog.New(slog.DiscardHandler),
 	}
 	return c
@@ -141,6 +142,13 @@ func (c *updateCluster) Install(ctx context.Context, node uuid.UUID, version str
 	install := c.install
 	c.mu.Unlock()
 	return install(ctx, c.nameOf(node), begun)
+}
+
+func (c *updateCluster) Confirm(_ context.Context, node uuid.UUID) error {
+	if c.confirm == nil {
+		return nil
+	}
+	return c.confirm(c.nameOf(node))
 }
 
 func (c *updateCluster) nameOf(node uuid.UUID) string {
@@ -288,8 +296,8 @@ func TestNextLeaderCarriesOn(t *testing.T) {
 	c.start("")
 	c.step()
 	c.takeInstalls()
-	next := &Updates{Node: c.fakeNode, Releases: c.releases, Install: c.Install, Errors: c.updates.Errors, Log: c.updates.Log}
-	c.updates, c.install = next, goesWell
+	c.anotherLeads()
+	c.install = goesWell
 	c.wantStatus("RUNNING: node-a WAITING, node-b DOWNLOADING, node-c DONE, node-d DONE")
 	c.step()
 	if got := c.takeInstalls(); got != "node-b v0.2.0" {
@@ -304,12 +312,38 @@ func TestNextLeaderCarriesOn(t *testing.T) {
 	c.wantStatus("RUNNING: node-a INSTALLING [still on v0.1.0], node-b DONE, node-c DONE, node-d DONE")
 	c.takeInstalls()
 	// node-a restarts, and leads again, or another reads the same record.
-	c.updates = &Updates{Node: c.fakeNode, Releases: c.releases, Install: c.Install, Errors: c.updates.Errors, Log: c.updates.Log}
+	c.anotherLeads()
 	c.on("node-a", "v0.2.0")
 	c.step()
 	c.wantStatus("DONE: node-a DONE, node-b DONE, node-c DONE, node-d DONE")
 	if got := c.takeInstalls(); got != "" {
 		t.Errorf("the last leader calls %q", got)
+	}
+}
+
+// No install is called for until another node holds the record of the turn.
+func TestInstallWaitsForAnotherNodeToHoldTheRecord(t *testing.T) {
+	c := newUpdateCluster(t)
+	var turns []string
+	var why error = connect.NewError(connect.CodeFailedPrecondition, "a peer's answer, which says nothing of node-c")
+	c.confirm = func(node string) error {
+		turns = append(turns, node+" "+c.nameOf(uuid.MustParse(nodeUnderWay(c.updateNow()).GetId())))
+		return why
+	}
+	c.start("")
+	c.step()
+	c.step()
+	if got := c.takeInstalls(); got != "" {
+		t.Errorf("the installs are %q, with no node that holds the record", got)
+	}
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c DOWNLOADING, node-d WAITING")
+	why = nil
+	c.step()
+	if got := c.takeInstalls(); got != "node-c v0.2.0" {
+		t.Errorf("the installs are %q, once one holds it", got)
+	}
+	if want := []string{"node-c node-c", "node-c node-c", "node-c node-c"}; !slices.Equal(turns, want) {
+		t.Errorf("the turns confirmed are %v, want %v", turns, want)
 	}
 }
 
@@ -470,7 +504,7 @@ func (c *updateCluster) wantRefused(version, why string) {
 
 // anotherLeads has a leader that holds nothing but the records.
 func (c *updateCluster) anotherLeads() {
-	c.updates = &Updates{Node: c.fakeNode, Releases: c.releases, Install: c.Install, Errors: c.updates.Errors, Log: c.updates.Log}
+	c.updates = &Updates{Node: c.fakeNode, Releases: c.releases, Install: c.Install, Confirm: c.Confirm, Errors: c.updates.Errors, Log: c.updates.Log}
 }
 
 // However often an update is started again, no other node is begun until the

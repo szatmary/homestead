@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/release"
 	"github.com/szatmary/homestead/internal/release/releasetest"
 	"github.com/szatmary/homestead/internal/workload"
@@ -62,7 +63,9 @@ func (u *updater) equip(n *Node) {
 	}
 }
 
-// next returns the machine that installs next, once its helper has begun.
+// next returns the machine that installs next, once its helper has begun. The
+// leader has a merge behind it by then that gave another node the record of the
+// turn, if one that holds the store is connected.
 func (u *updater) next() *Node {
 	u.c.t.Helper()
 	var n *Node
@@ -73,6 +76,7 @@ func (u *updater) next() *Node {
 			if len(u.running) != 1 {
 				u.c.t.Fatalf("%d machines install at once", len(u.running))
 			}
+			u.checkHeld()
 			return n
 		default:
 			u.c.Advance(time.Second)
@@ -80,6 +84,28 @@ func (u *updater) next() *Node {
 	}
 	u.c.t.Fatal("no machine installs the release")
 	return nil
+}
+
+// checkHeld fails the test if the leader has a peer that holds the store, and
+// has made no merge with one since the turn under way was given.
+func (u *updater) checkHeld() {
+	u.c.t.Helper()
+	leader := u.c.leader()
+	if len(leader.Core.Table().StorePeers()) == 0 {
+		return
+	}
+	rec, _, err := records.Update(leader.Core.Store())
+	if err != nil {
+		u.c.t.Fatal(err)
+	}
+	mark, err := leader.Core.Store().MergeMark()
+	if err != nil {
+		u.c.t.Fatal(err)
+	}
+	i := slices.IndexFunc(rec.GetNodes(), records.UpdateUnderWay)
+	if i < 0 || mark.Wall < rec.GetNodes()[i].GetStarted().AsTime().UnixMilli() {
+		u.c.t.Errorf("a machine installs with the leader's last merge at %v, and the update %v", time.UnixMilli(mark.Wall).UTC(), rec)
+	}
 }
 
 // off switches n off, with the install that runs on it.
@@ -266,6 +292,17 @@ func TestUpdateStopsAtTheFirstFailure(t *testing.T) {
 		worker.engine.Update("web", func(unit *workload.UnitState) { unit.Active = "failed" })
 		u.restart(worker, nextRelease)
 		u.c.Advance(11 * time.Minute)
+		u.wantStatus(leader, "STOPPED [node3: web isn't running after 10 minutes]: node1 WAITING, node2 WAITING, node3 FAILED [web isn't running after 10 minutes]")
+
+		// Started again, it goes on with that machine, and with no other.
+		if err := u.start(leader); err != nil {
+			t.Fatal(err)
+		}
+		u.wantStatus(leader, "RUNNING: node1 WAITING, node2 WAITING, node3 INSTALLING [web isn't running]")
+		u.c.Advance(11 * time.Minute)
+		u.off(worker)
+		u.c.Advance(membership.DownAfter + twoRounds)
+		wantCode(t, "Start with the machine that failed off", u.start(leader), connect.CodeFailedPrecondition)
 		u.wantStatus(leader, "STOPPED [node3: web isn't running after 10 minutes]: node1 WAITING, node2 WAITING, node3 FAILED [web isn't running after 10 minutes]")
 		if len(u.started) != 0 {
 			t.Error("another machine installs after a failure")

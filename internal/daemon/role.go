@@ -227,23 +227,29 @@ func (c *Core) lookAtRole(ctx context.Context, h *holding, failures *failurelog.
 }
 
 // confirmOwnRecord finds a store peer that holds this node's own record as
-// h, the store this node holds, does: it merges with each store peer in turn
-// (mergeWith), which pushes the record to it, until one confirms
-// (confirmedBy), and returns it. It is an error if none does.
+// h, the store this node holds, does (confirmWithAny, confirmedBy), and
+// returns it. It is an error if none does.
 func (c *Core) confirmOwnRecord(ctx context.Context, h *holding) (membership.PeerAddr, error) {
 	peers := c.storePeerAddrs()
 	if len(peers) == 0 {
 		return membership.PeerAddr{}, errors.New("daemon: no leader-eligible peer is connected")
 	}
+	return c.confirmWithAny(ctx, h, peers, confirmedBy)
+}
+
+// confirmWithAny merges h, the store this node holds, with each of peers in
+// turn (mergeWith), until one confirms that it holds what h does, as confirms
+// reads the merge's end, and returns that one. It is an error if none does.
+func (c *Core) confirmWithAny(ctx context.Context, h *holding, peers []membership.PeerAddr, confirms func(error) bool) (membership.PeerAddr, error) {
 	var errs []error
 	for _, p := range peers {
 		err := c.mergeWith(ctx, h, p)
-		if confirmedBy(err) {
+		if confirms(err) {
 			return p, nil
 		}
 		errs = append(errs, err)
 	}
-	return membership.PeerAddr{}, fmt.Errorf("daemon: no leader-eligible peer confirmed this node's own record: %w", errors.Join(errs...))
+	return membership.PeerAddr{}, fmt.Errorf("daemon: no leader-eligible peer confirmed that it holds this node's records: %w", errors.Join(errs...))
 }
 
 // confirmedBy reports whether err, the end of a merge with a store peer that

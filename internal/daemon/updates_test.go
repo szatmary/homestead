@@ -5,15 +5,18 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/release"
 	"github.com/szatmary/homestead/internal/release/releasetest"
 	"github.com/szatmary/homestead/internal/transport"
@@ -363,4 +366,20 @@ func TestHelperEndsBeforeTheDaemon(t *testing.T) {
 		return len(c.done) > 0
 	})
 	c.wantEnd(t, connect.CodeAborted, "signal: terminated")
+}
+
+// The record of a node's turn is to be held by one that doesn't restart, if
+// there is one.
+func TestKeepersOfTheRecordOfATurn(t *testing.T) {
+	node, other, third := membership.PeerAddr{ID: uuid.New()}, membership.PeerAddr{ID: uuid.New()}, membership.PeerAddr{ID: uuid.New()}
+	for name, tc := range map[string]struct{ peers, want []membership.PeerAddr }{
+		"none":             {nil, nil},
+		"the node alone":   {[]membership.PeerAddr{node}, []membership.PeerAddr{node}},
+		"another alone":    {[]membership.PeerAddr{other}, []membership.PeerAddr{other}},
+		"the node and two": {[]membership.PeerAddr{other, node, third}, []membership.PeerAddr{other, third}},
+	} {
+		if got := keepers(slices.Clone(tc.peers), node.ID); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
 }

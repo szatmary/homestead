@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/api"
+	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/release"
 	"github.com/szatmary/homestead/internal/transport"
 )
@@ -258,6 +260,27 @@ func (c *Core) installRelease(ctx context.Context, node uuid.UUID, version strin
 	}
 }
 
+// confirmStored is api.Updates.Confirm: a merge with a store peer gives it
+// what h, the store this node holds, has. The live stream says nothing of what
+// a follower holds (mergeWith).
+func (c *Core) confirmStored(ctx context.Context, h *holding, node uuid.UUID) error {
+	peers := keepers(c.storePeerAddrs(), node)
+	if len(peers) == 0 {
+		return nil
+	}
+	_, err := c.confirmWithAny(ctx, h, peers, func(err error) bool { return err == nil })
+	return err
+}
+
+// keepers returns those of peers, the store peers, that are to hold the record
+// of node's turn as node restarts: every other, or node if it is the only one.
+func keepers(peers []membership.PeerAddr, node uuid.UUID) []membership.PeerAddr {
+	if len(peers) == 1 {
+		return peers
+	}
+	return slices.DeleteFunc(peers, func(p membership.PeerAddr) bool { return p.ID == node })
+}
+
 // installCallError is the error of a call of InstallRelease that failed with
 // err: the node's answer, or Unavailable if none came, which says nothing of
 // the install.
@@ -289,6 +312,7 @@ func (p peerUpdates) InstallRelease(ctx context.Context, req *pb.InstallReleaseR
 func (c *Core) updates(h *holding) *api.Updates {
 	return &api.Updates{
 		Node: apiNode{Core: c, holds: h != nil}, Releases: c.cfg.Releases, Install: c.installRelease,
-		Errors: apiErrors, Log: c.cfg.Log,
+		Confirm: func(ctx context.Context, node uuid.UUID) error { return c.confirmStored(ctx, h, node) },
+		Errors:  apiErrors, Log: c.cfg.Log,
 	}
 }

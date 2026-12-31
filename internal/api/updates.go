@@ -43,6 +43,11 @@ type Updates struct {
 	// PeerService.InstallRelease states, whose arguments and errors it has:
 	// begun is told each state as it begins.
 	Install func(ctx context.Context, node uuid.UUID, version string, installing bool, within time.Duration, begun func(pb.NodeUpdateState) error) error
+	// Confirm returns nil once a store peer holds what this node had stored as
+	// it was called: one other than node, which is about to restart, or node if
+	// it is the only one; with no store peer it does at once. Otherwise it
+	// returns why none does.
+	Confirm func(ctx context.Context, node uuid.UUID) error
 	Errors  Errors
 	Log     *slog.Logger
 
