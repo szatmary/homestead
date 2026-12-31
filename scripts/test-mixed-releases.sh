@@ -152,8 +152,12 @@ goes_to() {
   start "$1"
 }
 
-# login NODE logs the tool in to NODE. The cluster has no password.
-login() {
+# login NODE logs the tool in to NODE, once its port answers: a node opens it
+# just after its init or join has ended. The cluster has no password.
+login() { within 30 "$1's port takes no login" log_in "$1"; }
+
+# log_in NODE is one try of login.
+log_in() {
   local fingerprint
   fingerprint=$(on "$1" status | sed -n 's/^Cluster CA fingerprint: //p')
   hs "$1" login "https://127.0.0.1:${port[$1]}" --ca-fingerprint "$fingerprint" >/dev/null
