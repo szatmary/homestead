@@ -3,8 +3,11 @@
 #     the tests of whole clusters, which take minutes, on machines of their
 #     own. Linux code, such as the Podman engine, is built and tested only on
 #     Linux.
-#   - checks: formatting, go.mod, the generated code against proto/, vet of
-#     the macOS build, and the web page's type check and unit tests.
+#   - checks: formatting, go.mod, the generated code against proto/, proto/
+#     against the oldest release a cluster may hold, vet of the macOS build,
+#     and the web page's type check and unit tests.
+#   - mixed-releases: that release and this build in one cluster, updated
+#     machine by machine, on Linux amd64.
 #   - installer: the release's files, and the installer on a fresh Linux
 #     machine, amd64 and arm64: it installs, starts a cluster, and updates.
 #   - e2e: the installer on a fresh Mac, then the page against two real
@@ -73,7 +76,10 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
+      # With the tags, one of which make breaking compares with.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v7
         with:
@@ -110,6 +116,9 @@ jobs:
             exit 1
           fi
 
+      - name: The oldest release can read proto/
+        run: make breaking
+
       - name: The shell scripts pass shellcheck
         run: shellcheck install.sh scripts/*.sh
 
@@ -121,6 +130,19 @@ jobs:
       - name: The page's unit tests
         working-directory: web
         run: npm test
+
+  mixed-releases:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Update a cluster machine by machine
+        run: scripts/test-mixed-releases.sh
 
   installer:
     strategy:

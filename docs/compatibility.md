@@ -1,0 +1,75 @@
+# Compatibility between releases
+
+For contributors. A cluster is updated one machine at a time, so for a while
+it holds two releases, and a machine that is off may come back on the older
+one weeks later. This page says what a change must keep to for that to work.
+
+## The rule
+
+Nothing that an older member would refuse is written, sent, or named in a
+digest, until every member can read it.
+
+Records travel in batches, and a batch is taken whole or not at all. A build
+refuses a batch that holds a kind of record it doesn't know, a setting it
+doesn't know, or a value its rules refuse. So one such record stops the older
+machine from taking any record, and it can no longer lead.
+
+## The data level
+
+- `records.DataLevel` is the highest data level a build understands. v0.1.0 is
+  at 0.
+- Each node reports its build's level in its heartbeats, and as it asks to
+  join. The leader writes it to the node's record.
+- The cluster's level is the lowest among the approved members, as each last
+  reported it, those switched off included. The leader raises it by itself, in
+  the setting `data-level`. It never goes down.
+- A record whose kind needs a higher level is refused as it is written, saying
+  "update node-a first", and is left out of every digest and batch.
+- A machine that is off for good holds new features back until it is updated or
+  removed. The Doctor names it, on the leader.
+
+Once the level is raised, a build below it:
+
+- can't join: "update this machine first";
+- doesn't start on data of a higher level;
+- if it comes back with an older store, as from a backup, is not followed, and
+  no record is taken from it or sent to it, until it is updated. It may lead
+  itself meanwhile. What it wrote then merges once it is updated, as after a
+  network split: of two changes to one record, the later stays.
+
+## To add what an older release would refuse
+
+This is a new kind of record, a new setting, or a value that an older build's
+rules refuse, such as a new value of an enum that its `records.Check` checks.
+
+1. Raise `records.DataLevel` by one, once per release at most.
+2. For a new kind, add it with that level to `kindLevels` in
+   `internal/records/level.go`. Writes and replication then hold it back.
+3. For a new setting, or a new value in a kind there already is, call
+   `records.CheckLevel` where it is written, before the write.
+4. Test it at the level below: the write is refused, and names the machines to
+   update.
+
+A member list, which workers follow, has fields of its own: send a new kind in
+a new field.
+
+## What is safe without it
+
+- A new field in a record, a request or an answer, if the build works when it
+  is absent. An older build keeps a field it doesn't know when it writes the
+  record again. The exception is the record of a removed node, which it refuses
+  if it holds a field beyond those that removal keeps.
+- A new call, if its caller takes "unimplemented" for an answer.
+- Anything a node keeps to itself.
+
+Never reuse or renumber a field, or change its type or its meaning.
+
+## What CI checks
+
+- `make breaking` compares `proto/` with the tag that
+  `records.OldestRelease` names.
+- `scripts/test-mixed-releases.sh` runs that release and this build in one
+  cluster of real daemons, and updates it machine by machine.
+
+The oldest release stays until a release says that it no longer takes updates
+from it.

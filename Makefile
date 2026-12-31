@@ -1,9 +1,18 @@
 BUF = github.com/bufbuild/buf/cmd/buf@v1.75.0
 
-.PHONY: gen web build test e2e cross release remote-test
+.PHONY: gen breaking web build test e2e cross release remote-test
 
 gen:
 	go run $(BUF) generate
+
+# Compare proto/ with the tag of the oldest release this build shares a cluster
+# with (records.OldestRelease): a change that release could not read fails
+# (docs/compatibility.md). git-common-dir is the repository's own folder, from
+# a worktree too.
+OLDEST_RELEASE = $(shell sed -n 's/^const OldestRelease = "\(.*\)"$$/\1/p' internal/records/level.go)
+breaking:
+	@test -n "$(OLDEST_RELEASE)" || { echo "internal/records/level.go names no OldestRelease" >&2; exit 1; }
+	go run $(BUF) breaking --against '$(shell git rev-parse --git-common-dir)#tag=$(OLDEST_RELEASE)'
 
 web:
 	cd web && npm ci && npm run build

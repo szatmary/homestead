@@ -13,7 +13,7 @@ minutes, or wait for it if you said so, and the web page says why.
 
 ## Status
 
-**Early:** a later release may need the cluster set up again. It works today:
+**Early.** It works today:
 
 - Machines find each other on the local network, and join once you approve
   them on the web page.
@@ -90,8 +90,10 @@ today, and what it doesn't yet.
      `homestead nodes` lists.
 
 **To update,** run the installer again on every machine. A machine in a
-cluster stays in it, and its containers keep running. Update them all
-together: machines on different releases may not understand each other.
+cluster stays in it, and its containers keep running. You can update them
+one at a time: machines on different releases work together. What a new
+release adds waits until every machine is updated, those switched off
+included.
 
 **To remove a machine,** run `sudo homestead leave`, then
 `sudo homestead uninstall`, which says what it left and how to remove that.
@@ -170,6 +172,8 @@ macOS. Windows is not a goal for now.
 - [Assistants](docs/mcp.md): connecting an assistant, such as Claude, over MCP.
 - [Security](SECURITY.md): what Homestead protects, what it doesn't yet, and
   how to report a problem.
+- [Compatibility](docs/compatibility.md): for contributors, how releases stay
+  able to share a cluster.
 
 ## Building and testing
 
