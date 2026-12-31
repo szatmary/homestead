@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"os/signal"
@@ -20,11 +21,15 @@ import (
 // update of Homestead and follows it to its end, and update check, status and
 // stop. How things stand, they say in the server's words.
 
-// update is `homestead update [VERSION]`: it updates every machine to a
-// release, by default the newest, and fails if the update stops. One that runs
-// already is followed, unless a VERSION is given, which the server refuses.
+// update is `homestead update [--yes] [VERSION]`: it updates every machine to a
+// release, by default the newest, once the user agrees, or at once with --yes,
+// and fails if the update stops. One that runs already is followed, unless a
+// VERSION is given, which the server refuses.
 func (c *invocation) update(args []string) error {
-	version, err := c.parse("update", args, Operand{Name: "VERSION", Optional: true}, noFlags)
+	var yes bool
+	version, err := c.parse("update", args, Operand{Name: "VERSION", Optional: true}, func(flags *flag.FlagSet) {
+		flags.BoolVar(&yes, "yes", false, "update without asking")
+	})
 	if err != nil {
 		return err
 	}
@@ -39,41 +44,51 @@ func (c *invocation) update(args []string) error {
 			return r.updateError(err)
 		}
 		if runs(resp.GetStatus()) {
-			fmt.Fprintln(c.out, printable.Line(resp.GetStatus().GetSummary()))
-			return c.followUpdate(r, resp.GetStatus())
+			fmt.Fprintln(c.out, printable.Line(resp.GetStatus().GetStanding()))
+			ctx, stop := interruptible()
+			defer stop()
+			return c.followUpdate(ctx, r, resp.GetStatus())
 		}
 		if version, err = c.newestOffer(r); version == "" || err != nil {
 			return err
 		}
 	}
 	fmt.Fprintf(c.out, "Updating every machine to %s, one at a time. Containers keep running; each machine's daemon restarts.\n", printable.Line(version))
-	if c.env.IsTerminal {
-		if yes, err := c.ask("Update now?", "whether to update"); !yes || err != nil {
-			return err
-		}
+	if agreed, err := c.agree("Update now?", yes); !agreed || err != nil {
+		return err
 	}
-	resp, err := r.updates.Start(context.Background(), &pb.UpdatesServiceStartRequest{Version: version})
-	if err != nil {
+	ctx, stop := interruptible()
+	defer stop()
+	resp, err := r.updates.Start(ctx, &pb.UpdatesServiceStartRequest{Version: version})
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return errors.New("interrupted. The update may have started: homestead update status shows it")
+	case err != nil:
 		return r.updateError(err)
 	}
-	return c.followUpdate(r, resp.GetStatus())
+	return c.followUpdate(ctx, r, resp.GetStatus())
 }
 
-// newestOffer checks for the newest release, and returns the one that a Start
-// would take. With none it says how things stand, and returns "": an error if
-// there is a release, but it can't be started.
+// interruptible returns a context that an interrupt, Ctrl-C, ends, until stop
+// is called.
+func interruptible() (ctx context.Context, stop context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+}
+
+// newestOffer checks for the newest release, says how things stand, and
+// returns the release that a Start would take, "" for none: an error if there
+// is one, but it can't be started.
 func (c *invocation) newestOffer(r *remoteCluster) (string, error) {
 	resp, err := r.updates.Check(context.Background(), &pb.UpdatesServiceCheckRequest{})
 	if err != nil {
 		return "", r.updateError(err)
 	}
 	status := resp.GetStatus()
-	switch {
-	case status.GetBlocked() != "":
-		return "", fmt.Errorf("%s. %s", standing(status), cantStart(status))
-	case status.GetOffer() == "" || wasStopped(status):
-		fmt.Fprintln(c.out, standing(status))
+	standing := printable.Line(status.GetStanding())
+	if status.GetBlocked() != "" {
+		return "", fmt.Errorf("%s. %s", standing, cantUpdate(status))
 	}
+	fmt.Fprintln(c.out, standing)
 	return status.GetOffer(), nil
 }
 
@@ -87,26 +102,9 @@ func wasStopped(status *pb.UpdateStatus) bool {
 	return status.GetUpdate().GetState() == pb.UpdateState_UPDATE_STATE_STOPPED
 }
 
-// cantStart says why the update there is for the cluster can't be started.
-func cantStart(status *pb.UpdateStatus) string {
-	again := ""
-	if wasStopped(status) {
-		again = "again "
-	}
-	return "It can't be started " + again + "yet: " + printable.Line(status.GetBlocked())
-}
-
-// standing is what there is to say of status, on one line.
-func standing(status *pb.UpdateStatus) string {
-	switch {
-	case status.GetSummary() != "":
-		return printable.Line(status.GetSummary())
-	case status.GetNewest() != "":
-		return "Up to date."
-	case status.GetCheckError() != "":
-		return "The last check failed: " + printable.Line(status.GetCheckError())
-	}
-	return "No check yet: homestead update check looks for a newer release."
+// cantUpdate says why a Start would be refused.
+func cantUpdate(status *pb.UpdateStatus) string {
+	return "Can't update yet: " + printable.Line(status.GetBlocked())
 }
 
 // checkUpdate is `homestead update check`.
@@ -148,12 +146,12 @@ func (c *invocation) showUpdate(command string, args []string, call func(context
 	if err != nil {
 		return r.updateError(err)
 	}
-	fmt.Fprintln(c.out, standing(status))
+	fmt.Fprintln(c.out, printable.Line(status.GetStanding()))
 	switch {
 	case status.GetBlocked() != "":
-		fmt.Fprintln(c.out, cantStart(status))
-	case status.GetOffer() != "" && !wasStopped(status):
-		fmt.Fprintln(c.out, "homestead update installs it.")
+		fmt.Fprintln(c.out, cantUpdate(status))
+	case status.GetOffer() != "":
+		fmt.Fprintf(c.out, "homestead update installs %s.\n", printable.Line(status.GetOffer()))
 	}
 	if !runs(status) && !wasStopped(status) {
 		return nil
@@ -187,11 +185,9 @@ const (
 )
 
 // followUpdate prints how the update of status goes, until it ends: with an
-// error if it stops, or can't be followed. An interrupt ends the following
-// alone.
-func (c *invocation) followUpdate(r *remoteCluster, status *pb.UpdateStatus) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+// error if it stops, or can't be followed. The end of ctx, an interrupt, ends
+// the following alone.
+func (c *invocation) followUpdate(ctx context.Context, r *remoteCluster, status *pb.UpdateStatus) error {
 	started := status.GetUpdate().GetStarted().AsTime()
 	said := map[string]string{} // what was last said of each machine, by its ID
 	answered, lost := c.env.Now(), false
@@ -202,13 +198,11 @@ func (c *invocation) followUpdate(r *remoteCluster, status *pb.UpdateStatus) err
 			switch {
 			case runs(status):
 			case wasStopped(status):
-				return errors.New(printable.Line(status.GetSummary()))
+				return errors.New(printable.Line(status.GetUpdate().GetSummary()))
 			default:
-				if status.GetUpdate().GetDetail() == "" {
-					fmt.Fprintf(c.out, "Every machine runs %s.\n", printable.Line(status.GetUpdate().GetVersion()))
-				}
-				if status.GetSummary() != "" { // which machines are off, or a later release
-					fmt.Fprintln(c.out, printable.Line(status.GetSummary()))
+				fmt.Fprintln(c.out, printable.Line(status.GetUpdate().GetSummary()))
+				if status.GetFound() != "" { // a later release
+					fmt.Fprintln(c.out, printable.Line(status.GetFound()))
 				}
 				return nil
 			}
@@ -242,7 +236,7 @@ func (r *remoteCluster) updateSince(ctx context.Context, started time.Time) (*pb
 	case err != nil && unanswered(err):
 		return nil, nil
 	case err != nil:
-		return nil, fmt.Errorf("how it ended isn't known: %w", r.updateError(err))
+		return nil, fmt.Errorf("how it ends isn't known: %w. The update may go on: homestead update status shows it", r.updateError(err))
 	}
 	status := resp.GetStatus()
 	switch at := status.GetUpdate().GetStarted(); {

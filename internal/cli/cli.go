@@ -192,9 +192,10 @@ Remote commands call the cluster's API with the token that login saves.
   homestead job pause NAME             stop a job from running, until job resume
   homestead job resume NAME            let a paused job run again
   homestead job run NAME               make a job's call now
-  homestead update [VERSION]           update Homestead on every machine, one at a
+  homestead update [--yes] [VERSION]   update Homestead on every machine, one at a
                                        time, to the newest release or VERSION, as
-                                       v0.2.0, and follow it to its end
+                                       v0.2.0, once you agree, or at once with
+                                       --yes, and follow it to its end
   homestead update check               look for a newer release; change nothing
   homestead update status              show how the last update went
   homestead update stop                update no further machine

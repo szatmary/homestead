@@ -22,7 +22,7 @@ func (s *server) addUpdateWriteTools(m *mcp.Server) {
 }
 
 type updateOut struct {
-	Summary    string     `json:"summary,omitempty" jsonschema:"what there is to say, on one line; unset when no newer release is known"`
+	Summary    string     `json:"summary" jsonschema:"how things stand, on one line"`
 	Newest     string     `json:"newest,omitempty" jsonschema:"the newest release the last check found; unset if none was made since the leader changed"`
 	Checked    string     `json:"checked,omitempty" jsonschema:"when that check was"`
 	CheckError string     `json:"check_error,omitempty" jsonschema:"why the last check failed"`
@@ -47,7 +47,7 @@ type updateNodeRow struct {
 
 func updateOutOf(status *pb.UpdateStatus) updateOut {
 	out := updateOut{
-		Summary: cleanLine(status.GetSummary()), Newest: cleanLine(status.GetNewest()), Checked: when(status.GetChecked()),
+		Summary: cleanLine(status.GetStanding()), Newest: cleanLine(status.GetNewest()), Checked: when(status.GetChecked()),
 		CheckError: cleanLine(status.GetCheckError()), Offer: cleanLine(status.GetOffer()), Blocked: cleanLine(status.GetBlocked()),
 	}
 	if u := status.GetUpdate(); u != nil {

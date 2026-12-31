@@ -355,7 +355,7 @@ func newStubCluster() *stubCluster {
 			{Name: "nightly", Schedule: "0 1 * * *", Zone: "UTC", Procedure: "WorkloadsService/Restart", Request: `{"name":"app1"}`, Paused: true},
 		},
 		update: &pb.UpdateStatus{
-			Newest: "v0.2.0", Checked: at("2026-01-02T03:00:00Z"), Summary: "v0.2.0 stopped: node-b: disk full", Offer: "v0.2.0",
+			Newest: "v0.2.0", Checked: at("2026-01-02T03:00:00Z"), Summary: "v0.2.0 stopped: node-b: disk full", Standing: "v0.2.0 stopped: node-b: disk full", Offer: "v0.2.0",
 			Update: &pb.Update{Version: "v0.2.0", State: pb.UpdateState_UPDATE_STATE_STOPPED, Detail: "node-b: disk full", Started: at("2026-01-02T03:10:00Z"), Nodes: []*pb.UpdateNode{
 				{NodeId: idB, Name: "node-b", State: pb.NodeUpdateState_NODE_UPDATE_STATE_FAILED, Detail: "disk full", Version: "v0.1.0", Summary: "failed: disk full"},
 				{NodeId: idA, Name: "node-a", State: pb.NodeUpdateState_NODE_UPDATE_STATE_WAITING, Version: "v0.1.0", Summary: "waiting"},

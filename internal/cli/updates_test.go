@@ -26,9 +26,14 @@ type stubUpdates struct {
 	asked              *int
 	check, start, stop *pb.UpdateStatus
 	err                error
+	statusErr          error                       // what Status fails with, if anything
+	starting           func(context.Context) error // how Start fails, if set
 }
 
 func (s stubUpdates) Status(context.Context, *pb.UpdatesServiceStatusRequest) (*pb.UpdatesServiceStatusResponse, error) {
+	if s.statusErr != nil {
+		return nil, s.statusErr
+	}
 	status := s.status[min(*s.asked, len(s.status)-1)]
 	*s.asked++
 	if status == nil {
@@ -45,8 +50,11 @@ func (s stubUpdates) Check(context.Context, *pb.UpdatesServiceCheckRequest) (*pb
 	return &pb.UpdatesServiceCheckResponse{Status: s.check}, nil
 }
 
-func (s stubUpdates) Start(_ context.Context, req *pb.UpdatesServiceStartRequest) (*pb.UpdatesServiceStartResponse, error) {
+func (s stubUpdates) Start(ctx context.Context, req *pb.UpdatesServiceStartRequest) (*pb.UpdatesServiceStartResponse, error) {
 	s.calls.add("Start " + req.GetVersion())
+	if s.starting != nil {
+		return nil, s.starting(ctx)
+	}
 	if s.start == nil {
 		return nil, s.err
 	}
@@ -81,10 +89,10 @@ func updatesUser(t *testing.T, s stubUpdates) (*user, *calls) {
 // began is when the update of these tests was started.
 var began = time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// updateStatus is the answer of the server that says summary, of an update to
-// v0.2.0 that stands at state; nodes are its nodes' names and summaries.
+// updateStatus is the answer of the server of an update to v0.2.0 that stands
+// at state, as summary says; nodes are its nodes' names and summaries.
 func updateStatus(state pb.UpdateState, summary string, nodes ...string) *pb.UpdateStatus {
-	update := &pb.Update{Version: "v0.2.0", State: state, Started: timestamppb.New(began)}
+	update := &pb.Update{Version: "v0.2.0", State: state, Summary: summary, Started: timestamppb.New(began)}
 	for pair := range slices.Chunk(nodes, 2) {
 		node := &pb.UpdateNode{NodeId: "id-of-" + pair[0], Name: pair[0], Summary: pair[1], Version: "v0.1.0", State: pb.NodeUpdateState_NODE_UPDATE_STATE_INSTALLING}
 		switch pair[1] {
@@ -95,7 +103,7 @@ func updateStatus(state pb.UpdateState, summary string, nodes ...string) *pb.Upd
 		}
 		update.Nodes = append(update.Nodes, node)
 	}
-	return &pb.UpdateStatus{Newest: "v0.2.0", Summary: summary, Update: update}
+	return &pb.UpdateStatus{Summary: summary, Standing: summary, Update: update}
 }
 
 const (
@@ -105,19 +113,27 @@ const (
 )
 
 var (
-	noUpdateYet = &pb.UpdateStatus{}
-	available   = &pb.UpdateStatus{Newest: "v0.2.0", Available: true, Summary: "v0.2.0 available", Offer: "v0.2.0"}
-	upToDate    = &pb.UpdateStatus{Newest: "v0.2.0"}
+	noUpdateYet = &pb.UpdateStatus{Standing: "no recent check for updates"}
+	available   = &pb.UpdateStatus{Newest: "v0.2.0", Available: true, Summary: "v0.2.0 available", Found: "v0.2.0 available", Standing: "v0.2.0 available", Offer: "v0.2.0"}
+	upToDate    = &pb.UpdateStatus{Newest: "v0.2.0", Standing: "up to date"}
 	underWay    = updateStatus(updateRuns, "v0.2.0 installing", "node-b", "installing", "node-a", "waiting")
 	halfWay     = updateStatus(updateRuns, "v0.2.0 installing", "node-b", "done", "node-a", "installing")
-	finished    = updateStatus(updateDone, "", "node-b", "done", "node-a", "done")
+	finished    = done(updateStatus(updateDone, "v0.2.0 installed", "node-b", "done", "node-a", "done"))
 	failed      = updateStatus(updateStopped, "v0.2.0 stopped: node-b: disk full", "node-b", "failed: disk full", "node-a", "waiting")
 )
 
+// done is status, of an update that is done everywhere and whose leader
+// restarted, last: there is nothing for a person to see.
+func done(status *pb.UpdateStatus) *pb.UpdateStatus {
+	status.Summary, status.Standing = "", "v0.2.0 installed; no recent check for updates"
+	return status
+}
+
 const (
+	checked  = "v0.2.0 available\n"
 	toUpdate = "Updating every machine to v0.2.0, one at a time. Containers keep running; each machine's daemon restarts.\n"
 	progress = "node-b: installing\nnode-b: done\nnode-a: installing\nnode-a: done\n"
-	arrived  = "Every machine runs v0.2.0.\n"
+	arrived  = "v0.2.0 installed\n"
 )
 
 // homestead update checks for the newest release, starts the update to it, and
@@ -127,8 +143,8 @@ func TestUpdate(t *testing.T) {
 		status: []*pb.UpdateStatus{noUpdateYet, underWay, halfWay, finished},
 		check:  available, start: underWay,
 	})
-	if r := u.succeeds(t, "", "update"); r.stdout != toUpdate+progress+arrived {
-		t.Errorf("update = %v, want stdout %q", r, toUpdate+progress+arrived)
+	if r := u.succeeds(t, "", "update", "--yes"); r.stdout != checked+toUpdate+progress+arrived {
+		t.Errorf("update = %v, want stdout %q", r, checked+toUpdate+progress+arrived)
 	}
 	if want := "Check, Start v0.2.0"; calls.String() != want {
 		t.Errorf("calls = %q, want %q", calls, want)
@@ -136,23 +152,28 @@ func TestUpdate(t *testing.T) {
 
 	// To a release that is named, with no check.
 	u, calls = updatesUser(t, stubUpdates{status: []*pb.UpdateStatus{finished}, start: underWay})
-	u.succeeds(t, "", "update", "v0.2.0")
+	u.succeeds(t, "", "update", "--yes", "v0.2.0")
 	if want := "Start v0.2.0"; calls.String() != want {
 		t.Errorf("calls = %q, want %q", calls, want)
 	}
 }
 
-// On a terminal it asks first, and starts nothing without a yes.
+// It asks first, unless --yes is given, and starts nothing without a yes, or
+// with no terminal to ask on.
 func TestUpdateAsksFirst(t *testing.T) {
-	for _, tc := range []struct{ answer, calls string }{
-		{"y\n", "Check, Start v0.2.0"}, {"\n", "Check"}, {"no\n", "Check"},
+	for _, tc := range []struct{ answer, calls, says string }{
+		{"y\n", "Check, Start v0.2.0", arrived}, {"\n", "Check", "Nothing was run.\n"}, {"no\n", "Check", "Nothing was run.\n"},
 	} {
 		u, calls := updatesUser(t, stubUpdates{status: []*pb.UpdateStatus{noUpdateYet, finished}, check: available, start: underWay})
 		u.env.IsTerminal = true
 		r := u.succeeds(t, tc.answer, "update")
-		if !strings.HasPrefix(r.stdout, toUpdate+"Update now? [y/N] ") || calls.String() != tc.calls {
+		if !strings.HasPrefix(r.stdout, checked+toUpdate+"Update now? [y/N] ") || !strings.HasSuffix(r.stdout, tc.says) || calls.String() != tc.calls {
 			t.Errorf("update, answered %q = %v, with the calls %q, want %q", tc.answer, r, calls, tc.calls)
 		}
+	}
+	u, calls := updatesUser(t, stubUpdates{status: []*pb.UpdateStatus{noUpdateYet}, check: available, start: underWay})
+	if r := u.run("y\n", "update"); r.code != 1 || r.stdout != checked+toUpdate+"No terminal to confirm on, so nothing was run.\n" || r.stderr != "" || calls.String() != "Check" {
+		t.Errorf("update with no terminal = %v, with the calls %q", r, calls)
 	}
 }
 
@@ -161,6 +182,8 @@ func TestUpdateAsksFirst(t *testing.T) {
 func TestUpdateWithNothingToStart(t *testing.T) {
 	blocked := proto.CloneOf(available)
 	blocked.Offer, blocked.Blocked = "", "update node-b first"
+	installed := done(updateStatus(updateDone, "v0.2.0 installed"))
+	installed.Newest, installed.Standing = "v0.2.0", "v0.2.0 installed; up to date"
 	leftOff := updateStatus(updateDone, "v0.2.0 installed, but for node-d (off)")
 	for _, tc := range []struct {
 		name           string
@@ -168,9 +191,10 @@ func TestUpdateWithNothingToStart(t *testing.T) {
 		code           int
 		stdout, stderr string
 	}{
-		{"up to date", upToDate, 0, "Up to date.\n", ""},
+		{"up to date", upToDate, 0, "up to date\n", ""},
+		{"after an update", installed, 0, "v0.2.0 installed; up to date\n", ""},
 		{"a machine is off", leftOff, 0, "v0.2.0 installed, but for node-d (off)\n", ""},
-		{"blocked", blocked, 1, "", "homestead: v0.2.0 available. It can't be started yet: update node-b first\n"},
+		{"blocked", blocked, 1, "", "homestead: v0.2.0 available. Can't update yet: update node-b first\n"},
 		{"the check fails", nil, 1, "", "homestead: the cluster can't do this now: no answer from github.com\n"},
 	} {
 		u, calls := updatesUser(t, stubUpdates{
@@ -186,7 +210,6 @@ func TestUpdateWithNothingToStart(t *testing.T) {
 // An update that runs already is followed, with no check and no question.
 func TestUpdateFollowsTheOneThatRuns(t *testing.T) {
 	u, calls := updatesUser(t, stubUpdates{status: []*pb.UpdateStatus{halfWay, finished}})
-	u.env.IsTerminal = true
 	if r := u.succeeds(t, "", "update"); r.stdout != "v0.2.0 installing\n"+progress[len("node-b: installing\n"):]+arrived || calls.String() != "" {
 		t.Errorf("update = %v, with the calls %q", r, calls)
 	}
@@ -198,8 +221,10 @@ func TestUpdateEnds(t *testing.T) {
 	another := proto.CloneOf(underWay)
 	another.Update.Started = timestamppb.New(began.Add(time.Hour))
 	leftOff := updateStatus(updateDone, "v0.2.0 installed, but for node-d (off)", "node-b", "done")
-	leftOff.Update.Detail = "but for node-d (off)"
-	newer := updateStatus(updateDone, "v0.3.0 available", "node-b", "done")
+	newer := updateStatus(updateDone, "v0.2.0 installed", "node-b", "done")
+	newer.Summary, newer.Found, newer.Standing = "v0.3.0 available", "v0.3.0 available", "v0.3.0 available"
+	failedAgain := proto.CloneOf(failed)
+	failedAgain.Found, failedAgain.Summary = "v0.3.0 available", failed.Summary+"; v0.3.0 available"
 	for _, tc := range []struct {
 		name   string
 		last   *pb.UpdateStatus
@@ -208,12 +233,13 @@ func TestUpdateEnds(t *testing.T) {
 		stderr string
 	}{
 		{"stopped", failed, 1, "node-b: failed: disk full\n", "homestead: v0.2.0 stopped: node-b: disk full\n"},
+		{"stopped, with a newer one out", failedAgain, 1, "node-b: failed: disk full\n", "homestead: v0.2.0 stopped: node-b: disk full\n"},
 		{"another", another, 1, "node-b: installing\n", "homestead: another update was started meanwhile: homestead update status shows it\n"},
 		{"a newer one is out", newer, 0, arrived + "v0.3.0 available\n", ""},
 		{"off", leftOff, 0, "v0.2.0 installed, but for node-d (off)\n", ""},
 	} {
 		u, _ := updatesUser(t, stubUpdates{status: []*pb.UpdateStatus{underWay, tc.last}, start: underWay})
-		if r := u.run("", "update", "v0.2.0"); r.code != tc.code || !strings.HasSuffix(r.stdout, tc.stdout) || r.stderr != tc.stderr {
+		if r := u.run("", "update", "--yes", "v0.2.0"); r.code != tc.code || !strings.HasSuffix(r.stdout, tc.stdout) || r.stderr != tc.stderr {
 			t.Errorf("%s: update = %v, want exit %d, stdout ending %q, stderr %q", tc.name, r, tc.code, tc.stdout, tc.stderr)
 		}
 	}
@@ -238,13 +264,13 @@ func TestUpdateLosesTouch(t *testing.T) {
 		{"with no update known", []*pb.UpdateStatus{underWay, noUpdateYet, finished}, false},
 	} {
 		u, _ := updatesUser(t, stubUpdates{status: tc.status, start: underWay})
-		r := u.succeeds(t, "", "update", "v0.2.0")
+		r := u.succeeds(t, "", "update", "--yes", "v0.2.0")
 		if said := strings.Count(r.stdout, lost); said > 1 || (said == 1) != tc.says || !strings.HasSuffix(r.stdout, arrived) {
 			t.Errorf("%s: update = %v, want that it lost touch said once: %v", tc.name, r, tc.says)
 		}
 	}
 	u, _ := updatesUser(t, stubUpdates{status: silence(time.Hour), start: underWay})
-	if r := u.run("", "update", "v0.2.0"); r.code != 1 || !strings.Contains(r.stderr, "no answer from the cluster for 15 minutes") || !strings.Contains(r.stderr, "homestead update status") {
+	if r := u.run("", "update", "--yes", "v0.2.0"); r.code != 1 || !strings.Contains(r.stderr, "no answer from the cluster for 15 minutes") || !strings.Contains(r.stderr, "homestead update status") {
 		t.Errorf("update with no answer = %v, want exit 1, and what shows how it goes", r)
 	}
 }
@@ -259,8 +285,30 @@ func TestUpdateInterrupted(t *testing.T) {
 		<-woken // the command doesn't wait for the pause to end
 	}
 	const want = "homestead: no longer following. The update goes on: homestead update status shows it, homestead update stop stops it\n"
-	if r := u.run("", "update", "v0.2.0"); r.code != 1 || r.stderr != want || calls.String() != "Start v0.2.0" {
+	if r := u.run("", "update", "--yes", "v0.2.0"); r.code != 1 || r.stderr != want || calls.String() != "Start v0.2.0" {
 		t.Errorf("update, interrupted = %v, with the calls %q, want exit 1, saying %q", r, calls, want)
+	}
+}
+
+// An interrupt before Start is answered can't tell whether it began.
+func TestUpdateInterruptedAsItStarts(t *testing.T) {
+	u, _ := updatesUser(t, stubUpdates{starting: func(ctx context.Context) error {
+		interrupt(t)
+		<-ctx.Done()
+		return ctx.Err()
+	}})
+	const want = "homestead: interrupted. The update may have started: homestead update status shows it\n"
+	if r := u.run("", "update", "--yes", "v0.2.0"); r.code != 1 || r.stderr != want {
+		t.Errorf("update, interrupted as it starts = %v, want exit 1, saying %q", r, want)
+	}
+}
+
+// An answer that ends the following early says that the update may go on.
+func TestUpdateFollowFails(t *testing.T) {
+	u, _ := updatesUser(t, stubUpdates{status: []*pb.UpdateStatus{underWay}, statusErr: connect.NewError(connect.CodeInternal, "broken"), start: underWay})
+	const want = "homestead: how it ends isn't known: broken. The update may go on: homestead update status shows it\n"
+	if r := u.run("", "update", "--yes", "v0.2.0"); r.code != 1 || r.stderr != want {
+		t.Errorf("update = %v, want exit 1, saying %q", r, want)
 	}
 }
 
@@ -268,19 +316,25 @@ func TestUpdateInterrupted(t *testing.T) {
 func TestUpdateCheckStatusStop(t *testing.T) {
 	blocked := proto.CloneOf(failed)
 	blocked.Blocked = "node-b failed and is off"
-	unreachable := &pb.UpdateStatus{CheckError: "no answer\x1b[31m from github.com"}
+	unreachable := &pb.UpdateStatus{Newest: "v0.2.0", CheckError: "no answer", Standing: "update check failed: no answer\x1b[31m from github.com"}
+	past := updateStatus(updateDone, "v0.2.0 installed, but for node-d (off)")
+	past.Offer, past.Standing = "v0.2.1", past.Standing+"; v0.2.1 available"
+	again := proto.CloneOf(failed)
+	again.Offer = "v0.2.0"
 	const table = "NODE    VERSION  STATE\nnode-b  v0.1.0   failed: disk full\nnode-a  v0.1.0   waiting\n"
 	for _, tc := range []struct {
 		command string
 		answers *pb.UpdateStatus
 		stdout  string
 	}{
-		{"check", available, "v0.2.0 available\nhomestead update installs it.\n"},
-		{"check", upToDate, "Up to date.\n"},
-		{"status", noUpdateYet, "No check yet: homestead update check looks for a newer release.\n"},
-		{"status", unreachable, "The last check failed: no answer[31m from github.com\n"},
-		{"status", finished, "Up to date.\n"},
-		{"status", blocked, "v0.2.0 stopped: node-b: disk full\nIt can't be started again yet: node-b failed and is off\n" + table},
+		{"check", available, "v0.2.0 available\nhomestead update installs v0.2.0.\n"},
+		{"check", past, "v0.2.0 installed, but for node-d (off); v0.2.1 available\nhomestead update installs v0.2.1.\n"},
+		{"check", upToDate, "up to date\n"},
+		{"status", noUpdateYet, "no recent check for updates\n"},
+		{"status", unreachable, "update check failed: no answer[31m from github.com\n"},
+		{"status", finished, "v0.2.0 installed; no recent check for updates\n"},
+		{"status", again, "v0.2.0 stopped: node-b: disk full\nhomestead update installs v0.2.0.\n" + table},
+		{"status", blocked, "v0.2.0 stopped: node-b: disk full\nCan't update yet: node-b failed and is off\n" + table},
 		{"stop", failed, "v0.2.0 stopped: node-b: disk full\n" + table},
 	} {
 		u, calls := updatesUser(t, stubUpdates{status: []*pb.UpdateStatus{tc.answers}, check: tc.answers, stop: tc.answers})
@@ -297,14 +351,14 @@ func TestUpdateCheckStatusStop(t *testing.T) {
 	}
 }
 
-// v0.1.0 has no UpdatesService, and answers as for any page that isn't there:
-// what is to be done is said.
+// v0.1.0 and v0.1.1 have no UpdatesService, and answer as for any page that
+// isn't there: what is to be done is said.
 func TestUpdateOfAReleaseThatCannot(t *testing.T) {
 	c, addr := newTestCA(t), freeAddr(t)
 	c.serveNode(t, addr, http.NotFoundHandler())
 	u := userOn(t, t.TempDir())
 	stubNode{url: "https://" + addr, ca: c.pem}.loggedIn(t, u, stubToken, stubTokenID)
-	for _, args := range [][]string{{"update"}, {"update", "v0.2.0"}, {"update", "check"}, {"update", "status"}, {"update", "stop"}} {
+	for _, args := range [][]string{{"update"}, {"update", "--yes", "v0.2.0"}, {"update", "check"}, {"update", "status"}, {"update", "stop"}} {
 		if r := u.run("", args...); r.code != 1 || !strings.Contains(r.stderr, "can't update itself yet") || !strings.Contains(r.stderr, "installer") {
 			t.Errorf("homestead %s = %v, want that it takes the installer", strings.Join(args, " "), r)
 		}
@@ -314,10 +368,10 @@ func TestUpdateOfAReleaseThatCannot(t *testing.T) {
 // Against a real node, whose releases have none.
 func TestUpdateOfARealCluster(t *testing.T) {
 	c := newCluster(t, noGPU)
-	if r := c.admin.succeeds(t, "", "update", "status"); r.stdout != "No check yet: homestead update check looks for a newer release.\n" {
+	if r := c.admin.succeeds(t, "", "update", "status"); r.stdout != "no recent check for updates\n" {
 		t.Errorf("update status = %v", r)
 	}
-	for _, args := range [][]string{{"update"}, {"update", "check"}, {"update", "v0.2.0"}} {
+	for _, args := range [][]string{{"update"}, {"update", "check"}, {"update", "--yes", "v0.2.0"}} {
 		if r := c.admin.run("", args...); r.code != 1 || r.stderr != "homestead: no such release\n" {
 			t.Errorf("homestead %s = %v", strings.Join(args, " "), r)
 		}
@@ -325,7 +379,7 @@ func TestUpdateOfARealCluster(t *testing.T) {
 	if r := c.admin.run("", "update", "stop"); r.stderr != "homestead: no update runs\n" {
 		t.Errorf("update stop = %v", r)
 	}
-	if r := c.admin.run("", "update", "2"); r.code != 1 || !strings.Contains(r.stderr, "can't read the version") {
+	if r := c.admin.run("", "update", "--yes", "2"); r.code != 1 || !strings.Contains(r.stderr, "can't read the version") {
 		t.Errorf("update to no version = %v", r)
 	}
 }

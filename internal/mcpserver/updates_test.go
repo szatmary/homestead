@@ -24,14 +24,14 @@ func TestGetUpdate(t *testing.T) {
 		t.Errorf("get_update = %s\nwant %s", text, want)
 	}
 
-	// Of a cluster that was never checked, with nothing to say; and of one
-	// that can't be updated yet.
-	c.update = &pb.UpdateStatus{}
-	if _, _, text := s.call(t, "get_update", nil); text != "{}" {
+	// Of a cluster that was updated, with nothing for a person to see; and of
+	// one that can't be updated yet.
+	c.update = &pb.UpdateStatus{Standing: "v0.2.0 installed; no recent check for updates"}
+	if _, _, text := s.call(t, "get_update", nil); text != `{"summary":"v0.2.0 installed; no recent check for updates"}` {
 		t.Errorf("get_update with nothing to say = %s", text)
 	}
-	c.update = &pb.UpdateStatus{Newest: "v0.2.0", Summary: "v0.2.0 available", Blocked: "update node-b\nfirst", CheckError: "no answer"}
-	if _, _, text := s.call(t, "get_update", nil); text != `{"summary":"v0.2.0 available","newest":"v0.2.0","check_error":"no answer","blocked":"update node-b first"}` {
+	c.update = &pb.UpdateStatus{Newest: "v0.2.0", Standing: "v0.2.0 available; update check failed: no answer", Blocked: "update node-b\nfirst", CheckError: "no answer"}
+	if _, _, text := s.call(t, "get_update", nil); text != `{"summary":"v0.2.0 available; update check failed: no answer","newest":"v0.2.0","check_error":"no answer","blocked":"update node-b first"}` {
 		t.Errorf("get_update of a blocked update = %s", text)
 	}
 

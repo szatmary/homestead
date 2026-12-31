@@ -175,11 +175,16 @@ func (c *invocation) agree(question string, yes bool) (bool, error) {
 		fmt.Fprintln(c.out, "No terminal to confirm on, so nothing was run.")
 		return false, Reported(errors.New("no terminal to confirm on, so nothing was run"))
 	}
-	agreed, err := c.ask(question, "whether to run the commands")
-	if err == nil && !agreed {
-		fmt.Fprintln(c.out, "Nothing was run.")
+	fmt.Fprint(c.out, question+" [y/N] ")
+	reply, err := c.readLine("the answer")
+	if err != nil {
+		return false, err
 	}
-	return agreed, err
+	if reply = strings.ToLower(reply); reply != "y" && reply != "yes" {
+		fmt.Fprintln(c.out, "Nothing was run.")
+		return false, nil
+	}
+	return true, nil
 }
 
 // runCommands runs commands in order, and stops at the first that fails.

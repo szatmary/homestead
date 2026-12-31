@@ -23,17 +23,6 @@ func (c *invocation) readLine(what string) (string, error) {
 	return strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), nil
 }
 
-// ask asks question, and reports whether the answer, to what, is yes.
-func (c *invocation) ask(question, what string) (bool, error) {
-	fmt.Fprint(c.out, question+" [y/N] ")
-	reply, err := c.readLine("the answer to " + what)
-	if err != nil {
-		return false, err
-	}
-	reply = strings.ToLower(reply)
-	return reply == "y" || reply == "yes", nil
-}
-
 // readHidden prints prompt, and reads one line that is not to be shown,
 // what: from a terminal, with echo off; otherwise as readLine reads it.
 func (c *invocation) readHidden(prompt, what string) (string, error) {
