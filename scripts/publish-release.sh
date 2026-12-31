@@ -12,8 +12,12 @@
 # release.yml's checks of it passed.
 #
 # The files go up as a draft, the signature with them, and the draft is made
-# public last. A run that fails can be run again: it replaces the draft. The
-# build stays in the system's temporary folder, and the script says where.
+# public last, once its files, downloaded again, are the ones built here. A run
+# that fails can be run again: it replaces the draft. The build stays in the
+# system's temporary folder, and the script says where.
+#
+# GitHub's latest release, which the installer's address leads to, becomes this
+# one only if no public release is newer: a patch of an older line doesn't.
 #
 # The key is in ~/.config/homestead-release/signing.key. To make one:
 #
@@ -80,10 +84,20 @@ build go run ./scripts/sign-release sign "$key" bin/release "$tag"
 for _ in $drafts; do
 	gh release delete "$tag" --repo "$repo" --yes
 done
+gh release create "$tag" --repo "$repo" --draft --verify-tag --title "Homestead $tag" --generate-notes "$source"/bin/release/*
+
+mkdir "$tmp/draft"
+gh release download "$tag" --repo "$repo" --dir "$tmp/draft"
+diff -r "$source/bin/release" "$tmp/draft" >&2 || fail "the draft's files, in $tmp/draft, are not the ones built here: it stays a draft"
+
 case $tag in
 *-*) kind=--prerelease ;;
-*) kind=--latest ;;
+*)
+	public=$(gh release list --repo "$repo" --limit 1000 --json tagName,isDraft,isPrerelease --jq '.[] | select(.isDraft or .isPrerelease | not) | .tagName')
+	newest=$(printf '%s\n' "$public" "$tag" | sort -V | tail -n 1)
+	kind=--latest=false
+	[ "$newest" != "$tag" ] || kind=--latest
+	;;
 esac
-gh release create "$tag" --repo "$repo" --draft --verify-tag --title "Homestead $tag" --generate-notes "$source"/bin/release/*
 gh release edit "$tag" --repo "$repo" --draft=false "$kind"
 echo "Published Homestead $tag, built and signed here."
