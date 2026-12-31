@@ -50,7 +50,8 @@ declare -A pid=([a]='' [b]='' [n]='' [late]='')
 declare -A id=()
 
 # finish stops the daemons still running, and removes the folder. After a
-# failure it prints the end of each daemon's log first.
+# failure it prints the end of each daemon's log, and what its join printed,
+# first.
 finish() {
   local node
   if [ -z "$passed" ]; then
@@ -58,6 +59,9 @@ finish() {
       [ -f "$work/$node.log" ] || continue
       echo "--- the end of $node's log" >&2
       tail -n 60 "$work/$node.log" >&2
+      [ -f "$work/$node.join" ] || continue
+      echo "--- what $node's join printed" >&2
+      cat "$work/$node.join" >&2
     done
   fi
   for node in "${!pid[@]}"; do
@@ -168,9 +172,9 @@ joins() {
   start "$node"
   on "$node" join "127.0.0.1:${port[$through]}" >"$work/$node.join" 2>&1 &
   joining=$!
-  within 30 "$node's join did not reach the cluster: $(cat "$work/$node.join")" pending "$through"
+  within 30 "$node's join did not reach the cluster" pending "$through"
   hs "$through" node approve "$(pending "$through")" --priority "$3"
-  wait "$joining" || fail "$node did not join: $(cat "$work/$node.join")"
+  wait "$joining" || fail "$node did not join"
   id[$node]=$(own_id "$node")
   login "$node"
   hs "$through" node set "${id[$node]}" --name "node-$node"
@@ -280,7 +284,7 @@ for node in a n; do within 30 "$node lacks a container" holds "$node" app1 app2 
 say "a new machine on $old_release is refused"
 start late
 if on late join "127.0.0.1:${port[n]}" >"$work/late.join" 2>&1; then fail "a machine on $old_release joined"; fi
-grep -q 'update this machine first' "$work/late.join" || fail "the refused machine was told: $(cat "$work/late.join")"
+grep -q 'update this machine first' "$work/late.join" || fail "the refused machine was not told to update"
 stop late
 
 say "the node that was off comes back on $old_release, alone, and leads itself"
