@@ -18,7 +18,8 @@
 //     networkfolders.go, images.go, recipes.go, workloads.go: one service each;
 //   - imageupdates.go: the changes of the containers' images, which the leader
 //     runs, and imagechecks.go: the checks for newer ones;
-//   - updates.go: the update of Homestead itself, and updaterun.go: how the
+//   - updates.go: the update of Homestead itself, updatestatus.go: what is said
+//     of it, and updaterun.go: how the
 //     leader takes the cluster through it, node by node;
 //   - secretusers.go: what uses a secret, so that none in use is deleted;
 //   - view.go: the cluster as a node sees it, which NodesService reports;

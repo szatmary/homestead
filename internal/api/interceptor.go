@@ -19,15 +19,36 @@ import (
 func newInterceptor(a *auth.Service) connect.ServerInterceptor {
 	return func(next connect.ServerFunc) connect.ServerFunc {
 		return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
-			if err := authorize(ctx, a, spec.Procedure); err != nil {
+			caller, err := admit(ctx, a, spec.Procedure)
+			if err != nil {
 				return err
 			}
-			return next(ctx, spec, stream)
+			return next(context.WithValue(ctx, mayWriteKey{}, AccessWrite.allows(caller)), spec, stream)
 		}
 	}
 }
 
-// authorize returns nil if the caller of the call whose context ctx is has
+// mayWriteKey is the context key of whether a call's caller has AccessWrite.
+type mayWriteKey struct{}
+
+// mayWrite reports whether the caller of the call whose context ctx is, which
+// newInterceptor let through, may make calls that need AccessWrite too.
+func mayWrite(ctx context.Context) bool {
+	may, _ := ctx.Value(mayWriteKey{}).(bool)
+	return may
+}
+
+// everyone is who makes a call that no credential is asked for: every access
+// is theirs.
+var everyone = auth.Principal{Session: true}
+
+// authorize returns nil if admit lets the caller make the call.
+func authorize(ctx context.Context, a *auth.Service, procedure string) error {
+	_, err := admit(ctx, a, procedure)
+	return err
+}
+
+// admit returns the caller of the call whose context ctx is if it has
 // the access that procedure's policy states (Policies): anyone has
 // AccessNone, and every access while no admin password is set, as the
 // cluster is open then; a call the cluster makes of itself in this process
@@ -39,42 +60,42 @@ func newInterceptor(a *auth.Service) connect.ServerInterceptor {
 // and one whose caller the access does not allow, PermissionDenied. A
 // procedure with no policy, or one whose access is unset, is refused, as
 // Internal: the policy is missing.
-func authorize(ctx context.Context, a *auth.Service, procedure string) error {
+func admit(ctx context.Context, a *auth.Service, procedure string) (auth.Principal, error) {
 	policy, ok := Policies[procedure]
 	switch {
 	case !ok || policy.Access == 0:
-		return fmt.Errorf("api: %s has no access policy, so no caller may call it", procedure)
+		return auth.Principal{}, fmt.Errorf("api: %s has no access policy, so no caller may call it", procedure)
 	case policy.Access == AccessNone:
-		return nil
+		return auth.Principal{}, nil
 	case isClusterCall(ctx):
 		// A call the cluster makes of itself in this process (the job runner),
 		// which no network request can be: it runs as the cluster, with every
 		// access. The job runner calls only allow-listed procedures, and never
 		// one that MakesToken.
-		return nil
+		return everyone, nil
 	}
 	set, err := a.PasswordSet()
 	if err != nil {
-		return err
+		return auth.Principal{}, err
 	}
 	switch {
 	case !set && policy.MakesToken:
-		return connect.NewError(connect.CodeFailedPrecondition, "api: no token or SSH key is added while the cluster is open: while no admin password is set, every call is allowed with no credential, so set a password first")
+		return auth.Principal{}, connect.NewError(connect.CodeFailedPrecondition, "api: no token or SSH key is added while the cluster is open: while no admin password is set, every call is allowed with no credential, so set a password first")
 	case !set:
-		return nil
+		return everyone, nil
 	}
 	h, err := credentials(ctx)
 	if err != nil {
-		return err
+		return auth.Principal{}, err
 	}
 	caller, err := a.Authenticate(h)
 	if err != nil {
-		return err
+		return auth.Principal{}, err
 	}
 	if !policy.Access.allows(caller) {
-		return connect.Errorf(connect.CodePermissionDenied, "api: %s needs %s access, which the caller's credential does not allow", procedure, policy.Access)
+		return auth.Principal{}, connect.Errorf(connect.CodePermissionDenied, "api: %s needs %s access, which the caller's credential does not allow", procedure, policy.Access)
 	}
-	return nil
+	return caller, nil
 }
 
 // credentials returns the headers of the call whose context ctx is that

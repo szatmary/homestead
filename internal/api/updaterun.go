@@ -57,8 +57,9 @@ type machine struct {
 // machines are the APPROVED members, by ID.
 type machines map[string]machine
 
-// machines returns the APPROVED members, as st and the heartbeats have them.
-func (u *Updates) machines(st *store.Store) (machines, error) {
+// machinesOf returns the APPROVED members, as st and the heartbeats that node,
+// which leads, hears have them.
+func machinesOf(node Node, st *store.Store) (machines, error) {
 	nodes, err := records.Nodes(st)
 	if err != nil {
 		return nil, err
@@ -68,7 +69,7 @@ func (u *Updates) machines(st *store.Store) (machines, error) {
 		return nil, err
 	}
 	reports := map[string]membership.Peer{}
-	for _, p := range u.Node.Table().Connected() {
+	for _, p := range node.Table().Connected() {
 		reports[p.From.String()] = p
 	}
 	all := machines{}
@@ -77,13 +78,13 @@ func (u *Updates) machines(st *store.Store) (machines, error) {
 			continue
 		}
 		m := machine{
-			id: n.GetId(), name: n.GetName(), version: n.GetVersion(), self: n.GetId() == u.Node.ID().String(),
+			id: n.GetId(), name: n.GetName(), version: n.GetVersion(), self: n.GetId() == node.ID().String(),
 			mayLead: n.GetPriority() != pb.Priority_PRIORITY_NEVER, assigned: assigned[n.GetId()],
 		}
 		peer, connected := reports[m.id]
 		report := peer.Report
 		if m.self {
-			report = u.Node.SelfReport()
+			report = node.SelfReport()
 			m.on, m.inStep, m.synced = true, true, true // it leads
 		} else if connected {
 			m.on, m.inStep, m.synced = true, !peer.OutOfStep() && !peer.Skewed, report.Eligible
@@ -360,7 +361,7 @@ func (u *Updates) advanced(st *store.Store) (rec *pb.UpdateRecord, all machines,
 	if rec, _, err = records.Update(st); err != nil {
 		return nil, nil, false, err
 	}
-	if all, err = u.machines(st); err != nil {
+	if all, err = machinesOf(u.Node, st); err != nil {
 		return nil, nil, false, err
 	}
 	was := proto.CloneOf(rec)

@@ -10669,17 +10669,29 @@ func (x *JobsServiceRunResponse) GetJob() *Job {
 	return nil
 }
 
-// UpdateStatus is what there is to update to, and how the last update went.
+// UpdateStatus is what there is to update to, and how the last update went. Its
+// words are those that every client shows.
 type UpdateStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The newest release, as the leader last found it, and when it last looked:
 	// in a Check, or a Start with no version. Only its memory holds them, so
 	// both are unset until a new leader looks.
-	Newest        string                 `protobuf:"bytes,1,opt,name=newest,proto3" json:"newest,omitempty"`
-	Checked       *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=checked,proto3" json:"checked,omitempty"`
-	CheckError    string                 `protobuf:"bytes,3,opt,name=check_error,json=checkError,proto3" json:"check_error,omitempty"` // why it found none then, in a few words; newest is what it found before, if it did
-	Available     bool                   `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`                    // newest is later than what some member runs
-	Update        *Update                `protobuf:"bytes,5,opt,name=update,proto3" json:"update,omitempty"`                           // the last that was started; unset if none was
+	Newest     string                 `protobuf:"bytes,1,opt,name=newest,proto3" json:"newest,omitempty"`
+	Checked    *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=checked,proto3" json:"checked,omitempty"`
+	CheckError string                 `protobuf:"bytes,3,opt,name=check_error,json=checkError,proto3" json:"check_error,omitempty"` // why it found none then, in a few words; newest is what it found before, if it did
+	Available  bool                   `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`                    // newest is later than what some member runs, and no update to it runs, was stopped, or waits for a node that is off
+	Update     *Update                `protobuf:"bytes,5,opt,name=update,proto3" json:"update,omitempty"`                           // the last that was started; unset if none was
+	// What there is to say of it all, on one line, as "v0.2.0 available", "v0.2.0
+	// installing", "v0.2.0 stopped: node-c: disk full" or "v0.2.0 installed, but
+	// for node-d (off)"; empty when every node runs the newest release known.
+	Summary string `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"`
+	// The release that a Start would update the cluster to now: the newest, or
+	// that of an update that was stopped. Empty when there is none, while an
+	// update runs, when a Start would be refused, for blocked, and for a caller
+	// that may only read.
+	Offer         string `protobuf:"bytes,7,opt,name=offer,proto3" json:"offer,omitempty"`
+	Blocked       string `protobuf:"bytes,8,opt,name=blocked,proto3" json:"blocked,omitempty"`                 // why there is no offer though there is a release for one, as "update node-b first"; empty for a caller that may only read
+	CanStop       bool   `protobuf:"varint,9,opt,name=can_stop,json=canStop,proto3" json:"can_stop,omitempty"` // an update runs, and the caller may stop it
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10749,7 +10761,36 @@ func (x *UpdateStatus) GetUpdate() *Update {
 	return nil
 }
 
-// Update is the update of the cluster to one release.
+func (x *UpdateStatus) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
+func (x *UpdateStatus) GetOffer() string {
+	if x != nil {
+		return x.Offer
+	}
+	return ""
+}
+
+func (x *UpdateStatus) GetBlocked() string {
+	if x != nil {
+		return x.Blocked
+	}
+	return ""
+}
+
+func (x *UpdateStatus) GetCanStop() bool {
+	if x != nil {
+		return x.CanStop
+	}
+	return false
+}
+
+// Update is the update of the cluster to one release. One that was stopped is
+// DONE once every node is well on the release all the same.
 type Update struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Version       string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
@@ -10834,6 +10875,7 @@ type UpdateNode struct {
 	State         NodeUpdateState        `protobuf:"varint,3,opt,name=state,proto3,enum=homestead.v1.NodeUpdateState" json:"state,omitempty"`
 	Detail        string                 `protobuf:"bytes,4,opt,name=detail,proto3" json:"detail,omitempty"`   // what it failed with, or is waited for, in a few words; may be empty
 	Version       string                 `protobuf:"bytes,5,opt,name=version,proto3" json:"version,omitempty"` // the release it runs, as it last reported it; empty if it never did
+	Summary       string                 `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"` // its state and detail in words, as "failed: disk full"
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10899,6 +10941,13 @@ func (x *UpdateNode) GetDetail() string {
 func (x *UpdateNode) GetVersion() string {
 	if x != nil {
 		return x.Version
+	}
+	return ""
+}
+
+func (x *UpdateNode) GetSummary() string {
+	if x != nil {
+		return x.Summary
 	}
 	return ""
 }
@@ -11918,27 +11967,32 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x15JobsServiceRunRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"=\n" +
 	"\x16JobsServiceRunResponse\x12#\n" +
-	"\x03job\x18\x01 \x01(\v2\x11.homestead.v1.JobR\x03job\"\xc9\x01\n" +
+	"\x03job\x18\x01 \x01(\v2\x11.homestead.v1.JobR\x03job\"\xae\x02\n" +
 	"\fUpdateStatus\x12\x16\n" +
 	"\x06newest\x18\x01 \x01(\tR\x06newest\x124\n" +
 	"\achecked\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\achecked\x12\x1f\n" +
 	"\vcheck_error\x18\x03 \x01(\tR\n" +
 	"checkError\x12\x1c\n" +
 	"\tavailable\x18\x04 \x01(\bR\tavailable\x12,\n" +
-	"\x06update\x18\x05 \x01(\v2\x14.homestead.v1.UpdateR\x06update\"\xd1\x01\n" +
+	"\x06update\x18\x05 \x01(\v2\x14.homestead.v1.UpdateR\x06update\x12\x18\n" +
+	"\asummary\x18\x06 \x01(\tR\asummary\x12\x14\n" +
+	"\x05offer\x18\a \x01(\tR\x05offer\x12\x18\n" +
+	"\ablocked\x18\b \x01(\tR\ablocked\x12\x19\n" +
+	"\bcan_stop\x18\t \x01(\bR\acanStop\"\xd1\x01\n" +
 	"\x06Update\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12/\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x19.homestead.v1.UpdateStateR\x05state\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x124\n" +
 	"\astarted\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x12.\n" +
-	"\x05nodes\x18\x05 \x03(\v2\x18.homestead.v1.UpdateNodeR\x05nodes\"\xa0\x01\n" +
+	"\x05nodes\x18\x05 \x03(\v2\x18.homestead.v1.UpdateNodeR\x05nodes\"\xba\x01\n" +
 	"\n" +
 	"UpdateNode\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x123\n" +
 	"\x05state\x18\x03 \x01(\x0e2\x1d.homestead.v1.NodeUpdateStateR\x05state\x12\x16\n" +
 	"\x06detail\x18\x04 \x01(\tR\x06detail\x12\x18\n" +
-	"\aversion\x18\x05 \x01(\tR\aversion\"\x1d\n" +
+	"\aversion\x18\x05 \x01(\tR\aversion\x12\x18\n" +
+	"\asummary\x18\x06 \x01(\tR\asummary\"\x1d\n" +
 	"\x1bUpdatesServiceStatusRequest\"R\n" +
 	"\x1cUpdatesServiceStatusResponse\x122\n" +
 	"\x06status\x18\x01 \x01(\v2\x1a.homestead.v1.UpdateStatusR\x06status\"\x1c\n" +

@@ -323,3 +323,8 @@ until it is well. While it is off, Start for the same release is refused, as
 it over. One that is just off is passed over, and updated as it returns. Its
 state is one of `WAITING`, `DOWNLOADING`, `INSTALLING`, `DONE`,
 `FAILED` and `OFF`, after `NODE_UPDATE_STATE_`.
+
+Each answers with the same status. Its `summary` says how things stand on one
+line, and is empty when there is nothing to say. `offer` is the release a Start
+would take now, and `blocked` says why there is none though one is out. A caller
+who may only read gets neither.

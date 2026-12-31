@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -52,16 +50,16 @@ type Updates struct {
 	Log     *slog.Logger
 
 	lookMu    sync.Mutex
-	newest    string    // the newest release, as the last look that found one did; "" if none has
-	looked    time.Time // when this node last looked; zero if it hasn't
-	lookError string    // what the last look failed with, in a few words
+	newest    release.Manifest // the newest release, as the last look that found one did; the zero Manifest if none has
+	looked    time.Time        // when this node last looked; zero if it hasn't
+	lookError string           // what the last look failed with, in a few words
 
 	callMu sync.Mutex
 	call   *installCall // the call of Install under way; nil if none is
 }
 
-func (s updatesService) Status(context.Context, *pb.UpdatesServiceStatusRequest) (*pb.UpdatesServiceStatusResponse, error) {
-	status, err := s.updates.status()
+func (s updatesService) Status(ctx context.Context, _ *pb.UpdatesServiceStatusRequest) (*pb.UpdatesServiceStatusResponse, error) {
+	status, err := s.updates.status(mayWrite(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +73,7 @@ func (s updatesService) Check(ctx context.Context, _ *pb.UpdatesServiceCheckRequ
 	if _, err := s.updates.look(ctx); err != nil {
 		return nil, err
 	}
-	status, err := s.updates.status()
+	status, err := s.updates.status(mayWrite(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -86,18 +84,18 @@ func (s updatesService) Start(ctx context.Context, req *pb.UpdatesServiceStartRe
 	if err := s.updates.start(ctx, req.GetVersion()); err != nil {
 		return nil, err
 	}
-	status, err := s.updates.status()
+	status, err := s.updates.status(mayWrite(ctx))
 	if err != nil {
 		return nil, err
 	}
 	return &pb.UpdatesServiceStartResponse{Status: status}, nil
 }
 
-func (s updatesService) Stop(context.Context, *pb.UpdatesServiceStopRequest) (*pb.UpdatesServiceStopResponse, error) {
+func (s updatesService) Stop(ctx context.Context, _ *pb.UpdatesServiceStopRequest) (*pb.UpdatesServiceStopResponse, error) {
 	if err := s.updates.stop(); err != nil {
 		return nil, err
 	}
-	status, err := s.updates.status()
+	status, err := s.updates.status(mayWrite(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +115,7 @@ func (u *Updates) look(ctx context.Context) (release.Manifest, error) {
 		u.lookError = fewWords(err)
 		return release.Manifest{}, releaseError(err)
 	}
-	u.newest = m.Version
+	u.newest = m
 	return m, nil
 }
 
@@ -233,7 +231,7 @@ func (u *Updates) newUpdate(st *store.Store, m release.Manifest) (*pb.UpdateReco
 	if m.DataLevel < level {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, m.Version+" can't read this cluster's data")
 	}
-	all, err := u.machines(st)
+	all, err := machinesOf(u.Node, st)
 	if err != nil {
 		return nil, err
 	}
@@ -312,6 +310,9 @@ func (m machine) canTake(to release.Manifest) error {
 	return nil
 }
 
+// byHand is the reason of an update that Stop stopped.
+const byHand = "by hand"
+
 // stop has no further node begun.
 func (u *Updates) stop() error {
 	_, err := u.Node.WriteRecords(func(st *store.Store) ([]store.Record, error) {
@@ -322,7 +323,7 @@ func (u *Updates) stop() error {
 		if !ok || !unfinished(rec) {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, "no update runs")
 		}
-		rec.State, rec.Reason = pb.UpdateState_UPDATE_STATE_STOPPED, "by hand"
+		rec.State, rec.Reason = pb.UpdateState_UPDATE_STATE_STOPPED, byHand
 		r, err := records.RecordOfUpdate(rec)
 		return []store.Record{r}, err
 	})
@@ -331,76 +332,4 @@ func (u *Updates) stop() error {
 	}
 	u.Log.Info("the update of Homestead was stopped by hand")
 	return nil
-}
-
-// status is what UpdatesService answers.
-func (u *Updates) status() (*pb.UpdateStatus, error) {
-	st := u.Node.Store()
-	rec, started, err := records.Update(st)
-	if err != nil {
-		return nil, err
-	}
-	all, err := u.machines(st)
-	if err != nil {
-		return nil, err
-	}
-	status := &pb.UpdateStatus{}
-	u.lookMu.Lock()
-	status.Newest, status.CheckError = u.newest, u.lookError
-	if !u.looked.IsZero() {
-		status.Checked = timestamppb.New(u.looked)
-	}
-	u.lookMu.Unlock()
-	status.Available = slices.ContainsFunc(all.sorted(), func(m machine) bool {
-		later, err := release.Compare(status.Newest, m.version)
-		return err == nil && later > 0 // a release that can't be compared isn't known to be behind
-	})
-	if started {
-		status.Update = all.statusOf(rec)
-	}
-	return status, nil
-}
-
-// statusOf is the update rec, as UpdatesService answers it.
-func (all machines) statusOf(rec *pb.UpdateRecord) *pb.Update {
-	update := &pb.Update{Version: rec.GetVersion(), State: rec.GetState(), Detail: rec.GetReason(), Started: rec.GetStarted()}
-	byID := map[string]*pb.NodeUpdate{}
-	for _, n := range rec.GetNodes() {
-		byID[n.GetId()] = n
-	}
-	var off []string
-	for _, m := range all.sorted() {
-		n, ok := byID[m.id]
-		if !ok {
-			continue // it joined since
-		}
-		node := &pb.UpdateNode{NodeId: m.id, Name: m.name, State: n.GetState(), Detail: n.GetDetail(), Version: m.version}
-		switch n.GetState() {
-		case pb.NodeUpdateState_NODE_UPDATE_STATE_INSTALLING:
-			node.Detail = m.missing(n, rec.GetVersion())
-		case pb.NodeUpdateState_NODE_UPDATE_STATE_OFF:
-			off = append(off, m.name)
-		}
-		update.Nodes = append(update.Nodes, node)
-	}
-	if rec.GetState() == pb.UpdateState_UPDATE_STATE_DONE && len(off) > 0 {
-		update.Detail = "but for " + strings.Join(off, ", ") + " (off)"
-	}
-	return update
-}
-
-// updateCheckDetail is the one-line detail of a job's Check.
-func updateCheckDetail(res proto.Message) string {
-	if status := res.(*pb.UpdatesServiceCheckResponse).GetStatus(); status.GetAvailable() {
-		return status.GetNewest() + " available"
-	}
-	return "up to date"
-}
-
-// updateStartDetail is the one-line detail of a job's Start.
-func updateStartDetail(res proto.Message) string {
-	if update := res.(*pb.UpdatesServiceStartResponse).GetStatus().GetUpdate(); update.GetState() == pb.UpdateState_UPDATE_STATE_RUNNING {
-		return update.GetVersion() + " started"
-	}
-	return "up to date"
 }
