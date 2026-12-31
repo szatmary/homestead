@@ -127,17 +127,18 @@ func daemonConfig(t *testing.T, dir, hostname string, c clock.Clock) Config {
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},
-		Discoverer:    &discoverytest.LAN{},
-		GPU:           noGPU{},
-		Engine:        workloadtest.New(c),
-		WebProbe:      workloadtest.NoWeb,
-		Registry:      newFakeRegistry(),
-		Podman:        &imagebuildtest.Podman{},
-		StorageClient: storage.NewLocalClient(dir),
-		FixHelper:     noFixHelper,
-		Releases:      releasetest.None(),
-		Services:      servicestest.New(),
-		Log:           slog.New(slog.DiscardHandler),
+		Discoverer:     &discoverytest.LAN{},
+		GPU:            noGPU{},
+		Engine:         workloadtest.New(c),
+		WebProbe:       workloadtest.NoWeb,
+		Registry:       newFakeRegistry(),
+		Podman:         &imagebuildtest.Podman{},
+		StorageClient:  storage.NewLocalClient(dir),
+		FixHelper:      noFixHelper,
+		Releases:       releasetest.None(),
+		CheckUpdatable: releasetest.Updatable,
+		Services:       servicestest.New(),
+		Log:            slog.New(slog.DiscardHandler),
 	}
 }
 

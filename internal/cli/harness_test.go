@@ -135,17 +135,18 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},
-		Discoverer:    &discoverytest.LAN{},
-		GPU:           gpu,
-		Engine:        workloadtest.New(c),
-		WebProbe:      workloadtest.NoWeb,
-		Registry:      noRegistry{},
-		Podman:        &imagebuildtest.Podman{},
-		StorageClient: storage.NewLocalClient(dir),
-		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
-		Releases:      releasetest.None(),
-		Services:      servicestest.New(),
-		Log:           slog.New(slog.DiscardHandler),
+		Discoverer:     &discoverytest.LAN{},
+		GPU:            gpu,
+		Engine:         workloadtest.New(c),
+		WebProbe:       workloadtest.NoWeb,
+		Registry:       noRegistry{},
+		Podman:         &imagebuildtest.Podman{},
+		StorageClient:  storage.NewLocalClient(dir),
+		FixHelper:      func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
+		Releases:       releasetest.None(),
+		CheckUpdatable: releasetest.Updatable,
+		Services:       servicestest.New(),
+		Log:            slog.New(slog.DiscardHandler),
 	}
 }
 

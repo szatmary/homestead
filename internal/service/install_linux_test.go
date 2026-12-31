@@ -461,7 +461,7 @@ func TestCheckUpdatableWantsOneExecStart(t *testing.T) {
 	for _, text := range []string{"[Service]\n", "ExecStart=/usr/local/bin/homestead daemon\nExecStart=/opt/homestead daemon\n"} {
 		h := newUpdatableHost(t)
 		h.unit(t, text)
-		if err := h.CheckUpdatable(context.Background()); err == nil || !strings.Contains(err.Error(), "ExecStart lines, not one") {
+		if err := h.CheckUpdatable(context.Background(), os.Geteuid()); err == nil || !strings.Contains(err.Error(), "ExecStart lines, not one") {
 			t.Errorf("CheckUpdatable with the unit %q = %v", text, err)
 		}
 	}

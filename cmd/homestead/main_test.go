@@ -239,3 +239,12 @@ func TestServicesNeedTheirToken(t *testing.T) {
 		t.Errorf("homestead services with no token = exit %d, stderr %q; want exit 1, saying %q", code, stderr, says)
 	}
 }
+
+// homestead-fix looks for a release in the default data directory alone, so a
+// daemon with another downloads none.
+func TestUpdatableWithAnotherDataDirectory(t *testing.T) {
+	const want = "its data isn't in the default folder: update it by hand"
+	if err := updatable(t.TempDir())(t.Context()); err == nil || err.Error() != want {
+		t.Errorf("updatable = %v, want %q", err, want)
+	}
+}

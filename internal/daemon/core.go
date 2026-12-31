@@ -91,6 +91,7 @@
 package daemon
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -204,6 +205,10 @@ type Config struct {
 	// installed (updates.go). The daemon passes release.GitHub's; tests pass
 	// their own.
 	Releases *release.Fetcher
+	// CheckUpdatable is why homestead-fix can't install a release on this
+	// machine, in a few words that say what to do; nil if it can. The daemon
+	// passes service.Host's; tests pass their own.
+	CheckUpdatable func(context.Context) error
 	// Services keeps the node's services container (services.go). The
 	// daemon passes a *servicesctl.Supervisor; tests pass one in memory
 	// (servicestest).
@@ -238,6 +243,7 @@ func (cfg Config) check() (ip net.IP, port string, err error) {
 		{"StorageClient", cfg.StorageClient == nil},
 		{"FixHelper", cfg.FixHelper == nil},
 		{"Releases", cfg.Releases == nil},
+		{"CheckUpdatable", cfg.CheckUpdatable == nil},
 		{"Services", cfg.Services == nil},
 		{"Log", cfg.Log == nil},
 	} {

@@ -472,7 +472,7 @@ func TestInstallStagedRefuses(t *testing.T) {
 		"another version's programs": {func(t *testing.T, u *updated) { u.stageRelease("v0.2.0", "v0.0.9") }, "is v0.0.9, not v0.2.0"},
 		"no archive for this system": {func(t *testing.T, u *updated) { u.System = "plan9-arm" }, "has no homestead-plan9-arm.tar.gz"},
 		"a service that runs another program": {func(t *testing.T, u *updated) { u.service("/opt/homestead/homestead") },
-			"the service runs /opt/homestead/homestead, not /usr/local/bin/homestead"},
+			"the service runs /opt/homestead/homestead: use the installer"},
 		"a program folder others may change": {func(t *testing.T, u *updated) {
 			chmod(t, filepath.Join(u.Host.Root, "usr/local/bin"), 0o777)
 		}, "/usr/local/bin"},

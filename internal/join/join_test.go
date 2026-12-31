@@ -105,17 +105,18 @@ func newLeaderWith(t *testing.T, log slog.Handler, services *servicestest.Superv
 		ListenPacket: func(string) (net.PacketConn, error) {
 			return nil, errNoNetwork
 		},
-		Discoverer:    &discoverytest.LAN{},
-		GPU:           noGPU{},
-		Engine:        workloadtest.New(fake),
-		WebProbe:      workloadtest.NoWeb,
-		Registry:      noRegistry{},
-		Podman:        &imagebuildtest.Podman{},
-		StorageClient: storage.NewLocalClient(dir),
-		FixHelper:     func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
-		Releases:      releasetest.None(),
-		Services:      services,
-		Log:           slog.New(log),
+		Discoverer:     &discoverytest.LAN{},
+		GPU:            noGPU{},
+		Engine:         workloadtest.New(fake),
+		WebProbe:       workloadtest.NoWeb,
+		Registry:       noRegistry{},
+		Podman:         &imagebuildtest.Podman{},
+		StorageClient:  storage.NewLocalClient(dir),
+		FixHelper:      func() ([]byte, error) { return nil, nil }, // root's jobs are not these tests'
+		Releases:       releasetest.None(),
+		CheckUpdatable: releasetest.Updatable,
+		Services:       services,
+		Log:            slog.New(log),
 	})
 	if err != nil {
 		t.Fatal(err)

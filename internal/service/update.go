@@ -84,11 +84,17 @@ func (h Host) ownPrograms(binary, helper string, do func() error) error {
 // one with no service, one whose service runs a homestead elsewhere than in
 // BinDir, as install.sh refuses it, and one where an account other than root's
 // could change BinDir, or a folder above it, and so swap a program before root
-// runs it.
-func (h Host) CheckUpdatable(ctx context.Context) error {
+// runs it. root is root's user ID, or a test's. The daemon asks before it
+// downloads a release, and homestead-fix, which trusts nothing the daemon says,
+// again. A refusal is short, as pages show it, and says what to do.
+//
+// Homebrew on an Intel Mac makes BinDir a person's. Making it root's would
+// break Homebrew, so such a Mac is updated with the installer, which a person
+// runs.
+func (h Host) CheckUpdatable(ctx context.Context, root int) error {
 	switch _, err := os.Stat(h.path(unitPath)); {
 	case errors.Is(err, fs.ErrNotExist):
-		return errors.New("homestead is not installed as a service")
+		return errors.New("Homestead isn't installed as a service: use the installer")
 	case err != nil:
 		return fmt.Errorf("service: check for an installed service: %w", err)
 	}
@@ -97,9 +103,16 @@ func (h Host) CheckUpdatable(ctx context.Context) error {
 		return err
 	}
 	if runs != installedBinary {
-		return fmt.Errorf("the service runs %s, not %s", runs, installedBinary)
+		return fmt.Errorf("the service runs %s: use the installer", runs)
 	}
-	return h.checkRootsOnly("Homestead's programs", installedBinary, os.Geteuid())
+	dir, err := h.othersFolder("Homestead's programs", installedBinary, root)
+	switch {
+	case dir == nil || err != nil:
+		return err
+	case dir.owner != root:
+		return fmt.Errorf("%s isn't root's: use the installer", dir.path)
+	}
+	return fmt.Errorf("others can change %s: run sudo chmod go-w %s", dir.path, dir.path)
 }
 
 // newest returns the newest release of known, one that is installed for
@@ -232,10 +245,10 @@ func PutAndInstall(ctx context.Context, h Host, binary, notOlderThan, dataDir st
 }
 
 // InstallUpdate installs the release whose programs are in the folder from,
-// which only root may change, as install.sh does: it copies them to a folder in
-// BinDir, owned by root, mode 0755, and has the new homestead there put them in
-// place and install the service (PutAndInstall), unless it is older than
-// notOlderThan, or than what is installed by then. ready is called just before,
+// which only root may change, as install.sh does: it copies them, as root's and
+// mode 0755, to a new folder in BinDir that only root can enter, mode 0700, and
+// has the new homestead there put them in place and install the service
+// (PutAndInstall), unless it is older than notOlderThan, or than what is installed by then. ready is called just before,
 // once the copies are made. The caller must have run CheckUpdatable, be root,
 // and see to it that one InstallUpdate runs at a time. It may be a program that
 // the daemon runs: on Linux the restart ends it, and the install goes on.

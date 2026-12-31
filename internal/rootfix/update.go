@@ -96,7 +96,7 @@ func InstallStaged(ctx context.Context, u Update) (staged bool, err error) {
 	if err != nil {
 		return true, err
 	}
-	if err := u.Host.CheckUpdatable(ctx); err != nil {
+	if err := u.Host.CheckUpdatable(ctx, int(u.Folder.Owner)); err != nil {
 		return true, err
 	}
 	installed, err := u.Host.CheckNotOlder(m.Version, u.Host.Version)

@@ -23,9 +23,11 @@ import (
 
 // This node's part of an update of Homestead across the cluster, which the
 // leader runs (api.Updates): it installs a release as the leader asks it to
-// (PeerService.InstallRelease). It downloads the release to the stage folder
-// (release.StageDir), and runs the fix helper, homestead-fix, which checks the
-// release again, as root, and installs it. The helper installs whatever release
+// (PeerService.InstallRelease). It first looks whether the helper could install
+// one here (Config.CheckUpdatable), and answers why not before it downloads
+// anything; the helper trusts none of this, and looks again. It downloads the
+// release to the stage folder (release.StageDir), and runs the fix helper,
+// homestead-fix, which checks the release again, as root, and installs it. The helper installs whatever release
 // is staged, and does none of root's other jobs then, so an install has the
 // helper to itself from before the download until the stage folder is clear
 // again (helperSlot).
@@ -43,7 +45,12 @@ const restartLimit = 30 * time.Second
 var (
 	errDownloadSlow = errors.New("the download took too long")
 	errHelperBusy   = errors.New("root's other jobs took too long")
-	errNodeStops    = connect.NewError(connect.CodeUnavailable, "the node stops")
+	errNoRestart    = errors.New("the install didn't restart Homestead")
+	// A helper from before homestead-fix installed releases does root's other
+	// jobs, and leaves what is staged: an install that was cut short, or
+	// homestead alone copied by hand, leaves one beside a newer daemon.
+	errOldHelper = errors.New("homestead-fix is of an older release: use the installer")
+	errNodeStops = connect.NewError(connect.CodeUnavailable, "the node stops")
 )
 
 // releaseInstall is one install of a release on this node.
@@ -184,6 +191,13 @@ func (s *installs) run(ctx context.Context, i *releaseInstall, within time.Durat
 		case <-limited.Done():
 		}
 	}()
+	if err := c.cfg.CheckUpdatable(limited); err != nil {
+		if ctx.Err() != nil {
+			return errNodeStops
+		}
+		c.cfg.Log.Warn("daemon: this machine can't update itself", "err", err)
+		return aborted(err)
+	}
 	if !c.fixes.slot.take(limited) {
 		if ctx.Err() != nil {
 			return errNodeStops
@@ -204,20 +218,23 @@ func (s *installs) run(ctx context.Context, i *releaseInstall, within time.Durat
 	c.cfg.Log.Info("daemon: the fix helper installs a release, which restarts this daemon", "version", i.version)
 	close(i.helper)
 	out, failed := c.cfg.FixHelper()
-	refused, err := release.Staged(c.cfg.DataDir)
+	untouched, err := release.Staged(c.cfg.DataDir)
 	if err := errors.Join(err, release.ClearStage(c.cfg.DataDir)); err != nil {
 		return aborted(err)
 	}
-	if !refused {
+	if !untouched {
 		select {
 		case <-ctx.Done():
 			return errNodeStops
 		case <-c.cfg.Clock.After(restartLimit):
 		}
 	}
-	why := errors.New("the install didn't restart Homestead")
-	if failed != nil {
+	why := errNoRestart
+	switch {
+	case failed != nil:
 		why = errors.New(fixWords(out, failed))
+	case untouched:
+		why = errOldHelper
 	}
 	c.cfg.Log.Warn("daemon: the release wasn't installed", "version", i.version, "why", why, "output", string(out))
 	return aborted(why)

@@ -434,21 +434,43 @@ func checkBinary(name, path string) error {
 // may put anything there between the check and the command (makeDirs,
 // installHelper). A missing parent is no risk: install makes it, root's.
 func (h Host) checkRootsOnly(what, path string, euid int) error {
+	dir, err := h.othersFolder(what, path, euid)
+	switch {
+	case dir == nil || err != nil:
+		return err
+	case dir.mode&groupOrOtherWrite != 0:
+		return fmt.Errorf("service: the directory %s (mode %04o), on the path of %s, which homestead install writes as root, lets group or others add to it: run chmod go-w on it", dir.path, dir.mode, what)
+	}
+	return fmt.Errorf("service: the directory %s (owner %d), on the path of %s, which homestead install writes as root, isn't root's, and its owner may add to it: make root its owner", dir.path, dir.owner, what)
+}
+
+// folder is a folder, and who may change it.
+type folder struct {
+	path  string
+	mode  fs.FileMode // its permissions alone
+	owner int
+}
+
+// othersFolder returns the nearest of the parents of path, of what, that a user
+// other than root, a user ID, may add to; nil if there is none. One that is
+// missing is passed over, and one that is no directory is an error.
+func (h Host) othersFolder(what, path string, root int) (*folder, error) {
 	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
 		info, err := os.Stat(h.path(dir))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
-			return fmt.Errorf("service: a directory on the path of %s: %w", what, err)
+			return nil, fmt.Errorf("service: a directory on the path of %s: %w", what, err)
 		case !info.IsDir():
-			return fmt.Errorf("service: %s, on the path of %s, is not a directory", dir, what)
-		case info.Mode().Perm()&groupOrOtherWrite != 0:
-			return fmt.Errorf("service: the directory %s (mode %04o), on the path of %s, which homestead install writes as root, lets group or others add to it: run chmod go-w on it", dir, info.Mode().Perm(), what)
-		case int(info.Sys().(*syscall.Stat_t).Uid) != euid:
-			return fmt.Errorf("service: the directory %s (owner %d), on the path of %s, which homestead install writes as root, isn't root's, and its owner may add to it: make root its owner", dir, info.Sys().(*syscall.Stat_t).Uid, what)
+			return nil, fmt.Errorf("service: %s, on the path of %s, is not a directory", dir, what)
+		default:
+			f := folder{path: dir, mode: info.Mode().Perm(), owner: int(info.Sys().(*syscall.Stat_t).Uid)}
+			if f.mode&groupOrOtherWrite != 0 || f.owner != root {
+				return &f, nil
+			}
 		}
 		if dir == filepath.Dir(dir) {
-			return nil
+			return nil, nil
 		}
 	}
 }

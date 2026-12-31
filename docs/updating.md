@@ -8,16 +8,18 @@ homestead update
 
 It looks for the newest release, says what it will do, asks, and shows how
 each machine goes until the end. In a script, `homestead update --yes` doesn't
-ask; without it, and with no terminal, nothing is updated. Run it on any computer where you have logged
-in with `homestead login`. The web page does the same: when a check has found
-a release, the **Nodes** tab says `v0.2.0 available`, with an **Update**
-button. So does an assistant, through [MCP](mcp.md).
+ask; without it, and with no terminal, nothing is updated. Run it on any
+computer where you have logged in with `homestead login`. The web page does the
+same: when a check has found a release, the **Nodes** tab says
+`v0.2.0 available`, with an **Update** button. So does an assistant, through
+[MCP](mcp.md).
 
 Nothing is installed unless you start it, or make a job that does.
 
 **v0.1.0 and v0.1.1 can't update themselves.** Go from them to the next release
 with the installer, once, on every machine, as the
-[README](../README.md#installing) says. After that, `homestead update` is enough.
+[README](../README.md#installing) says. After that, `homestead update` is
+enough.
 
 ## What an update does
 
@@ -34,8 +36,9 @@ containers that ran on it running. Each has 10 minutes.
   restarts on the machine that serves them: a network folder's own, or the one
   in charge of the Cluster folder. A few operations can fail instead. If
   Homestead isn't back within minutes, the containers that use the folder are
-  stopped, and start again once it is. [Storage](storage.md#when-the-network-folders-node-is-away)
-  has the details. Local folders don't wait.
+  stopped, and start again once it is.
+  [Storage](storage.md#when-the-network-folders-node-is-away) has the details.
+  Local folders don't wait.
 - **The web page and the API drop out for a moment** on the machine that
   restarts. `homestead update` waits, and goes on. When the leader restarts,
   another machine that stores the CA leads meanwhile, if you have one.
@@ -84,6 +87,18 @@ every machine has it. The Doctor names the machines it waits for.
 
 If the machine isn't coming back, remove it on the web page, or with
 `homestead node remove ID`.
+
+## A Mac with Homebrew in `/usr/local`
+
+On an Intel Mac, Homebrew makes `/usr/local/bin` belong to a person. Homestead
+doesn't update itself there, because that person's programs could then have root
+run something else in its place. The update stops at that Mac, before it
+downloads anything, and says `/usr/local/bin isn't root's: use the installer`.
+Don't change the folder's owner: Homebrew needs it.
+
+Run the installer of the release on that Mac, as the
+[README](../README.md#installing) says, then `homestead update` again: it takes
+the Mac as done, and goes on. This is needed at every release.
 
 ## When a machine fails
 

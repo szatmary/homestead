@@ -4,6 +4,7 @@ package releasetest
 
 import (
 	"bytes"
+	"context"
 	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
@@ -155,3 +156,7 @@ func (s *Server) RoundTrip(r *http.Request) (*http.Response, error) {
 func None() *release.Fetcher {
 	return &release.Fetcher{Client: &http.Client{Transport: &Server{}}, BaseURL: "https://releases.example", Verify: release.Keys{}.Verify}
 }
+
+// Updatable is the check of a machine that can update itself: a node's in a
+// test.
+func Updatable(context.Context) error { return nil }

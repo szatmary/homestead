@@ -201,17 +201,18 @@ func runDaemon(args []string) (err error) {
 		ListenPacket: func(addr string) (net.PacketConn, error) {
 			return net.ListenPacket("udp", addr)
 		},
-		Discoverer:    lan,
-		GPU:           nodeinfo.DetectGPU(),
-		Engine:        engine,
-		WebProbe:      workload.ProbeHTTP,
-		Podman:        runner,
-		Registry:      &registry.Client{HTTP: &http.Client{}, Scheme: "https", Log: log},
-		StorageClient: storage.NewLocalClient(dataDir),
-		FixHelper:     daemon.RunFixHelper,
-		Releases:      release.GitHub(),
-		Services:      supervisor,
-		Log:           log,
+		Discoverer:     lan,
+		GPU:            nodeinfo.DetectGPU(),
+		Engine:         engine,
+		WebProbe:       workload.ProbeHTTP,
+		Podman:         runner,
+		Registry:       &registry.Client{HTTP: &http.Client{}, Scheme: "https", Log: log},
+		StorageClient:  storage.NewLocalClient(dataDir),
+		FixHelper:      daemon.RunFixHelper,
+		Releases:       release.GitHub(),
+		CheckUpdatable: updatable(dataDir),
+		Services:       supervisor,
+		Log:            log,
 	})
 	if err != nil {
 		return err
@@ -349,6 +350,21 @@ func uninstall(args []string) error {
 		return err
 	}
 	return service.Uninstall(context.Background(), host)
+}
+
+// updatable returns the daemon's Config.CheckUpdatable: homestead-fix updates
+// the machine's service alone, whose data directory is the default one.
+func updatable(dataDir string) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if dataDir != nodefiles.DefaultDir() {
+			return errors.New("its data isn't in the default folder: update it by hand")
+		}
+		host, err := systemHost()
+		if err != nil {
+			return err
+		}
+		return host.CheckUpdatable(ctx, 0)
+	}
 }
 
 // checkRoot refuses command unless it runs as root, which alone may change

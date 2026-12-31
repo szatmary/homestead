@@ -465,6 +465,27 @@ func TestStartAgainCarriesOn(t *testing.T) {
 	}
 }
 
+// A machine that can't update itself stops the update. Once a person has
+// installed the release on it, Start again takes it as done, and goes on.
+func TestStartAgainAfterAnInstallByHand(t *testing.T) {
+	c := newUpdateCluster(t)
+	c.place("web", "node-c", false)
+	c.on("node-c", "v0.1.0", "web")
+	c.install = refused(connect.CodeAborted, "/usr/local/bin isn't root's: use the installer")
+	c.start("")
+	c.step()
+	c.wantStatus("STOPPED [node-c: /usr/local/bin isn't root's: use the installer]: node-a WAITING, node-b WAITING, node-c FAILED [/usr/local/bin isn't root's: use the installer], node-d WAITING")
+	c.takeInstalls()
+	c.install = goesWell
+	c.on("node-c", "v0.2.0", "web")
+	c.start("")
+	c.step()
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c DONE, node-d INSTALLING [still on v0.1.0]")
+	if got := c.takeInstalls(); got != "node-d v0.2.0" {
+		t.Errorf("the second Start calls %q", got)
+	}
+}
+
 // webFailed is a cluster whose update to v0.2.0 stopped at node-c: it is on the
 // release, but web, which ran on it, isn't running.
 func webFailed(t *testing.T) *updateCluster {

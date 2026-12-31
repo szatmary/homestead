@@ -179,14 +179,14 @@ func TestInstallRelease(t *testing.T) {
 		t.Errorf("%d archives were downloaded, want 1", got)
 	}
 
-	// The next one begins anew. A helper that ends well has restarted the
-	// daemon, so one whose end this daemon sees installed nothing.
+	// The next one begins anew. A helper that ends well has taken the manifest
+	// out: one that leaves it knows nothing of releases.
 	again := n.install(t.Context(), "v0.2.0", false, time.Minute)
 	again.wantState(t, downloading)
 	again.wantState(t, installing)
 	<-n.helper.runs
 	n.helper.ends <- helperEnd{}
-	again.wantEnd(t, connect.CodeAborted, "the install didn't restart Homestead")
+	again.wantEnd(t, connect.CodeAborted, "homestead-fix is of an older release: use the installer")
 }
 
 func TestInstallReleaseFails(t *testing.T) {
@@ -215,6 +215,15 @@ func TestInstallReleaseFails(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a machine that can't update itself", func(t *testing.T) {
+		n := newUpdatingNode(t)
+		defer n.stop()
+		n.cfg.CheckUpdatable = func(context.Context) error { return errors.New("/usr/local/bin isn't root's: use the installer") }
+		n.install(t.Context(), "v0.2.0", false, time.Minute).wantEnd(t, connect.CodeAborted, "/usr/local/bin isn't root's: use the installer")
+		if got := n.releases.Requests(); len(got) != 0 {
+			t.Errorf("it made %d requests, want none", len(got))
+		}
+	})
 	t.Run("a node on it already", func(t *testing.T) {
 		n := newUpdatingNode(t)
 		defer n.stop()
@@ -338,7 +347,7 @@ func TestInstallReleaseOfAnotherNode(t *testing.T) {
 // systemd stops both at once: its end is no failure, unless the daemon is
 // still there a while later.
 func TestHelperEndsBeforeTheDaemon(t *testing.T) {
-	begun := func(t *testing.T) (*updatingNode, installCall) {
+	begun := func(t *testing.T, end helperEnd) (*updatingNode, installCall) {
 		n := newUpdatingNode(t)
 		c := n.install(t.Context(), "v0.2.0", false, time.Minute)
 		c.wantState(t, downloading)
@@ -347,10 +356,11 @@ func TestHelperEndsBeforeTheDaemon(t *testing.T) {
 		if err := os.Remove(filepath.Join(release.StageDir(n.cfg.DataDir), release.ManifestName)); err != nil {
 			t.Fatal(err)
 		}
-		n.helper.ends <- helperEnd{err: errors.New("signal: terminated")}
+		n.helper.ends <- end
 		return n, c
 	}
-	n, c := begun(t)
+	stopped := helperEnd{err: errors.New("signal: terminated")}
+	n, c := begun(t, stopped)
 	select {
 	case err := <-c.done:
 		t.Fatalf("the install ended with %v as the helper did", err)
@@ -359,13 +369,15 @@ func TestHelperEndsBeforeTheDaemon(t *testing.T) {
 	n.stop()
 	c.wantEnd(t, connect.CodeUnavailable, "the node stops")
 
-	n, c = begun(t)
-	defer n.stop()
-	waitUntil(t, "the install fails if the daemon lives on", func() bool {
-		n.clk.Advance(time.Second)
-		return len(c.done) > 0
-	})
-	c.wantEnd(t, connect.CodeAborted, "signal: terminated")
+	for want, end := range map[string]helperEnd{"signal: terminated": stopped, "the install didn't restart Homestead": {}} {
+		n, c := begun(t, end)
+		defer n.stop()
+		waitUntil(t, "the install fails if the daemon lives on", func() bool {
+			n.clk.Advance(time.Second)
+			return len(c.done) > 0
+		})
+		c.wantEnd(t, connect.CodeAborted, want)
+	}
 }
 
 // The record of a node's turn is to be held by one that doesn't restart, if

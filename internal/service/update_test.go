@@ -82,31 +82,36 @@ func (h *updatableHost) run(_ context.Context, name string, args ...string) ([]b
 
 func TestCheckUpdatable(t *testing.T) {
 	h := newUpdatableHost(t)
-	if err := h.CheckUpdatable(context.Background()); err != nil {
+	if err := h.CheckUpdatable(context.Background(), os.Geteuid()); err != nil {
 		t.Errorf("CheckUpdatable = %v", err)
 	}
 }
 
+// A refusal is short, and says what to do.
 func TestCheckUpdatableRefuses(t *testing.T) {
+	root := os.Geteuid()
 	for name, tc := range map[string]struct {
 		change func(t *testing.T, h *updatableHost) error
+		root   int
 		want   string
 	}{
-		"no service": {func(_ *testing.T, h *updatableHost) error { return os.Remove(h.path(unitPath)) }, "homestead is not installed as a service"},
+		"no service": {func(_ *testing.T, h *updatableHost) error { return os.Remove(h.path(unitPath)) }, root, "Homestead isn't installed as a service: use the installer"},
 		"a program elsewhere": {func(t *testing.T, h *updatableHost) error {
 			h.runs = "/opt/homestead"
 			h.unit(t, systemdUnit(h.runs, "/var/lib/homestead", 990))
 			return nil
-		}, "the service runs /opt/homestead, not /usr/local/bin/homestead"},
-		"a folder others may change":       {func(_ *testing.T, h *updatableHost) error { return os.Chmod(h.path(BinDir), 0o775) }, BinDir},
-		"a folder above others may change": {func(_ *testing.T, h *updatableHost) error { return os.Chmod(h.path("/usr"), 0o777) }, "/usr "},
+		}, root, "the service runs /opt/homestead: use the installer"},
+		"a folder others may change":       {func(_ *testing.T, h *updatableHost) error { return os.Chmod(h.path(BinDir), 0o775) }, root, "others can change /usr/local/bin: run sudo chmod go-w /usr/local/bin"},
+		"a folder above others may change": {func(_ *testing.T, h *updatableHost) error { return os.Chmod(h.path("/usr"), 0o777) }, root, "others can change /usr: run sudo chmod go-w /usr"},
+		// As Homebrew leaves it on an Intel Mac, where the group may write too.
+		"a person's folder": {func(_ *testing.T, h *updatableHost) error { return os.Chmod(h.path(BinDir), 0o775) }, root + 1, "/usr/local/bin isn't root's: use the installer"},
 	} {
 		h := newUpdatableHost(t)
 		if err := tc.change(t, h); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.CheckUpdatable(context.Background()); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: CheckUpdatable = %v, want an error that says %q", name, err, tc.want)
+		if err := h.CheckUpdatable(context.Background(), tc.root); err == nil || err.Error() != tc.want || len(tc.want) > 80 {
+			t.Errorf("%s: CheckUpdatable = %v, want %q", name, err, tc.want)
 		}
 	}
 }
