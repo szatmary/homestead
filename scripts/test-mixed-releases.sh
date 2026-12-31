@@ -93,6 +93,20 @@ hs() {
   env -i "${env[@]}" "$work/${program[$node]}/homestead" "$@"
 }
 
+# prioritize NODE OTHER PRIORITY has the cluster, at NODE, rank OTHER. Such a
+# change may move the lead at once, and the node that leads from then on refuses
+# writes until it has heard of the change: it names the one that led, and has
+# written nothing. That answer alone is tried again. Any other error ends the
+# run.
+prioritize() {
+  local end=$((SECONDS + 30)) said
+  until said=$(hs "$1" node set "${id[$2]}" --priority "$3" 2>&1); do
+    [[ $said == *"daemon: this node is not leader: node "*" leads" ]] || fail "$2's priority was not set: $said"
+    [ "$SECONDS" -lt "$end" ] || fail "no node took $2's priority: $said"
+    sleep 1
+  done
+}
+
 # on NODE COMMAND... is one of the tool's local commands, on NODE's daemon.
 on() {
   local node=$1
@@ -247,8 +261,8 @@ joins b a normal
 joins n a normal
 
 say "this build leads, and a container added at each node reaches all"
-hs a node set "${id[a]}" --priority avoid
-hs a node set "${id[n]}" --priority prefer
+prioritize a a avoid
+prioritize a n prefer
 within 120 "this build does not lead" follows n a b n
 add a app1
 add b app2
@@ -256,8 +270,8 @@ add n app3
 for node in a b n; do within 30 "$node lacks a container" holds "$node" app1 app2 app3; done
 
 say "$old_release leads, and writes still work"
-hs n node set "${id[b]}" --priority prefer
-hs n node set "${id[n]}" --priority normal
+prioritize n b prefer
+prioritize n n normal
 within 120 "$old_release does not lead" follows b a b n
 add a app4
 add b app5
