@@ -40,6 +40,7 @@ import (
 	"github.com/szatmary/homestead/internal/podmancmd"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
+	"github.com/szatmary/homestead/internal/release"
 	"github.com/szatmary/homestead/internal/service"
 	"github.com/szatmary/homestead/internal/services"
 	"github.com/szatmary/homestead/internal/servicesctl"
@@ -79,7 +80,7 @@ func run(args []string) int {
 // serveMCP is the cli.Env.MCP of this binary: its assistants are told its
 // version.
 func serveMCP(conn *connect.Client, readOnly bool, in io.Reader, out io.Writer) error {
-	version, err := versionFrom(debug.ReadBuildInfo())
+	version, err := release.VersionFrom(debug.ReadBuildInfo())
 	if err != nil {
 		return err
 	}
@@ -145,7 +146,7 @@ func runDaemon(args []string) (err error) {
 			err = cli.Reported(err)
 		}()
 	}
-	version, err := versionFrom(debug.ReadBuildInfo())
+	version, err := release.VersionFrom(debug.ReadBuildInfo())
 	if err != nil {
 		return err
 	}
@@ -268,7 +269,7 @@ func runServices(args []string) error {
 	if err != nil {
 		return fmt.Errorf("the tag of this binary's image: %w", err)
 	}
-	version, err := versionFrom(debug.ReadBuildInfo())
+	version, err := release.VersionFrom(debug.ReadBuildInfo())
 	if err != nil {
 		return err
 	}
