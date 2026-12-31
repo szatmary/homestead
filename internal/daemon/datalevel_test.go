@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/clock"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/membership"
@@ -104,7 +105,7 @@ func TestLeaderRaisesTheDataLevel(t *testing.T) {
 	if got := recordedLevel(t, core, peer.ID); got != 1 {
 		t.Errorf("the record of a member that reports level 1 holds %d", got)
 	}
-	want := doctor.Check{Name: "Releases", Found: "older release on peer", Fix: "update peer", Contained: true}
+	want := doctor.Check{Name: "Releases", Found: "older release on peer", Fix: "turn on or remove peer", Contained: true}
 	if got := releasesRow(core); got == nil || !got.Equal(want) {
 		t.Errorf("the Doctor's row is %+v, want the failure %+v", got, want)
 	}
@@ -120,6 +121,7 @@ func TestLeaderRaisesTheDataLevel(t *testing.T) {
 		t.Errorf("node.json holds level %d (%v), want 1", local.DataLevel, err)
 	}
 
+	want.Fix = "update peer"
 	reports(t, core, fake, peer.ID, 0)
 	if level := keepLevel(t, core); level != 1 {
 		t.Errorf("the cluster went from level 1 to %d", level)
@@ -171,13 +173,42 @@ func TestDoctorOnAnUpdate(t *testing.T) {
 	want(&doctor.Check{Name: "Releases", Found: "update to v9.0.0 stopped: peer: disk full", Fix: "update again", Contained: true})
 	core.Table().Observe(membership.Heartbeat{From: peer.ID, Wall: fake.Now(), Report: membership.Report{Tier: 2, Version: "v9.0.0", DataLevel: 1}})
 	want(nil)
+}
 
-	holding := []*pb.NodeRecord{{Name: "peer", State: pb.NodeState_NODE_STATE_APPROVED}}
-	if check := releasesCheckOf(holding, 0, 1, true, ""); check == nil || !check.Note {
-		t.Errorf("while an update runs, a member still to be updated is %+v, want a note", check)
+// The Doctor's row is of the first there is to say, with a fix that can be
+// followed: a member that is off is turned on or removed, not updated.
+func TestReleasesRow(t *testing.T) {
+	member := func(name string, level uint32) *pb.NodeRecord {
+		return &pb.NodeRecord{Id: name, Name: name, State: pb.NodeState_NODE_STATE_APPROVED, DataLevel: level}
 	}
-	if check := releasesCheckOf(holding, 1, 1, false, "v9.0.0 stopped by hand"); check == nil || check.Found != "older release on peer" {
-		t.Errorf("a member that takes part in nothing, and an update that stopped, are %+v, want the member", check)
+	failed := api.DoctorsUpdate{Stopped: "v9.0.0 stopped: node-a: disk full"}
+	byHand := api.DoctorsUpdate{Stopped: "v9.0.0 stopped by hand", ByHand: true}
+	on := map[string]bool{"node-a": true, "node-b": true}
+	for name, tc := range map[string]struct {
+		nodes      []*pb.NodeRecord
+		last       api.DoctorsUpdate
+		found, fix string // found is empty for no row
+		note       bool
+	}{
+		"nothing":             {[]*pb.NodeRecord{member("node-a", 1)}, api.DoctorsUpdate{}, "", "", false},
+		"one below the level": {[]*pb.NodeRecord{member("node-a", 0)}, failed, "older release on node-a", "update node-a", false},
+		"those off as well": {[]*pb.NodeRecord{member("node-a", 0), member("node-c", 0), member("node-b", 0), member("node-d", 0)}, api.DoctorsUpdate{},
+			"older release on node-a, node-c, node-b, node-d", "update node-a, node-b; turn on or remove node-c, node-d", false},
+		"a failed update":              {[]*pb.NodeRecord{member("node-a", 1)}, failed, "update to " + failed.Stopped, "update again", false},
+		"one that holds back":          {[]*pb.NodeRecord{member("node-c", 1)}, api.DoctorsUpdate{}, "older release on node-c", "turn on or remove node-c", false},
+		"one that is being updated":    {[]*pb.NodeRecord{member("node-a", 1)}, api.DoctorsUpdate{Running: true}, "older release on node-a", "update node-a", true},
+		"stopped by hand":              {[]*pb.NodeRecord{member("node-a", 2)}, byHand, "update to " + byHand.Stopped, "update again", true},
+		"by hand, one that holds back": {[]*pb.NodeRecord{member("node-a", 1)}, byHand, "older release on node-a", "update node-a", false},
+	} {
+		build := uint32(2)
+		if name == "nothing" || name == "a failed update" {
+			build = 1
+		}
+		got := releasesCheckOf(tc.nodes, on, 1, build, tc.last)
+		want := doctor.Check{Name: "Releases", Found: tc.found, Fix: tc.fix, Note: tc.note, Contained: true}
+		if (got == nil) != (tc.found == "") || got != nil && !got.Equal(want) {
+			t.Errorf("%s: %+v, want %+v", name, got, want)
+		}
 	}
 }
 

@@ -92,8 +92,62 @@ func TestUpdateWords(t *testing.T) {
 	}
 	c.check()
 	c.wantSays("v0.2.0 installed, but for node-d (off)") // it updates as it returns
+	c.releases.releases["v0.2.1"] = release.Manifest{Version: "v0.2.1", Oldest: "v0.1.0", DataLevel: 1}
+	c.releases.newest = "v0.2.1"
+	c.check()
+	c.wantSays("v0.2.0 installed, but for node-d (off); v0.2.1 available", "offer v0.2.1")
+	c.releases.newest = "v0.2.0"
+	c.check()
 	c.on("node-d", "v0.2.0")
 	c.step()
+	c.wantSays("")
+}
+
+// One who asks is told how things stand though there is nothing to show; and a
+// check that failed is something to show.
+func TestUpdateStanding(t *testing.T) {
+	c := newUpdateCluster(t)
+	c.step()
+	want := func(standing, found string) {
+		t.Helper()
+		if st := c.statusFor(false); st.GetStanding() != standing || st.GetFound() != found {
+			t.Errorf("the status stands at %q, and found %q, want %q and %q", st.GetStanding(), st.GetFound(), standing, found)
+		}
+	}
+	fail := func() {
+		t.Helper()
+		c.releases.err = release.ErrUnreachable
+		_, err := updatesService{c.updates}.Check(t.Context(), &pb.UpdatesServiceCheckRequest{})
+		wantCode(t, "Check with no way there", err, connect.CodeUnavailable, "can't reach the releases")
+		c.releases.err = nil
+	}
+	const failed = "update check failed: can't reach the releases"
+	want("no recent check for updates", "")
+	fail()
+	want(failed, failed)
+	c.wantSays(failed)
+	c.check()
+	want("v0.2.0 available", "v0.2.0 available")
+	fail()
+	want("v0.2.0 available; "+failed, "v0.2.0 available; "+failed)
+	c.start("")
+	if got := c.statusFor(false).GetUpdate().GetSummary(); got != "v0.2.0 installing" {
+		t.Errorf("the update that runs says %q", got)
+	}
+	for name := range c.ids {
+		c.on(name, "v0.2.0")
+	}
+	for range 5 {
+		c.step()
+	}
+	c.wantStatus("DONE: node-a DONE, node-b DONE, node-c DONE, node-d DONE")
+	fail()
+	want(failed, failed)
+	c.check()
+	want("v0.2.0 installed; up to date", "")
+	c.wantSays("")
+	c.anotherLeads() // as once the leader is updated, last
+	want("v0.2.0 installed; no recent check for updates", "")
 	c.wantSays("")
 }
 
@@ -118,11 +172,11 @@ func TestStoppedUpdateWords(t *testing.T) {
 	c.step()
 	c.releases.newest = "v0.3.0"
 	c.check()
-	c.wantSays("v0.2.0 stopped: node-c: disk full", "offer v0.2.0")
+	c.wantSays("v0.2.0 stopped: node-c: disk full; v0.3.0 available", "offer v0.2.0")
 	c.releases.releases["v0.2.1"] = release.Manifest{Version: "v0.2.1", Oldest: "v0.1.0", DataLevel: 1}
 	c.releases.newest = "v0.2.1"
 	c.check()
-	c.wantSays("v0.2.0 stopped: node-c: disk full", "offer v0.2.1")
+	c.wantSays("v0.2.0 stopped: node-c: disk full; v0.2.1 available", "offer v0.2.1")
 
 	// Updated by hand instead: nothing is left to say of it.
 	c.anotherLeads()
@@ -157,23 +211,27 @@ func TestUpdateBlockedWords(t *testing.T) {
 	c.wantSays("v0.2.0 available", "blocked: update node-d first")
 }
 
-// StoppedUpdate is what the Doctor says.
-func TestStoppedUpdate(t *testing.T) {
+// What the Doctor is told of the last update.
+func TestUpdateForDoctor(t *testing.T) {
 	c := newUpdateCluster(t)
 	c.step()
-	want := func(says string, running bool) {
+	want := func(want DoctorsUpdate) {
 		t.Helper()
-		gotRunning, got, err := DoctorsUpdate(c.fakeNode, c.st)
-		if got != says || gotRunning != running || err != nil {
-			t.Errorf("DoctorsUpdate = %v, %q, %v, want %v, %q", gotRunning, got, err, running, says)
+		if got, err := UpdateForDoctor(c.fakeNode, c.st); got != want || err != nil {
+			t.Errorf("UpdateForDoctor = %+v, %v, want %+v", got, err, want)
 		}
 	}
-	want("", false)
+	want(DoctorsUpdate{})
 	c.start("")
-	want("", true)
+	want(DoctorsUpdate{Running: true})
 	c.install = refused(connect.CodeAborted, "disk full")
 	c.step()
-	want("v0.2.0 stopped: node-c: disk full", false)
+	c.check()
+	want(DoctorsUpdate{Stopped: "v0.2.0 stopped: node-c: disk full"})
+	c.install = goesWell
+	c.start("")
+	c.stop()
+	want(DoctorsUpdate{Stopped: "v0.2.0 stopped by hand", ByHand: true})
 }
 
 // A Read token is told how things stand, and offered nothing; a Write token,

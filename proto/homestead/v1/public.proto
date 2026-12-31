@@ -1997,9 +1997,9 @@ message UpdateStatus {
   string check_error = 3; // why it found none then, in a few words; newest is what it found before, if it did
   bool available = 4; // newest is later than what some member runs, and no update to it runs, was stopped, or waits for a node that is off
   Update update = 5; // the last that was started; unset if none was
-  // What there is to say of it all, on one line, as "v0.2.0 available", "v0.2.0
-  // installing", "v0.2.0 stopped: node-c: disk full" or "v0.2.0 installed, but
-  // for node-d (off)"; empty when every node runs the newest release known.
+  // What a person should see of it all, on one line: update's summary, unless
+  // it is done everywhere, and found, as "v0.2.0 installed, but for node-d
+  // (off); v0.2.1 available". Empty when there is nothing to do or to wait for.
   string summary = 6;
   // The release that a Start would update the cluster to now: the newest, or
   // that of an update that was stopped. Empty when there is none, while an
@@ -2008,6 +2008,13 @@ message UpdateStatus {
   string offer = 7;
   string blocked = 8; // why there is no offer though there is a release for one, as "update node-b first"; empty for a caller that may only read
   bool can_stop = 9; // an update runs, and the caller may stop it
+  // What the last look found that a person should see, as "v0.2.0 available" or
+  // "update check failed: can't reach the releases", or both; may be empty.
+  string found = 10;
+  // How things stand, on one line, and never empty: summary, or, when that is
+  // empty, what there is to say to one who asks, as "v0.2.0 installed; no
+  // recent check for updates" or "up to date".
+  string standing = 11;
 }
 
 // Update is the update of the cluster to one release. One that was stopped is
@@ -2018,6 +2025,10 @@ message Update {
   string detail = 3; // why it is STOPPED, or which nodes a DONE one waits for, in a few words; empty otherwise
   google.protobuf.Timestamp started = 4;
   repeated UpdateNode nodes = 5; // in the order of NodesService.List
+  // How it stands, on one line, as "v0.2.0 installing", "v0.2.0 stopped:
+  // node-c: disk full", "v0.2.0 installed, but for node-d (off)" or "v0.2.0
+  // installed".
+  string summary = 6;
 }
 
 // UpdateNode is one node's part of an Update.

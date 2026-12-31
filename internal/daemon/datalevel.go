@@ -150,55 +150,82 @@ func (c *Core) checkReleases(s *store.Store) error {
 	if err != nil {
 		return err
 	}
-	updating, stopped, err := api.DoctorsUpdate(apiNode{Core: c, holds: true}, s)
+	last, err := api.UpdateForDoctor(apiNode{Core: c, holds: true}, s)
 	if err != nil {
 		return err
 	}
-	c.releases.Store(releasesCheckOf(nodes, level, c.cfg.DataLevel, updating, stopped))
+	on := map[string]bool{c.id.ID.String(): true}
+	for _, p := range c.table.Connected() {
+		on[p.From.String()] = true
+	}
+	c.releases.Store(releasesCheckOf(nodes, on, level, c.cfg.DataLevel, last))
 	return nil
 }
 
 // releasesCheckOf returns the Doctor's Releases check of nodes, a cluster's
-// node records, at data level level, on a leader whose build understands
-// build, or nil if there is nothing to change. It is one line, of the first of
-// these that holds:
+// node records, of which those in on, by ID, are connected, at data level
+// level, on a leader whose build understands build; or nil if there is nothing
+// to say. last is the last update. It is one line, of the first of these that
+// holds:
 //   - an APPROVED member's build is below the cluster's level: it takes part in
 //     nothing until it is updated;
-//   - the last update stopped before every member was on its release: stopped is
-//     then what there is to say of it (api.DoctorsUpdate);
+//   - the last update failed, before every member was on its release;
 //   - a member's build is below this one's level: it holds back what this
 //     release adds, even while it is off, until it is updated or removed. While
-//     an update runs, as updating says, that is a note.
+//     an update runs, that is a note;
+//   - the last update was stopped by hand before every member was on its
+//     release: a note, as a person chose it.
 //
 // The check is contained: this node runs its containers all the same.
-func releasesCheckOf(nodes []*pb.NodeRecord, level, build uint32, updating bool, stopped string) *doctor.Check {
-	var behind, holding []string
+func releasesCheckOf(nodes []*pb.NodeRecord, on map[string]bool, level, build uint32, last api.DoctorsUpdate) *doctor.Check {
+	var behind, holding []*pb.NodeRecord
 	for _, n := range nodes {
 		switch {
 		case n.GetState() != pb.NodeState_NODE_STATE_APPROVED:
 		case n.GetDataLevel() < level:
-			behind = append(behind, n.GetName())
+			behind = append(behind, n)
 		case n.GetDataLevel() < build:
-			holding = append(holding, n.GetName())
+			holding = append(holding, n)
 		}
 	}
-	check := &doctor.Check{Name: "Releases", Contained: true}
-	older := func(names []string) *doctor.Check {
-		listed := strings.Join(names, ", ")
-		check.Found, check.Fix = "older release on "+listed, "update "+listed
-		return check
+	row := func(found, fix string, note bool) *doctor.Check {
+		return &doctor.Check{Name: "Releases", Found: found, Fix: fix, Note: note, Contained: true}
 	}
 	switch {
 	case len(behind) > 0:
-		return older(behind)
-	case stopped != "":
-		check.Found, check.Fix = "update to "+stopped, "update again"
-		return check
+		found, fix := olderReleases(behind, on)
+		return row(found, fix, false)
+	case last.Stopped != "" && !last.ByHand:
+		return row("update to "+last.Stopped, "update again", false)
 	case len(holding) > 0:
-		check.Note = updating
-		return older(holding)
+		found, fix := olderReleases(holding, on)
+		return row(found, fix, last.Running)
+	case last.Stopped != "":
+		return row("update to "+last.Stopped, "update again", true)
 	}
 	return nil
+}
+
+// olderReleases is what the Doctor finds of nodes, which are on an older
+// release, and what to do: update those in on, by ID, and turn on or remove
+// the others.
+func olderReleases(nodes []*pb.NodeRecord, on map[string]bool) (found, fix string) {
+	var all, update, off, fixes []string
+	for _, n := range nodes {
+		all = append(all, n.GetName())
+		if on[n.GetId()] {
+			update = append(update, n.GetName())
+		} else {
+			off = append(off, n.GetName())
+		}
+	}
+	if len(update) > 0 {
+		fixes = append(fixes, "update "+strings.Join(update, ", "))
+	}
+	if len(off) > 0 {
+		fixes = append(fixes, "turn on or remove "+strings.Join(off, ", "))
+	}
+	return "older release on " + strings.Join(all, ", "), strings.Join(fixes, "; ")
 }
 
 // releasesCheck returns the Releases check this node made as it led, and

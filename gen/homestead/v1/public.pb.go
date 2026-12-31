@@ -10681,17 +10681,24 @@ type UpdateStatus struct {
 	CheckError string                 `protobuf:"bytes,3,opt,name=check_error,json=checkError,proto3" json:"check_error,omitempty"` // why it found none then, in a few words; newest is what it found before, if it did
 	Available  bool                   `protobuf:"varint,4,opt,name=available,proto3" json:"available,omitempty"`                    // newest is later than what some member runs, and no update to it runs, was stopped, or waits for a node that is off
 	Update     *Update                `protobuf:"bytes,5,opt,name=update,proto3" json:"update,omitempty"`                           // the last that was started; unset if none was
-	// What there is to say of it all, on one line, as "v0.2.0 available", "v0.2.0
-	// installing", "v0.2.0 stopped: node-c: disk full" or "v0.2.0 installed, but
-	// for node-d (off)"; empty when every node runs the newest release known.
+	// What a person should see of it all, on one line: update's summary, unless
+	// it is done everywhere, and found, as "v0.2.0 installed, but for node-d
+	// (off); v0.2.1 available". Empty when there is nothing to do or to wait for.
 	Summary string `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"`
 	// The release that a Start would update the cluster to now: the newest, or
 	// that of an update that was stopped. Empty when there is none, while an
 	// update runs, when a Start would be refused, for blocked, and for a caller
 	// that may only read.
-	Offer         string `protobuf:"bytes,7,opt,name=offer,proto3" json:"offer,omitempty"`
-	Blocked       string `protobuf:"bytes,8,opt,name=blocked,proto3" json:"blocked,omitempty"`                 // why there is no offer though there is a release for one, as "update node-b first"; empty for a caller that may only read
-	CanStop       bool   `protobuf:"varint,9,opt,name=can_stop,json=canStop,proto3" json:"can_stop,omitempty"` // an update runs, and the caller may stop it
+	Offer   string `protobuf:"bytes,7,opt,name=offer,proto3" json:"offer,omitempty"`
+	Blocked string `protobuf:"bytes,8,opt,name=blocked,proto3" json:"blocked,omitempty"`                 // why there is no offer though there is a release for one, as "update node-b first"; empty for a caller that may only read
+	CanStop bool   `protobuf:"varint,9,opt,name=can_stop,json=canStop,proto3" json:"can_stop,omitempty"` // an update runs, and the caller may stop it
+	// What the last look found that a person should see, as "v0.2.0 available" or
+	// "update check failed: can't reach the releases", or both; may be empty.
+	Found string `protobuf:"bytes,10,opt,name=found,proto3" json:"found,omitempty"`
+	// How things stand, on one line, and never empty: summary, or, when that is
+	// empty, what there is to say to one who asks, as "v0.2.0 installed; no
+	// recent check for updates" or "up to date".
+	Standing      string `protobuf:"bytes,11,opt,name=standing,proto3" json:"standing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10789,15 +10796,33 @@ func (x *UpdateStatus) GetCanStop() bool {
 	return false
 }
 
+func (x *UpdateStatus) GetFound() string {
+	if x != nil {
+		return x.Found
+	}
+	return ""
+}
+
+func (x *UpdateStatus) GetStanding() string {
+	if x != nil {
+		return x.Standing
+	}
+	return ""
+}
+
 // Update is the update of the cluster to one release. One that was stopped is
 // DONE once every node is well on the release all the same.
 type Update struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
-	State         UpdateState            `protobuf:"varint,2,opt,name=state,proto3,enum=homestead.v1.UpdateState" json:"state,omitempty"`
-	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"` // why it is STOPPED, or which nodes a DONE one waits for, in a few words; empty otherwise
-	Started       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
-	Nodes         []*UpdateNode          `protobuf:"bytes,5,rep,name=nodes,proto3" json:"nodes,omitempty"` // in the order of NodesService.List
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Version string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
+	State   UpdateState            `protobuf:"varint,2,opt,name=state,proto3,enum=homestead.v1.UpdateState" json:"state,omitempty"`
+	Detail  string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"` // why it is STOPPED, or which nodes a DONE one waits for, in a few words; empty otherwise
+	Started *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
+	Nodes   []*UpdateNode          `protobuf:"bytes,5,rep,name=nodes,proto3" json:"nodes,omitempty"` // in the order of NodesService.List
+	// How it stands, on one line, as "v0.2.0 installing", "v0.2.0 stopped:
+	// node-c: disk full", "v0.2.0 installed, but for node-d (off)" or "v0.2.0
+	// installed".
+	Summary       string `protobuf:"bytes,6,opt,name=summary,proto3" json:"summary,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10865,6 +10890,13 @@ func (x *Update) GetNodes() []*UpdateNode {
 		return x.Nodes
 	}
 	return nil
+}
+
+func (x *Update) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
 }
 
 // UpdateNode is one node's part of an Update.
@@ -11967,7 +11999,7 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\x15JobsServiceRunRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\"=\n" +
 	"\x16JobsServiceRunResponse\x12#\n" +
-	"\x03job\x18\x01 \x01(\v2\x11.homestead.v1.JobR\x03job\"\xae\x02\n" +
+	"\x03job\x18\x01 \x01(\v2\x11.homestead.v1.JobR\x03job\"\xe0\x02\n" +
 	"\fUpdateStatus\x12\x16\n" +
 	"\x06newest\x18\x01 \x01(\tR\x06newest\x124\n" +
 	"\achecked\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\achecked\x12\x1f\n" +
@@ -11978,13 +12010,17 @@ const file_homestead_v1_public_proto_rawDesc = "" +
 	"\asummary\x18\x06 \x01(\tR\asummary\x12\x14\n" +
 	"\x05offer\x18\a \x01(\tR\x05offer\x12\x18\n" +
 	"\ablocked\x18\b \x01(\tR\ablocked\x12\x19\n" +
-	"\bcan_stop\x18\t \x01(\bR\acanStop\"\xd1\x01\n" +
+	"\bcan_stop\x18\t \x01(\bR\acanStop\x12\x14\n" +
+	"\x05found\x18\n" +
+	" \x01(\tR\x05found\x12\x1a\n" +
+	"\bstanding\x18\v \x01(\tR\bstanding\"\xeb\x01\n" +
 	"\x06Update\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12/\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x19.homestead.v1.UpdateStateR\x05state\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail\x124\n" +
 	"\astarted\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x12.\n" +
-	"\x05nodes\x18\x05 \x03(\v2\x18.homestead.v1.UpdateNodeR\x05nodes\"\xba\x01\n" +
+	"\x05nodes\x18\x05 \x03(\v2\x18.homestead.v1.UpdateNodeR\x05nodes\x12\x18\n" +
+	"\asummary\x18\x06 \x01(\tR\asummary\"\xba\x01\n" +
 	"\n" +
 	"UpdateNode\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +

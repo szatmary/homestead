@@ -18,7 +18,7 @@ import (
 
 // What is said of updates of Homestead: the answers of UpdatesService, whose
 // words the page, the commands and the assistants' tools show as they are; the
-// details of the jobs that call it; and what the Doctor reads (DoctorsUpdate).
+// details of the jobs that call it; and what the Doctor reads (UpdateForDoctor).
 
 // status is what UpdatesService answers a caller who may start and stop
 // updates, or, unless mayWrite, only read of them.
@@ -44,10 +44,8 @@ func (u *Updates) status(mayWrite bool) (*pb.UpdateStatus, error) {
 		status.Update = all.statusOf(rec)
 	}
 	status.Available = all.behind(newest.Version) && !covers(rec, status.GetUpdate(), newest.Version)
-	status.Summary = summaryOf(status.GetUpdate())
-	if status.Summary == "" && status.Available {
-		status.Summary = newest.Version + " available"
-	}
+	status.Found = foundOf(status)
+	status.Summary, status.Standing = summaryOf(status), standingOf(status)
 	if !mayWrite {
 		return status, nil
 	}
@@ -164,12 +162,12 @@ func (all machines) statusOf(rec *pb.UpdateRecord) *pb.Update {
 	if rec.GetState() == pb.UpdateState_UPDATE_STATE_DONE && len(off) > 0 {
 		update.Detail = "but for " + strings.Join(off, ", ") + " (off)"
 	}
+	update.Summary = updateSummary(update)
 	return update
 }
 
-// summaryOf is what there is to say of update, nil if there was none, on one
-// line; "" once it is done everywhere.
-func summaryOf(update *pb.Update) string {
+// updateSummary says how update stands, on one line.
+func updateSummary(update *pb.Update) string {
 	switch v, detail := update.GetVersion(), update.GetDetail(); {
 	case update.GetState() == pb.UpdateState_UPDATE_STATE_RUNNING:
 		return v + " installing"
@@ -179,39 +177,93 @@ func summaryOf(update *pb.Update) string {
 		return v + " stopped: " + detail
 	case detail != "":
 		return v + " installed, " + detail
+	default:
+		return v + " installed"
 	}
-	return ""
 }
 
-// DoctorsUpdate returns what the Doctor needs of the last update, as st and the
-// heartbeats that node, which leads, hears have it: whether it runs, and, if it
-// was stopped before each node was updated, what there is to say of it, on one
-// line.
-func DoctorsUpdate(node Node, st *store.Store) (running bool, stopped string, err error) {
+// foundOf is what the last look found that a person should see.
+func foundOf(status *pb.UpdateStatus) string {
+	var says []string
+	if status.GetAvailable() {
+		says = append(says, status.GetNewest()+" available")
+	}
+	if status.GetCheckError() != "" {
+		says = append(says, "update check failed: "+status.GetCheckError())
+	}
+	return inOneLine(says...)
+}
+
+// summaryOf is what a person should see of the last update and of what was
+// found; "" if the one is done everywhere, and the other is nothing.
+func summaryOf(status *pb.UpdateStatus) string {
+	update := status.GetUpdate()
+	if doneEverywhere(update) {
+		return status.GetFound()
+	}
+	return inOneLine(update.GetSummary(), status.GetFound())
+}
+
+// doneEverywhere reports whether update is done, with no node that is off left
+// to wait for.
+func doneEverywhere(update *pb.Update) bool {
+	return update.GetState() == pb.UpdateState_UPDATE_STATE_DONE && update.GetDetail() == ""
+}
+
+// standingOf is how things stand, for one who asks: there is always something
+// to say.
+func standingOf(status *pb.UpdateStatus) string {
+	if says := summaryOf(status); says != "" {
+		return says
+	}
+	checked := "no recent check for updates"
+	if status.GetNewest() != "" {
+		checked = upToDate
+	}
+	return inOneLine(status.GetUpdate().GetSummary(), checked)
+}
+
+// inOneLine joins those of says that aren't empty.
+func inOneLine(says ...string) string {
+	return strings.Join(slices.DeleteFunc(says, func(s string) bool { return s == "" }), "; ")
+}
+
+// DoctorsUpdate is what the Doctor needs of the last update.
+type DoctorsUpdate struct {
+	Running bool
+	// Stopped is what there is to say of one that was stopped before each node
+	// was updated, on one line.
+	Stopped string
+	ByHand  bool // Stop stopped it, not a failure
+}
+
+// UpdateForDoctor returns the last update as st and the heartbeats that node,
+// which leads, hears have it.
+func UpdateForDoctor(node Node, st *store.Store) (DoctorsUpdate, error) {
 	rec, ok, err := records.Update(st)
 	if err != nil || !ok {
-		return false, "", err
+		return DoctorsUpdate{}, err
 	}
 	all, err := machinesOf(node, st)
 	if err != nil {
-		return false, "", err
+		return DoctorsUpdate{}, err
 	}
 	update := all.statusOf(rec)
-	if update.GetState() == pb.UpdateState_UPDATE_STATE_STOPPED {
-		stopped = summaryOf(update)
+	switch update.GetState() {
+	case pb.UpdateState_UPDATE_STATE_RUNNING:
+		return DoctorsUpdate{Running: true}, nil
+	case pb.UpdateState_UPDATE_STATE_STOPPED:
+		return DoctorsUpdate{Stopped: update.GetSummary(), ByHand: update.GetDetail() == byHand}, nil
 	}
-	return update.GetState() == pb.UpdateState_UPDATE_STATE_RUNNING, stopped, nil
+	return DoctorsUpdate{}, nil
 }
 
-// upToDate is the detail of a job that found nothing to update.
+// upToDate is said when there is nothing to update.
 const upToDate = "up to date"
 
 // updateCheckDetail is the one-line detail of a job's Check.
 func updateCheckDetail(res proto.Message) string {
-	if says := res.(*pb.UpdatesServiceCheckResponse).GetStatus().GetSummary(); says != "" {
-		return says
-	}
-	return upToDate
+	return res.(*pb.UpdatesServiceCheckResponse).GetStatus().GetStanding()
 }
 
 // updateStartDetail is the one-line detail of a job's Start.
