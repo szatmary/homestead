@@ -2,6 +2,7 @@ package membership
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"iter"
 	"maps"
@@ -16,6 +17,7 @@ import (
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -31,8 +33,12 @@ type Peer struct {
 	// skewLimit from LastSeen, or MarkSkewed marked the peer since.
 	Skewed bool
 	// Behind says the peer's build is below the cluster's data level
-	// (SetClusterLevel), so it can't take the cluster's records.
+	// (SetClusterLevel), or the one the table presumes (PresumeLevel), so
+	// it can't take the cluster's records.
 	Behind bool
+	// inStep is of a peer that is Behind: the latest of its heartbeats that
+	// arrived while it wasn't (LastInStep).
+	inStep sighting
 	// Rank is the peer's rank when Ranked, and the zero Rank otherwise:
 	// rank.New of the priority that the member view records for the peer,
 	// the Tier of its heartbeat, and its UUID. A peer that the member view
@@ -40,6 +46,29 @@ type Peer struct {
 	// what its heartbeat says of Eligible counts for nothing.
 	Rank   rank.Rank
 	Ranked bool
+}
+
+// sighting is what LastInStep returns of a heartbeat: when it arrived, and the
+// Mirrors it carried.
+type sighting struct {
+	at      time.Time
+	mirrors []MirrorPosition
+}
+
+// OutOfStep reports whether p is Ranked and Behind: it holds a store, but
+// neither follows the cluster's leader nor exchanges records with the
+// cluster, as if the network were split between them, though its heartbeats
+// arrive. A worker holds no store, and is never out of step.
+func (p Peer) OutOfStep() bool { return p.Ranked && p.Behind }
+
+// LastInStep returns when p's latest heartbeat arrived, and the Mirrors it
+// carried, or, while p is OutOfStep, those of the latest that arrived before
+// it was: the zero time if there is none.
+func (p Peer) LastInStep() (at time.Time, mirrors []MirrorPosition) {
+	if p.OutOfStep() {
+		return p.inStep.at, p.inStep.mirrors
+	}
+	return p.LastSeen, p.Mirrors
 }
 
 // ServicesSilent returns how long p's services have gone without answering
@@ -84,8 +113,12 @@ type Table struct {
 	peers     map[uuid.UUID]*entry
 	forgotten map[uuid.UUID]bool // every node Forget was called for
 	level     uint32             // the cluster's data level (SetClusterLevel)
-	changed   signal             // see OnChange
-	addrs     signal             // fires when KnownAddrs changes
+	// presumed is a data level the cluster may be at (PresumeLevel), 0 for
+	// none, until presumedUntil, which is zero while the Runner doesn't run.
+	presumed      uint32
+	presumedUntil time.Time
+	changed       signal // see OnChange
+	addrs         signal // fires when KnownAddrs changes
 }
 
 // entry is one peer in the table.
@@ -100,6 +133,7 @@ type entry struct {
 	hb       Heartbeat
 	lastSeen time.Time
 	skewed   bool
+	inStep   sighting // as Peer.inStep, but kept for every peer
 	// up says OnChange last reported the peer connected: Observe sets it,
 	// and sweep clears it, firing OnChange, once the peer is down.
 	up bool
@@ -137,7 +171,11 @@ func (e *entry) peer(level uint32) Peer {
 	hb.Devices = slices.Clone(hb.Devices)
 	hb.Shares = slices.Clone(hb.Shares)
 	hb.Mirrors = slices.Clone(hb.Mirrors)
-	return Peer{Heartbeat: hb, LastSeen: e.lastSeen, Skewed: e.skewed, Behind: e.behind(level)}
+	p := Peer{Heartbeat: hb, LastSeen: e.lastSeen, Skewed: e.skewed, Behind: e.behind(level)}
+	if p.Behind {
+		p.inStep = sighting{at: e.inStep.at, mirrors: slices.Clone(e.inStep.mirrors)}
+	}
+	return p
 }
 
 // NewTable returns an empty table for node self, whose clock is c. member is
@@ -208,6 +246,9 @@ func (t *Table) observe(hb Heartbeat, calledAddr string) {
 	e.hb, e.lastSeen = hb, now
 	e.skewed = hb.Resyncing || hb.Wall.Sub(now).Abs() > skewLimit
 	e.seen, e.up = true, true
+	if !e.behind(t.levelNow()) {
+		e.inStep = sighting{at: now, mirrors: hb.Mirrors}
+	}
 	if calledAddr != "" && calledAddr == e.addr {
 		e.answered = now
 	}
@@ -311,7 +352,7 @@ func (t *Table) Connected() []Peer {
 // connected returns the peers heard from within DownAfter, in order of UUID,
 // with no rank.
 func (t *Table) connected() []Peer {
-	return collect(t, func(_ uuid.UUID, e *entry) Peer { return e.peer(t.level) }, func(p Peer) uuid.UUID { return p.From })
+	return collect(t, func(_ uuid.UUID, e *entry) Peer { return e.peer(t.levelNow()) }, func(p Peer) uuid.UUID { return p.From })
 }
 
 // collect returns what view takes from the entry of each connected peer of t,
@@ -353,7 +394,7 @@ func (t *Table) heard(id uuid.UUID) (Peer, bool) {
 	if e == nil || !e.seen {
 		return Peer{}, false
 	}
-	return e.peer(t.level), true
+	return e.peer(t.levelNow()), true
 }
 
 // DeviceListings returns the devices that count of each of nodes, in order
@@ -439,14 +480,65 @@ func (t *Table) SetClusterLevel(level uint32) {
 	t.changed.fire()
 }
 
-// Behind reports whether node id's latest heartbeat, connected or not, says
-// that its build is below the cluster's data level. A node the table has no
-// heartbeat from is not.
-func (t *Table) Behind(id uuid.UUID) bool {
+// PresumeLevel has the table take the cluster for one at data level level,
+// this node's build's, until the Runner has run for DownAfter, by when every
+// member that this node reaches has been heard: a peer below level is Behind
+// meanwhile. The node may have been off as the level rose, and the first peer
+// it hears may be a machine set back to an older release, which knows of no
+// level: the node must not follow it, or take its records, before the others
+// say what the level is. In a cluster that is still being updated, whose level
+// is lower, the node just waits as long to follow a leader on an older release.
+func (t *Table) PresumeLevel(level uint32) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	e := t.peers[id]
-	return e != nil && e.behind(t.level)
+	t.presumed, t.presumedUntil = level, time.Time{}
+	t.changed.fire()
+}
+
+// listen starts the time that the level PresumeLevel was given holds for, as
+// the Runner starts.
+func (t *Table) listen() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.presumedUntil = t.clock.Now().Add(DownAfter)
+}
+
+// levelNow returns the data level that a peer below is Behind: the
+// cluster's, or the one the table presumes, if that is higher. t.mu must be
+// held.
+func (t *Table) levelNow() uint32 { return max(t.level, t.presumed) }
+
+// clusterLevel returns the cluster's data level as the table was last told.
+func (t *Table) clusterLevel() uint32 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.level
+}
+
+// ErrLevelUnknown means that this node can't tell yet whether a peer's build is
+// below the cluster's data level: it has no heartbeat from the peer, or has
+// just started (PresumeLevel).
+var ErrLevelUnknown = errors.New("not all members heard yet: try again in a moment")
+
+// CheckLevel returns nil if node id's build is not below the cluster's data
+// level, nor the one the table presumes, as its latest heartbeat says,
+// connected or not. One below the cluster's is records.ErrOlderRelease, and
+// one below the presumed alone ErrLevelUnknown. So is a node the table has no
+// heartbeat from, unless both levels are 0, which no build is below.
+func (t *Table) CheckLevel(id uuid.UUID) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	switch e := t.peers[id]; {
+	case t.levelNow() == 0:
+		return nil
+	case e == nil || !e.seen:
+		return ErrLevelUnknown
+	case e.behind(t.level):
+		return records.ErrOlderRelease
+	case e.behind(t.levelNow()):
+		return ErrLevelUnknown
+	}
+	return nil
 }
 
 // DataLevels returns the data level each connected peer reports.
@@ -481,7 +573,8 @@ func (t *Table) KnownAddrs() []PeerAddr {
 // OnChange returns a channel that is closed at the table's next change. A
 // change is anything that alters which peers are connected, a connected peer's
 // Tier, Eligible, Leader, Skewed or DataLevel, or the set of SkewedPairs; and
-// Forget of a node the table holds, MarkSkewed, and a new SetClusterLevel. A
+// Forget of a node the table holds, MarkSkewed, a new SetClusterLevel, and the
+// start and the end of a presumed level (PresumeLevel). A
 // heartbeat that changes only Wall, LastSeen, Peers, or its Report's other
 // fields, as Usage, Checks or Mirrors, is no change, nor is one whose
 // SkewedPeers leave the set of SkewedPairs as it was. Nor is a change of the
@@ -506,19 +599,24 @@ func (t *Table) AddrsChanged() <-chan struct{} {
 }
 
 // sweep fires OnChange if a peer has gone down since OnChange last reported
-// it connected.
+// it connected, and ends a presumed level whose time is over, firing OnChange
+// too.
 func (t *Table) sweep() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.clock.Now()
-	down := false
+	changed := false
+	if t.presumed != 0 && !t.presumedUntil.IsZero() && !now.Before(t.presumedUntil) {
+		t.presumed = 0
+		changed = true
+	}
 	for _, e := range t.peers {
 		if e.up && !e.connected(now) {
 			e.up = false
-			down = true
+			changed = true
 		}
 	}
-	if down {
+	if changed {
 		t.changed.fire()
 	}
 }
@@ -614,7 +712,7 @@ type choice struct {
 // sends or answers, so they copy none of what a peer reports.
 func (t *Table) choices() iter.Seq[Peer] {
 	seen := collect(t, func(id uuid.UUID, e *entry) choice {
-		return choice{id: id, tier: e.hb.Tier, eligible: e.hb.Eligible, skewed: e.skewed, behind: e.behind(t.level)}
+		return choice{id: id, tier: e.hb.Tier, eligible: e.hb.Eligible, skewed: e.skewed, behind: e.behind(t.levelNow())}
 	}, func(c choice) uuid.UUID { return c.id })
 	return func(yield func(Peer) bool) {
 		for _, c := range seen {

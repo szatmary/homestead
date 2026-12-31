@@ -278,7 +278,7 @@ func TestHeartbeatsWaitForTheFirstDeviceRead(t *testing.T) {
 		}
 		var sent atomic.Int32
 		clients := func(string) pbconnect.PeerServiceClient { return countingPeer{sent: &sent} }
-		runner := membership.NewRunner(core.Table(), fake, 7443, clients, core.heartbeatStatus, slog.New(slog.DiscardHandler))
+		runner := membership.NewRunner(core.Table(), fake, 7443, clients, core.heartbeatStatus, core.hearLevel, slog.New(slog.DiscardHandler))
 		core.setUsage(nodeinfo.Sample{Usage: nodeinfo.Usage{At: start}})
 
 		startTask(t, "sendHeartbeats", func(ctx context.Context) error { return core.sendHeartbeats(ctx, runner) })

@@ -1,6 +1,7 @@
 package membership
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/workload"
 )
 
@@ -219,8 +221,8 @@ func TestPeerBehindTheClusterLevelNeitherLeadsNorReplicates(t *testing.T) {
 	old.Leader = a
 	tb.Observe(heartbeat(a, old, clk.Now()))
 	wantLeader(t, tb, me, a) // at level 0, every release's
-	if tb.Behind(a) {
-		t.Error("a is behind a cluster at level 0")
+	if err := tb.CheckLevel(a); err != nil {
+		t.Errorf("a, in a cluster at level 0: %v", err)
 	}
 
 	changed := tb.OnChange()
@@ -232,16 +234,16 @@ func TestPeerBehindTheClusterLevelNeitherLeadsNorReplicates(t *testing.T) {
 	if got := tb.StorePeers(); len(got) != 0 {
 		t.Errorf("StorePeers = %v, want none: a is behind", got)
 	}
-	if p, _ := tb.Peer(a); !p.Behind || !tb.Behind(a) {
+	if p, _ := tb.Peer(a); !p.OutOfStep() || !errors.Is(tb.CheckLevel(a), records.ErrOlderRelease) {
 		t.Error("a is not behind a cluster at level 1")
 	}
-	if tb.Behind(b) {
-		t.Error("b, never heard from, is behind")
+	if err := tb.CheckLevel(b); !errors.Is(err, ErrLevelUnknown) {
+		t.Errorf("b, never heard from: %v, want ErrLevelUnknown", err)
 	}
 
 	changed = tb.OnChange()
 	tb.SetClusterLevel(0) // as a store made anew says
-	if closed(changed) || !tb.Behind(a) {
+	if closed(changed) || tb.CheckLevel(a) == nil {
 		t.Error("the cluster's level went down")
 	}
 
@@ -250,6 +252,90 @@ func TestPeerBehindTheClusterLevelNeitherLeadsNorReplicates(t *testing.T) {
 	if got := tb.StorePeers(); !slices.Equal(got, []uuid.UUID{a}) {
 		t.Errorf("StorePeers = %v, want a, which was updated", got)
 	}
+}
+
+// A table that presumes a level, as a node's that has just started does, holds
+// a peer below it back until the Runner has run for DownAfter, or a member
+// says that the cluster is at that level: it stays back then.
+func TestPresumedLevelHoldsAnOlderPeerBack(t *testing.T) {
+	for name, raised := range map[string]bool{"the cluster is still being updated": false, "the level has risen": true} {
+		t.Run(name, func(t *testing.T) {
+			clk := clock.NewFake(start)
+			tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer}).member, nodeinfo.NewHistory())
+			tb.PresumeLevel(1)
+			hear := func() { tb.Observe(heartbeat(a, report(1, true), clk.Now())) }
+			held := func(want error) {
+				t.Helper()
+				if _, ok := tb.Leader(status(avoid, 4, false)); ok || len(tb.StorePeers()) != 0 {
+					t.Error("a is followed, or kept in step with")
+				}
+				if err := tb.CheckLevel(a); !errors.Is(err, want) {
+					t.Errorf("CheckLevel = %v, want %v", err, want)
+				}
+			}
+			clk.Advance(2 * DownAfter) // the Runner waits to start
+			tb.sweep()
+			hear()
+			held(ErrLevelUnknown)
+
+			tb.listen()
+			clk.Advance(DownAfter - time.Millisecond)
+			tb.sweep()
+			hear()
+			held(ErrLevelUnknown)
+			if raised {
+				tb.SetClusterLevel(1)
+			}
+			changed := tb.OnChange()
+			clk.Advance(time.Millisecond)
+			tb.sweep()
+			if !closed(changed) {
+				t.Error("the end of the presumed level did not fire OnChange")
+			}
+			if raised {
+				held(records.ErrOlderRelease)
+				return
+			}
+			wantLeader(t, tb, status(avoid, 4, false), a)
+			if err := tb.CheckLevel(a); err != nil {
+				t.Errorf("CheckLevel = %v once the presumed level ended", err)
+			}
+		})
+	}
+}
+
+// LastInStep of a store holder that is behind is what its last heartbeat before
+// it was said, though it is heard on. A worker's is its latest.
+func TestLastInStep(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer, b: never, c: prefer}).member, nodeinfo.NewHistory())
+	tb.SetClusterLevel(1)
+	at := func(applied uint64, level uint32) Report {
+		r := atLevel(level, report(1, false))
+		r.Mirrors = []MirrorPosition{{Container: "app1", Folder: "/data", Owner: a, Generation: 1, LogNumber: 1, Applied: applied}}
+		return r
+	}
+	want := func(id uuid.UUID, seen time.Time, applied uint64) {
+		t.Helper()
+		p, _ := tb.Peer(id)
+		at, mirrors := p.LastInStep()
+		if !at.Equal(seen) || (applied == 0) != (len(mirrors) == 0) || applied != 0 && mirrors[0].Applied != applied {
+			t.Errorf("LastInStep of %s = %v, %+v, want %v, applied %d", id, at, mirrors, seen, applied)
+		}
+	}
+	for _, id := range []uuid.UUID{a, b} {
+		tb.Observe(heartbeat(id, at(5, 1), clk.Now()))
+		want(id, start, 5)
+	}
+	clk.Advance(time.Minute)
+	for _, id := range []uuid.UUID{a, b, c} {
+		tb.Observe(heartbeat(id, at(9, 0), clk.Now()))
+	}
+	want(a, start, 5)
+	want(b, clk.Now(), 9)
+	want(c, time.Time{}, 0)
+	tb.Observe(heartbeat(a, at(10, 1), clk.Now()))
+	want(a, clk.Now(), 10)
 }
 
 // DataLevels are what the connected peers report.

@@ -30,9 +30,20 @@ func (c *Core) setLevel(level uint32) error {
 	if level > c.cfg.DataLevel {
 		return fmt.Errorf("daemon: the cluster's data is at level %d, and this release of Homestead reads up to level %d: %w", level, c.cfg.DataLevel, records.ErrOlderRelease)
 	}
+	c.hearLevel(level)
+	return nil
+}
+
+// hearLevel takes in level, the cluster's data level as an approved member's
+// heartbeat reports it, which this node may not know: it was off as the level
+// rose, or is a worker whose member list comes later. Of a level above this
+// build's it takes in this build's alone, which the cluster is past as well:
+// the members then refuse this node, saying so (records.ErrOlderRelease), and
+// this node follows none that is further behind.
+func (c *Core) hearLevel(level uint32) {
+	level = min(level, c.cfg.DataLevel)
 	c.table.SetClusterLevel(level)
 	c.local.keepLevel(level)
-	return nil
 }
 
 // reloadLevel reloads the cluster's data level from the store.

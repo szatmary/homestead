@@ -281,10 +281,13 @@ func (c *Core) forgetLeading() {
 // Place takes them at now, and the IDs of the REMOVED ones (spec §5.5):
 //   - this node is connected, and blocked by the Doctor's latest checks;
 //   - a peer is connected while the Table counts it so, and blocked by the
-//     checks of its latest heartbeat;
+//     checks of its latest heartbeat. One that holds a store and is behind
+//     the cluster's data level is not, as across a network split: it never
+//     sees what it is assigned (membership.Peer.OutOfStep);
 //   - a peer that is not connected has been disconnected since its latest
-//     heartbeat arrived, or, if none has since this process started, since
-//     this node began leading (controller's ruling);
+//     heartbeat arrived that found it in step (membership.Peer.LastInStep),
+//     or, if none has since this process started, since this node began
+//     leading (controller's ruling);
 //   - a node's services have been silent as servicesSilent says.
 //
 // An approved node whose facts name no OS or CPU type is an error naming it:
@@ -318,19 +321,30 @@ func (c *Core) placementNodes(s *store.Store, now time.Time) ([]placement.Node, 
 		switch p, ok := connected[id]; {
 		case id == c.id.ID:
 			n.Connected, n.Blocked = true, blockedBy(c.latestChecks())
-		case ok:
+		case ok && !p.OutOfStep():
 			n.Connected, n.Blocked = true, blockedBy(p.Checks)
 		default:
-			since := c.leadingSince
 			if p, heard := c.table.Peer(id); heard {
-				since, n.Blocked = p.LastSeen, blockedBy(p.Checks)
+				n.Blocked = blockedBy(p.Checks)
 			}
-			n.DisconnectedFor = now.Sub(since)
+			n.DisconnectedFor = now.Sub(c.lastInStep(id, c.leadingSince))
 		}
 		n.ServicesSilentFor = c.servicesSilent(id, now)
 		nodes = append(nodes, n)
 	}
 	return nodes, removed, nil
+}
+
+// lastInStep returns when peer id was last heard in step with the cluster
+// (membership.Peer.LastInStep), or never if it hasn't been since this process
+// started.
+func (c *Core) lastInStep(id uuid.UUID, never time.Time) time.Time {
+	if p, heard := c.table.Peer(id); heard {
+		if at, _ := p.LastInStep(); !at.IsZero() {
+			return at
+		}
+	}
+	return never
 }
 
 // blockedBy returns the Doctor check among checks that blocks containers on

@@ -350,7 +350,7 @@ type testNode struct {
 func newNode(net *network, clk clock.Clock, id uuid.UUID, addr string, s Status) *testNode {
 	tb := NewTable(id, clk, everyone, nodeinfo.NewHistory())
 	log := newLogRecorder()
-	r := NewRunner(tb, clk, 7443, net.clients(id), func() Status { return s }, slog.New(log))
+	r := NewRunner(tb, clk, 7443, net.clients(id), func() Status { return s }, tb.SetClusterLevel, slog.New(log))
 	if addr != "" {
 		net.listen(addr, handlerOf(r))
 	}

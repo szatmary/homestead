@@ -21,7 +21,9 @@ service PeerService {
   // leader-eligible (priority other than NEVER); any other caller gets
   // PermissionDenied and no records. A caller whose heartbeat reports a
   // data_level below the cluster's gets FailedPrecondition, "update this
-  // machine first": it couldn't read the records. No record is sent, nor named
+  // machine first": it couldn't read the records. While the responder can't
+  // tell, as it has just started, or has no heartbeat from the caller yet, it
+  // gets Unavailable, and may try again. No record is sent, nor named
   // in a digest, whose kind needs a data level above the cluster's. A batch
   // of records is applied whole or not at all: one malformed record refuses it
   // with InvalidArgument, and one stamp too far ahead of the receiver's clock
@@ -599,6 +601,11 @@ message Heartbeat {
   // before this field. Never negative.
   google.protobuf.Duration services_silent_for = 19;
   uint32 data_level = 20; // the highest data level the sender's build understands (records.DataLevel); 0 from v0.1.0, which has no such field
+  // The cluster's data level, as far as the sender knows it, and no higher
+  // than its build understands. A member that was off as the level rose learns
+  // it from here before it follows a leader, or merges with a peer. 0 from
+  // v0.1.0, which has no such field.
+  uint32 cluster_level = 21;
 }
 
 // HeartbeatMirror is how far the sender's copy of a Cluster folder has come:

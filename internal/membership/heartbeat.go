@@ -214,6 +214,10 @@ type Heartbeat struct {
 	// of UUID, from its Table: none is the sender itself. Each node's
 	// SkewedPairs hold them.
 	SkewedPeers []uuid.UUID
+	// ClusterLevel is the cluster's data level as the sender's Table holds
+	// it (Table.SetClusterLevel): 0 from v0.1.0, which reports none. The
+	// receiver's Runner passes it on (NewRunner).
+	ClusterLevel uint32
 	// Port is the port the sender's node port listens on. A node that
 	// receives a heartbeat on a call in learns the sender's address from it
 	// (Runner.ServeHeartbeat).
@@ -252,6 +256,7 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		DiskEncryption:       hb.Disk.Encryption,
 		DiskEncryptionReason: hb.Disk.Reason,
 		DataLevel:            hb.DataLevel,
+		ClusterLevel:         hb.ClusterLevel,
 	}
 	if hb.Leader != uuid.Nil {
 		m.Leader = hb.Leader.String()
@@ -398,7 +403,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 	if err != nil {
 		return Heartbeat{}, nil, fieldError("from", err)
 	}
-	hb = Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion(), DataLevel: m.GetDataLevel()}}
+	hb = Heartbeat{From: from, ClusterLevel: m.GetClusterLevel(), Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion(), DataLevel: m.GetDataLevel()}}
 	if _, ok := pb.DiskEncryption_name[int32(m.GetDiskEncryption())]; ok {
 		hb.Disk = nodeinfo.DiskState{Encryption: m.GetDiskEncryption(), Reason: m.GetDiskEncryptionReason()}
 	} else {

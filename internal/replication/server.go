@@ -36,7 +36,7 @@ type Server struct {
 	clock      *hlc.Clock
 	isLeader   func() bool
 	markSkewed func(peer uuid.UUID)
-	isBehind   func(peer uuid.UUID) bool
+	checkLevel func(peer uuid.UUID) error
 	// betweenSubscribeAndCatchUp is a test seam, a no-op otherwise. Replicate
 	// must call it after Subscribe and before NewerThan reads the catch-up
 	// batch: that window is where a write would be lost if the two were in
@@ -48,11 +48,13 @@ type Server struct {
 // NewServer returns the Server for the node whose store and clock are s and
 // c. isLeader reports whether the node leads now. markSkewed is called with
 // a peer that pushed a record stamped more than hlc.MaxDrift ahead of c.
-// isBehind reports whether a peer's build is below the cluster's data level.
+// checkLevel returns why a peer may not replicate for its build's data level,
+// and nil if it may: records.ErrOlderRelease if that is below the cluster's,
+// and any other error while this node can't tell (membership.Table.CheckLevel).
 // All are called concurrently, from the goroutines that serve calls, so all
 // must be safe for concurrent use.
-func NewServer(s *store.Store, c *hlc.Clock, isLeader func() bool, markSkewed func(peer uuid.UUID), isBehind func(peer uuid.UUID) bool) *Server {
-	return &Server{store: s, clock: c, isLeader: isLeader, markSkewed: markSkewed, isBehind: isBehind, betweenSubscribeAndCatchUp: func() {}}
+func NewServer(s *store.Store, c *hlc.Clock, isLeader func() bool, markSkewed func(peer uuid.UUID), checkLevel func(peer uuid.UUID) error) *Server {
+	return &Server{store: s, clock: c, isLeader: isLeader, markSkewed: markSkewed, checkLevel: checkLevel, betweenSubscribeAndCatchUp: func() {}}
 }
 
 // caller returns the node that made the call whose context ctx is, if that
@@ -71,12 +73,16 @@ func (sv *Server) caller(ctx context.Context) (uuid.UUID, error) {
 // accepts it, from this node's store. One whose build is below gets
 // FailedPrecondition, records.ErrOlderRelease: it would refuse the cluster's
 // records, and what it wrote, as the leader it may believe itself, came of an
-// old store. A node that may not replicate gets PermissionDenied, naming it
+// old store. While this node can't tell, the caller gets Unavailable, and
+// tries again. A node that may not replicate gets PermissionDenied, naming it
 // and why: a worker never receives store records, since sealed secrets and
 // key wraps are among them. Any other failure is the store's (storeError).
 func (sv *Server) checkCaller(id uuid.UUID) error {
-	if sv.isBehind(id) {
-		return connectError(connect.CodeFailedPrecondition, records.ErrOlderRelease)
+	switch err := sv.checkLevel(id); {
+	case errors.Is(err, records.ErrOlderRelease):
+		return connectError(connect.CodeFailedPrecondition, err)
+	case err != nil:
+		return connectError(connect.CodeUnavailable, err)
 	}
 	err := records.CheckReplicator(sv.store, id)
 	switch {

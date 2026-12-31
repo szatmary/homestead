@@ -2576,8 +2576,13 @@ type Heartbeat struct {
 	// before this field. Never negative.
 	ServicesSilentFor *durationpb.Duration `protobuf:"bytes,19,opt,name=services_silent_for,json=servicesSilentFor,proto3" json:"services_silent_for,omitempty"`
 	DataLevel         uint32               `protobuf:"varint,20,opt,name=data_level,json=dataLevel,proto3" json:"data_level,omitempty"` // the highest data level the sender's build understands (records.DataLevel); 0 from v0.1.0, which has no such field
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// The cluster's data level, as far as the sender knows it, and no higher
+	// than its build understands. A member that was off as the level rose learns
+	// it from here before it follows a leader, or merges with a peer. 0 from
+	// v0.1.0, which has no such field.
+	ClusterLevel  uint32 `protobuf:"varint,21,opt,name=cluster_level,json=clusterLevel,proto3" json:"cluster_level,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Heartbeat) Reset() {
@@ -2746,6 +2751,13 @@ func (x *Heartbeat) GetServicesSilentFor() *durationpb.Duration {
 func (x *Heartbeat) GetDataLevel() uint32 {
 	if x != nil {
 		return x.DataLevel
+	}
+	return 0
+}
+
+func (x *Heartbeat) GetClusterLevel() uint32 {
+	if x != nil {
+		return x.ClusterLevel
 	}
 	return 0
 }
@@ -4199,7 +4211,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\x125\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"J\n" +
 	"\x11HeartbeatResponse\x125\n" +
-	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xda\x06\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xff\x06\n" +
 	"\tHeartbeat\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
 	"\x04tier\x18\x02 \x01(\rR\x04tier\x12\x1a\n" +
@@ -4222,7 +4234,8 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\amirrors\x18\x12 \x03(\v2\x1d.homestead.v1.HeartbeatMirrorR\amirrors\x12I\n" +
 	"\x13services_silent_for\x18\x13 \x01(\v2\x19.google.protobuf.DurationR\x11servicesSilentFor\x12\x1d\n" +
 	"\n" +
-	"data_level\x18\x14 \x01(\rR\tdataLevel\"\x95\x02\n" +
+	"data_level\x18\x14 \x01(\rR\tdataLevel\x12#\n" +
+	"\rcluster_level\x18\x15 \x01(\rR\fclusterLevel\"\x95\x02\n" +
 	"\x0fHeartbeatMirror\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x1e\n" +

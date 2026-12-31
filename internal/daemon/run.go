@@ -140,7 +140,8 @@ func (c *Core) runRole(ctx context.Context) error {
 	// answers (afterHeartbeatReady). A GPU's reading may make the sample
 	// slow.
 	tasks, ctx := newTaskGroup(ctx)
-	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.heartbeatClient, c.heartbeatStatus, c.cfg.Log)
+	c.table.PresumeLevel(c.cfg.DataLevel)
+	runner := membership.NewRunner(c.table, c.cfg.Clock, boundPort, c.heartbeatClient, c.heartbeatStatus, c.hearLevel, c.cfg.Log)
 	images := c.imageUpdates(h)
 	jobs := c.jobs(h)
 	port := c.newPortServer(ctx, c.handler(runner, h, images, jobs), c.enterRegistry(originLoopback))
@@ -407,7 +408,7 @@ func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.Peer
 		peerImages:  peerImages{c},
 		peerGit:     peerGit{c},
 		peerRecipes: peerRecipes{c},
-		Server:      replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed, c.table.Behind),
+		Server:      replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed, c.table.CheckLevel),
 		runner:      runner,
 		joins:       c.joins,
 	}

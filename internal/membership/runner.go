@@ -36,6 +36,7 @@ type Runner struct {
 	port    uint16 // this node's port, which its heartbeats carry
 	clients func(addr string) pbconnect.PeerServiceClient
 	status  func() Status
+	heard   func(level uint32) // see NewRunner
 	log     *slog.Logger
 	// unknownValues logs, by peer, the values its heartbeats carry that this
 	// build does not know (noteUnknownValues).
@@ -46,10 +47,14 @@ type Runner struct {
 // its heartbeats carry. clients returns the client for a peer's address,
 // host:port; the daemon builds it on transport.NodeClient.
 // status returns this node's Status for each heartbeat, and is called from
-// several goroutines at once. c must be the table's clock, or NewRunner
+// several goroutines at once. heard is called with the cluster's data level as
+// each heartbeat of a peer reports it, before the table records the
+// heartbeat, so that a node that was off as the level rose knows it before it
+// chooses a leader, or a store peer, by what the peer says; it too is called
+// from several goroutines at once. c must be the table's clock, or NewRunner
 // panics: a heartbeat's Wall and the table's LastSeen are compared. A port of
 // 0 names none, and NewRunner panics.
-func NewRunner(t *Table, c clock.Clock, port uint16, clients func(addr string) pbconnect.PeerServiceClient, status func() Status, log *slog.Logger) *Runner {
+func NewRunner(t *Table, c clock.Clock, port uint16, clients func(addr string) pbconnect.PeerServiceClient, status func() Status, heard func(level uint32), log *slog.Logger) *Runner {
 	if c != t.clock {
 		panic("membership: NewRunner: the Runner's clock is not its table's")
 	}
@@ -57,7 +62,7 @@ func NewRunner(t *Table, c clock.Clock, port uint16, clients func(addr string) p
 		panic("membership: NewRunner: port 0 names no port")
 	}
 	return &Runner{
-		table: t, clock: c, port: port, clients: clients, status: status, log: log,
+		table: t, clock: c, port: port, clients: clients, status: status, heard: heard, log: log,
 		unknownValues: failurelog.New[uuid.UUID](log, slog.LevelWarn, "peer"),
 	}
 }
@@ -66,7 +71,8 @@ func NewRunner(t *Table, c clock.Clock, port uint16, clients func(addr string) p
 // the table knows, which calls that peer at once and then every Interval; the
 // goroutine stops when the table forgets the peer, and starts again at the new
 // address when the address changes. Every Interval it also sweeps the table,
-// so that a peer that has gone down fires OnChange.
+// so that a peer that has gone down fires OnChange, and a level the table
+// presumes ends DownAfter from Run's start (Table.PresumeLevel).
 //
 // A call the peer has not answered within DownAfter, by the Runner's clock, is
 // cancelled and fails as timed out; the goroutine carries on.
@@ -82,6 +88,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	defer wg.Wait()
 	defer cancel()
 
+	r.table.listen()
 	sweep := r.clock.NewTicker(Interval)
 	defer sweep.Stop()
 	removed := make(chan error, 1)
@@ -192,6 +199,7 @@ func (r *Runner) call(ctx context.Context, p PeerAddr, client pbconnect.PeerServ
 	if hb.From != p.ID {
 		return fmt.Errorf("%w: node %s answered with a heartbeat from node %s", errBadReply, p.ID, hb.From)
 	}
+	r.heard(hb.ClusterLevel)
 	r.table.observeReply(hb, p.Addr)
 	r.noteUnknownValues(hb.From, unknown)
 	return nil
@@ -278,6 +286,7 @@ func (r *Runner) answer(caller uuid.UUID, hb Heartbeat, unknown []unknownValue) 
 	if hb.From != caller {
 		return Heartbeat{}, connect.Errorf(connect.CodePermissionDenied, "membership: node %s sent a heartbeat from node %s; a node sends only its own", caller, hb.From)
 	}
+	r.heard(hb.ClusterLevel)
 	r.table.Observe(hb)
 	r.noteUnknownValues(hb.From, unknown)
 	return r.heartbeat(), nil
@@ -305,7 +314,7 @@ func (r *Runner) heartbeat() Heartbeat {
 	if _, _, err := s.rank(r.table.self); err != nil {
 		panic("membership: this node's own status is invalid: " + err.Error())
 	}
-	hb := Heartbeat{From: r.table.self, Report: s.Report, Wall: r.clock.Now(), Peers: r.table.KnownAddrs(), SkewedPeers: r.table.skewedPeers(), Port: r.port}
+	hb := Heartbeat{From: r.table.self, Report: s.Report, Wall: r.clock.Now(), Peers: r.table.KnownAddrs(), SkewedPeers: r.table.skewedPeers(), ClusterLevel: r.table.clusterLevel(), Port: r.port}
 	if err := hb.check(); err != nil {
 		panic("membership: this node's own heartbeat is invalid: " + err.Error())
 	}

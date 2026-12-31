@@ -106,7 +106,7 @@ type Node struct {
 	listenHost string
 	// dataLevel is the data level the node's build understands
 	// (daemon.Config.DataLevel): this build's, unless the test has the node
-	// run another release (Update).
+	// run another release (newOlderNode).
 	dataLevel uint32
 	// pullsAddr is the address of the node's loopback port, at which its
 	// machine pulls the cluster's images (the registry-port setting): a

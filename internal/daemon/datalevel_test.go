@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -13,7 +14,9 @@ import (
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/placement"
 	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/records/recordstest"
 	"github.com/szatmary/homestead/internal/store"
 )
 
@@ -214,5 +217,51 @@ func TestWorkerRemembersTheDataLevel(t *testing.T) {
 	reports(t, restarted, fake, first.ID(), 1)
 	if peer, _, ok := restarted.membersSource(); !ok || peer != first.ID() {
 		t.Errorf("the worker follows %s, %v; want %s, once updated", peer, ok, first.ID())
+	}
+}
+
+// A node takes in the cluster's level as a member's heartbeat reports it, and
+// remembers it; of one above its build's, its build's alone.
+func TestNodeHearsTheDataLevel(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, dir := newWorker(t, first, fake)
+	reports(t, worker, fake, first.ID(), 0)
+	worker.hearLevel(0)
+	if _, _, ok := worker.membersSource(); !ok {
+		t.Error("the worker follows no member at level 0")
+	}
+	worker.hearLevel(records.DataLevel + 1)
+	if peer, _, ok := worker.membersSource(); ok {
+		t.Errorf("the worker follows the member list of %s, which is behind", peer)
+	}
+	if local, err := nodefiles.LoadLocal(dir); err != nil || local.DataLevel != records.DataLevel {
+		t.Errorf("node.json holds level %d (%v), want %d", local.DataLevel, err, records.DataLevel)
+	}
+}
+
+// For placement, a store holder that is behind is not connected, though it is
+// heard; a worker is, as it follows the leader's member list all the same.
+func TestStoreHolderBehindIsNotConnectedForPlacement(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	holder, worker := uuid.New(), addWorker(t, core, "worker")
+	rec := recordstest.Node(t, holder, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	rec.Facts = &pb.Facts{Os: "linux", Arch: "arm64"}
+	putNode(t, core, rec)
+	core.hearLevel(1)
+	core.leadingSince = fake.Now()
+	fake.Advance(time.Minute)
+	reports(t, core, fake, holder, 0)
+	reports(t, core, fake, worker, 0)
+	nodes, _, err := core.placementNodes(core.Store(), fake.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[uuid.UUID]placement.Node{holder: {DisconnectedFor: time.Minute}, worker: {Connected: true}} {
+		i := slices.IndexFunc(nodes, func(n placement.Node) bool { return n.ID == id })
+		if i < 0 || nodes[i].Connected != want.Connected || nodes[i].DisconnectedFor != want.DisconnectedFor {
+			t.Errorf("placement takes the nodes for %+v, want %s with %+v", nodes, id, want)
+		}
 	}
 }

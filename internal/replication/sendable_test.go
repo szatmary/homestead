@@ -1,6 +1,7 @@
 package replication
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -100,7 +101,8 @@ func TestReplicateHoldsBackWhatTheClusterCannotRead(t *testing.T) {
 
 // A caller whose build is behind the cluster's data level is sent no record,
 // and none is taken from it, even as a leader it believes itself to be; and
-// the stream it follows ends.
+// the stream it follows ends. So is one whose level the server can't tell
+// yet, which may try again.
 func TestCallerBehindTheClusterLevelIsRefused(t *testing.T) {
 	const update = "update this machine first"
 	p := newPair(t)
@@ -108,7 +110,7 @@ func TestCallerBehindTheClusterLevelIsRefused(t *testing.T) {
 	first := putSecret(t, p.server, "first", "a")
 	waitUntilHolds(t, p.caller.Store, first)
 
-	p.behind.Store(true)
+	p.levelErr.Store(&records.ErrOlderRelease)
 	putSecret(t, p.server, "second", "b")
 	wantCode(t, f.wait(t), connect.CodeFailedPrecondition, update)
 	before := all(t, p.server.Store)
@@ -116,7 +118,12 @@ func TestCallerBehindTheClusterLevelIsRefused(t *testing.T) {
 	wantCode(t, p.push(t, putSecret(t, p.caller, "stray", "c")), connect.CodeFailedPrecondition, update)
 	wantUnchanged(t, "the server's", p.server.Store, before)
 
-	p.behind.Store(false) // it was updated
+	unknown := errors.New("not known yet")
+	p.levelErr.Store(&unknown)
+	wantCode(t, p.mergeWith(t), connect.CodeUnavailable, unknown.Error())
+	wantUnchanged(t, "the server's", p.server.Store, before)
+
+	p.levelErr.Store(new(error)) // it was updated
 	if err := p.mergeWith(t); err != nil {
 		t.Errorf("the merge once the caller is updated: %v", err)
 	}

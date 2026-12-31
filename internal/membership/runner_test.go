@@ -109,7 +109,7 @@ func TestNewRunnerNeedsTheTablesClock(t *testing.T) {
 			t.Fatal("NewRunner accepted a clock other than its table's")
 		}
 	}()
-	NewRunner(tb, clock.NewFake(start), 7443, newNetwork().clients(self), func() Status { return worker }, slog.New(newLogRecorder()))
+	NewRunner(tb, clock.NewFake(start), 7443, newNetwork().clients(self), func() Status { return worker }, func(uint32) {}, slog.New(newLogRecorder()))
 }
 
 func TestSelfStatusMustBeValid(t *testing.T) {

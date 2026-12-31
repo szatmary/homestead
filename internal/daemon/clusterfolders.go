@@ -321,15 +321,15 @@ func startedInCharge(r records.ClusterFolders, positions map[uuid.UUID][]members
 // copyPositions returns how far the copies of Cluster folders on nodes, the
 // leader-eligible ones, have come, by node: this node's as its services
 // last said (servicesPositions), and a peer's as its latest heartbeat
-// reports them, whether it is still connected or not. A peer never heard
-// from reports none.
+// that found it in step reports them (membership.Peer.LastInStep), whether it
+// is still connected or not. A peer never heard from so reports none.
 func (c *Core) copyPositions(nodes []uuid.UUID) map[uuid.UUID][]membership.MirrorPosition {
 	out := make(map[uuid.UUID][]membership.MirrorPosition, len(nodes))
 	for _, id := range nodes {
 		if id == c.id.ID {
 			out[id] = c.servicesPositions()
 		} else if p, heard := c.table.Peer(id); heard {
-			out[id] = p.Mirrors
+			_, out[id] = p.LastInStep()
 		}
 	}
 	return out
@@ -415,10 +415,11 @@ func (c *Core) servicesPositions() []membership.MirrorPosition {
 // gone reports whether the cluster counts node id gone, as placement counts
 // a copy in charge that loses charge: removed; its services silent for
 // placement.MoveAfter (servicesSilent); or, for a peer, not heard from for
-// placement.MoveAfter, since its latest heartbeat arrived, or, if none has
-// since this node became a member, since then. A connected node was heard
-// from within membership.DownAfter, as this node always is by itself. A
-// new copy in charge starts without the previous one's calls only then.
+// placement.MoveAfter, since its latest heartbeat arrived that found it in
+// step (lastInStep), or, if none has since this node became a member, since
+// then. A connected node in step was heard from within membership.DownAfter,
+// as this node always is by itself. A new copy in charge starts without the
+// previous one's calls only then.
 func (c *Core) gone(id uuid.UUID) bool {
 	if state, _ := c.view.state(id); state == pb.NodeState_NODE_STATE_REMOVED {
 		return true
@@ -430,9 +431,5 @@ func (c *Core) gone(id uuid.UUID) bool {
 	if id == c.id.ID {
 		return false
 	}
-	since := c.memberSince
-	if p, heard := c.table.Peer(id); heard {
-		since = p.LastSeen
-	}
-	return now.Sub(since) >= placement.MoveAfter
+	return now.Sub(c.lastInStep(id, c.memberSince)) >= placement.MoveAfter
 }

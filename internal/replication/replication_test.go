@@ -63,10 +63,10 @@ type pair struct {
 	cluster        *nodetest.Cluster
 	server, caller testNode
 	sv             *Server
-	leading        atomic.Bool // what the server's isLeader reports; true at first
-	behind         atomic.Bool // whether the server takes the caller to be behind the cluster's data level
-	skewed         skewLog     // the server's markSkewed calls
-	calls          callLog     // the procedures the caller's client called
+	leading        atomic.Bool           // what the server's isLeader reports; true at first
+	levelErr       atomic.Pointer[error] // what the server's checkLevel returns; nil at first
+	skewed         skewLog               // the server's markSkewed calls
+	calls          callLog               // the procedures the caller's client called
 	client         pbconnect.PeerServiceClient
 }
 
@@ -77,7 +77,8 @@ func newPair(t *testing.T, configure ...func(*pair)) *pair {
 	p := &pair{cluster: nodetest.New(t)}
 	p.server, p.caller = newTestNode(t, p.cluster), newTestNode(t, p.cluster)
 	p.leading.Store(true)
-	p.sv = NewServer(p.server.Store, p.server.Clock, p.leading.Load, p.skewed.mark, func(uuid.UUID) bool { return p.behind.Load() })
+	p.levelErr.Store(new(error))
+	p.sv = NewServer(p.server.Store, p.server.Clock, p.leading.Load, p.skewed.mark, p.checkLevel)
 	putNode(t, p.server, p.caller.ID, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
 	putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
 	for _, c := range configure {
@@ -92,6 +93,9 @@ func newPair(t *testing.T, configure ...func(*pair)) *pair {
 	p.client = pbconnect.NewPeerServiceClient(connect.NewClient(connecthttp.NewTransport(p.caller.Client(), "https://"+addr), p.calls.intercept))
 	return p
 }
+
+// checkLevel is the server's check of the caller's data level: levelErr.
+func (p *pair) checkLevel(uuid.UUID) error { return *p.levelErr.Load() }
 
 // ctx is the context for the caller's own calls to the server, outside
 // MergeWith and Follow, which name the peer themselves.
