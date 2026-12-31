@@ -90,11 +90,13 @@ func TestReplicateHoldsBackWhatTheClusterCannotRead(t *testing.T) {
 	known := deleteRecord(t, p.server, store.Key{Kind: store.KindWorkload, ID: "app1"})
 	waitUntilHolds(t, p.caller.Store, known)
 	late := putSecret(t, p.server, "late", "b")
-	level := raiseLevel(t, p.server)
-	waitUntilHolds(t, p.caller.Store, level)
+	// The stream has passed late once what was written after it arrives. Until
+	// then the level mustn't rise: late may go from there on.
+	waitUntilHolds(t, p.caller.Store, deleteRecord(t, p.server, store.Key{Kind: store.KindWorkload, ID: "app2"}))
 	if holds(t, p.caller.Store, early) || holds(t, p.caller.Store, late) {
 		t.Error("the stream carried a record that needs level 1 at level 0")
 	}
+	raiseLevel(t, p.server)
 	after := putSecret(t, p.server, "after", "c")
 	waitUntilHolds(t, p.caller.Store, after)
 }
