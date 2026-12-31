@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"sync"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
-	"github.com/szatmary/homestead/internal/failurelog"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/rank"
 )
@@ -87,50 +85,6 @@ func storeIn(dir string) (bool, error) {
 	}
 }
 
-// ownPriority is this node's own priority as node.json holds it. A save that
-// fails is logged at Error, once until its error changes, and the save that
-// works again at Info: meanwhile the node runs on, would start again with the
-// priority last saved, and tries the save again at the next change of the
-// member view.
-type ownPriority struct {
-	dir      string
-	failures *failurelog.Log[struct{}]
-
-	mu    sync.Mutex
-	saved pb.Priority
-}
-
-func newOwnPriority(dir string, saved pb.Priority, log *slog.Logger) *ownPriority {
-	return &ownPriority{dir: dir, failures: failurelog.New[struct{}](log, slog.LevelError, ""), saved: saved}
-}
-
-// keep saves p in node.json unless node.json holds it already.
-func (o *ownPriority) keep(p pb.Priority) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if p == o.saved {
-		return
-	}
-	if err := nodefiles.SavePriority(o.dir, p); err != nil {
-		o.failures.Failed(struct{}{}, "saving this node's priority to node.json failed: it runs on, and would start again with the priority last saved", err)
-		return
-	}
-	o.failures.Recovered(struct{}{}, "saving this node's priority to node.json works again")
-	o.saved = p
-}
-
-// save saves p in node.json, as a step of a role change, which fails with
-// its error. It is no failure of keep's: keep goes on as it was.
-func (o *ownPriority) save(p pb.Priority) error {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if err := nodefiles.SavePriority(o.dir, p); err != nil {
-		return err
-	}
-	o.saved = p
-	return nil
-}
-
 // keepOwnPriority saves to node.json this node's own priority, as the member
 // view's APPROVED record of it gives it, if that priority is ranked and is
 // not the priority saved there. A change to or from NEVER is a role change,
@@ -138,6 +92,6 @@ func (o *ownPriority) save(p pb.Priority) error {
 // not rank this node changes nothing.
 func (c *Core) keepOwnPriority() {
 	if p, ranked := c.view.own(); ranked {
-		c.priority.keep(p)
+		c.local.keepPriority(p)
 	}
 }

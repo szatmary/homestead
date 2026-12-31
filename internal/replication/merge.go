@@ -31,6 +31,9 @@ import (
 // merge with it. MergeWith names peer on each call (transport.WithPeer), so
 // the node the transport verifies is the node the check approved.
 //
+// Neither side sends a record, or names one in its digest, whose kind needs a
+// data level above the cluster's (sendable).
+//
 // After it succeeds both stores hold the same records, unless either was
 // written to meanwhile. A crash midway leaves a partial merge, which the next
 // merge completes.
@@ -51,7 +54,7 @@ func mergeWith(ctx context.Context, s *store.Store, c *hlc.Clock, peer uuid.UUID
 	if err := records.CheckReplicator(s, peer); err != nil {
 		return err
 	}
-	digest, err := s.Digest()
+	digest, err := sendableDigest(s)
 	if err != nil {
 		return fmt.Errorf("read this node's digest: %w", err)
 	}
@@ -74,7 +77,7 @@ func mergeWith(ctx context.Context, s *store.Store, c *hlc.Clock, peer uuid.UUID
 		return fmt.Errorf("the peer's records: %w", err)
 	}
 
-	ours, err := s.NewerThan(theirDigest)
+	ours, err := sendableNewerThan(s, theirDigest)
 	if err != nil {
 		return fmt.Errorf("find the records the peer lacks: %w", err)
 	}
@@ -126,11 +129,11 @@ func (sv *Server) Merge(ctx context.Context, req *pb.MergeRequest) (*pb.MergeRes
 	if err != nil {
 		return nil, connectError(connect.CodeInvalidArgument, fmt.Errorf("replication: merge: %w", err))
 	}
-	ours, err := sv.store.Digest()
+	ours, err := sendableDigest(sv.store)
 	if err != nil {
 		return nil, storeError(fmt.Errorf("replication: merge: read the responding node's digest: %w", err))
 	}
-	newer, err := sv.store.NewerThan(theirs)
+	newer, err := sendableNewerThan(sv.store, theirs)
 	if err != nil {
 		return nil, storeError(fmt.Errorf("replication: merge: find the records the caller lacks: %w", err))
 	}

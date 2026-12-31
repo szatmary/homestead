@@ -1079,7 +1079,9 @@ type NodesServiceClient interface {
 	// signs its certificates and the node becomes a member. Access: write.
 	// InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
 	// has the id; FailedPrecondition, "needs Podman", for a priority other than
-	// NEVER when the node's Podman check (Node.checks) did not pass.
+	// NEVER when the node's Podman check (Node.checks) did not pass, and, naming
+	// the node, as "update node-a first", when its release is too old for the
+	// cluster.
 	Approve(context.Context, *v1.NodesServiceApproveRequest) (*v1.NodesServiceApproveResponse, error)
 	// Reject refuses a PENDING node: its record is deleted, the joining machine
 	// is told, and its id can never join. Access: write. NotFound when no PENDING
@@ -1230,7 +1232,9 @@ type NodesServiceHandler interface {
 	// signs its certificates and the node becomes a member. Access: write.
 	// InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
 	// has the id; FailedPrecondition, "needs Podman", for a priority other than
-	// NEVER when the node's Podman check (Node.checks) did not pass.
+	// NEVER when the node's Podman check (Node.checks) did not pass, and, naming
+	// the node, as "update node-a first", when its release is too old for the
+	// cluster.
 	Approve(context.Context, *v1.NodesServiceApproveRequest) (*v1.NodesServiceApproveResponse, error)
 	// Reject refuses a PENDING node: its record is deleted, the joining machine
 	// is told, and its id can never join. Access: write. NotFound when no PENDING

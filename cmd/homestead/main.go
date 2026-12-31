@@ -38,6 +38,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/podmancmd"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/service"
 	"github.com/szatmary/homestead/internal/services"
@@ -192,6 +193,7 @@ func runDaemon(args []string) (err error) {
 		Hostname:   hostname,
 		Facts:      facts,
 		Version:    version,
+		DataLevel:  records.DataLevel,
 		Clock:      clock.Real(),
 		Dialer:     discovery.NewDialer(),
 		Listen:     func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },

@@ -90,7 +90,11 @@ type JoinStartRequest struct {
 	// (NodeRecord.pending_podman). Unset when its Doctor has no Podman check,
 	// as on an OS Homestead runs no Podman on: such a node may be approved as a
 	// worker only.
-	Podman        *PodmanCheck `protobuf:"bytes,9,opt,name=podman,proto3" json:"podman,omitempty"`
+	Podman *PodmanCheck `protobuf:"bytes,9,opt,name=podman,proto3" json:"podman,omitempty"`
+	// The highest data level the joining node's build understands
+	// (records.DataLevel), 0 from v0.1.0, which has no such field. The leader
+	// refuses one below the cluster's, FailedPrecondition.
+	DataLevel     uint32 `protobuf:"varint,10,opt,name=data_level,json=dataLevel,proto3" json:"data_level,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -186,6 +190,13 @@ func (x *JoinStartRequest) GetPodman() *PodmanCheck {
 		return x.Podman
 	}
 	return nil
+}
+
+func (x *JoinStartRequest) GetDataLevel() uint32 {
+	if x != nil {
+		return x.DataLevel
+	}
+	return 0
 }
 
 type JoinStartResponse struct {
@@ -485,7 +496,7 @@ var File_homestead_v1_join_proto protoreflect.FileDescriptor
 
 const file_homestead_v1_join_proto_rawDesc = "" +
 	"\n" +
-	"\x17homestead/v1/join.proto\x12\fhomestead.v1\x1a\x17homestead/v1/peer.proto\x1a\x1ahomestead/v1/records.proto\"\xc7\x02\n" +
+	"\x17homestead/v1/join.proto\x12\fhomestead.v1\x1a\x17homestead/v1/peer.proto\x1a\x1ahomestead/v1/records.proto\"\xe6\x02\n" +
 	"\x10JoinStartRequest\x12\x17\n" +
 	"\ajoin_id\x18\x01 \x01(\tR\x06joinId\x12&\n" +
 	"\x0fcert_public_key\x18\x02 \x01(\fR\rcertPublicKey\x12&\n" +
@@ -495,7 +506,10 @@ const file_homestead_v1_join_proto_rawDesc = "" +
 	"\bhostname\x18\x06 \x01(\tR\bhostname\x12)\n" +
 	"\x05facts\x18\a \x01(\v2\x13.homestead.v1.FactsR\x05facts\x12\x16\n" +
 	"\x06commit\x18\b \x01(\fR\x06commit\x121\n" +
-	"\x06podman\x18\t \x01(\v2\x19.homestead.v1.PodmanCheckR\x06podman\"}\n" +
+	"\x06podman\x18\t \x01(\v2\x19.homestead.v1.PodmanCheckR\x06podman\x12\x1d\n" +
+	"\n" +
+	"data_level\x18\n" +
+	" \x01(\rR\tdataLevel\"}\n" +
 	"\x11JoinStartResponse\x12\x1e\n" +
 	"\vca_cert_pem\x18\x01 \x01(\fR\tcaCertPem\x12%\n" +
 	"\x0fweb_ca_cert_pem\x18\x02 \x01(\fR\fwebCaCertPem\x12!\n" +

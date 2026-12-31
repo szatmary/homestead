@@ -5803,7 +5803,9 @@ export const NodesService: GenService<{
    * signs its certificates and the node becomes a member. Access: write.
    * InvalidArgument for an UNSPECIFIED priority; NotFound when no PENDING node
    * has the id; FailedPrecondition, "needs Podman", for a priority other than
-   * NEVER when the node's Podman check (Node.checks) did not pass.
+   * NEVER when the node's Podman check (Node.checks) did not pass, and, naming
+   * the node, as "update node-a first", when its release is too old for the
+   * cluster.
    *
    * @generated from rpc homestead.v1.NodesService.Approve
    */

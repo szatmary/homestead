@@ -236,6 +236,7 @@ func newExchange(id uuid.UUID, req *pb.JoinStartRequest, now time.Time, log *slo
 		Priority:      rank.DefaultPriority(facts.GetBattery(), facts.GetDiskEncryption(), req.GetPodman().GetOk()),
 		Facts:         facts,
 		PendingPodman: req.GetPodman(),
+		DataLevel:     req.GetDataLevel(),
 	}
 	candidate, err := proto.Marshal(ex.pendingRecord(codeStandIn, sinceStandIn))
 	if err != nil {
@@ -329,15 +330,18 @@ func (s *Server) takeExchange(id uuid.UUID, nonce joincode.Nonce, now time.Time)
 // never becomes pending (spec §5.5).
 var ErrRemovedKey = errors.New("this machine's key belongs to a removed node")
 
-// checkNewJoin returns nil if a join of node id, whose PENDING record would
-// be joining, less its code and pending_since, may go on: the store holds no
+// checkNewJoin returns nil if a join of node id, whose PENDING record would be
+// joining, less its code and pending_since, may go on: the store holds no
 // record of id, live or deleted; no REMOVED record holds any of joining's
-// three public keys, each as the same kind of key; and the store holds fewer
-// than maxPending PENDING records. A join never replaces a node record, nor
-// takes the ID of a node that was removed or rejected, nor the key of one
-// that was removed: that is refused, AlreadyExists, with ErrRemovedKey as
-// its message and its cause. JoinReveal checks it within UpdateNode, so no
-// other write comes between the check and the write of the PENDING record.
+// three public keys, each as the same kind of key; joining's build is not
+// below the cluster's data level; and the store holds fewer than maxPending
+// PENDING records. A join never replaces a node record, nor takes the ID of a
+// node that was removed or rejected, nor the key of one that was removed: that
+// is refused, AlreadyExists, with ErrRemovedKey as its message and its cause.
+// A build below the cluster's data level could take none of its records:
+// FailedPrecondition, with records.ErrOlderRelease as its message. JoinReveal
+// checks it within UpdateNode, so no other write comes between the check and
+// the write of the PENDING record.
 func (s *Server) checkNewJoin(id uuid.UUID, joining *pb.NodeRecord) error {
 	_, held, err := s.d.Store().Lookup(nodeKey(id))
 	if err != nil {
@@ -361,6 +365,13 @@ func (s *Server) checkNewJoin(id uuid.UUID, joining *pb.NodeRecord) error {
 				return connect.NewError(connect.CodeAlreadyExists, ErrRemovedKey.Error()).WithCause(ErrRemovedKey)
 			}
 		}
+	}
+	level, err := records.ClusterLevel(s.d.Store())
+	if err != nil {
+		return storeError(err)
+	}
+	if joining.GetDataLevel() < level {
+		return connect.NewError(connect.CodeFailedPrecondition, records.ErrOlderRelease.Error()).WithCause(records.ErrOlderRelease)
 	}
 	if pending >= maxPending {
 		return connect.NewError(connect.CodeResourceExhausted, fmt.Sprintf(
@@ -550,15 +561,16 @@ func (s *Server) approval(id uuid.UUID, rec *pb.NodeRecord) (*pb.JoinAwaitRespon
 	}, nil
 }
 
-// Approve makes the pending join of node id an approved member, with
-// priority p, which may be any valid priority, NEVER included; any other is
+// Approve makes the pending join of node id an approved member, with priority
+// p, which may be any valid priority, NEVER included; any other is
 // ErrInvalidPriority. A priority other than NEVER makes the node
 // leader-eligible, which needs the Podman check of its join to have passed
-// (ErrNeedsPodman). It writes no key wrap and issues no certificate: the
-// leader's housekeeping wraps the data key for a leader-eligible node, and
-// JoinAwait issues the certificates as it delivers the approval. Only the
-// leader approves: Deps.UpdateNode refuses any other node, naming the
-// leader, before it reads anything.
+// (ErrNeedsPodman). A node whose build is below the cluster's data level is a
+// *records.LevelError, naming it. Approve writes no key wrap and issues no
+// certificate: the leader's housekeeping wraps the data key for a
+// leader-eligible node, and JoinAwait issues the certificates as it delivers
+// the approval. Only the leader approves: Deps.UpdateNode refuses any other
+// node, naming the leader, before it reads anything.
 func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
 	if _, _, err := rank.PriorityValue(p); err != nil {
 		return fmt.Errorf("%w: approve node %s: %w", ErrInvalidPriority, id, err)
@@ -578,6 +590,14 @@ func (s *Server) Approve(id uuid.UUID, p pb.Priority) error {
 			if err := CheckPodman(reported, podman != nil); err != nil {
 				return nil, err
 			}
+		}
+		// The level may have risen while the join waited.
+		level, err := records.ClusterLevel(s.d.Store())
+		if err != nil {
+			return nil, err
+		}
+		if rec.GetDataLevel() < level {
+			return nil, &records.LevelError{Need: level, Behind: []string{rec.GetName()}}
 		}
 		rec.State, rec.Priority = pb.NodeState_NODE_STATE_APPROVED, p
 		rec.JoinCode, rec.PendingSince, rec.PendingPodman = "", nil, nil

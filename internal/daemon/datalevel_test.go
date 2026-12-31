@@ -1,0 +1,218 @@
+package daemon
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+
+	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/clock"
+	"github.com/szatmary/homestead/internal/doctor"
+	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/nodefiles"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/store"
+)
+
+// reports has core hear a heartbeat of node id, whose build understands
+// level.
+func reports(t *testing.T, core *Core, c clock.Clock, id uuid.UUID, level uint32) {
+	t.Helper()
+	hb := membership.Heartbeat{From: id, Wall: c.Now(), Report: membership.Report{Tier: 2, Version: testVersion, DataLevel: level}}
+	core.Table().Observe(hb)
+}
+
+// keepLevel runs core's housekeeping of the data level, and returns the
+// cluster's level after it.
+func keepLevel(t *testing.T, core *Core) uint32 {
+	t.Helper()
+	if err := core.keepLevel(core.Store()); err != nil {
+		t.Fatal(err)
+	}
+	level, err := records.ClusterLevel(core.Store())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return level
+}
+
+// recordedLevel returns the data level that core's record of node id holds.
+func recordedLevel(t *testing.T, core *Core, id uuid.UUID) uint32 {
+	t.Helper()
+	rec, ok, err := records.Node(core.Store(), id)
+	if err != nil || !ok {
+		t.Fatalf("the record of node %s: %v, %v", id, ok, err)
+	}
+	return rec.GetDataLevel()
+}
+
+// The leader records the level each member reports, and raises the cluster's
+// once every member, those switched off included, has reported it. It never
+// lowers it: a member set back to an older release is a failure of the
+// Doctor's instead.
+func TestLeaderRaisesTheDataLevel(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, dir := bootstrapped(t, fake)
+	peer, silent := approve(t, core, pb.NodeState_NODE_STATE_APPROVED), approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+	approve(t, core, pb.NodeState_NODE_STATE_PENDING) // no member yet
+
+	reports(t, core, fake, peer.ID, 1)
+	if level := keepLevel(t, core); level != 0 {
+		t.Fatalf("the cluster is at level %d while a member that is off has reported none, want 0", level)
+	}
+	if got := recordedLevel(t, core, peer.ID); got != 1 {
+		t.Errorf("the record of a member that reports level 1 holds %d", got)
+	}
+	want := doctor.Check{Name: "Releases", Found: "older release on peer", Fix: "update peer", Note: true, Contained: true}
+	if got := releasesRow(core); got == nil || !got.Equal(want) {
+		t.Errorf("the Doctor's row is %+v, want the note %+v", got, want)
+	}
+
+	reports(t, core, fake, silent.ID, 1)
+	if level := keepLevel(t, core); level != 1 {
+		t.Fatalf("the cluster is at level %d once every member reported 1, want 1", level)
+	}
+	if got := releasesRow(core); got != nil {
+		t.Errorf("the Doctor's row is %+v with every member updated, want none", got)
+	}
+	if local, err := nodefiles.LoadLocal(dir); err != nil || local.DataLevel != 1 {
+		t.Errorf("node.json holds level %d (%v), want 1", local.DataLevel, err)
+	}
+
+	reports(t, core, fake, peer.ID, 0)
+	if level := keepLevel(t, core); level != 1 {
+		t.Errorf("the cluster went from level 1 to %d", level)
+	}
+	want.Note = false
+	if got := releasesRow(core); got == nil || !got.Equal(want) {
+		t.Errorf("the Doctor's row is %+v, want the failure %+v", got, want)
+	}
+	if _, blocked := doctor.Blocking(core.SelfReport().Checks); blocked {
+		t.Error("another member's older release keeps the leader from running containers")
+	}
+}
+
+// releasesRow returns the Releases check among those core reports, or nil.
+func releasesRow(core *Core) *doctor.Check {
+	checks := core.SelfReport().Checks
+	i := slices.IndexFunc(checks, func(c doctor.Check) bool { return c.Name == "Releases" })
+	if i < 0 {
+		return nil
+	}
+	return &checks[i]
+}
+
+// Only the leader records levels, raises the cluster's, and shows the
+// Doctor's row.
+func TestOnlyTheLeaderRaisesTheDataLevel(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, dir := bootstrapped(t, fake)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	core := newCore(t, dir, fake) // serves its probation: it doesn't lead
+	if err := core.keepLevel(core.Store()); !errors.Is(err, ErrNoLeader) {
+		t.Errorf("keepLevel on a node that doesn't lead = %v, want ErrNoLeader", err)
+	}
+	if level, err := records.ClusterLevel(core.Store()); level != 0 || err != nil {
+		t.Errorf("a node that doesn't lead raised the level to %d (%v)", level, err)
+	}
+}
+
+// A write whose kind needs a level that the cluster is not at is refused,
+// naming the members to update, with everything written with it. At the
+// level, it works.
+func TestWriteAboveTheClusterLevelIsRefused(t *testing.T) {
+	levelOf = func(kind store.Kind) uint32 {
+		if kind == store.KindWorkload {
+			return 1
+		}
+		return 0
+	}
+	t.Cleanup(func() { levelOf = records.LevelOf })
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+	recs := twoRecords(t)
+	write := func() error {
+		_, err := core.WriteRecords(func(*store.Store) ([]store.Record, error) { return recs, nil })
+		return err
+	}
+	behind, ok := errors.AsType[*records.LevelError](write())
+	if !ok || behind.Need != 1 || !slices.Equal(behind.Behind, []string{"peer"}) {
+		t.Errorf("a write above the cluster's level = %+v, want a *records.LevelError naming peer", behind)
+	}
+	if hasRecord(t, core, recs[0].Key) {
+		t.Error("the refused write is in the store")
+	}
+
+	reports(t, core, fake, peer.ID, 1)
+	if level := keepLevel(t, core); level != 1 {
+		t.Fatalf("the cluster is at level %d, want 1", level)
+	}
+	if err := write(); err != nil {
+		t.Errorf("the write at the level: %v", err)
+	}
+}
+
+// A build whose data level is below the cluster's doesn't start on its
+// store, nor as a worker, which holds none: the error names both levels.
+func TestOlderBuildRefusesToStart(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, dir := bootstrapped(t, fake)
+	if err := first.Write(store.Key{Kind: store.KindSetting, ID: records.SettingDataLevel}, encode(t, &pb.SettingRecord{Name: records.SettingDataLevel, Value: "1"})); err != nil {
+		t.Fatal(err)
+	}
+	_, workerDir := newWorker(t, first, fake)
+	if err := nodefiles.SaveDataLevel(workerDir, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := nodefiles.SaveDataLevel(dir, 0); err != nil { // the store alone says so
+		t.Fatal(err)
+	}
+	for what, d := range map[string]string{"a node that holds a store": dir, "a worker": workerDir} {
+		cfg := testConfig(d, fake)
+		cfg.DataLevel = 0
+		core, err := NewCore(cfg)
+		if err == nil {
+			core.Close()
+			t.Errorf("%s started below the cluster's data level", what)
+			continue
+		}
+		for _, says := range []string{"level 1", "level 0", "update this machine first"} {
+			if !strings.Contains(err.Error(), says) {
+				t.Errorf("%s: the error %q doesn't say %q", what, err, says)
+			}
+		}
+	}
+}
+
+// A worker remembers the cluster's data level: as it starts, before any
+// member list, it takes a peer of an older release for one behind, and
+// follows it for nothing.
+func TestWorkerRemembersTheDataLevel(t *testing.T) {
+	fake := clock.NewFake(start)
+	first, _ := bootstrapped(t, fake)
+	worker, dir := newWorker(t, first, fake)
+	if err := worker.setLevel(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newCore(t, dir, fake)
+	reports(t, restarted, fake, first.ID(), 0)
+	if peer, _, ok := restarted.membersSource(); ok {
+		t.Errorf("the worker follows the member list of %s, which is behind", peer)
+	}
+	reports(t, restarted, fake, first.ID(), 1)
+	if peer, _, ok := restarted.membersSource(); !ok || peer != first.ID() {
+		t.Errorf("the worker follows %s, %v; want %s, once updated", peer, ok, first.ID())
+	}
+}

@@ -40,6 +40,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
 	"github.com/szatmary/homestead/internal/rank"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/store"
 	"github.com/szatmary/homestead/internal/transport"
@@ -103,6 +104,10 @@ type Node struct {
 	// (listener), unless the test has the node listen on loopback only
 	// (InitOnLoopback).
 	listenHost string
+	// dataLevel is the data level the node's build understands
+	// (daemon.Config.DataLevel): this build's, unless the test has the node
+	// run another release (Update).
+	dataLevel uint32
 	// pullsAddr is the address of the node's loopback port, at which its
 	// machine pulls the cluster's images (the registry-port setting): a
 	// loopback address of its own, as the in-memory network has one
@@ -217,15 +222,16 @@ func (c *Cluster) admit(n *Node, priority pb.Priority) {
 func (c *Cluster) join(ctx context.Context, n *Node, addr string) (<-chan join.Progress, uuid.UUID) {
 	c.t.Helper()
 	progress, err := join.Join(ctx, join.Config{
-		Dir:      n.dir,
-		Name:     n.Name,
-		Hostname: n.hostname,
-		Addr:     addr,
-		Facts:    n.facts,
-		Podman:   join.PodmanOf(n.engine.Checks(ctx)),
-		Dialer:   c.net.dialer(n.addr),
-		Clock:    n.clock,
-		Log:      n.logger(),
+		Dir:       n.dir,
+		Name:      n.Name,
+		Hostname:  n.hostname,
+		Addr:      addr,
+		Facts:     n.facts,
+		Podman:    join.PodmanOf(n.engine.Checks(ctx)),
+		DataLevel: n.dataLevel,
+		Dialer:    c.net.dialer(n.addr),
+		Clock:     n.clock,
+		Log:       n.logger(),
 	})
 	if err != nil {
 		c.t.Fatal(err)
@@ -303,6 +309,8 @@ func (c *Cluster) newNode(tier int) *Node {
 		gpu:      noGPU{},
 		clock:    &nodeClock{fake: c.clock},
 		log:      &nodeLog{t: c.t},
+
+		dataLevel: records.DataLevel,
 	}
 	n.engine = workloadtest.New(n.clock)
 	n.podman = &imagebuildtest.Podman{Out: imagebuildtest.Layout}
@@ -355,6 +363,7 @@ func (c *Cluster) config(n *Node) daemon.Config {
 		Hostname:      n.hostname,
 		Facts:         n.facts,
 		Version:       testVersion,
+		DataLevel:     n.dataLevel,
 		Clock:         n.clock,
 		Dialer:        c.net.dialer(n.addr),
 		Listen:        c.listener(n),

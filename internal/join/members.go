@@ -159,6 +159,9 @@ func (s *Server) memberList(caller uuid.UUID) (*pb.MembersResponse, error) {
 	if list.Settings, err = records.Settings(s.d.Store()); err != nil {
 		return nil, storeError(err)
 	}
+	if list.DataLevel, err = records.ClusterLevel(s.d.Store()); err != nil {
+		return nil, storeError(err)
+	}
 	return list, nil
 }
 
@@ -227,6 +230,8 @@ type MemberList struct {
 	SecretValueIDs map[string]string
 	// Settings are the cluster's settings, as they apply.
 	Settings *pb.ClusterSettings
+	// DataLevel is the cluster's data level: 0 from a node of v0.1.0.
+	DataLevel uint32
 }
 
 // Own returns the node record of node self that l carries, with its stamp;
@@ -363,7 +368,7 @@ func checkList(self uuid.UUID, msg *pb.MembersResponse) (MemberList, error) {
 			return MemberList{}, fmt.Errorf("join: the member list's %s: %w", p.Name, err)
 		}
 	}
-	return MemberList{Settings: settings, Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, ClusterFolders: clusterFolders, SecretValueIDs: valueIDs}, nil
+	return MemberList{Settings: settings, DataLevel: msg.GetDataLevel(), Members: memberEntries(nodes), Records: recs, Workloads: workloads, Assignments: assignments, Erase: erase, Shares: shares, ClusterFolders: clusterFolders, SecretValueIDs: valueIDs}, nil
 }
 
 // checkSecretValueIDs returns the value IDs a member list carries, by

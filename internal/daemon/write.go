@@ -24,6 +24,10 @@ var (
 	ErrNotLeader = errors.New("daemon: this node is not leader")
 )
 
+// levelOf is the data level that a kind of record needs, records.LevelOf. A
+// test replaces it, to give a kind a level.
+var levelOf = records.LevelOf
+
 // Write stores value at k with a fresh stamp, if this node leads, and returns
 // once the record is on this node's disk. The record must pass records.Check;
 // one that does not is an error, and nothing is written. A node record is
@@ -210,12 +214,13 @@ func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) (hlc.S
 // none, and brings this node's in-memory state up to date with them before
 // returning, so a caller that changed a node record sees the leader it now
 // chooses. It does all of that under writeMu, which serializes this node's
-// writes: no write comes between next's reads of the store it is given and
-// the write of the records it returns, and the store is not released
-// (release) before the in-memory state is up to date with the write. next
-// returns no records to write nothing. It returns the stamp of each record
-// it wrote, in order, even when bringing the state up to date fails: the
-// records are written then.
+// writes: no write comes between next's reads of the store it is given and the
+// write of the records it returns, and the store is not released (release)
+// before the in-memory state is up to date with the write. next returns no
+// records to write nothing. A record whose kind needs a data level that the
+// cluster is not at refuses them all, with a *records.LevelError. It returns
+// the stamp of each record it wrote, in order, even when bringing the state up
+// to date fails: the records are written then.
 func (c *Core) writeAll(next func(*store.Store) ([]store.Record, error)) ([]hlc.Stamp, error) {
 	if err := c.CheckLeading(); err != nil {
 		return nil, err
@@ -229,6 +234,11 @@ func (c *Core) writeAll(next func(*store.Store) ([]store.Record, error)) ([]hlc.
 	recs, err := next(h.store)
 	if err != nil || len(recs) == 0 {
 		return nil, err
+	}
+	for _, r := range recs {
+		if err := records.CheckLevel(h.store, levelOf(r.Key.Kind)); err != nil {
+			return nil, err
+		}
 	}
 	stored, err := put(h.store, h.hlc, recs...)
 	if err != nil {
@@ -315,15 +325,16 @@ func put(s *store.Store, stamps *hlc.Clock, recs ...store.Record) ([]store.Recor
 }
 
 // applied brings what this node keeps in memory up to date with r, a record
-// now in its store, from this node's own write or from a peer: the member
-// view for a node record, the keyring and the store's sealer for a key wrap
-// or the setting that names the current data key, the probation period for
-// its setting, the reconciler's list, the folders marked for deletion, and
-// the shares mounted and served for a workload, assignment, erase, share or
-// cluster-folders record, and the reconciler's list for a secret record, whose
-// value ID names the Podman secret in the files of the containers that
-// name it. Records of any other kind change nothing here. It is safe to
-// call more than once for the same record.
+// now in its store, from this node's own write or from a peer: the member view
+// for a node record, the keyring and the store's sealer for a key wrap or the
+// setting that names the current data key, the probation period for its
+// setting, the cluster's data level for its, the reconciler's list, the
+// folders marked for deletion, and the shares mounted and served for a
+// workload, assignment, erase, share or cluster-folders record, and the
+// reconciler's list for a secret record, whose value ID names the Podman
+// secret in the files of the containers that name it. Records of any other
+// kind change nothing here. It is safe to call more than once for the same
+// record.
 func (c *Core) applied(r store.Record) error {
 	switch r.Key.Kind {
 	case store.KindNode:
@@ -340,6 +351,8 @@ func (c *Core) applied(r store.Record) error {
 			return c.refreshKeyring()
 		case records.SettingGitPort, records.SettingServicesPort, records.SettingRegistryPort:
 			return c.reloadSettings()
+		case records.SettingDataLevel:
+			return c.reloadLevel()
 		}
 	}
 	return nil
@@ -357,6 +370,9 @@ func (c *Core) reload() error {
 		return err
 	}
 	if err := c.reloadSettings(); err != nil {
+		return err
+	}
+	if err := c.reloadLevel(); err != nil {
 		return err
 	}
 	return c.reloadWorkloads()

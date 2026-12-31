@@ -508,6 +508,7 @@ func TestCheckAcceptsTrimmedRemoved(t *testing.T) {
 func TestRemovedNode(t *testing.T) {
 	id := uuid.New()
 	full := recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
+	full.DataLevel = 1 // v0.1.0 refuses a REMOVED record that keeps it
 	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	got := RemovedNode(full, at)
 	want := &pb.NodeRecord{

@@ -93,7 +93,7 @@ func (c *Core) promote(list join.MemberList, priority pb.Priority) (*roleChange,
 	if err := createStore(path, hlc.New(c.id.ID, c.cfg.Clock, hlc.Stamp{}), seed); err != nil {
 		return nil, fmt.Errorf("daemon: create the store, with the cluster's node, workload, assignment, erase, share and cluster-folders records: %w", err)
 	}
-	if err := c.priority.save(priority); err != nil {
+	if err := c.local.savePriority(priority); err != nil {
 		err = fmt.Errorf("daemon: save this node's priority, %v: %w", priority, err)
 		if rmErr := os.Remove(path); rmErr != nil {
 			err = errors.Join(err, fmt.Errorf("daemon: remove the store: %w", rmErr))
@@ -315,7 +315,7 @@ func (c *Core) demoteWith(h *holding, members []nodefiles.Member, peer uuid.UUID
 	if err := nodefiles.SaveMembers(c.cfg.DataDir, members); err != nil {
 		return nil, err
 	}
-	if err := c.priority.save(pb.Priority_PRIORITY_NEVER); err != nil {
+	if err := c.local.savePriority(pb.Priority_PRIORITY_NEVER); err != nil {
 		return nil, fmt.Errorf("daemon: save this node's priority, NEVER: %w", err)
 	}
 	return &roleChange{what: "demotion to worker", make: func() error {

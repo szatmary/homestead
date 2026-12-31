@@ -97,6 +97,11 @@ message NodeRecord {
   // Whether the node builds images, as the user set it; unset while they
   // haven't, when it does if it is leader-eligible (records.Builds).
   optional bool builds = 14;
+  // The highest data level the node's build understands (records.DataLevel),
+  // as the node last reported it: a PENDING record holds what its join said.
+  // The leader writes it as the node's heartbeats change it. 0 for v0.1.0,
+  // which reports none.
+  uint32 data_level = 15;
 }
 
 // PodmanCheck is a joining node's Doctor check of Podman, as it reports it

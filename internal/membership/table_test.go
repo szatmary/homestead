@@ -2,6 +2,7 @@ package membership
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -198,6 +199,70 @@ func TestLeaderSkipsSkewedPeer(t *testing.T) {
 	wantLeader(t, tb, me, b)
 	tb.MarkSkewed(b)
 	wantLeader(t, tb, me, self)
+}
+
+// atLevel returns r, of a build that understands data level level.
+func atLevel(level uint32, r Report) Report {
+	r.DataLevel = level
+	return r
+}
+
+// A peer whose build is below the cluster's data level, as a machine set back
+// to an older release, is not followed, whatever its rank and whatever it
+// says of itself, nor kept in step with: it can't take the cluster's
+// records. It counts again once it is updated.
+func TestPeerBehindTheClusterLevelNeitherLeadsNorReplicates(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, members(map[uuid.UUID]pb.Priority{a: prefer}).member, nodeinfo.NewHistory())
+	me := status(avoid, 4, true)
+	old := report(1, true)
+	old.Leader = a
+	tb.Observe(heartbeat(a, old, clk.Now()))
+	wantLeader(t, tb, me, a) // at level 0, every release's
+	if tb.Behind(a) {
+		t.Error("a is behind a cluster at level 0")
+	}
+
+	changed := tb.OnChange()
+	tb.SetClusterLevel(1)
+	if !closed(changed) {
+		t.Error("raising the cluster's level did not fire OnChange")
+	}
+	wantLeader(t, tb, me, self)
+	if got := tb.StorePeers(); len(got) != 0 {
+		t.Errorf("StorePeers = %v, want none: a is behind", got)
+	}
+	if p, _ := tb.Peer(a); !p.Behind || !tb.Behind(a) {
+		t.Error("a is not behind a cluster at level 1")
+	}
+	if tb.Behind(b) {
+		t.Error("b, never heard from, is behind")
+	}
+
+	changed = tb.OnChange()
+	tb.SetClusterLevel(0) // as a store made anew says
+	if closed(changed) || !tb.Behind(a) {
+		t.Error("the cluster's level went down")
+	}
+
+	tb.Observe(heartbeat(a, atLevel(1, old), clk.Now()))
+	wantLeader(t, tb, me, a)
+	if got := tb.StorePeers(); !slices.Equal(got, []uuid.UUID{a}) {
+		t.Errorf("StorePeers = %v, want a, which was updated", got)
+	}
+}
+
+// DataLevels are what the connected peers report.
+func TestDataLevels(t *testing.T) {
+	clk := clock.NewFake(start)
+	tb := NewTable(self, clk, everyone, nodeinfo.NewHistory())
+	tb.Observe(heartbeat(c, atLevel(1, idle), clk.Now()))
+	clk.Advance(DownAfter + time.Millisecond)
+	tb.Observe(heartbeat(a, atLevel(2, idle), clk.Now()))
+	tb.Observe(heartbeat(b, idle, clk.Now()))
+	if got, want := tb.DataLevels(), map[uuid.UUID]uint32{a: 2, b: 0}; !maps.Equal(got, want) {
+		t.Errorf("DataLevels = %v, want %v: c is down", got, want)
+	}
 }
 
 func TestLeaderSkipsDownPeer(t *testing.T) {
@@ -809,6 +874,7 @@ func TestOnChangeFiresOnMembershipAndLeaderInputs(t *testing.T) {
 		{"tier", leading(report(1, true)), 0},
 		{"skewed", leading(report(1, true)), skewLimit + time.Second},
 		{"no longer skewed", leading(report(1, true)), 0},
+		{"data level", leading(atLevel(1, report(1, true))), 0},
 	}
 	for _, step := range steps {
 		changed = tb.OnChange()

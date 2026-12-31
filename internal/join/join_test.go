@@ -97,6 +97,7 @@ func newLeaderWith(t *testing.T, log slog.Handler, services *servicestest.Superv
 		Hostname:   "leader",
 		Facts:      &pb.Facts{Cores: 4, MemBytes: 4 << 30},
 		Version:    testVersion,
+		DataLevel:  records.DataLevel,
 		Clock:      fake,
 		Dialer:     noNetwork{},
 		Listen:     func(string) (net.Listener, error) { return nil, errNoNetwork },
@@ -163,6 +164,7 @@ func (j *joiner) startRequest() *pb.JoinStartRequest {
 		Facts:         j.facts,
 		Podman:        &pb.PodmanCheck{Ok: true, Found: "5.4.2"}, // it may be approved leader-eligible
 		Commit:        commit[:],
+		DataLevel:     records.DataLevel,
 	}
 }
 
@@ -255,6 +257,7 @@ func TestRevealWritesThePendingRecord(t *testing.T) {
 		Priority:      pb.Priority_PRIORITY_NEVER, // the joiner has a battery
 		Facts:         j.facts,
 		PendingPodman: &pb.PodmanCheck{Ok: true, Found: "5.4.2"}, // as the joiner reported it
+		DataLevel:     records.DataLevel,
 		JoinCode:      joincode.Code(j.keys.Cert, j.keys.Wrap, j.keys.Web, caFP, webCAFP, j.nonce, joincode.Nonce(resp.GetLeaderNonce())),
 	}
 	if got, want := rec.GetPendingSince().AsTime(), start.Add(time.Minute); !got.Equal(want) {
@@ -611,6 +614,65 @@ func TestApprove(t *testing.T) {
 				t.Errorf("%s of %s = %v, want join.ErrNotPending saying %q", call, name, err, tc.state)
 			}
 		}
+	}
+}
+
+// raiseLevel sets the cluster's data level, as core holds it, to 1.
+func raiseLevel(t *testing.T, core *daemon.Core) {
+	t.Helper()
+	value, err := proto.Marshal(&pb.SettingRecord{Name: records.SettingDataLevel, Value: "1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Write(store.Key{Kind: store.KindSetting, ID: records.SettingDataLevel}, value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A machine of a release below the cluster's data level doesn't join: at the
+// start, at the reveal, nor at its approval, if the level rose meanwhile. One
+// at the level joins, and its record holds the level it reported.
+func TestJoinBelowTheClusterLevelIsRefused(t *testing.T) {
+	const update = "update this machine first"
+	core, _ := newLeader(t)
+	older := func() (*joiner, *pb.JoinStartRequest) {
+		j := newJoiner(t)
+		req := j.startRequest()
+		req.DataLevel = 0 // as v0.1.0's, which has no such field
+		return j, req
+	}
+	start := func(req *pb.JoinStartRequest) error {
+		_, err := core.Joins().JoinStart(t.Context(), req)
+		return err
+	}
+	revealing, req := older()
+	if err := start(req); err != nil {
+		t.Fatalf("a join of v0.1.0 to a cluster at level 0: %v", err)
+	}
+	waiting, req := older()
+	if err := start(req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.Joins().JoinReveal(t.Context(), waiting.revealRequest()); err != nil {
+		t.Fatal(err)
+	}
+
+	raiseLevel(t, core)
+	_, req = older()
+	wantCode(t, start(req), connect.CodeFailedPrecondition, update)
+	_, err := core.Joins().JoinReveal(t.Context(), revealing.revealRequest())
+	wantCode(t, err, connect.CodeFailedPrecondition, update)
+	err = core.Joins().Approve(waiting.id.ID, pb.Priority_PRIORITY_NEVER)
+	if behind, ok := errors.AsType[*records.LevelError](err); !ok || behind.Error() != "update the joiner first" {
+		t.Errorf("Approve of a node below the level = %v, want a *records.LevelError naming it", err)
+	}
+
+	j, _ := joinPending(t, core)
+	if err := core.Joins().Approve(j.id.ID, pb.Priority_PRIORITY_NORMAL); err != nil {
+		t.Fatalf("Approve of a node at the level: %v", err)
+	}
+	if rec, _, err := records.Node(core.Store(), j.id.ID); err != nil || rec.GetDataLevel() != records.DataLevel {
+		t.Errorf("the joined node's record is at level %d (%v), want %d", rec.GetDataLevel(), err, records.DataLevel)
 	}
 }
 

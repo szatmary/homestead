@@ -64,6 +64,7 @@ type pair struct {
 	server, caller testNode
 	sv             *Server
 	leading        atomic.Bool // what the server's isLeader reports; true at first
+	behind         atomic.Bool // whether the server takes the caller to be behind the cluster's data level
 	skewed         skewLog     // the server's markSkewed calls
 	calls          callLog     // the procedures the caller's client called
 	client         pbconnect.PeerServiceClient
@@ -76,7 +77,7 @@ func newPair(t *testing.T, configure ...func(*pair)) *pair {
 	p := &pair{cluster: nodetest.New(t)}
 	p.server, p.caller = newTestNode(t, p.cluster), newTestNode(t, p.cluster)
 	p.leading.Store(true)
-	p.sv = NewServer(p.server.Store, p.server.Clock, p.leading.Load, p.skewed.mark)
+	p.sv = NewServer(p.server.Store, p.server.Clock, p.leading.Load, p.skewed.mark, func(uuid.UUID) bool { return p.behind.Load() })
 	putNode(t, p.server, p.caller.ID, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
 	putNode(t, p.caller, p.server.ID, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL)
 	for _, c := range configure {

@@ -59,6 +59,7 @@ func testConfig(dir string, c clock.Clock) Config {
 		Hostname:   "node",
 		Facts:      tier2,
 		Version:    testVersion,
+		DataLevel:  records.DataLevel,
 		Clock:      c,
 		Dialer:     noNetwork{},
 		Listen:     func(addr string) (net.Listener, error) { return nil, errNoNetwork },
@@ -195,6 +196,7 @@ func TestBootstrapMakesTheFirstMember(t *testing.T) {
 		Id: id.ID.String(), Name: "first", Hostname: "node",
 		CertPublicKey: keys.Cert, WrapPublicKey: keys.Wrap, WebPublicKey: keys.Web,
 		State: pb.NodeState_NODE_STATE_APPROVED, Priority: pb.Priority_PRIORITY_NORMAL, Facts: tier2,
+		DataLevel: records.DataLevel,
 	}
 	if !proto.Equal(own, want) {
 		t.Errorf("the first node's record is %v, want %v", own, want)

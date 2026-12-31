@@ -120,11 +120,15 @@ type Identity struct {
 // secrets. Priority is a cached copy of this node's own priority, as its
 // approved node record holds it, so that the node knows its rank, and so
 // whether it holds a store, before it reaches anyone (spec §6); it is
-// unspecified until the node is a member (SavePriority).
+// unspecified until the node is a member (SavePriority). DataLevel is the
+// cluster's data level as this node last knew it (records.ClusterLevel), so
+// that a worker, which holds no store, follows no member of an older release
+// as it starts (SaveDataLevel).
 type Local struct {
-	ID       uuid.UUID   `json:"id"`
-	Name     string      `json:"name"`
-	Priority pb.Priority `json:"priority"`
+	ID        uuid.UUID   `json:"id"`
+	Name      string      `json:"name"`
+	Priority  pb.Priority `json:"priority"`
+	DataLevel uint32      `json:"data_level,omitempty"`
 }
 
 // Member is one entry of the cached member list, members.json: what a node
@@ -456,11 +460,24 @@ func LoadLocal(dir string) (Local, error) {
 // holds it, in node.json (Local.Priority), atomically, keeping the identity
 // saved there, which must exist.
 func SavePriority(dir string, p pb.Priority) error {
+	return changeLocal(dir, func(l *Local) { l.Priority = p })
+}
+
+// SaveDataLevel saves level, the cluster's data level, in node.json
+// (Local.DataLevel), as SavePriority saves a priority.
+func SaveDataLevel(dir string, level uint32) error {
+	return changeLocal(dir, func(l *Local) { l.DataLevel = level })
+}
+
+// changeLocal saves node.json, which must exist, as change leaves it,
+// atomically. Two changes at once may lose one: the caller makes one at a
+// time.
+func changeLocal(dir string, change func(*Local)) error {
 	l, err := LoadLocal(dir)
 	if err != nil {
 		return err
 	}
-	l.Priority = p
+	change(&l)
 	return saveLocal(dir, l)
 }
 

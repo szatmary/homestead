@@ -50,7 +50,7 @@ func follow(ctx context.Context, s *store.Store, c *hlc.Clock, leader uuid.UUID,
 	if err := records.CheckReplicator(s, leader); err != nil {
 		return err
 	}
-	digest, err := s.Digest()
+	digest, err := sendableDigest(s)
 	if err != nil {
 		return fmt.Errorf("read this node's digest: %w", err)
 	}
@@ -99,9 +99,9 @@ func applyStream(s *store.Store, c *hlc.Clock, leader uuid.UUID, stream pbconnec
 // Before each message it checks again that this node leads and that the
 // caller may replicate, since a stream outlives the checks that opened it.
 // Every ending carries a code: FailedPrecondition once this node no longer
-// leads, PermissionDenied once the caller may no longer replicate,
-// Unavailable when the store closes, and the context's error when the caller
-// goes away.
+// leads, or once the caller's build is below the cluster's data level,
+// PermissionDenied once the caller may no longer replicate, Unavailable when
+// the store closes, and the context's error when the caller goes away.
 func (sv *Server) Replicate(ctx context.Context, req *pb.ReplicateRequest, stream pbconnect.PeerServiceReplicateServerStream) error {
 	caller, err := sv.caller(ctx)
 	if err != nil {
@@ -117,7 +117,7 @@ func (sv *Server) Replicate(ctx context.Context, req *pb.ReplicateRequest, strea
 	stored, cancel := sv.store.Subscribe()
 	defer cancel()
 	sv.betweenSubscribeAndCatchUp() // after Subscribe, before NewerThan: see its doc
-	catchUp, err := sv.store.NewerThan(theirs)
+	catchUp, err := sendableNewerThan(sv.store, theirs)
 	if err != nil {
 		return storeError(fmt.Errorf("replication: replicate: find the records the caller lacks: %w", err))
 	}
@@ -132,7 +132,14 @@ func (sv *Server) Replicate(ctx context.Context, req *pb.ReplicateRequest, strea
 			if !ok {
 				return connect.NewError(connect.CodeUnavailable, "replication: replicate: the responding node's store closed")
 			}
-			if err := sv.send(caller, stream, []store.Record{r}); err != nil {
+			recs, err := sendable(sv.store, []store.Record{r}, recordKind)
+			if err != nil {
+				return storeError(fmt.Errorf("replication: replicate: %w", err))
+			}
+			if len(recs) == 0 {
+				continue
+			}
+			if err := sv.send(caller, stream, recs); err != nil {
 				return err
 			}
 		}
@@ -145,7 +152,7 @@ func (sv *Server) send(caller uuid.UUID, stream pbconnect.PeerServiceReplicateSe
 	if err := sv.checkLeading(); err != nil {
 		return err
 	}
-	if err := sv.checkReplicator(caller); err != nil {
+	if err := sv.checkCaller(caller); err != nil {
 		return err
 	}
 	return stream.Send(&pb.ReplicateResponse{Records: encodeRecords(recs)})

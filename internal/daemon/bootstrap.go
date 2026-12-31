@@ -117,7 +117,11 @@ func (c *Core) bootstrap(id *nodefiles.Identity, auth authorities, fingerprint s
 	if err := nodefiles.SavePriority(c.cfg.DataDir, bootstrapPriority); err != nil {
 		return err
 	}
-	if err := c.load(id, bootstrapPriority, certs, s, stamps); err != nil {
+	local, err := nodefiles.LoadLocal(c.cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	if err := c.load(id, local, certs, s, stamps); err != nil {
 		return err
 	}
 	return c.sealFoundingStore()
@@ -150,6 +154,7 @@ func (c *Core) foundingRecords(id *nodefiles.Identity, auth authorities, fingerp
 		State:         pb.NodeState_NODE_STATE_APPROVED,
 		Priority:      bootstrapPriority,
 		Facts:         c.cfg.Facts,
+		DataLevel:     c.cfg.DataLevel,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("daemon: bootstrap: encode this node's record: %w", err)

@@ -1144,6 +1144,7 @@ type MembersResponse struct {
 	ClusterFolders []*Record              `protobuf:"bytes,8,rep,name=cluster_folders,json=clusterFolders,proto3" json:"cluster_folders,omitempty"`    // live cluster-folders records
 	SecretValueIds []*SecretValueID       `protobuf:"bytes,10,rep,name=secret_value_ids,json=secretValueIds,proto3" json:"secret_value_ids,omitempty"` // the value ID of each secret the caller's containers name that a record has, ordered by name, each once
 	Settings       *ClusterSettings       `protobuf:"bytes,11,opt,name=settings,proto3" json:"settings,omitempty"`                                     // every setting, as it applies
+	DataLevel      uint32                 `protobuf:"varint,12,opt,name=data_level,json=dataLevel,proto3" json:"data_level,omitempty"`                 // the cluster's data level (records.ClusterLevel); 0 from v0.1.0, which has no such field
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1232,6 +1233,13 @@ func (x *MembersResponse) GetSettings() *ClusterSettings {
 		return x.Settings
 	}
 	return nil
+}
+
+func (x *MembersResponse) GetDataLevel() uint32 {
+	if x != nil {
+		return x.DataLevel
+	}
+	return 0
 }
 
 // SecretValueID is the ID of the value a secret's record names, which each
@@ -2567,6 +2575,7 @@ type Heartbeat struct {
 	// Unset on a node that asks none, a worker, and from a daemon built
 	// before this field. Never negative.
 	ServicesSilentFor *durationpb.Duration `protobuf:"bytes,19,opt,name=services_silent_for,json=servicesSilentFor,proto3" json:"services_silent_for,omitempty"`
+	DataLevel         uint32               `protobuf:"varint,20,opt,name=data_level,json=dataLevel,proto3" json:"data_level,omitempty"` // the highest data level the sender's build understands (records.DataLevel); 0 from v0.1.0, which has no such field
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -2732,6 +2741,13 @@ func (x *Heartbeat) GetServicesSilentFor() *durationpb.Duration {
 		return x.ServicesSilentFor
 	}
 	return nil
+}
+
+func (x *Heartbeat) GetDataLevel() uint32 {
+	if x != nil {
+		return x.DataLevel
+	}
+	return 0
 }
 
 // HeartbeatMirror is how far the sender's copy of a Cluster folder has come:
@@ -4102,7 +4118,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\tleader_id\x18\x01 \x01(\tR\bleaderId\x12\x1f\n" +
 	"\vleader_addr\x18\x02 \x01(\tR\n" +
 	"leaderAddr\"\x10\n" +
-	"\x0eMembersRequest\"\xf1\x03\n" +
+	"\x0eMembersRequest\"\x90\x04\n" +
 	"\x0fMembersResponse\x12.\n" +
 	"\amembers\x18\x01 \x03(\v2\x14.homestead.v1.RecordR\amembers\x122\n" +
 	"\tworkloads\x18\x02 \x03(\v2\x14.homestead.v1.RecordR\tworkloads\x126\n" +
@@ -4112,7 +4128,9 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x0fcluster_folders\x18\b \x03(\v2\x14.homestead.v1.RecordR\x0eclusterFolders\x12E\n" +
 	"\x10secret_value_ids\x18\n" +
 	" \x03(\v2\x1b.homestead.v1.SecretValueIDR\x0esecretValueIds\x129\n" +
-	"\bsettings\x18\v \x01(\v2\x1d.homestead.v1.ClusterSettingsR\bsettingsJ\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\t\x10\n" +
+	"\bsettings\x18\v \x01(\v2\x1d.homestead.v1.ClusterSettingsR\bsettings\x12\x1d\n" +
+	"\n" +
+	"data_level\x18\f \x01(\rR\tdataLevelJ\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\t\x10\n" +
 	"R\x06pairedR\rsecret_values\">\n" +
 	"\rSecretValueID\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x19\n" +
@@ -4181,7 +4199,7 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\x10HeartbeatRequest\x125\n" +
 	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"J\n" +
 	"\x11HeartbeatResponse\x125\n" +
-	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xbb\x06\n" +
+	"\theartbeat\x18\x01 \x01(\v2\x17.homestead.v1.HeartbeatR\theartbeat\"\xda\x06\n" +
 	"\tHeartbeat\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x12\n" +
 	"\x04tier\x18\x02 \x01(\rR\x04tier\x12\x1a\n" +
@@ -4202,7 +4220,9 @@ const file_homestead_v1_peer_proto_rawDesc = "" +
 	"\adevices\x18\x10 \x03(\v2\x14.homestead.v1.DeviceR\adevices\x124\n" +
 	"\x06shares\x18\x11 \x03(\v2\x1c.homestead.v1.HeartbeatShareR\x06shares\x127\n" +
 	"\amirrors\x18\x12 \x03(\v2\x1d.homestead.v1.HeartbeatMirrorR\amirrors\x12I\n" +
-	"\x13services_silent_for\x18\x13 \x01(\v2\x19.google.protobuf.DurationR\x11servicesSilentFor\"\x95\x02\n" +
+	"\x13services_silent_for\x18\x13 \x01(\v2\x19.google.protobuf.DurationR\x11servicesSilentFor\x12\x1d\n" +
+	"\n" +
+	"data_level\x18\x14 \x01(\rR\tdataLevel\"\x95\x02\n" +
 	"\x0fHeartbeatMirror\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x16\n" +
 	"\x06folder\x18\x02 \x01(\tR\x06folder\x12\x1e\n" +

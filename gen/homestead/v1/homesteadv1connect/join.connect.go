@@ -67,7 +67,9 @@ type JoinServiceClient interface {
 	// join_id, or a removed node's record holds one of the three public keys,
 	// saying "this machine's key belongs to a removed node"; with
 	// ResourceExhausted when 16 exchanges are under way, or the store holds 16
-	// PENDING records; and with InvalidArgument for a malformed request.
+	// PENDING records; with FailedPrecondition, "update this machine first",
+	// when data_level is below the cluster's; and with InvalidArgument for a
+	// malformed request.
 	JoinStart(context.Context, *v1.JoinStartRequest) (*v1.JoinStartResponse, error)
 	// JoinReveal reveals the joining node's nonce. The leader checks it against
 	// the commitment, computes the code, and writes the node's PENDING record
@@ -81,8 +83,9 @@ type JoinServiceClient interface {
 	// record is written, since the store may have changed since: refused with
 	// AlreadyExists when the store holds, or held, a record for join_id, or a
 	// removed node's record holds one of the three public keys, saying "this
-	// machine's key belongs to a removed node"; and with ResourceExhausted when
-	// the store holds 16 PENDING records.
+	// machine's key belongs to a removed node"; with FailedPrecondition when
+	// the cluster's data level has risen above the node's; and with
+	// ResourceExhausted when the store holds 16 PENDING records.
 	JoinReveal(context.Context, *v1.JoinRevealRequest) (*v1.JoinRevealResponse, error)
 	// JoinAwait streams the state of the join: PENDING while the user has not
 	// decided, then APPROVED or REJECTED, which ends the stream. The stream
@@ -136,7 +139,9 @@ type JoinServiceHandler interface {
 	// join_id, or a removed node's record holds one of the three public keys,
 	// saying "this machine's key belongs to a removed node"; with
 	// ResourceExhausted when 16 exchanges are under way, or the store holds 16
-	// PENDING records; and with InvalidArgument for a malformed request.
+	// PENDING records; with FailedPrecondition, "update this machine first",
+	// when data_level is below the cluster's; and with InvalidArgument for a
+	// malformed request.
 	JoinStart(context.Context, *v1.JoinStartRequest) (*v1.JoinStartResponse, error)
 	// JoinReveal reveals the joining node's nonce. The leader checks it against
 	// the commitment, computes the code, and writes the node's PENDING record
@@ -150,8 +155,9 @@ type JoinServiceHandler interface {
 	// record is written, since the store may have changed since: refused with
 	// AlreadyExists when the store holds, or held, a record for join_id, or a
 	// removed node's record holds one of the three public keys, saying "this
-	// machine's key belongs to a removed node"; and with ResourceExhausted when
-	// the store holds 16 PENDING records.
+	// machine's key belongs to a removed node"; with FailedPrecondition when
+	// the cluster's data level has risen above the node's; and with
+	// ResourceExhausted when the store holds 16 PENDING records.
 	JoinReveal(context.Context, *v1.JoinRevealRequest) (*v1.JoinRevealResponse, error)
 	// JoinAwait streams the state of the join: PENDING while the user has not
 	// decided, then APPROVED or REJECTED, which ends the stream. The stream

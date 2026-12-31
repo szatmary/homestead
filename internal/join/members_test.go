@@ -199,6 +199,32 @@ func TestMembersOfReturnsTheList(t *testing.T) {
 	}
 }
 
+// The member list carries the cluster's data level, which a worker, with no
+// store, learns from it, and is sent again when it rises.
+func TestTheMemberListCarriesTheDataLevel(t *testing.T) {
+	l := newListing(t, pb.NodeState_NODE_STATE_APPROVED)
+	lists := make(chan join.MemberList)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- join.FollowMembers(ctx, l.worker.ID, l.server.ID, peerClient(t, l.worker, l.serverAddr), func(m join.MemberList) error {
+			lists <- m
+			return nil
+		})
+	}()
+	if first := <-lists; first.DataLevel != 0 {
+		t.Errorf("the list of a cluster at level 0 says %d", first.DataLevel)
+	}
+	raiseLevel(t, l.core)
+	if second := <-lists; second.DataLevel != 1 {
+		t.Errorf("the list of a cluster at level 1 says %d", second.DataLevel)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
 // FollowMembers ends with an error at a list that holds no APPROVED record of
 // the node that follows it.
 func TestFollowMembersRefusesAListWithoutTheFollower(t *testing.T) {

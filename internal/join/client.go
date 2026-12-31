@@ -59,6 +59,9 @@ type Config struct {
 	// which its PENDING record keeps: only a node whose Podman works may be
 	// approved leader-eligible. nil when its Doctor has none.
 	Podman *pb.PodmanCheck
+	// DataLevel is the highest data level the node's build understands
+	// (records.DataLevel).
+	DataLevel uint32
 	// Dialer and Clock are the network and the time. The daemon passes the
 	// real ones; tests pass an in-memory network and a fake clock.
 	Dialer transport.Dialer
@@ -310,6 +313,7 @@ func (j *joiner) exchange(ctx context.Context, bootstrap *http.Client, sent *tru
 			Facts:         j.cfg.Facts,
 			Podman:        j.cfg.Podman,
 			Commit:        commit[:],
+			DataLevel:     j.cfg.DataLevel,
 		})
 		return err
 	})

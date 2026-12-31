@@ -101,15 +101,16 @@ func (d *Daemon) joinCluster(ctx context.Context, addr string, send func(*pb.Loc
 	ctx, abandon := context.WithCancel(ctx)
 	defer abandon()
 	progress, err := join.Join(ctx, join.Config{
-		Dir:      d.cfg.DataDir,
-		Name:     d.cfg.Hostname,
-		Hostname: d.cfg.Hostname,
-		Addr:     addr,
-		Facts:    d.cfg.Facts,
-		Podman:   join.PodmanOf(d.cfg.Engine.Checks(ctx)),
-		Dialer:   d.cfg.Dialer,
-		Clock:    d.cfg.Clock,
-		Log:      d.cfg.Log,
+		Dir:       d.cfg.DataDir,
+		Name:      d.cfg.Hostname,
+		Hostname:  d.cfg.Hostname,
+		Addr:      addr,
+		Facts:     d.cfg.Facts,
+		Podman:    join.PodmanOf(d.cfg.Engine.Checks(ctx)),
+		DataLevel: d.cfg.DataLevel,
+		Dialer:    d.cfg.Dialer,
+		Clock:     d.cfg.Clock,
+		Log:       d.cfg.Log,
 	})
 	if err != nil {
 		return nil, nil, err

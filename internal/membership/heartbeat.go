@@ -1,15 +1,18 @@
 // Package membership tracks which peers this node is connected to, by
 // heartbeats, and chooses the leader (spec section 12). Each node sends every
 // peer whose address it knows a heartbeat every Interval; a peer heard from
-// within DownAfter, in either direction, is connected. A peer whose wall
-// clock differs from this node's by more than skewLimit, or that says it is
-// resyncing, is skewed, and counts for nothing in leader choice. Each
+// within DownAfter, in either direction, is connected. A peer whose wall clock
+// differs from this node's by more than skewLimit, or that says it is
+// resyncing, is skewed, and counts for nothing in leader choice. So does a
+// peer whose build is behind the cluster's data level, as one of an older
+// release that was off, or set back, while the others were updated: it can't
+// take the cluster's records, so it would lead from an old store. Each
 // heartbeat reports the peers its sender counts skewed, so every node knows
-// every skewed pair, its own and its peers' (spec section 12, "Visibility").
-// A peer's rank comes from the priority that this node's own member view
-// records for it, never from the peer itself. The leader is the
-// lowest-ranked eligible node among this node and its connected, non-skewed
-// peers.
+// every skewed pair, its own and its peers' (spec section 12, "Visibility"). A
+// peer's rank comes from the priority that this node's own member view records
+// for it, never from the peer itself. The leader is the lowest-ranked eligible
+// node among this node and its connected peers that are neither skewed nor
+// behind.
 package membership
 
 import (
@@ -104,6 +107,9 @@ type Report struct {
 	// if they haven't since; 0 on a node that asks none, a worker. Never
 	// negative. Like Checks, it is no table change.
 	ServicesSilentFor time.Duration
+	// DataLevel is the highest data level the node's build understands
+	// (records.DataLevel): 0 from v0.1.0, which reports none.
+	DataLevel uint32
 }
 
 // ShareProblem is why a node can't use a share now.
@@ -245,6 +251,7 @@ func encodeHeartbeat(hb Heartbeat) (*pb.Heartbeat, error) {
 		Version:              hb.Version,
 		DiskEncryption:       hb.Disk.Encryption,
 		DiskEncryptionReason: hb.Disk.Reason,
+		DataLevel:            hb.DataLevel,
 	}
 	if hb.Leader != uuid.Nil {
 		m.Leader = hb.Leader.String()
@@ -391,7 +398,7 @@ func decodeHeartbeat(m *pb.Heartbeat) (hb Heartbeat, unknown []unknownValue, err
 	if err != nil {
 		return Heartbeat{}, nil, fieldError("from", err)
 	}
-	hb = Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion()}}
+	hb = Heartbeat{From: from, Report: Report{Tier: int(m.GetTier()), Eligible: m.GetEligible(), Resyncing: m.GetResyncing(), Version: m.GetVersion(), DataLevel: m.GetDataLevel()}}
 	if _, ok := pb.DiskEncryption_name[int32(m.GetDiskEncryption())]; ok {
 		hb.Disk = nodeinfo.DiskState{Encryption: m.GetDiskEncryption(), Reason: m.GetDiskEncryptionReason()}
 	} else {

@@ -82,6 +82,8 @@
 //   - sharefolders.go: the check of the folders of the shares this node
 //     keeps, once a heartbeat, for its heartbeats and the Doctor;
 //   - fixes.go: root's jobs on this node, which the fix helper does;
+//   - datalevel.go: the cluster's data level, which holds back what a member
+//     of an older release would refuse;
 //   - tls.go: this node's certificates, and the peer checks, for the
 //     transport.
 package daemon
@@ -147,6 +149,10 @@ type Config struct {
 	// peers and the page shows it: Main.Version from
 	// runtime/debug.ReadBuildInfo.
 	Version string
+	// DataLevel is the highest data level this build understands, as its
+	// heartbeats and its join report it. The daemon passes
+	// records.DataLevel; a test passes 0 for a node of v0.1.0's.
+	DataLevel uint32
 
 	// Clock, Dialer, Listen and ListenPacket are the time and the network:
 	// the node's port listens with Listen for TCP, and with ListenPacket for
@@ -346,8 +352,12 @@ type Core struct {
 	// cached is a worker's member list, as members.json holds it; nil on a
 	// node that holds a store.
 	cached *memberCache
-	// priority is this node's own priority, as node.json holds it.
-	priority *ownPriority
+	// local is what node.json holds that changes while the node runs: its
+	// own priority, and the cluster's data level.
+	local *localFile
+	// releases is the Doctor's check of the members on older releases, as
+	// this node last made it while it led (keepLevel).
+	releases atomic.Pointer[doctor.Check]
 
 	// certs is this node's certificates, which renewal replaces (tls.go).
 	certs    atomic.Pointer[heldCerts]
@@ -629,7 +639,7 @@ func NewCore(cfg Config) (*Core, error) {
 		if err != nil {
 			return nil, fmt.Errorf("daemon: this node's priority is NEVER, so it is a worker, whose member list is members.json: %w", err)
 		}
-		if err := c.loadWorker(id, certs, members); err != nil {
+		if err := c.loadWorker(id, local, certs, members); err != nil {
 			return nil, err
 		}
 		return c, nil
@@ -638,7 +648,7 @@ func NewCore(cfg Config) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := c.load(id, local.Priority, certs, s, stamps); err != nil {
+	if err := c.load(id, local, certs, s, stamps); err != nil {
 		return nil, errors.Join(err, s.Close())
 	}
 	return c, nil
@@ -660,9 +670,9 @@ func (c *Core) openStore(id uuid.UUID) (*store.Store, *hlc.Clock, error) {
 }
 
 // load sets up the state of a member that holds a store from its identity,
-// its priority as node.json holds it, its certificates, its store, and the
-// clock that stamps its writes. Probation starts now.
-func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefiles.Certs, s *store.Store, stamps *hlc.Clock) error {
+// what node.json holds, its certificates, its store, and the clock that
+// stamps its writes. Probation starts now.
+func (c *Core) load(id *nodefiles.Identity, local nodefiles.Local, certs nodefiles.Certs, s *store.Store, stamps *hlc.Clock) error {
 	// The view starts empty, so no node has left it, and the new Table holds
 	// no node to forget; a node already removed is never let in (Hint,
 	// transport.RequireNode).
@@ -674,7 +684,9 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 	if err != nil {
 		return err
 	}
-	c.become(id, priority, m, view)
+	if err := c.become(id, local, m, view); err != nil {
+		return err
+	}
 	if err := c.hintCachedPeers(); err != nil {
 		return err
 	}
@@ -690,6 +702,9 @@ func (c *Core) load(id *nodefiles.Identity, priority pb.Priority, certs nodefile
 	if err := c.reloadProbation(); err != nil {
 		return err
 	}
+	if err := c.reloadLevel(); err != nil {
+		return err
+	}
 	c.id = id // last: a Core with an identity is a member
 	return nil
 }
@@ -702,10 +717,10 @@ func (c *Core) hold(id *nodefiles.Identity, s *store.Store, stamps *hlc.Clock) e
 }
 
 // loadWorker sets up the state of a worker, which holds no store, from its
-// identity, certificates, and members, its member list as members.json
-// holds it, which must pass checkCached. The table starts with the
-// addresses peers.json holds.
-func (c *Core) loadWorker(id *nodefiles.Identity, certs nodefiles.Certs, members []nodefiles.Member) error {
+// identity, what node.json holds, its certificates, and members, its member
+// list as members.json holds it, which must pass checkCached. The table starts
+// with the addresses peers.json holds.
+func (c *Core) loadWorker(id *nodefiles.Identity, local nodefiles.Local, certs nodefiles.Certs, members []nodefiles.Member) error {
 	if err := checkCached(id.ID, members); err != nil {
 		return fmt.Errorf("daemon: the member list in %s: %w", nodefiles.MembersPath(c.cfg.DataDir), err)
 	}
@@ -716,7 +731,9 @@ func (c *Core) loadWorker(id *nodefiles.Identity, certs nodefiles.Certs, members
 		return err
 	}
 	c.cached = newMemberCache(c.cfg.DataDir, members, c.cfg.Log)
-	c.become(id, pb.Priority_PRIORITY_NEVER, m, view)
+	if err := c.become(id, local, m, view); err != nil {
+		return err
+	}
 	if err := c.hintCachedPeers(); err != nil {
 		return err
 	}
@@ -751,12 +768,13 @@ func (c *Core) memberOf(id *nodefiles.Identity, certs nodefiles.Certs, view *mem
 	return member{fingerprint: fingerprint, certs: held, chain: chain, verify: verify}, nil
 }
 
-// become keeps m, and makes the rest of a member's state, none of which can
-// fail, with priority as node.json holds it. It leaves c.id to its caller, to
-// set last.
-func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, view *memberView) {
+// become keeps m, and makes the rest of a member's state, with its priority
+// and the cluster's data level as local, node.json, holds them: a level above
+// this build's is all that can fail (setLevel). It leaves c.id to its caller,
+// to set last.
+func (c *Core) become(id *nodefiles.Identity, local nodefiles.Local, m member, view *memberView) error {
 	c.fingerprint, c.view = m.fingerprint, view
-	c.priority = newOwnPriority(c.cfg.DataDir, priority, c.cfg.Log)
+	c.local = newLocalFile(c.cfg.DataDir, local, c.cfg.Log)
 	c.certs.Store(m.certs)
 	c.chain, c.verify = m.chain, m.verify
 	c.history = nodeinfo.NewHistory()
@@ -768,6 +786,7 @@ func (c *Core) become(id *nodefiles.Identity, priority pb.Priority, m member, vi
 	c.sampler = nodeinfo.NewSampler(c.cfg.GPU, c.cfg.Clock)
 	c.joins = join.NewServer(c, c.cfg.Log)
 	c.auth = auth.NewService(c, c.cfg.Clock)
+	return c.setLevel(local.DataLevel)
 }
 
 // listenUDP opens the UDP socket this node's QUIC client sends from, with

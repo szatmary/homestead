@@ -140,6 +140,8 @@ const wrongSecret = "api: the password or code is wrong"
 //   - a removal whose containers with Cluster folders didn't move off the node first, as
 //     join.NotMovedError answers it: Aborted, with a NotMoved detail, and
 //     its few words;
+//   - what needs a data level the cluster is not at, FailedPrecondition, with
+//     the few words of the *records.LevelError alone;
 //   - an error of codes, its code, with its message;
 //   - any other, Internal, saying only "internal error": the node logs the
 //     error, with the call's procedure, and the caller is told nothing of
@@ -160,6 +162,9 @@ func errorCodes(errs Errors, log *slog.Logger) connect.ServerInterceptor {
 			}
 			if nm, ok := errors.AsType[*join.NotMovedError](err); ok {
 				return nm.ConnectError()
+			}
+			if behind, ok := errors.AsType[*records.LevelError](err); ok {
+				return connect.NewError(connect.CodeFailedPrecondition, behind.Error()).WithCause(err)
 			}
 			for _, c := range coded {
 				if errors.Is(err, c.err) {

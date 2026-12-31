@@ -19,10 +19,13 @@ service PeerService {
   // The three calls below carry store records, so they answer only a caller
   // whose node record, in the responder's store, is approved and
   // leader-eligible (priority other than NEVER); any other caller gets
-  // PermissionDenied and no records. A batch of records is applied whole or
-  // not at all: one malformed record refuses it with InvalidArgument, and one
-  // stamp too far ahead of the receiver's clock refuses it as from a skewed
-  // peer.
+  // PermissionDenied and no records. A caller whose heartbeat reports a
+  // data_level below the cluster's gets FailedPrecondition, "update this
+  // machine first": it couldn't read the records. No record is sent, nor named
+  // in a digest, whose kind needs a data level above the cluster's. A batch
+  // of records is applied whole or not at all: one malformed record refuses it
+  // with InvalidArgument, and one stamp too far ahead of the receiver's clock
+  // refuses it as from a skewed peer.
 
   // Merge is the first half of merge on connect. The caller sends its digest;
   // the response carries every record the responder holds that wins against
@@ -429,6 +432,7 @@ message MembersResponse {
   reserved "secret_values";
   repeated SecretValueID secret_value_ids = 10; // the value ID of each secret the caller's containers name that a record has, ordered by name, each once
   ClusterSettings settings = 11; // every setting, as it applies
+  uint32 data_level = 12; // the cluster's data level (records.ClusterLevel); 0 from v0.1.0, which has no such field
 }
 
 // SecretValueID is the ID of the value a secret's record names, which each
@@ -594,6 +598,7 @@ message Heartbeat {
   // Unset on a node that asks none, a worker, and from a daemon built
   // before this field. Never negative.
   google.protobuf.Duration services_silent_for = 19;
+  uint32 data_level = 20; // the highest data level the sender's build understands (records.DataLevel); 0 from v0.1.0, which has no such field
 }
 
 // HeartbeatMirror is how far the sender's copy of a Cluster folder has come:

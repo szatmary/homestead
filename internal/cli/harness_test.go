@@ -36,6 +36,7 @@ import (
 	"github.com/szatmary/homestead/internal/mcpstdio"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/nodeinfo"
+	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/registry"
 	"github.com/szatmary/homestead/internal/servicesctl/servicestest"
 	"github.com/szatmary/homestead/internal/storage"
@@ -126,6 +127,7 @@ func nodeConfig(t *testing.T, hostname string, gpu nodeinfo.GPUSource) daemon.Co
 		Hostname:   hostname,
 		Facts:      &pb.Facts{Os: "linux", Arch: "arm64", Cores: 4, MemBytes: 4 << 30, DiskEncryption: pb.DiskEncryption_DISK_ENCRYPTION_ENCRYPTED},
 		Version:    testVersion,
+		DataLevel:  records.DataLevel,
 		Clock:      c,
 		Dialer:     &net.Dialer{},
 		Listen:     listenTCP,

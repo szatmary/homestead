@@ -407,7 +407,7 @@ func (c *Core) peerService(runner *membership.Runner, h *holding) pbconnect.Peer
 		peerImages:  peerImages{c},
 		peerGit:     peerGit{c},
 		peerRecipes: peerRecipes{c},
-		Server:      replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed),
+		Server:      replication.NewServer(h.store, h.hlc, c.IsLeader, c.table.MarkSkewed, c.table.Behind),
 		runner:      runner,
 		joins:       c.joins,
 	}
@@ -599,16 +599,17 @@ func (c *Core) SelfReport() membership.Report {
 }
 
 // selfStatus is this node's Status as its heartbeats carry it, but for its
-// usage: the status of leader choice, with the leader it chooses; the
-// Doctor's latest checks, with the Network folders and storage-client checks,
-// and what the last run of the fix helper failed with, if it did
-// (fixes.go), the state of each of its containers (workloads.go), the
+// usage: the status of leader choice, with the leader it chooses; the Doctor's
+// latest checks, with the Network folders, storage-client and, on the leader,
+// Releases checks, and what the last run of the fix helper failed with, if it
+// did (fixes.go), the state of each of its containers (workloads.go), the
 // shares they can't use (folders.go), or whose folders here can't be used
-// (sharefolders.go), and how far its services' copies of Cluster folders
-// have come (servicesPositions), and how long its services haven't answered
-// (servicesSilentFor); its version; and whether its store's clock is ahead
-// (aheadOfWall): its peers then treat the pair as skewed until it resyncs
-// (resync.go); and the encryption of its disk, as its facts say.
+// (sharefolders.go), and how far its services' copies of Cluster folders have
+// come (servicesPositions), and how long its services haven't answered
+// (servicesSilentFor); its version, and the data level it understands; and
+// whether its store's clock is ahead (aheadOfWall): its peers then treat the
+// pair as skewed until it resyncs (resync.go); and the encryption of its disk,
+// as its facts say.
 func (c *Core) selfStatus() membership.Status {
 	s := c.status()
 	if leader, ok := c.table.Leader(s); ok {
@@ -622,9 +623,12 @@ func (c *Core) selfStatus() membership.Status {
 	if check, shown := c.folders.doctorCheck(); shown {
 		s.Checks = append(s.Checks, check)
 	}
+	if check, shown := c.releasesCheck(s.Leader); shown {
+		s.Checks = append(s.Checks, check)
+	}
 	s.Checks = c.fixes.annotate(s.Checks)
 	s.Workloads = c.web.Annotate(c.reconciler.Statuses())
-	s.Version = c.cfg.Version
+	s.Version, s.DataLevel = c.cfg.Version, c.cfg.DataLevel
 	s.Disk = nodeinfo.DiskStateOf(c.cfg.Facts)
 	s.Devices = c.latestDevices()
 	s.Shares = mergedShareProblems(c.shareFolders.problems(), c.folders.shareProblems())

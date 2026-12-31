@@ -30,6 +30,9 @@ type Peer struct {
 	// the heartbeat says the peer is Resyncing, its Wall was more than
 	// skewLimit from LastSeen, or MarkSkewed marked the peer since.
 	Skewed bool
+	// Behind says the peer's build is below the cluster's data level
+	// (SetClusterLevel), so it can't take the cluster's records.
+	Behind bool
 	// Rank is the peer's rank when Ranked, and the zero Rank otherwise:
 	// rank.New of the priority that the member view records for the peer,
 	// the Tier of its heartbeat, and its UUID. A peer that the member view
@@ -51,8 +54,8 @@ func (p Peer) ServicesSilent(now time.Time) time.Duration {
 }
 
 // storePeer reports whether p, a connected peer, is one this node keeps its
-// store in step with: ranked and not skewed.
-func (p Peer) storePeer() bool { return p.Ranked && !p.Skewed }
+// store in step with: ranked, and neither skewed nor behind.
+func (p Peer) storePeer() bool { return p.Ranked && !p.Skewed && !p.Behind }
 
 // state is what OnChange reports changes of for a connected peer: the parts
 // of its heartbeat that leader choice uses.
@@ -61,6 +64,7 @@ type state struct {
 	eligible bool
 	leader   uuid.UUID
 	skewed   bool
+	level    uint32
 }
 
 // Table is what this node knows about its peers: each one's latest heartbeat,
@@ -79,6 +83,7 @@ type Table struct {
 	mu        sync.Mutex
 	peers     map[uuid.UUID]*entry
 	forgotten map[uuid.UUID]bool // every node Forget was called for
+	level     uint32             // the cluster's data level (SetClusterLevel)
 	changed   signal             // see OnChange
 	addrs     signal             // fires when KnownAddrs changes
 }
@@ -114,12 +119,15 @@ func (e *entry) answers(now time.Time) bool {
 
 // state returns what OnChange watches of e's peer.
 func (e *entry) state() state {
-	return state{tier: e.hb.Tier, eligible: e.hb.Eligible, leader: e.hb.Leader, skewed: e.skewed}
+	return state{tier: e.hb.Tier, eligible: e.hb.Eligible, leader: e.hb.Leader, skewed: e.skewed, level: e.hb.DataLevel}
 }
 
-// peer returns what e knows of its peer, with slices of its own and with no
-// rank: withRank adds it.
-func (e *entry) peer() Peer {
+// behind reports whether e's peer is behind level, the cluster's data level.
+func (e *entry) behind(level uint32) bool { return e.seen && e.hb.DataLevel < level }
+
+// peer returns what e knows of its peer in a cluster at data level level,
+// with slices of its own and with no rank: withRank adds it.
+func (e *entry) peer(level uint32) Peer {
 	hb := e.hb
 	hb.Peers = slices.Clone(hb.Peers)
 	hb.SkewedPeers = slices.Clone(hb.SkewedPeers)
@@ -129,7 +137,7 @@ func (e *entry) peer() Peer {
 	hb.Devices = slices.Clone(hb.Devices)
 	hb.Shares = slices.Clone(hb.Shares)
 	hb.Mirrors = slices.Clone(hb.Mirrors)
-	return Peer{Heartbeat: hb, LastSeen: e.lastSeen, Skewed: e.skewed}
+	return Peer{Heartbeat: hb, LastSeen: e.lastSeen, Skewed: e.skewed, Behind: e.behind(level)}
 }
 
 // NewTable returns an empty table for node self, whose clock is c. member is
@@ -303,7 +311,7 @@ func (t *Table) Connected() []Peer {
 // connected returns the peers heard from within DownAfter, in order of UUID,
 // with no rank.
 func (t *Table) connected() []Peer {
-	return collect(t, func(_ uuid.UUID, e *entry) Peer { return e.peer() }, func(p Peer) uuid.UUID { return p.From })
+	return collect(t, func(_ uuid.UUID, e *entry) Peer { return e.peer(t.level) }, func(p Peer) uuid.UUID { return p.From })
 }
 
 // collect returns what view takes from the entry of each connected peer of t,
@@ -345,7 +353,7 @@ func (t *Table) heard(id uuid.UUID) (Peer, bool) {
 	if e == nil || !e.seen {
 		return Peer{}, false
 	}
-	return e.peer(), true
+	return e.peer(t.level), true
 }
 
 // DeviceListings returns the devices that count of each of nodes, in order
@@ -416,6 +424,45 @@ func (t *Table) MarkSkewed(id uuid.UUID) {
 	t.changed.fire()
 }
 
+// SetClusterLevel tells the table the cluster's data level, 0 until it is
+// told: a peer whose heartbeats report a lower one is Behind, and is neither
+// a store peer nor chosen to lead. The level never goes down, so a lower one
+// than the table was told before, as a store made anew holds, changes
+// nothing.
+func (t *Table) SetClusterLevel(level uint32) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if level <= t.level {
+		return
+	}
+	t.level = level
+	t.changed.fire()
+}
+
+// Behind reports whether node id's latest heartbeat, connected or not, says
+// that its build is below the cluster's data level. A node the table has no
+// heartbeat from is not.
+func (t *Table) Behind(id uuid.UUID) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.peers[id]
+	return e != nil && e.behind(t.level)
+}
+
+// DataLevels returns the data level each connected peer reports.
+func (t *Table) DataLevels() map[uuid.UUID]uint32 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.clock.Now()
+	levels := map[uuid.UUID]uint32{}
+	for id, e := range t.peers {
+		if e.connected(now) {
+			levels[id] = e.hb.DataLevel
+		}
+	}
+	return levels
+}
+
 // KnownAddrs returns the address of every peer that has one, in order of
 // UUID.
 func (t *Table) KnownAddrs() []PeerAddr {
@@ -432,14 +479,14 @@ func (t *Table) KnownAddrs() []PeerAddr {
 }
 
 // OnChange returns a channel that is closed at the table's next change. A
-// change is anything that alters which peers are connected, a connected
-// peer's Tier, Eligible, Leader, or Skewed, or the set of SkewedPairs; and
-// Forget of a node the table holds, and MarkSkewed. A heartbeat that changes
-// only Wall, LastSeen, Peers, or its Report's other fields, as Usage, Checks
-// or Mirrors, is no change, nor is one whose SkewedPeers leave the set of
-// SkewedPairs as it was. Nor is a change of the member view, which the table
-// only consults: the view's owner knows of it, and asks Leader and
-// StorePeers again.
+// change is anything that alters which peers are connected, a connected peer's
+// Tier, Eligible, Leader, Skewed or DataLevel, or the set of SkewedPairs; and
+// Forget of a node the table holds, MarkSkewed, and a new SetClusterLevel. A
+// heartbeat that changes only Wall, LastSeen, Peers, or its Report's other
+// fields, as Usage, Checks or Mirrors, is no change, nor is one whose
+// SkewedPeers leave the set of SkewedPairs as it was. Nor is a change of the
+// member view, which the table only consults: the view's owner knows of it,
+// and asks Leader and StorePeers again.
 //
 // A peer goes down by the passing of time, which nothing announces: the
 // Runner sweeps the table every Interval, and a peer down by then fires
@@ -541,7 +588,8 @@ func (t *Table) skewedPeers() []uuid.UUID {
 
 // StorePeers returns the peers this node keeps its store in step with, in
 // order of UUID: the connected peers that the member view ranks now and that
-// are not skewed. These are the storePeers of Eligibility.Eligible.
+// are neither skewed nor behind. These are the storePeers of
+// Eligibility.Eligible.
 func (t *Table) StorePeers() []uuid.UUID {
 	var out []uuid.UUID
 	for p := range t.choices() {
@@ -557,19 +605,20 @@ type choice struct {
 	id               uuid.UUID
 	tier             int
 	eligible, skewed bool
+	behind           bool
 }
 
 // choices yields the connected peers, in order of UUID, each ranked by the
-// member view as it is now, with only From, Tier, Eligible and Skewed set.
-// Leader, StorePeers and skewedPeers run for every heartbeat this node sends
-// or answers, so they copy none of what a peer reports.
+// member view as it is now, with only From, Tier, Eligible, Skewed and Behind
+// set. Leader, StorePeers and skewedPeers run for every heartbeat this node
+// sends or answers, so they copy none of what a peer reports.
 func (t *Table) choices() iter.Seq[Peer] {
 	seen := collect(t, func(id uuid.UUID, e *entry) choice {
-		return choice{id: id, tier: e.hb.Tier, eligible: e.hb.Eligible, skewed: e.skewed}
+		return choice{id: id, tier: e.hb.Tier, eligible: e.hb.Eligible, skewed: e.skewed, behind: e.behind(t.level)}
 	}, func(c choice) uuid.UUID { return c.id })
 	return func(yield func(Peer) bool) {
 		for _, c := range seen {
-			p := Peer{Heartbeat: Heartbeat{From: c.id, Report: Report{Tier: c.tier, Eligible: c.eligible}}, Skewed: c.skewed}
+			p := Peer{Heartbeat: Heartbeat{From: c.id, Report: Report{Tier: c.tier, Eligible: c.eligible}}, Skewed: c.skewed, Behind: c.behind}
 			if !yield(t.withRank(p)) {
 				return
 			}

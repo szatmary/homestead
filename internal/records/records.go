@@ -53,6 +53,10 @@ var settings = map[string]func(value string) error{
 	SettingGitPort:        checkPortValue,
 	SettingServicesPort:   checkPortValue,
 	SettingRegistryPort:   checkPortValue,
+	SettingDataLevel: func(value string) error {
+		_, err := parseLevel(value)
+		return err
+	},
 }
 
 // PortSetting is a cluster setting that names a port.
@@ -418,7 +422,8 @@ func replicatorRefusal(n *pb.NodeRecord) error {
 //
 //   - setting: its name is one of the cluster's settings, and its value
 //     follows that setting's rule: probation-seconds as Probation reads it,
-//     current-data-key a data key's ID.
+//     current-data-key a data key's ID, a port setting CheckPort's, and
+//     data-level a whole number of at least 1.
 //
 //   - keywrap: its value decodes; its data_key_id is a data key's ID and its
 //     node_id a UUID other than the nil UUID; and it is stored under the

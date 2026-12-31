@@ -27,7 +27,9 @@ service JoinService {
   // join_id, or a removed node's record holds one of the three public keys,
   // saying "this machine's key belongs to a removed node"; with
   // ResourceExhausted when 16 exchanges are under way, or the store holds 16
-  // PENDING records; and with InvalidArgument for a malformed request.
+  // PENDING records; with FailedPrecondition, "update this machine first",
+  // when data_level is below the cluster's; and with InvalidArgument for a
+  // malformed request.
   rpc JoinStart(JoinStartRequest) returns (JoinStartResponse);
   // JoinReveal reveals the joining node's nonce. The leader checks it against
   // the commitment, computes the code, and writes the node's PENDING record
@@ -41,8 +43,9 @@ service JoinService {
   // record is written, since the store may have changed since: refused with
   // AlreadyExists when the store holds, or held, a record for join_id, or a
   // removed node's record holds one of the three public keys, saying "this
-  // machine's key belongs to a removed node"; and with ResourceExhausted when
-  // the store holds 16 PENDING records.
+  // machine's key belongs to a removed node"; with FailedPrecondition when
+  // the cluster's data level has risen above the node's; and with
+  // ResourceExhausted when the store holds 16 PENDING records.
   rpc JoinReveal(JoinRevealRequest) returns (JoinRevealResponse);
   // JoinAwait streams the state of the join: PENDING while the user has not
   // decided, then APPROVED or REJECTED, which ends the stream. The stream
@@ -83,6 +86,10 @@ message JoinStartRequest {
   // as on an OS Homestead runs no Podman on: such a node may be approved as a
   // worker only.
   PodmanCheck podman = 9;
+  // The highest data level the joining node's build understands
+  // (records.DataLevel), 0 from v0.1.0, which has no such field. The leader
+  // refuses one below the cluster's, FailedPrecondition.
+  uint32 data_level = 10;
 }
 
 message JoinStartResponse {

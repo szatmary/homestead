@@ -153,14 +153,15 @@ func (c *Core) followMembers(ctx context.Context) error {
 
 // membersSource returns the node whose Members stream a worker follows: the
 // leader, if this node knows its address, and otherwise the first connected
-// peer that this node's member view ranks, which holds a store, whose
-// address the table knows. ok is false when there is none.
+// peer that this node's member view ranks, which holds a store, and that is
+// not behind the cluster's data level, whose address the table knows. ok is
+// false when there is none.
 func (c *Core) membersSource() (peer uuid.UUID, addr string, ok bool) {
 	if leader, addr, ok := c.LeaderAddr(); ok && addr != "" {
 		return leader, addr, true
 	}
 	for _, p := range c.table.Connected() {
-		if !p.Ranked {
+		if !p.Ranked || p.Behind {
 			continue
 		}
 		if addr, ok := c.addressOf(p.From); ok {
@@ -205,7 +206,13 @@ func (c *Core) followMembersOf(ctx context.Context, peer uuid.UUID, addr string,
 // completes. A promotion that fails is an error, wrapping errPromotion,
 // logged at Error: it ends the stream, which followMembers follows again at
 // the next membership.Interval, and so tries the promotion again.
+//
+// A list from a cluster above this build's data level is refused before any
+// of it is taken in (setLevel).
 func (c *Core) takeMembers(list join.MemberList) error {
+	if err := c.setLevel(list.DataLevel); err != nil {
+		return err
+	}
 	l, err := listedWorkloads(list)
 	if err != nil {
 		return err

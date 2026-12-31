@@ -28,15 +28,17 @@ const housekeepingInterval = 60 * time.Second
 //   - stranded shares deletes each share that stays on a node that is gone
 //     (Core.deleteStrandedShares);
 //   - SSH host key makes the cluster's, if there is none
-//     (Core.makeSSHHostKey).
+//     (Core.makeSSHHostKey);
+//   - data level records the data level each member reports, and raises the
+//     cluster's once every one reports a higher (Core.keepLevel).
 //
 // It runs every job when this node begins leading and every
-// housekeepingInterval, and wrap housekeeping after every store change to a
-// node record or a key wrap, too (wakeHousekeeping). It runs none while this node does not lead: the node
-// that leads runs its own, and a failure a job logged while this node led is
-// closed (stopped). Nothing announces that this node begins leading, as when
-// its probation passes, so it looks every membership.Interval, as the
-// replicator does.
+// housekeepingInterval, and wrap housekeeping and data level after every store
+// change to a node record or a key wrap, too (wakeHousekeeping). It runs none
+// while this node does not lead: the node that leads runs its own, and a
+// failure a job logged while this node led is closed (stopped). Nothing
+// announces that this node begins leading, as when its probation passes, so it
+// looks every membership.Interval, as the replicator does.
 //
 // Rounds never overlap. A round covers every change announced before it
 // starts, so a change announced during a round calls for one more, after it.
@@ -103,6 +105,7 @@ func newHousekeeping(c *Core, h *holding) *housekeeping {
 		c.newHousekeepingJob("removed-node trim", false, func(context.Context) error { return c.trimOldRemoved(h.store) }),
 		c.newHousekeepingJob("stranded shares", false, func(context.Context) error { return c.deleteStrandedShares(h.store) }),
 		c.newHousekeepingJob("SSH host key", false, func(context.Context) error { return c.makeSSHHostKey(h) }),
+		c.newHousekeepingJob("data level", true, func(context.Context) error { return c.keepLevel(h.store) }),
 	}}
 }
 
