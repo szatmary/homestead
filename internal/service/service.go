@@ -97,7 +97,8 @@ type Host struct {
 	// Out is where they say what they did and what they left.
 	Out io.Writer
 	// Version is the release of the program that this is, and ProgramVersion
-	// reads that of the program at a path: release.ProgramVersion, or a test's.
+	// reads that of the program at a path: release.ProgramVersion, or a test's,
+	// whose errors are as its.
 	Version        string
 	ProgramVersion func(path string) (string, error)
 }
@@ -230,17 +231,23 @@ func removeIfThere(path string) error {
 // replaceFile renames the file at from to the path to, in place of what is
 // there, so that a power cut leaves the one or the other whole: what from
 // holds is on the disk before, and the rename is once it returns.
-func replaceFile(from, to string) error {
+func replaceFile(from, to string) (err error) {
+	// Open before the rename, so that it is not made if it can't be.
+	folder, err := os.Open(filepath.Dir(to))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, folder.Close()) }()
 	if err := syncPath(from); err != nil {
 		return err
 	}
 	if err := os.Rename(from, to); err != nil {
 		return err
 	}
-	return syncPath(filepath.Dir(to))
+	return folder.Sync()
 }
 
-// syncPath has the file or folder at path written to the disk.
+// syncPath has the file at path written to the disk.
 func syncPath(path string) error {
 	f, err := os.Open(path)
 	if err != nil {

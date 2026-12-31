@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -461,4 +465,111 @@ func TestInstallComparesUnderTheLock(t *testing.T) {
 			t.Errorf("%s = %v, want %q", name, err, tc.want)
 		}
 	}
+}
+
+// An installed program that can't be opened or read may be a newer release. So
+// an update is refused, and nothing changes. The daemon's account can bring
+// some of these about, as by filling the system's table of open files.
+func TestPutProgramsRefusesWhatItCantRead(t *testing.T) {
+	paths := []string{HelperPath}
+	for _, p := range release.Programs(system) {
+		paths = append(paths, filepath.Join(BinDir, p))
+	}
+	for _, failure := range []error{
+		&fs.PathError{Op: "open", Path: "it", Err: syscall.ENFILE},
+		&fs.PathError{Op: "open", Path: "it", Err: syscall.EMFILE},
+		&fs.PathError{Op: "read", Path: "it", Err: syscall.EIO},
+	} {
+		for _, path := range paths {
+			h := newUpdatableHost(t)
+			installed(t, h.Host, "v0.1.0", "v0.1.0")
+			from := stage(t, h.Host, "v0.2.0")
+			h.ProgramVersion = func(p string) (string, error) {
+				if p == h.path(path) {
+					return "", failure
+				}
+				return fileVersion(p)
+			}
+			if err := h.PutPrograms(from, "v0.1.0"); !errors.Is(err, failure) {
+				t.Errorf("PutPrograms with %s failing, %v = %v", path, failure, err)
+			}
+			holds(t, h.Host, "v0.1.0", from)
+		}
+	}
+}
+
+// freeFiles names the variable that has TestPutProgramsShortOfFiles be the
+// child: "N ROOT", for N descriptors left free, and the machine at ROOT.
+const freeFiles = "HOMESTEAD_TEST_FREE_FILES"
+
+// A process that may open only a few more files, however few, puts an older
+// release over a newer one never, and a newer one in place whole or not at all.
+func TestPutProgramsShortOfFiles(t *testing.T) {
+	if text := os.Getenv(freeFiles); text != "" {
+		putShortOfFiles(t, text)
+		return
+	}
+	const enough = 8
+	for free := 0; free <= enough; free++ {
+		for _, there := range []string{"v0.3.0", "v0.1.0"} {
+			h := newUpdatableHost(t)
+			installed(t, h.Host, there, "")
+			from := stage(t, h.Host, "v0.2.0")
+			child := exec.Command(os.Args[0], "-test.run=^TestPutProgramsShortOfFiles$", "-test.v")
+			child.Env = append(os.Environ(), fmt.Sprintf("%s=%d %s", freeFiles, free, h.Root))
+			out, err := child.CombinedOutput()
+			if err != nil {
+				t.Fatalf("the child: %v\n%s", err, out)
+			}
+			want, put := there, strings.Contains(string(out), "PutPrograms = <nil>")
+			if put {
+				want, from = "v0.2.0", ""
+			}
+			if put && there == "v0.3.0" || !put && there == "v0.1.0" && free == enough {
+				t.Errorf("%d free, over %s: %s", free, there, out)
+			}
+			holds(t, h.Host, want, from)
+		}
+	}
+}
+
+// putShortOfFiles is the child: it opens files until it may open no more than
+// the free ones, and puts v0.2.0 in place.
+func putShortOfFiles(t *testing.T, text string) {
+	count, root, _ := strings.Cut(text, " ")
+	free, err := strconv.Atoi(count)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := Host{Root: root, Out: io.Discard, Version: "v0.2.0", ProgramVersion: fileVersion}
+	from, err := filepath.Glob(h.path(filepath.Join(BinDir, ".homestead.*")))
+	if err != nil || len(from) != 1 {
+		t.Fatalf("the staged folder: %q, %v", from, err)
+	}
+	limit := syscall.Rlimit{}
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	limit.Cur = 64
+	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+		t.Fatal(err)
+	}
+	var held []int
+	for {
+		fd, err := syscall.Open(os.DevNull, syscall.O_RDONLY, 0)
+		if errors.Is(err, syscall.EMFILE) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, fd)
+	}
+	for _, fd := range held[:free] {
+		syscall.Close(fd)
+	}
+	err = h.PutPrograms(from[0], "v0.1.0")
+	for _, fd := range held[free:] {
+		syscall.Close(fd)
+	}
+	t.Logf("PutPrograms = %v", err)
 }

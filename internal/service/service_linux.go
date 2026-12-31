@@ -129,7 +129,7 @@ func (h Host) runInstall(ctx context.Context, program string, args ...string) ([
 func (h Host) installRuns(ctx context.Context) (bool, error) {
 	out, err := h.Run(ctx, "systemctl", "is-active", updateUnit+".service")
 	switch state := strings.TrimSpace(string(out)); state {
-	case "inactive", "failed", "unknown":
+	case "inactive", "failed":
 		return false, nil
 	case "active", "activating", "deactivating", "reloading":
 		return true, nil

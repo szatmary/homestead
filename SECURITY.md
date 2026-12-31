@@ -391,9 +391,12 @@ environment variable or as a read-only file.
       a person from installing.
       - Copying programs to `/usr/local/bin` by hand takes no lock, nor does
         the installer of v0.1.0.
-    - It replaces a program whose version can't be read, as one that a power
-      cut damaged. The helper's own version still sets the oldest release it
-      takes.
+    - It replaces an installed program that is damaged, as by a power cut: one
+      whose file it read, and whose content gives no version. The helper's own
+      version still sets the oldest release it takes.
+    - If an installed program can't be opened or read, it installs nothing. The
+      program may be a newer release, and a daemon taken over can cause such a
+      failure, as by filling the system's table of open files.
     - It refuses a machine whose service runs a program outside
       `/usr/local/bin`, or where an account other than root can change that
       folder.

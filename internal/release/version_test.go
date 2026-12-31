@@ -1,10 +1,13 @@
 package release
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"syscall"
 	"testing"
 )
 
@@ -37,16 +40,66 @@ func TestProgramVersion(t *testing.T) {
 	}
 }
 
-// A file that isn't there is told from one that is no program.
-func TestProgramVersionOfNoProgram(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "homestead")
-	if v, err := ProgramVersion(path); !errors.Is(err, os.ErrNotExist) {
+// A file that isn't there, one that can't be read, and one that is damaged are
+// told apart: only the last is ErrDamaged.
+func TestProgramVersionTellsWhatFailed(t *testing.T) {
+	dir := t.TempDir()
+	if v, err := ProgramVersion(filepath.Join(dir, "homestead")); !errors.Is(err, os.ErrNotExist) || errors.Is(err, ErrDamaged) {
 		t.Errorf("ProgramVersion of no file = %q, %v; want fs.ErrNotExist", v, err)
 	}
-	if err := os.WriteFile(path, []byte("no program"), 0o600); err != nil {
+	if v, err := ProgramVersion(dir); err == nil || errors.Is(err, ErrDamaged) {
+		t.Errorf("ProgramVersion of a folder = %q, %v; want that it can't be read", v, err)
+	}
+	program, err := os.ReadFile(os.Args[0])
+	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err := ProgramVersion(path); err == nil || errors.Is(err, os.ErrNotExist) {
-		t.Errorf("ProgramVersion of a file that is no program = %q, %v", v, err)
+	for name, text := range map[string][]byte{
+		"empty": {}, "text": []byte("no program, but long enough to be told"), "zeros": make([]byte, 1<<20),
+		"10 bytes of a program": program[:10], "100 bytes": program[:100], "5000 bytes": program[:5000],
+		"a program with a damaged header": append(bytes.Clone(program[:16]), bytes.Repeat([]byte{0xff}, 1<<16)...),
+	} {
+		path := filepath.Join(dir, "damaged")
+		if err := os.WriteFile(path, text, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if v, err := ProgramVersion(path); !errors.Is(err, ErrDamaged) {
+			t.Errorf("%s: ProgramVersion = %q, %v; want ErrDamaged", name, v, err)
+		}
+	}
+}
+
+// failingReader reads r until its read number failAt, from 1, which fails.
+type failingReader struct {
+	r             io.ReaderAt
+	reads, failAt int
+}
+
+func (f *failingReader) ReadAt(p []byte, off int64) (int, error) {
+	if f.reads++; f.reads == f.failAt {
+		return 0, syscall.EIO
+	}
+	return f.r.ReadAt(p, off)
+}
+
+// Whichever read fails, the error is that read's, and not that the program is
+// damaged, nor is a version returned.
+func TestProgramVersionWhenAReadFails(t *testing.T) {
+	program, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := &failingReader{r: bytes.NewReader(program)}
+	if _, err := versionIn(all, int64(len(program))); err != nil && !errors.Is(err, ErrDamaged) {
+		t.Fatal(err)
+	}
+	if all.reads < 3 {
+		t.Fatalf("reading a program took %d reads", all.reads)
+	}
+	for failAt := 1; failAt <= all.reads; failAt++ {
+		r := &failingReader{r: bytes.NewReader(program), failAt: failAt}
+		if v, err := versionIn(r, int64(len(program))); v != "" || !errors.Is(err, syscall.EIO) || errors.Is(err, ErrDamaged) {
+			t.Fatalf("read %d of %d failing: %q, %v; want EIO alone", failAt, all.reads, v, err)
+		}
 	}
 }

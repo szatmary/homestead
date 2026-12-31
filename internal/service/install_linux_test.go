@@ -439,7 +439,7 @@ const updateCommand = "systemd-run --quiet --wait --collect --no-ask-password --
 // started it is gone, keeps the folder it runs from, and no other starts. An
 // answer that says nothing is an error.
 func TestInstallUpdateWhileAnInstallRuns(t *testing.T) {
-	for state, want := range map[string]string{"active": "another update runs", "deactivating": "another update runs", "": "is-active"} {
+	for state, want := range map[string]string{"active": "another update runs", "deactivating": "another update runs", "unknown": "is-active", "": "is-active"} {
 		h := newUpdatableHost(t)
 		h.updateState = state
 		runs := h.path(filepath.Join(BinDir, updatePrefix+"1"))

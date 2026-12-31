@@ -68,7 +68,7 @@ func newUpdated(t *testing.T) *updated {
 			}
 			_, version, ok := strings.Cut(string(text), " ")
 			if !ok {
-				return "", errors.New("not a program")
+				return "", release.ErrDamaged
 			}
 			return version, nil
 		}},
@@ -378,7 +378,7 @@ func TestInstallStagedReplacesDamagedPrograms(t *testing.T) {
 			t.Errorf("%s damaged: %v", name, err)
 		}
 		u.has("v0.1.0")
-		if !strings.Contains(u.out.String(), "The version of /usr/local/bin/homestead can't be read, so it isn't compared") {
+		if !strings.Contains(u.out.String(), "/usr/local/bin/homestead is damaged, so its version isn't compared") {
 			t.Errorf("%s damaged: it said %q", name, u.out.String())
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/szatmary/homestead/internal/release"
@@ -104,10 +105,14 @@ func (h Host) CheckUpdatable(ctx context.Context) error {
 // newest returns the newest release of known, one that is installed for
 // certain, and those of the programs in BinDir and the installed fix helper. An
 // install that was cut short leaves some of each release. A program that isn't
-// there has none. Nor has one whose version can't be read, as one that a
-// failing disk damaged: it says so, and leaves it out, so that a release can
-// replace it. That lets no older release in, as known holds, and only root can
-// damage a program.
+// there has none.
+//
+// Nor has one that is damaged, as by a power cut: its file was read, and its
+// content gives no version. It says so, and leaves it out, so that a release can
+// replace it. known holds still, and the daemon's account can't change what a
+// program holds. A program that can't be opened or read is an error: it may be
+// a newer release, and the account can bring that about, as by filling the
+// system's table of open files.
 func (h Host) newest(known string) (string, error) {
 	newest := known
 	paths := []string{HelperPath}
@@ -116,14 +121,16 @@ func (h Host) newest(known string) (string, error) {
 	}
 	for _, path := range paths {
 		v, err := h.ProgramVersion(h.path(path))
-		if errors.Is(err, fs.ErrNotExist) {
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
 			continue
-		}
-		if err == nil {
+		case err != nil && !errors.Is(err, release.ErrDamaged):
+			return "", fmt.Errorf("can't tell which release is installed: %w", err)
+		case err == nil:
 			_, err = release.Compare(v, v) // an error if v is no release's
 		}
 		if err != nil {
-			fmt.Fprintf(h.Out, "The version of %s can't be read, so it isn't compared: %v\n", path, err)
+			fmt.Fprintf(h.Out, "%s is damaged, so its version isn't compared: %v\n", path, err)
 			continue
 		}
 		switch order, err := release.Compare(v, newest); {
@@ -161,7 +168,7 @@ func (h Host) CheckNotOlder(version, known string) (newest string, err error) {
 // an older release over a newer one. It compares under the lock that it
 // renames under, so no install that takes the lock comes between. With "", as
 // for a person, who may want an older release, it compares nothing.
-func (h Host) PutPrograms(from, notOlderThan string) error {
+func (h Host) PutPrograms(from, notOlderThan string) (err error) {
 	bin := h.path(BinDir)
 	in, err := filepath.EvalSymlinks(filepath.Dir(from))
 	if err != nil {
@@ -186,6 +193,12 @@ func (h Host) PutPrograms(from, notOlderThan string) error {
 			return fmt.Errorf("service: %w", err)
 		}
 	}
+	// Open before the renames, so that they are not made if it can't be.
+	folder, err := os.Open(bin)
+	if err != nil {
+		return fmt.Errorf("service: %w", err)
+	}
+	defer func() { err = errors.Join(err, folder.Close()) }()
 	if err := h.locked(func() error {
 		if notOlderThan != "" {
 			if _, err := h.CheckNotOlder(h.Version, notOlderThan); err != nil {
@@ -197,7 +210,7 @@ func (h Host) PutPrograms(from, notOlderThan string) error {
 				return fmt.Errorf("service: put %s in place: %w", p, err)
 			}
 		}
-		return syncPath(bin)
+		return folder.Sync()
 	}); err != nil {
 		return err
 	}
@@ -264,12 +277,15 @@ func (h Host) clearUpdates(ctx context.Context) error {
 	case runs:
 		return errors.New("another update runs")
 	}
-	left, err := filepath.Glob(filepath.Join(h.path(BinDir), updatePrefix+"*"))
+	entries, err := os.ReadDir(h.path(BinDir))
 	if err != nil {
 		return fmt.Errorf("service: %w", err)
 	}
-	for _, dir := range left {
-		if err := os.RemoveAll(dir); err != nil {
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), updatePrefix) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(h.path(BinDir), entry.Name())); err != nil {
 			return fmt.Errorf("service: %w", err)
 		}
 	}

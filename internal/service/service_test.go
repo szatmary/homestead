@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/szatmary/homestead/internal/release"
 )
 
 // These tests read the units' text, and check the binary Install refuses
@@ -223,7 +225,7 @@ func fileVersion(path string) (string, error) {
 		return "", err
 	}
 	if string(text) == "damaged" {
-		return "", errors.New("not a program")
+		return "", release.ErrDamaged
 	}
 	if _, version, ok := strings.Cut(string(text), " v"); ok {
 		return "v" + version, nil
