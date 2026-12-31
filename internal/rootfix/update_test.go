@@ -39,6 +39,8 @@ type updated struct {
 	// before is called before each command, with its name.
 	before func(name string)
 	fails  string // the name of the command that fails
+	failAt int    // the number of the command that fails, from 1
+	ran    int
 }
 
 func newUpdated(t *testing.T) *updated {
@@ -107,7 +109,7 @@ func (u *updated) write(path, text string) {
 func (u *updated) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	u.before(name)
 	u.commands = append(u.commands, strings.Join(append([]string{name}, args...), " "))
-	if name == u.fails {
+	if u.ran++; name == u.fails || u.ran == u.failAt {
 		return []byte("it broke\n"), errors.New("exit status 1")
 	}
 	switch name {
@@ -254,18 +256,51 @@ func TestNothingStaged(t *testing.T) {
 	}
 }
 
-// The release installed already installs nothing, and succeeds.
+// The release installed already, staged again, is installed again: the daemon
+// that runs may still be the old one.
 func TestInstallStagedAgain(t *testing.T) {
 	u := newUpdated(t)
 	u.stageRelease("v0.1.0", "v0.1.0")
 	if err := u.install(); err != nil {
 		t.Fatal(err)
 	}
-	if u.restarted() || slices.ContainsFunc(u.commands, func(c string) bool { return strings.HasPrefix(c, "install ") }) {
-		t.Errorf("it ran %q", u.commands)
+	u.has("v0.1.0")
+	if !u.restarted() {
+		t.Errorf("homestead install didn't run: %q", u.commands)
 	}
-	if !strings.Contains(u.out.String(), "v0.1.0 is installed already") {
-		t.Errorf("it said %q", u.out.String())
+}
+
+// An install that fails at any step is finished by the next, once the release
+// is staged again. As homestead install runs, the release is no longer staged,
+// so that the daemon it starts doesn't have it installed over and over.
+func TestInstallStagedAfterAFailureAtEachStep(t *testing.T) {
+	good := newUpdated(t)
+	good.stageRelease("v0.2.0", "v0.2.0")
+	if err := good.install(); err != nil {
+		t.Fatal(err)
+	}
+	for step := range good.commands {
+		u := newUpdated(t)
+		u.failAt = step + 1
+		u.stageRelease("v0.2.0", "v0.2.0")
+		if err := u.install(); err == nil || !strings.Contains(err.Error(), "it broke") {
+			t.Fatalf("with step %d failing: %v", step+1, err)
+		}
+		if step+1 == len(good.commands) {
+			if staged, err := InstallStaged(context.Background(), u.Update); staged || err != nil {
+				t.Errorf("after homestead install ran: staged %v, %v", staged, err)
+			}
+			u.Version = "v0.2.0" // it may have failed once the helper was replaced
+		}
+		u.commands = nil
+		u.stageRelease("v0.2.0", "v0.2.0")
+		if err := u.install(); err != nil {
+			t.Errorf("after step %d failed: %v", step+1, err)
+		}
+		u.has("v0.2.0")
+		if !u.restarted() {
+			t.Errorf("after step %d failed, homestead install didn't run: %q", step+1, u.commands)
+		}
 	}
 }
 
