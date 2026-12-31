@@ -203,11 +203,13 @@ func (c *invocation) followUpdate(r *remoteCluster, status *pb.UpdateStatus) err
 			case runs(status):
 			case wasStopped(status):
 				return errors.New(printable.Line(status.GetSummary()))
-			case status.GetSummary() != "":
-				fmt.Fprintln(c.out, printable.Line(status.GetSummary()))
-				return nil
 			default:
-				fmt.Fprintf(c.out, "Every machine runs %s.\n", printable.Line(status.GetUpdate().GetVersion()))
+				if status.GetUpdate().GetDetail() == "" {
+					fmt.Fprintf(c.out, "Every machine runs %s.\n", printable.Line(status.GetUpdate().GetVersion()))
+				}
+				if status.GetSummary() != "" { // which machines are off, or a later release
+					fmt.Fprintln(c.out, printable.Line(status.GetSummary()))
+				}
 				return nil
 			}
 		}

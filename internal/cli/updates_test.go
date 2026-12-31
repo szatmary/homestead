@@ -198,6 +198,8 @@ func TestUpdateEnds(t *testing.T) {
 	another := proto.CloneOf(underWay)
 	another.Update.Started = timestamppb.New(began.Add(time.Hour))
 	leftOff := updateStatus(updateDone, "v0.2.0 installed, but for node-d (off)", "node-b", "done")
+	leftOff.Update.Detail = "but for node-d (off)"
+	newer := updateStatus(updateDone, "v0.3.0 available", "node-b", "done")
 	for _, tc := range []struct {
 		name   string
 		last   *pb.UpdateStatus
@@ -207,6 +209,7 @@ func TestUpdateEnds(t *testing.T) {
 	}{
 		{"stopped", failed, 1, "node-b: failed: disk full\n", "homestead: v0.2.0 stopped: node-b: disk full\n"},
 		{"another", another, 1, "node-b: installing\n", "homestead: another update was started meanwhile: homestead update status shows it\n"},
+		{"a newer one is out", newer, 0, arrived + "v0.3.0 available\n", ""},
 		{"off", leftOff, 0, "v0.2.0 installed, but for node-d (off)\n", ""},
 	} {
 		u, _ := updatesUser(t, stubUpdates{status: []*pb.UpdateStatus{underWay, tc.last}, start: underWay})
