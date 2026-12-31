@@ -229,6 +229,23 @@ either_logged() {
   logged "$one" "$@" || logged "$other" "$@"
 }
 
+# refused_records NODE prints each refusal of records in NODE's log, and
+# fails if there is none: a batch or a digest that holds a kind, a setting or a
+# value that the build refuses. $old_release words it so, and so does this
+# build:
+#   - of what a merge or the leader's stream brings, the node that refuses it
+#     logs "the peer's records: ", "the leader's records: " or "the peer's
+#     digest: ", and why;
+#   - of what it is sent, it answers invalid_argument, and the node that sent
+#     it logs that.
+# A merge fails for other reasons too, as a peer that doesn't listen yet, which
+# are no refusal. Nor is it one if the batch was good, and applying it failed:
+# the reason then begins with "apply" or "store".
+refused_records() {
+  grep -E "msg=\"(merge with peer|following the leader) failed\" .* err=\"replication: [^:]*: ((the (peer|leader)'s records|the peer's digest): |(push records: )?invalid_argument: replication: )" "$work/$1.log" |
+    grep -E -v "'s records: (apply|store)"
+}
+
 say "get $old_release, and this build"
 mkdir "$work/bin" "$work/old" "$work/new"
 curl -fsSL --retry 3 -o "$work/old.tar.gz" "$release_url/homestead-linux-$arch.tar.gz"
@@ -277,7 +294,9 @@ add a app4
 add b app5
 add n app6
 for node in a b n; do within 30 "$node lacks a container" holds "$node" app1 app2 app3 app4 app5 app6; done
-if either_logged a b 'level=WARN' 'records'; then fail "a node on $old_release refused records"; fi
+for node in a b n; do
+  if refusal=$(refused_records "$node"); then fail "records were refused, as $node logs: $refusal"; fi
+done
 
 say "the first node on $old_release is updated"
 goes_to b new
