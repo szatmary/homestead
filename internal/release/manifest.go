@@ -108,9 +108,15 @@ func Compare(a, b string) (int, error) {
 	return semver.Compare(a, b), nil
 }
 
-// checkVersion refuses a version that isn't whole, as v0.2.0 is and v0.2,
-// which semver takes, isn't.
+// maxVersion is the most bytes of a version: pages, records and errors show it.
+const maxVersion = 128
+
+// checkVersion refuses a version that is too long, or isn't whole, as v0.2.0
+// is and v0.2, which semver takes, isn't.
 func checkVersion(v string) error {
+	if len(v) > maxVersion {
+		return errors.New("the version is too long")
+	}
 	if !semver.IsValid(v) || semver.Canonical(v)+semver.Build(v) != v {
 		return fmt.Errorf("can't read the version %q", v)
 	}
