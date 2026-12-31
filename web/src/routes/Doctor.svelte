@@ -5,8 +5,8 @@
      node keeps, which take space and which nothing uses. Last, the
      registry's (public.proto, ImagesService.ListOld). A node with neither is
      left out, and what passed, or is only a note, is never shown. Above them,
-     one line counts the containers that have a newer image, and one names a
-     newer release of Homestead itself. -->
+     one line counts the containers that have a newer image, and one says
+     what the last check for a newer Homestead found, a failure included. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
@@ -98,7 +98,7 @@
       view !== undefined &&
       imageUpdates === 0 &&
       releases.known &&
-      !releases.status?.available &&
+      !releases.status?.found &&
       nodes.length === 0 &&
       !registry &&
       store.approved.every((n) => !n.connected || n.checks.length > 0),
@@ -110,7 +110,7 @@
 {#if releases.error}<p class="error" role="alert"><bdi>{releases.error}</bdi></p>{/if}
 
 {#if clear}<p class="hint">Nothing to change.</p>{/if}
-{#if releases.status?.available}<p><a href="#/nodes"><bdi>{releases.status.newest}</bdi> available</a></p>{/if}
+{#if releases.status?.found}<p><a href="#/nodes"><bdi>{releases.status.found}</bdi></a></p>{/if}
 {#if imageUpdates > 0}<p><a href="#/images">{imageUpdates} image update{imageUpdates === 1 ? "" : "s"}</a></p>{/if}
 
 {#each nodes as { node, problems, old: here } (node.id)}

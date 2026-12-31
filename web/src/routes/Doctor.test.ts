@@ -102,6 +102,13 @@ describe("Doctor", () => {
     expect(screen.queryByText("Nothing to change.")).toBeNull();
   });
 
+  it("shows a check for updates that failed", async () => {
+    renderDoctor(snapshotOf(leaderNode()), undefined, undefined, { status: () => ({ status: fixtureUpdate("failed-check") }) });
+    const link = await screen.findByRole("link", { name: "update check failed: can't reach the releases" });
+    expect(link.getAttribute("href")).toBe("#/nodes");
+    expect(screen.queryByText("Nothing to change.")).toBeNull();
+  });
+
   it("doesn't say so before a node's first results", async () => {
     const listOld = vi.fn(() => ({}));
     renderDoctor(snapshotOf(withChecks(leaderNode(), [])), { listOld });

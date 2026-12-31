@@ -396,10 +396,38 @@ export interface FixtureStart {
 }
 
 // What UpdatesService answers of an update to v0.2.0: one there is to start;
-// one under way, whose first node is done; and one that stopped.
-export function fixtureUpdate(state: "available" | "running" | "stopped"): UpdateStatus {
-  if (state === "available") {
-    return create(UpdateStatusSchema, { newest: "v0.2.0", available: true, summary: "v0.2.0 available", offer: "v0.2.0" });
+// one under way, whose last node is done; one that stopped; one that is done
+// everywhere; one done but for a node that is off, with v0.2.1 out; and a check
+// that failed.
+export type FixtureUpdate = "available" | "running" | "stopped" | "done" | "newer" | "failed-check";
+export function fixtureUpdate(state: FixtureUpdate): UpdateStatus {
+  switch (state) {
+    case "available":
+      return create(UpdateStatusSchema, {
+        newest: "v0.2.0",
+        available: true,
+        summary: "v0.2.0 available",
+        found: "v0.2.0 available",
+        offer: "v0.2.0",
+      });
+    case "done":
+      return create(UpdateStatusSchema, {
+        standing: "v0.2.0 installed; no recent check for updates",
+        update: { version: "v0.2.0", state: UpdateState.DONE, summary: "v0.2.0 installed" },
+      });
+    case "newer":
+      return create(UpdateStatusSchema, {
+        newest: "v0.2.1",
+        available: true,
+        summary: "v0.2.0 installed, but for pi-attic (off); v0.2.1 available",
+        found: "v0.2.1 available",
+        offer: "v0.2.1",
+        update: { version: "v0.2.0", state: UpdateState.DONE },
+      });
+    case "failed-check": {
+      const failed = "update check failed: can't reach the releases";
+      return create(UpdateStatusSchema, { checkError: "can't reach the releases", summary: failed, found: failed });
+    }
   }
   const node = (nodeId: string, name: string, version: string, summary: string) => ({ nodeId, name, version, summary });
   const done = node(ELIGIBLE_ID, "pi-garage", "v0.2.0", "done");

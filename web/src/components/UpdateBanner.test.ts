@@ -33,6 +33,28 @@ describe("UpdateBanner", () => {
     expect(check).not.toHaveBeenCalled();
   });
 
+  it("shows nothing of an update that is done everywhere", async () => {
+    const asked = renderBanner(fixtureUpdate("done"));
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+
+  it("names the release it offers while another waits for a node", async () => {
+    renderBanner(fixtureUpdate("newer"));
+    const region = await banner();
+    expect(within(region).getByText("v0.2.0 installed, but for pi-attic (off); v0.2.1 available")).toBeTruthy();
+    await fireEvent.click(within(region).getByRole("button", { name: "Update" }));
+    expect(screen.getByRole("dialog", { name: "Update Homestead to v0.2.1?" })).toBeTruthy();
+  });
+
+  it("shows a check that failed", async () => {
+    renderBanner(fixtureUpdate("failed-check"));
+    const region = await banner();
+    expect(within(region).getByText("update check failed: can't reach the releases")).toBeTruthy();
+    expect(within(region).queryByRole("button")).toBeNull();
+  });
+
   it("offers a release, and asks before it starts", async () => {
     const start = vi.fn((_req: UpdatesServiceStartRequest) => ({ status: fixtureUpdate("running") }));
     renderBanner(fixtureUpdate("available"), { start });

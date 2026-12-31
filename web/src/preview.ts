@@ -14,8 +14,8 @@
 //   /preview.html?screen=setup   the setup form
 //   /preview.html?screen=login   the login form
 //   /preview.html?update=...     an update of Homestead itself, on #/nodes:
-//                                available, blocked, running or stopped, and
-//                                &readonly as who may only read sees it
+//                                available, blocked, running, stopped, done,
+//                                newer or failed-check, and &readonly as who may only read sees it
 
 import { create } from "@bufbuild/protobuf";
 import { mount } from "svelte";
@@ -179,13 +179,16 @@ function firstUpdate(state: string | null): UpdateStatus {
     case "available":
     case "running":
     case "stopped":
+    case "done":
+    case "newer":
+    case "failed-check":
       status = fixtureUpdate(state);
       break;
     case "blocked":
       status = create(UpdateStatusSchema, { ...fixtureUpdate("available"), offer: "", blocked: "update pi-garage first" });
       break;
     default:
-      throw new Error(`preview: no update "${state}"; use available, blocked, running or stopped`);
+      throw new Error(`preview: no update "${state}"; use available, blocked, running, stopped, done, newer or failed-check`);
   }
   return params.has("readonly") ? create(UpdateStatusSchema, { ...status, offer: "", blocked: "", canStop: false }) : status;
 }
