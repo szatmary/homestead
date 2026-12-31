@@ -45,12 +45,15 @@ Once the level is raised, a build below it:
 A node that starts can't tell at first whether an older machine it hears is a
 member still to be updated, or one that came back. So for its first 10
 seconds it follows no machine below its own build's level, and exchanges no
-records with one. One case remains. A node that was off as the level
-rose, and that reaches no updated member in that time, but does reach a
-machine that came back on the older release, treats that machine as a member
-until an updated one tells it the level. It then stops, but a store may have
-taken what the older machine wrote, as it does anyway once that machine is
-updated.
+records with one.
+
+One case remains. A node missed the raise, because it was off or cut off from
+the network, and then hears a machine that came back on the older release
+before any member that knows the new level. It treats that machine as a member
+until it hears one that does. A node that was off does so only once its first
+10 seconds are over. An updated member that missed the raise too doesn't help
+it. Once the node is told the level it stops, but a store may have taken what
+the older machine wrote, as it does anyway once that machine is updated.
 
 A machine on the current release that asks to join while v0.1.0 leads is
 recorded at level 0. If the level rises before you approve it, reject it, and

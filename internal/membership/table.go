@@ -481,13 +481,16 @@ func (t *Table) SetClusterLevel(level uint32) {
 }
 
 // PresumeLevel has the table take the cluster for one at data level level,
-// this node's build's, until the Runner has run for DownAfter, by when every
-// member that this node reaches has been heard: a peer below level is Behind
-// meanwhile. The node may have been off as the level rose, and the first peer
-// it hears may be a machine set back to an older release, which knows of no
-// level: the node must not follow it, or take its records, before the others
-// say what the level is. In a cluster that is still being updated, whose level
-// is lower, the node just waits as long to follow a leader on an older release.
+// this node's build's, until the Runner has run for DownAfter: a peer below
+// level is Behind meanwhile. The node may have been off as the level rose, and
+// the first peer it hears may be a machine set back to an older release, which
+// knows of no level: the node must not follow it, or take its records, before
+// a member that knows the level has had that time to say it. It is no proof
+// against a node that hears no such member by then: one it can't reach, or
+// members that all missed the raise too. Nor does it help a node that ran, cut
+// off from the network, as the level rose. In a cluster that is still being
+// updated, whose level is lower, the node just waits as long to follow a
+// leader on an older release.
 func (t *Table) PresumeLevel(level uint32) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
