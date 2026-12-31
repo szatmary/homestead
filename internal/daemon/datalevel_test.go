@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	"github.com/szatmary/homestead/internal/clock"
@@ -103,9 +104,9 @@ func TestLeaderRaisesTheDataLevel(t *testing.T) {
 	if got := recordedLevel(t, core, peer.ID); got != 1 {
 		t.Errorf("the record of a member that reports level 1 holds %d", got)
 	}
-	want := doctor.Check{Name: "Releases", Found: "older release on peer", Fix: "update peer", Note: true, Contained: true}
+	want := doctor.Check{Name: "Releases", Found: "older release on peer", Fix: "update peer", Contained: true}
 	if got := releasesRow(core); got == nil || !got.Equal(want) {
-		t.Errorf("the Doctor's row is %+v, want the note %+v", got, want)
+		t.Errorf("the Doctor's row is %+v, want the failure %+v", got, want)
 	}
 
 	reports(t, core, fake, silent.ID, 1)
@@ -123,12 +124,60 @@ func TestLeaderRaisesTheDataLevel(t *testing.T) {
 	if level := keepLevel(t, core); level != 1 {
 		t.Errorf("the cluster went from level 1 to %d", level)
 	}
-	want.Note = false
 	if got := releasesRow(core); got == nil || !got.Equal(want) {
 		t.Errorf("the Doctor's row is %+v, want the failure %+v", got, want)
 	}
 	if _, blocked := doctor.Blocking(core.SelfReport().Checks); blocked {
 		t.Error("another member's older release keeps the leader from running containers")
+	}
+}
+
+// While an update runs, a member on an older release is what it is there for, and
+// a note. One that stopped is a failure, until every member is on its release.
+func TestDoctorOnAnUpdate(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+	if err := core.UpdateNode(peer.ID, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+		rec.Priority = pb.Priority_PRIORITY_NEVER
+		return rec, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	reports(t, core, fake, peer.ID, 1)
+	keepLevel(t, core)
+	want := func(want *doctor.Check) {
+		t.Helper()
+		keepLevel(t, core)
+		if got := releasesRow(core); (got == nil) != (want == nil) || got != nil && !got.Equal(*want) {
+			t.Errorf("the Doctor's row is %+v, want %+v", got, want)
+		}
+	}
+	update := func(state pb.UpdateState, reason string) {
+		t.Helper()
+		rec, err := records.RecordOfUpdate(&pb.UpdateRecord{Version: "v9.0.0", State: state, Reason: reason, Started: timestamppb.New(fake.Now()),
+			Nodes: []*pb.NodeUpdate{{Id: peer.ID.String(), State: pb.NodeUpdateState_NODE_UPDATE_STATE_WAITING}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := core.Write(rec.Key, rec.Value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want(nil)
+	update(pb.UpdateState_UPDATE_STATE_RUNNING, "")
+	want(nil)
+	update(pb.UpdateState_UPDATE_STATE_STOPPED, "peer: disk full")
+	want(&doctor.Check{Name: "Releases", Found: "update to v9.0.0 stopped: peer: disk full", Fix: "update again", Contained: true})
+	core.Table().Observe(membership.Heartbeat{From: peer.ID, Wall: fake.Now(), Report: membership.Report{Tier: 2, Version: "v9.0.0", DataLevel: 1}})
+	want(nil)
+
+	holding := []*pb.NodeRecord{{Name: "peer", State: pb.NodeState_NODE_STATE_APPROVED}}
+	if check := releasesCheckOf(holding, 0, 1, true, ""); check == nil || !check.Note {
+		t.Errorf("while an update runs, a member still to be updated is %+v, want a note", check)
+	}
+	if check := releasesCheckOf(holding, 1, 1, false, "v9.0.0 stopped by hand"); check == nil || check.Found != "older release on peer" {
+		t.Errorf("a member that takes part in nothing, and an update that stopped, are %+v, want the member", check)
 	}
 }
 

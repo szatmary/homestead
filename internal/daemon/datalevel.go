@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/api"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/membership"
 	"github.com/szatmary/homestead/internal/records"
@@ -139,7 +140,7 @@ func (c *Core) raiseLevel() error {
 	return nil
 }
 
-// checkReleases makes the Doctor's Releases check from s.
+// checkReleases makes the Doctor's Releases check from s, and the heartbeats.
 func (c *Core) checkReleases(s *store.Store) error {
 	level, err := records.ClusterLevel(s)
 	if err != nil {
@@ -149,18 +150,28 @@ func (c *Core) checkReleases(s *store.Store) error {
 	if err != nil {
 		return err
 	}
-	c.releases.Store(releasesCheckOf(nodes, level, c.cfg.DataLevel))
+	updating, stopped, err := api.DoctorsUpdate(apiNode{Core: c, holds: true}, s)
+	if err != nil {
+		return err
+	}
+	c.releases.Store(releasesCheckOf(nodes, level, c.cfg.DataLevel, updating, stopped))
 	return nil
 }
 
 // releasesCheckOf returns the Doctor's Releases check of nodes, a cluster's
 // node records, at data level level, on a leader whose build understands
-// build, or nil if no APPROVED member is on an older release. It fails while
-// one's build is below the cluster's level: that member takes part in nothing
-// until it is updated. Otherwise one below this build's level is a note: it
-// holds back what this release adds, even while it is off. The check is
-// contained: this node runs its containers all the same.
-func releasesCheckOf(nodes []*pb.NodeRecord, level, build uint32) *doctor.Check {
+// build, or nil if there is nothing to change. It is one line, of the first of
+// these that holds:
+//   - an APPROVED member's build is below the cluster's level: it takes part in
+//     nothing until it is updated;
+//   - the last update stopped before every member was on its release: stopped is
+//     then what there is to say of it (api.DoctorsUpdate);
+//   - a member's build is below this one's level: it holds back what this
+//     release adds, even while it is off, until it is updated or removed. While
+//     an update runs, as updating says, that is a note.
+//
+// The check is contained: this node runs its containers all the same.
+func releasesCheckOf(nodes []*pb.NodeRecord, level, build uint32, updating bool, stopped string) *doctor.Check {
 	var behind, holding []string
 	for _, n := range nodes {
 		switch {
@@ -171,20 +182,28 @@ func releasesCheckOf(nodes []*pb.NodeRecord, level, build uint32) *doctor.Check 
 			holding = append(holding, n.GetName())
 		}
 	}
-	names := behind
-	if len(behind) == 0 {
-		names = holding
+	check := &doctor.Check{Name: "Releases", Contained: true}
+	older := func(names []string) *doctor.Check {
+		listed := strings.Join(names, ", ")
+		check.Found, check.Fix = "older release on "+listed, "update "+listed
+		return check
 	}
-	if len(names) == 0 {
-		return nil
+	switch {
+	case len(behind) > 0:
+		return older(behind)
+	case stopped != "":
+		check.Found, check.Fix = "update to "+stopped, "update again"
+		return check
+	case len(holding) > 0:
+		check.Note = updating
+		return older(holding)
 	}
-	listed := strings.Join(names, ", ")
-	return &doctor.Check{Name: "Releases", Found: "older release on " + listed, Fix: "update " + listed, Note: len(behind) == 0, Contained: true}
+	return nil
 }
 
 // releasesCheck returns the Releases check this node made as it led, and
-// whether it is shown: while this node leads, as leader says, and a member is
-// on an older release.
+// whether it is shown: while this node leads, as leader says, and there is
+// something to change.
 func (c *Core) releasesCheck(leader uuid.UUID) (doctor.Check, bool) {
 	check := c.releases.Load()
 	if check == nil || leader != c.id.ID {

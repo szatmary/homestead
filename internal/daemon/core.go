@@ -363,8 +363,9 @@ type Core struct {
 	// local is what node.json holds that changes while the node runs: its
 	// own priority, and the cluster's data level.
 	local *localFile
-	// releases is the Doctor's check of the members on older releases, as
-	// this node last made it while it led (keepLevel).
+	// releases is the Doctor's check of the members on older releases, and of
+	// an update that stopped, as this node last made it while it led
+	// (keepLevel).
 	releases atomic.Pointer[doctor.Check]
 
 	// certs is this node's certificates, which renewal replaces (tls.go).
@@ -441,7 +442,8 @@ type Core struct {
 	handoff sync.Mutex
 	// housekeepingDue wakes housekeeping after a store change to a node
 	// record or a key wrap, which may leave the wraps out of step with the
-	// leader-eligible nodes (wakeHousekeeping).
+	// leader-eligible nodes, or to the update record, which the Doctor's
+	// Releases check is of (wakeHousekeeping).
 	housekeepingDue chan struct{}
 	// placerDue wakes the placer after a store change to a workload, node or
 	// assignment record, which may call for a container to be placed again

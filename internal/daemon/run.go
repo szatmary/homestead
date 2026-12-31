@@ -645,8 +645,8 @@ func (c *Core) selfStatus() membership.Status {
 }
 
 // watchStore takes in every record stored while the node runs (applied),
-// until ctx ends. It wakes housekeeping after each change to a node record
-// or a key wrap; the placer after each change to a workload, node,
+// until ctx ends. It wakes housekeeping after each change to a node record,
+// a key wrap or the update record; the placer after each change to a workload, node,
 // assignment or device record; and the feed of the services' Cluster
 // folders after each change to a workload, node, assignment, cluster-folders,
 // erase or image-state record (wakeClusterFoldersFeed). A record it cannot
@@ -669,7 +669,7 @@ func (c *Core) watchStore(ctx context.Context, stored <-chan store.Record) error
 				c.wakeHousekeeping()
 				c.wakePlacer()
 				c.wakeClusterFoldersFeed()
-			case store.KindKeyWrap:
+			case store.KindKeyWrap, store.KindUpdate:
 				c.wakeHousekeeping()
 			case store.KindWorkload, store.KindAssignment:
 				c.wakePlacer()
