@@ -123,12 +123,13 @@ func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.
 	return b.copyOut(ctx, req)
 }
 
-// cannotRun matches what Buildah's chroot isolation writes of a step whose
-// program the kernel can't run (chroot/run_common.go in its source): one for
-// another CPU type, without an emulator. Before the first step for another
-// type Buildah registers its image's QEMU with the kernel, for the build's
-// container alone, and goes on in silence if the kernel refuses.
-var cannotRun = regexp.MustCompile(`(?m)^process failed to start with error: fork/exec .*: exec format error$`)
+// cannotRun matches the two lines that Buildah's chroot isolation writes of a
+// step whose program the kernel can't run (chroot/run_common.go in its
+// source): one for another CPU type, without an emulator. Before the first
+// step for another type Buildah registers its image's QEMU with the kernel,
+// for the build's container alone. If that fails it goes on, with a warning or
+// without one, by the kernel's error.
+var cannotRun = regexp.MustCompile(`(?m)^process failed to start with error: fork/exec .*: exec format error\nprocess exited with error: exec: not started$`)
 
 // explain returns err, a build's failure, saying what is missing if a step
 // for another CPU type couldn't run because the kernel is too old: from Linux
@@ -210,7 +211,7 @@ func (b *Builder) runLogged(ctx context.Context, what string, c podmancmd.Comman
 // wrote, unless explain knows better.
 type FailedError struct {
 	Line      string
-	cannotRun bool // a line it wrote matches cannotRun
+	cannotRun bool // what it wrote matches cannotRun
 	err       error
 }
 
@@ -222,7 +223,7 @@ func (e *FailedError) Unwrap() error { return e.err }
 const maxLine = 1 << 10
 
 // tail passes what it is written on to w, keeps the last maxLine bytes, and
-// notes a line that matches cannotRun.
+// notes whether any of it matches cannotRun, in one Write or over several.
 type tail struct {
 	w         io.Writer
 	end       []byte

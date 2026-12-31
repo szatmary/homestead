@@ -421,24 +421,32 @@ func TestStepThatNeedsEmulation(t *testing.T) {
 		"a long step":               {foreign(), "5.15.0", cannotRun + strings.Repeat("x", 2*maxLine) + "\n", want, true},
 		"the first kernel with":     {foreign(), "6.7.0", cannotRun, last, true},
 		"a newer major version":     {foreign(), "7.0.1", cannotRun, last, true},
+		"a step that prints alike":  {foreign(), "6.1.0", "process failed to start with error: fork/exec ./app: exec format error\nmake: *** Error 1\n", last, false},
 		"a step that fails":         {foreign(), "6.1.0", "make: *** no rule\nsubprocess exited with status 2\n", last, false},
 		"a program the step starts": {foreign(), "6.1.0", "/bin/sh: ./app: Exec format error\nsubprocess exited with status 126\n", last, false},
 		"this machine's own type":   {app, "6.1.0", cannotRun, last, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			podman := &imagebuildtest.Podman{Kernel: c.kernel, Start: func(_ context.Context, cmd podmancmd.Command) error {
-				// The output comes in pieces that end anywhere.
-				for piece := range slices.Chunk([]byte(c.step+last+"\n"), 50) {
-					cmd.Stderr.Write(piece)
+			output := c.step + last + "\n"
+			// The output comes line by line, in pieces that end anywhere, or whole.
+			for how, pieces := range map[string][]string{
+				"by line": strings.SplitAfter(output, "\n"),
+				"by byte": strings.Split(output, ""),
+				"whole":   {output},
+			} {
+				podman := &imagebuildtest.Podman{Kernel: c.kernel, Start: func(_ context.Context, cmd podmancmd.Command) error {
+					for _, piece := range pieces {
+						io.WriteString(cmd.Stderr, piece)
+					}
+					return imagebuildtest.ExitStatus(1)
+				}}
+				_, err := New(podman, nil, slog.New(slog.DiscardHandler)).Build(t.Context(), c.req, strings.NewReader(""), io.Discard)
+				if f, ok := errors.AsType[*FailedError](err); !ok || f.Line != c.want {
+					t.Errorf("%s: Build = %v, want it to say %q", how, err, c.want)
 				}
-				return imagebuildtest.ExitStatus(1)
-			}}
-			_, err := New(podman, nil, slog.New(slog.DiscardHandler)).Build(t.Context(), c.req, strings.NewReader(""), io.Discard)
-			if f, ok := errors.AsType[*FailedError](err); !ok || f.Line != c.want {
-				t.Errorf("Build = %v, want it to say %q", err, c.want)
-			}
-			if got := slices.Contains(podman.Calls(), kernelCall); got != c.asked {
-				t.Errorf("the kernel's version was asked for: %v, want %v", got, c.asked)
+				if got := slices.Contains(podman.Calls(), kernelCall); got != c.asked {
+					t.Errorf("%s: the kernel's version was asked for: %v, want %v", how, got, c.asked)
+				}
 			}
 		})
 	}
