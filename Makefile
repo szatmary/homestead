@@ -36,10 +36,11 @@ SYSTEMS = linux-arm64 linux-amd64 darwin-arm64 darwin-amd64
 
 # Every program for each system, in a folder of its own: bin/OS-ARCH. A Mac's
 # holds homestead-linux too, the Linux build for its CPU, which runs the
-# cluster's services in Podman's Linux VM.
+# cluster's services in Podman's Linux VM. The programs name no folder of the
+# machine that built them (-trimpath).
 cross: web
 	set -e; for system in $(SYSTEMS); do \
-		CGO_ENABLED=0 GOOS=$${system%-*} GOARCH=$${system#*-} go build -o bin/$$system/ ./cmd/...; \
+		CGO_ENABLED=0 GOOS=$${system%-*} GOARCH=$${system#*-} go build -trimpath -o bin/$$system/ ./cmd/...; \
 	done
 	cp bin/linux-arm64/homestead bin/darwin-arm64/homestead-linux
 	cp bin/linux-amd64/homestead bin/darwin-amd64/homestead-linux
@@ -48,14 +49,15 @@ cross: web
 # the licenses, the archives' checksums, the installer, set to download from
 # RELEASE_URL, and the manifest, release.json, which
 # scripts/publish-release.sh signs. With no key in internal/release/keys.go to
-# check that signature with, it fails.
+# check that signature with, it fails. The archives name no account of the
+# machine that made them, and hold none of a Mac's own attributes.
 release: cross
 	@test -n "$(RELEASE_URL)" || { echo "usage: make release RELEASE_URL=<where its files will be>" >&2; exit 2; }
 	mkdir -p bin/release bin/licenses
 	cp LICENSE bin/licenses/
 	scripts/third-party-licenses.sh $(SYSTEMS) > bin/licenses/THIRD_PARTY_LICENSES
 	set -e; for system in $(SYSTEMS); do \
-		COPYFILE_DISABLE=1 tar -czf bin/release/homestead-$$system.tar.gz \
+		COPYFILE_DISABLE=1 tar --numeric-owner --no-xattrs -czf bin/release/homestead-$$system.tar.gz \
 			-C $(CURDIR)/bin/$$system $$(ls bin/$$system) -C $(CURDIR)/bin/licenses LICENSE THIRD_PARTY_LICENSES; \
 	done
 	cd bin/release && shasum -a 256 $(SYSTEMS:%=homestead-%.tar.gz) > SHA256SUMS

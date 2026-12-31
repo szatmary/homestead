@@ -1,12 +1,19 @@
 #!/bin/bash
-# Signs a release and makes it public: scripts/publish-release.sh TAG
+# Builds a release on this Mac, signs it, and publishes it on GitHub:
 #
-# release.yml has made a draft of the release on GitHub. This runs on the Mac
-# that holds the signing key, in a clone of the repository with TAG checked
-# out. It checks that the tag is on main, that GitHub's checks of it passed,
-# and that the draft's archives are of this version and are those its manifest,
-# release.json, names. It then signs the manifest, uploads the signature, and
-# publishes. Until the last step nothing is public, and it can be run again.
+#   scripts/publish-release.sh TAG
+#
+# Whoever holds the GitHub account must not be able to have their programs
+# signed. So nothing that is only on GitHub is built or signed. TAG must be in
+# this clone already, on its main: the script fetches nothing. It builds the
+# tag's commit in a new clone of this one, with make release, and what it built
+# is what it signs and uploads. It asks GitHub two things: that its TAG is the
+# same commit, as the source shown there would otherwise be another, and that
+# release.yml's checks of it passed.
+#
+# The files go up as a draft, the signature with them, and the draft is made
+# public last. A run that fails can be run again: it replaces the draft. The
+# build stays in the system's temporary folder, and the script says where.
 #
 # The key is in ~/.config/homestead-release/signing.key. To make one:
 #
@@ -23,33 +30,60 @@ fail() {
 
 [ $# -eq 1 ] || { echo "usage: scripts/publish-release.sh TAG" >&2; exit 2; }
 tag=$1
+case $tag in
+*[!A-Za-z0-9.-]*) fail "$tag is not a version, as v0.2.0 is" ;;
+v[0-9]*) ;;
+*) fail "$tag is not a version, as v0.2.0 is" ;;
+esac
+repo=szatmary/homestead
 key=$HOME/.config/homestead-release/signing.key
+[ -f "$key" ] || fail "there is no signing key at $key"
 
-# A tag that is another commit here than on GitHub fails the fetch.
-git fetch --quiet origin main
-git fetch --quiet origin "refs/tags/$tag:refs/tags/$tag" || fail "$tag is not on GitHub, or is another commit there"
-commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
-git merge-base --is-ancestor "$commit" origin/main || fail "$tag is not on main"
-[ "$(git rev-parse HEAD)" = "$commit" ] || fail "check out $tag first: git checkout $tag"
-[ -z "$(git status --porcelain)" ] || fail "this clone has uncommitted changes"
+commit=$(git rev-parse --quiet --verify "refs/tags/$tag^{commit}") || fail "this clone has no tag $tag"
+git merge-base --is-ancestor "$commit" refs/heads/main || fail "$tag is not on this clone's main"
 
-draft=$(gh release view "$tag" --json isDraft --jq .isDraft)
-[ "$draft" = true ] || fail "$tag is public already"
+# An annotated tag is listed twice, the second time, with ^{}, as its commit.
+listed=$(git ls-remote "https://github.com/$repo.git" "refs/tags/$tag" "refs/tags/$tag^{}")
+there=$(awk -v tag="refs/tags/$tag" '$2 == tag || $2 == tag "^{}" { commit = $1 } END { print commit }' <<<"$listed")
+[ -n "$there" ] || fail "$tag is not on GitHub: push it first"
+[ "$there" = "$commit" ] || fail "$tag is another commit on GitHub: $there, not $commit"
 
-# The newest run of release.yml for the tag, whose first job is every check.
-checks=$(gh run list --workflow release.yml --event push --branch "$tag" --commit "$commit" --limit 1 --json conclusion --jq '.[].conclusion')
+checks=$(gh run list --repo "$repo" --workflow release.yml --event push --branch "$tag" --commit "$commit" --limit 1 --json conclusion --jq '.[].conclusion')
 [ "$checks" = success ] || fail "GitHub's checks of $tag did not pass: ${checks:-not run, or still running}"
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/homestead-release.XXXXXX")
-trap 'rm -rf "$tmp"' EXIT
-gh release download "$tag" --dir "$tmp"
-(cd "$tmp" && shasum -a 256 --check --quiet SHA256SUMS) || fail "the draft's archives don't match its SHA256SUMS"
-go run ./scripts/sign-release sign "$key" "$tmp" "$tag"
-
-# --clobber: a run that failed after this step left a signature.
-gh release upload "$tag" "$tmp/release.json.sig" --clobber
-case $tag in
-*-*) gh release edit "$tag" --draft=false --prerelease ;;
-*) gh release edit "$tag" --draft=false --latest ;;
+# Whether each release of the tag that is on GitHub is a draft, one a line.
+drafts=$(gh release list --repo "$repo" --limit 1000 --json tagName,isDraft --jq ".[] | select(.tagName == \"$tag\") | .isDraft")
+case $drafts in
+*false*) fail "$tag is public already" ;;
 esac
-echo "Published Homestead $tag, signed."
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/homestead-release.XXXXXX")
+source=$tmp/homestead
+echo "Building $tag in $source"
+git clone --quiet --no-checkout . "$source"
+git -C "$source" checkout --quiet --detach "$commit"
+
+# build runs a command in the new clone with none of this shell's settings, nor
+# those of go env -w and ~/.npmrc, which could turn a check off. Go then takes
+# only modules that match go.sum, and checks a toolchain it downloads against
+# Go's checksum database. make release runs npm ci, which takes only packages
+# that match package-lock.json.
+build() {
+	(cd "$source" && env -i HOME="$HOME" PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" \
+		GOENV=off GOWORK=off GOFLAGS=-mod=readonly GOSUMDB=sum.golang.org GOTOOLCHAIN=auto \
+		npm_config_userconfig=/dev/null "$@")
+}
+build make release RELEASE_URL="https://github.com/$repo/releases/download/$tag"
+build go run ./scripts/sign-release sign "$key" bin/release "$tag"
+
+# A run that failed left a draft.
+for _ in $drafts; do
+	gh release delete "$tag" --repo "$repo" --yes
+done
+case $tag in
+*-*) kind=--prerelease ;;
+*) kind=--latest ;;
+esac
+gh release create "$tag" --repo "$repo" --draft --verify-tag --title "Homestead $tag" --generate-notes "$source"/bin/release/*
+gh release edit "$tag" --repo "$repo" --draft=false "$kind"
+echo "Published Homestead $tag, built and signed here."

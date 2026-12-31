@@ -1,16 +1,8 @@
-# Makes a draft of a release when a version tag, such as v0.1.0, is pushed,
-# once every check of ci.yml passes. Only accounts that may write to the
-# repository see a draft. scripts/publish-release.sh, run on the owner's Mac,
-# where the signing key is, then signs it and makes it public. A tag with a
-# hyphen, such as v0.2.0-rc1, is a pre-release, which the newest release's
-# address below never leads to.
-# The draft holds what make release builds:
-#   - an archive of each system's programs;
-#   - SHA256SUMS, their checksums;
-#   - install.sh, the installer, set to install this release;
-#   - release.json, the manifest, which the script signs.
-# https://github.com/szatmary/homestead/releases/latest/download/install.sh
-# is then the newest release's installer (README.md, "Installing").
+# Checks a release when a version tag, such as v0.1.0, is pushed: every check
+# of ci.yml, and that the release builds, with programs of that version. It
+# publishes nothing, and nothing it builds is used. scripts/publish-release.sh,
+# run on the Mac that holds the signing key, asks that this passed, then builds
+# the release itself, signs it and publishes it.
 name: release
 
 on:
@@ -18,7 +10,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   checks:
@@ -51,13 +43,3 @@ jobs:
           for program in bin/linux-*/* bin/darwin-*/*; do
             go version -m "$program" | grep -E "^[[:space:]]+mod[[:space:]]+github.com/szatmary/homestead[[:space:]]+$GITHUB_REF_NAME([[:space:]]|$)"
           done
-
-      - name: Make the draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          case $GITHUB_REF_NAME in
-          *-*) prerelease=true ;;
-          *) prerelease=false ;;
-          esac
-          gh release create "$GITHUB_REF_NAME" --draft --prerelease=$prerelease --verify-tag --title "Homestead $GITHUB_REF_NAME" --generate-notes bin/release/*

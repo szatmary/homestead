@@ -178,8 +178,9 @@ macOS. Windows is not a goal for now.
 ## Building and testing
 
 Generated protobuf code is committed, so `make gen` is needed only after
-changing a `.proto` file. A pushed version tag makes a draft of the release on
-GitHub, which `scripts/publish-release.sh TAG` signs and publishes.
+changing a `.proto` file. To release, tag a commit of `main`, push the tag, and,
+once GitHub's checks pass, run `scripts/publish-release.sh TAG` on the Mac that
+holds the signing key: it builds, signs and publishes.
 
 ```sh
 make build                # both binaries, with the web page, in bin/

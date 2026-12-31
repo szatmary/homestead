@@ -367,7 +367,17 @@ environment variable or as a read-only file.
     - Each release has a manifest, `release.json`, with the checksum of every
       archive, signed with ML-DSA-65. The public key is built into
       `homestead-fix`. The private key is on the maintainer's Mac, not on
-      GitHub, so someone who takes over the GitHub account can't sign.
+      GitHub.
+    - The maintainer's Mac builds what it signs, from a commit that is tagged
+      there. It uses nothing that GitHub built. So someone who takes over the
+      GitHub account can't have their programs signed. This doesn't protect
+      against:
+      - a malicious commit, or dependency, that the maintainer takes in and
+        tags;
+      - someone who takes over that Mac;
+      - `install.sh`, for a first install or an update by hand. It comes from
+        GitHub, and checks the archive only against the release's
+        `SHA256SUMS`, which does too.
     - It does nothing until the manifest's signature holds.
     - It copies the archive to its own folder, which only root can enter, and
       checks and unpacks that copy. It follows no link.
@@ -376,10 +386,6 @@ environment variable or as a read-only file.
     - It refuses a machine whose service runs a program outside
       `/usr/local/bin`, or where an account other than root can change that
       folder.
-    - The signature says that the maintainer published those files. GitHub
-      builds them, so it doesn't prove what they were built from.
-    - `install.sh` doesn't check the signature: it checks the archive against
-      the release's `SHA256SUMS`, which come from the same place.
   - **How it grants:** through the open folder, never by path:
     - each folder and file in it is opened in the one above it;
     - a symbolic link is never followed;
