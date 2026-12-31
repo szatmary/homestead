@@ -13,6 +13,9 @@
 //   /preview.html?screen=open    the Frame of a cluster with no password
 //   /preview.html?screen=setup   the setup form
 //   /preview.html?screen=login   the login form
+//   /preview.html?update=...     an update of Homestead itself, on #/nodes:
+//                                available, blocked, running or stopped, and
+//                                &readonly as who may only read sees it
 
 import { create } from "@bufbuild/protobuf";
 import { mount } from "svelte";
@@ -21,13 +24,15 @@ import {
   ClusterCopyState,
   ImagesServiceListResponseSchema,
   OtherImageSchema,
+  type UpdateStatus,
+  UpdateStatusSchema,
   WorkloadFieldsSchema,
   type WorkloadsServiceLogsRequest,
   WorkloadsServiceLogsResponseSchema,
 } from "./gen/homestead/v1/public_pb";
 import { Failover, ImageChange_State, ImageCheck_State, LogSource, WorkloadState } from "./gen/homestead/v1/records_pb";
 import { createClients } from "./lib/api";
-import { fixtureImages, fixtureTransport, LEADER_ID, viewThenHold, WORKER_ID, type FixtureStart } from "./testing/fixtures";
+import { fixtureImages, fixtureTransport, fixtureUpdate, LEADER_ID, viewThenHold, WORKER_ID, type FixtureStart } from "./testing/fixtures";
 import { container, onNode, viewOf } from "./testing/workloads";
 
 const target = document.getElementById("app");
@@ -163,7 +168,35 @@ async function* logs(req: WorkloadsServiceLogsRequest, ctx: { signal: AbortSigna
   if (req.follow) await new Promise((done) => ctx.signal.addEventListener("abort", done));
 }
 
-const transport = fixtureTransport(start(new URLSearchParams(location.search).get("screen")), {
+const params = new URLSearchParams(location.search);
+
+// How an update of Homestead itself stands, until one is started or stopped.
+function firstUpdate(state: string | null): UpdateStatus {
+  let status: UpdateStatus;
+  switch (state) {
+    case null:
+      return create(UpdateStatusSchema);
+    case "available":
+    case "running":
+    case "stopped":
+      status = fixtureUpdate(state);
+      break;
+    case "blocked":
+      status = create(UpdateStatusSchema, { ...fixtureUpdate("available"), offer: "", blocked: "update pi-garage first" });
+      break;
+    default:
+      throw new Error(`preview: no update "${state}"; use available, blocked, running or stopped`);
+  }
+  return params.has("readonly") ? create(UpdateStatusSchema, { ...status, offer: "", blocked: "", canStop: false }) : status;
+}
+let update = firstUpdate(params.get("update"));
+
+const transport = fixtureTransport(start(params.get("screen")), {
+  updates: {
+    status: () => ({ status: update }),
+    start: () => ({ status: (update = fixtureUpdate("running")) }),
+    stop: () => ({ status: (update = fixtureUpdate("stopped")) }),
+  },
   workloads: { watch: (_req, ctx) => viewThenHold(viewOf(db, nowhere, web, ...checked), ctx.signal), logs },
   images: { list: () => images },
 });

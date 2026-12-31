@@ -22,6 +22,7 @@ import {
   fixtureOldImages,
   fixtureSnapshot,
   fixtureTransport,
+  fixtureUpdate,
   leaderNode,
   snapshotThenHold,
   viewThenHold,
@@ -32,12 +33,14 @@ function renderDoctor(
   snapshot: ClusterSnapshot = fixtureSnapshot(),
   images: FixtureOverrides["images"] = { listOld: () => ({}) },
   workloads: FixtureOverrides["workloads"] = {},
+  updates: FixtureOverrides["updates"] = {},
 ) {
   location.hash = "#/doctor";
   const transport = fixtureTransport(undefined, {
     nodes: { watch: (_req, ctx) => snapshotThenHold(snapshot, ctx.signal) },
     images,
     workloads,
+    updates,
   });
   render(App, { props: { clients: createClients(transport) } });
 }
@@ -91,6 +94,12 @@ describe("Doctor", () => {
     renderDoctor(snapshotOf(leaderNode()));
     expect(await screen.findByText("Nothing to change.")).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+  });
+
+  it("links a newer release of Homestead to the nodes", async () => {
+    renderDoctor(snapshotOf(leaderNode()), undefined, undefined, { status: () => ({ status: fixtureUpdate("available") }) });
+    expect((await screen.findByRole("link", { name: "v0.2.0 available" })).getAttribute("href")).toBe("#/nodes");
+    expect(screen.queryByText("Nothing to change.")).toBeNull();
   });
 
   it("doesn't say so before a node's first results", async () => {

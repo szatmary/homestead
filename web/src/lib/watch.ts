@@ -80,7 +80,7 @@ export class WatchLoop<R> {
 }
 
 // Resolves after ms, or as soon as stopped is aborted, which it may already be.
-function delay(ms: number, stopped: AbortSignal): Promise<void> {
+export function delay(ms: number, stopped: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (stopped.aborted) {
       resolve();

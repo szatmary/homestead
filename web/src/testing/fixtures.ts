@@ -40,6 +40,8 @@ import {
   TokenSchema,
   TokenScope,
   TokenService,
+  UpdateStatusSchema,
+  UpdatesService,
   WorkloadsService,
   WorkloadsServiceWatchResponseSchema,
   WorkloadsViewSchema,
@@ -55,10 +57,11 @@ import {
   type NodeUsage,
   type Recipe,
   type Token,
+  type UpdateStatus,
   type WorkloadsView,
   type WorkloadsServiceWatchResponse,
 } from "../gen/homestead/v1/public_pb";
-import { DeviceKind, DiskEncryption, JobRun_Result, NodeState, Priority } from "../gen/homestead/v1/records_pb";
+import { DeviceKind, DiskEncryption, JobRun_Result, NodeState, Priority, UpdateState } from "../gen/homestead/v1/records_pb";
 
 export const LEADER_ID = "3f2a8c1e-5b7d-4e9f-a1c3-6d8e0f2b4a71";
 export const ELIGIBLE_ID = "8b4d2f6a-1c3e-4a5b-9d7f-2e4c6a8b0d13";
@@ -392,6 +395,39 @@ export interface FixtureStart {
   loggedIn: boolean;
 }
 
+// What UpdatesService answers of an update to v0.2.0: one there is to start;
+// one under way, whose first node is done; and one that stopped.
+export function fixtureUpdate(state: "available" | "running" | "stopped"): UpdateStatus {
+  if (state === "available") {
+    return create(UpdateStatusSchema, { newest: "v0.2.0", available: true, summary: "v0.2.0 available", offer: "v0.2.0" });
+  }
+  const node = (nodeId: string, name: string, version: string, summary: string) => ({ nodeId, name, version, summary });
+  const done = node(ELIGIBLE_ID, "pi-garage", "v0.2.0", "done");
+  if (state === "running") {
+    return create(UpdateStatusSchema, {
+      newest: "v0.2.0",
+      summary: "v0.2.0 installing",
+      canStop: true,
+      update: {
+        version: "v0.2.0",
+        state: UpdateState.RUNNING,
+        nodes: [node(LEADER_ID, "nuc-office", "v0.1.0", "waiting"), node(WORKER_ID, "pi-attic", "v0.1.0", "off"), done],
+      },
+    });
+  }
+  return create(UpdateStatusSchema, {
+    newest: "v0.2.0",
+    summary: "v0.2.0 stopped: nuc-office: disk full",
+    offer: "v0.2.0",
+    update: {
+      version: "v0.2.0",
+      state: UpdateState.STOPPED,
+      detail: "nuc-office: disk full",
+      nodes: [node(LEADER_ID, "nuc-office", "v0.1.0", "failed: disk full"), node(WORKER_ID, "pi-attic", "v0.1.0", "off"), done],
+    },
+  });
+}
+
 export interface FixtureOverrides {
   setup?: Partial<ServiceImpl<typeof SetupService>>;
   auth?: Partial<ServiceImpl<typeof AuthService>>;
@@ -403,6 +439,7 @@ export interface FixtureOverrides {
   images?: Partial<ServiceImpl<typeof ImagesService>>;
   recipes?: Partial<ServiceImpl<typeof RecipesService>>;
   jobs?: Partial<ServiceImpl<typeof JobsService>>;
+  updates?: Partial<ServiceImpl<typeof UpdatesService>>;
 }
 
 function untilAborted(signal: AbortSignal): Promise<void> {
@@ -694,6 +731,13 @@ export function fixtureTransport(
         return {};
       },
       ...overrides.images,
+    });
+    service(UpdatesService, {
+      status: () => {
+        session();
+        return { status: {} };
+      },
+      ...overrides.updates,
     });
     service(JobsService, {
       list: () => {

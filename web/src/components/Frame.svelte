@@ -102,7 +102,7 @@
     {#if route.page === "overview"}
       <Overview {store} nodes={clients.nodes} view={workloads.view} />
     {:else if route.page === "nodes"}
-      <Nodes {store} />
+      <Nodes {store} updates={clients.updates} />
     {:else if route.page === "node"}
       {#key route.id}
         <NodeDetail {store} nodes={clients.nodes} id={route.id} />
@@ -122,7 +122,7 @@
     {:else if route.page === "storage"}
       <Storage view={workloads.view} />
     {:else if route.page === "doctor"}
-      <Doctor {store} images={clients.images} view={workloads.view} />
+      <Doctor {store} images={clients.images} updates={clients.updates} view={workloads.view} />
     {:else if route.page === "settings"}
       <Settings {clients} {open} {session} />
     {:else}

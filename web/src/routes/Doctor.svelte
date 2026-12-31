@@ -5,27 +5,39 @@
      node keeps, which take space and which nothing uses. Last, the
      registry's (public.proto, ImagesService.ListOld). A node with neither is
      left out, and what passed, or is only a note, is never shown. Above them,
-     one line counts the containers that have a newer image. -->
+     one line counts the containers that have a newer image, and one names a
+     newer release of Homestead itself. -->
 <script lang="ts">
   import type { Client } from "@connectrpc/connect";
   import { onMount } from "svelte";
   import OldImages from "../components/OldImages.svelte";
-  import type { ImagesService, ImagesServiceListOldResponse, OldImage } from "../gen/homestead/v1/public_pb";
+  import type { ImagesService, ImagesServiceListOldResponse, OldImage, UpdatesService } from "../gen/homestead/v1/public_pb";
   import { problemsOf } from "../lib/doctor";
   import { updateAvailable } from "../lib/imageupdates";
   import { errorText, OLD_IMAGES } from "../lib/outcomes";
   import { nodeHref } from "../lib/route";
   import type { ClusterStore } from "../lib/state.svelte";
+  import { UpdatesStore } from "../lib/updates.svelte";
   import type { HeldView } from "../lib/workloads.svelte";
 
   // view is undefined until the first view arrives.
   let {
     store,
     images,
+    updates,
     view,
-  }: { store: ClusterStore; images: Client<typeof ImagesService>; view: HeldView | undefined } = $props();
+  }: {
+    store: ClusterStore;
+    images: Client<typeof ImagesService>;
+    updates: Client<typeof UpdatesService>;
+    view: HeldView | undefined;
+  } = $props();
 
-  const updates = $derived(view?.workloads.filter(updateAvailable).length ?? 0);
+  // svelte-ignore state_referenced_locally (the page has one client)
+  const releases = new UpdatesStore(updates);
+  onMount(() => releases.start());
+
+  const imageUpdates = $derived(view?.workloads.filter(updateAvailable).length ?? 0);
 
   let old = $state.raw<ImagesServiceListOldResponse | null>(null);
   let oldError = $state<string | null>(null);
@@ -84,7 +96,9 @@
     old !== null &&
       !oldError &&
       view !== undefined &&
-      updates === 0 &&
+      imageUpdates === 0 &&
+      releases.known &&
+      !releases.status?.available &&
       nodes.length === 0 &&
       !registry &&
       store.approved.every((n) => !n.connected || n.checks.length > 0),
@@ -93,9 +107,11 @@
 
 <h1>Doctor</h1>
 {#if oldError}<p class="error" role="alert"><bdi>{oldError}</bdi></p>{/if}
+{#if releases.error}<p class="error" role="alert"><bdi>{releases.error}</bdi></p>{/if}
 
 {#if clear}<p class="hint">Nothing to change.</p>{/if}
-{#if updates > 0}<p><a href="#/images">{updates} image update{updates === 1 ? "" : "s"}</a></p>{/if}
+{#if releases.status?.available}<p><a href="#/nodes"><bdi>{releases.status.newest}</bdi> available</a></p>{/if}
+{#if imageUpdates > 0}<p><a href="#/images">{imageUpdates} image update{imageUpdates === 1 ? "" : "s"}</a></p>{/if}
 
 {#each nodes as { node, problems, old: here } (node.id)}
   <section class="node" aria-labelledby={`doctor-${node.id}`}>

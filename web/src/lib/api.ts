@@ -14,6 +14,7 @@ import {
   SecretsService,
   SetupService,
   TokenService,
+  UpdatesService,
   WorkloadsService,
 } from "../gen/homestead/v1/public_pb";
 
@@ -28,6 +29,7 @@ export interface Clients {
   images: Client<typeof ImagesService>;
   recipes: Client<typeof RecipesService>;
   jobs: Client<typeof JobsService>;
+  updates: Client<typeof UpdatesService>;
   // Calls listener whenever any call through these clients fails
   // Unauthenticated, the API's one code for "log in" (public.proto). Returns
   // a function that unsubscribes the listener.
@@ -72,6 +74,7 @@ export function createClients(transport: Transport): Clients {
     images: createClient(ImagesService, watched),
     recipes: createClient(RecipesService, watched),
     jobs: createClient(JobsService, watched),
+    updates: createClient(UpdatesService, watched),
     onUnauthenticated(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

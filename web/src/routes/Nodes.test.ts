@@ -2,11 +2,11 @@ import { render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import App from "../App.svelte";
 import { createClients } from "../lib/api";
-import { fixtureTransport } from "../testing/fixtures";
+import { fixtureTransport, fixtureUpdate, type FixtureOverrides } from "../testing/fixtures";
 
-async function renderNodes(): Promise<void> {
+async function renderNodes(overrides: FixtureOverrides = {}): Promise<void> {
   location.hash = "#/nodes";
-  render(App, { props: { clients: createClients(fixtureTransport()) } });
+  render(App, { props: { clients: createClients(fixtureTransport(undefined, overrides)) } });
   await screen.findByRole("banner");
 }
 
@@ -35,6 +35,11 @@ describe("Nodes", () => {
       "GPU",
     ]);
     expect(screen.queryByRole("checkbox", { name: "Store CA" })).toBeNull();
+  });
+
+  it("shows a newer release of Homestead", async () => {
+    await renderNodes({ updates: { status: () => ({ status: fixtureUpdate("available") }) } });
+    expect(await screen.findByText("v0.2.0 available")).toBeTruthy();
   });
 
   it("lists every approved node, one row each, its name a link to its page", async () => {

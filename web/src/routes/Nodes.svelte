@@ -1,14 +1,19 @@
-<!-- The Nodes page (spec §7.5): every APPROVED node, by name, one line each:
+<!-- The Nodes page (spec §7.5): what there is to say of updates of Homestead
+     itself, then every APPROVED node, by name, one line each:
      its role, version and disk encryption, and its usage. A node's name opens
      its page, where its settings are. -->
 <script lang="ts">
+  import type { Client } from "@connectrpc/connect";
   import NodeRow from "../components/NodeRow.svelte";
+  import UpdateBanner from "../components/UpdateBanner.svelte";
+  import type { UpdatesService } from "../gen/homestead/v1/public_pb";
   import type { ClusterStore } from "../lib/state.svelte";
 
-  let { store }: { store: ClusterStore } = $props();
+  let { store, updates }: { store: ClusterStore; updates: Client<typeof UpdatesService> } = $props();
 </script>
 
 <h1>Nodes</h1>
+<UpdateBanner {updates} />
 <ul>
   <li class="head" aria-hidden="true">
     <span></span>

@@ -93,6 +93,12 @@ export const OLD_IMAGES: Meanings = {
   [Code.Unavailable]: "Can't reach the old images now.",
 };
 
+// UpdatesService.Start. Its Unavailable is the releases not answering, or no
+// leader known: the cluster's message says which.
+export const START_UPDATE: Meanings = {
+  [Code.Unavailable]: "Can't update now.",
+};
+
 // RecipesService's calls.
 export const RECIPE: Meanings = {
   [Code.Unavailable]: "Can't reach the recipes now.",
