@@ -62,10 +62,10 @@ const (
 
 var kinds = []Kind{KindNode, KindSecret, KindKeyWrap, KindToken, KindSession, KindSetting, KindWorkload, KindAssignment, KindImageState, KindErase, KindDevice, KindShare, KindClusterFolders, KindSSHKey, KindJob, KindUpdate}
 
-// errSuperseded is returned by Put, Delete and WriteBatch when the stored
-// record wins against the new one, because it is sticky or carries a later
-// stamp.
-var errSuperseded = errors.New("store: existing record wins")
+// ErrSuperseded is returned by Put, Delete, WriteBatch and Amend when the
+// stored record wins against the new one, because it is sticky or carries a
+// later stamp.
+var ErrSuperseded = errors.New("store: existing record wins")
 
 // ErrClosed is returned by every read and write of a store that has been
 // closed.
@@ -282,7 +282,7 @@ func (s *Store) writeOne(c *hlc.Clock, r Record) (Record, error) {
 // its value, or a deletion marker if it is Deleted, with a fresh stamp from
 // c, in order. Every record is stored, or none is: it is an error, and
 // nothing is stored, if the record at the key of one of them wins against
-// it, for instance because it is sticky (errSuperseded). Once the
+// it, for instance because it is sticky (ErrSuperseded). Once the
 // transaction commits, it announces the records to subscribers, in order. It
 // returns them as stored, with their stamps.
 func (s *Store) WriteBatch(c *hlc.Clock, recs []Record) ([]Record, error) {
@@ -291,6 +291,24 @@ func (s *Store) WriteBatch(c *hlc.Clock, recs []Record) ([]Record, error) {
 		r.Stamp = c.Now()
 		stamped[i] = r
 	}
+	return s.writeStamped(stamped)
+}
+
+// Amend writes r as WriteBatch does, but stamped right after base
+// (hlc.Clock.After), the stamp of the record that r was made from. So it loses
+// to any other change of that record, whether the store holds it already,
+// which is ErrSuperseded, or a peer does, and a merge brings it later.
+func (s *Store) Amend(c *hlc.Clock, base hlc.Stamp, r Record) (Record, error) {
+	r.Stamp = c.After(base)
+	stored, err := s.writeStamped([]Record{r})
+	if err != nil {
+		return Record{}, err
+	}
+	return stored[0], nil
+}
+
+// writeStamped is WriteBatch of records that have their stamps.
+func (s *Store) writeStamped(stamped []Record) ([]Record, error) {
 	err := s.updateSealing(func(tx *bbolt.Tx, sl Sealer) error {
 		for _, r := range stamped {
 			won, err := putIfWins(tx, sl, r)
@@ -298,7 +316,7 @@ func (s *Store) WriteBatch(c *hlc.Clock, recs []Record) ([]Record, error) {
 				return err
 			}
 			if !won {
-				return fmt.Errorf("%w: %s/%s", errSuperseded, r.Key.Kind, r.Key.ID)
+				return fmt.Errorf("%w: %s/%s", ErrSuperseded, r.Key.Kind, r.Key.ID)
 			}
 		}
 		return nil

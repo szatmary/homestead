@@ -59,6 +59,33 @@ func TestNowIsLaterThanObservedStampWithGreaterNode(t *testing.T) {
 	}
 }
 
+// After's stamp is the next after an old one, however late it is issued, so it
+// is earlier than every later write's; and Now never issues it again.
+func TestAfter(t *testing.T) {
+	fake := clock.NewFake(t0)
+	c := New(node, fake, Stamp{})
+	old := Stamp{Wall: t0.UnixMilli(), Counter: 7, Node: uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")}
+	if err := c.Observe(old); err != nil {
+		t.Fatal(err)
+	}
+	want := Stamp{Wall: old.Wall, Counter: 8, Node: node}
+	if got := c.After(old); got != want {
+		t.Fatalf("After(%+v) = %+v, want %+v", old, got, want)
+	}
+	if got := c.Now(); got.Compare(want) <= 0 {
+		t.Fatalf("Now() after it = %+v, want one later than %+v", got, want)
+	}
+
+	fake.Advance(time.Second)
+	later := c.Now()
+	if got := c.After(old); got != want {
+		t.Errorf("After(%+v) a second later = %+v, want %+v", old, got, want)
+	}
+	if got := c.Latest(); got != later {
+		t.Errorf("Latest() after it = %+v, want %+v still", got, later)
+	}
+}
+
 func TestNowUsesWallClockWhenItAdvances(t *testing.T) {
 	fake := clock.NewFake(t0)
 	c := New(node, fake, Stamp{})

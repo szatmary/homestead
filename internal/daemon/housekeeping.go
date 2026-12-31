@@ -96,7 +96,8 @@ type housekeepingJob struct {
 }
 
 // newHousekeeping returns the housekeeping of c, which holds h. Its jobs
-// write through c's own write path: Write, Delete and UpdateNode.
+// write through c's own write path: Write, Delete, UpdateNode and
+// amendNode.
 func newHousekeeping(c *Core, h *holding) *housekeeping {
 	wraps := &secrets.Housekeeper{Store: h.store, Keyring: h.keyring, Cluster: c.fingerprint, Write: c.Write, Delete: c.Delete}
 	return &housekeeping{core: c, jobs: []*housekeepingJob{

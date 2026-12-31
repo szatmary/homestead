@@ -125,7 +125,7 @@ func TestPutAgainstStickyRecordIsSuperseded(t *testing.T) {
 	c := newClock(clock.NewFake(epoch))
 	k := Key{KindNode, "n"}
 	mustPut(t, s, c, k, "removed", true)
-	if _, err := s.Put(c, k, []byte("back"), false); !errors.Is(err, errSuperseded) {
+	if _, err := s.Put(c, k, []byte("back"), false); !errors.Is(err, ErrSuperseded) {
 		t.Fatalf("Put over sticky record: %v", err)
 	}
 	got, _, _ := s.Get(k)
@@ -227,8 +227,8 @@ func TestWriteBatchIsAllOrNothing(t *testing.T) {
 		{Key: Key{KindSecret, "s"}, Value: []byte("sealed")},
 		{Key: sticky.Key, Value: []byte("back")},
 	})
-	if !errors.Is(err, errSuperseded) {
-		t.Fatalf("WriteBatch over a sticky record = %v, want errSuperseded", err)
+	if !errors.Is(err, ErrSuperseded) {
+		t.Fatalf("WriteBatch over a sticky record = %v, want ErrSuperseded", err)
 	}
 	if got := state(t, s); !reflect.DeepEqual(got, []Record{sticky}) {
 		t.Errorf("state = %+v, want only the sticky record", got)
@@ -236,6 +236,33 @@ func TestWriteBatchIsAllOrNothing(t *testing.T) {
 	sentinel := mustPut(t, s, c, Key{KindSetting, "sentinel"}, "s", false)
 	if got := receive(t, ch); !reflect.DeepEqual(got, sentinel) {
 		t.Errorf("first announcement = %+v, want the sentinel: a record of the refused batch was announced", got)
+	}
+}
+
+// Amend replaces the record it was made from, and loses to any other change of
+// that record: one the store holds already, and one that a merge brings later.
+func TestAmendLosesToAnyOtherChange(t *testing.T) {
+	s := newStore(t)
+	c := newClock(clock.NewFake(epoch))
+	base, change := setting("x", "base", -3*time.Second), setting("x", "changed elsewhere", -2*time.Second)
+	mustApplyBatch(t, s, c, base)
+
+	amended, err := s.Amend(c, base.Stamp, Record{Key: base.Key, Value: []byte("amended")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := state(t, s); !reflect.DeepEqual(got, []Record{amended}) || string(amended.Value) != "amended" {
+		t.Fatalf("state = %+v, want the amended record %+v", got, amended)
+	}
+	mustApplyBatch(t, s, c, change)
+	if got := state(t, s); !reflect.DeepEqual(got, []Record{change}) {
+		t.Fatalf("state = %+v, want the change that a merge brought, %+v", got, change)
+	}
+	if _, err := s.Amend(c, base.Stamp, Record{Key: base.Key, Value: []byte("amended again")}); !errors.Is(err, ErrSuperseded) {
+		t.Errorf("Amend of a record changed since = %v, want ErrSuperseded", err)
+	}
+	if got := state(t, s); !reflect.DeepEqual(got, []Record{change}) {
+		t.Errorf("state = %+v, want the change still, %+v", got, change)
 	}
 }
 

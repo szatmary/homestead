@@ -97,6 +97,43 @@ func TestClusterIsUpdatedMachineByMachine(t *testing.T) {
 	})
 }
 
+// The release that a leader records by itself loses to what another leader
+// changed in the same node record, though the change came first: here a
+// machine is updated while the network is split, and leads its own side as it
+// records its new release. Once the split heals, the change made on the other
+// side holds, and the leader records the release again, beside it.
+func TestARecordedReleaseUndoesNoChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		cutOff := c.AddMember(pb.Priority_PRIORITY_NORMAL, 3)
+		both := []*Node{leader, cutOff}
+		c.Advance(probation + levelRounds)
+		c.Eventually(c.storesEqual(both...), "the stores differ before the split")
+
+		c.Partition([]*Node{leader}, []*Node{cutOff})
+		setPriority(t, leader, cutOff, pb.Priority_PRIORITY_AVOID)
+		c.Stop(cutOff)
+		cutOff.version = nextRelease
+		c.Start(cutOff)
+		c.Advance(probation + levelRounds)
+		c.Eventually(leads(cutOff, cutOff), "the node that was updated does not lead its side of the split")
+		recorded := func(n *Node) func() bool {
+			return func() bool { return recordOf(t, n, cutOff.Core.ID()).GetVersion() == nextRelease }
+		}
+		c.Eventually(recorded(cutOff), "the node that was updated does not record its own release")
+
+		c.HealAll()
+		c.Advance(levelRounds)
+		c.Eventually(leads(leader, both...), "the first node does not lead once the split heals")
+		if got := recordOf(t, leader, cutOff.Core.ID()).GetPriority(); got != pb.Priority_PRIORITY_AVOID {
+			t.Errorf("the split healed, and the priority set during it is %v, want AVOID", got)
+		}
+		c.Eventually(recorded(leader), "the leader does not record the release of the node that was updated")
+		c.Eventually(c.storesEqual(both...), "the stores differ once the split heals")
+	})
+}
+
 // copyFiles copies the regular files of a stopped node's data directory, from,
 // into the directory to, readable by their owner alone, as the node keeps
 // them.

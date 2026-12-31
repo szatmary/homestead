@@ -51,7 +51,8 @@ func (c *Core) mergeWith(ctx context.Context, h *holding, peer membership.PeerAd
 
 // stampedUpTo returns the latest stamp of h's clock with no write under way
 // (writeMu): every record this node stamped up to it is in h's store, and
-// every record it stamps from here is stamped later.
+// every record it stamps from here is stamped later, but for the releases it
+// records as it leads (amendNode), which are no write to lose.
 func (c *Core) stampedUpTo(h *holding) hlc.Stamp {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()

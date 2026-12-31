@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -75,7 +76,8 @@ func (c *Core) keepLevel(s *store.Store) error {
 
 // recordReleases writes, to the node record of each APPROVED member that is
 // connected, and of this node, the version and the data level it reports, if
-// the record holds others. A member that is not connected keeps those it last
+// the record holds others. It undoes no other change of the record, whichever
+// leader made it (amendNode). A member that is not connected keeps those it last
 // reported.
 func (c *Core) recordReleases(s *store.Store) error {
 	reported := c.table.Releases()
@@ -94,12 +96,15 @@ func (c *Core) recordReleases(s *store.Store) error {
 		if !known || n.GetState() != pb.NodeState_NODE_STATE_APPROVED || n.GetDataLevel() == r.DataLevel && n.GetVersion() == version {
 			continue
 		}
-		err = c.UpdateNode(id, func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
+		err = c.amendNode(id, func(current *pb.NodeRecord) (*pb.NodeRecord, error) {
 			if current.GetState() == pb.NodeState_NODE_STATE_APPROVED { // it may have been removed since
 				current.Version, current.DataLevel = version, r.DataLevel
 			}
 			return current, nil
 		})
+		if errors.Is(err, store.ErrSuperseded) {
+			continue // a merge brought another change of the record, which calls for a round of its own
+		}
 		if err != nil {
 			return fmt.Errorf("daemon: record the release of node %s: %w", id, err)
 		}

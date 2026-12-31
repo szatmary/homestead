@@ -86,8 +86,8 @@ func (c *Core) WriteRecords(next func(*store.Store) ([]store.Record, error)) ([]
 }
 
 // errNodeRecord means Write, WriteIf, Delete or WriteRecords was asked to
-// write a node record, which only UpdateNode writes.
-var errNodeRecord = errors.New("daemon: a node record is written only by UpdateNode, which changes the record the store holds")
+// write a node record.
+var errNodeRecord = errors.New("daemon: a node record is written only by UpdateNode and amendNode, which change the record the store holds")
 
 // writeRecord stores r, a record of any kind but a node record, as Write,
 // WriteIf and Delete describe: if cond is not nil, only if it returns nil for
@@ -111,12 +111,12 @@ func (c *Core) writeRecord(r store.Record, cond func(current store.Record, ok bo
 	})
 }
 
-// UpdateNode changes the record of node id, if this node leads. It is the
-// one way this node writes a node record, so that no two changes of one
-// record interleave, and none is lost: under writeMu, it reads the live
-// record of id, and calls change with a copy of it, or with nil if the store
-// holds none. change returns the record the store is to hold for id in its
-// place, or nil for none:
+// UpdateNode changes the record of node id, if this node leads. It and
+// amendNode are the only ways this node writes a node record, so that no two
+// of its changes of one record interleave, and none is lost: under writeMu,
+// it reads the live record of id, and calls change with a copy of it, or with
+// nil if the store holds none. change returns the record the store is to hold
+// for id in its place, or nil for none:
 //   - a record is written, sticky if it is REMOVED, as records.Check
 //     requires; it must pass records.Check under id's key;
 //   - nil deletes the record, which must be PENDING (errDeleteNotPending):
@@ -142,6 +142,39 @@ type nodeUpdate func(current *pb.NodeRecord) (*pb.NodeRecord, error)
 func (c *Core) updateNode(id uuid.UUID, change nodeUpdate) error {
 	_, err := c.write(func(s *store.Store) (store.Record, bool, error) {
 		return nodeChange(s, id, change)
+	})
+	return err
+}
+
+// amendNode is UpdateNode for what the leader keeps in a node record by
+// itself and can write again at any time: the release a member reports. For a
+// while two nodes may lead, as when a cluster starts, or its network is split,
+// and of two versions of a record a merge keeps the later, whole. Stamped as
+// UpdateNode's, this write would undo the rename or the priority that the
+// other leader wrote, and this node hasn't heard of. So it is stamped right
+// after the record it changes (store.Amend), and loses to any other change of
+// that record. If this node's store has just taken one in, that is
+// store.ErrSuperseded.
+func (c *Core) amendNode(id uuid.UUID, change nodeUpdate) error {
+	_, err := c.requireMember("amendNode").writeWith(func(h *holding) ([]store.Record, error) {
+		// The stamp is read first: a record that a merge brings between the
+		// two reads is later than base, and so supersedes r.
+		base, _, err := h.store.Lookup(nodeKey(id))
+		if err != nil {
+			return nil, fmt.Errorf("daemon: read the record of node %s: %w", id, err)
+		}
+		r, ok, err := nodeChange(h.store, id, change)
+		if err != nil || !ok {
+			return nil, err
+		}
+		if err := records.Check(r); err != nil {
+			return nil, err
+		}
+		stored, err := h.store.Amend(h.hlc, base.Stamp, r)
+		if err != nil {
+			return nil, fmt.Errorf("daemon: amend the record of node %s: %w", id, err)
+		}
+		return []store.Record{stored}, nil
 	})
 	return err
 }
@@ -222,6 +255,23 @@ func (c *Core) write(next func(*store.Store) (store.Record, bool, error)) (hlc.S
 // the stamp of each record it wrote, in order, even when bringing the state up
 // to date fails: the records are written then.
 func (c *Core) writeAll(next func(*store.Store) ([]store.Record, error)) ([]hlc.Stamp, error) {
+	return c.writeWith(func(h *holding) ([]store.Record, error) {
+		recs, err := next(h.store)
+		if err != nil || len(recs) == 0 {
+			return nil, err
+		}
+		for _, r := range recs {
+			if err := records.CheckLevel(h.store, levelOf(r.Key.Kind)); err != nil {
+				return nil, err
+			}
+		}
+		return put(h.store, h.hlc, recs...)
+	})
+}
+
+// writeWith is writeAll of the records that write stores in the store this
+// node holds, and returns as stored.
+func (c *Core) writeWith(write func(*holding) ([]store.Record, error)) ([]hlc.Stamp, error) {
 	if err := c.CheckLeading(); err != nil {
 		return nil, err
 	}
@@ -231,17 +281,8 @@ func (c *Core) writeAll(next func(*store.Store) ([]store.Record, error)) ([]hlc.
 	if err != nil {
 		return nil, err
 	}
-	recs, err := next(h.store)
-	if err != nil || len(recs) == 0 {
-		return nil, err
-	}
-	for _, r := range recs {
-		if err := records.CheckLevel(h.store, levelOf(r.Key.Kind)); err != nil {
-			return nil, err
-		}
-	}
-	stored, err := put(h.store, h.hlc, recs...)
-	if err != nil {
+	stored, err := write(h)
+	if err != nil || len(stored) == 0 {
 		return nil, err
 	}
 	// Before applied, which may wake the replicator: it must see the write.
@@ -310,7 +351,7 @@ func (c *Core) CheckLeading() error {
 // stores them in s in one transaction, all or none (store.WriteBatch), with
 // fresh stamps from stamps: each its value if it is live, a deletion marker
 // if it is Deleted. It returns the records stored. Every write a node makes
-// goes through it, Bootstrap's included.
+// goes through it, Bootstrap's included, but amendNode's.
 func put(s *store.Store, stamps *hlc.Clock, recs ...store.Record) ([]store.Record, error) {
 	for _, r := range recs {
 		if err := records.Check(r); err != nil {

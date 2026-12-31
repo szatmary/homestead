@@ -66,11 +66,31 @@ func (c *Clock) Now() Stamp {
 		c.latest = Stamp{Wall: wall, Node: c.node}
 		return c.latest
 	}
-	if c.latest.Counter == math.MaxUint32 {
-		panic(fmt.Sprintf("hlc: counter exhausted at wall %d", c.latest.Wall))
-	}
-	c.latest = Stamp{Wall: c.latest.Wall, Counter: c.latest.Counter + 1, Node: c.node}
+	c.latest = c.next(c.latest)
 	return c.latest
+}
+
+// After issues the stamp that comes right after s, a stamp issued or observed,
+// however long ago: any stamp that Now has issued since at a later wall time,
+// on any node, is later. It is for a write that must lose to every other
+// change of the record stamped s. Stamps that Now issues from here are later
+// than it.
+func (c *Clock) After(s Stamp) Stamp {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	after := c.next(s)
+	if after.Compare(c.latest) > 0 {
+		c.latest = after
+	}
+	return after
+}
+
+// next returns this node's stamp of the counter after s's.
+func (c *Clock) next(s Stamp) Stamp {
+	if s.Counter == math.MaxUint32 {
+		panic(fmt.Sprintf("hlc: counter exhausted at wall %d", s.Wall))
+	}
+	return Stamp{Wall: s.Wall, Counter: s.Counter + 1, Node: c.node}
 }
 
 // Observe records a stamp received from another node so later stamps follow

@@ -66,7 +66,8 @@ func TestWriteRecords(t *testing.T) {
 }
 
 // Every record is checked before any is written: one that records.Check
-// refuses, or a node record, which only UpdateNode writes, refuses them all.
+// refuses, or a node record, which UpdateNode alone writes for a caller,
+// refuses them all.
 func TestWriteRecordsChecksEveryRecordFirst(t *testing.T) {
 	core, _ := bootstrapped(t, clock.NewFake(start))
 	before, err := core.Store().Digest()
