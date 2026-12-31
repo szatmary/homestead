@@ -7,10 +7,12 @@ package imagebuild
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"runtime"
 	"time"
 
@@ -38,10 +40,14 @@ const (
 )
 
 // Request is what to build: the image's repository and tag in the cluster's
-// registry, and its platform, linux/arm64 or linux/amd64.
+// registry, and its platform, as linux/arm64, which need not be this node's.
 type Request struct{ Repository, Tag, Platform string }
 
-// check returns an error unless this node can build r.
+// onePlatform matches one Linux platform: Buildah takes a list of them too,
+// and would write an image for each.
+var onePlatform = regexp.MustCompile(`^linux/[a-z0-9]+$`)
+
+// check returns an error unless r names one image.
 func (r Request) check() error {
 	if err := ociregistry.CheckName(r.Repository); err != nil {
 		return err
@@ -49,8 +55,8 @@ func (r Request) check() error {
 	if err := ociregistry.CheckTag(r.Tag); err != nil {
 		return err
 	}
-	if native := "linux/" + runtime.GOARCH; r.Platform != native {
-		return fmt.Errorf("this node builds for %s, not %q", native, r.Platform)
+	if !onePlatform.MatchString(r.Platform) {
+		return fmt.Errorf("%q is no Linux platform", r.Platform)
 	}
 	return nil
 }
@@ -104,7 +110,7 @@ func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.
 	// Podman keeps no log of the container's: its output goes to log alone.
 	if err := b.runLogged(ctx, "create the builder", podmancmd.Command{Stderr: log, Args: []string{
 		"create", "--name", containerName, "--userns=auto:size=65536", "--log-driver=none", BuilderImage,
-		"buildah", "build", "--storage-driver=vfs", "--isolation=chroot", "--disable-compression=false", "--tag", "oci:" + outDir, srcDir,
+		"buildah", "build", "--platform=" + req.Platform, "--storage-driver=vfs", "--isolation=chroot", "--disable-compression=false", "--tag", "oci:" + outDir, srcDir,
 	}}); err != nil {
 		return "", err
 	}
@@ -112,9 +118,43 @@ func (b *Builder) Build(ctx context.Context, req Request, src io.Reader, log io.
 		return "", err
 	}
 	if err := b.runLogged(ctx, "the build failed", podmancmd.Command{Stdout: log, Stderr: log, Args: []string{"start", "--attach", containerName}}); err != nil {
-		return "", err
+		return "", b.explain(ctx, req, err)
 	}
 	return b.copyOut(ctx, req)
+}
+
+// cannotRun matches what Buildah's chroot isolation writes of a step whose
+// program the kernel can't run (chroot/run_common.go in its source): one for
+// another CPU type, without an emulator. Before the first step for another
+// type Buildah registers its image's QEMU with the kernel, for the build's
+// container alone, and goes on in silence if the kernel refuses.
+var cannotRun = regexp.MustCompile(`(?m)^process failed to start with error: fork/exec .*: exec format error$`)
+
+// explain returns err, a build's failure, saying what is missing if a step
+// for another CPU type couldn't run because the kernel is too old: from Linux
+// 6.7 a container without root can register an emulator. An older kernel may
+// have one that the machine's owner registered, so no build is refused
+// beforehand.
+func (b *Builder) explain(ctx context.Context, req Request, err error) error {
+	failed, ok := errors.AsType[*FailedError](err)
+	if !ok || !failed.cannotRun || req.Platform == "linux/"+runtime.GOARCH {
+		return err
+	}
+	// Podman's word for it: on a Mac the containers' kernel is not this
+	// system's.
+	const what = "read the kernel's version"
+	out, infoErr := podmancmd.Output(ctx, b.podman, what, podmancmd.Command{Args: []string{"info", "--format", "{{.Host.Kernel}}"}})
+	if infoErr != nil {
+		return errors.Join(err, fmt.Errorf("imagebuild: %w", infoErr))
+	}
+	var major, minor int
+	if _, scanErr := fmt.Sscanf(podmancmd.FinalLine(out), "%d.%d", &major, &minor); scanErr != nil {
+		return errors.Join(err, fmt.Errorf("imagebuild: %s: %q: %w", what, out, scanErr))
+	}
+	if major > 6 || major == 6 && minor >= 7 {
+		return err
+	}
+	return &FailedError{Line: "needs emulation: Linux 6.7 or later", err: err}
 }
 
 // removeContainer removes the build's container, if there is one, with the
@@ -160,17 +200,18 @@ func (b *Builder) runLogged(ctx context.Context, what string, c podmancmd.Comman
 	c.Stderr = out
 	err := b.run(ctx, what, c)
 	if line := podmancmd.FinalLine(out.end); err != nil && line != "" {
-		return &FailedError{Line: line, err: err}
+		return &FailedError{Line: line, cannotRun: out.cannotRun, err: err}
 	}
 	return err
 }
 
 // FailedError is the error of a build, or of the pull of its builder, that
-// failed once it had written to the log: Line is the last it wrote, which
-// says why.
+// failed once it had written to the log: Line says why, and is the last it
+// wrote, unless explain knows better.
 type FailedError struct {
-	Line string
-	err  error
+	Line      string
+	cannotRun bool // a line it wrote matches cannotRun
+	err       error
 }
 
 func (e *FailedError) Error() string { return e.err.Error() + ": " + e.Line }
@@ -180,15 +221,18 @@ func (e *FailedError) Unwrap() error { return e.err }
 // maxLine is the most bytes of a line that a failed build's error holds.
 const maxLine = 1 << 10
 
-// tail passes what it is written on to w, and keeps the last maxLine bytes.
+// tail passes what it is written on to w, keeps the last maxLine bytes, and
+// notes a line that matches cannotRun.
 type tail struct {
-	w   io.Writer
-	end []byte
+	w         io.Writer
+	end       []byte
+	cannotRun bool
 }
 
 func (t *tail) Write(p []byte) (int, error) {
 	n, err := t.w.Write(p)
 	t.end = append(t.end, p[:n]...)
+	t.cannotRun = t.cannotRun || cannotRun.Match(t.end)
 	t.end = t.end[max(0, len(t.end)-maxLine):]
 	return n, err
 }

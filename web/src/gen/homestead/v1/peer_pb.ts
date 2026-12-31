@@ -2074,7 +2074,7 @@ export type ImageBuild = Message<"homestead.v1.ImageBuild"> & {
   tag: string;
 
   /**
-   * "linux/arm64" or "linux/amd64": the responder's
+   * as "linux/arm64"; v0.1.0 and v0.1.1 take their own alone
    *
    * @generated from field: string platform = 3;
    */

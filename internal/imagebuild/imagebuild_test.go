@@ -9,9 +9,11 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -27,7 +29,8 @@ import (
 const (
 	rmCall     = "rm --force --time=0 --volumes --ignore homestead-build"
 	createCall = "create --name homestead-build --userns=auto:size=65536 --log-driver=none " + BuilderImage +
-		" buildah build --storage-driver=vfs --isolation=chroot --disable-compression=false --tag oci:/out /srv"
+		" buildah build --platform=linux/" + runtime.GOARCH + " --storage-driver=vfs --isolation=chroot --disable-compression=false --tag oci:/out /srv"
+	kernelCall  = "info --format {{.Host.Kernel}}"
 	copyInCall  = "cp - homestead-build:/srv"
 	startCall   = "start --attach homestead-build"
 	copyOutCall = "cp homestead-build:/out -"
@@ -335,17 +338,121 @@ func TestSecondBuildWaitsForTheFirst(t *testing.T) {
 	})
 }
 
+// foreign is app for the CPU type that this machine isn't.
+func foreign() Request {
+	req := app
+	req.Platform = "linux/amd64"
+	if app.Platform == req.Platform {
+		req.Platform = "linux/arm64"
+	}
+	return req
+}
+
+// Builds of one image for two CPU types, asked for at once on one machine,
+// put each type's image under its own tag.
+func TestTwoPlatformsAtOnceStayApart(t *testing.T) {
+	var platform string // of the container that exists; the Builder runs one at a time
+	podman := &imagebuildtest.Podman{Out: func(w io.Writer) error {
+		manifest := imagebuildtest.Manifest + platform
+		return imagebuildtest.LayoutOf(w, manifest, imagebuildtest.Digest(manifest))
+	}}
+	runner := runnerFunc(func(ctx context.Context, c podmancmd.Command) error {
+		for _, arg := range c.Args {
+			if p, ok := strings.CutPrefix(arg, "--platform="); ok {
+				platform = p
+			}
+		}
+		return podman.Run(ctx, c)
+	})
+	var images []string // the manifest that each tag is put with
+	client := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet:
+			io.WriteString(w, imagebuildtest.Manifest+platform)
+		case r.Method == http.MethodPut:
+			body, _ := io.ReadAll(r.Body)
+			images = append(images, path.Base(r.URL.Path)+" "+string(body))
+			w.WriteHeader(http.StatusCreated)
+		default:
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusCreated)
+		}
+	}))
+	b := New(runner, client, slog.New(slog.DiscardHandler))
+	var builds sync.WaitGroup
+	var want []string
+	for _, req := range []Request{app, foreign()} {
+		req.Tag = "_building-" + strings.TrimPrefix(req.Platform, "linux/")
+		want = append(want, req.Tag+" "+imagebuildtest.Manifest+req.Platform)
+		builds.Go(func() {
+			digest, err := b.Build(t.Context(), req, strings.NewReader(""), io.Discard)
+			if err != nil || digest != imagebuildtest.Digest(imagebuildtest.Manifest+req.Platform) {
+				t.Errorf("Build for %s = %s, %v; want its own image", req.Platform, digest, err)
+			}
+		})
+	}
+	builds.Wait()
+	slices.Sort(images)
+	slices.Sort(want)
+	if !slices.Equal(images, want) {
+		t.Errorf("the registry was given %q, want %q", images, want)
+	}
+}
+
+// A step of a build for the other CPU type that this machine can't run says
+// what is missing, if the kernel is too old for it. Any other failure keeps
+// the build's last line.
+func TestStepThatNeedsEmulation(t *testing.T) {
+	const (
+		cannotRun = "process failed to start with error: fork/exec /bin/sh: exec format error\n" +
+			"process exited with error: exec: not started\n" +
+			"subprocess exited with status 1\n"
+		last = "Error: building at STEP \"RUN make\": while running runtime: exit status 1"
+		want = "needs emulation: Linux 6.7 or later"
+	)
+	for name, c := range map[string]struct {
+		req          Request
+		kernel, step string
+		want         string
+		asked        bool // for the kernel's version
+	}{
+		"an old kernel":             {foreign(), "6.1.0-13-arm64", cannotRun, want, true},
+		"the last kernel without":   {foreign(), "6.6.99", cannotRun, want, true},
+		"a long step":               {foreign(), "5.15.0", cannotRun + strings.Repeat("x", 2*maxLine) + "\n", want, true},
+		"the first kernel with":     {foreign(), "6.7.0", cannotRun, last, true},
+		"a newer major version":     {foreign(), "7.0.1", cannotRun, last, true},
+		"a step that fails":         {foreign(), "6.1.0", "make: *** no rule\nsubprocess exited with status 2\n", last, false},
+		"a program the step starts": {foreign(), "6.1.0", "/bin/sh: ./app: Exec format error\nsubprocess exited with status 126\n", last, false},
+		"this machine's own type":   {app, "6.1.0", cannotRun, last, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			podman := &imagebuildtest.Podman{Kernel: c.kernel, Start: func(_ context.Context, cmd podmancmd.Command) error {
+				// The output comes in pieces that end anywhere.
+				for piece := range slices.Chunk([]byte(c.step+last+"\n"), 50) {
+					cmd.Stderr.Write(piece)
+				}
+				return imagebuildtest.ExitStatus(1)
+			}}
+			_, err := New(podman, nil, slog.New(slog.DiscardHandler)).Build(t.Context(), c.req, strings.NewReader(""), io.Discard)
+			if f, ok := errors.AsType[*FailedError](err); !ok || f.Line != c.want {
+				t.Errorf("Build = %v, want it to say %q", err, c.want)
+			}
+			if got := slices.Contains(podman.Calls(), kernelCall); got != c.asked {
+				t.Errorf("the kernel's version was asked for: %v, want %v", got, c.asked)
+			}
+		})
+	}
+}
+
 // What can't be built is refused before podman runs.
 func TestBadRequestsAreRefused(t *testing.T) {
-	other := "linux/arm64"
-	if app.Platform == other {
-		other = "linux/amd64"
-	}
 	for name, change := range map[string]func(*Request){
-		"name":               func(r *Request) { r.Repository = "Team/App" },
-		"tag":                func(r *Request) { r.Tag = "a b" },
-		"no tag":             func(r *Request) { r.Tag = "" },
-		"another CPU's type": func(r *Request) { r.Platform = other },
+		"name":           func(r *Request) { r.Repository = "Team/App" },
+		"tag":            func(r *Request) { r.Tag = "a b" },
+		"no tag":         func(r *Request) { r.Tag = "" },
+		"no platform":    func(r *Request) { r.Platform = "" },
+		"two platforms":  func(r *Request) { r.Platform = "linux/amd64,linux/arm64" },
+		"another system": func(r *Request) { r.Platform = "windows/amd64" },
 	} {
 		req := app
 		change(&req)

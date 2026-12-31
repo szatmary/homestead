@@ -774,7 +774,7 @@ message RecipePushedResponse {}
 message ImageBuild {
   string repository = 1; // as Image.repository
   string tag = 2;
-  string platform = 3; // "linux/arm64" or "linux/amd64": the responder's
+  string platform = 3; // as "linux/arm64"; v0.1.0 and v0.1.1 take their own alone
 }
 
 message BuildImageRequest {

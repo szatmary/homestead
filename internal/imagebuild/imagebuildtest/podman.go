@@ -28,6 +28,8 @@ func (e ExitStatus) ExitCode() int { return int(e) }
 type Podman struct {
 	Start func(ctx context.Context, c podmancmd.Command) error // the build
 	Out   func(w io.Writer) error                              // the copy of /out
+	// Kernel is the version of the kernel that the containers run on.
+	Kernel string
 
 	mu    sync.Mutex
 	calls []string
@@ -54,6 +56,8 @@ func (p *Podman) Run(ctx context.Context, c podmancmd.Command) error {
 		fmt.Fprintln(c.Stderr, "pulling the builder")
 	case strings.HasPrefix(line, "start ") && p.Start != nil:
 		return p.Start(ctx, c)
+	case strings.HasPrefix(line, "info "):
+		fmt.Fprintln(c.Stdout, p.Kernel)
 	case strings.HasPrefix(line, "cp homestead-build:") && p.Out != nil:
 		return p.Out(c.Stdout)
 	}
