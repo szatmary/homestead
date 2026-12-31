@@ -276,9 +276,12 @@ func TestNoNodeForArch(t *testing.T) {
 	if got := f.run("refs/heads/main"); got.GetError() != "no amd64 node can build" {
 		t.Errorf("the build = %v, want it to say no node can", got)
 	}
-	f = newFixture(t)
-	if got := f.run("refs/heads/main"); got.GetError() != "no node can build" {
-		t.Errorf("with no build machine, the build = %v", got)
+	for _, platforms := range [][]string{nil, {"linux/amd64"}} {
+		f = newFixture(t)
+		f.repo.platforms = platforms
+		if got := f.run("refs/heads/main"); got.GetError() != "no node can build" {
+			t.Errorf("with no build machine, the build for the platforms %q = %v", platforms, got)
+		}
 	}
 }
 

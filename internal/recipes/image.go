@@ -39,14 +39,14 @@ func (b *Builds) plan(ctx context.Context, name string, build *pb.RecipeBuild) (
 	if _, platforms, err = b.c.Repos.Resolve(ctx, name, build.GetCommit()); err != nil {
 		return "", nil, err
 	}
+	arches, err := b.c.Arches()
+	if err != nil {
+		return "", nil, err
+	}
+	if len(arches) == 0 {
+		return "", nil, errors.New("no node can build")
+	}
 	if len(platforms) == 0 {
-		arches, err := b.c.Arches()
-		if err != nil {
-			return "", nil, err
-		}
-		if len(arches) == 0 {
-			return "", nil, errors.New("no node can build")
-		}
 		for _, arch := range arches {
 			platforms = append(platforms, "linux/"+arch)
 		}

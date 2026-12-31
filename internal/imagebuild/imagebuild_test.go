@@ -419,6 +419,7 @@ func TestStepThatNeedsEmulation(t *testing.T) {
 		"an old kernel":             {foreign(), "6.1.0-13-arm64", cannotRun, want, true},
 		"the last kernel without":   {foreign(), "6.6.99", cannotRun, want, true},
 		"a long step":               {foreign(), "5.15.0", cannotRun + strings.Repeat("x", 2*maxLine) + "\n", want, true},
+		"a long step before":        {foreign(), "5.15.0", strings.Repeat("x", 2*maxLine) + "\n" + cannotRun, want, true},
 		"the first kernel with":     {foreign(), "6.7.0", cannotRun, last, true},
 		"a newer major version":     {foreign(), "7.0.1", cannotRun, last, true},
 		"a step that prints alike":  {foreign(), "6.1.0", "process failed to start with error: fork/exec ./app: exec format error\nmake: *** Error 1\n", last, false},
