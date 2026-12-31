@@ -164,7 +164,7 @@ func (c *Core) cancelBuilds(ctx context.Context, name string) (bool, error) {
 // buildNode returns the build machine for the CPU type arch, this node or one
 // connected to it (records.BuildNode): one of that type, which native reports,
 // and otherwise, from records.CrossBuildLevel, any whose release builds for
-// other types.
+// other types. If there is none, the error is the build's, and says why.
 func (c *Core) buildNode(arch string) (node uuid.UUID, native bool, err error) {
 	h, err := c.heldOrNone()
 	if err != nil {
@@ -193,6 +193,10 @@ func (c *Core) buildNode(arch string) (node uuid.UUID, native bool, err error) {
 		if id, ok := records.BuildNode(nodes, "", c.id.ID, crossBuild); ok {
 			return id, false, nil
 		}
+		if id, ok := records.BuildNode(nodes, "", c.id.ID, connected); ok {
+			return uuid.Nil, false, connect.Errorf(connect.CodeFailedPrecondition, "update %s first", c.nodeLabel(id))
+		}
+		return uuid.Nil, false, connect.NewError(connect.CodeFailedPrecondition, "no build machine is connected")
 	}
 	return uuid.Nil, false, connect.Errorf(connect.CodeFailedPrecondition, "no %s node can build", arch)
 }

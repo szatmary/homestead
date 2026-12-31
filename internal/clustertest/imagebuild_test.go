@@ -293,8 +293,8 @@ func TestFolderThatWaitsHoldsUpNoHeartbeat(t *testing.T) {
 	})
 }
 
-// A node that stops ends its build; and with it away, no node can build, for
-// its CPU type or another.
+// A node that stops ends its build; and with it away, no build machine is
+// connected.
 func TestBuildOnANodeThatStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := builderCluster(t)
@@ -324,7 +324,7 @@ func TestBuildOnANodeThatStops(t *testing.T) {
 		if err := got.receive(t, stream, ""); err != nil {
 			t.Fatal(err)
 		}
-		if got.build.GetState() != pb.RecipeBuild_STATE_FAILED || got.build.GetError() != "no amd64 node can build" { // the first type of the two
+		if got.build.GetState() != pb.RecipeBuild_STATE_FAILED || got.build.GetError() != "no build machine is connected" {
 			t.Errorf("a build with no node for it = %v, want it to say so", got.build)
 		}
 	})
@@ -405,7 +405,7 @@ func buildLog(t *testing.T, n *Node, name string) string {
 // on an older release, which would refuse another's. Once every member is
 // updated it is built for each type among the machines, the same machine
 // building for both if no other can. A build machine set back to the older
-// release is asked for none but its own type.
+// release is still asked for its own type, and is to be updated for another.
 func TestCrossBuildWaitsForEveryMachine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := builderClusterAt(t, 0)
@@ -458,10 +458,43 @@ func TestCrossBuildWaitsForEveryMachine(t *testing.T) {
 		if !holdsConnected(a, w) {
 			t.Fatal("the machine set back is not connected, so this test shows nothing")
 		}
-		last, _ := c.pushFiles(t, b, "team/app", plumbing.NewHash(next), map[string]string{"Containerfile": "FROM scratch\n", ".homestead": "Platforms=" + foreign + "\n"})
+		own, _ := c.pushFiles(t, b, "team/app", plumbing.NewHash(next), oneTypeFiles)
+		// Its builder runs. How the build ends shows nothing of v0.1.0: that
+		// follows the member list, by which it finds the registry, and this
+		// stand-in, which knows of levels, refuses the list.
+		c.built(t, a, "team/app", own)
+		if calls := w.podman.Calls(); !slices.Contains(calls, "start --attach homestead-build") {
+			t.Errorf("%s ran %q, want the build of its own type", w.Name, calls)
+		}
+		if log, want := buildLog(t, a, "team/app"), w.Name+" builds for "+native+"\n"; !strings.HasPrefix(log, want) {
+			t.Errorf("its log is %q, want it to start with %q", log, want)
+		}
+		last, _ := c.pushFiles(t, b, "team/app", plumbing.NewHash(own), map[string]string{"Containerfile": "FROM scratch\n", ".homestead": "Platforms=" + foreign + "\n"})
 		got = c.built(t, a, "team/app", last)
-		if want := "no " + a.facts.Arch + " node can build"; got.GetState() != pb.RecipeBuild_STATE_FAILED || got.GetError() != want {
-			t.Errorf("the build with an older build machine alone = %v, want it to say %q", got, want)
+		if want := "update " + w.Name + " first"; got.GetState() != pb.RecipeBuild_STATE_FAILED || got.GetError() != want {
+			t.Errorf("the older build machine's build of another type = %v, want it to say %q", got, want)
+		}
+	})
+}
+
+// With a connected build machine of each CPU type, each builds its own.
+func TestEachTypeOnItsOwnMachine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := builderCluster(t)
+		yes := true
+		if _, err := c.publicAPI(t, browserAddr, a).nodes.Update(t.Context(), &pb.NodesServiceUpdateRequest{Id: a.Core.ID().String(), Builds: &yes}); err != nil {
+			t.Fatal(err)
+		}
+		c.servesRecipes(t, w)
+		commit, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		if got := c.built(t, a, "team/app", commit); got.GetState() != pb.RecipeBuild_STATE_BUILT || len(got.GetPlatforms()) != 2 {
+			t.Fatalf("the build = %v, want it built for both types", got)
+		}
+		log := buildLog(t, a, "team/app")
+		for _, n := range []*Node{a, b} {
+			if want := n.Name + " builds for linux/" + n.facts.Arch + "\n"; !strings.Contains(log, want) {
+				t.Errorf("the log is %q, want %q in it", log, want)
+			}
 		}
 	})
 }
