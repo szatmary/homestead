@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -427,10 +426,7 @@ func TestMCPCallEndsAcrossARoleChange(t *testing.T) {
 				return ctx.Err()
 			}
 		}
-		commit, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, map[string]string{
-			"Containerfile": "FROM scratch\n",
-			".homestead":    "Platforms=linux/" + runtime.GOARCH + "\n", // b's alone
-		})
+		commit, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, oneTypeFiles)
 		<-started
 
 		type ended struct {
@@ -506,7 +502,7 @@ func TestMCPBuildGoesOnWithoutItsCall(t *testing.T) {
 			release <- struct{}{}
 			c.Eventually(func() bool { return state() == pb.RecipeBuild_STATE_BUILT }, fmt.Sprintf("build %d isn't built", n))
 		}
-		c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		c.pushFiles(t, w, "team/app", plumbing.ZeroHash, oneTypeFiles)
 		c.Eventually(func() bool { return starts.Load() == 1 }, "the push builds nothing")
 		ends(1)
 

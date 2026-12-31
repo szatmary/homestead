@@ -24,12 +24,25 @@ func Builds(n *pb.NodeRecord) bool {
 	return IsReplicator(n)
 }
 
-// BuildArches returns the CPU types of the build machines among nodes,
-// connected or not, sorted, each once.
-func BuildArches(nodes []*pb.NodeRecord) []string {
+// CrossBuildLevel is the data level (DataLevel) from which a build machine
+// builds for other CPU types than its own. A cross-build writes no new kind
+// of record. The level is checked because v0.1.0 and v0.1.1, which are at 0,
+// refuse such a build, and a cluster at this level has no such member left to
+// update.
+const CrossBuildLevel uint32 = 1
+
+// BuildArches returns the CPU types that an image is built for, sorted, each
+// once, in a cluster of nodes at data level level: those of the build
+// machines, and from CrossBuildLevel those of every approved Linux machine,
+// connected or not. There are none if no machine builds.
+func BuildArches(nodes []*pb.NodeRecord, level uint32) []string {
+	if !slices.ContainsFunc(nodes, Builds) {
+		return nil
+	}
 	var arches []string
 	for _, n := range nodes {
-		if Builds(n) {
+		linux := n.GetState() == pb.NodeState_NODE_STATE_APPROVED && n.GetFacts().GetOs() == "linux"
+		if Builds(n) || level >= CrossBuildLevel && linux {
 			arches = append(arches, n.GetFacts().GetArch())
 		}
 	}
@@ -37,12 +50,12 @@ func BuildArches(nodes []*pb.NodeRecord) []string {
 	return slices.Compact(arches)
 }
 
-// BuildNode returns the node that builds for the CPU type arch: a build
-// machine among nodes that is self or one of connected; self, if it is one.
+// BuildNode returns a build machine of the CPU type arch, or of any if arch
+// is "", among nodes that is self or one of connected; self, if it is one.
 // ok is false if there is none.
 func BuildNode(nodes []*pb.NodeRecord, arch string, self uuid.UUID, connected []uuid.UUID) (node uuid.UUID, ok bool) {
 	for _, n := range nodes {
-		if !Builds(n) || n.GetFacts().GetArch() != arch {
+		if !Builds(n) || arch != "" && n.GetFacts().GetArch() != arch {
 			continue
 		}
 		// records.Nodes checked that the id is a UUID in canonical form.

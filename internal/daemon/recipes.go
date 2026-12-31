@@ -27,8 +27,8 @@ import (
 // The leader builds the recipes (package recipes): a push that moved main or
 // a tag is told to it (PeerService.RecipePushed) by the node that served the
 // push, it reads and records each build through the services in charge of
-// the recipes (RecipeService), and has a build machine of each CPU type
-// build it (buildImage).
+// the recipes (RecipeService), and has a build machine build it for each CPU
+// type (buildNode, buildImage).
 
 const (
 	// recipeCallTimeout bounds one call about a recipe, but the archive's.
@@ -119,11 +119,22 @@ func (c *Core) recipeConfig() recipes.Config {
 			if err != nil {
 				return nil, err
 			}
-			return records.BuildArches(nodes), nil
+			level, err := records.ClusterLevel(h.store)
+			if err != nil {
+				return nil, err
+			}
+			return records.BuildArches(nodes, level), nil
 		},
 		Build: func(ctx context.Context, repo, tag, platform string, src io.ReadCloser, log io.Writer) (string, error) {
-			node, err := c.buildNode(strings.TrimPrefix(platform, "linux/"))
+			node, native, err := c.buildNode(strings.TrimPrefix(platform, "linux/"))
 			if err != nil {
+				return "", err
+			}
+			line := c.nodeLabel(node) + " builds for " + platform
+			if !native {
+				line += ", not its own type"
+			}
+			if _, err := fmt.Fprintln(log, line); err != nil {
 				return "", err
 			}
 			return c.buildImage(ctx, node, imagebuild.Request{Repository: repo, Tag: tag, Platform: platform}, src, log)
@@ -150,26 +161,40 @@ func (c *Core) cancelBuilds(ctx context.Context, name string) (bool, error) {
 	return builds.Cancel(ctx, name)
 }
 
-// buildNode returns the build machine of the CPU type arch that is this
-// node or connected to it (records.BuildNode).
-func (c *Core) buildNode(arch string) (uuid.UUID, error) {
+// buildNode returns the build machine for the CPU type arch, this node or one
+// connected to it (records.BuildNode): one of that type, which native reports,
+// and otherwise, from records.CrossBuildLevel, any whose release builds for
+// other types.
+func (c *Core) buildNode(arch string) (node uuid.UUID, native bool, err error) {
 	h, err := c.heldOrNone()
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, err
 	}
 	nodes, err := records.Nodes(h.store)
 	if err != nil {
-		return uuid.Nil, err
+		return uuid.Nil, false, err
 	}
-	var connected []uuid.UUID
+	level, err := records.ClusterLevel(h.store)
+	if err != nil {
+		return uuid.Nil, false, err
+	}
+	var connected, crossBuild []uuid.UUID
 	for _, p := range c.Table().Connected() {
 		connected = append(connected, p.From)
+		// A machine set back to an older release may be connected still.
+		if p.DataLevel >= records.CrossBuildLevel {
+			crossBuild = append(crossBuild, p.From)
+		}
 	}
-	id, ok := records.BuildNode(nodes, arch, c.id.ID, connected)
-	if !ok {
-		return uuid.Nil, connect.Errorf(connect.CodeFailedPrecondition, "no %s node can build", arch)
+	if id, ok := records.BuildNode(nodes, arch, c.id.ID, connected); ok {
+		return id, true, nil
 	}
-	return id, nil
+	if level >= records.CrossBuildLevel {
+		if id, ok := records.BuildNode(nodes, "", c.id.ID, crossBuild); ok {
+			return id, false, nil
+		}
+	}
+	return uuid.Nil, false, connect.Errorf(connect.CodeFailedPrecondition, "no %s node can build", arch)
 }
 
 // apiRecipes is api.Recipes, as this node serves it.

@@ -1,6 +1,6 @@
 // Package recipes builds the images of recipes, git repositories, as the
-// leader queues them: a commit is built on a node of each CPU type, and the
-// registry is given one index of those images under one tag.
+// leader queues them: a commit is built for each CPU type, and the registry is
+// given one index of those images under one tag.
 package recipes
 
 import (
@@ -27,7 +27,7 @@ const maxLog = 1 << 20
 type Repository interface {
 	// Resolve returns the commit that ref, a full ref name or a commit's
 	// hash, names, and the platforms the commit limits its build to; none
-	// for every CPU type that builds.
+	// for every CPU type of Arches.
 	Resolve(ctx context.Context, name, ref string) (commit string, platforms []string, err error)
 	// Fetch brings a recipe from elsewhere up to date; it does nothing to a
 	// hosted one.
@@ -41,11 +41,11 @@ type Repository interface {
 // Config is what Builds builds with.
 type Config struct {
 	Repos Repository
-	// Arches returns the CPU types of the build machines, connected or not.
+	// Arches returns the CPU types to build for; none if no machine builds.
 	Arches func() ([]string, error)
 	// Build builds src, a tar archive, for platform on a build machine, puts
 	// the image in the registry under repo and tag, and returns its digest.
-	// The build's output goes to log.
+	// Which machine builds, and the build's output, goes to log.
 	Build func(ctx context.Context, repo, tag, platform string, src io.ReadCloser, log io.Writer) (digest string, err error)
 	// Registry reaches the cluster's registry at registry.ClusterHost, with
 	// no login.

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,15 +19,25 @@ import (
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/imagebuild/imagebuildtest"
 	"github.com/szatmary/homestead/internal/podmancmd"
+	"github.com/szatmary/homestead/internal/records"
+	"github.com/szatmary/homestead/internal/registry"
 )
 
 // A recipe's build, from any node's port to the node that builds, and into
 // the cluster's registry (RecipesService).
 
-// builderCluster is a cluster whose leader, of another CPU type than this
-// machine's, the one a Builder builds for, doesn't build; whose other
-// leader-eligible node, b, does; and a worker, w. Its registry answers.
+// builderCluster is a cluster whose leader, a, is of another CPU type than
+// this machine's, and doesn't build; whose other leader-eligible node, b, of
+// this machine's type, does; and a worker, w, of b's type. Its registry
+// answers.
 func builderCluster(t *testing.T) (c *Cluster, a, b, w *Node) {
+	t.Helper()
+	return builderClusterAt(t, records.DataLevel)
+}
+
+// builderClusterAt is builderCluster, of machines whose builds are at data
+// level level.
+func builderClusterAt(t *testing.T, level uint32) (c *Cluster, a, b, w *Node) {
 	t.Helper()
 	other := "amd64"
 	if runtime.GOARCH == other {
@@ -34,12 +45,15 @@ func builderCluster(t *testing.T) (c *Cluster, a, b, w *Node) {
 	}
 	c = New(t)
 	a = c.newNode(2)
+	a.dataLevel = level
 	a.facts.Arch = other
 	c.bootstrap(a)
 	b = c.newNode(3)
+	b.dataLevel = level
 	b.facts.Arch = runtime.GOARCH
 	c.admit(b, pb.Priority_PRIORITY_NORMAL)
 	w = c.newNode(3)
+	w.dataLevel = level
 	w.facts.Arch = runtime.GOARCH
 	c.admit(w, pb.Priority_PRIORITY_NEVER)
 	c.Advance(oneRound)
@@ -107,6 +121,10 @@ func wantNoImages(t *testing.T, n *Node) {
 }
 
 var recipeFiles = map[string]string{"Containerfile": "FROM scratch\n"}
+
+// oneTypeFiles are recipeFiles, built for this machine's CPU type alone: one
+// run of the builder.
+var oneTypeFiles = map[string]string{"Containerfile": recipeFiles["Containerfile"], ".homestead": "Platforms=linux/" + runtime.GOARCH + "\n"}
 
 // A worker takes the calls, and the leader builds on the node of the CPU
 // type there is one of: the output comes as the build runs, and the build
@@ -275,8 +293,8 @@ func TestFolderThatWaitsHoldsUpNoHeartbeat(t *testing.T) {
 	})
 }
 
-// A node that stops ends its build; and with it away, no node of its CPU type
-// can build.
+// A node that stops ends its build; and with it away, no node can build, for
+// its CPU type or another.
 func TestBuildOnANodeThatStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, a, b, w := builderCluster(t)
@@ -306,7 +324,7 @@ func TestBuildOnANodeThatStops(t *testing.T) {
 		if err := got.receive(t, stream, ""); err != nil {
 			t.Fatal(err)
 		}
-		if got.build.GetState() != pb.RecipeBuild_STATE_FAILED || got.build.GetError() != "no "+runtime.GOARCH+" node can build" {
+		if got.build.GetState() != pb.RecipeBuild_STATE_FAILED || got.build.GetError() != "no amd64 node can build" { // the first type of the two
 			t.Errorf("a build with no node for it = %v, want it to say so", got.build)
 		}
 	})
@@ -368,6 +386,82 @@ func TestCancelABuild(t *testing.T) {
 		wantCode(t, "Cancel of no build", err, connect.CodeFailedPrecondition)
 		if _, err := api.Delete(t.Context(), &pb.RecipesServiceDeleteRequest{Name: "team/app"}); err != nil {
 			t.Errorf("Delete after Cancel = %v", err)
+		}
+	})
+}
+
+// buildLog returns the last build of the recipe name, with its output, as n's
+// copy of the records holds it.
+func buildLog(t *testing.T, n *Node, name string) string {
+	t.Helper()
+	got, err := recipesHere(n).GetBuild(t.Context(), &pb.RecipeServiceGetBuildRequest{Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(got.GetLog())
+}
+
+// An image is built for its build machines' CPU type alone while a member is
+// on an older release, which would refuse another's. Once every member is
+// updated it is built for each type among the machines, the same machine
+// building for both if no other can. A build machine set back to the older
+// release is asked for none but its own type.
+func TestCrossBuildWaitsForEveryMachine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, a, b, w := builderClusterAt(t, 0)
+		for _, n := range []*Node{a, b} {
+			c.update(n)
+			c.Advance(probation + levelRounds)
+		}
+		c.Eventually(leads(a, a, b, w), "the first node does not lead once it is updated")
+		c.servesRecipes(t, w)
+		native, foreign := "linux/"+runtime.GOARCH, "linux/"+a.facts.Arch
+		nativeLine, foreignLine := b.Name+" builds for "+native+"\n", b.Name+" builds for "+foreign+", not its own type\n"
+
+		commit, _ := c.pushFiles(t, w, "team/app", plumbing.ZeroHash, recipeFiles)
+		got := c.built(t, a, "team/app", commit)
+		if got.GetState() != pb.RecipeBuild_STATE_BUILT || !slices.Equal(got.GetPlatforms(), []string{native}) {
+			t.Errorf("the build beside an older member = %v, want it built for %s alone", got, native)
+		}
+		if log := buildLog(t, a, "team/app"); !strings.HasPrefix(log, nativeLine) {
+			t.Errorf("its log is %q, want it to start with %q", log, nativeLine)
+		}
+
+		backup := c.backUp(w)
+		c.update(w)
+		c.Advance(levelRounds)
+		c.Eventually(func() bool { return clusterLevel(t, a) == records.CrossBuildLevel }, "the level is not raised")
+		next, _ := c.pushFiles(t, w, "team/app", plumbing.NewHash(commit), map[string]string{"Containerfile": "FROM scratch\nCOPY . /\n"})
+		got = c.built(t, a, "team/app", next)
+		if got.GetState() != pb.RecipeBuild_STATE_BUILT || !slices.Equal(got.GetPlatforms(), []string{"linux/amd64", "linux/arm64"}) {
+			t.Errorf("the build = %v, want it built for both types", got)
+		}
+		log := buildLog(t, a, "team/app")
+		if !strings.Contains(log, nativeLine) || !strings.Contains(log, foreignLine) {
+			t.Errorf("its log is %q, want %q and %q", log, nativeLine, foreignLine)
+		}
+		index := pullsAt(t, a).call(http.StatusOK, http.MethodGet, "/v2/team/app/manifests/"+next[:7], http.Header{"Accept": {registry.AcceptManifests}}, nil)
+		for _, arch := range []string{"amd64", "arm64"} {
+			if !strings.Contains(string(index.body), `"architecture":"`+arch+`"`) {
+				t.Errorf("the image is %s, want one for %s", index.body, arch)
+			}
+		}
+
+		for n, yes := range map[*Node]bool{b: false, w: true} {
+			if _, err := c.publicAPI(t, browserAddr, a).nodes.Update(t.Context(), &pb.NodesServiceUpdateRequest{Id: n.Core.ID().String(), Builds: &yes}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c.Stop(w)
+		c.setBack(w, backup)
+		c.Advance(twoRounds)
+		if !holdsConnected(a, w) {
+			t.Fatal("the machine set back is not connected, so this test shows nothing")
+		}
+		last, _ := c.pushFiles(t, b, "team/app", plumbing.NewHash(next), map[string]string{"Containerfile": "FROM scratch\n", ".homestead": "Platforms=" + foreign + "\n"})
+		got = c.built(t, a, "team/app", last)
+		if want := "no " + a.facts.Arch + " node can build"; got.GetState() != pb.RecipeBuild_STATE_FAILED || got.GetError() != want {
+			t.Errorf("the build with an older build machine alone = %v, want it to say %q", got, want)
 		}
 	})
 }
