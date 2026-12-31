@@ -1118,14 +1118,17 @@ export type NodeUpdate = Message<"homestead.v1.NodeUpdate"> & {
   detail: string;
 
   /**
-   * when its turn came, which its time limit counts from; unset before
+   * When its turn came, which its time limit counts from; unset before. On a
+   * node that is WAITING or OFF it is the turn in an earlier update that
+   * failed: such a node goes first, and only an OFF one is passed over.
    *
    * @generated from field: google.protobuf.Timestamp started = 4;
    */
   started?: Timestamp | undefined;
 
   /**
-   * the containers that ran on it as its turn came, which must run again
+   * The containers that ran on it as its turn came, and those that it still had
+   * to bring back from a turn that failed: they must run again.
    *
    * @generated from field: repeated string containers = 5;
    */

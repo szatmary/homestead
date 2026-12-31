@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
@@ -179,6 +180,14 @@ func (c *updateCluster) step() {
 	c.work.Wait()
 }
 
+// minutes takes the steps of n minutes.
+func (c *updateCluster) minutes(n int) {
+	c.t.Helper()
+	for range n * 30 {
+		c.step()
+	}
+}
+
 // off switches name off, until on.
 func (c *updateCluster) off(name string) {
 	delete(c.reports, name)
@@ -307,31 +316,26 @@ func TestNextLeaderCarriesOn(t *testing.T) {
 // Whatever keeps a node from coming back well stops the update, with the
 // reason, and no other node changes.
 func TestFailureStopsTheUpdate(t *testing.T) {
-	minutes := func(c *updateCluster, n int) {
-		for range n * 30 {
-			c.step()
-		}
-	}
 	for name, tc := range map[string]struct {
 		fail func(c *updateCluster)
 		want string
 	}{
 		"it never returns": {func(c *updateCluster) {
 			c.off("node-c")
-			minutes(c, 11)
+			c.minutes(11)
 		}, "not back after 10 minutes"},
 		"it returns on the old release": {func(c *updateCluster) {
 			c.install = refused(connect.CodeFailedPrecondition, "still on v0.1.0")
 			c.step()
 		}, "still on v0.1.0"},
 		"it stays on the old release": {func(c *updateCluster) {
-			minutes(c, 11)
+			c.minutes(11)
 		}, "still on v0.1.0 after 10 minutes"},
 		"a container that ran doesn't": {func(c *updateCluster) {
 			c.on("node-c", "v0.2.0", "idle")
 			c.step()
 			c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c INSTALLING [web isn't running], node-d WAITING")
-			minutes(c, 11)
+			c.minutes(11)
 		}, "web isn't running after 10 minutes"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -425,6 +429,196 @@ func TestStartAgainCarriesOn(t *testing.T) {
 	if got := c.takeInstalls(); got != "node-d v0.2.0" {
 		t.Errorf("the second Start calls %q", got)
 	}
+}
+
+// webFailed is a cluster whose update to v0.2.0 stopped at node-c: it is on the
+// release, but web, which ran on it, isn't running.
+func webFailed(t *testing.T) *updateCluster {
+	t.Helper()
+	c := newUpdateCluster(t)
+	c.releases.releases["v0.2.1"] = release.Manifest{Version: "v0.2.1", Oldest: "v0.1.0", DataLevel: 1}
+	c.place("web", "node-c", false)
+	c.on("node-c", "v0.1.0", "web")
+	c.start("")
+	c.on("node-c", "v0.2.0")
+	c.minutes(11)
+	c.wantStatus("STOPPED [node-c: web isn't running after 10 minutes]: node-a WAITING, node-b WAITING, node-c FAILED [web isn't running after 10 minutes], node-d WAITING")
+	c.takeInstalls()
+	return c
+}
+
+// stop calls Stop.
+func (c *updateCluster) stop() {
+	c.t.Helper()
+	if _, err := (updatesService{c.updates}).Stop(c.t.Context(), &pb.UpdatesServiceStopRequest{}); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// wantRefused calls Start for version, which must be refused, for why, and
+// change nothing.
+func (c *updateCluster) wantRefused(version, why string) {
+	c.t.Helper()
+	c.step()
+	was := c.updateNow()
+	_, err := updatesService{c.updates}.Start(c.t.Context(), &pb.UpdatesServiceStartRequest{Version: version})
+	wantCode(c.t, "Start", err, connect.CodeFailedPrecondition, why)
+	if now := c.updateNow(); !proto.Equal(was, now) {
+		c.t.Errorf("a refused Start made the update %v, was %v", now, was)
+	}
+}
+
+// anotherLeads has a leader that holds nothing but the records.
+func (c *updateCluster) anotherLeads() {
+	c.updates = &Updates{Node: c.fakeNode, Releases: c.releases, Install: c.Install, Errors: c.updates.Errors, Log: c.updates.Log}
+}
+
+// However often an update is started again, no other node is begun until the
+// one that failed runs again what ran on it.
+func TestStartAgainWaitsForTheContainersOfTheOneThatFailed(t *testing.T) {
+	c := webFailed(t)
+	for range 3 {
+		c.anotherLeads()
+		c.start("")
+		c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c INSTALLING [web isn't running], node-d WAITING")
+		c.stop()
+		c.anotherLeads()
+		c.minutes(11)
+		c.wantStatus("STOPPED [node-c: web isn't running after 10 minutes]: node-a WAITING, node-b WAITING, node-c FAILED [web isn't running after 10 minutes], node-d WAITING")
+	}
+	if c.takeInstalls() != "" {
+		t.Error("another node was begun")
+	}
+	c.start("")
+	c.on("node-c", "v0.2.0", "web")
+	c.step()
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c DONE, node-d INSTALLING [still on v0.1.0]")
+}
+
+// A container that failed to come back counts no more once it is stopped, or
+// is to run elsewhere.
+func TestStartAgainWithoutTheContainer(t *testing.T) {
+	for name, change := range map[string]func(c *updateCluster){
+		"stopped": func(c *updateCluster) { c.place("web", "node-c", true) },
+		"moved":   func(c *updateCluster) { c.place("web", "node-b", false) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := webFailed(t)
+			change(c)
+			c.start("")
+			c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c DONE, node-d DOWNLOADING")
+		})
+	}
+}
+
+// Start for the same release is refused while the node that failed is off,
+// until it returns, or is removed.
+func TestStartAgainWhileTheOneThatFailedIsOff(t *testing.T) {
+	run := func(t *testing.T) *updateCluster {
+		c := webFailed(t)
+		c.off("node-c")
+		c.wantRefused("", "node-c failed and is off")
+		c.anotherLeads()
+		c.wantRefused("v0.2.0", "node-c failed and is off")
+		return c
+	}
+	t.Run("it returns", func(t *testing.T) {
+		c := run(t)
+		c.on("node-c", "v0.2.0")
+		c.start("")
+		c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c INSTALLING [web isn't running], node-d WAITING")
+	})
+	t.Run("it is removed", func(t *testing.T) {
+		c := run(t)
+		c.setNode("node-c", func(rec *pb.NodeRecord) { rec.State = pb.NodeState_NODE_STATE_REMOVED })
+		c.start("")
+		c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-d DOWNLOADING")
+	})
+}
+
+// With another release too, the node that failed goes first, before the
+// workers if it may lead, with the containers it still has to bring back.
+func TestAnotherReleaseBeginsWithTheOneThatFailed(t *testing.T) {
+	c := webFailed(t)
+	c.place("idle", "node-c", false)
+	c.on("node-c", "v0.2.0", "idle")
+	c.start("v0.2.1")
+	c.step()
+	c.on("node-c", "v0.2.1", "idle")
+	c.step()
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c INSTALLING [web isn't running], node-d WAITING")
+	c.on("node-c", "v0.2.1", "web")
+	c.step()
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c INSTALLING [idle isn't running], node-d WAITING")
+
+	c = webFailed(t)
+	c.on("node-c", "v0.2.0", "web")
+	c.on("node-d", "v0.2.0")
+	c.install = refused(connect.CodeAborted, "disk full")
+	c.start("")
+	c.step()
+	c.wantStatus("STOPPED [node-b: disk full]: node-a WAITING, node-b FAILED [disk full], node-c DONE, node-d DONE")
+	c.start("v0.2.1")
+	c.wantStatus("RUNNING: node-a WAITING, node-b DOWNLOADING, node-c WAITING, node-d WAITING")
+}
+
+// skippedThenFailed is webFailed, whose node-c was off as an update to v0.2.1
+// began, and is on again; that update stopped at node-d.
+func skippedThenFailed(t *testing.T) *updateCluster {
+	t.Helper()
+	c := webFailed(t)
+	c.off("node-c")
+	c.start("v0.2.1")
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c OFF, node-d DOWNLOADING")
+	c.install = refused(connect.CodeAborted, "disk full")
+	c.step()
+	c.install = goesWell
+	c.wantStatus("STOPPED [node-d: disk full]: node-a WAITING, node-b WAITING, node-c OFF, node-d FAILED [disk full]")
+	c.takeInstalls()
+	return c
+}
+
+// One that failed at an earlier release, and is off, is skipped like any other,
+// however often the update is started, and goes first with its containers as it
+// returns.
+func TestOneThatFailedEarlierIsOff(t *testing.T) {
+	c := skippedThenFailed(t)
+	c.start("v0.2.1")
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c OFF, node-d DOWNLOADING")
+	c.on("node-c", "v0.2.1")
+	c.on("node-d", "v0.2.1")
+	c.step()
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c INSTALLING [web isn't running], node-d DONE")
+}
+
+// One that failed is never passed over once an update began with it on, though
+// it goes off before its turn.
+func TestOneThatFailedGoesOffBeforeItsTurn(t *testing.T) {
+	c := skippedThenFailed(t)
+	c.on("node-c", "v0.2.1")
+	c.start("v0.2.1")
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c INSTALLING [web isn't running], node-d WAITING")
+	c.off("node-d")
+	c.on("node-c", "v0.2.1", "web")
+	c.anotherLeads()
+	c.step()
+	c.wantStatus("RUNNING: node-a WAITING, node-b WAITING, node-c DONE, node-d DOWNLOADING")
+	c.minutes(11)
+	c.wantStatus("STOPPED [node-d: not back after 10 minutes]: node-a WAITING, node-b WAITING, node-c DONE, node-d FAILED [not back after 10 minutes]")
+	c.wantRefused("v0.2.1", "node-d failed and is off")
+	if got := c.takeInstalls(); got != "" {
+		t.Errorf("the installs are %q", got)
+	}
+
+	c = skippedThenFailed(t)
+	c.on("node-c", "v0.2.1")
+	c.start("v0.2.1")
+	c.stop()
+	c.off("node-d")
+	c.on("node-c", "v0.2.1", "web")
+	c.step()
+	c.wantStatus("STOPPED [by hand]: node-a WAITING, node-b WAITING, node-c DONE, node-d WAITING")
+	c.wantRefused("v0.2.1", "node-d failed and is off")
 }
 
 // What a node answers to the call of an earlier turn says nothing of the one it

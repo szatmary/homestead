@@ -177,8 +177,13 @@ func (m machine) turn() int {
 	return 0
 }
 
-// goesBefore reports whether the machine has its turn before o.
-func (m machine) goesBefore(o machine) bool {
+// goesBefore reports whether the node a of an update has its turn before b:
+// those that failed before (failedBefore) go first, and then it is by turn.
+func (all machines) goesBefore(a, b *pb.NodeUpdate) bool {
+	if failed := failedBefore(a); failed != failedBefore(b) {
+		return failed
+	}
+	m, o := all[a.GetId()], all[b.GetId()]
 	return cmp.Or(cmp.Compare(m.turn(), o.turn()), nodeOrder(m.name, m.id, o.name, o.id)) < 0
 }
 
@@ -199,12 +204,22 @@ func unfinished(rec *pb.UpdateRecord) bool {
 
 func isOff(n *pb.NodeUpdate) bool { return n.GetState() == pb.NodeUpdateState_NODE_UPDATE_STATE_OFF }
 
+// waits reports whether the turn of n is still to come.
+func waits(n *pb.NodeUpdate) bool {
+	return n.GetState() == pb.NodeUpdateState_NODE_UPDATE_STATE_WAITING || isOff(n)
+}
+
+// failedBefore reports whether n, whose turn is still to come, failed in an
+// update before this one (machine.carryOver): it holds when that turn came.
+func failedBefore(n *pb.NodeUpdate) bool { return waits(n) && n.GetStarted() != nil }
+
 // advance takes rec as far as it goes now. A node that was removed is taken
 // out. The one under way comes back, or runs out of time, which stops the
 // update; meanwhile nothing else changes. Then, unless the update is stopped,
 // the next node has its turn; with none left, the update is done. A node that
 // is off is passed over until it returns, and one that is well on the release
-// already has no turn.
+// already has no turn. One that failed before isn't passed over once it has
+// been on in this update: it has its turn, and with it the time to return.
 func (all machines) advance(rec *pb.UpdateRecord, now time.Time) {
 	rec.Nodes = slices.DeleteFunc(rec.GetNodes(), func(n *pb.NodeUpdate) bool {
 		_, member := all[n.GetId()]
@@ -230,10 +245,11 @@ func (all machines) advance(rec *pb.UpdateRecord, now time.Time) {
 	var next *pb.NodeUpdate
 	for _, n := range rec.GetNodes() {
 		m := all[n.GetId()]
-		if n.GetState() != pb.NodeUpdateState_NODE_UPDATE_STATE_WAITING && !isOff(n) {
+		if !waits(n) {
 			continue
 		}
 		switch {
+		case !m.on && failedBefore(n) && !isOff(n):
 		case !m.on:
 			n.State = pb.NodeUpdateState_NODE_UPDATE_STATE_OFF
 			continue
@@ -242,7 +258,7 @@ func (all machines) advance(rec *pb.UpdateRecord, now time.Time) {
 			continue
 		}
 		n.State = pb.NodeUpdateState_NODE_UPDATE_STATE_WAITING
-		if next == nil || m.goesBefore(all[next.GetId()]) {
+		if next == nil || all.goesBefore(n, next) {
 			next = n
 		}
 	}
@@ -256,7 +272,12 @@ func (all machines) advance(rec *pb.UpdateRecord, now time.Time) {
 	if m.reached(rec.GetVersion()) {
 		next.State = pb.NodeUpdateState_NODE_UPDATE_STATE_INSTALLING // it only isn't well yet
 	}
-	next.Containers = slices.Sorted(maps.Keys(m.running))
+	for c := range m.running {
+		if !slices.Contains(next.GetContainers(), c) {
+			next.Containers = append(next.Containers, c)
+		}
+	}
+	slices.Sort(next.GetContainers())
 }
 
 // fail has the node n of rec, called name, be one that failed, for why, which

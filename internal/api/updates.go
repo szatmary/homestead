@@ -218,7 +218,8 @@ func checkIdle(st *store.Store) error {
 }
 
 // newUpdate returns the record of an update of every member to the release m,
-// its first turn given, once every member can take it.
+// its first turn given, once every member can take it. What a node still owes
+// of the last update goes over (carryOver).
 func (u *Updates) newUpdate(st *store.Store, m release.Manifest) (*pb.UpdateRecord, error) {
 	level, err := records.ClusterLevel(st)
 	if err != nil {
@@ -231,16 +232,56 @@ func (u *Updates) newUpdate(st *store.Store, m release.Manifest) (*pb.UpdateReco
 	if err != nil {
 		return nil, err
 	}
+	last, _, err := records.Update(st)
+	if err != nil {
+		return nil, err
+	}
 	now := u.Node.Clock().Now()
 	rec := &pb.UpdateRecord{Version: m.Version, State: pb.UpdateState_UPDATE_STATE_RUNNING, Started: timestamppb.New(now)}
 	for _, machine := range all.sorted() {
 		if err := machine.canTake(m); err != nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err.Error())
 		}
-		rec.Nodes = append(rec.Nodes, &pb.NodeUpdate{Id: machine.id, State: pb.NodeUpdateState_NODE_UPDATE_STATE_WAITING})
+		n, err := machine.carryOver(last, m.Version)
+		if err != nil {
+			return nil, err
+		}
+		rec.Nodes = append(rec.Nodes, n)
 	}
 	all.advance(rec, now)
 	return rec, nil
+}
+
+// carryOver returns the machine's part of a new update to version, which
+// follows the update last, nil if there was none. One that failed in last, or
+// in one before it and hasn't been judged since (failedBefore), keeps the time
+// of that turn, and the containers it had to bring back, but for those that
+// are no longer to run on it. If it is off, an update to another release skips
+// it until it returns, and one to the same release is refused; unless last
+// skipped it too, so that it never failed at that release.
+func (m machine) carryOver(last *pb.UpdateRecord, version string) (*pb.NodeUpdate, error) {
+	n := &pb.NodeUpdate{Id: m.id, State: pb.NodeUpdateState_NODE_UPDATE_STATE_WAITING}
+	i := slices.IndexFunc(last.GetNodes(), func(n *pb.NodeUpdate) bool { return n.GetId() == m.id })
+	if i < 0 {
+		return n, nil
+	}
+	was := last.GetNodes()[i]
+	if was.GetState() != pb.NodeUpdateState_NODE_UPDATE_STATE_FAILED && !failedBefore(was) {
+		return n, nil
+	}
+	n.Started = was.GetStarted()
+	for _, c := range was.GetContainers() {
+		if m.assigned[c] {
+			n.Containers = append(n.Containers, c)
+		}
+	}
+	if !m.on {
+		if last.GetVersion() == version && !isOff(was) {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, m.name+" failed and is off")
+		}
+		n.State = pb.NodeUpdateState_NODE_UPDATE_STATE_OFF
+	}
+	return n, nil
 }
 
 // canTake returns why the machine can't be updated to the release m, naming

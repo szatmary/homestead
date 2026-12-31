@@ -2386,12 +2386,17 @@ func (x *UpdateRecord) GetNodes() []*NodeUpdate {
 // NodeUpdate is one node's part of an UpdateRecord. At most one node is
 // DOWNLOADING or INSTALLING.
 type NodeUpdate struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                                          // canonical UUID text
-	State         NodeUpdateState        `protobuf:"varint,2,opt,name=state,proto3,enum=homestead.v1.NodeUpdateState" json:"state,omitempty"` // never UNSPECIFIED
-	Detail        string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`                                  // why it FAILED, in a few words; empty otherwise
-	Started       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`                                // when its turn came, which its time limit counts from; unset before
-	Containers    []string               `protobuf:"bytes,5,rep,name=containers,proto3" json:"containers,omitempty"`                          // the containers that ran on it as its turn came, which must run again
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                                          // canonical UUID text
+	State  NodeUpdateState        `protobuf:"varint,2,opt,name=state,proto3,enum=homestead.v1.NodeUpdateState" json:"state,omitempty"` // never UNSPECIFIED
+	Detail string                 `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`                                  // why it FAILED, in a few words; empty otherwise
+	// When its turn came, which its time limit counts from; unset before. On a
+	// node that is WAITING or OFF it is the turn in an earlier update that
+	// failed: such a node goes first, and only an OFF one is passed over.
+	Started *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=started,proto3" json:"started,omitempty"`
+	// The containers that ran on it as its turn came, and those that it still had
+	// to bring back from a turn that failed: they must run again.
+	Containers    []string `protobuf:"bytes,5,rep,name=containers,proto3" json:"containers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

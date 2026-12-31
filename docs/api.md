@@ -317,6 +317,9 @@ updated unless Start is called.
 
 A node has 10 minutes to come back: on the release, connected, its store in
 step if it may lead, and the containers that ran on it running. The first that
-doesn't stops the update. One that is off is passed over, and updated as it
-returns. Its state is one of `WAITING`, `DOWNLOADING`, `INSTALLING`, `DONE`,
+doesn't stops the update. The next Start begins with it, and begins no other
+until it is well. While it is off, Start for the same release is refused, as
+"NAME failed and is off", until it returns or is removed; another release passes
+it over. One that is just off is passed over, and updated as it returns. Its
+state is one of `WAITING`, `DOWNLOADING`, `INSTALLING`, `DONE`,
 `FAILED` and `OFF`, after `NODE_UPDATE_STATE_`.

@@ -4013,8 +4013,10 @@ type UpdatesServiceClient interface {
 	Check(context.Context, *v1.UpdatesServiceCheckRequest) (*v1.UpdatesServiceCheckResponse, error)
 	// Start begins the update of every node to a release, and returns before the
 	// first node changes. A node that runs it already, or a later one, is left as
-	// it is, so Start after a failure carries on. Access: write.
-	// FailedPrecondition while an update runs, when a member runs a later
+	// it is, so Start after a failure carries on: with the node that failed, which
+	// must run again what ran on it before another is begun. Access: write.
+	// FailedPrecondition while an update runs, while a node that failed at the
+	// same release is off, unless it is removed, when a member runs a later
 	// release or one the release can't share a cluster with, and when a member
 	// is too old for the record of an update, naming the member; NotFound for a
 	// release that there isn't; InvalidArgument for a version that is none; and
@@ -4044,8 +4046,10 @@ type UpdatesServiceHandler interface {
 	Check(context.Context, *v1.UpdatesServiceCheckRequest) (*v1.UpdatesServiceCheckResponse, error)
 	// Start begins the update of every node to a release, and returns before the
 	// first node changes. A node that runs it already, or a later one, is left as
-	// it is, so Start after a failure carries on. Access: write.
-	// FailedPrecondition while an update runs, when a member runs a later
+	// it is, so Start after a failure carries on: with the node that failed, which
+	// must run again what ran on it before another is begun. Access: write.
+	// FailedPrecondition while an update runs, while a node that failed at the
+	// same release is off, unless it is removed, when a member runs a later
 	// release or one the release can't share a cluster with, and when a member
 	// is too old for the record of an update, naming the member; NotFound for a
 	// release that there isn't; InvalidArgument for a version that is none; and

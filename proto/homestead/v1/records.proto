@@ -335,8 +335,13 @@ message NodeUpdate {
   string id = 1; // canonical UUID text
   NodeUpdateState state = 2; // never UNSPECIFIED
   string detail = 3; // why it FAILED, in a few words; empty otherwise
-  google.protobuf.Timestamp started = 4; // when its turn came, which its time limit counts from; unset before
-  repeated string containers = 5; // the containers that ran on it as its turn came, which must run again
+  // When its turn came, which its time limit counts from; unset before. On a
+  // node that is WAITING or OFF it is the turn in an earlier update that
+  // failed: such a node goes first, and only an OFF one is passed over.
+  google.protobuf.Timestamp started = 4;
+  // The containers that ran on it as its turn came, and those that it still had
+  // to bring back from a turn that failed: they must run again.
+  repeated string containers = 5;
 }
 
 // AssignmentRecord is where one container runs, stored under the container's
