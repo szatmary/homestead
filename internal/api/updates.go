@@ -14,6 +14,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
+	"github.com/szatmary/homestead/internal/printable"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/release"
 	"github.com/szatmary/homestead/internal/store"
@@ -132,19 +133,9 @@ func releaseError(err error) error {
 	return connect.NewError(code, fewWords(err)).WithCause(err)
 }
 
-// maxFewWords is the most characters that fewWords returns.
-const maxFewWords = 160
-
-// fewWords is err's message as the update record holds it, and pages show it:
-// one line, short, and with nothing in it but text, for it may come from
-// another node or a release.
-func fewWords(err error) string {
-	line := records.Line(words(err))
-	if r := []rune(line); len(r) > maxFewWords {
-		return string(r[:maxFewWords-1]) + "…"
-	}
-	return line
-}
+// fewWords is err's message as the update record holds it, and pages show it
+// (printable.Short): it may come from another node or a release.
+func fewWords(err error) string { return printable.Short(words(err)) }
 
 // start begins the update of the cluster to the release version, the newest if
 // it is "". It changes nothing if it fails.

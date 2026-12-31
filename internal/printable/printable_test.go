@@ -1,6 +1,9 @@
 package printable
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestText(t *testing.T) {
 	for in, want := range map[string]string{
@@ -25,6 +28,20 @@ func TestLine(t *testing.T) {
 	} {
 		if got := Line(in); got != want {
 			t.Errorf("Line(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestShort(t *testing.T) {
+	long := strings.Repeat("é", ShortLimit)
+	for in, want := range map[string]string{
+		"disk\nfull":    "disk full",
+		long:            long,
+		long + "é":      long[:len(long)-len("é")] + "…",
+		"not \xff text": "not \uFFFD text",
+	} {
+		if got := Short(in); got != want {
+			t.Errorf("Short(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

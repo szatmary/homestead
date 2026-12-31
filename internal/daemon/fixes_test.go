@@ -266,7 +266,7 @@ func TestFixesSayWhatTheHelperEndedWith(t *testing.T) {
 	long := "homestead-fix: Devices: " + strings.Repeat("the device \x1b[31mred ", 20) + "\n"
 	for out, want := range map[string]string{
 		"apt-get install -y podman\n...\nhomestead-fix: took longer than 10 minutes\n": "took longer than 10 minutes",
-		long: "Devices: the device [31mred the device [31mred the device [31mred the device [3…",
+		long: "Devices: " + strings.Repeat("the device [31mred ", 7) + "the device [31mre…",
 	} {
 		h := &fakeHelper{}
 		f := newTestFixes(h)

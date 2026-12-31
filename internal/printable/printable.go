@@ -1,4 +1,4 @@
-// Package printable makes text that others wrote safe to show in a terminal.
+// Package printable makes text that others wrote safe to show.
 package printable
 
 import (
@@ -25,4 +25,17 @@ func Text(s string) string {
 // rather than run together, which Text alone would do, dropping the breaks.
 func Line(s string) string {
 	return Text(strings.Join(strings.Fields(s), " "))
+}
+
+// ShortLimit is the most characters that Short returns.
+const ShortLimit = 160
+
+// Short is Line for a reason or a notice, which a page shows in a row: one of
+// more than ShortLimit characters is cut, and ends with "…". It is valid UTF-8.
+func Short(s string) string {
+	line := Line(s)
+	if r := []rune(line); len(r) > ShortLimit {
+		return string(r[:ShortLimit-1]) + "…"
+	}
+	return line
 }

@@ -14,11 +14,11 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"unicode"
 
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/doctor"
 	"github.com/szatmary/homestead/internal/membership"
+	"github.com/szatmary/homestead/internal/printable"
 	"github.com/szatmary/homestead/internal/records"
 	"github.com/szatmary/homestead/internal/rootfix"
 	"github.com/szatmary/homestead/internal/service"
@@ -57,10 +57,6 @@ import (
 // fixOutputLimit is how much of a run's output the log gets: its last
 // bytes, which end with why it failed.
 const fixOutputLimit = 64 << 10
-
-// fixWordsLimit is how many characters of the helper's last line a row
-// gets.
-const fixWordsLimit = 80
 
 // rootFixesCheck is the row of a failed run that was for no failure.
 const rootFixesCheck = "Root fixes"
@@ -234,26 +230,16 @@ func (f *rootFixes) annotate(checks []doctor.Check) []doctor.Check {
 	return out
 }
 
-// fixWords is what a failed run of the fix helper failed with, in a few
-// words: the helper's last line, without its name; or, with no output, err,
-// as for a helper missing or not setuid (runHelperAt). A control
-// character is left out, and a line longer than fixWordsLimit is cut.
+// fixWords is what a failed run of the fix helper failed with, in a few words
+// (printable.Short): the helper's last line, without its name; or, with no
+// output, err, as for a helper missing or not setuid (runHelperAt).
 func fixWords(out []byte, err error) string {
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	line := strings.TrimSpace(lines[len(lines)-1])
-	if line == "" {
-		line = err.Error()
+	text := strings.TrimSpace(string(out))
+	if text == "" {
+		return printable.Short(err.Error())
 	}
-	line = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, strings.TrimPrefix(line, "homestead-fix: "))
-	if r := []rune(line); len(r) > fixWordsLimit {
-		line = string(r[:fixWordsLimit-1]) + "…"
-	}
-	return line
+	last := strings.TrimSpace(text[strings.LastIndexByte(text, '\n')+1:])
+	return printable.Short(strings.TrimPrefix(last, "homestead-fix: "))
 }
 
 // RunFixHelper is Config.FixHelper: it runs the fix helper at
