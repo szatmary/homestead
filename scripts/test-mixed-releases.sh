@@ -267,7 +267,7 @@ if either_logged a b 'level=WARN' 'records'; then fail "a node on $old_release r
 
 say "the first node on $old_release is updated"
 goes_to b new
-within 180 "no leader took in that b is updated" either_logged b n "a member reports another data level" "node=${id[b]}"
+within 180 "no leader took in that b is updated" either_logged b n "a member reports another release" "node=${id[b]}" "level=1"
 for node in b n; do
   if logged "$node" "raised the cluster's data level"; then fail "the level rose with a on $old_release"; fi
 done
