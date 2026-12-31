@@ -357,7 +357,7 @@ type Core struct {
 	// (WithStore, Leave), and the release of the store (release) holds it
 	// for writing, so no store is released while such a caller uses it. It
 	// is taken before writeMu, never after.
-	roleMu sync.RWMutex
+	roleMu *roleLock
 
 	// auth is this node's one authentication service, for its whole run,
 	// through every role change: it reads the store through WithStore.
@@ -444,8 +444,10 @@ type Core struct {
 	departing atomic.Bool
 	// handoff serializes the hand-offs of a leader that demotes or removes
 	// itself (handOff), and the role watch's changes of this node's role
-	// with them.
-	handoff sync.Mutex
+	// with them: its one slot is taken by the one under way. A hand-off holds
+	// it from one tick of the clock to the next, so a wait for it is one on a
+	// channel, which stops no test's clock, as roleLock's waits don't.
+	handoff chan struct{}
 	// housekeepingDue wakes housekeeping after a store change to a node
 	// record or a key wrap, which may leave the wraps out of step with the
 	// leader-eligible nodes, or to the update record, which the Doctor's
@@ -587,6 +589,8 @@ func NewCore(cfg Config) (*Core, error) {
 			Battery:  cfg.Facts.GetBattery(),
 			Wired:    cfg.Facts.GetWired(),
 		}),
+		roleMu:                newRoleLock(),
+		handoff:               make(chan struct{}, 1),
 		viewChanged:           make(chan struct{}, 1),
 		roleDue:               make(chan struct{}, 1),
 		refusals:              make(chan uuid.UUID, 1),

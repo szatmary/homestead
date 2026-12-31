@@ -4,9 +4,10 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net/http"
-	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/szatmary/homestead/internal/auth"
 	"github.com/szatmary/homestead/internal/clock"
@@ -100,41 +101,46 @@ func TestWithStoreLendsTheStoreTheNodeHolds(t *testing.T) {
 
 // A release of the store, as a demotion makes, waits for a use of it under
 // way through WithStore: the use finishes on the store the node still holds.
+// A use that comes while the release waits waits for it in turn, and is then
+// refused. Both waits are durable, so the clock of a synctest bubble goes on meanwhile:
+// here the use waits for it.
 func TestReleaseWaitsForAUseOfTheStore(t *testing.T) {
-	core, _ := bootstrapped(t, clock.NewFake(start))
-	inUse, finish := make(chan struct{}), make(chan struct{})
-	used := make(chan error, 1)
-	go func() {
-		used <- core.WithStore(func(s *store.Store, _ *secrets.Keyring) error {
-			close(inUse)
-			<-finish
-			_, err := s.Latest() // a read of the store, which must still be open
-			return err
-		})
-	}()
-	<-inUse
-	released := make(chan *holding, 1)
-	go func() { released <- core.release() }()
+	synctest.Test(t, func(t *testing.T) {
+		core, _ := bootstrapped(t, clock.NewFake(start))
+		const using = time.Minute
+		used := make(chan error, 1)
+		go func() {
+			used <- core.WithStore(func(s *store.Store, _ *secrets.Keyring) error {
+				time.Sleep(using)
+				_, err := s.Latest() // a read of the store, which must still be open
+				return err
+			})
+		}()
+		synctest.Wait()
+		released := make(chan *holding, 1)
+		go func() { released <- core.release() }()
+		synctest.Wait()
+		late := make(chan error, 1)
+		go func() {
+			late <- core.WithStore(func(*store.Store, *secrets.Keyring) error { return nil })
+		}()
 
-	// Once the release waits for the role, a reader can no longer take it.
-	for core.roleMu.TryRLock() {
-		core.roleMu.RUnlock()
-		select {
-		case h := <-released:
-			released <- h
-			t.Fatal("release returned while a use of the store through WithStore was under way")
-		default:
-			runtime.Gosched()
+		time.Sleep(using - time.Nanosecond)
+		synctest.Wait()
+		if len(released) > 0 || len(late) > 0 {
+			t.Fatal("release, or a use that came after it, returned while a use of the store through WithStore was under way")
 		}
-	}
-	close(finish)
-	if err := <-used; err != nil {
-		t.Fatalf("the use of the store under way as the release began = %v", err)
-	}
-	h := <-released
-	if err := h.store.Close(); err != nil {
-		t.Fatal(err)
-	}
+		if err := <-used; err != nil {
+			t.Fatalf("the use of the store under way as the release began = %v", err)
+		}
+		h := <-released
+		if err := <-late; !errors.Is(err, ErrNoStore) {
+			t.Errorf("a use that came once the release waited = %v, want ErrNoStore", err)
+		}
+		if err := h.store.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // Once the node releases its store, as a demotion does, WithStore refuses

@@ -308,9 +308,9 @@ func checkNotLastEligible(s *store.Store, id uuid.UUID) error {
 // confirms the change again, and deletes the node's files (watchRole): no
 // file is deleted that no peer has confirmed the node no longer needs.
 func (c *Core) handOff(ctx context.Context, change nodeUpdate) error {
-	c.handoff.Lock()
+	c.handoff <- struct{}{}
 	defer func() {
-		c.handoff.Unlock()
+		<-c.handoff
 		wake(c.roleDue)
 	}()
 	if err := c.CheckLeading(); err != nil {

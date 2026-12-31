@@ -185,10 +185,12 @@ func (c *Core) watchRole(ctx context.Context, h *holding) error {
 // the run, or errLeft, if either is due, and nil otherwise; any failure on
 // the way it logs to failures, by the change it was for.
 func (c *Core) lookAtRole(ctx context.Context, h *holding, failures *failurelog.Log[string]) error {
-	if !c.handoff.TryLock() {
+	select {
+	case c.handoff <- struct{}{}:
+	default:
 		return nil // the hand-off wakes the watch as it ends
 	}
-	defer c.handoff.Unlock()
+	defer func() { <-c.handoff }()
 	state, priority, ok := c.view.ownState()
 	switch {
 	case !ok:

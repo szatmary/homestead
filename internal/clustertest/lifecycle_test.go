@@ -905,29 +905,7 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 			done <- err
 		}()
 
-		// Once the removal is written, the end of the leader's run may wait
-		// on a mutex for the leave, which synctest.Wait (Advance, Eventually)
-		// would wait for for ever. So, until the leave goes on, this spins
-		// without it, for spinLimit of real time at most each time, and calls
-		// tick, if it is not nil, once each realTick.
-		spin := func(what string, until func() bool, tick func()) {
-			for ticks := 0; !until(); runtime.Gosched() {
-				if len(leader.done) > 0 {
-					t.Fatalf("the leader's run ended while its leave was handing off; its directory holds a store: %v", hasStoreFile(t, leader))
-				}
-				select {
-				case <-realTicks:
-					if ticks++; time.Duration(ticks)*realTick >= spinLimit {
-						t.Fatalf("still waiting, after %v, for %s", spinLimit, what)
-					}
-					if tick != nil {
-						tick()
-					}
-				default:
-				}
-			}
-		}
-		spin("the leave's hand-off to write the leader's removal", closed(written), nil)
+		c.Eventually(closed(written), "the leave's hand-off does not write the leader's removal")
 		// The peer may hold the record already: the leader streams each
 		// record it writes to the peer, but its stream ends as it stops
 		// leading (replication.Server's send), which its own member view
@@ -945,30 +923,15 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 		if err := peer.Core.Store().ApplyBatch(hlc.New(peer.Core.ID(), peer.clock, latest), []store.Record{removal}); err != nil {
 			t.Fatal(err)
 		}
-		// The peer refuses the leader's calls as removed once its member
-		// view, which its peer checks read, holds the REMOVED record: the
-		// view takes it in after the store, in a goroutine of its own
-		// (watchStore). The leader calls again once the clock moves, and the
-		// refusal ends its run, whose end waits, for the shutdown limit, for
-		// the calls its port serves, for its services' removal, and then for
-		// the role. So this moves the clock a second at a time, each once
-		// the nodes have settled, so that each move follows what the nodes
-		// did with the last, and not the passing of real time: at most
-		// moveLimit, well within the hand-off's timeout, which the leave
-		// still runs under.
-		var moved time.Duration
-		spin("the end of the leader's run to wait for the role in daemon.Core.release, as releaseWaits finds it in the goroutines' stacks", releaseWaits, func() {
-			if !settled() || releaseWaits() {
-				return
-			}
-			if moved >= moveLimit {
-				t.Fatalf("the leader's run did not end within %v of the clock, its peer holding its REMOVED record", moveLimit)
-			}
-			c.clock.Advance(time.Second)
-			moved += time.Second
-		})
-		if !hasStoreFile(t, leader) {
-			t.Fatal("the leader deleted its files while its leave was handing off")
+		// The peer then refuses the leader's calls as removed, which ends the
+		// leader's run. Its end waits for the calls its port serves and for
+		// its services' removal, and then for the role.
+		c.Advance(10 * oneRound) // well within the hand-off's timeout, which the leave still runs under
+		if !releaseWaits() {
+			t.Fatal("the end of the leader's run does not wait for the role in daemon.Core.release, its peer holding its REMOVED record")
+		}
+		if len(leader.done) > 0 || !hasStoreFile(t, leader) {
+			t.Fatalf("the leader's run ended (%v), or deleted its files, while its leave was handing off", len(leader.done) > 0)
 		}
 
 		proceed <- struct{}{}
@@ -982,96 +945,48 @@ func TestLeaderLeaveHoldsItsRoleThroughTheHandoff(t *testing.T) {
 	})
 }
 
-// spinLimit bounds each wait of a test that spins, in real time: a wait for
-// what synctest.Wait would wait for for ever (a goroutine that waits on a
-// mutex is not durably blocked), so a fake clock cannot bound it. A wait
-// that outlasts it fails, naming what it waited for, long before go test's
-// own timeout would end the tests.
-const spinLimit = time.Minute
-
-// moveLimit is how far TestLeaderLeaveHoldsItsRoleThroughTheHandoff moves
-// the clock while it spins: ten rounds of heartbeats, two thirds of the
-// hand-off's timeout, and more than a round and the shutdown limit, which
-// the end of the leader's run needs. The leave's removal of the services
-// deletes their data, and so kills them at once (podmanStopTimeout).
-const moveLimit = 10 * oneRound
-
-// realTick is the period of realTicks.
-const realTick = 100 * time.Millisecond
-
-// realTicks ticks each realTick of real time. It is made as the package
-// starts, outside every synctest bubble, so no bubble's fake clock governs
-// it: a bubble's clock stands still while its goroutines spin.
-var realTicks = time.Tick(realTick)
-
-// releaseWaits reports whether a goroutine waits, in daemon.Core.release, for
-// a node's role (its roleMu): a release that a holder of the role holds off.
-// Nothing the package exports shows it, so this reads it from the stacks of
-// every goroutine.
+// releaseWaits reports whether a goroutine is in daemon.Core.release: once the
+// nodes have done what they can, one that waits for a holder of its node's
+// role. Nothing the package exports shows it, so this reads it from the
+// stacks of every goroutine.
 func releaseWaits() bool {
-	for _, g := range goroutines()[1:] {
-		header, _, _ := strings.Cut(g, "\n")
-		if strings.Contains(header, "[sync.RWMutex.Lock") && strings.Contains(g, "daemon.(*Core).release(") {
-			return true
+	for buf := make([]byte, 1<<20); ; buf = make([]byte, 2*len(buf)) {
+		if n := runtime.Stack(buf, true); n < len(buf) {
+			return strings.Contains(string(buf[:n]), "daemon.(*Core).release(")
 		}
 	}
-	return false
 }
 
-// settled reports whether every other goroutine of the caller's synctest
-// bubble is blocked: durably, as synctest.Wait counts it, or on a mutex,
-// which synctest.Wait does not count, and so waits for for ever. Nothing
-// in the bubble then moves until its clock does, or a mutex's holder lets
-// go. It reads the goroutines' stacks, whose headers say how each waits.
-func settled() bool {
-	gs := goroutines()
-	self, ok := waitOf(gs[0])
-	if !ok {
-		panic("clustertest: settled is called outside a synctest bubble")
-	}
-	for _, g := range gs[1:] {
-		w, ok := waitOf(g)
-		if !ok || w.bubble != self.bubble {
-			continue
-		}
-		durable := strings.HasSuffix(w.reason, " (durable)")
-		onMutex := w.reason == "sync.Mutex.Lock" || w.reason == "sync.RWMutex.Lock" || w.reason == "sync.RWMutex.RLock"
-		if !durable && !onMutex {
-			return false
-		}
-	}
-	return true
-}
+// A second hand-off waits for the one under way, and then makes its own: two
+// demotions of a leader that no peer can be reached from both time out, one
+// after the other.
+func TestHandoffsTakeTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(t)
+		leader := c.Init()
+		peer := c.AddMember(pb.Priority_PRIORITY_AVOID, 2)
+		c.Advance(probation + oneRound)
+		c.Eventually(leads(leader, leader, peer), "the first node does not lead")
+		c.Cut(leader, peer)
+		c.Advance(11 * time.Second)
+		c.Eventually(leads(leader, leader), "the first node does not lead its side of the cut")
 
-// goroutineWait is how a goroutine of a synctest bubble waits, as its
-// stack's header says: "goroutine 7 [select (durable), synctest bubble 1]:",
-// whose reason is "select (durable)", and whose bubble is "synctest bubble 1".
-type goroutineWait struct{ reason, bubble string }
-
-// waitOf returns how the goroutine whose stack is g waits; ok is false if it
-// is in no synctest bubble.
-func waitOf(g string) (w goroutineWait, ok bool) {
-	header, _, _ := strings.Cut(g, "\n")
-	_, inside, _ := strings.Cut(header, "[")
-	inside, _, _ = strings.Cut(inside, "]")
-	fields := strings.Split(inside, ", ")
-	last := fields[len(fields)-1]
-	if !strings.HasPrefix(last, "synctest bubble ") {
-		return goroutineWait{}, false
-	}
-	return goroutineWait{reason: fields[0], bubble: last}, true
-}
-
-// goroutines returns the stack of every goroutine, the caller's first.
-func goroutines() []string {
-	buf := make([]byte, 1<<16)
-	for {
-		n := runtime.Stack(buf, true)
-		if n < len(buf) {
-			return strings.Split(string(buf[:n]), "\n\n")
+		never := pb.Priority_PRIORITY_NEVER
+		demote := func() error {
+			return leader.Core.UpdateMember(leader.Core.ID(), daemon.MemberChange{Priority: &never})
 		}
-		buf = make([]byte, 2*len(buf))
-	}
+		first, second := c.inBackground(demote), c.inBackground(demote)
+		c.Advance(daemon.HandoffTimeout)
+		if n := len(first) + len(second); n != 1 {
+			t.Fatalf("%d of two hand-offs begun at once ended within the timeout of one, want 1", n)
+		}
+		c.Advance(daemon.HandoffTimeout)
+		for _, done := range []<-chan error{first, second} {
+			if err := c.returned(done, "a hand-off"); !errors.Is(err, daemon.ErrHandoffTimeout) {
+				t.Errorf("a hand-off that reaches no peer = %v, want daemon.ErrHandoffTimeout", err)
+			}
+		}
+	})
 }
 
 // closed returns a condition that holds once ch is closed.
