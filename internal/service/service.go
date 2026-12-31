@@ -96,6 +96,10 @@ type Host struct {
 	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// Out is where they say what they did and what they left.
 	Out io.Writer
+	// Version is the release of the program that this is, and ProgramVersion
+	// reads that of the program at a path: release.ProgramVersion, or a test's.
+	Version        string
+	ProgramVersion func(path string) (string, error)
 }
 
 // Install sets up the account that runs the daemon, the daemon's data
@@ -108,6 +112,13 @@ type Host struct {
 // (helperBeside), and the data directory one whose parents only root may
 // add to (checkRootsOnly), as the fix helper's folder must be
 // (prepareHelperFolder). The caller must be root.
+//
+// Installs may run at once, as one by hand and one by homestead-fix. The last
+// programs put in place end up running, with their own helper and unit: each
+// install writes the helper and the unit under the lock that PutPrograms holds,
+// only if the programs there are its own release's still (ownPrograms), and
+// then restarts the service. So the install that put the last programs writes
+// last and, as any restart after that, starts them.
 func Install(ctx context.Context, h Host, binaryPath, dataDir string) error {
 	if err := checkPath("the homestead binary", binaryPath); err != nil {
 		return err
@@ -176,30 +187,66 @@ func (h Host) prepareHelperFolder(euid int) error {
 // helperBeside checked, to HelperPath, owned by root, in group, with
 // helperMode, on every install: install(1) writes it beside HelperPath,
 // and a rename puts it there, in place of whatever was there, which it
-// never follows. The helper it replaces loses its setuid bit first
-// (clearSetuid): a hard link to it, which on a Mac any user may make to a
-// file they don't own, keeps no setuid copy of an old helper. A link at
-// HelperPath has nothing to clear: the rename replaces the link itself. If
-// the rename fails, the old helper gets back the mode it had, so that the
-// daemon can still run it to have the install tried again. The source stays
+// never follows. So there is a setuid helper at every moment. The helper it
+// replaced then loses its setuid bit, through the file that is still open: a
+// hard link to it, which on a Mac any user may make to a file they don't own,
+// keeps no setuid copy of an old helper. A link at HelperPath has nothing to
+// clear: the rename replaces the link itself. Nothing is left beside
+// HelperPath, not even what an install that was killed left. The source stays
 // as it is, a plain binary.
-func (h Host) installHelper(ctx context.Context, group, source string) error {
+func (h Host) installHelper(ctx context.Context, group, source string) (err error) {
 	next := filepath.Join(filepath.Dir(HelperPath), "."+helperName+".new")
+	if err := removeIfThere(h.path(next)); err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, removeIfThere(h.path(next))) }()
 	if err := h.run(ctx, "install", "-o", "root", "-g", group, "-m", helperMode, source, next); err != nil {
 		return err
 	}
-	was, err := h.clearSetuid()
+	old, err := h.openHelper()
 	if err != nil && !errors.Is(err, errHelperLink) {
 		return err
 	}
-	if err := os.Rename(h.path(next), h.path(HelperPath)); err != nil {
-		err = fmt.Errorf("service: put %s in place: %w", HelperPath, err)
-		if was != 0 {
-			err = errors.Join(err, os.Chmod(h.path(HelperPath), was))
-		}
-		return err
+	if old != nil {
+		defer func() { err = errors.Join(err, old.Close()) }()
+	}
+	if err := replaceFile(h.path(next), h.path(HelperPath)); err != nil {
+		return fmt.Errorf("service: put %s in place: %w", HelperPath, err)
+	}
+	if old != nil {
+		return clearSetuid(old)
 	}
 	return nil
+}
+
+// removeIfThere removes the file at path, if there is one.
+func removeIfThere(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("service: %w", err)
+	}
+	return nil
+}
+
+// replaceFile renames the file at from to the path to, in place of what is
+// there, so that a power cut leaves the one or the other whole: what from
+// holds is on the disk before, and the rename is once it returns.
+func replaceFile(from, to string) error {
+	if err := syncPath(from); err != nil {
+		return err
+	}
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	return syncPath(filepath.Dir(to))
+}
+
+// syncPath has the file or folder at path written to the disk.
+func syncPath(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 // Uninstall stops the service, and removes its unit. It leaves the account,
@@ -212,42 +259,50 @@ func Uninstall(ctx context.Context, h Host) error { return uninstall(ctx, h) }
 // Uninstall leaves, as it leaves the binaries (clearSetuid). A link there
 // is an error, and is left as it is; no helper is nothing to clear.
 func (h Host) clearHelper() error {
-	_, err := h.clearSetuid()
-	if errors.Is(err, errHelperLink) {
+	f, err := h.openHelper()
+	switch {
+	case errors.Is(err, errHelperLink):
 		return fmt.Errorf("service: %s is a symbolic link, which uninstall doesn't follow: remove it", HelperPath)
+	case f == nil || err != nil:
+		return err
 	}
-	return err
+	return errors.Join(clearSetuid(f), f.Close())
 }
 
-// errHelperLink is clearSetuid's error for a symbolic link at HelperPath.
+// errHelperLink is openHelper's error for a symbolic link at HelperPath.
 var errHelperLink = errors.New("a symbolic link")
 
-// clearSetuid gives the fix helper at HelperPath clearedMode, no setuid
-// bit, through the file it opens without following a symbolic link, and
-// returns the mode it had. A link there is errHelperLink, and is left as it
-// is; no helper is nothing to clear, and has the mode 0.
-func (h Host) clearSetuid() (was fs.FileMode, err error) {
+// openHelper opens the fix helper at HelperPath, without following a symbolic
+// link: nil if there is none. A link there is errHelperLink, and what is not a
+// file another error.
+func (h Host) openHelper() (*os.File, error) {
 	f, err := os.OpenFile(h.path(HelperPath), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return 0, nil
+		return nil, nil
 	case errors.Is(err, syscall.ELOOP):
-		return 0, errHelperLink
+		return nil, errHelperLink
 	case err != nil:
-		return 0, fmt.Errorf("service: open %s: %w", HelperPath, err)
+		return nil, fmt.Errorf("service: open %s: %w", HelperPath, err)
 	}
-	defer func() { err = errors.Join(err, f.Close()) }()
 	info, err := f.Stat()
 	switch {
 	case err != nil:
-		return 0, fmt.Errorf("service: check %s: %w", HelperPath, err)
+		err = fmt.Errorf("service: check %s: %w", HelperPath, err)
 	case !info.Mode().IsRegular():
-		return 0, fmt.Errorf("service: %s is not a file: remove it", HelperPath)
+		err = fmt.Errorf("service: %s is not a file: remove it", HelperPath)
+	default:
+		return f, nil
 	}
+	return nil, errors.Join(err, f.Close())
+}
+
+// clearSetuid gives the fix helper open as f clearedMode, no setuid bit.
+func clearSetuid(f *os.File) error {
 	if err := f.Chmod(clearedMode); err != nil {
-		return 0, fmt.Errorf("service: take the setuid bit off %s: %w", HelperPath, err)
+		return fmt.Errorf("service: take the setuid bit off %s: %w", HelperPath, err)
 	}
-	return info.Mode(), nil
+	return nil
 }
 
 // checkHome refuses an existing account whose home is not dataDir: Install

@@ -8,13 +8,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/szatmary/homestead/internal/rootfolder"
 )
 
 // testRecord is a record in a new folder of the test's, which the test's
 // user owns, as root owns a machine's.
 func testRecord(t *testing.T) Record {
 	t.Helper()
-	return Record{Folder{Dir: filepath.Join(t.TempDir(), "homestead-fix"), Owner: uint32(os.Getuid())}}
+	return Record{rootfolder.Folder{Dir: filepath.Join(t.TempDir(), "homestead-fix"), Owner: uint32(os.Getuid())}}
 }
 
 // No record yet is no folder: Read finds none. Update makes the record's

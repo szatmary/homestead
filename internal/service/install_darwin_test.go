@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -30,6 +31,25 @@ type fakeMac struct {
 	bootoutErr error // what a bootout fails with, if not that the daemon is not loaded
 	failAt     int   // the number of the command that fails, from 1
 	known      int   // how many launchctl prints after a bootout still find the daemon
+	// before is called before each command, with its text.
+	before func(command string)
+	// running is what the homestead in BinDir held when the service last started.
+	running string
+	mu      sync.Mutex // guards what run changes: tests install twice at once
+}
+
+// fakeMachine is this system's, for the tests that every system runs.
+type fakeMachine = fakeMac
+
+// machineDataDir is the data directory that its account has.
+const machineDataDir = macDataDir
+
+// newFakeMachine makes one that has the daemon's account.
+func newFakeMachine(t *testing.T) *fakeMachine {
+	shortenUnloadWait(t, time.Millisecond, 20*time.Millisecond)
+	f := newFakeMac(t)
+	f.users[macAccount] = macAccountLine
+	return f
 }
 
 // exitStatus is the error of a command that exited with a status, as an
@@ -42,13 +62,13 @@ func (e exitStatus) ExitCode() int { return int(e) }
 func newFakeMac(t *testing.T) *fakeMac {
 	t.Helper()
 	f := &fakeMac{t: t, binary: binaryIn(t), users: map[string]string{}, groups: map[string]int{}}
-	f.Host = Host{Root: t.TempDir(), Run: f.run, Out: &f.out}
+	f.Host = Host{Root: t.TempDir(), Run: f.run, Out: &f.out, Version: testVersion, ProgramVersion: fileVersion}
 	// The root's mode, whatever the umask made it, is a root directory's:
 	// Install checks the data directory's parents.
 	if err := os.Chmod(f.Root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{"Library/LaunchDaemons", "Library/Logs", "Library/Application Support"} {
+	for _, dir := range []string{"Library/LaunchDaemons", "Library/Logs", "Library/Application Support", "var/db"} {
 		if err := os.MkdirAll(f.path(dir), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -56,8 +76,17 @@ func newFakeMac(t *testing.T) *fakeMac {
 	return f
 }
 
-func (f *fakeMac) run(_ context.Context, name string, args ...string) ([]byte, error) {
-	f.commands = append(f.commands, strings.Join(append([]string{name}, args...), " "))
+func (f *fakeMac) run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	command := strings.Join(append([]string{name}, args...), " ")
+	if f.before != nil {
+		f.before(command)
+	}
+	if out, ok, err := runInstallCommand(ctx, f.Host, name, args); ok {
+		return out, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.commands = append(f.commands, command)
 	if len(f.commands) == f.failAt {
 		return []byte("it broke\n"), exitStatus(1)
 	}
@@ -96,12 +125,20 @@ func (f *fakeMac) run(_ context.Context, name string, args ...string) ([]byte, e
 		}
 		f.loaded = false
 	case name == "launchctl" && args[0] == "print":
-		if f.known > 0 {
+		if f.loaded || f.known > 0 {
 			f.known--
 			return []byte("system/org.homestead.daemon = {\n}\n"), nil
 		}
 		return []byte("Could not find service \"org.homestead.daemon\" in domain for system\n"), exitStatus(113)
 	case name == "launchctl" && args[0] == "bootstrap":
+		if f.loaded {
+			return []byte("Bootstrap failed: 5: Input/output error\n"), exitStatus(5)
+		}
+		text, err := os.ReadFile(f.path(installedBinary))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		f.running = string(text)
 		f.loaded = true
 	case name == "install" && args[0] == "-d":
 		for _, dir := range args[6:] {
@@ -430,8 +467,22 @@ func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
 	}
 }
 
-// installAgainCommand is the command InstallAgain runs.
-const installAgainCommand = "/usr/local/bin/homestead install"
+// updateCommand is the command that InstallUpdate has the homestead at program
+// install itself with.
+const updateCommand = "%s install --put --not-older-than %s"
+
+// A bootstrap that fails because another install has loaded the daemon since
+// this one booted it out is no failure: the daemon runs the programs there now.
+// Any other is.
+func TestInstallOnAMacAsAnotherLoadsTheDaemon(t *testing.T) {
+	f := newFakeMachine(t)
+	f.before = func(command string) {
+		if strings.HasPrefix(command, "launchctl bootstrap ") {
+			f.loaded = true
+		}
+	}
+	f.install(t)
+}
 
 // An install that fails at any step makes no account again, and is finished
 // by the next, which leaves the daemon loaded, and so running.

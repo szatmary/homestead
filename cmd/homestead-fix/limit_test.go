@@ -148,3 +148,34 @@ func TestRunnerWithinTheLimit(t *testing.T) {
 		t.Errorf("within = %v, output %q; want the fix's error, and %q", err, out.String(), "ran\n")
 	}
 }
+
+// An install that begins late, by renew, gets the whole limit, counted from
+// then, and is ended after it all the same. Once a run has ended, no install
+// begins.
+func TestRunnerRenew(t *testing.T) {
+	shortenLimit(t, 400*time.Millisecond)
+	r := &runner{}
+	begun := time.Now()
+	err := r.within(func() error {
+		time.Sleep(300 * time.Millisecond)
+		if err := r.renew(); err != nil {
+			return err
+		}
+		return r.command(t.Context(), []string{"sleep", "0.3"}, &bytes.Buffer{})
+	})
+	if err != nil || time.Since(begun) < 600*time.Millisecond {
+		t.Errorf("an install begun late, within its own limit = %v, after %v", err, time.Since(begun))
+	}
+	begun = time.Now()
+	r = &runner{}
+	err = r.within(func() error {
+		time.Sleep(200 * time.Millisecond)
+		return errors.Join(r.renew(), r.command(t.Context(), []string{"sleep", "60"}, &bytes.Buffer{}))
+	})
+	if !errors.Is(err, errTooLong) || time.Since(begun) < 600*time.Millisecond {
+		t.Errorf("an install past its own limit = %v, after %v", err, time.Since(begun))
+	}
+	if err := r.renew(); !errors.Is(err, errTooLong) {
+		t.Errorf("renew once the run has ended = %v, want errTooLong", err)
+	}
+}

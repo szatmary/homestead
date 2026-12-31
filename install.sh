@@ -11,8 +11,9 @@
 # It makes this machine run this release, as a system service, in a cluster:
 #   1. It downloads this release's archive for this machine, and checks it
 #      against the release's SHA256SUMS.
-#   2. It puts the archive's programs in /usr/local/bin, and runs homestead
-#      install, which sets up the service, or restarts it on the new programs.
+#   2. It copies the archive's programs to a new folder in /usr/local/bin, and
+#      runs homestead install --put there, which puts them in /usr/local/bin,
+#      and sets up the service, or restarts it on the new programs.
 #   3. A machine in no cluster then gets what containers need, such as Podman
 #      (homestead fix), and starts a new cluster (homestead init). With --join
 #      it joins one instead (homestead join): the one cluster on the local
@@ -171,16 +172,31 @@ confirm() {
 	fi
 }
 
-# put_programs puts the programs in $bin_dir. Each replaces the old one by a
-# rename, which leaves a running daemon's file as it is.
-put_programs() {
+# install_programs has the new homestead put the programs in $bin_dir, and
+# install the service. It does so itself because an update of the daemon's own
+# may run at the same moment, and both must then keep to one order. It runs from
+# a folder in $bin_dir, which only root can open, as a system may let no program
+# run in /var/tmp; and it removes that folder.
+install_programs() {
 	[ -d "$bin_dir" ] || as_root mkdir -p "$bin_dir"
+	new=$(as_root mktemp -d "$bin_dir/.homestead.XXXXXX")
 	for program in $programs; do
-		as_root install -o root -g "$group" -m 0755 "$tmp/$program" "$bin_dir/$program.new"
+		as_root install -o root -g "$group" -m 0755 "$tmp/$program" "$new/$program"
 	done
-	for program in $programs; do
-		as_root mv -f "$bin_dir/$program.new" "$bin_dir/$program"
-	done
+	as_root "$new/homestead" install --put
+	new=
+}
+
+# clean_up removes what the installer wrote beside what it installs: the
+# download, and $new, if the new homestead didn't take the programs from it.
+clean_up() {
+	rm -rf "$tmp"
+	if [ -n "$new" ] && as_root test -d "$new"; then
+		for program in $programs; do
+			as_root rm -f "$new/$program"
+		done
+		as_root rmdir "$new"
+	fi
 }
 
 # wait_for_daemon waits for the daemon to answer on its local socket, as it
@@ -232,7 +248,8 @@ main() {
 
 	# Not in /tmp, which many systems keep in memory.
 	tmp=$(mktemp -d /var/tmp/homestead.XXXXXX)
-	trap 'rm -rf "$tmp"' EXIT
+	new=
+	trap clean_up EXIT
 	trap 'exit 1' HUP INT TERM
 	download
 
@@ -242,8 +259,7 @@ main() {
 	say "  - then, if this machine is in no cluster, install Podman if it is missing, and $(cluster_step)."
 	confirm
 
-	put_programs
-	as_root "$bin" install
+	install_programs
 	wait_for_daemon
 
 	state=$(as_root "$bin" status | head -n 1)

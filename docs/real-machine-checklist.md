@@ -62,9 +62,14 @@ copy of `homestead-fix`, owned by root, in the account's group, mode 4750
 `/usr/local/libexec/homestead-fix`, macOS
 `/Library/PrivilegedHelperTools/homestead-fix`. It makes that folder,
 mode 0755, if it is missing, and refuses to run if group or others may
-add to it or to a folder above it, naming the folder. The copy it
-replaces loses its setuid bit first, and the copy beside the binary stays
-a plain binary. Run again, it restarts the service:
+add to it or to a folder above it, naming the folder. The new copy replaces
+the old one by a rename. The old one then loses its setuid bit. The copy
+beside the binary stays a plain binary. Two installs at once take turns to
+write that copy and the service file, by a lock in root's own folder, Linux
+`/var/lib/homestead-fix`, macOS `/var/db/homestead-fix`, mode 0700, which
+install makes. One that finds another release's programs in place of its own
+by then stops, and leaves the service to the other. Run again, it restarts
+the service:
 that is how a node takes a new binary. The service runs the binary at the
 path it was run from, symlinks resolved, so put the binary where it will
 stay, for example `/usr/local/bin/homestead`.
@@ -98,6 +103,8 @@ again. It leaves behind:
   (Linux `/usr/local/libexec`, macOS `/Library/PrivilegedHelperTools`),
   set to mode 0755, so no longer setuid root. Uninstall doesn't follow a
   symbolic link there: it fails, naming the path.
+- **Root's own folder**: `/var/lib/homestead-fix`, or
+  `/var/db/homestead-fix` on macOS.
 - **macOS: both log files**, in `/Library/Logs/Homestead`.
 - **Linux: the journal's entries**, which journald keeps and expires on its
   own.

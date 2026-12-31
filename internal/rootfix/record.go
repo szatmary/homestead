@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"syscall"
+
+	"github.com/szatmary/homestead/internal/rootfolder"
 )
 
 // recordName is the record's file, in its folder, and lockName the file
@@ -21,17 +23,18 @@ const (
 // Record is root's record of the network folders that the fix gave the
 // homestead account access to: a later fix takes the access back from
 // each that no share needs any more. It is a list of paths, in a file of
-// root's own Folder, so a daemon taken over can't choose what root revokes.
+// root's own folder (package rootfolder), so a daemon taken over can't choose
+// what root revokes.
 //
 // Two runs of the fix may go at once, as the daemon's and one by hand:
 // each changes the record by what it did alone (Update), under a lock, so
 // each keeps what the other recorded.
-type Record struct{ Folder }
+type Record struct{ rootfolder.Folder }
 
 // Read returns the folders in the record, none when there is no record
 // yet.
 func (r Record) Read() (folders []string, err error) {
-	switch err := r.checkDir(); {
+	switch err := r.CheckDir(); {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, nil
 	case err != nil:
@@ -52,7 +55,7 @@ func (r Record) Read() (folders []string, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("read the record: %w", err)
 	}
-	if err := r.check(path, info, false); err != nil {
+	if err := r.Check(path, info, false); err != nil {
 		return nil, err
 	}
 	if err := json.NewDecoder(f).Decode(&folders); err != nil {
@@ -67,7 +70,7 @@ func (r Record) Read() (folders []string, err error) {
 // holds, and only for that. It makes the record's folder if it is
 // missing.
 func (r Record) Update(add, drop []string) (err error) {
-	unlock, err := r.lock(lockName, true)
+	unlock, err := r.Lock(lockName, rootfolder.Forever)
 	if err != nil {
 		return err
 	}
@@ -85,7 +88,7 @@ func (r Record) Update(add, drop []string) (err error) {
 func (r Record) write(folders []string) (err error) {
 	path := filepath.Join(r.Dir, recordName)
 	if info, err := os.Lstat(path); err == nil {
-		if err := r.check(path, info, false); err != nil {
+		if err := r.Check(path, info, false); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {

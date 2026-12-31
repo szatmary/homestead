@@ -292,11 +292,22 @@ func runServices(args []string) error {
 
 // install is `homestead install`: it sets up the homestead account, and makes
 // this binary's daemon the system service, run as that account, with the data
-// directory that --data-dir names.
+// directory that --data-dir names. With --put it first puts the programs beside
+// this one in place (service.PutAndInstall): install.sh runs it so, and
+// homestead-fix with --not-older-than too. The homestead-fix of an earlier
+// release runs this one's, so both flags stay as they are.
 func install(args []string) error {
-	var dataDir string
-	if err := parse("install", args, func(flags *flag.FlagSet) { dataDirFlag(flags, &dataDir) }); err != nil {
+	var dataDir, notOlderThan string
+	var put bool
+	if err := parse("install", args, func(flags *flag.FlagSet) {
+		dataDirFlag(flags, &dataDir)
+		flags.BoolVar(&put, "put", false, "first put the programs in this one's folder, which must be in "+service.BinDir+", in "+service.BinDir)
+		flags.StringVar(&notOlderThan, "not-older-than", "", "with --put: change nothing if this release is older than this version, or than what is installed")
+	}); err != nil {
 		return err
+	}
+	if notOlderThan != "" && !put {
+		return errors.New("install: --not-older-than goes with --put")
 	}
 	if err := checkRoot("install"); err != nil {
 		return err
@@ -312,7 +323,14 @@ func install(args []string) error {
 	if binary, err = filepath.EvalSymlinks(binary); err != nil {
 		return fmt.Errorf("find this binary: %w", err)
 	}
-	return service.Install(context.Background(), systemHost(), binary, dataDir)
+	host, err := systemHost()
+	if err != nil {
+		return err
+	}
+	if put {
+		return service.PutAndInstall(context.Background(), host, binary, notOlderThan, dataDir)
+	}
+	return service.Install(context.Background(), host, binary, dataDir)
 }
 
 // uninstall is `homestead uninstall`: it removes the system service, and
@@ -325,7 +343,11 @@ func uninstall(args []string) error {
 	if err := checkRoot("uninstall"); err != nil {
 		return err
 	}
-	return service.Uninstall(context.Background(), systemHost())
+	host, err := systemHost()
+	if err != nil {
+		return err
+	}
+	return service.Uninstall(context.Background(), host)
 }
 
 // checkRoot refuses command unless it runs as root, which alone may change
@@ -338,12 +360,18 @@ func checkRoot(command string) error {
 }
 
 // systemHost is this machine, as service changes it: its own paths, its
-// commands, and this process's standard output.
-func systemHost() service.Host {
+// commands, this process's standard output, and this binary's release.
+func systemHost() (service.Host, error) {
+	version, err := release.VersionFrom(debug.ReadBuildInfo())
+	if err != nil {
+		return service.Host{}, err
+	}
 	return service.Host{
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
 		},
-		Out: os.Stdout,
-	}
+		Out:            os.Stdout,
+		Version:        version,
+		ProgramVersion: release.ProgramVersion,
+	}, nil
 }

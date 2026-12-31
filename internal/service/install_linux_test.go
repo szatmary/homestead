@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -24,12 +25,28 @@ type fakeHost struct {
 	out      bytes.Buffer
 	notYet   int // is-active answers inactive this many times
 	failAt   int // the number of the command that fails, from 1
+	// before is called before each command, with its text.
+	before func(command string)
+	// running is what the homestead in BinDir held when the service last started.
+	running string
+	mu      sync.Mutex // guards what run changes: tests install twice at once
+}
+
+// fakeMachine is this system's, for the tests that every system runs.
+type fakeMachine = fakeHost
+
+// machineDataDir is the data directory that its account has.
+const machineDataDir = dataDir
+
+// newFakeMachine makes one that has the daemon's account.
+func newFakeMachine(t *testing.T) *fakeMachine {
+	return newFakeHost(t, "homestead:x:999:999::/var/lib/homestead:/usr/sbin/nologin\n")
 }
 
 func newFakeHost(t *testing.T, passwd string) *fakeHost {
 	t.Helper()
 	f := &fakeHost{t: t}
-	f.Host = Host{Root: t.TempDir(), Run: f.run, Out: &f.out}
+	f.Host = Host{Root: t.TempDir(), Run: f.run, Out: &f.out, Version: testVersion, ProgramVersion: fileVersion}
 	// The root's mode, whatever the umask made it (0775 under the Pi's 002),
 	// is a root directory's: Install checks the data directory's parents.
 	if err := os.Chmod(f.Root, 0o755); err != nil {
@@ -77,8 +94,17 @@ func (f *fakeHost) read(path string) string {
 // account's line to /etc/subgid, install -d makes the directories, the
 // commands that install the fix helper do (runHelperCommand), and
 // systemctl answers is-active.
-func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, error) {
-	f.commands = append(f.commands, strings.Join(append([]string{name}, args...), " "))
+func (f *fakeHost) run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	command := strings.Join(append([]string{name}, args...), " ")
+	if f.before != nil {
+		f.before(command)
+	}
+	if out, ok, err := runInstallCommand(ctx, f.Host, name, args); ok {
+		return out, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.commands = append(f.commands, command)
 	if len(f.commands) == f.failAt {
 		return nil, errors.New("exit status 1")
 	}
@@ -103,6 +129,14 @@ func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, 
 				return nil, err
 			}
 		}
+	case name == "systemctl" && args[0] == "restart":
+		text, err := os.ReadFile(f.path(installedBinary))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		f.running = string(text)
+	case name == "systemctl" && args[0] == "is-active" && args[1] == updateUnit+".service":
+		return []byte("inactive\n"), errors.New("exit status 3")
 	case name == "systemctl" && args[0] == "is-active":
 		if f.notYet > 0 {
 			f.notYet--
@@ -154,11 +188,11 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 		"groupadd --system homestead-devices",
 		"usermod --add-subgids 990-990 homestead",
 		"install -d -m 0700 -o homestead -g homestead /var/lib/homestead",
-		helperCommand("homestead", helperOf(binary)),
 		"loginctl enable-linger homestead",
 		"systemctl is-active user@999.service",
 		"systemctl is-active user@999.service",
 		"systemctl is-active user@999.service",
+		helperCommand("homestead", helperOf(binary)),
 		"systemctl daemon-reload",
 		"systemctl enable homestead.service",
 		"systemctl restart homestead.service",
@@ -191,9 +225,9 @@ func TestInstallTwice(t *testing.T) {
 		}
 	}
 	want := []string{
-		helperCommand("homestead", helperOf(binary)),
 		"loginctl enable-linger homestead",
 		"systemctl is-active user@999.service",
+		helperCommand("homestead", helperOf(binary)),
 		"systemctl daemon-reload",
 		"systemctl enable homestead.service",
 		"systemctl restart homestead.service",
@@ -396,9 +430,31 @@ func TestUninstallOfWhatIsNotInstalled(t *testing.T) {
 	}
 }
 
-// installAgainCommand is the command InstallAgain runs.
-const installAgainCommand = "systemd-run --quiet --wait --collect --no-ask-password --unit=homestead-update" +
-	" --setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin /usr/local/bin/homestead install"
+// updateCommand is the command that InstallUpdate has the homestead at program
+// install itself with.
+const updateCommand = "systemd-run --quiet --wait --collect --no-ask-password --unit=homestead-update" +
+	" --setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin %s install --put --not-older-than %s"
+
+// An update whose install systemd still runs, though the homestead-fix that
+// started it is gone, keeps the folder it runs from, and no other starts. An
+// answer that says nothing is an error.
+func TestInstallUpdateWhileAnInstallRuns(t *testing.T) {
+	for state, want := range map[string]string{"active": "another update runs", "deactivating": "another update runs", "": "is-active"} {
+		h := newUpdatableHost(t)
+		h.updateState = state
+		runs := h.path(filepath.Join(BinDir, updatePrefix+"1"))
+		if err := os.Mkdir(runs, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		err := h.InstallUpdate(context.Background(), t.TempDir(), testVersion, func() error { t.Error("it got ready"); return nil })
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("InstallUpdate while the unit is %q = %v, want %q", state, err, want)
+		}
+		if _, err := os.Stat(runs); err != nil {
+			t.Errorf("the folder of the install that runs: %v", err)
+		}
+	}
+}
 
 // A unit with no one ExecStart line tells nothing of what the service runs.
 func TestCheckUpdatableWantsOneExecStart(t *testing.T) {

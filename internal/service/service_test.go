@@ -165,14 +165,7 @@ const helperText = "#!/bin/sh\n# homestead-fix\n"
 
 // binaryIn makes a homestead binary, and the fix helper beside it, in a
 // directory of its own inside a fresh temporary directory, and returns the
-// binary's path, its symbolic links resolved, as install is given it. It
-// sets the mode of each path the test made, 0755, whatever the umask made
-// it (0775 under the umask 002 of the Pi's user): the binaries, their
-// directory, and the directories from t.TempDir() up to os.TempDir(), which
-// the testing package made for the test. os.TempDir() and the directories
-// above it, which the test does not own, are left as they are: on Linux,
-// /tmp, which is sticky, and on macOS, $TMPDIR, which only its user may
-// write, under directories that only root may.
+// binary's path, its symbolic links resolved, as install is given it.
 func binaryIn(t *testing.T) string {
 	t.Helper()
 	tmp := t.TempDir()
@@ -187,23 +180,55 @@ func binaryIn(t *testing.T) string {
 	if err := os.WriteFile(helper, []byte(helperText), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	made := []string{path, helper, dir}
-	for d := tmp; d != filepath.Clean(os.TempDir()); d = filepath.Dir(d) {
-		if d == filepath.Dir(d) {
-			t.Fatalf("t.TempDir(), %s, is not inside os.TempDir(), %s", tmp, os.TempDir())
-		}
-		made = append(made, d)
-	}
-	for _, p := range made {
+	for _, p := range []string{path, helper} {
 		if err := os.Chmod(p, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
+	closeToOthers(t, dir)
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return resolved
+}
+
+// closeToOthers sets the mode of dir, and of the directories above it up to
+// os.TempDir(), all of which the test or the testing package made, 0755,
+// whatever the umask made it (0775 under the umask 002 of the Pi's user).
+// os.TempDir() and the directories above it, which the test does not own, are
+// left as they are: on Linux, /tmp, which is sticky, and on macOS, $TMPDIR,
+// which only its user may write, under directories that only root may.
+func closeToOthers(t *testing.T, dir string) {
+	t.Helper()
+	for d := dir; d != filepath.Clean(os.TempDir()); d = filepath.Dir(d) {
+		if d == filepath.Dir(d) {
+			t.Fatalf("%s is not inside os.TempDir(), %s", dir, os.TempDir())
+		}
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// testVersion is the release of the programs of a test that has only one, and
+// fileVersion the ProgramVersion of every test: a file that holds "NAME
+// VERSION" is of that release, "damaged" can't be read, and any other file is
+// of testVersion.
+const testVersion = "v0.1.0"
+
+func fileVersion(path string) (string, error) {
+	text, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if string(text) == "damaged" {
+		return "", errors.New("not a program")
+	}
+	if _, version, ok := strings.Cut(string(text), " v"); ok {
+		return "v" + version, nil
+	}
+	return testVersion, nil
 }
 
 // helperOf is the path of the fix helper that binaryIn made beside binary.
@@ -212,16 +237,17 @@ func helperOf(binary string) string {
 }
 
 // runHelperCommand is what a fake host's Run does for install -o root -g
-// GROUP -m 4750 SOURCE PATH, which writes the fix helper: it copies the
-// file, under root, and gives it the mode; the owner and group it leaves,
-// as a test is not root. It reports whether name and args were that
-// command.
+// GROUP -m MODE SOURCE PATH, which writes the fix helper, 4750, or a program,
+// 0755: it copies the file, under root, and gives it the mode; the owner and
+// group it leaves, as a test is not root. It reports whether name and args were
+// that command.
 func runHelperCommand(root, name string, args []string) (bool, error) {
 	if name != "install" || args[0] != "-o" {
 		return false, nil
 	}
-	if args[5] != "4750" {
-		return true, fmt.Errorf("the fake install gives the mode 4750, not %s", args[5])
+	mode, ok := map[string]os.FileMode{"4750": os.ModeSetuid | 0o750, "0755": 0o755}[args[5]]
+	if !ok {
+		return true, fmt.Errorf("the fake install gives the modes 4750 and 0755, not %s", args[5])
 	}
 	text, err := os.ReadFile(args[6])
 	if err != nil {
@@ -231,7 +257,7 @@ func runHelperCommand(root, name string, args []string) (bool, error) {
 	if err := os.WriteFile(to, text, 0o600); err != nil {
 		return true, err
 	}
-	return true, os.Chmod(to, os.ModeSetuid|0o750)
+	return true, os.Chmod(to, mode)
 }
 
 // helperCommand is the command install runs to write the fix helper from
@@ -326,9 +352,9 @@ func checkHelperCleared(t *testing.T, root string) {
 }
 
 // An update takes the setuid bit off the helper it replaces, through the
-// file it opens without following a link, before the rename: a hard link
-// to the old file, which on a Mac any user may make, keeps no setuid copy
-// of it.
+// file it opened without following a link: a hard link to the old file, which
+// on a Mac any user may make, keeps no setuid copy of it. It leaves nothing
+// beside the helper, not even what an install that was killed left.
 func TestInstallHelperClearsTheOldOne(t *testing.T) {
 	root := t.TempDir()
 	h := Host{Root: root, Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -347,8 +373,8 @@ func TestInstallHelperClearsTheOldOne(t *testing.T) {
 	if err := os.Chmod(path, os.ModeSetuid|0o750); err != nil {
 		t.Fatal(err)
 	}
-	kept := filepath.Join(filepath.Dir(path), "kept")
-	if err := os.Link(path, kept); err != nil {
+	kept := h.path("/kept")
+	if err := errors.Join(os.Link(path, kept), leaveNewHelper(h)); err != nil {
 		t.Fatal(err)
 	}
 	binary := binaryIn(t)
@@ -356,27 +382,52 @@ func TestInstallHelperClearsTheOldOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkHelperInstalled(t, root, binary)
+	aloneInItsFolder(t, h)
 	if info, err := os.Lstat(kept); err != nil || info.Mode() != clearedMode {
 		t.Errorf("a hard link to the old helper: %v (%v), want mode %v, no setuid bit", info.Mode(), err, fs.FileMode(clearedMode))
 	}
 }
 
-// A new helper that can't be put in place leaves the old one as it was,
-// setuid, so that the daemon can have the install tried again; and one that
-// uninstall cleared stays cleared.
+// leaveNewHelper leaves what an install that was killed does: the new helper,
+// setuid, beside the old.
+func leaveNewHelper(h Host) error {
+	next := h.path(filepath.Join(filepath.Dir(HelperPath), "."+helperName+".new"))
+	return errors.Join(os.WriteFile(next, []byte("new helper\n"), 0o600), os.Chmod(next, os.ModeSetuid|0o750))
+}
+
+// aloneInItsFolder fails t unless the helper is all that is in its folder.
+func aloneInItsFolder(t *testing.T, h Host) {
+	t.Helper()
+	if list, err := os.ReadDir(h.path(filepath.Dir(HelperPath))); err != nil || len(list) != 1 || list[0].Name() != helperName {
+		t.Errorf("the helper's folder holds %v, %v; want the helper alone", list, err)
+	}
+}
+
+// A new helper that can't be written, or put in place, leaves the old one as
+// it was, setuid, so that the daemon can have the install tried again; and one
+// that uninstall cleared stays cleared. No new one is left beside it.
 func TestInstallHelperKeepsTheOldOneIfItFails(t *testing.T) {
-	for _, mode := range []fs.FileMode{fs.ModeSetuid | 0o750, clearedMode} {
-		// An install that writes nothing, so that the rename finds no file.
-		h := Host{Root: t.TempDir(), Run: func(context.Context, string, ...string) ([]byte, error) { return nil, nil }}
-		path := h.path(HelperPath)
-		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte("old helper\n"), 0o600), os.Chmod(path, mode)); err != nil {
-			t.Fatal(err)
-		}
-		if err := h.installHelper(context.Background(), "homestead", "/usr/local/bin/homestead-fix"); err == nil {
-			t.Error("installHelper with no new helper to put in place = nil")
-		}
-		if info, err := os.Lstat(path); err != nil || info.Mode() != mode {
-			t.Errorf("the old helper: %v, want mode %v", err, mode)
+	for name, run := range map[string]func(h Host) error{
+		"nothing is written": func(Host) error { return nil },
+		"the disk is full":   func(h Host) error { return errors.Join(leaveNewHelper(h), errors.New("no space left")) },
+		"another file is there now": func(h Host) error {
+			return errors.Join(leaveNewHelper(h), os.Remove(h.path(HelperPath)), os.Mkdir(h.path(HelperPath), 0o755))
+		},
+	} {
+		for _, mode := range []fs.FileMode{fs.ModeSetuid | 0o750, clearedMode} {
+			h := Host{Root: t.TempDir()}
+			h.Run = func(context.Context, string, ...string) ([]byte, error) { return nil, run(h) }
+			path := h.path(HelperPath)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte("old helper\n"), 0o600), os.Chmod(path, mode)); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.installHelper(context.Background(), "homestead", "/usr/local/bin/homestead-fix"); err == nil {
+				t.Errorf("%s: installHelper = nil", name)
+			}
+			aloneInItsFolder(t, h)
+			if info, err := os.Lstat(path); err != nil || !info.IsDir() && info.Mode() != mode {
+				t.Errorf("%s: the old helper: %v, want mode %v", name, err, mode)
+			}
 		}
 	}
 }

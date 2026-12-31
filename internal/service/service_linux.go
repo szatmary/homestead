@@ -44,9 +44,10 @@ const (
 )
 
 // install sets up the homestead account, the device group, the account's
-// data directory, the fix helper from helper, in the account's group, and the
-// account's linger, lets the account mount FUSE for other users, writes the
-// unit, and restarts the service, as the steps of Install on Linux.
+// data directory and linger, and lets the account mount FUSE for other users.
+// Then, under the programs' lock, it writes the fix helper, from helper, in the
+// account's group, and the unit; and then it restarts the service: the steps of
+// Install on Linux. It holds the lock for none of what it waits for.
 func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) error {
 	uid, err := ensureAccount(ctx, h, dataDir)
 	if err != nil {
@@ -58,9 +59,6 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 	if err := h.makeDirs(ctx, Account, dataDir); err != nil {
 		return err
 	}
-	if err := h.installHelper(ctx, Account, helper); err != nil {
-		return err
-	}
 	if err := h.run(ctx, "loginctl", "enable-linger", Account); err != nil {
 		return err
 	}
@@ -70,7 +68,12 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 	if err := allowOtherFUSE(h); err != nil {
 		return err
 	}
-	if err := writeIfChanged(h.path(unitPath), systemdUnit(binaryPath, dataDir, uid), fileMode); err != nil {
+	if err := h.ownPrograms(binaryPath, helper, func() error {
+		if err := h.installHelper(ctx, Account, helper); err != nil {
+			return err
+		}
+		return writeIfChanged(h.path(unitPath), systemdUnit(binaryPath, dataDir, uid), fileMode)
+	}); err != nil {
 		return err
 	}
 	// Also when the unit was right already: an install that was cut short may
@@ -104,20 +107,35 @@ func (h Host) serviceBinary(context.Context) (string, error) {
 	return runs[0], nil
 }
 
-// runInstall runs homestead install in a unit of its own, updateUnit, and
-// waits for it. The daemon's unit has systemd's default KillMode, so
-// restarting it kills all that runs in it: homestead-fix, which the daemon
-// runs, and the systemd-run that waits. The install, a child of systemd's in
-// another unit, goes on. A second one at once fails, as the unit is there.
-// What the install prints is in the journal. Its PATH is the helper's own,
-// without systemd's /usr/local/sbin and /usr/local/bin.
-func (h Host) runInstall(ctx context.Context) ([]byte, error) {
-	out, err := h.Run(ctx, "systemd-run", "--quiet", "--wait", "--collect", "--no-ask-password",
-		"--unit="+updateUnit, "--setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin", installedBinary, "install")
+// runInstall runs the homestead at program, with args, in a unit of its own,
+// updateUnit, and waits for it. The daemon's unit has systemd's default
+// KillMode, so restarting it kills all that runs in it: homestead-fix, which
+// the daemon runs, and the systemd-run that waits. The install, a child of
+// systemd's in another unit, goes on. Nor can the account hold it up there:
+// homestead-fix runs in a control group that whoever started it may own, and
+// freeze. What the install prints is in the journal. Its PATH is the helper's
+// own, without systemd's /usr/local/sbin and /usr/local/bin.
+func (h Host) runInstall(ctx context.Context, program string, args ...string) ([]byte, error) {
+	out, err := h.Run(ctx, "systemd-run", append([]string{"--quiet", "--wait", "--collect", "--no-ask-password",
+		"--unit=" + updateUnit, "--setenv=PATH=/usr/sbin:/usr/bin:/sbin:/bin", program}, args...)...)
 	if err != nil {
 		err = fmt.Errorf("see journalctl -u %s: %w", updateUnit, err)
 	}
 	return out, err
+}
+
+// installRuns reports whether an install that runInstall started runs still:
+// it outlives the homestead-fix that started it.
+func (h Host) installRuns(ctx context.Context) (bool, error) {
+	out, err := h.Run(ctx, "systemctl", "is-active", updateUnit+".service")
+	switch state := strings.TrimSpace(string(out)); state {
+	case "inactive", "failed", "unknown":
+		return false, nil
+	case "active", "activating", "deactivating", "reloading":
+		return true, nil
+	default:
+		return false, fmt.Errorf("service: systemctl is-active %s: %q, %w", updateUnit, state, err)
+	}
 }
 
 // allowOtherFUSE adds the line user_allow_other to /etc/fuse.conf, unless

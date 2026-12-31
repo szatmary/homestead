@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/szatmary/homestead/internal/release"
+	"github.com/szatmary/homestead/internal/rootfolder"
 	"github.com/szatmary/homestead/internal/service"
 )
 
@@ -37,10 +38,13 @@ type updated struct {
 	commands []string
 	runs     string // the program that the service runs
 	// before is called before each command, with its name.
-	before func(name string)
-	fails  string // the name of the command that fails
-	failAt int    // the number of the command that fails, from 1
-	ran    int
+	before     func(name string)
+	fails      string // the name of the command that fails, without its folder
+	failAt     int    // the number of the command that fails, from 1
+	ran        int
+	brokenPut  bool // the new homestead install fails once it has put the programs in place
+	installing int  // how often Installing was called
+	installs   int  // how often the new homestead put its programs in place
 }
 
 func newUpdated(t *testing.T) *updated {
@@ -52,25 +56,30 @@ func newUpdated(t *testing.T) *updated {
 	dir := t.TempDir()
 	u := &updated{t: t, key: key, stage: release.StageDir(filepath.Join(dir, "data")), runs: "/usr/local/bin/homestead", before: func(string) {}}
 	u.Update = Update{
-		DataDir: filepath.Join(dir, "data"),
-		Folder:  Folder{Dir: filepath.Join(dir, "homestead-fix"), Owner: uint32(os.Getuid())},
-		System:  thisSystem,
-		Version: "v0.1.0",
-		Verify:  release.Keys{key.PublicKey()}.Verify,
-		ProgramVersion: func(path string) (string, error) {
+		DataDir:    filepath.Join(dir, "data"),
+		Folder:     rootfolder.Folder{Dir: filepath.Join(dir, "homestead-fix"), Owner: uint32(os.Getuid())},
+		System:     thisSystem,
+		Verify:     release.Keys{key.PublicKey()}.Verify,
+		Installing: func() error { u.installing++; return nil },
+		Host: service.Host{Root: filepath.Join(dir, "root"), Run: u.run, Out: &u.out, Version: "v0.1.0", ProgramVersion: func(path string) (string, error) {
 			text, err := os.ReadFile(path)
-			_, version, _ := strings.Cut(string(text), " ")
-			return version, err
-		},
-		Host: service.Host{Root: filepath.Join(dir, "root"), Run: u.run, Out: &u.out},
+			if err != nil {
+				return "", err
+			}
+			_, version, ok := strings.Cut(string(text), " ")
+			if !ok {
+				return "", errors.New("not a program")
+			}
+			return version, nil
+		}},
 	}
-	for _, d := range []string{"usr/local/bin", "etc/systemd/system", "Library/LaunchDaemons"} {
+	for _, d := range []string{"usr/local/bin", "etc/systemd/system", "Library/LaunchDaemons", filepath.Dir(rootfolder.Path), filepath.Dir(service.HelperPath)} {
 		if err := os.MkdirAll(filepath.Join(u.Host.Root, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, d := range []string{"", "usr", "usr/local", "usr/local/bin"} {
-		chmod(t, filepath.Join(u.Host.Root, d), 0o755)
+	for d := filepath.Join(u.Host.Root, "usr/local/bin"); d != filepath.Clean(os.TempDir()); d = filepath.Dir(d) {
+		chmod(t, d, 0o755)
 	}
 	if err := os.MkdirAll(u.stage, 0o700); err != nil {
 		t.Fatal(err)
@@ -104,15 +113,33 @@ func (u *updated) write(path, text string) {
 	}
 }
 
-// run is the machine's Run: install copies a file under the root, and plutil
-// answers what the service runs.
-func (u *updated) run(_ context.Context, name string, args ...string) ([]byte, error) {
+// newInstall is the name, without its folder, of the command that has the new
+// homestead install itself.
+var newInstall = map[string]string{"linux": "systemd-run", "darwin": "homestead"}[runtime.GOOS]
+
+// run is the machine's Run: install copies a file under the root, plutil
+// answers what the service runs, no earlier update's unit is there, and the new
+// homestead puts its programs in place.
+func (u *updated) run(_ context.Context, path string, args ...string) ([]byte, error) {
+	name := filepath.Base(path)
 	u.before(name)
 	u.commands = append(u.commands, strings.Join(append([]string{name}, args...), " "))
 	if u.ran++; name == u.fails || u.ran == u.failAt {
 		return []byte("it broke\n"), errors.New("exit status 1")
 	}
 	switch name {
+	case newInstall:
+		command := append([]string{path}, args...)
+		put := slices.Index(command, "--put")
+		if err := u.put(filepath.Dir(filepath.Join(u.Host.Root, command[put-2])), command[put+2]); err != nil {
+			return []byte(err.Error()), errors.New("exit status 1")
+		}
+		u.installs++
+		if u.brokenPut {
+			return []byte("it broke\n"), errors.New("exit status 1")
+		}
+	case "systemctl":
+		return []byte("inactive\n"), errors.New("exit status 3")
 	case "plutil":
 		return []byte(u.runs + "\n"), nil
 	case "install":
@@ -123,6 +150,17 @@ func (u *updated) run(_ context.Context, name string, args ...string) ([]byte, e
 		return nil, os.WriteFile(filepath.Join(u.Host.Root, args[7]), text, 0o755)
 	}
 	return nil, nil
+}
+
+// put has the homestead in the folder dir put the programs there in place.
+func (u *updated) put(dir, notOlderThan string) error {
+	h := u.Host
+	version, err := h.ProgramVersion(filepath.Join(dir, "homestead"))
+	if err != nil {
+		return err
+	}
+	h.Version = version
+	return h.PutPrograms(dir, notOlderThan)
 }
 
 // archive returns the archive of version for this system.
@@ -181,6 +219,9 @@ func (u *updated) install() error {
 	if _, err := os.Lstat(filepath.Join(u.Folder.Dir, copiesName)); !errors.Is(err, os.ErrNotExist) {
 		u.t.Errorf("the copies are left: %v", err)
 	}
+	if list, err := os.ReadDir(filepath.Join(u.Host.Root, "usr/local/bin")); err != nil || slices.ContainsFunc(list, os.DirEntry.IsDir) {
+		u.t.Errorf("/usr/local/bin holds %v, %v", list, err)
+	}
 	return err
 }
 
@@ -194,10 +235,8 @@ func (u *updated) has(version string) {
 	}
 }
 
-// restarted reports whether homestead install ran.
-func (u *updated) restarted() bool {
-	return slices.ContainsFunc(u.commands, func(c string) bool { return strings.HasSuffix(c, "/usr/local/bin/homestead install") })
-}
+// restarted reports whether the new homestead put its programs in place.
+func (u *updated) restarted() bool { return u.installs > 0 }
 
 // refused fails the test unless installing fails with an error that holds
 // want, and changes nothing.
@@ -216,8 +255,10 @@ func TestInstallStaged(t *testing.T) {
 	u := newUpdated(t)
 	u.stageRelease("v0.2.0", "v0.2.0")
 	u.before = func(name string) {
-		if name == "systemd-run" || strings.HasSuffix(name, "/homestead") {
-			u.has("v0.2.0")
+		if name == newInstall {
+			if u.installing != 1 {
+				t.Errorf("Installing was called %d times", u.installing)
+			}
 			if _, err := os.Lstat(filepath.Join(u.Folder.Dir, copiesName)); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("the copies are there as homestead install runs, which may end this program: %v", err)
 			}
@@ -229,9 +270,6 @@ func TestInstallStaged(t *testing.T) {
 	u.has("v0.2.0")
 	if !u.restarted() {
 		t.Errorf("homestead install didn't run: %q", u.commands)
-	}
-	if list, err := os.ReadDir(filepath.Join(u.Host.Root, "usr/local/bin")); err != nil || len(list) != len(release.Programs(thisSystem)) {
-		t.Errorf("/usr/local/bin holds %v, %v", list, err)
 	}
 }
 
@@ -290,7 +328,6 @@ func TestInstallStagedAfterAFailureAtEachStep(t *testing.T) {
 			if staged, err := InstallStaged(context.Background(), u.Update); staged || err != nil {
 				t.Errorf("after homestead install ran: staged %v, %v", staged, err)
 			}
-			u.Version = "v0.2.0" // it may have failed once the helper was replaced
 		}
 		u.commands = nil
 		u.stageRelease("v0.2.0", "v0.2.0")
@@ -300,6 +337,49 @@ func TestInstallStagedAfterAFailureAtEachStep(t *testing.T) {
 		u.has("v0.2.0")
 		if !u.restarted() {
 			t.Errorf("after step %d failed, homestead install didn't run: %q", step+1, u.commands)
+		}
+	}
+}
+
+// An install that fails once its programs are in place, as the service can't be
+// restarted, is finished by the next, whichever helper it left.
+func TestInstallStagedAfterOneThatPutItsPrograms(t *testing.T) {
+	for _, helper := range []string{"v0.1.0", "v0.2.0"} {
+		u := newUpdated(t)
+		u.brokenPut = true
+		u.stageRelease("v0.2.0", "v0.2.0")
+		if err := u.install(); err == nil || !strings.Contains(err.Error(), "it broke") {
+			t.Fatalf("a homestead install that fails: %v", err)
+		}
+		u.has("v0.2.0")
+		u.brokenPut, u.Host.Version, u.installs = false, helper, 0
+		u.stageRelease("v0.2.0", "v0.2.0")
+		if err := u.install(); err != nil || !u.restarted() {
+			t.Errorf("the next, by the helper %s: %v", helper, err)
+		}
+	}
+}
+
+// Programs that a power cut damaged don't stop an update, which replaces them.
+// The helper's own release is known, so an older one is refused still.
+func TestInstallStagedReplacesDamagedPrograms(t *testing.T) {
+	for name, damaged := range map[string][]string{"one": {"homestead"}, "all": release.Programs(thisSystem)} {
+		u := newUpdated(t)
+		for _, p := range damaged {
+			u.write(u.program(p), "damaged")
+		}
+		u.write(filepath.Join(u.Host.Root, service.HelperPath), "damaged")
+		u.stageRelease("v0.0.9", "v0.0.9")
+		if err := u.install(); err == nil || !strings.Contains(err.Error(), "v0.0.9 is older than v0.1.0") {
+			t.Errorf("%s damaged, an older release: %v", name, err)
+		}
+		u.stageRelease("v0.1.0", "v0.1.0")
+		if err := u.install(); err != nil {
+			t.Errorf("%s damaged: %v", name, err)
+		}
+		u.has("v0.1.0")
+		if !strings.Contains(u.out.String(), "The version of /usr/local/bin/homestead can't be read, so it isn't compared") {
+			t.Errorf("%s damaged: it said %q", name, u.out.String())
 		}
 	}
 }
@@ -318,7 +398,7 @@ func TestInstallStagedFinishesOneCutShort(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			u := newUpdated(t)
-			u.Version = tc.own
+			u.Host.Version = tc.own
 			for _, p := range release.Programs(thisSystem) {
 				if text, ok := tc.bin[p]; ok {
 					u.write(u.program(p), text)
@@ -381,7 +461,7 @@ func TestInstallStagedRefuses(t *testing.T) {
 		"no key built in":                    {func(t *testing.T, u *updated) { u.Verify = release.Keys(nil).Verify }, "no release key"},
 		"an older release":                   {func(t *testing.T, u *updated) { u.stageRelease("v0.0.9", "v0.0.9") }, "v0.0.9 is older than v0.1.0"},
 		"an older pre-release":               {func(t *testing.T, u *updated) { u.stageRelease("v0.1.0-rc1", "v0.1.0-rc1") }, "v0.1.0-rc1 is older than v0.1.0"},
-		"a version of its own it can't read": {func(t *testing.T, u *updated) { u.Version = "(devel)" }, `can't read the version "(devel)"`},
+		"a version of its own it can't read": {func(t *testing.T, u *updated) { u.Host.Version = "(devel)" }, `can't read the version "(devel)"`},
 		"a changed archive":                  {func(t *testing.T, u *updated) { flip(t, u.stagedArchive()) }, "damaged"},
 		"no archive":                         {func(t *testing.T, u *updated) { remove(t, u.stagedArchive()) }, "is missing"},
 		"a short archive": {func(t *testing.T, u *updated) {
@@ -472,8 +552,8 @@ func TestInstallStagedReadsOnlyItsCopies(t *testing.T) {
 			}
 		}
 	}
-	version := u.ProgramVersion
-	u.ProgramVersion = func(path string) (string, error) {
+	version := u.Host.ProgramVersion
+	u.Host.ProgramVersion = func(path string) (string, error) {
 		if strings.HasPrefix(path, u.Folder.Dir) { // it is unpacked: the copies are made
 			swap()
 		}
@@ -558,19 +638,86 @@ func TestInstallStagedAlone(t *testing.T) {
 
 // A command that fails is the error, with what it printed.
 func TestInstallStagedSaysWhatFailed(t *testing.T) {
-	restart := "systemd-run"
-	if runtime.GOOS == "darwin" {
-		restart = "/usr/local/bin/homestead"
-	}
-	for _, name := range []string{"install", restart} {
+	for _, name := range []string{"install", newInstall} {
 		u := newUpdated(t)
 		u.stageRelease("v0.2.0", "v0.2.0")
 		u.fails = name
 		if err := u.install(); err == nil || !strings.Contains(err.Error(), "it broke") {
 			t.Errorf("with %s failing: %v", name, err)
 		}
-		if name == "install" {
-			u.has("v0.1.0")
-		}
+		u.has("v0.1.0")
+	}
+}
+
+// putByHand puts version in /usr/local/bin as install.sh does. It takes the
+// lock that everyone does, which the helper must not hold.
+func (u *updated) putByHand(version string) {
+	u.t.Helper()
+	dir, err := os.MkdirTemp(filepath.Join(u.Host.Root, "usr/local/bin"), ".homestead.")
+	if err != nil {
+		u.t.Fatal(err)
+	}
+	for _, p := range release.Programs(thisSystem) {
+		u.write(filepath.Join(dir, p), p+" "+version)
+	}
+	if err := u.put(dir, ""); err != nil {
+		u.t.Errorf("an install by hand: %v", err)
+	}
+}
+
+// Whoever holds the daemon's account can make each read of a staged file last
+// as long as they like, and stage the genuine release that is installed. A
+// newer one that a person installs meanwhile stays: whatever the helper waited
+// for, and up to its last command.
+func TestInstallStagedKeepsWhatWasInstalledMeanwhile(t *testing.T) {
+	for name, wait := range map[string]func(u *updated, installs func()){
+		"as it reads the manifest and its signature": func(u *updated, installs func()) {
+			verify := u.Verify
+			u.Verify = func(manifest, sig []byte) (release.Manifest, error) {
+				installs()
+				return verify(manifest, sig)
+			}
+		},
+		"as it reads the archive": func(u *updated, installs func()) {
+			version := u.Host.ProgramVersion
+			u.Host.ProgramVersion = func(path string) (string, error) {
+				if strings.HasPrefix(path, u.Folder.Dir) { // the archive is read, and this is its copy
+					installs()
+				}
+				return version(path)
+			}
+		},
+		"as it copies the programs": func(u *updated, installs func()) {
+			u.before = func(name string) {
+				if name == "install" {
+					installs()
+				}
+			}
+		},
+		"just before the new homestead runs": func(u *updated, installs func()) {
+			u.before = func(name string) {
+				if name == newInstall {
+					installs()
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := newUpdated(t)
+			u.stageRelease("v0.1.0", "v0.1.0")
+			installed := false
+			wait(u, func() {
+				if !installed {
+					installed = true
+					u.putByHand("v0.3.0")
+				}
+			})
+			if err := u.install(); err == nil || !strings.Contains(err.Error(), "v0.1.0 is older than v0.3.0") {
+				t.Errorf("InstallStaged = %v", err)
+			}
+			if u.has("v0.3.0"); !installed {
+				t.Error("nothing was installed meanwhile")
+			}
+		})
 	}
 }

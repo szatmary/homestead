@@ -53,11 +53,12 @@ type exitError interface {
 	ExitCode() int
 }
 
-// install sets up the _homestead account and its directories, and the fix
-// helper from helper, in the account's group, _homestead, its primary
-// group, boots the daemon out of launchd's system domain, writes the plist,
-// and loads it again, which starts the daemon (RunAtLoad): so every install
-// restarts it. launchd loads it at every boot.
+// install sets up the _homestead account and its directories. Then, under the
+// programs' lock, it writes the fix helper, from helper, in the account's
+// group, _homestead, its primary group, and the plist. It then boots the daemon
+// out of launchd's system domain, and loads it again, which starts the daemon
+// (RunAtLoad): so every install restarts it. launchd loads it at every boot. It
+// holds the lock for none of what it waits for.
 func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) error {
 	if err := ensureAccount(ctx, h, dataDir); err != nil {
 		return err
@@ -65,7 +66,12 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 	if err := h.makeDirs(ctx, macAccount, dataDir, logDir); err != nil {
 		return err
 	}
-	if err := h.installHelper(ctx, macAccount, helper); err != nil {
+	if err := h.ownPrograms(binaryPath, helper, func() error {
+		if err := h.installHelper(ctx, macAccount, helper); err != nil {
+			return err
+		}
+		return writeIfChanged(h.path(unitPath), launchdPlist(binaryPath, dataDir), fileMode)
+	}); err != nil {
 		return err
 	}
 	// A daemon that is not loaded, as at the first install, has nothing to
@@ -75,10 +81,16 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 			return err
 		}
 	}
-	if err := writeIfChanged(h.path(unitPath), launchdPlist(binaryPath, dataDir), fileMode); err != nil {
-		return err
+	err := h.run(ctx, "launchctl", "bootstrap", "system", unitPath)
+	if err == nil {
+		return nil
 	}
-	return h.run(ctx, "launchctl", "bootstrap", "system", unitPath)
+	// Another install at the same time may have loaded it since this one booted
+	// it out: it then runs the programs there now, as this one would have it.
+	if _, unknown := h.Run(ctx, "launchctl", "print", "system/"+label); unknown == nil {
+		return nil
+	}
+	return err
 }
 
 // serviceBinary returns the program that the plist runs, the first of its
@@ -91,14 +103,18 @@ func (h Host) serviceBinary(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// runInstall runs homestead install, and waits for it. When a job stops,
-// launchd kills what is left of the job's process group, and nothing else
-// (launchd.plist(5), AbandonProcessGroup). homestead-fix, which the daemon
+// runInstall runs the homestead at program, with args, and waits for it. When a
+// job stops, launchd kills what is left of the job's process group, and nothing
+// else (launchd.plist(5), AbandonProcessGroup). homestead-fix, which the daemon
 // runs, has left that group for a session of its own, so it and the install
 // go on as the install stops the daemon and starts it again.
-func (h Host) runInstall(ctx context.Context) ([]byte, error) {
-	return h.Run(ctx, installedBinary, "install")
+func (h Host) runInstall(ctx context.Context, program string, args ...string) ([]byte, error) {
+	return h.Run(ctx, program, args...)
 }
+
+// installRuns reports whether an install that runInstall started runs still. It
+// ends with the homestead-fix that started it, at the latest.
+func (h Host) installRuns(context.Context) (bool, error) { return false, nil }
 
 // bootout boots the daemon out of launchd's system domain, and waits until
 // launchd has removed it: it is still known to launchd for a while after

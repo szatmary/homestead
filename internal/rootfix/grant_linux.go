@@ -8,9 +8,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// RecordDir is root's own Folder, where Linux keeps a program's state.
-const RecordDir = "/var/lib/homestead-fix"
-
 // errNoMountID is the failure of a kernel that gives no mount ID, by which
 // the grant tells a bind mount in a network folder: Linux 5.8 or later
 // gives it.

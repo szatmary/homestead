@@ -16,6 +16,7 @@ import (
 	"github.com/szatmary/homestead/internal/devices"
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/rootfix"
+	"github.com/szatmary/homestead/internal/rootfolder"
 	"github.com/szatmary/homestead/internal/transport"
 )
 
@@ -27,7 +28,7 @@ import (
 // the machine. Both binaries run the tool with it: homestead, which adds its
 // Version, and homestead-fix, which runs homestead fix alone.
 func ProcessEnv(dialer transport.Dialer) Env {
-	record := rootfix.Record{Folder: rootfix.Folder{Dir: rootfix.RecordDir, Owner: 0}}
+	record := rootfix.Record{Folder: rootfolder.Folder{Dir: rootfolder.Path, Owner: 0}}
 	return Env{
 		DataDir:         nodefiles.DefaultDir(),
 		Sleep:           time.Sleep,

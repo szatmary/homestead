@@ -59,6 +59,8 @@ func TestNodeCommandsParseAsTheToolsDo(t *testing.T) {
 	}{
 		{args: []string{"daemon", "--bogus"}, exit: 2, stderr: "homestead: daemon: flag provided but not defined: -bogus\nusage:\n"},
 		{args: []string{"install", "extra"}, exit: 2, stderr: `homestead: install takes no argument "extra"` + "\nusage:\n"},
+		// The homestead-fix of every earlier release passes these flags.
+		{args: []string{"install", "--put", "--not-older-than", "v0.2.0", "extra"}, exit: 2, stderr: `homestead: install takes no argument "extra"` + "\nusage:\n"},
 		{args: []string{"uninstall", "extra"}, exit: 2, stderr: `homestead: uninstall takes no argument "extra"` + "\nusage:\n"},
 		{args: []string{"fix", "extra"}, exit: 2, stderr: `homestead: fix takes no argument "extra"` + "\nusage:\n"},
 		{args: []string{"fix", "--bogus"}, exit: 2, stderr: "homestead: fix: flag provided but not defined: -bogus\nusage:\n"},

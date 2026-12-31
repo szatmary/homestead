@@ -14,7 +14,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// limit is how long the helper's fix may run. The helper holds itself to
+// limit is how long the helper's fix may run, and how long an install of a
+// release may, from its own start (renew). The helper holds itself to
 // it: the daemon, which runs it, can't signal a process of root's. A
 // package value, which tests shorten.
 var limit = 10 * time.Minute
@@ -30,9 +31,11 @@ var errTooLong = errors.New("took longer than 10 minutes")
 // prints then (finish). No write holds mu, so output that blocks never
 // holds the kill up.
 type runner struct {
-	mu    sync.Mutex // guards group and over
+	mu    sync.Mutex // guards the fields below it
 	group int        // the process group of the command running; 0 for none
-	over  bool       // limit has passed
+	over  bool       // the deadline has passed
+	// deadline is when the run ends: limit after its start, or after renew.
+	deadline time.Time
 
 	out    sync.Mutex // held by each write
 	outErr error      // the first write that failed, under mu
@@ -43,36 +46,59 @@ type runner struct {
 // returns errTooLong at once, without waiting for fix, which may wait on
 // what never ends.
 func (r *runner) within(fix func() error) error {
+	if err := r.renew(); err != nil {
+		return err
+	}
 	done := make(chan error, 1)
 	go func() { done <- fix() }()
-	timer := time.NewTimer(limit)
-	defer timer.Stop()
-	select {
-	case err := <-done:
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if r.outErr != nil {
-			return errors.Join(err, fmt.Errorf("write its output: %w", r.outErr))
+	for left := limit; ; {
+		select {
+		case err := <-done:
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			if r.outErr != nil {
+				return errors.Join(err, fmt.Errorf("write its output: %w", r.outErr))
+			}
+			return err
+		case <-time.After(left):
+			var err error
+			if left, err = r.end(); left <= 0 {
+				return errors.Join(errTooLong, err)
+			}
 		}
-		return err
-	case <-timer.C:
-		return errors.Join(errTooLong, r.end())
 	}
 }
 
-// end ends the run: no command starts and nothing is written from now on,
-// and the command running is killed, with its whole process group.
-func (r *runner) end() error {
+// renew gives the run limit from now on, however long it has run: an install of
+// a release, which must not be killed between stopping the daemon and starting
+// it, begins with all of its time. Once the run has ended it returns errTooLong.
+func (r *runner) renew() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.over {
+		return errTooLong
+	}
+	r.deadline = time.Now().Add(limit)
+	return nil
+}
+
+// end ends the run, unless its deadline is still to come: then it returns the
+// time left. No command starts and nothing is written once the run has ended,
+// and the command running is killed, with its whole process group.
+func (r *runner) end() (left time.Duration, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if left := time.Until(r.deadline); left > 0 {
+		return left, nil
+	}
 	r.over = true
 	if r.group == 0 {
-		return nil
+		return 0, nil
 	}
 	if err := unix.Kill(-r.group, unix.SIGKILL); err != nil && err != unix.ESRCH {
-		return fmt.Errorf("kill the process group %d of the command that was running: %w", r.group, err)
+		return 0, fmt.Errorf("kill the process group %d of the command that was running: %w", r.group, err)
 	}
-	return nil
+	return 0, nil
 }
 
 // command runs the command that args is, with its output on out, in a

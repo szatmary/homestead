@@ -8,13 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/szatmary/homestead/internal/release"
+	"github.com/szatmary/homestead/internal/rootfolder"
 	"github.com/szatmary/homestead/internal/service"
 )
 
@@ -45,27 +45,34 @@ type Update struct {
 	// DataDir is the data directory of the node's daemon.
 	DataDir string
 	// Folder is root's own, which holds the copies.
-	Folder Folder
-	// System is this machine's, as OS-ARCH, and Version this program's
-	// release, which is installed.
-	System, Version string
-	// Verify is release.Verify, and ProgramVersion release.ProgramVersion.
-	// Tests, whose releases are signed with keys of their own and hold no real
-	// programs, pass their own.
-	Verify         func(manifest, sig []byte) (release.Manifest, error)
-	ProgramVersion func(path string) (string, error)
-	// Host is the machine, whose Out is told what was done.
+	Folder rootfolder.Folder
+	// System is this machine's, as OS-ARCH.
+	System string
+	// Verify is release.Verify, or, for tests, which sign with keys of their
+	// own, one that takes those.
+	Verify func(manifest, sig []byte) (release.Manifest, error)
+	// Installing is called just before the new release's homestead install
+	// runs.
+	Installing func() error
+	// Host is the machine. Its Version is this program's, which is installed.
 	Host service.Host
 }
 
-// InstallStaged installs the release that the node's daemon staged: it puts
-// the programs in place, and runs the new homestead install, which on Linux
-// ends this program as it restarts the daemon (service.InstallAgain). staged
-// is false if the stage folder holds no manifest, and then it does nothing.
-// It refuses a release that no built-in key signed, and one older than what is
-// installed. The release installed already is installed again: after an install
+// InstallStaged installs the release that the node's daemon staged: it has the
+// new homestead put the programs in place and install the service, which on
+// Linux ends this program as it restarts the daemon (service.InstallUpdate).
+// staged is false if the stage folder holds no manifest, and then it does
+// nothing. It refuses a release that no built-in key signed, and one older than
+// what is installed. The release installed already is installed again: after an install
 // that failed partway, the daemon that runs may still be the old one. One run
 // goes at a time.
+//
+// Whoever holds the daemon's account can make each read of a staged file last
+// as long as they like. So nothing that an install by hand waits for is locked
+// here, only updateLock; and as a newer release may have been installed
+// meanwhile, the new homestead, which reads nothing of the account's, compares
+// again as it puts the programs in place. The comparison here comes early, to
+// spare the work.
 //
 // Before homestead install runs, the manifest is removed from the stage
 // folder: the daemon that the install starts finds nothing staged, or it would
@@ -77,9 +84,9 @@ func InstallStaged(ctx context.Context, u Update) (staged bool, err error) {
 		return err != nil, err
 	}
 	defer func() { err = errors.Join(err, stage.Close()) }()
-	unlock, err := u.Folder.lock(updateLock, false)
+	unlock, err := u.Folder.Lock(updateLock, 0)
 	switch {
-	case errors.Is(err, errLocked):
+	case errors.Is(err, rootfolder.ErrLocked):
 		return true, errors.New("another update runs")
 	case err != nil:
 		return true, err
@@ -92,19 +99,11 @@ func InstallStaged(ctx context.Context, u Update) (staged bool, err error) {
 	if err := u.Host.CheckUpdatable(ctx); err != nil {
 		return true, err
 	}
-	if err := u.checkNotOlder(m); err != nil {
+	installed, err := u.Host.CheckNotOlder(m.Version, u.Host.Version)
+	if err != nil {
 		return true, err
 	}
-	if err := u.put(ctx, stage, m); err != nil {
-		return true, err
-	}
-	// The name is taken out of the folder that is open, whoever owns it. What
-	// is there by now is not what was read, and doesn't matter.
-	if err := unix.Unlinkat(int(stage.Fd()), release.ManifestName, 0); err != nil && !errors.Is(err, unix.ENOENT) {
-		return true, fmt.Errorf("remove %s: %w", release.ManifestName, err)
-	}
-	fmt.Fprintf(u.Host.Out, "Put Homestead %s in %s.\n", m.Version, service.BinDir)
-	return true, u.Host.InstallAgain(ctx)
+	return true, u.put(ctx, stage, m, installed)
 }
 
 // openStage opens the stage folder of the daemon whose data directory is
@@ -184,36 +183,11 @@ func (u Update) verify(stage *os.File) (release.Manifest, error) {
 	return u.Verify(manifest.Bytes(), sig.Bytes())
 }
 
-// checkNotOlder refuses the release of m if it is older than this program,
-// which homestead install put in place, or than a program in service.BinDir: an
-// install that was cut short leaves some of each release. A program that isn't
-// there is of no release.
-func (u Update) checkNotOlder(m release.Manifest) error {
-	installed := []string{u.Version}
-	for _, p := range release.Programs(u.System) {
-		switch v, err := u.ProgramVersion(filepath.Join(u.Host.Root, service.BinDir, p)); {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
-			return err
-		default:
-			installed = append(installed, v)
-		}
-	}
-	for _, v := range installed {
-		switch order, err := release.Compare(m.Version, v); {
-		case err != nil:
-			return err
-		case order < 0:
-			return fmt.Errorf("%s is older than %s, which is installed", m.Version, v)
-		}
-	}
-	return nil
-}
-
-// put puts the programs of the staged release, whose manifest is m, in
-// place, from copies that only root can reach, which it then removes. It
-// first removes those that a run cut short left.
-func (u Update) put(ctx context.Context, stage *os.File, m release.Manifest) (err error) {
+// put installs the staged release, whose manifest is m, from copies that only
+// root can reach, which it removes before the install runs. It first removes
+// those that a run cut short left. installed is the release that m's may not
+// be older than.
+func (u Update) put(ctx context.Context, stage *os.File, m release.Manifest, installed string) (err error) {
 	copies := filepath.Join(u.Folder.Dir, copiesName)
 	if err := os.RemoveAll(copies); err != nil {
 		return err
@@ -229,7 +203,19 @@ func (u Update) put(ctx context.Context, stage *os.File, m release.Manifest) (er
 	if err := u.unpack(copies, archive, m.Version); err != nil {
 		return err
 	}
-	return u.Host.PutPrograms(ctx, copies, release.Programs(u.System))
+	return u.Host.InstallUpdate(ctx, copies, installed, func() error {
+		// The install may end this program.
+		if err := os.RemoveAll(copies); err != nil {
+			return err
+		}
+		// The name is taken out of the folder that is open, whoever owns it.
+		// What is there by now is not what was read, and doesn't matter.
+		if err := unix.Unlinkat(int(stage.Fd()), release.ManifestName, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return fmt.Errorf("remove %s: %w", release.ManifestName, err)
+		}
+		fmt.Fprintf(u.Host.Out, "Installing Homestead %s.\n", m.Version)
+		return u.Installing()
+	})
 }
 
 // copyArchive copies the staged archive for this system to the folder copies,
@@ -269,7 +255,7 @@ func (u Update) unpack(copies, path, version string) (err error) {
 		return err
 	}
 	for _, p := range release.Programs(u.System) {
-		switch v, err := u.ProgramVersion(filepath.Join(copies, p)); {
+		switch v, err := u.Host.ProgramVersion(filepath.Join(copies, p)); {
 		case err != nil:
 			return err
 		case v != version:

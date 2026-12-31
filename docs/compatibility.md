@@ -91,6 +91,13 @@ to 2 must count such a worker as not connected (`membership.Peer.OutOfStep`).
 
 Never reuse or renumber a field, or change its type or its meaning.
 
+## The updater's command line
+
+As a node updates itself, the `homestead-fix` that is installed runs the new
+release's `homestead install --put --not-older-than VERSION`, from a folder in
+`/usr/local/bin`. So every later release must take those flags, and mean the
+same by them.
+
 ## What CI checks
 
 - `make breaking` compares `proto/` with the tag that

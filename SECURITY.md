@@ -383,6 +383,17 @@ environment variable or as a read-only file.
       checks and unpacks that copy. It follows no link.
     - It refuses a release older than the one installed. A daemon taken over
       can still choose any newer signed one, a pre-release included.
+    - The new release's own `homestead install` puts the programs in place. It
+      compares the versions again just before, under a lock that every
+      `homestead install` takes. So a helper that the daemon holds up can't put
+      an old release over one that a person installed meanwhile. Nothing of the
+      daemon's is read or waited for under that lock, so the daemon can't keep
+      a person from installing.
+      - Copying programs to `/usr/local/bin` by hand takes no lock, nor does
+        the installer of v0.1.0.
+    - It replaces a program whose version can't be read, as one that a power
+      cut damaged. The helper's own version still sets the oldest release it
+      takes.
     - It refuses a machine whose service runs a program outside
       `/usr/local/bin`, or where an account other than root can change that
       folder.

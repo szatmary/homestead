@@ -14,7 +14,8 @@
 // It exits 0 when everything was fixed or installed, or there was nothing to
 // do; any other result exits 1, with its reason on the last line of its
 // output, on stderr. Work that runs past limit, 10 minutes, it ends itself,
-// killing the command it runs (limit.go). On Linux, installing a release
+// killing the command it runs (limit.go); the install of a release gets as long
+// again, from its start. On Linux, installing a release
 // restarts the daemon, which ends the helper too.
 package main
 
@@ -32,6 +33,7 @@ import (
 	"github.com/szatmary/homestead/internal/nodefiles"
 	"github.com/szatmary/homestead/internal/release"
 	"github.com/szatmary/homestead/internal/rootfix"
+	"github.com/szatmary/homestead/internal/rootfolder"
 	"github.com/szatmary/homestead/internal/service"
 )
 
@@ -72,13 +74,12 @@ func installStaged(r *runner, out io.Writer) (bool, error) {
 		return false, err
 	}
 	return rootfix.InstallStaged(context.Background(), rootfix.Update{
-		DataDir:        nodefiles.DefaultDir(),
-		Folder:         rootfix.Folder{Dir: rootfix.RecordDir, Owner: 0},
-		System:         runtime.GOOS + "-" + runtime.GOARCH,
-		Version:        version,
-		Verify:         release.Verify,
-		ProgramVersion: release.ProgramVersion,
-		Host:           service.Host{Run: r.output, Out: out},
+		DataDir:    nodefiles.DefaultDir(),
+		Folder:     rootfolder.Folder{Dir: rootfolder.Path, Owner: 0},
+		System:     runtime.GOOS + "-" + runtime.GOARCH,
+		Verify:     release.Verify,
+		Installing: r.renew,
+		Host:       service.Host{Run: r.output, Out: out, Version: version, ProgramVersion: release.ProgramVersion},
 	})
 }
 
