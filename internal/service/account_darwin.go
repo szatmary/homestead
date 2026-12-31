@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -20,6 +21,10 @@ const (
 
 	// macShell is the account's shell: it cannot log in.
 	macShell = "/usr/bin/false"
+
+	// noRecord is dscl's exit status for an account that isn't there: 56,
+	// eDSRecordNotFound. Any other failure doesn't tell whether it is.
+	noRecord = 56
 )
 
 // dscl runs dscl on the local directory with args, and returns what it printed.
@@ -43,7 +48,12 @@ func (h Host) readAccount(ctx context.Context, attr string) (string, error) {
 // dataDir, unless it exists. An account of that name with a login shell is
 // not Install's, and is refused; so is one with another home, as on Linux.
 func ensureAccount(ctx context.Context, h Host, dataDir string) error {
-	if _, err := h.dscl(ctx, "-read", "/Users/"+macAccount, "UniqueID"); err == nil {
+	out, err := h.dscl(ctx, "-read", "/Users/"+macAccount, "UniqueID")
+	if err != nil {
+		if exit, ok := errors.AsType[exitError](err); !ok || exit.ExitCode() != noRecord {
+			return fmt.Errorf("service: look for the %s account: %w: %s", macAccount, err, strings.TrimSpace(out))
+		}
+	} else {
 		shell, err := h.readAccount(ctx, "UserShell")
 		if err != nil {
 			return err

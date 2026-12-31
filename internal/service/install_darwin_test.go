@@ -28,6 +28,7 @@ type fakeMac struct {
 	groups     map[string]int
 	loaded     bool  // whether launchd has the daemon loaded
 	bootoutErr error // what a bootout fails with, if not that the daemon is not loaded
+	failAt     int   // the number of the command that fails, from 1
 	known      int   // how many launchctl prints after a bootout still find the daemon
 }
 
@@ -57,6 +58,9 @@ func newFakeMac(t *testing.T) *fakeMac {
 
 func (f *fakeMac) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	f.commands = append(f.commands, strings.Join(append([]string{name}, args...), " "))
+	if len(f.commands) == f.failAt {
+		return []byte("it broke\n"), exitStatus(1)
+	}
 	if ok, err := runHelperCommand(f.Root, name, args); ok {
 		return nil, err
 	}
@@ -428,3 +432,32 @@ func TestUninstallOnAMacSaysWhatItLeaves(t *testing.T) {
 
 // installAgainCommand is the command InstallAgain runs.
 const installAgainCommand = "/usr/local/bin/homestead install"
+
+// An install that fails at any step makes no account again, and is finished
+// by the next, which leaves the daemon loaded, and so running.
+func TestInstallAfterAFailureAtEachStep(t *testing.T) {
+	installed := func(failAt int) *fakeMac {
+		f := newFakeMac(t)
+		f.users[macAccount] = macAccountLine
+		f.install(t)
+		f.commands, f.failAt = nil, failAt
+		return f
+	}
+	good := installed(0)
+	good.install(t)
+	for step, command := range good.commands {
+		f := installed(step + 1)
+		if err := Install(context.Background(), f.Host, f.binary, macDataDir); err == nil {
+			t.Errorf("Install with %q failing = nil", command)
+		}
+		if slices.ContainsFunc(f.commands, func(c string) bool { return strings.HasPrefix(c, "dscl . -create") }) {
+			t.Errorf("with %q failing, it made the account again: %q", command, f.commands)
+		}
+		f.commands, f.failAt = nil, 0
+		f.install(t)
+		if last := f.commands[len(f.commands)-1]; !f.loaded || !strings.HasPrefix(last, "launchctl bootstrap ") {
+			t.Errorf("after %q failed, the daemon is loaded: %v; the last command was %q", command, f.loaded, last)
+		}
+		checkHelperInstalled(t, f.Root, f.binary)
+	}
+}

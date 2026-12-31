@@ -81,7 +81,7 @@ stay, for example `/usr/local/bin/homestead`.
 
 `--data-dir DIR` replaces the default data directory in both. On Linux,
 install also turns on the account's linger (`loginctl enable-linger
-homestead`), and runs `systemctl daemon-reload` when the unit changed.
+homestead`), and runs `systemctl daemon-reload`.
 
 `sudo homestead uninstall` stops the service, keeps it from starting at
 boot, removes the service file, and (Linux) has systemd read its units

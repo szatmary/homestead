@@ -179,18 +179,25 @@ func (h Host) prepareHelperFolder(euid int) error {
 // never follows. The helper it replaces loses its setuid bit first
 // (clearSetuid): a hard link to it, which on a Mac any user may make to a
 // file they don't own, keeps no setuid copy of an old helper. A link at
-// HelperPath has nothing to clear: the rename replaces the link itself.
-// The source stays as it is, a plain binary.
+// HelperPath has nothing to clear: the rename replaces the link itself. If
+// the rename fails, the old helper gets back the mode it had, so that the
+// daemon can still run it to have the install tried again. The source stays
+// as it is, a plain binary.
 func (h Host) installHelper(ctx context.Context, group, source string) error {
 	next := filepath.Join(filepath.Dir(HelperPath), "."+helperName+".new")
 	if err := h.run(ctx, "install", "-o", "root", "-g", group, "-m", helperMode, source, next); err != nil {
 		return err
 	}
-	if err := h.clearSetuid(); err != nil && !errors.Is(err, errHelperLink) {
+	was, err := h.clearSetuid()
+	if err != nil && !errors.Is(err, errHelperLink) {
 		return err
 	}
 	if err := os.Rename(h.path(next), h.path(HelperPath)); err != nil {
-		return fmt.Errorf("service: put %s in place: %w", HelperPath, err)
+		err = fmt.Errorf("service: put %s in place: %w", HelperPath, err)
+		if was != 0 {
+			err = errors.Join(err, os.Chmod(h.path(HelperPath), was))
+		}
+		return err
 	}
 	return nil
 }
@@ -205,7 +212,7 @@ func Uninstall(ctx context.Context, h Host) error { return uninstall(ctx, h) }
 // Uninstall leaves, as it leaves the binaries (clearSetuid). A link there
 // is an error, and is left as it is; no helper is nothing to clear.
 func (h Host) clearHelper() error {
-	err := h.clearSetuid()
+	_, err := h.clearSetuid()
 	if errors.Is(err, errHelperLink) {
 		return fmt.Errorf("service: %s is a symbolic link, which uninstall doesn't follow: remove it", HelperPath)
 	}
@@ -216,30 +223,31 @@ func (h Host) clearHelper() error {
 var errHelperLink = errors.New("a symbolic link")
 
 // clearSetuid gives the fix helper at HelperPath clearedMode, no setuid
-// bit, through the file it opens without following a symbolic link. A link
-// there is errHelperLink, and is left as it is; no helper is nothing to
-// clear.
-func (h Host) clearSetuid() (err error) {
+// bit, through the file it opens without following a symbolic link, and
+// returns the mode it had. A link there is errHelperLink, and is left as it
+// is; no helper is nothing to clear, and has the mode 0.
+func (h Host) clearSetuid() (was fs.FileMode, err error) {
 	f, err := os.OpenFile(h.path(HelperPath), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil
+		return 0, nil
 	case errors.Is(err, syscall.ELOOP):
-		return errHelperLink
+		return 0, errHelperLink
 	case err != nil:
-		return fmt.Errorf("service: open %s: %w", HelperPath, err)
+		return 0, fmt.Errorf("service: open %s: %w", HelperPath, err)
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
-	switch info, err := f.Stat(); {
+	info, err := f.Stat()
+	switch {
 	case err != nil:
-		return fmt.Errorf("service: check %s: %w", HelperPath, err)
+		return 0, fmt.Errorf("service: check %s: %w", HelperPath, err)
 	case !info.Mode().IsRegular():
-		return fmt.Errorf("service: %s is not a file: remove it", HelperPath)
+		return 0, fmt.Errorf("service: %s is not a file: remove it", HelperPath)
 	}
 	if err := f.Chmod(clearedMode); err != nil {
-		return fmt.Errorf("service: take the setuid bit off %s: %w", HelperPath, err)
+		return 0, fmt.Errorf("service: take the setuid bit off %s: %w", HelperPath, err)
 	}
-	return nil
+	return info.Mode(), nil
 }
 
 // checkHome refuses an existing account whose home is not dataDir: Install
@@ -288,18 +296,18 @@ func (h Host) makeDirs(ctx context.Context, account string, dirs ...string) erro
 }
 
 // writeIfChanged writes text to the file path, with mode, unless the file
-// holds text already, and says whether it wrote.
-func writeIfChanged(path, text string, mode os.FileMode) (bool, error) {
+// holds text already.
+func writeIfChanged(path, text string, mode os.FileMode) error {
 	switch old, err := os.ReadFile(path); {
 	case err == nil && string(old) == text:
-		return false, nil
+		return nil
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return false, fmt.Errorf("service: read %s: %w", path, err)
+		return fmt.Errorf("service: read %s: %w", path, err)
 	}
 	if err := os.WriteFile(path, []byte(text), mode); err != nil {
-		return false, fmt.Errorf("service: write %s: %w", path, err)
+		return fmt.Errorf("service: write %s: %w", path, err)
 	}
-	return true, nil
+	return nil
 }
 
 // removeFile removes the service's file at path.

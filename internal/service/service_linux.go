@@ -70,14 +70,13 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 	if err := allowOtherFUSE(h); err != nil {
 		return err
 	}
-	changed, err := writeIfChanged(h.path(unitPath), systemdUnit(binaryPath, dataDir, uid), fileMode)
-	if err != nil {
+	if err := writeIfChanged(h.path(unitPath), systemdUnit(binaryPath, dataDir, uid), fileMode); err != nil {
 		return err
 	}
-	if changed {
-		if err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
-			return err
-		}
+	// Also when the unit was right already: an install that was cut short may
+	// have written it, and systemd not read it.
+	if err := h.run(ctx, "systemctl", "daemon-reload"); err != nil {
+		return err
 	}
 	if err := h.run(ctx, "systemctl", "enable", unitName); err != nil {
 		return err
@@ -139,8 +138,7 @@ func allowOtherFUSE(h Host) error {
 	if text != "" && !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
-	_, err = writeIfChanged(path, text+"user_allow_other\n", fileMode)
-	return err
+	return writeIfChanged(path, text+"user_allow_other\n", fileMode)
 }
 
 // awaitManager waits until the account's systemd user manager runs, which

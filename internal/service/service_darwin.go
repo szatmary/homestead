@@ -75,7 +75,7 @@ func install(ctx context.Context, h Host, binaryPath, helper, dataDir string) er
 			return err
 		}
 	}
-	if _, err := writeIfChanged(h.path(unitPath), launchdPlist(binaryPath, dataDir), fileMode); err != nil {
+	if err := writeIfChanged(h.path(unitPath), launchdPlist(binaryPath, dataDir), fileMode); err != nil {
 		return err
 	}
 	return h.run(ctx, "launchctl", "bootstrap", "system", unitPath)

@@ -361,6 +361,26 @@ func TestInstallHelperClearsTheOldOne(t *testing.T) {
 	}
 }
 
+// A new helper that can't be put in place leaves the old one as it was,
+// setuid, so that the daemon can have the install tried again; and one that
+// uninstall cleared stays cleared.
+func TestInstallHelperKeepsTheOldOneIfItFails(t *testing.T) {
+	for _, mode := range []fs.FileMode{fs.ModeSetuid | 0o750, clearedMode} {
+		// An install that writes nothing, so that the rename finds no file.
+		h := Host{Root: t.TempDir(), Run: func(context.Context, string, ...string) ([]byte, error) { return nil, nil }}
+		path := h.path(HelperPath)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte("old helper\n"), 0o600), os.Chmod(path, mode)); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.installHelper(context.Background(), "homestead", "/usr/local/bin/homestead-fix"); err == nil {
+			t.Error("installHelper with no new helper to put in place = nil")
+		}
+		if info, err := os.Lstat(path); err != nil || info.Mode() != mode {
+			t.Errorf("the old helper: %v, want mode %v", err, mode)
+		}
+	}
+}
+
 // Uninstall takes the setuid bit off the helper it leaves, through the
 // file it opens without following a symbolic link: a link there is an
 // error that names the path, and its target keeps its mode. No helper is

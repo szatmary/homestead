@@ -23,6 +23,7 @@ type fakeHost struct {
 	commands []string
 	out      bytes.Buffer
 	notYet   int // is-active answers inactive this many times
+	failAt   int // the number of the command that fails, from 1
 }
 
 func newFakeHost(t *testing.T, passwd string) *fakeHost {
@@ -78,6 +79,9 @@ func (f *fakeHost) read(path string) string {
 // systemctl answers is-active.
 func (f *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, error) {
 	f.commands = append(f.commands, strings.Join(append([]string{name}, args...), " "))
+	if len(f.commands) == f.failAt {
+		return nil, errors.New("exit status 1")
+	}
 	if ok, err := runHelperCommand(f.Root, name, args); ok {
 		return nil, err
 	}
@@ -175,8 +179,8 @@ func TestInstallOnAFreshMachine(t *testing.T) {
 }
 
 // Running install again is how a node takes a new binary: it makes nothing
-// again, copies the fix helper again, with its owner, group and mode,
-// reloads systemd only if the unit changed, and always restarts.
+// again, copies the fix helper again, with its owner, group and mode, and
+// always has systemd read its units, and restarts.
 func TestInstallTwice(t *testing.T) {
 	f := newFakeHost(t, "")
 	binary := binaryIn(t)
@@ -190,6 +194,7 @@ func TestInstallTwice(t *testing.T) {
 		helperCommand("homestead", helperOf(binary)),
 		"loginctl enable-linger homestead",
 		"systemctl is-active user@999.service",
+		"systemctl daemon-reload",
 		"systemctl enable homestead.service",
 		"systemctl restart homestead.service",
 	}
@@ -403,5 +408,41 @@ func TestCheckUpdatableWantsOneExecStart(t *testing.T) {
 		if err := h.CheckUpdatable(context.Background()); err == nil || !strings.Contains(err.Error(), "ExecStart lines, not one") {
 			t.Errorf("CheckUpdatable with the unit %q = %v", text, err)
 		}
+	}
+}
+
+// An install that fails at any step is finished by the next: systemd has read
+// the new unit, and restarts the service. The one step whose failure is no
+// error is a question asked again, of whether the user manager runs.
+func TestInstallAfterAFailureAtEachStep(t *testing.T) {
+	old, now := binaryIn(t), binaryIn(t)
+	installed := func(failAt int) *fakeHost {
+		f := newFakeHost(t, "")
+		if err := Install(context.Background(), f.Host, old, dataDir); err != nil {
+			t.Fatal(err)
+		}
+		f.commands, f.failAt = nil, failAt
+		return f
+	}
+	good := installed(0)
+	if err := Install(context.Background(), good.Host, now, dataDir); err != nil {
+		t.Fatal(err)
+	}
+	for step, command := range good.commands {
+		f := installed(step + 1)
+		if err := Install(context.Background(), f.Host, now, dataDir); err == nil && !strings.HasPrefix(command, "systemctl is-active") {
+			t.Errorf("Install with %q failing = nil", command)
+		}
+		f.commands, f.failAt = nil, 0
+		if err := Install(context.Background(), f.Host, now, dataDir); err != nil {
+			t.Errorf("Install after %q failed: %v", command, err)
+		}
+		if want := []string{"systemctl daemon-reload", "systemctl enable homestead.service", "systemctl restart homestead.service"}; !slices.Equal(f.commands[len(f.commands)-3:], want) {
+			t.Errorf("Install after %q failed ended with %q, want %q", command, f.commands[len(f.commands)-3:], want)
+		}
+		if !strings.Contains(f.read(unitPath), "ExecStart="+now+" ") {
+			t.Errorf("after %q failed, the unit is\n%s", command, f.read(unitPath))
+		}
+		checkHelperInstalled(t, f.Root, now)
 	}
 }
