@@ -152,9 +152,9 @@ func (c *Core) updateNode(id uuid.UUID, change nodeUpdate) error {
 // and of two versions of a record a merge keeps the later, whole. Stamped as
 // UpdateNode's, this write would undo the rename or the priority that the
 // other leader wrote, and this node hasn't heard of. So it is stamped right
-// after the record it changes (store.Amend), and loses to any other change of
-// that record. If this node's store has just taken one in, that is
-// store.ErrSuperseded.
+// after the record it changes (store.Amend), and loses to another change of
+// that record, but for the rare ones that hlc.Clock.After names. If this
+// node's store has just taken one in, that is store.ErrSuperseded.
 func (c *Core) amendNode(id uuid.UUID, change nodeUpdate) error {
 	_, err := c.requireMember("amendNode").writeWith(func(h *holding) ([]store.Record, error) {
 		// The stamp is read first: a record that a merge brings between the

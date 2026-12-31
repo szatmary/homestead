@@ -87,7 +87,7 @@ const (
 // SecretValue on a node that holds a store: a worker holds none. So is
 // SecretValue, which reads a value from the KV, and whose error is a Connect
 // error with the code and words the caller is to see.
-// UpdateNode, the one way a node record is written, refuses a node that does
+// UpdateNode, the one way the Server writes a node record, refuses a node that does
 // not lead, naming the leader (daemon.ErrNotLeader, daemon.ErrNoLeader),
 // before it reads anything.
 // RemoveNode refuses a node whose record is REMOVED already with an error

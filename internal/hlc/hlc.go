@@ -72,9 +72,11 @@ func (c *Clock) Now() Stamp {
 
 // After issues the stamp that comes right after s, a stamp issued or observed,
 // however long ago: any stamp that Now has issued since at a later wall time,
-// on any node, is later. It is for a write that must lose to every other
-// change of the record stamped s. Stamps that Now issues from here are later
-// than it.
+// on any node, is later. It is for a write that is to give way to another
+// change of the record stamped s. It may not give way to one made in the same
+// millisecond as s, or on a node whose wall clock hadn't reached s's yet: the
+// counter, and then the node ID, decide between those two. Stamps that Now
+// issues from here are later than it.
 func (c *Clock) After(s Stamp) Stamp {
 	c.mu.Lock()
 	defer c.mu.Unlock()

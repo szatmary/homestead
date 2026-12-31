@@ -76,12 +76,11 @@ func (c *Core) keepLevel(s *store.Store) error {
 
 // recordReleases writes, to the node record of each APPROVED member that is
 // connected, and of this node, the version and the data level it reports, if
-// the record holds others. It undoes no other change of the record, whichever
-// leader made it (amendNode). A member that is not connected keeps those it last
-// reported.
+// the record holds others. The write gives way to a change of the record that
+// another leader made (amendNode). A member that is not connected keeps those it
+// last reported.
 func (c *Core) recordReleases(s *store.Store) error {
-	reported := c.table.Releases()
-	reported[c.id.ID] = membership.Release{Version: c.cfg.Version, DataLevel: c.cfg.DataLevel}
+	reported := c.reportedReleases()
 	nodes, err := records.Nodes(s)
 	if err != nil {
 		return err
@@ -113,9 +112,19 @@ func (c *Core) recordReleases(s *store.Store) error {
 	return nil
 }
 
+// reportedReleases returns the release that each connected node reports, and
+// this node's own.
+func (c *Core) reportedReleases() map[uuid.UUID]membership.Release {
+	reported := c.table.Releases()
+	reported[c.id.ID] = membership.Release{Version: c.cfg.Version, DataLevel: c.cfg.DataLevel}
+	return reported
+}
+
 // raiseLevel raises the cluster's data level to the lowest that its APPROVED
-// members last reported (records.LowestLevel), if that is above it. It never
-// lowers it.
+// members last reported, if that is above it. It never lowers it. Of a member
+// that is connected, the level it reports now counts beside its record's
+// (records.LowestLevel): a merge may have brought an older version of the
+// record since recordReleases.
 func (c *Core) raiseLevel() error {
 	var lowest uint32
 	stamps, err := c.WriteRecords(func(s *store.Store) ([]store.Record, error) {
@@ -126,6 +135,16 @@ func (c *Core) raiseLevel() error {
 		nodes, err := records.Nodes(s)
 		if err != nil {
 			return nil, err
+		}
+		reported := c.reportedReleases()
+		for _, n := range nodes {
+			id, err := uuid.Parse(n.GetId())
+			if err != nil {
+				return nil, fmt.Errorf("the node record of %q: %w", n.GetId(), err)
+			}
+			if r, known := reported[id]; known {
+				n.DataLevel = min(n.GetDataLevel(), r.DataLevel)
+			}
 		}
 		if lowest = records.LowestLevel(nodes); lowest <= level {
 			return nil, nil

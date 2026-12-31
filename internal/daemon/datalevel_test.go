@@ -134,6 +134,42 @@ func TestLeaderRaisesTheDataLevel(t *testing.T) {
 	}
 }
 
+// A member that reports a lower level than its record holds keeps the cluster's
+// level down: a merge can bring back the level it had before it was set back to
+// an older release, just as the leader is about to raise the cluster's.
+func TestReportedLevelHoldsTheClustersBack(t *testing.T) {
+	fake := clock.NewFake(start)
+	core, _ := bootstrapped(t, fake)
+	peer := approve(t, core, pb.NodeState_NODE_STATE_APPROVED)
+	for _, id := range []uuid.UUID{core.ID(), peer.ID} {
+		if err := core.UpdateNode(id, func(rec *pb.NodeRecord) (*pb.NodeRecord, error) {
+			rec.DataLevel = 1
+			return rec, nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raised := func() uint32 {
+		t.Helper()
+		if err := core.raiseLevel(); err != nil {
+			t.Fatal(err)
+		}
+		level, err := records.ClusterLevel(core.Store())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return level
+	}
+	reports(t, core, fake, peer.ID, 0)
+	if level := raised(); level != 0 {
+		t.Fatalf("the cluster is at level %d while a member reports 0, want 0", level)
+	}
+	reports(t, core, fake, peer.ID, 1)
+	if level := raised(); level != 1 {
+		t.Errorf("the cluster is at level %d once every member reports 1, want 1", level)
+	}
+}
+
 // While an update runs, a member on an older release is what it is there for, and
 // a note. One that stopped is a failure, until every member is on its release.
 func TestDoctorOnAnUpdate(t *testing.T) {

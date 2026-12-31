@@ -496,7 +496,7 @@ func TestWriteRefusesARecordThatBreaksTheRules(t *testing.T) {
 				encode(t, &pb.KeyWrapRecord{DataKeyId: strings.Repeat("ab", records.DataKeyIDBytes), NodeId: id.String(), Wrapped: []byte("w")})),
 			"key-wrap ID",
 		},
-		// Only UpdateNode writes a node record, from the record the store
+		// Only UpdateNode and amendNode write a node record, from the record the store
 		// holds, so no change of it is lost.
 		{"a node record written by Write", write(nodeKey(id), encode(t, recordstest.Node(t, id, pb.NodeState_NODE_STATE_APPROVED, pb.Priority_PRIORITY_NORMAL))), errNodeRecord.Error()},
 		{"a node record deleted by Delete", func() error { return core.Delete(nodeKey(id)) }, errNodeRecord.Error()},

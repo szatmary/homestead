@@ -296,8 +296,9 @@ func (s *Store) WriteBatch(c *hlc.Clock, recs []Record) ([]Record, error) {
 
 // Amend writes r as WriteBatch does, but stamped right after base
 // (hlc.Clock.After), the stamp of the record that r was made from. So it loses
-// to any other change of that record, whether the store holds it already,
-// which is ErrSuperseded, or a peer does, and a merge brings it later.
+// to another change of that record, but for the rare ones that After names,
+// whether the store holds it already, which is ErrSuperseded, or a peer does,
+// and a merge brings it later.
 func (s *Store) Amend(c *hlc.Clock, base hlc.Stamp, r Record) (Record, error) {
 	r.Stamp = c.After(base)
 	stored, err := s.writeStamped([]Record{r})
