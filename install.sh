@@ -265,7 +265,7 @@ main() {
 	state=$(as_root "$bin" status | head -n 1)
 	case $state in
 	"This node: "*", a MEMBER")
-		say "This machine runs Homestead $release, and is in a cluster. Update the cluster's other machines too, with the same command: machines on different releases may not understand each other."
+		say "This machine runs Homestead $release, and is in a cluster. Update its other machines too: with the same command, or with homestead update, once every machine is past v0.1.1."
 		;;
 	"This node is UNINITIALIZED"*) enter_cluster ;;
 	*) fail "this machine is not ready to enter a cluster: $state" ;;
