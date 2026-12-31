@@ -87,6 +87,9 @@ to 2 must count such a worker as not connected (`membership.Peer.OutOfStep`).
   record again. The exception is the record of a removed node, which it refuses
   if it holds a field beyond those that removal keeps.
 - A new call, if its caller takes "unimplemented" for an answer.
+- A call that asks for more than an older release does, if its caller first
+  checks the cluster's level, and the level of the machine it calls. A build
+  for another CPU type does so (`records.CrossBuildLevel`).
 - Anything a node keeps to itself.
 
 Never reuse or renumber a field, or change its type or its meaning.

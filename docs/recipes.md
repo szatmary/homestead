@@ -69,9 +69,15 @@ homestead recipe build team/app
 - Stopping the command doesn't stop the build. A build cut short by a change
   of leader reads as interrupted: build it again.
 - A build that fails says why, and puts nothing in the registry.
-- The image is built for each CPU type among the build machines. A file
+- The image is built for each CPU type among the cluster's Linux machines,
+  and the Macs that are build machines, one type after the other. A file
   `.homestead` with the line `Platforms=linux/arm64` (or `linux/amd64`, or
-  both, with a comma) limits it.
+  both, with a comma) limits it. If one type fails, so does the build.
+- A connected build machine of the same type builds it. If there is none, any
+  other connected one does ([below](#building-for-another-cpu-type)). The log
+  says which machine builds for which type. While a machine of the cluster is
+  still on v0.1.0 or v0.1.1, each build machine builds for its own type only,
+  and only the build machines' types are built.
 - The build machines are the leader-eligible nodes, unless you say
   otherwise: `homestead node set ID --builds yes` or `no` makes any Linux
   node or Mac a build machine or not. `homestead nodes` shows which are.
@@ -80,6 +86,39 @@ homestead recipe build team/app
   the cluster's secrets or folders. The build can reach the internet, and
   what else the node's network lets a container reach.
 - `FROM` can't name an image in the cluster's own registry.
+
+## Building for another CPU type
+
+Any definition builds for a type that no build machine has, but its steps are
+then emulated: Buildah's image holds QEMU, which runs the other type's
+programs. An emulated step is much slower than one of the machine's own.
+
+A definition that cross-compiles avoids that. Its first stage runs on the
+build machine's own CPU, and has the compiler write a program for the other:
+
+```dockerfile
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27 AS build
+ARG TARGETOS TARGETARCH
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /app .
+
+FROM scratch
+COPY --from=build /app /app
+ENTRYPOINT ["/app"]
+```
+
+- `$BUILDPLATFORM` is the build machine's type, and `$TARGETARCH` the type to
+  build for, `amd64` or `arm64`. A stage must name `TARGETOS` and `TARGETARCH`
+  in an `ARG` line to use them.
+- Don't write `--platform` in the last `FROM`: its files would be of the wrong
+  type, though the image is marked with the right one.
+- `COPY` runs nothing, and isn't emulated. A `RUN` in the last stage is.
+- With cgo, or in a language whose compiler writes only for its own CPU, the
+  first stage needs a cross-compiler.
+- An emulated step needs Linux 6.7 or later on the build machine. On an older
+  kernel it fails, and the build says "needs emulation: Linux 6.7 or later". A
+  definition that only cross-compiles builds there too.
 
 ## Deploying
 
@@ -104,6 +143,10 @@ goes on but nothing is deployed. Nothing else there changes anything.
   each step, and has no limit of CPU, memory or disk: a node whose disk
   fills also stops taking pushes. The first build on a node downloads the
   builder, 671 MB, which stays there.
+- **Each CPU type is a build of its own.** One machine of a type makes every
+  build take longer, though it isn't a build machine, and an image that a
+  definition names must exist for that type too. `Platforms=` leaves the type
+  out.
 - **Git can take much memory on a leader.** A large file is held in memory
   several times over when git sends or stores it as a change to another
   version (measured: two versions of a 200 MB file pushed together, 418 MB
