@@ -384,7 +384,7 @@ func LoadIdentity(dir string) (*Identity, error) {
 		return nil, err
 	}
 	keyPath := nodeKeyFile.in(dir)
-	keyPEM, err := readKeyFile(keyPath)
+	keyPEM, err := ReadKeyFile(keyPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("nodefiles: %s exists but its key file %s is missing: %w; %s", nodeJSONFile.in(dir), keyPath, err, StartAfresh(dir))
 	}
@@ -413,11 +413,11 @@ func missingLocal(dir string) error {
 	return fmt.Errorf("nodefiles: %s exists but %s is missing: saving the node identity was interrupted; %s", keyPath, jsonPath, StartAfresh(dir))
 }
 
-// readKeyFile reads a private key file through a single handle, so the file
+// ReadKeyFile reads a private key file through a single handle, so the file
 // checked is the file read. It is opened without following a symbolic link
 // or waiting on a FIFO, and must be a regular file that only its owner can
 // read.
-func readKeyFile(path string) ([]byte, error) {
+func ReadKeyFile(path string) ([]byte, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, syscall.ELOOP) {
 		return nil, fmt.Errorf("nodefiles: key file %s is not a regular file: it is a symbolic link", path)

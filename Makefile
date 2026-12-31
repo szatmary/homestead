@@ -45,8 +45,10 @@ cross: web
 	cp bin/linux-amd64/homestead bin/darwin-amd64/homestead-linux
 
 # A release's files, in bin/release: an archive of each system's programs and
-# the licenses, the archives' checksums, and the installer, set to download
-# from RELEASE_URL.
+# the licenses, the archives' checksums, the installer, set to download from
+# RELEASE_URL, and the manifest, release.json, which
+# scripts/publish-release.sh signs. With no key in internal/release/keys.go to
+# check that signature with, it fails.
 release: cross
 	@test -n "$(RELEASE_URL)" || { echo "usage: make release RELEASE_URL=<where its files will be>" >&2; exit 2; }
 	mkdir -p bin/release bin/licenses
@@ -59,6 +61,7 @@ release: cross
 	cd bin/release && shasum -a 256 $(SYSTEMS:%=homestead-%.tar.gz) > SHA256SUMS
 	sed 's|^release_url=$$|release_url=$(RELEASE_URL)|' install.sh > bin/release/install.sh
 	grep -qxF 'release_url=$(RELEASE_URL)' bin/release/install.sh
+	go run ./scripts/sign-release manifest bin/release
 
 # Run the test suite on a Linux machine over SSH: make remote-test HOST=<ssh host> [ARCH=amd64]
 remote-test:

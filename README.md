@@ -178,7 +178,8 @@ macOS. Windows is not a goal for now.
 ## Building and testing
 
 Generated protobuf code is committed, so `make gen` is needed only after
-changing a `.proto` file.
+changing a `.proto` file. A pushed version tag makes a draft of the release on
+GitHub, which `scripts/publish-release.sh TAG` signs and publishes.
 
 ```sh
 make build                # both binaries, with the web page, in bin/
