@@ -36,6 +36,7 @@ var readCalls = map[string]map[string]any{
 	"list_recipe_files":    {"name": "team/app"},
 	"read_recipe_file":     {"name": "team/app", "path": "Containerfile"},
 	"build_log":            {"name": "team/app"},
+	"get_update":           {},
 }
 
 // TestServerSaysWhatItIs checks what a client learns as it connects, and the

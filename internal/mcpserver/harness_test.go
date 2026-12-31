@@ -43,6 +43,7 @@ type stubCluster struct {
 	oldImages *pb.ImagesServiceListOldResponse
 	checks    []*pb.ImageCheck
 	jobs      []*pb.Job
+	update    *pb.UpdateStatus
 
 	recipes  []*pb.Recipe
 	files    *pb.RecipesServiceFilesResponse
@@ -75,6 +76,10 @@ type (
 	stubJobs struct {
 		*stubCluster
 		pbconnect.UnimplementedJobsServiceHandler
+	}
+	stubUpdates struct {
+		*stubCluster
+		pbconnect.UnimplementedUpdatesServiceHandler
 	}
 	stubRecipes struct {
 		*stubCluster
@@ -191,6 +196,10 @@ func (s stubJobs) List(context.Context, *pb.JobsServiceListRequest) (*pb.JobsSer
 	return &pb.JobsServiceListResponse{Jobs: s.jobs}, s.err
 }
 
+func (s stubUpdates) Status(context.Context, *pb.UpdatesServiceStatusRequest) (*pb.UpdatesServiceStatusResponse, error) {
+	return &pb.UpdatesServiceStatusResponse{Status: s.update}, s.err
+}
+
 // handler serves s's API.
 func (s *stubCluster) handler() http.Handler {
 	rpc := connect.NewServer()
@@ -198,6 +207,7 @@ func (s *stubCluster) handler() http.Handler {
 	pbconnect.RegisterWorkloadsServiceHandler(rpc, stubWorkloads{stubCluster: s})
 	pbconnect.RegisterSecretsServiceHandler(rpc, stubSecrets{stubCluster: s})
 	pbconnect.RegisterJobsServiceHandler(rpc, stubJobs{stubCluster: s})
+	pbconnect.RegisterUpdatesServiceHandler(rpc, stubUpdates{stubCluster: s})
 	pbconnect.RegisterImagesServiceHandler(rpc, stubImages{stubCluster: s})
 	pbconnect.RegisterRecipesServiceHandler(rpc, stubRecipes{stubCluster: s})
 	pbconnect.RegisterNetworkFoldersServiceHandler(rpc, stubFolders{stubCluster: s})
@@ -343,6 +353,13 @@ func newStubCluster() *stubCluster {
 			{Name: "check-images", Schedule: "0 4 * * *", Zone: "Europe/Paris", Procedure: "ImagesService/Check", NextRun: at("2026-01-03T03:00:00Z"),
 				LastRun: &pb.JobRun{Due: at("2026-01-02T03:00:00Z"), Started: at("2026-01-02T03:00:00Z"), Finished: at("2026-01-02T03:00:05Z"), Result: pb.JobRun_RESULT_DONE, Detail: "3 image updates"}},
 			{Name: "nightly", Schedule: "0 1 * * *", Zone: "UTC", Procedure: "WorkloadsService/Restart", Request: `{"name":"app1"}`, Paused: true},
+		},
+		update: &pb.UpdateStatus{
+			Newest: "v0.2.0", Checked: at("2026-01-02T03:00:00Z"), Summary: "v0.2.0 stopped: node-b: disk full", Offer: "v0.2.0",
+			Update: &pb.Update{Version: "v0.2.0", State: pb.UpdateState_UPDATE_STATE_STOPPED, Detail: "node-b: disk full", Started: at("2026-01-02T03:10:00Z"), Nodes: []*pb.UpdateNode{
+				{NodeId: idB, Name: "node-b", State: pb.NodeUpdateState_NODE_UPDATE_STATE_FAILED, Detail: "disk full", Version: "v0.1.0", Summary: "failed: disk full"},
+				{NodeId: idA, Name: "node-a", State: pb.NodeUpdateState_NODE_UPDATE_STATE_WAITING, Version: "v0.1.0", Summary: "waiting"},
+			}},
 		},
 		nodes: []*pb.Node{
 			{Id: idA, Name: "node-a", State: approved, Connected: true, Leader: true, Facts: facts, Builds: true,

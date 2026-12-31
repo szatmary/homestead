@@ -103,14 +103,11 @@ var procedures = map[string]procedure{
 	"JobsService/Resume": {tools: "resume_job"},
 	"JobsService/Run":    {tools: "run_job"},
 
-	"UpdatesService/Status": {why: updateToolsCome},
-	"UpdatesService/Check":  {why: updateToolsCome},
-	"UpdatesService/Start":  {why: updateToolsCome},
-	"UpdatesService/Stop":   {why: updateToolsCome},
+	"UpdatesService/Status": {tools: "get_update"},
+	"UpdatesService/Check":  {tools: "check_update"},
+	"UpdatesService/Start":  {tools: "start_update"},
+	"UpdatesService/Stop":   {tools: "stop_update"},
 }
-
-// updateToolsCome is why no tool calls UpdatesService yet.
-const updateToolsCome = "get_update, check_update, start_update and stop_update come with the update command"
 
 // TestEveryProcedureIsDecided holds procedures against the API.
 func TestEveryProcedureIsDecided(t *testing.T) {

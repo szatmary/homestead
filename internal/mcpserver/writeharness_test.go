@@ -14,6 +14,7 @@ import (
 	pb "github.com/szatmary/homestead/gen/homestead/v1"
 	pbconnect "github.com/szatmary/homestead/gen/homestead/v1/homesteadv1connect"
 	"github.com/szatmary/homestead/internal/quadlet"
+	"github.com/szatmary/homestead/internal/release"
 )
 
 // stubWrites is the part of a stubCluster that takes changes: it says how
@@ -252,6 +253,24 @@ func (s stubJobs) Resume(_ context.Context, req *pb.JobsServiceResumeRequest) (*
 
 func (s stubJobs) Run(_ context.Context, req *pb.JobsServiceRunRequest) (*pb.JobsServiceRunResponse, error) {
 	return &pb.JobsServiceRunResponse{Job: s.jobs[0]}, s.writes.take(req)
+}
+
+func (s stubUpdates) Check(_ context.Context, req *pb.UpdatesServiceCheckRequest) (*pb.UpdatesServiceCheckResponse, error) {
+	return &pb.UpdatesServiceCheckResponse{Status: s.update}, s.writes.take(req)
+}
+
+// Start refuses a version as the API does (internal/api/updates.go).
+func (s stubUpdates) Start(_ context.Context, req *pb.UpdatesServiceStartRequest) (*pb.UpdatesServiceStartResponse, error) {
+	if req.GetVersion() != "" {
+		if err := release.CheckVersion(req.GetVersion()); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+	}
+	return &pb.UpdatesServiceStartResponse{Status: s.update}, s.writes.take(req)
+}
+
+func (s stubUpdates) Stop(_ context.Context, req *pb.UpdatesServiceStopRequest) (*pb.UpdatesServiceStopResponse, error) {
+	return &pb.UpdatesServiceStopResponse{Status: s.update}, s.writes.take(req)
 }
 
 // shortProcedures returns procedures as Service/Method, sorted, each once.

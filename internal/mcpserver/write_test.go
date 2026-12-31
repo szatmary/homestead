@@ -46,6 +46,9 @@ var writeCalls = map[string]map[string]any{
 	"share_device":          {"node": "node-a", "path": "usb1/1-2", "name": "tuner"},
 	"unshare_device":        {"name": "radio"},
 	"remove_old_images":     {"node": "node-a", "ids": []string{"0123abcd"}, "registry_tags": []string{"team/app:1"}},
+	"check_update":          {},
+	"start_update":          {"version": "v0.2.0"},
+	"stop_update":           {},
 }
 
 // TestWriteToolsHints holds each write tool's hints against what it does.
@@ -75,6 +78,9 @@ func TestWriteToolsHints(t *testing.T) {
 		"share_device":          {again: true},
 		"unshare_device":        {destroys: true, again: true, person: true},
 		"remove_old_images":     {destroys: true, again: true, person: true},
+		"check_update":          {again: true, outside: true},
+		"start_update":          {destroys: true, outside: true, person: true},
+		"stop_update":           {destroys: true, again: true},
 	}
 	s := newStubCluster().connected(t, ReadWrite, time.Minute)
 	wantIn(t, "the instructions", s.InitializeResult().Instructions, "send update_container the version")

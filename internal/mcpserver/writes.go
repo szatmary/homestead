@@ -12,6 +12,7 @@ func (s *server) addWriteTools(m *mcp.Server) {
 	s.addNetworkFolderWriteTools(m)
 	s.addImageWriteTools(m)
 	s.addJobWriteTools(m)
+	s.addUpdateWriteTools(m)
 }
 
 // hints are what a client is told of a tool that writes. They guard nothing:

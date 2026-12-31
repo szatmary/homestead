@@ -14,7 +14,7 @@ func (s *server) addJobTools(m *mcp.Server) {
 }
 
 func (s *server) addJobWriteTools(m *mcp.Server) {
-	add(m, writes("set_job", "Make a scheduled job, or replace the one of its name: the cluster then calls the procedure at those times with nobody asking. The procedures a job may call are ImagesService/Check and RemoveOldTags, WorkloadsService/UpdateImage, GoBack, Restart, Stop and Start, and RecipesService/Build and Deploy. A job runs as the cluster, and its request is stored in the clear. Ask the person first.", hints{destroys: true, again: true, outside: true, person: true}), s.setJob)
+	add(m, writes("set_job", "Make a scheduled job, or replace the one of its name: the cluster then calls the procedure at those times with nobody asking. The procedures a job may call are ImagesService/Check and RemoveOldTags, WorkloadsService/UpdateImage, GoBack, Restart, Stop and Start, RecipesService/Build and Deploy, and UpdatesService/Check and Start. A job runs as the cluster, and its request is stored in the clear. Ask the person first.", hints{destroys: true, again: true, outside: true, person: true}), s.setJob)
 	add(m, writes("remove_job", "Delete a scheduled job. What it did stays.", hints{destroys: true, again: true}), s.removeJob)
 	add(m, writes("pause_job", "Stop a scheduled job from running, until resume_job. A run under way goes on.", hints{destroys: true, again: true}), s.pauseJob)
 	add(m, writes("resume_job", "Let a paused job run again, from its next time: none passed while it was paused runs.", hints{again: true, outside: true}), s.resumeJob)
