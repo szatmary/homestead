@@ -10,8 +10,9 @@
 #     machine by machine, on Linux amd64.
 #   - installer: the release's files, and the installer on a fresh Linux
 #     machine, amd64 and arm64: it installs, starts a cluster, and updates.
-#   - e2e: the installer on a fresh Mac, then the page against two real
-#     daemons there, in Chromium and WebKit.
+#     Then that cluster updates itself, with homestead update.
+#   - e2e: the same on a fresh Mac, then the page against two real daemons
+#     there, in Chromium and WebKit.
 #
 # The Go tests don't run on GitHub's macOS runners. Those are virtual
 # machines with no route for multicast, which the local-network tests send,
@@ -175,6 +176,9 @@ jobs:
       - name: Install, then update
         run: scripts/test-installer.sh
 
+      - name: Homestead updates itself
+        run: scripts/test-update.sh
+
   e2e:
     # The run's daemons listen on 127.0.0.1, and the page is checked in
     # Chromium and WebKit, which Playwright runs on macOS as it does on a
@@ -198,13 +202,16 @@ jobs:
         run: make release RELEASE_URL=http://127.0.0.1:18099
 
       # GitHub's runners let other accounts write there, which homestead
-      # install refuses.
+      # install refuses, or own it, which an update refuses.
       - name: Let root alone change /usr/local/bin
-        run: sudo chown root:wheel /usr/local/bin && sudo chmod go-w /usr/local /usr/local/bin
+        run: sudo chown root:wheel /usr/local /usr/local/bin && sudo chmod go-w /usr/local /usr/local/bin
 
       # It installs Podman too, which the end-to-end test's first node needs.
       - name: Install, then update
         run: scripts/test-installer.sh
+
+      - name: Homestead updates itself
+        run: scripts/test-update.sh
 
       - name: Build
         run: make build

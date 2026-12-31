@@ -31,7 +31,8 @@ test:
 e2e: build
 	cd web && npx playwright test
 
-# The systems a release is built for, as OS-ARCH.
+# The systems a release is built for, as OS-ARCH: a Mac's needs the Linux one of
+# its CPU beside it.
 SYSTEMS = linux-arm64 linux-amd64 darwin-arm64 darwin-amd64
 
 # Every program for each system, in a folder of its own: bin/OS-ARCH. A Mac's
@@ -42,8 +43,9 @@ cross: web
 	set -e; for system in $(SYSTEMS); do \
 		CGO_ENABLED=0 GOOS=$${system%-*} GOARCH=$${system#*-} go build -trimpath -o bin/$$system/ ./cmd/...; \
 	done
-	cp bin/linux-arm64/homestead bin/darwin-arm64/homestead-linux
-	cp bin/linux-amd64/homestead bin/darwin-amd64/homestead-linux
+	set -e; for arch in $(patsubst darwin-%,%,$(filter darwin-%,$(SYSTEMS))); do \
+		cp bin/linux-$$arch/homestead bin/darwin-$$arch/homestead-linux; \
+	done
 
 # A release's files, in bin/release: an archive of each system's programs and
 # the licenses, the archives' checksums, the installer, set to download from
