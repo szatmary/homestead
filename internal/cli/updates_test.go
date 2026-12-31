@@ -310,3 +310,22 @@ func TestUpdateOfAReleaseThatCannot(t *testing.T) {
 		}
 	}
 }
+
+// Against a real node, whose releases have none.
+func TestUpdateOfARealCluster(t *testing.T) {
+	c := newCluster(t, noGPU)
+	if r := c.admin.succeeds(t, "", "update", "status"); r.stdout != "No check yet: homestead update check looks for a newer release.\n" {
+		t.Errorf("update status = %v", r)
+	}
+	for _, args := range [][]string{{"update"}, {"update", "check"}, {"update", "v0.2.0"}} {
+		if r := c.admin.run("", args...); r.code != 1 || r.stderr != "homestead: no such release\n" {
+			t.Errorf("homestead %s = %v", strings.Join(args, " "), r)
+		}
+	}
+	if r := c.admin.run("", "update", "stop"); r.stderr != "homestead: no update runs\n" {
+		t.Errorf("update stop = %v", r)
+	}
+	if r := c.admin.run("", "update", "2"); r.code != 1 || !strings.Contains(r.stderr, "can't read the version") {
+		t.Errorf("update to no version = %v", r)
+	}
+}
