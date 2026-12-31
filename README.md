@@ -89,15 +89,17 @@ today, and what it doesn't yet.
    - a node's name or priority: `homestead node set ID`, with the ID
      `homestead nodes` lists.
 
-**To update,** run `homestead update`, or press **Update** on the web page's
-Nodes tab. It updates one machine at a time, and stops if one fails. Your
-containers keep running ([Updating](docs/updating.md)).
+**To update,** run `homestead update`. The web page's Nodes tab has an
+**Update** button too, once a check has found a newer release: a
+[daily job](docs/updating.md#checking-every-day) can look for one. It updates
+one machine at a time, and stops if one fails. Your containers keep running
+([Updating](docs/updating.md)).
 
-v0.1.0 can't do that yet: go from it to the next release by running the
-installer again on every machine, once. A machine in a cluster stays in it, and
-its containers keep running. Machines on different releases work together, but
-what a new release adds waits until every machine is updated, those switched
-off included.
+v0.1.0 and v0.1.1 can't do that yet: go from them to the next release by
+running the installer again on every machine, once. A machine in a cluster stays
+in it, and its containers keep running. Machines on different releases work
+together, but what a new release adds waits until every machine is updated,
+those switched off included.
 
 **To remove a machine,** run `sudo homestead leave`, then
 `sudo homestead uninstall`, which says what it left and how to remove that.

@@ -16,8 +16,8 @@ machine from taking any record, and it can no longer lead.
 
 ## The data level
 
-- `records.DataLevel` is the highest data level a build understands. v0.1.0 is
-  at 0.
+- `records.DataLevel` is the highest data level a build understands. v0.1.0 and
+  v0.1.1 are at 0.
 - Each node reports its build's level in its heartbeats, and as it asks to
   join. The leader writes it to the node's record.
 - Each node also reports the cluster's level as it knows it, so a member that
@@ -40,7 +40,7 @@ Once the level is raised, a build below it:
   network split: of two changes to one record, the later stays;
 - if it holds a store, counts as not connected: no container is placed on it,
   and what it had moves after five minutes, as after a network split. A worker
-  on v0.1.0 still follows the member list, and keeps its containers.
+  on v0.1.0 or v0.1.1 still follows the member list, and keeps its containers.
 
 A node that starts can't tell at first whether an older machine it hears is a
 member still to be updated, or one that came back. So for its first 10
@@ -55,8 +55,8 @@ until it hears one that does. A node that was off does so only once its first
 it. Once the node is told the level it stops, but a store may have taken what
 the older machine wrote, as it does anyway once that machine is updated.
 
-A machine on the current release that asks to join while v0.1.0 leads is
-recorded at level 0. If the level rises before you approve it, reject it, and
+A machine on the current release that asks to join while v0.1.0 or v0.1.1
+leads is recorded at level 0. If the level rises before you approve it, reject it, and
 have it join again.
 
 ## To add what an older release would refuse
@@ -77,7 +77,7 @@ a new field.
 
 A worker whose build knows levels refuses the member list of a cluster above
 its own, so it doesn't see what is assigned to it. The leader still counts it
-as connected, which is right for v0.1.0 alone. A release that raises the level
+as connected, which is right for v0.1.0 and v0.1.1 alone. A release that raises the level
 to 2 must count such a worker as not connected (`membership.Peer.OutOfStep`).
 
 ## What is safe without it

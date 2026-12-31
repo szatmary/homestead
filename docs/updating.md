@@ -7,16 +7,17 @@ homestead update
 ```
 
 It looks for the newest release, says what it will do, asks, and shows how
-each machine goes until the end. Run it on any computer where you have logged
+each machine goes until the end. In a script, `homestead update --yes` doesn't
+ask; without it, and with no terminal, nothing is updated. Run it on any computer where you have logged
 in with `homestead login`. The web page does the same: when a check has found
 a release, the **Nodes** tab says `v0.2.0 available`, with an **Update**
 button. So does an assistant, through [MCP](mcp.md).
 
 Nothing is installed unless you start it, or make a job that does.
 
-**v0.1.0 can't update itself.** Go from it to the next release with the
-installer, once, on every machine, as the [README](../README.md#installing)
-says. After that, `homestead update` is enough.
+**v0.1.0 and v0.1.1 can't update themselves.** Go from them to the next release
+with the installer, once, on every machine, as the
+[README](../README.md#installing) says. After that, `homestead update` is enough.
 
 ## What an update does
 
@@ -26,8 +27,15 @@ that Homestead's release key signed it, installs it and restarts its daemon.
 The next begins only once that machine is back in the cluster, with the
 containers that ran on it running. Each has 10 minutes.
 
-- **Your containers keep running.** Only Homestead's own daemon restarts on
-  each machine.
+- **Your containers keep running.** On each machine, Homestead's daemon
+  restarts, and its services too if the machine stores the CA. A release that
+  changes how storage works can restart the containers that use folders.
+- **Files on Network and Cluster folders wait a moment** while Homestead
+  restarts on the machine that serves them: a network folder's own, or the one
+  in charge of the Cluster folder. A few operations can fail instead. If
+  Homestead isn't back within minutes, the containers that use the folder are
+  stopped, and start again once it is. [Storage](storage.md#when-the-network-folders-node-is-away)
+  has the details. Local folders don't wait.
 - **The web page and the API drop out for a moment** on the machine that
   restarts. `homestead update` waits, and goes on. When the leader restarts,
   another machine that stores the CA leads meanwhile, if you have one.
@@ -56,8 +64,9 @@ homestead job set check-updates --at "0 5 * * *" updates/check
 ```
 
 It installs nothing. What it finds shows on the **Nodes** tab and the
-**Doctor**. If another machine comes to lead, that is forgotten until the next
-check. To check now, run `homestead update check`.
+**Doctor**, and so does a check that fails. Only the leader's memory holds it:
+after an update, or when another machine comes to lead, it is gone until the
+next check. To check now, run `homestead update check`.
 
 A check asks github.com, which sees your home's internet address. It sends
 nothing about your cluster.

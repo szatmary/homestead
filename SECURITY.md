@@ -390,7 +390,7 @@ environment variable or as a read-only file.
       daemon's is read or waited for under that lock, so the daemon can't keep
       a person from installing.
       - Copying programs to `/usr/local/bin` by hand takes no lock, nor does
-        the installer of v0.1.0.
+        the installer of v0.1.0 or v0.1.1.
     - It replaces an installed program that is damaged, as by a power cut: one
       whose file it read, and whose content gives no version. The helper's own
       version still sets the oldest release it takes.
