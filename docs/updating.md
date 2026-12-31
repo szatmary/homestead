@@ -21,6 +21,13 @@ with the installer, once, on every machine, as the
 [README](../README.md#installing) says. After that, `homestead update` is
 enough.
 
+Once the last machine is updated from v0.1.0 or v0.1.1, a recipe's next build
+is also for the CPU types of the Linux machines that build no images. A recipe
+that built before can then fail, for every type: if a base image lacks one, or
+if a step needs emulation on a kernel older than Linux 6.7. A line in the
+recipe's `.homestead` file, as `Platforms=linux/arm64`, keeps it to the types
+it had. [Recipes](recipes.md#building-for-another-cpu-type) says more.
+
 ## What an update does
 
 Machines are updated one at a time: first those that don't store the CA, then

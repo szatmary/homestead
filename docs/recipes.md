@@ -78,6 +78,8 @@ homestead recipe build team/app
   says which machine builds for which type. While a machine of the cluster is
   still on v0.1.0 or v0.1.1, each build machine builds for its own type only,
   and only the build machines' types are built.
+- A machine that is switched off still counts, both for its CPU type and as
+  one still on v0.1.0 or v0.1.1, until you remove it from the cluster.
 - The build machines are the leader-eligible nodes, unless you say
   otherwise: `homestead node set ID --builds yes` or `no` makes any Linux
   node or Mac a build machine or not. `homestead nodes` shows which are.
@@ -89,9 +91,10 @@ homestead recipe build team/app
 
 ## Building for another CPU type
 
-Any definition builds for a type that no build machine has, but its steps are
-then emulated: Buildah's image holds QEMU, which runs the other type's
-programs. An emulated step is much slower than one of the machine's own.
+Most definitions build unchanged for a type that no build machine has, if
+their base images exist for it. Their `RUN` steps are then emulated: Buildah's
+image holds QEMU, which runs the other type's programs. An emulated step is
+much slower than one of the machine's own.
 
 A definition that cross-compiles avoids that. Its first stage runs on the
 build machine's own CPU, and has the compiler write a program for the other:
@@ -111,14 +114,17 @@ ENTRYPOINT ["/app"]
 - `$BUILDPLATFORM` is the build machine's type, and `$TARGETARCH` the type to
   build for, `amd64` or `arm64`. A stage must name `TARGETOS` and `TARGETARCH`
   in an `ARG` line to use them.
-- Don't write `--platform` in the last `FROM`: its files would be of the wrong
-  type, though the image is marked with the right one.
+- Don't write `--platform=$BUILDPLATFORM`, or a fixed type, in the last
+  `FROM`: its files could be of the wrong type, though the image is marked with
+  the right one.
 - `COPY` runs nothing, and isn't emulated. A `RUN` in the last stage is.
 - With cgo, or in a language whose compiler writes only for its own CPU, the
   first stage needs a cross-compiler.
 - An emulated step needs Linux 6.7 or later on the build machine. On an older
   kernel it fails, and the build says "needs emulation: Linux 6.7 or later". A
-  definition that only cross-compiles builds there too.
+  definition that only cross-compiles builds there too. Otherwise, leave the
+  type out with `Platforms=`, or, if another build machine has a newer kernel,
+  run `homestead node set ID --builds no` for the one that hasn't.
 
 ## Deploying
 
@@ -147,6 +153,11 @@ goes on but nothing is deployed. Nothing else there changes anything.
   build take longer, though it isn't a build machine, and an image that a
   definition names must exist for that type too. `Platforms=` leaves the type
   out.
+- **A recipe that builds today can fail after an update from v0.1.0 or
+  v0.1.1.** Once the last machine is updated, its next build is also for the
+  other Linux machines' types. It fails if a base image lacks one of them, or
+  if a step needs emulation on a kernel older than 6.7. Then no type's image is
+  put in the registry. `Platforms=` with the types you had puts it right.
 - **Git can take much memory on a leader.** A large file is held in memory
   several times over when git sends or stores it as a change to another
   version (measured: two versions of a 200 MB file pushed together, 418 MB
