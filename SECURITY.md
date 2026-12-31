@@ -397,6 +397,10 @@ environment variable or as a read-only file.
     - If an installed program can't be opened or read, it installs nothing. The
       program may be a newer release, and a daemon taken over can cause such a
       failure, as by filling the system's table of open files.
+    - A machine of the cluster that lies can hold an update up, stop it, or pass
+      for updated; with Store CA on, it can start one too. It can't have another
+      machine install a release that isn't signed, or one older than that
+      machine's.
     - It refuses a machine whose service runs a program outside
       `/usr/local/bin`, or where an account other than root can change that
       folder.

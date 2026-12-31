@@ -34,7 +34,8 @@ const housekeepingInterval = 60 * time.Second
 //
 // It runs every job when this node begins leading and every
 // housekeepingInterval, and wrap housekeeping and data level after every store
-// change to a node record or a key wrap, too (wakeHousekeeping). It runs none
+// change to a node record, a key wrap or the update's record, too
+// (wakeHousekeeping). It runs none
 // while this node does not lead: the node that leads runs its own, and a
 // failure a job logged while this node led is closed (stopped). Nothing
 // announces that this node begins leading, as when its probation passes, so it

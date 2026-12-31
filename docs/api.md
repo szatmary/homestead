@@ -329,5 +329,6 @@ are. `standing` says how things stand on one line, and is never empty.
 `summary` is the same, but empty when a person has nothing to do or to wait
 for. `found` is what the last check found alone: a newer release, or why the
 check failed. `offer` is the release a Start would take now, and `blocked` says
-why there is none though one is out. A caller who may only read gets no
+why there is none though one is out. `can_stop` says that an update runs, which
+Stop would end after the node being updated. A caller who may only read gets no
 `offer`, `blocked` or `can_stop`.

@@ -82,7 +82,7 @@ The web page lists the jobs under **Settings**, with **Run now**, **Pause**,
   is. A time that comes twice runs once.
 - A paused job runs none of the times that pass while it is paused.
 - Only the last run of each job is kept.
-- A build, an image update or an update of Homestead goes on after its job's run is **done**: the run
-  only starts it.
+- A build, an image update or an update of Homestead goes on after its job's
+  run is **done**: the run only starts it.
 
 If a split cluster has two leaders for a while, both run its jobs.

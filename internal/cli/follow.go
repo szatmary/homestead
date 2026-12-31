@@ -40,7 +40,8 @@ func (c *invocation) followImage(r *remoteCluster, name, image string) error {
 
 // unanswered reports whether err, from a call to the cluster, may be gone the
 // next time: no answer came, or Unavailable, which a node says while no leader
-// is known, or that the leader's answer took too long. A server that isn't of the cluster stays so.
+// is known, or that the leader's answer took too long. A server that isn't of
+// the cluster stays so.
 func unanswered(err error) bool {
 	if a, ok := answer(err); ok {
 		return a.Code() == connect.CodeUnavailable || a.Code() == connect.CodeDeadlineExceeded

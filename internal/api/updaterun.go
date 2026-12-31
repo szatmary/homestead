@@ -396,9 +396,11 @@ type installCall struct {
 
 // keepCall has a call of Install under way while the node under way in rec, if
 // one is, is on and runs an older release, and no other call. It returns once
-// the call has begun. The node hears of it only once another holds rec
-// (Confirm): should this node die, and that one be restarting, the next leader
-// still knows whose turn it is.
+// the call has begun. The node hears of it only once another store node, not the
+// one to restart if there is a choice, holds rec (Confirm). So if this node
+// dies, rec is not lost with it. That is one node, not all: with three store
+// nodes or more, one that doesn't hold rec yet may lead next, and goes by the
+// record before it until the two have synced.
 func (u *Updates) keepCall(rec *pb.UpdateRecord, all machines) error {
 	n := nodeUnderWay(rec)
 	if n == nil {
